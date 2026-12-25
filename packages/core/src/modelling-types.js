@@ -67,6 +67,7 @@ export const MODELLING_TYPES = {
     fields: [
       NAME, BODY('Body whose edges are treated'),
       { k: 'edges', kind: 'enum', opts: ['all', 'vertical', 'top', 'bottom', 'face', 'point'], def: 'all', tip: 'Which edges' },
+      { k: 'up', kind: 'enum', opts: ['z', 'y', 'x'], def: 'z', show: (f) => ['vertical', 'top', 'bottom'].includes(f.edges), tip: 'Which way is up for these edges: y for a case made round a board' },
       { k: 'face', kind: 'enum', opts: DIRS6, def: '+z', show: (f) => f.edges === 'face', tip: 'Edges of the outer face on this side' },
       { k: 'at', kind: 'vec3', def: V3(0, 0, 0), show: (f) => f.edges === 'point', tip: 'The edges within reach of this point (mm): the nearest straight or curved edge' },
       { k: 'radius', kind: 'num', def: '1', tip: 'Radius, or the chamfer distance (mm)' },

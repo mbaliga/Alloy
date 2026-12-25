@@ -7,6 +7,7 @@
 // `assumed` is { kind: 'power', watts, heatId } when the board power is a guess (the UI offers "Assuming 1.0 W: change").
 // `other` is the latest result of the sibling heat analysis on the same design, { id, result }, to say when the two disagree.
 
+import { fromModel, sideWord } from '../../../packages/core/src/sides.js';
 import { unusedText } from './result.js';
 
 const BY_ID = { 'thermal-estimate': 'heat', 'thermal-3d': 'heat3d', airflow: 'airflow', structural: 'strength', fatigue: 'fatigue' };
@@ -159,8 +160,9 @@ function airflowVerdict(o) {
 }
 
 /** Where a point is on a body, in words a person would use: "at the top", "at the right end". `bb` is { min:[x,y,z], max:[x,y,z] } of the design. */
-function placeWords(where, bb) {
-  if (!where || !bb || !bb.min || !bb.max) return '';
+function placeWords(where0, bb0, frame = 'part') {
+  if (!where0 || !bb0 || !bb0.min || !bb0.max) return '';
+  const where = fromModel(where0, frame), bb = { min: fromModel(bb0.min, frame), max: fromModel(bb0.max, frame) }; // a case stands with y up (sides.js)
   const names = [['left', 'right'], ['front', 'back'], ['bottom', 'top']];
   const t = [0, 1, 2].map((k) => { const size = bb.max[k] - bb.min[k]; return size > 0 ? (where[k] - bb.min[k]) / size - 0.5 : 0; });
   const k = t.reduce((m, v, i) => (Math.abs(v) > Math.abs(t[m]) ? i : m), 0);
@@ -168,16 +170,16 @@ function placeWords(where, bb) {
   return k === 2 ? `at the ${names[2][t[k] > 0 ? 1 : 0]}` : `at the ${names[k][t[k] > 0 ? 1 : 0]} end`;
 }
 
-function strengthVerdict({ result: r, setup, settings, limits, bbox }) {
+function strengthVerdict({ result: r, setup, settings, limits, bbox, frame }) {
   const vm = rowOf(r, 'max_von_mises'), sf = rowOf(r, 'min_safety_factor'), notes = [];
   if (r.invalid) return { level: 'invalid', headline: r.invalid, text: r.invalid, notes, assumed: null };
   if (vm === null) return { level: 'info', headline: 'Strength: no stress in this result.', text: 'Strength: no stress in this result.', notes, assumed: null };
   const preset = settings && settings.preset, dropM = +((settings && settings.drop_m) || 1);
-  const event = preset === 'drop' ? `a ${dropM} m drop onto its flat side` : preset === 'recoil' ? 'the recoil load' : 'the loads you set';
+  const lands = sideWord((settings && settings.preset_dir) || '-z', frame), event = preset === 'drop' ? `a ${dropM} m drop onto its ${lands}${/top|bottom/.test(lands) ? '' : ' side'}` : preset === 'recoil' ? 'the recoil load' : 'the loads you set';
   const yields = ((setup && setup.bodies) || []).map((b) => b.material && b.material.props && (b.material.props.yield_strength || b.material.props.tensile_strength)).filter((v) => v > 0);
   const Y = yields.length ? Math.min(...yields) / 1e6 : null, sfLim = lim(limits, 'min-safety-factor', 2);
   const peakAt = r.summary && ((r.summary.find((s) => s.metric === 'min_safety_factor') || {}).where || (r.summary.find((s) => s.metric === 'max_von_mises') || {}).where);
-  const place = placeWords(peakAt, bbox);
+  const place = placeWords(peakAt, bbox, frame);
   let level = 'ok', text;
   if (sf === null) {
     const who = r.noStrength && r.noStrength.length ? r.noStrength.join(', ') : 'a body';

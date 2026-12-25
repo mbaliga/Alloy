@@ -2,28 +2,28 @@
 // extrude it 10 mm", "round the top edges 2 mm", "hollow it 2 mm open top", "subtract Hole from Body", "mirror it across x".
 // It returns typed ops (the same ones the copilot writes) or null when the words are not about these tools. It never invents geometry
 // it was not told: a missing size takes the default said in the reply.
-import { inMm } from './word-lengths.js';
-import { bodyCalled } from './direct-words.js';
+import { inMm, SIDE_AXES, frameOfProject, findNamed } from './read-words.js';
+import { bodyCalled, caseBodies, unreadWords } from './direct-words.js';
 
 const NUM = '(\\d+(?:\\.\\d+)?)';
 const r2 = (v) => +(+v).toFixed(3);
 const SIDES = { triangle: 3, square: 4, pentagon: 5, hexagon: 6, heptagon: 7, octagon: 8, nonagon: 9, decagon: 10 };
 
 function bodyNames(P) { return [...new Set(P.features.filter((f) => f.op !== 'ref' && f.body && f.body !== '*').map((f) => f.body))]; }
-function findBody(P, t, word) {
-  const names = bodyNames(P), w = String(word || '').toLowerCase();
-  return names.find((n) => n.toLowerCase() === w) || names.find((n) => w && n.toLowerCase().includes(w)) || null;
-}
+function findBody(P, t, word) { const f = findNamed(bodyNames(P).map((name) => ({ name })), word); return f.one ? f.one.name : bodyCalled(P, word); }
 function uniq(P, taken, base) { const all = new Set([...P.features.map((f) => f.name), ...taken]); if (!all.has(base)) return base; for (let i = 2; ; i++) if (!all.has(`${base} ${i}`)) return `${base} ${i}`; }
 
 // words for a body that name none, and words round a tool that are no body at all
 const ANY = /^(?:it|its|this|that|them|these|those|the|a|an|my|our|body|bodies|part|model|shape|solid|thing|object|piece|design|selection|everything|all|both|each|every|case|box|enclosure|housing|shell|edges?|corners?|sides?|faces?|walls?|top|bottom|upper|lower|vertical|horizontal|outer|inner|outside|inside|front|back|rear|left|right|sharp|rounded|round|open|closed|out|by|with|to|at|in|on|of|across|about|over|and|copy|copies|times|hole|holes|x|y|z|[xyz][xyz]|plane|axis|centre|center|origin|sketch|profile|circle|rect\w*|square|slot|polygon|symmetrically|again|please|now|then|mm)$/;
 
+// the words these tools read
+const TOOL_WORDS = /^(?:sketch\w*|draw\w*|extrud\w*|revolv\w*|lathe\w*|spin|loft\w*|sweep|swept|fillet\w*|chamfer\w*|bevel\w*|hollow\w*|combin\w*|union|merge|join|subtract|intersect\w*|cut|cuts|remove|pocket|mirror\w*|array|align\w*|stack\w*|pattern|repeat\w*|round|rounded|rounding|edges?|corners?|shape|solid|object|piece|selection|everything|rect(?:angle)?|square|circle|ellipse|slot|triangle|(?:penta|hexa|hepta|octa|nona|deca|poly)gon|radius|r|dia(?:meter)?|wide|width|long|length|tall|high|height|thick|thickness|deep|depth|by|x|y|z|xy|xz|yz|front|back|rear|left|right|top|bottom|upper|lower|vertical|horizontal|outer|inner|outside|inside|sharp|sides?|faces?|plane|through|symmetric\w*|both|ways|mid|midplane|mid-plane|taper\w*|draft\w*|blind|axis|axes|u|smooth|ruled|smoothly|walls?|open|closed|copies|copy|times|instances|apart|spacing|between|pitch|polar|circular|radial|linear|linearly|direction|along|across|above|below|near|next|offset|per|onto|it'?s|b-?rep|kernel|gon|\d+-?(?:gon|sided))$/;
+
 /** planTools(text, project) -> { ops, say } | null */
 export function planTools(text, project) {
   const t = inMm(String(text || '').toLowerCase(), { metres: true });
-  const P = project || { features: [], settings: {} };
-  const verbs = /\b(sketch|draw|extrude|revolve|lathe|loft|sweep|fillet|chamfer|bevel|hollow|combine|union|merge|subtract|intersect|mirror|array|align|stack)\b|\b(round|rounded)\b.*\b(edges?|corners?)\b|\bshell out\b/;
+  const P = project || { features: [], settings: {} }, sides = SIDE_AXES[frameOfProject(P)], upAxis = sides.top[1]; // the top of a case is +y, of anything else +z
+  const verbs = /\b(sketch|draw|extrude|revolve|lathe|loft|sweep|fillet|chamfer|bevel|hollow|combine|union|merge|subtract|intersect|mirror|array|align|stack)\b|\b(round|rounded)\b.*\b(edges?|corners?)\b|\bshell out\b|\bpattern (?:the|it|this|that)\b/;
   if (!verbs.test(t)) return null;
   const ops = [], said = [], taken = [];
   const used = []; // where in the text a number was read: one that nothing read is asked about, not left out
@@ -99,14 +99,14 @@ export function planTools(text, project) {
     const w = spoken(); if (w.missing) return unknown(w.missing);
     if (!bodies().length) return { ops: [], say: 'There is no body to round yet.', understood: false };
     needBrep();
-    for (const body of w.names) { const name = uniq(P, taken, cha && !fil ? 'Chamfer' : 'Fillet'); taken.push(name); ops.push({ op: 'add_feature', feature: { type: 'fillet', name, body, edges, radius: String(r), mode: cha && !fil ? 'chamfer' : 'fillet' } }); }
+    for (const body of w.names) { const name = uniq(P, taken, cha && !fil ? 'Chamfer' : 'Fillet'); taken.push(name); ops.push({ op: 'add_feature', feature: { type: 'fillet', name, body, edges, ...(upAxis !== 'z' && /^(?:vertical|top|bottom)$/.test(edges) ? { up: upAxis } : {}), radius: String(r), mode: cha && !fil ? 'chamfer' : 'fillet' } }); }
     said.push(`${cha && !fil ? 'chamfered' : 'rounded'} ${edges === 'all' ? 'all' : `the ${edges}`} edges of ${w.names.join(' and ')} by ${r2(r)} mm`);
   }
   if (/\b(hollow|shell out)\b/.test(t)) {
     const wall = n1(t, new RegExp(NUM + '\\s*mm')) ?? n1(t, new RegExp('\\b(?:to|by|with|walls?|out|it)\\s*' + NUM)) ?? 2, w = spoken(); if (w.missing) return unknown(w.missing);
     const open = /\bopen (?:the )?(top|bottom)\b|\b(top|bottom) open\b/.exec(t);
     needBrep();
-    for (const body of w.names) { const name = uniq(P, taken, 'Hollow'); taken.push(name); ops.push({ op: 'add_feature', feature: { type: 'hollow', name, body, wall: String(wall), open: open ? ((open[1] || open[2]) === 'top' ? '+z' : '-z') : /\bclosed\b/.test(t) ? 'none' : '+z' } }); }
+    for (const body of w.names) { const name = uniq(P, taken, 'Hollow'); taken.push(name); ops.push({ op: 'add_feature', feature: { type: 'hollow', name, body, wall: String(wall), open: open ? sides[open[1] || open[2]] : /\bclosed\b/.test(t) ? 'none' : sides.top } }); }
     said.push(`hollowed ${w.names.join(' and ')} with ${r2(wall)} mm walls`);
   }
 
@@ -114,11 +114,11 @@ export function planTools(text, project) {
   let m;
   if ((m = t.match(/\bsubtract\s+(?:the\s+)?([\w-]+)\s+from\s+(?:the\s+)?([\w-]+)/)) || (m = t.match(/\b(?:cut|remove)\s+(?:the\s+)?([\w-]+)\s+from\s+(?:the\s+)?([\w-]+)/))) {
     const tool = findBody(P, t, m[1]), tg = findBody(P, t, m[2]);
-    if (!tool || !tg) return { ops, say: `I could not find ${!tool ? m[1] : m[2]} among the bodies (${bodies().join(', ') || 'none yet'}).`, understood: ops.length > 0 };
+    if (!tool || !tg) return { ops, say: `I could not find ${!tool ? m[1] : m[2]} among the bodies (${[...new Set([...bodies(), ...caseBodies(P)])].join(', ') || 'none yet'}).`, understood: ops.length > 0 };
     ops.push({ op: 'add_feature', feature: { type: 'combine', name: uniq(P, taken, 'Subtract'), body: tg, tool, mode: 'subtract' } }); said.push(`subtracted ${tool} from ${tg}`);
   } else if ((m = t.match(/\b(combine|union|merge|join|intersect)\s+(?:the\s+)?([\w-]+)\s+(?:and|with|into|to)\s+(?:the\s+)?([\w-]+)/))) {
     const a = findBody(P, t, m[2]), b = findBody(P, t, m[3]);
-    if (!a || !b) return { ops, say: `I could not find ${!a ? m[2] : m[3]} among the bodies (${bodies().join(', ') || 'none yet'}).`, understood: ops.length > 0 };
+    if (!a || !b) return { ops, say: `I could not find ${!a ? m[2] : m[3]} among the bodies (${[...new Set([...bodies(), ...caseBodies(P)])].join(', ') || 'none yet'}).`, understood: ops.length > 0 };
     const mode = m[1] === 'intersect' ? 'intersect' : 'union';
     ops.push({ op: 'add_feature', feature: { type: 'combine', name: uniq(P, taken, mode === 'union' ? 'Union' : 'Intersect'), body: a, tool: b, mode } }); said.push(`${mode === 'union' ? 'joined' : 'intersected'} ${a} and ${b}`);
   }
@@ -138,7 +138,7 @@ export function planTools(text, project) {
   }
   if ((m = t.match(/\bstack\s+(?:the\s+)?([\w-]+)\s+(?:on top of|on|onto|above)\s+(?:the\s+)?([\w-]+)/)) || (m = t.match(/\balign\s+(?:the\s+)?([\w-]+)\s+(?:to|with)\s+(?:the\s+)?([\w-]+)/))) {
     const a = findBody(P, t, m[1]), b = findBody(P, t, m[2]);
-    if (!a || !b) return { ops, say: `I could not find ${!a ? m[1] : m[2]} among the bodies (${bodies().join(', ') || 'none yet'}).`, understood: ops.length > 0 };
+    if (!a || !b) return { ops, say: `I could not find ${!a ? m[1] : m[2]} among the bodies (${[...new Set([...bodies(), ...caseBodies(P)])].join(', ') || 'none yet'}).`, understood: ops.length > 0 };
     const stack = /\bstack\b/.test(t);
     ops.push({ op: 'add_feature', feature: { type: 'align', name: uniq(P, taken, stack ? 'Stack' : 'Align'), body: a, to: b, axes: stack ? 'z' : 'xy', mode: stack ? 'stack' : 'center' } }); said.push(`${stack ? 'stacked' : 'aligned'} ${a} ${stack ? 'on' : 'with'} ${b}`);
   }
@@ -146,6 +146,9 @@ export function planTools(text, project) {
   if (!ops.length) return null;
   const named = [...bodies(), ...sketches().map((x) => x.name)].flatMap((n) => { const x = word(n).exec(t); return x ? [[x.index, x.index + x[0].length]] : []; }); // "Body 2" is a name, not a size
   const left = [...t.matchAll(/(?<![\w.-])\d+(?:\.\d+)?(?!\w)(?:\s*(?:mm|°|deg\w*))?/g)].filter((x) => ![...used, ...named].some(([a, b]) => x.index >= a && x.index < b)).map((x) => x[0].trim());
-  if (left.length) return refuse(`I could not tell what ${left.map((x) => `"${x}"`).join(' and ')} is for, so nothing was changed. Say one thing at a time, like "round the top edges 2 mm".`);
+  // every word that says something was used, or is asked about: "near the hinge" is not something these tools can do
+  let words = t; for (const [a, b] of named) words = words.slice(0, a) + ' '.repeat(b - a) + words.slice(b);
+  left.push(...unreadWords(words.replace(/(?<![\w.-])\d+(?:\.\d+)?\s*(?:mm\b|°|deg\w*)?/g, ' '), TOOL_WORDS));
+  if (left.length) return refuse(`I could not tell what ${left.map((x) => `"${x}"`).join(' and ')} ${left.length > 1 ? 'are' : 'is'} for, so nothing was changed. Say one thing at a time, like "round the top edges 2 mm".`);
   return { ops, say: `${said[0][0].toUpperCase()}${said.join(', ').slice(1)}.`, understood: true };
 }

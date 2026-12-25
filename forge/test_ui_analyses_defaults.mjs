@@ -90,7 +90,7 @@ assert.ok(grid.length > 0, 'the grid note says what was chosen and whether it se
 
 // Strength: fixed base and the 1 m drop
 const str = await runKind('structural', 'strength', { timeout: 600000 });
-assert.match(str.text, /^Strength: (it survives a 1 m drop onto its flat side|at risk)/);
+assert.match(str.text, /^Strength: (it survives a 1 m drop onto its bottom|at risk)/);
 { // r15: every row of the FIELDS list shows its name (a long grid line squeezed it to 0 px), and no two rows read the same
   const rows = await page.evaluate(() => [...document.querySelectorAll('#an-result [data-frow]')].map((r) => { const n = r.querySelector('.nm'); return { name: n.textContent, w: n.getBoundingClientRect().width, text: r.innerText.replace(/\s+/g, ' ').trim() }; }));
   assert.ok(rows.length >= 2, 'Strength lists its fields');

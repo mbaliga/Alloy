@@ -4,11 +4,8 @@
 import { zipStore } from './zip-store.js';
 import { bedSize, plateSize } from '../../packages/core/src/tokens.js';
 
-/** Named print orientations: the direction (in the body's own frame) of the face that goes down on the bed. */
-export const ORIENT_DOWN = {
-  rear: [1, 0, 0], front: [-1, 0, 0], top: [0, 0, 1], bottom: [0, 0, -1], left: [0, -1, 0], right: [0, 1, 0],
-};
-export const ORIENT_LABEL = { auto: 'largest flat face down', asbuilt: 'as modelled', rear: 'rear face down', front: 'front face down', top: 'top face down', bottom: 'bottom face down', left: 'left face down', right: 'right face down' };
+export { ORIENT_LABEL, largestFlatFace, resolveOrient, caseOrient } from '../../packages/core/src/print-orient.js';
+import { resolveOrient } from '../../packages/core/src/print-orient.js';
 
 const norm = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
 
@@ -31,48 +28,6 @@ export function signedVolume(pos, idx) {
     s += pos[a] * (pos[b + 1] * pos[c + 2] - pos[b + 2] * pos[c + 1]) - pos[a + 1] * (pos[b] * pos[c + 2] - pos[b + 2] * pos[c]) + pos[a + 2] * (pos[b] * pos[c + 1] - pos[b + 1] * pos[c]);
   }
   return s / 6;
-}
-
-/**
- * The outward direction of the largest planar face that can rest on a bed (every vertex lies behind it). Null when the mesh has none.
- * Triangles are grouped by plane (normal rounded to 0.001, offset to 0.01 mm), so a face made of many triangles counts as one.
- */
-export function largestFlatFace(pos, idx) {
-  const groups = new Map();
-  for (let t = 0; t < idx.length; t += 3) {
-    const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
-    const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
-    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz);
-    if (l < 1e-12) continue;
-    const area = l / 2; nx /= l; ny /= l; nz /= l;
-    const d = nx * pos[a] + ny * pos[a + 1] + nz * pos[a + 2], key = `${Math.round(nx * 1000)},${Math.round(ny * 1000)},${Math.round(nz * 1000)},${Math.round(d * 100)}`;
-    const g = groups.get(key); if (g) g.area += area; else groups.set(key, { n: [nx, ny, nz], d, area });
-  }
-  const top = [...groups.values()].sort((p, q) => q.area - p.area).slice(0, 40);
-  const tol = 0.02;
-  for (const g of top) {
-    let ok = true;
-    for (let i = 0; i < pos.length; i += 3) if (g.n[0] * pos[i] + g.n[1] * pos[i + 1] + g.n[2] * pos[i + 2] > g.d + tol) { ok = false; break; }
-    if (ok) return { n: g.n, area: g.area };
-  }
-  return null;
-}
-
-/** The orientation this body prints in: { orient, down:[x,y,z], label, source: 'setting' | 'enclosure' | 'default' }. */
-export function resolveOrient(project, body, mesh) {
-  const set = project && project.bodies && project.bodies[body.name] && project.bodies[body.name].print;
-  let o = set && set.orient, source = 'setting';
-  const enc = ((project && project.features) || []).find((f) => f.type === 'enclosure' && !f.suppressed && ((f.body || 'Shell') === body.name));
-  if (!o && enc) { // the enclosure template's shell stands on its rear face: the template's own print-up direction (default -x) points up
-    const up = (enc.spec && enc.spec.print && enc.spec.print.up) || [-1, 0, 0];
-    return { orient: 'rear', down: up.map((v) => -v), label: ORIENT_LABEL.rear, source: 'enclosure' };
-  }
-  if (!o) { o = 'auto'; source = 'default'; }
-  if (Array.isArray(o) && o.length === 3) return { orient: 'custom', down: norm(o), label: 'custom', source };
-  if (o === 'asbuilt') return { orient: o, down: [0, 0, -1], label: ORIENT_LABEL.asbuilt, source };
-  if (ORIENT_DOWN[o]) return { orient: o, down: ORIENT_DOWN[o], label: ORIENT_LABEL[o], source };
-  const f = largestFlatFace(mesh.pos, mesh.idx);
-  return f ? { orient: 'auto', down: f.n, label: ORIENT_LABEL.auto, source } : { orient: 'auto', down: [0, 0, -1], label: 'as modelled (no flat face found)', source };
 }
 
 /** Rotated copy of the mesh with its lowest point on z = 0 and its footprint corner at the origin. Winding is made outward. */

@@ -4,6 +4,7 @@
 //   buildReportHtml({ name, when, kernel, images:[{id,label,src}], ghost, card, size, heat, conditions, analyses, warnings, space?, subject? }) -> string
 //   space: a space report (src/space-report.js) adds Summary, Space and clearances, and Assumptions
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+import { SIDE_AXES } from '../../packages/core/src/sides.js';
 import { fmtLen, LEN } from './units.js';
 import { checkLabel, detailLabel } from '../../packages/core/src/labels.js';
 let UNIT = { len: 'mm', dec: 1 }; // set per report from the project's units; geometry is always mm
@@ -61,7 +62,7 @@ const table = (head, rows, cls = []) => `<table><thead><tr>${head.map((t, i) => 
 const tr = (cells, cls = '') => `<tr${cls ? ` class="${cls}"` : ''}>${cells.join('')}</tr>`;
 const td = (v, cls = '') => `<td${cls ? ` class="${cls}"` : ''}>${v}</td>`;
 
-const SIDE_NAME = { '-x': 'front -x', '+x': 'rear +x', '-y': 'floor -y', '+y': 'top +y', '-z': 'side -z', '+z': 'side +z', between: 'between the parts' };
+const SIDE_NAME = { ...Object.fromEntries(Object.entries(SIDE_AXES.case).map(([w, d]) => [d, `${w} ${d}`])), between: 'between the parts' };
 const mtag = (m) => (m ? ` <span class="m ${esc(m)}">${esc(m)}</span>` : '');
 const mm3 = (v) => (Number.isFinite(+v) ? `${Math.round(+v).toLocaleString('en')} mm³` : '–');
 const mmv = (v) => (Number.isFinite(+v) ? `${(Math.round(+v * 100) / 100).toFixed(2)} mm` : '–');

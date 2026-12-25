@@ -1,7 +1,7 @@
 // Lengths in a sentence, whatever unit they are said in. The rules read millimetres; these put every length in them. Pure text functions.
 export const N = '(\\d+(?:\\.\\d+)?|\\.\\d+)', LEN = '(mm|millimet(?:er|re)s?|cm|centimet(?:er|re)s?|m|met(?:er|re)s?|in|inch(?:es)?|ft|feet|foot|"|\')';
 export const TO_MM = (n, u) => { const s = String(u || 'mm').toLowerCase(); return +n * (/^mm|^milli/.test(s) ? 1 : /^c/.test(s) ? 10 : /^i|"/.test(s) ? 25.4 : /^f|'/.test(s) ? 304.8 : 1000); };
-const END = `(?![a-z/])(?!\\s+(?:the|a|an|x|y|z|it|this|that|each|every|all|my|total|rows?|pet-?g|pla|abs|asa|nylon)\\b)`; // "4 in y", "2 in the lid" and "2 m/s" are no lengths
+const END = `(?![a-z/])(?!\\s+(?:the|a|an|x|y|z|it|this|that|each|every|all|my|total|rows?|pet-?g|pla|abs|asa|nylon|tpu|plastic|alumini?um|steel|polycarbonate|front|both|one|two|case|(?:light |dark |pale |deep |matte? )?(?:red|orange|yellow|green|blue|navy|teal|cyan|turquoise|purple|violet|pink|magenta|brown|beige|cream|white|black|gr[ae]y|silver|gold|olive|lime|maroon))\\b)`; // "4 in y", "2 in the lid", "20 in red" and "2 m/s" are no lengths
 const UNIT = `(?:${LEN}${END})`, dec = (v) => String(+(+v).toFixed(4));
 const PARTS = { half: 0.5, quarter: 0.25, eighth: 0.125 };
 /** "2 by 1 inch" -> "50.8 mm by 25.4 mm", "1/4 in" -> "6.35 mm", "half an inch" -> "12.7 mm". metres: also "0.1 m" (a drop height is left as it was said). */

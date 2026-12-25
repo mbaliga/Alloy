@@ -8,8 +8,10 @@ import { stationsForAI } from '../../packages/core/src/enclosure-stations.js';
 import { boardPart } from '../../packages/core/src/analysis/defaults.js';
 import { autoRows } from '../../packages/core/src/vent-rows.js';
 import { densityText, massOf } from '../../packages/core/src/weight.js';
-import { findPartIn } from './part-words.js';
-import { N, LEN, TO_MM } from './word-lengths.js';
+import { findPartIn, manyParts } from './part-words.js';
+import { N, LEN, TO_MM, sizesIn, applyChange, findNamed, flat, CASE, sideOf, frameOfProject } from './read-words.js';
+import { coloursIn } from './case-words.js';
+import { COMPACT_ANY } from './compact-words.js';
 
 const r1 = (v) => Math.round(v * 10) / 10, r2 = (v) => Math.round(v * 100) / 100, S = (v) => String(r2(v));
 const encOf = (P) => ((P && P.features) || []).find((f) => f.type === 'enclosure' && !f.suppressed);
@@ -36,8 +38,8 @@ export function readSentence(raw) {
 }
 
 // ───────── the case bodies a request is about
-const CASE = '(?:enclosure|case|housing|box|shell)', LID = /\b(?:lid|cap|cover|top half)\b/;
-function caseBodies(P) {
+const LID = /\b(?:lid|cap|cover|top half)\b/;
+export function caseBodies(P) {
   const e = encOf(P); if (!e) return [];
   const made = madeBodies(P); return [e.body || 'Shell', e.capBody || 'Cap'].filter((n, i, a) => made.has(n) && a.indexOf(n) === i);
 }
@@ -49,21 +51,15 @@ function targets(t, P) {
   return cb.length ? cb : names.length === 1 ? names : [];
 }
 
-// ───────── colours
-const COLOURS = { red: 'c0392b', orange: 'e67e22', yellow: 'f1c40f', green: '2e9e5b', blue: '2f6fd0', navy: '1f3a68', teal: '1a8f8a', cyan: '25b5c8', turquoise: '2ec4b6', purple: '7d4bc4', violet: '8e5bd6', pink: 'e77fa6', magenta: 'c2388b', brown: '7a5236', beige: 'd8c8a4', cream: 'ece2c6', white: 'f2f2f0', black: '1d1f21', gray: '8a8f94', grey: '8a8f94', silver: 'b9bec4', gold: 'c9a227', olive: '7d7a2e', lime: '9bd32f', maroon: '7b2230' };
-const COLOUR = new RegExp(`\\b(?:(light|pale|dark|deep)\\s+)?(${Object.keys(COLOURS).join('|')})\\b|#([0-9a-f]{6})\\b`);
-const shade = (hex, how) => (!how ? hex : [0, 2, 4].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16), to = /light|pale/.test(how) ? 255 : 0; return Math.round(v + (to - v) * 0.4).toString(16).padStart(2, '0'); }).join(''));
-
+// ───────── materials
 const MATERIALS = [[/\bpetg\b/, 'petg', 'PETG'], [/\bpla\b/, 'pla', 'PLA'], [/\basa\b/, 'asa', 'ASA'], [/\babs\b/, 'abs', 'ABS'], [/\b(?:nylon|pa ?12)\b/, 'pa12', 'PA12'], [/\b(?:polycarbonate|pc)\b/, 'pc', 'PC'], [/\balumini?um\b/, 'al6061', 'aluminium 6061'], [/\bstainless(?: steel)?\b/, 'stainless-304', 'stainless steel 304']];
 
 // ───────── sizes: x = length, z = width, y = height of the enclosure frame
-const AXES = [['length', /\b(?:long|longer|length|short|shorter)\b/], ['width', /\b(?:wide|wider|width|narrow|narrower)\b/], ['height', /\b(?:tall|taller|high|higher|height|low|lower|deep|deeper|depth|flatter)\b/]];
-const LESS = /\b(?:shorter|narrower|lower|flatter)\b/, MORE = /\b(?:longer|wider|taller|higher|deeper)\b/;
 /** Outer size of the designed case from its own table: { length, width, height, stations }. */
 export function caseSize(P) {
   const st = stationsForAI(P), e = encOf(P); if (!st || !e) return null;
-  const s = st.stations, cap = (e.architecture || 'sleeve') === 'sleeve' && e.cap !== 'none' ? fieldValue(P, (e.spec.cap || {}).thickness, 0) : 0;
-  return { length: r2(s[s.length - 1].x_mm - s[0].x_mm + cap), width: r2(2 * Math.max(...s.map((q) => Math.max(q.half_width_bottom_mm, q.half_width_top_mm)))), height: r2(Math.max(...s.map((q) => q.y_top_mm)) - Math.min(...s.map((q) => q.y_bottom_mm))), stations: s };
+  const s = st.stations; // the rear cap sits flush inside the opening, so it adds no length
+  return { length: r2(s[s.length - 1].x_mm - s[0].x_mm), width: r2(2 * Math.max(...s.map((q) => Math.max(q.half_width_bottom_mm, q.half_width_top_mm)))), height: r2(Math.max(...s.map((q) => q.y_top_mm)) - Math.min(...s.map((q) => q.y_bottom_mm))), stations: s };
 }
 function sizeOps(P, axis, by, size) {
   const e = encOf(P), tab = e.spec.stations[e.style === 'bullet' ? 'bullet' : e.style === 'organic' && e.spec.stations.organic ? 'organic' : 'monolith'] || [];
@@ -74,10 +70,18 @@ function sizeOps(P, axis, by, size) {
   if (axis === 'width') return size.stations.map((q) => ({ i: q.i, half_width_bottom_mm: r2(q.half_width_bottom_mm + by / 2), half_width_top_mm: r2(q.half_width_top_mm + by / 2) }));
   return size.stations.map((q) => ({ i: q.i, y_top_mm: r2(q.y_top_mm + by) }));
 }
+// "the antenna is 20 mm long", "add a cylinder 20 mm tall": the size of something else is never put on the case
+const WHOLE = new RegExp(`^(?:it|this|that|everything|whole|entire|overall|total|outer|outside|thing|design|size|body|dimensions?|length|width|height|depth|new|make|want|need|be|is|to|at|by|of|about|around|exactly|least|most|sure|certain|more|than|less|no|not|up|max|maximum|min|minimum|under|below|another|extra|bit|little|so|now|and|with|but|also|then|just|set|change|increase|decrease|reduce|raise|lower|extend|shrink|grow|stretch|widen|lengthen|shorten|the|a|an|my|its|keep|get|have|has|give|i|we|us|me|should|must|would|like|enclosure|case|casing|housing|box|shell|pcb|lid|cap|cover|bottom|top|floor|cut|trim|take|add|from|off|on|in|for|which|x|mm|long|wide|high|tall|deep|if|possible|please|again|\\d+(?:\\.\\d+)?|front|back|rear|left|right|side|end)$`);
+function sizedThing(t, q, P) {
+  const before = t.slice(0, q.index).split(/[,;]|\b(?:and|but|with|then)\b/).pop().trim().split(/\s+/).filter(Boolean), after = /^\s+(?!and\b|or\b)([a-z][\w-]*)/.exec(t.slice(q.index + q.text.length)), names = [...bodyNames(P)].map((n) => flat(n)), strange = (w) => !WHOLE.test(w) && !names.includes(flat(w)) && !/^qz[a-z]$/.test(w) && !COMPACT_ANY.test(w) && !/^(?:rugged|sturdy|roomy|snap|fit|compact|plain|square|honeycomb|organic|smooth|tapered|red|black|white|blue|green|clamshell|sleeve|two-part|design|redesign|build|create|enclosures?|at)$/.test(w);
+  if (/^add\b/.test(before.join(' ')) && !/\b(?:to|from)\b/.test(q.text)) { const w = before.slice(1).filter(strange); return w.join(' ') || (after && !WHOLE.test(after[1]) ? after[1] : after ? after[1] : 'a new thing'); }
+  const w = before.filter(strange); if (w.length) return w.join(' ');
+  return after && strange(after[1]) ? after[1] : null;
+}
 /** The body a name in a request means: its own name, or "the lid", "the case". */
 export function bodyCalled(P, name) {
   const n = String(name || '').toLowerCase().trim(), cb = caseBodies(P);
-  return [...madeBodies(P)].find((b) => b.toLowerCase() === n) || (cb.length > 1 && /^(lid|cap|cover)$/.test(n) ? cb[1] : cb.length && new RegExp(`^${CASE}$`).test(n) ? cb[0] : null);
+  return [...madeBodies(P)].find((b) => b.toLowerCase() === n) || (cb.length > 1 && /^(lid|cap|cover)$/.test(n) ? cb[1] : cb.length && new RegExp(`^(?:${CASE}|base)$`).test(n) ? cb[0] : null);
 }
 /** The one box a body is made of, when it is that simple: its size can be set directly. */
 function plainBox(P, t) {
@@ -87,15 +91,15 @@ function plainBox(P, t) {
 }
 
 /** The thing a power is said of ("the chip draws 2 W" -> "chip"), or '' when it is the board or the whole device. */
-function heatOf(t, pw) {
-  const before = t.slice(0, pw.index), after = t.slice(pw.index + pw[0].length), m = /(?:^|[,;]|\band\b)\s*(?:the |my |our )?([a-z][\w -]*?)\s+(?:draws?|uses?|consumes?|dissipates?|burns?|gives? off|puts? out|makes?|runs? at|is)\s+(?:about |around |up to |some )?$/.exec(before) || /^\s*(?:of (?:heat|power)\s+)?(?:in|on|for|from|into|to)\s+(?:the |my |our )?([a-z][\w -]*?)\s*(?:$|[,;]|\band\b)/.exec(after);
+function heatOf(t, pw, again = 0) {
+  const before = t.slice(0, pw.index), after = t.slice(pw.index + pw[0].length), m = /(?:^|[,;]|\band\b)\s*(?:the |my |our )?([a-z][\w -]*?)\s+(?:draws?|uses?|consumes?|dissipates?|burns?|gives? off|puts? out|makes?|runs? at|is)\s+(?:about |around |up to |some )?$/.exec(before) || /^\s*(?:of (?:heat|power)\s+)?(?:in|on|for|from|into|to)\s+(?:the |my |our )?([a-z][\w -]*?)\s*(?:$|[,;]|\band\b)/.exec(after) || again && /^\s*(?:the |my )?([a-z][\w -]*?)\s+$/.exec(before.split(/[,;]|\band\b/).pop());
   const who = m ? m[1].trim() : ''; return /^(?:how|what|why|when|if|does|will)\b|^(?:|it|this|that|he|she|they|we|you|i|(?:whole |entire |full |main )?(?:board|pcb|circuit|electronics|device|thing|product|unit|system|design|assembly|power|heat|consumption|total|everything|all|enclosure|case|pi|box))$/.test(who) ? '' : who;
 }
 /**
- * planDirect(text, project, { bodies, focus }) -> { ops, said: [..], notes: [..], run, rest } | null. `rest` is the text without what was read here (the design and analysis
- * rules get it). bodies: the built bodies [{ name, volume, bbox }] for the questions; focus(text, focus): local-focus.js planFocus, for one opening and the vents.
+ * planDirect(text, project, { bodies, focus, question, fresh }) -> { ops, said: [..], notes: [..], run, rest } | null. `rest` is the text without what was read here (the design and analysis
+ * rules get it). bodies: the built bodies [{ name, volume, bbox }] for the questions; focus(text, focus): local-focus.js planFocus, for one opening and the vents. fresh: the case is made by this very sentence.
  */
-export function planDirect(text, P, { bodies = [], focus = null, question = false } = {}) {
+export function planDirect(text, P, { bodies = [], focus = null, question = false, fresh = false } = {}) {
   let t = ` ${text} `; const ops = [], said = [], notes = [], e = encOf(P); let run = null, hit = false, failed = false;
   const cut = (m) => { hit = true; t = t.replace(m, ' '); }, no = (why, all = false) => { hit = true; failed = true; notes.push(why); if (all) t = ' '; }; // all: what is left of the sentence is about the same thing
   const inCase = caseBodies(P), shell = inCase[0];
@@ -115,28 +119,31 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
     if (/\bcolou?r\b/.test(t) && tg.length) return { answer: tg.map((n) => `${n}: ${((P.bodies || {})[n] || {}).color || 'the default colour'}`).join(', ') + '.' };
   }
 
-  if (!question) {
-    // delete: the case and what stands on it, or one body
-    const del = new RegExp(`\\b(?:delete|remove|get rid of|scrap|discard|throw away)\\s+(?:the |my |this |that |whole |entire )*(${CASE}|(?:${[...madeBodies(P)].map((n) => n.toLowerCase().replace(/[^a-z0-9 ]/g, '\\$&')).join('|') || 'zz9'})|lid|cap|cover|vents?|vent slots|ventilation)\\b`).exec(t);
-    if (del) {
-      const w = del[1], one = [...madeBodies(P)].find((n) => n.toLowerCase() === w) || (/^(lid|cap|cover)$/.test(w) && inCase[1]) || undefined;
-      const kill = (names, label) => {
-        const fs = P.features.filter((f) => names.includes(f.body) || names.includes(f.wall) || f.type === 'split' && names.includes(f.other));
-        if (!fs.length) return no(`There is no ${w} to delete.`);
-        const o = fs.slice().reverse().map((f) => ({ op: 'remove_feature', id: f.id })); try { applyOps(P, o, { actor: 'user' }); } catch (x) { return no(`Nothing was deleted: ${plainErr(x)}.`); }
-        cut(del[0]); ops.push(...o); said.push(`deleted ${label} (${fs.length} step${fs.length === 1 ? '' : 's'})`);
-      };
-      if (/^vent/.test(w)) { const rows = P.features.filter((f) => autoRows(P).some((x) => x.f === f) || f.type === 'slot' && f.op === 'cut' && /vent/i.test(f.name || '')); if (!rows.length) no('There are no vents to remove.'); else { cut(del[0]); ops.push(...rows.map((f) => ({ op: 'remove_feature', id: f.id }))); said.push('removed the vents'); } }
-      else if (e && (one ? one === shell : new RegExp(`^${CASE}$`).test(w))) kill(inCase, 'the case');
-      else if (one) { if (e && one === inCase[1]) { if ((e.architecture || 'sleeve') === 'sleeve') { cut(del[0]); ops.push({ op: 'update_feature', id: e.id, set: { cap: 'none' } }); said.push(`${one} left out, so the rear is open`); } else no(`${one} is half of this case, so it cannot be left out.`); } else kill([one], one); }
-      else no(`There is no ${w} to delete.`);
-    }
+  // a drop first: its height is no height of the case
+  t = t.replace(/\bdrop (the |its )?(?=(?:height|width|length|walls?|wall thickness|clearance|size)\b[^,;]*\b(?:by|to)\b)/, 'reduce $1');
+  const drop = new RegExp(`\\b(?:drop\\w*|fall\\w*|fell)\\b[^.;]*?${N}\\s*${LEN}(?![a-z])(?:\\s*(?:high|height|tall|up|above[\\w ]*))?|(?:height of\\s+)?${N}\\s*${LEN}\\s*(?:high\\s+)?(?:drops?|falls?)\\b(?: (?:test|height))?`).exec(t);
+  if (drop) {
+    const m = TO_MM(drop[1] || drop[3], drop[2] || drop[4]) / 1000; cut(drop[0]); t = t.replace(/\b(?:test|make|set|run)\s*(?:an?|the)?\s*$/, ' ');
+    if (!(m >= 0.01 && m <= 100)) no(`A drop can be from 0.01 to 100 m, not ${m}.`);
+    else { const on = /\b(?:(?:lands?|landing|falls?)\s+)?(?:on|onto)\s+(?:its|the)\s+(top|bottom|underside|front|back|rear|left|right)(?:\s+(?:side|face|end))?\b|\b(top|bottom|front|back|rear|left|right)\s+(?:side\s+|face\s+)?(?:first|down)\b/.exec(t), side = on ? on[1] || on[2] : null; if (on) cut(on[0]); const ID = 'xyz.mdhv.structural', { assumed_preset, ...cur } = ((P.ext || {})[ID] || {}).settings || {}; void assumed_preset; ops.push({ op: 'ext_set', id: ID, key: 'settings', value: { ...cur, preset: 'drop', drop_m: +m.toFixed(3), ...(side ? { preset_dir: sideOf(side, frameOfProject(P)) } : cur.preset_dir ? {} : { preset_dir: e ? '-y' : '-z' }) } }); said.push(`a drop from ${+m.toFixed(3)} m${side ? ` onto its ${side}${/left|right/.test(side) ? ' side' : ''}` : ''}`); run = 'structural'; }
+  }
 
-    // colour
-    for (let k = 0, col; k < 4 && (col = COLOUR.exec(t)) && !/\b(?:led|leds|light pipe|wires?|cables?)\b/.test(t); k++) {
-      const parts = t.split(/,|\band\b/), own = parts.find((x) => x.includes(col[0])), where = targets(own, P), done = ops.filter((o) => o.op === 'set_body_color').map((o) => o.body), tg = (where.length ? where : targets(t, P)).filter((b) => !done.includes(b)), hex = '#' + (col[3] || shade(COLOURS[col[2]], col[1]));
-      if (!tg.length) { t = t.replace(col[0], ' '); no(madeBodies(P).size ? `Which body should be ${col[0]}? Name one of ${[...madeBodies(P)].slice(0, 5).join(', ')}.` : 'There is no body to colour yet.'); }
-      else { cut(col[0]); t = t.replace(/\b(?:colou?r(?:ed)?|paint(?:ed)?|dye)\b/g, ' ').replace(LID, ' '); for (const b of tg) ops.push({ op: 'set_body_color', body: b, color: hex }); said.push(`${tg.join(' and ')} ${col[0]}`); }
+  if (!question) {
+    // colour: each one goes to the noun it is said of, and only bodies take one
+    const names = [...madeBodies(P)].map((n) => n.toLowerCase().replace(/[^a-z0-9 ]/g, '\\$&')), cols = coloursIn(t, [...names, CASE, 'lid', 'cap', 'cover', 'body', 'walls?', 'base', 'bottom half', 'top half', 'halves'].join('|')), paint = [], refused = [];
+    for (const c of cols) {
+      if (/^(?:leds?|light|wires?|cables?)$/.test(c.noun)) continue;
+      const own = madeBodies(P).size ? [...madeBodies(P)].find((n) => n.toLowerCase() === c.noun) : null, wide = !c.noun || /^(?:body|walls?|halves)$/.test(c.noun);
+      const to = own ? [own] : wide ? (inCase.length ? inCase : targets('', P)) : /^(?:lid|cap|cover|top half)$/.test(c.noun) ? (inCase.length > 1 ? [inCase[1]] : targets('lid', P)) : /^(?:base|bottom half)$/.test(c.noun) ? inCase.slice(0, 1) : new RegExp(`^${CASE}$`).test(c.noun) ? (inCase.length ? inCase : targets('', P)) : null;
+      if (!to) { refused.push(c); continue; }
+      if (!to.length) { no(madeBodies(P).size ? `Which body should be ${c.word}? Name one of ${[...madeBodies(P)].slice(0, 5).join(', ')}.` : 'There is no body to colour yet.'); t = t.replace(c.word, ' '); continue; }
+      paint.push({ c, to, wide: to.length > 1 });
+    }
+    for (const c of refused) { no(`Only the case and its lid take a colour, so nothing was made ${c.word} for "${c.noun}".`); t = t.replace(c.word, ' ').replace(c.noun, ' '); }
+    if (paint.length) { // the words for one body win over the words for all of them
+      const single = new Set(paint.filter((p) => !p.wide).flatMap((p) => p.to)), done = new Set();
+      for (const p of paint) { const tg = p.to.filter((b) => (!p.wide || !single.has(b)) && !done.has(b)); cut(p.c.word); if (!tg.length) continue; for (const b of tg) { done.add(b); ops.push({ op: 'set_body_color', body: b, color: p.c.hex }); } said.push(`${tg.join(' and ')} ${p.c.word}`); }
+      t = t.replace(/\b(?:colou?r(?:ed)?|paint(?:ed)?|dye|matte?|glossy)\b/g, ' ').replace(LID, ' '); if (!P.features.length) t = t.replace(LID, ' ');
     }
 
     // material
@@ -144,81 +151,106 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
     if (mat) { const tg = targets(t, P); if (!tg.length) no('There is no body to give a material yet.'); else { cut(mat[0]); t = t.replace(/\b(?:material|plastic|print(?:ed)?|out of|made (?:of|from))\b/g, ' '); for (const b of tg) ops.push({ op: 'set_body_material', body: b, material: mat[1] }); said.push(`${tg.join(' and ')} in ${mat[2]}`); } }
 
     // one opening: "make the usb port bigger"
-    const OPEN = /\b(?:ports?|openings?|connectors?|sockets?|jacks?|cut-?outs?|usb(?:[- ]?c)?|hdmi|ethernet)\b/, CHANGE = /\b(?:bigger|larger|wider|taller|smaller|narrower|tighter|close[ds]?|cover|seal|enlarge|widen|shrink|reopen|restore)\b/;
-    if (e && focus && OPEN.test(t) && CHANGE.test(t)) {
-      const cs = ((P.pcb || {}).components || []).filter((c) => c.opening), phrase = t.replace(CHANGE, ' ').replace(new RegExp(`${N}\\s*${LEN}\\b`), ' ').replace(/\b(?:make|the|a|an|by|ports?|openings?|connectors?|sockets?|jacks?|cut-?outs?|hole|for|to|of|please|all|every)\b/g, ' ').trim();
-      const f = phrase ? findPartIn(P, phrase) : { none: true }, words = phrase.split(' ').filter(Boolean), byName = cs.filter((c) => words.length && words.every((w) => c.name.toLowerCase().includes(w.replace(/s$/, ''))));
-      const pick = byName.length ? byName : phrase || cs.length === 1 || !/\b(?:ports|openings|connectors)\b/.test(t) ? cs.length === 1 && !phrase ? cs : [] : cs, asset = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly');
-      if (f.i != null && !byName.length) no(`${f.name} has no opening to change.`, true);
-      else if (!pick.length || pick.length > 1 && phrase) no(`Which opening? ${pick.length ? `"${phrase}" fits ${pick.map((c) => c.name).join(', ')}` : phrase ? `None is called "${phrase}": there is ${cs.map((c) => c.name).join(', ') || 'none'}` : `There is ${cs.map((c) => c.name).join(', ') || 'none'}`}. No opening was changed.`, true);
+    const KINDS = '(?:ports?|openings?|connectors?|sockets?|jacks?|cut-?outs?)', OPEN = new RegExp(`\\b(?:${KINDS}|usb(?:[- ]?c)?|hdmi|ethernet)\\b`), CHANGE = /\b(?:bigger|larger|wider|taller|smaller|narrower|tighter|close[ds]?|cover|seal|fill|enlarge|widen|shrink|reopen|restore|increase|decrease|reduce)\b/;
+    const plainly = t.replace(/\b(?:without|no)\b[^,;]*/g, ' '); // "smaller without the hdmi connector" is no request about its opening
+    const inWall = ((P.pcb || {}).components || []).filter((c) => c.opening), sized = e && new RegExp(`\\b(?:the |my )?(.*?)\\b${KINDS}\\s+(?:to |to be )?${N}\\s*mm\\s*(wide|tall|high|long|across)?\\b`).exec(t);
+    if (e && focus && (OPEN.test(plainly) || /\b(?:close|seal|reopen|restore)\b/.test(plainly) && inWall.some((c) => plainly.includes(flat(c.name)))) && (CHANGE.test(plainly) || sized)) {
+      const phrase = t.replace(CHANGE, ' ').replace(new RegExp(`${N}\\s*${LEN}\\b`), ' ').replace(new RegExp(`\\b(?:make|the|a|an|by|${KINDS}|hole|for|to|of|please|all|every|wide|tall|high|long|across|up|off|size)\\b`, 'g'), ' ').replace(/\s+/g, ' ').trim(), plural = /\b(?:ports|openings|connectors|sockets|jacks|cut-?outs)\b/.test(t);
+      const had = findNamed(((P.pcb || {}).components || []).filter((c) => c.opening || ((P.pcb.portOverrides || {})[c.name] || {}).remove), phrase), f = phrase ? findPartIn(P, phrase) : { none: true }, asset = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly');
+      const each = !had.one && !had.many && /\band\b|,/.test(phrase) ? phrase.split(/\s*(?:,|\band\b)\s*/).filter(Boolean).map((q) => findNamed(inWall, q).one) : [], pick = had.one ? [had.one] : each.length > 1 && each.every(Boolean) ? each : phrase ? had.many || [] : plural || inWall.length === 1 ? inWall : [];
+      if (f.i != null && !pick.length) no(`${f.name} has no opening to change.`, true);
+      else if (!pick.length || pick.length > 1 && !plural && pick !== each) no(`Which opening? ${pick.length ? `"${phrase}" fits ${pick.map((c) => c.name).join(', ')}` : phrase ? `None is called "${phrase}": there is ${inWall.map((c) => c.name).join(', ') || 'none'}` : `There is ${inWall.map((c) => c.name).join(', ') || 'none'}`}. No opening was changed.`, true);
+      else if (sized && !CHANGE.test(t)) no(`An opening follows its connector, so it has no size of its own. Say how much bigger, like "make the ${flat(pick[0].name)} opening 1 mm bigger". No opening was changed.`, true);
       else {
-        let Q = P; const got = [];
-        for (const c of pick) { const i = Q.assets[asset].parts.findIndex((p) => p.name === c.name || p.name.replace(/[^A-Za-z0-9_ -]/g, '') === c.name || findPartIn(P, c.name).name === p.name), r = i >= 0 && focus(t.replace(/\b(ports|openings|connectors)\b/g, 'opening').trim(), { kind: 'part', asset, i }, Q); if (r && r.ops && r.ops.length) { ops.push(...r.ops); got.push(c.name); if (pick.length === 1) notes.push(r.say); } }
-        if (got.length) { hit = true; t = ' '; if (pick.length > 1) said.push(`the openings for ${got.join(', ')}`); } else no('That opening could not be changed.', true);
+        let Q = P; const got = [], ask = t.replace(new RegExp(`\\b${KINDS}\\b`, 'g'), 'opening').replace(/\bincrease\b/, 'bigger').replace(/\b(?:decrease|reduce)\b/, 'smaller').trim();
+        let left = ''; for (const c of pick) { const i = c.part ?? -1, r = i >= 0 && focus(/\bopening\b/.test(ask) ? ask : `${ask} opening`, { kind: 'part', asset, i, name: c.name }, Q); if (r && r.ops && r.ops.length) { ops.push(...r.ops); got.push(c.name); left = left || (/Not used: .*\.$/.exec(r.say) || [''])[0]; if (pick.length === 1) notes.push(r.say); } else if (r && r.say && pick.length === 1) { no(r.say, true); return { ops, said, notes, run, rest: '', failed }; } }
+        if (got.length) { hit = true; t = ' '; if (pick.length > 1) { said.push(`${ops.some((o) => o.op === 'set_port' && o.remove) ? 'closed' : 'changed'} the openings for ${got.join(', ')}`); if (left) notes.push(left); } } else no('That opening could not be changed.', true);
       }
     }
+    // "more room around U1", "open J1": as if that part were pointed at
+    const near = e && focus && !hit && (/\b(?:more|less|extra)\s+(?:room|space)\s+(?:inside|within)( )?/.exec(t) || /\b(?:more|less|extra|bigger|smaller|tighter|looser)\b[^,;]*\b(?:room|space|clearance|gap)\s+(?:around|round|about|for|near|by|at)\s+(?:the |my )?([a-z][\w -]*?)\s*$/.exec(t) || /^\s*(?:re-?)?open(?: up)?\s+(?:the |my )?([a-z][\w -]*?)(?:\s+(?:port|opening|connector|socket))?\s*$/.exec(t));
+    if (near) {
+      const who = String(near[1] || '').trim() || 'parts', f = findPartIn(P, who);
+      if (f.i != null) { const r = focus(/\bopen\b/.test(near[0]) ? 'restore the opening' : t.replace(near[0], near[0].replace(/\s+(?:around|round|about|for|near|by|at)\s+.*$/, ' around this')).trim(), { kind: 'part', asset: f.id, i: f.i, name: f.name }, P); if (r && r.handled) { hit = true; ops.push(...(r.ops || [])); notes.push(r.say); t = ' '; } }
+      else if (f.many) no(`Which one? ${manyParts(who, f.many)}. Nothing was changed.`, true);
+      else if (/^(?:all )?(?:the )?(?:parts?|components?|board|pcb|electronics|everything|it)$/.test(who) && !/\bopen\b/.test(near[0])) { const r = focus(t.replace(near[0], /\b(?:less|smaller|tighter)\b/.test(near[0]) ? 'less room inside' : 'more room inside').trim(), { kind: 'body', name: shell }, P); if (r && r.handled) { hit = true; ops.push(...(r.ops || [])); notes.push(r.say); t = ' '; } }
+      else if (!/^(?:it|this|that|all|every\w*|(?:all )?the parts?|parts?|everything|board|components?|inside|electronics)\b/.test(who) && !/\bopen\b/.test(near[0])) no(`There is no part called "${who}", so the space was not changed.`, true);
+    }
     // the vents, thicker or thinner walls: as if the case were pointed at
-    const VENTS = /\b(?:vents?|vent slots?|slots?|ventilation|air holes?)\b/;
-    if (e && focus && shell && VENTS.test(t)) {
+    const VENTS = /\b(?:vents?|vent slots?|slots?|ventilation|air holes?)\b/, side = /\b(?:on|in|through|at|to) (?:the )?(top|bottom|sides?|front|back|rear|left|right|lid|base)\b/.exec(t);
+    const first = fresh && /(?:\b(?:and|with|add|put|give it|cut)\s+)*(?:(\d+)\s+)?(?:some |the )?\b(?:vents?|vent slots?|ventilation|air holes?)\b(?:\s+((?:over|above|near|next to|beside|on|in|at)\s+(?:the\s+)?[\w-]+(?:\s+(?:side|sides|only|half|end))*))?/.exec(t);
+    if (first && !/\b(?:no|without)\s+(?:any\s+|the\s+)?$/.test(t.slice(0, first.index)) && !new RegExp(`${N}\\s*mm`).test(first[0])) {
+      cut(first[0]); if (first[1]) ops.push({ op: 'design_enclosure', vents: +first[1] }); said.push(first[1] ? `${first[1]} vents in each row` : 'vents in the top and the bottom');
+      if (first[2] && !/\b(?:top|bottom|case|enclosure|box|housing|shell)$/.test(first[2])) notes.push(`Vents were not placed "${first[2]}". The first design puts them in the top and the bottom. Tap the case there and say "add vents here".`);
+    } else if (e && focus && shell && VENTS.test(t)) {
       const rows = autoRows(P).map((x) => x.f), w = new RegExp(`${N}\\s*${LEN}\\s*(?:wide\\s+)?vents?\\b|vents?\\b[^.,;]*?${N}\\s*${LEN}\\s*wide\\b`).exec(t);
       if (w && rows.length) { const mm = TO_MM(w[1] || w[3], w[2] || w[4]), most = Math.min(...rows.map((f) => Math.abs(fieldValue(P, f.patD[0], 4.6)))) - 0.8; if (!(mm >= 0.4 && mm <= most)) no(`Vents can be 0.4 to ${S(most)} mm wide at this spacing. They were not changed.`, true); else { cut(w[0]); t = t.replace(VENTS, ' '); for (const f of rows) ops.push({ op: 'update_feature', id: f.id, set: { width: S(mm) } }); said.push(`vents ${S(mm)} mm wide`); } }
-      else if (/\b(?:bigger|larger|wider|smaller|narrower|more|fewer|less|extra|another|longer|shorter)\b/.test(t) && rows.length) { const r = focus(t.trim(), { kind: 'body', name: shell }, P); if (r && r.ops && r.ops.length) { hit = true; ops.push(...r.ops); notes.push(r.say); t = ' '; } }
-      else if (/\b(?:add|with|put|give|cut|more)\b/.test(t) && !/\b(?:no|without)\b/.test(t)) { if (rows.length) no('It already has vents. Say "more vents" or "wider vents".', true); else { cut(VENTS); t = t.replace(/\b(?:add|with|put|give|cut|some|more)\b/g, ' '); ops.push({ op: 'design_enclosure', vents: true }); said.push('vents added'); } }
+      else if (/\b(?:move|shift|turn|rotate|swap)\b/.test(t)) no('Vents cannot be moved in words. Tap the face where you want them and say "add vents here", or "remove the vents from the top".', true);
+      else if (side && rows.length && /\b(?:bigger|larger|wider|smaller|narrower|more|fewer|less|longer|shorter|slimmer|thinner)\b/.test(t)) no('Vents change on every side together from here. Tap one row and say "make these vents bigger" for that row alone.', true);
+      else if (/\b(?:double|twice)\b/.test(t) && rows.length) { cut(/\b(?:double|twice(?: as many)?)\b/); t = t.replace(VENTS, ' '); const n = Math.round(fieldValue(P, rows[0].patN, 5)); ops.push({ op: 'design_enclosure', vents: Math.min(12, 2 * n) }); said.push(`${Math.min(12, 2 * n)} vents in each row`); }
+      else if (/\b(?:bigger|larger|wider|smaller|narrower|more|fewer|less|extra|another|longer|shorter|slimmer|thinner)\b/.test(t) && rows.length) { const r = focus(t.trim().replace(/\b(?:slimmer|thinner)\b/, 'narrower'), { kind: 'body', name: shell }, P); if (r && r.ops && r.ops.length) { hit = true; ops.push(...r.ops); notes.push(r.say); t = ' '; } }
+      else if (/\b(?:add|with|put|give|cut|more)\b/.test(t) && !/\b(?:no|without)\b/.test(t)) { if (rows.length) no('It already has vents. Say "more vents" or "wider vents".', true); else { cut(VENTS); t = t.replace(/\b(?:add|with|put|give|cut|some|more)\b/g, ' '); ops.push({ op: 'design_enclosure', vents: true }); said.push('vents added'); if (side && !/^(?:top|bottom)$/.test(side[1])) notes.push('A design puts them in the top and the bottom. For another side, tap it and say "add vents here".'); } }
     }
     if (e && focus && shell && /\b(?:thicker|thicken|stronger|sturdier|stiffer|thinner)\b/.test(t) && !/\b(?:lid|cap|base|floor|here|compact|slim|small\w*)\b/.test(t) && !new RegExp(`${N}\\s*mm`).test(t) && /\b(?:walls?|it|case|enclosure|shell|housing|thicker|stronger|sturdier|stiffer)\b/.test(t)) {
       const m = /\b(?:thicker|thicken|stronger|sturdier|stiffer)\b/.exec(t);
       if (m) { const r = focus('thicker walls', { kind: 'body', name: shell }, P); if (r && r.ops && r.ops.length) { cut(m[0]); t = t.replace(/\bwalls?\b/, ' '); const { op, asset, clearance, ...o } = r.ops[0]; ops.push({ op, ...o }); said.push(`wall ${o.wall} mm`); } else no(r && r.say ? r.say : 'The walls are as thick as Forge makes them.'); }
     }
-    // "3 mm thick" of a case is its wall
-    const th = new RegExp(`\\b${CASE}\\b[^.,;]*?${N}\\s*mm\\s*thick\\b|\\bit\\b[^.,;]*?${N}\\s*mm\\s*thick\\b`).exec(t);
-    if (e && th) { const w = +(th[1] || th[2]); cut(th[0]); if (w < 1.2 || w > 6) no(`A wall can be 1.2 to 6 mm thick, not ${w}.`); else { ops.push({ op: 'design_enclosure', wall: w }); said.push(`wall ${w} mm`); } }
-
-    // outer sizes: "100 mm long", "2 mm wider", "width to 40 mm"
-    const reSize = new RegExp(`(?:by\\s+)?${N}\\s*${LEN}?\\s*(longer|shorter|wider|narrower|taller|higher|lower|deeper|flatter|long|wide|tall|high|deep)\\b|\\b(longer|shorter|wider|narrower|taller|higher|lower|deeper|flatter)\\s+by\\s+${N}\\s*${LEN}?|\\b(length|width|height|depth)\\s*(?:is|to|of|=|at)?\\s*${N}\\s*${LEN}?`);
-    const subject = /\b(?:walls?|holes?|bosses|standoffs?|text|label|lip|gap|clearance|vents?|slots?|ports?|openings?|button|rib)\b/;
-    for (let k = 0, m; k < 3 && !subject.test(t) && (m = reSize.exec(t)); k++) {
-      const word = m[3] || m[4] || m[7], n = m[1] || m[5] || m[8], u = m[2] || m[6] || m[9], mm = TO_MM(n, u), axis = AXES.find(([, re]) => re.test(word))[0], rel = MORE.test(word) || LESS.test(word);
-      cut(m[0]); if (k === 0) t = t.replace(LID, ' ');
-      const box = !e && plainBox(P, text);
-      if (box) {
-        const q = { length: 0, width: 1, height: 2 }[axis], cur = fieldValue(P, box.size[q]), to = rel ? cur + (LESS.test(word) ? -mm : mm) : mm;
-        if (isLinked(box.size[q])) { no(`The ${axis} of ${box.body} follows "${box.size[q]}": change that parameter.`); continue; }
-        if (!(to > 0)) { no(`${S(to)} mm is not a size.`); continue; }
-        ops.push({ op: 'update_feature', id: box.id, set: { size: box.size.map((v, j) => (j === q ? S(to) : v)) } }); said.push(`${box.body} ${S(to)} mm ${{ length: 'long', width: 'wide', height: 'high' }[axis]}`); continue;
+    // outer sizes: "100 mm long", "2 mm wider", "width to 40 mm", "100 x 50 x 30 mm", "add 5 mm to the length"
+    const subject = /\b(?:walls?|holes?|bosses|standoffs?|text|label|lip|gap|clearance|vents?|slots?|ports?|openings?|button|rib|screws?|feet|corners?|edges?)\b/, box = !e && plainBox(P, text);
+    if (!subject.test(t)) {
+      const list = sizesIn(t), other = !box && list.map((q) => sizedThing(t, q, P)).find(Boolean), ofLid = e && /\b(?:lid|cap|cover)\b/.test(t) && !new RegExp(`\\b${CASE}\\b|\\bit\\b`).test(t);
+      if (other) no(`Sizes in words are for the whole case, so nothing was changed for "${other}".`, true);
+      else if (list.length && ofLid) { for (const q of list) cut(q.text); no('The lid follows the case, so it has no size of its own. Say the size of the case, like "make the case 2 mm wider".'); t = t.replace(LID, ' '); }
+      else for (const q of list) {
+        const { axis } = q, end = axis === 'height' && /(?:^\s*|\b(?:at|on|from) (?:the )?|\bthe )(bottom|top|underside)\b/.exec(t), odd = !box && /\b(?:at|on|from) (?:the )?(left|right|back|rear|front)(?: side| end)?\b/.exec(t); cut(q.text);
+        if (odd && !(axis === 'length' && odd[1] === 'front')) { t = t.replace(odd[0], ' '); no(axis === 'length' ? 'The case grows at its front: the parts go in at the back.' : `The case grows the same on both sides, so nothing was changed on the ${odd[1]} alone.`); continue; }
+        if (end) t = t.replace(end[0], ' ');
+        if (box) {
+          const k = { length: 0, width: 1, height: 2 }[axis], cur = fieldValue(P, box.size[k]), to = applyChange(q, cur, 0), last = ops.find((o) => o.op === 'update_feature' && o.id === box.id);
+          if (isLinked(box.size[k])) { no(`The ${axis} of ${box.body} follows "${box.size[k]}": change that parameter.`); continue; }
+          if (!(to > 0)) { no(`${S(to)} mm is not a size.`); continue; }
+          const size = (last ? last.set.size : box.size).map((v, j) => (j === k ? S(to) : v)); if (last) last.set.size = size; else ops.push({ op: 'update_feature', id: box.id, set: { size } }); said.push(`${box.body} ${S(to)} mm ${{ length: 'long', width: 'wide', height: 'high' }[axis]}`); continue;
+        }
+        const size = e && caseSize(P); if (!size) { no(e ? 'This case has no size table, so its size cannot be set in words.' : 'There is no case or single box to size.'); continue; }
+        const cur = size[axis], to = applyChange(q, cur, 0), by = to - cur, word2 = { length: 'long', width: 'wide', height: 'high' }[axis];
+        if (Math.abs(by) < 0.05) { said.push(q.bound ? `the case is ${S(cur)} mm ${word2}, ${q.bound === 'least' ? 'at least' : 'within'} the ${S(q.mm)} mm asked` : `already ${S(cur)} mm ${word2}`); continue; }
+        if (axis === 'length' && by < 0) { no(`The parts set the length, ${S(cur)} mm now. Say "smaller" to fit closer around them.`); continue; }
+        const low = end && end[1] !== 'top' && q.how === 'by' ? (/\bhigher\b/.test(q.text) ? -1 : 1) * Math.abs(q.mm) : 0; // "2 mm deeper at the bottom": the floor goes down, the top stays
+        const op = { op: 'set_enclosure_stations', stations: low ? size.stations.map((x) => ({ i: x.i, y_bottom_mm: r2(x.y_bottom_mm - low) })) : sizeOps(P, axis, by, size) };
+        try { applyOps(P, [op], { actor: 'user' }); ops.push(op); said.push(`the case is ${S(low ? cur + low : to)} mm ${word2} (was ${S(cur)})${low ? ', the floor moved' : ''}`); } catch (x) { no(`The case stays ${S(cur)} mm ${word2}: ${plainErr(x)}.`); }
       }
-      const size = e && caseSize(P); if (!size) { no(e ? 'This case has no size table, so its size cannot be set in words.' : 'There is no case or single box to size.'); continue; }
-      const cur = size[axis], to = rel ? cur + (LESS.test(word) ? -mm : mm) : mm, by = to - cur, word2 = { length: 'long', width: 'wide', height: 'high' }[axis];
-      if (Math.abs(by) < 0.05) { said.push(`already ${S(cur)} mm ${word2}`); continue; }
-      if (axis === 'length' && by < 0) { no(`The parts set the length, ${S(cur)} mm now. Say "smaller" to fit closer around them.`); continue; }
-      const op = { op: 'set_enclosure_stations', stations: sizeOps(P, axis, by, size) };
-      try { applyOps(P, [op], { actor: 'user' }); ops.push(op); said.push(`the case is ${S(to)} mm ${word2} (was ${S(cur)})`); } catch (x) { no(`The case stays ${S(cur)} mm ${word2}: ${plainErr(x)}.`); }
+      if (list.length) t = t.replace(/\b(?:increase|decrease|reduce|extend|raise|lower|widen|lengthen|shorten|shrink|grow|stretch|cut|trim|overall|total|outside)\b/g, 'change');
+      const how = /\b(?:longer|wider|narrower|taller|deeper|flatter|shorter)\b|\b(?:increase|raise|reduce|decrease|lower|change|set|extend) (?:the |its )?(?:length|width|height|depth)\b|\bless (?:tall|high|wide|long|deep)\b/.exec(t);
+      if (!hit && (e || box) && how) { const w = how[0]; no(`How much ${/^(?:less |[a-z]+er$)/.test(w) ? w : 'should it change'}? Say it with a number, like "2 mm ${/narrow|wid/.test(w) ? (/less|narrow|reduce|decrease/.test(w) ? 'narrower' : 'wider') : /long|length|short/.test(w) ? 'longer' : /less|reduce|decrease|lower|flat/.test(w) ? 'lower' : 'taller'}".`); t = t.replace(w, ' '); }
     }
-    if (!hit && e && /\b(?:longer|wider|narrower|taller|deeper|flatter)\b/.test(t) && !subject.test(t)) { const w = /\b(?:longer|wider|narrower|taller|deeper|flatter)\b/.exec(t)[0]; no(`How much ${w}? Say it with a number, like "2 mm ${w}".`); t = t.replace(w, ' '); }
+    // what needs a spot, the eye in Layers or another step is said with the way to do it
+    const spot = /\b(?:add|drill|cut|put|make|need|want)\b[^,;]*?\b(holes?|boss(?:es)?|standoffs?|ribs?|slots?|windows?|cut-?outs?|openings?)\b/.exec(t), hide = /^\s*(hide|show|unhide)\s+(?:the |my )?(lid|cap|cover|case|enclosure|housing|shell|box|inside)\s*$/.exec(t), shift = /^\s*(?:move|shift|nudge|slide|rotate|turn|raise|lower|flip)\s+(?:the |my )?(lid|cap|cover|case|enclosure|housing|shell|box)\b/.exec(t);
+    const lid = e && /^\s*(?:bring back|put back|put|add|restore)\s+(?:back\s+)?(?:the |a |my )?(?:lid|cap|cover)(?:\s+back)?(?:\s+on)?\s*$/.test(t);
+    if (lid) { if (e.cap === 'none') { hit = true; t = ' '; ops.push({ op: 'update_feature', id: e.id, set: { cap: 'plug-screws' } }); said.push('the lid is back'); } else no('The lid is there already.', true); }
+    else if (e && spot && !hit) no(`A ${spot[1].replace(/s$/, '').replace(/^bosse$/, 'boss')} goes where you point: tap the face, then say "add a ${/hole/.test(spot[1]) ? '5 mm hole' : spot[1].replace(/s$/, '')} here".`, !fresh); if (e && spot && fresh) t = t.replace(/(?:\b(?:with|and|add|cut|put)\s+)*(?:an? |some )?(?:[\d.]+ ?mm )?\b(?:holes?|boss(?:es)?|standoffs?|ribs?|slots?|windows?|cut-?outs?|openings?)\b(?:\s+(?:for|on|in|over)\s+(?:the |a )?[\w-]+)?/g, ' ');
+    else if (e && hide) no(`${hide[2] === 'inside' ? 'To see inside, use Section' : `The ${hide[2]} is shown and hidden with the eye in its Layers row`}.`, true);
+    else if (e && shift) no(`The ${shift[1]} is made round the parts, so it is not moved on its own.`, true);
+    // a factor is no size: the parts inside do not grow with the case
+    const scale = /\b(?:scale\w*(?: (?:it|the \w+))?(?: (?:up|down))?(?: (?:by|to))? [\d.]+(?:\s*(?:%|percent|times|x))?|[\d.]+\s*(?:%|percent) (?:bigger|larger|smaller|longer|wider|taller)|(?:twice|two times|three times|[\d.]+ ?(?:times|x))(?: as)? (?:big|bigger|large|larger|small|smaller|the size))\b/.exec(t);
+    if (e && scale) { const c = caseSize(P); no(`A case is not scaled, because the parts inside stay the size they are${c ? ` (it is ${r1(c.length)} × ${r1(c.width)} × ${r1(c.height)} mm)` : ''}. Say a size, like "5 mm wider", or "roomy".`, true); }
   }
 
   // the board's watts and the drop height go into the setup the analysis reads
-  const pw = new RegExp(`${N}\\s*(mw|milliwatts?|w|watts?)\\b`).exec(t);
-  if (pw) {
+  for (let k = 0, pw; k < 5 && (pw = new RegExp(`${N}\\s*(mw|milliwatts?|w|watts?)\\b`).exec(t)); k++) { // "the board draws 2.5 W and the hdmi 0.3 W"
     const w = +pw[1] * (/^m/.test(pw[2]) ? 0.001 : 1), part = boardPart(P), heat = ((P.analysis || {}).conditions || {}).heat || [], old = heat.find((h) => h.id === 'board') || heat.find((h) => h.assumed) || (heat.length === 1 ? heat[0] : null);
-    if (w > 500) no(`${w} W is more than Forge takes (500 W).`);
-    else if (heatOf(t, pw)) {
-      const who = heatOf(t, pw), f = findPartIn(P, who), c = f.i != null && ((P.pcb || {}).components || []).find((x) => x.source === f.id && x.part === f.i), was = c && heat.find((h) => h.target && h.target.pcb === c.name);
-      if (!c) no(f.many ? `Which part draws ${w} W? "${who}" fits ${f.many.slice(0, 5).join(', ')}. No power was changed.` : `There is no part called "${who}" to put ${w} W on, so no power was changed.`, true);
-      else { cut(pw[0]); t = t.replace(who, ' ').replace(/\b(?:power|consum\w*|draws?|dissipat\w*|uses?|heat of)\b/g, ' '); const { assumed, basis, ...rest } = was || { id: `part-${c.name}`.replace(/[^\w-]+/g, '-'), target: { pcb: c.name } }; ops.push({ op: 'set_condition', list: 'heat', item: { ...rest, power_W: +w.toFixed(4) } }); said.push(`${+w.toFixed(4)} W of heat in ${c.name}`); }
-    } else if (!old && !part) no('There is no board part to put the watts on.');
-    else { cut(pw[0]); t = t.replace(/\b(?:power|consum\w*|draws?|dissipat\w*|uses?|heat of)\b/g, ' '); const { assumed, basis, ...rest } = old || { id: 'board', target: { pcb: part && part.name } }; ops.push({ op: 'set_condition', list: 'heat', item: { ...rest, power_W: +w.toFixed(4) } }); said.push(`${+w.toFixed(4)} W of heat in ${rest.target.pcb || rest.target.body}`); }
-  }
-  const drop = new RegExp(`\\b(?:drop\\w*|fall\\w*|fell)\\b[^.;]*?${N}\\s*${LEN}(?![a-z])|${N}\\s*${LEN}\\s*(?:drop|fall)\\b`).exec(t);
-  if (drop) {
-    const m = TO_MM(drop[1] || drop[3], drop[2] || drop[4]) / 1000; cut(drop[0]);
-    if (!(m >= 0.01 && m <= 100)) no(`A drop can be from 0.01 to 100 m, not ${m}.`);
-    else { const ID = 'xyz.mdhv.structural', { assumed_preset, ...cur } = ((P.ext || {})[ID] || {}).settings || {}; void assumed_preset; ops.push({ op: 'ext_set', id: ID, key: 'settings', value: { ...cur, preset: 'drop', drop_m: +m.toFixed(3), ...(cur.preset_dir ? {} : { preset_dir: e ? '-y' : '-z' }) } }); said.push(`a drop from ${+m.toFixed(3)} m`); run = 'structural'; }
+    if (w > 500) { cut(pw[0]); no(`${w} W is more than Forge takes (500 W).`); }
+    else if (heatOf(t, pw, k)) {
+      const who = heatOf(t, pw, k), f = findPartIn(P, who), c = f.i != null && ((P.pcb || {}).components || []).find((x) => x.source === f.id && x.part === f.i), was = c && heat.find((h) => h.target && h.target.pcb === c.name);
+      if (!c) no(f.many ? `Which part draws ${w} W? "${who}" fits ${f.many.slice(0, 5).join(', ')}. No power was changed.` : /\band\b/.test(who) ? `Say the watts for one part at a time, like "${who.split(/ and /)[0]} draws ${w} W". No power was changed.` : `There is no part called "${who}" to put ${w} W on, so no power was changed.`, true);
+      else { cut(pw[0]); t = t.replace(who, ' ').replace(/\b(?:power|consum\w*|draws?|dissipat\w*|uses?|heat of|increase|decrease|reduce|raise|lower)\b/g, ' '); const { assumed, basis, ...rest } = was || { id: `part-${c.name}`.replace(/[^\w-]+/g, '-'), target: { pcb: c.name } }; ops.push({ op: 'set_condition', list: 'heat', item: { ...rest, power_W: +w.toFixed(4) } }); said.push(`${+w.toFixed(4)} W of heat in ${c.name}`); }
+    } else if (!old && !part) { no('There is no board part to put the watts on.'); break; }
+    else { cut(pw[0]); t = t.replace(/\b(?:power|consum\w*|draws?|dissipat\w*|uses?|heat of|increase|decrease|reduce|raise|lower)\b/g, ' '); const { assumed, basis, ...rest } = old || { id: 'board', target: { pcb: part && part.name } }; ops.push({ op: 'set_condition', list: 'heat', item: { ...rest, power_W: +w.toFixed(4) } }); said.push(`${+w.toFixed(4)} W of heat in ${rest.target.pcb || rest.target.body}`); }
   }
   return hit ? { ops, said, notes, run, rest: t.replace(/\s+/g, ' ').trim(), failed } : null;
 }
 
 // ───────── words nobody read
-const STOP = /^(?:add|a|an|the|this|that|these|those|it|its|my|our|your|me|us|i|we|you|is|are|be|been|was|to|of|for|from|in|on|at|by|with|and|or|so|as|if|then|than|into|onto|out|up|off|over|around|about|please|make|made|making|do|does|did|done|get|gets|got|have|has|had|give|put|set|let|want|wants|need|needs|like|would|could|can|will|should|shall|just|also|too|very|much|more|most|less|some|any|all|each|every|own|new|bit|little|lot|really|quite|now|again|still|even|only|same|way|thing|things|one|ones|there|here|them|they|his|her|enclosure|case|housing|box|shell|body|bodies|lid|cap|cover|base|design|board|pcb|parts|part|device|model|print|printed|mm|cm|m|w|c|deg|degrees|watts|watt|number|how|what|which|why|where|when|who|while|use|used|using|run|runs|test|tests|check|checks|show|tell|keep|change|look|looks|see|sure)$/;
+const STOP = /^(?:but|instead|add|a|an|the|this|that|these|those|it|its|my|our|your|me|us|i|we|you|is|are|be|been|was|to|of|for|from|in|on|at|by|with|and|or|so|as|if|then|than|into|onto|out|up|off|over|around|about|please|make|made|making|do|does|did|done|get|gets|got|have|has|had|give|put|set|let|want|wants|need|needs|like|would|could|can|will|should|shall|just|also|too|very|much|more|most|less|some|any|all|each|every|own|new|bit|little|lot|really|quite|now|again|still|even|only|same|way|thing|things|one|ones|there|here|them|they|his|her|enclosure|case|housing|box|shell|body|bodies|lid|cap|cover|base|design|board|pcb|parts|part|device|model|print|printed|mm|cm|m|w|c|deg|degrees|watts|watt|number|how|what|which|why|where|when|who|while|use|used|using|run|runs|test|tests|check|checks|show|tell|keep|change|look|looks|see|sure)$/;
 /** The content words of `rest` that no rule knows. `known`: a RegExp of the words the rules read. */
 export function unreadWords(rest, known) {
   const words = String(rest || '').toLowerCase().replace(/["“”()?!,;:]/g, ' ').split(/\s+/).map((w) => w.replace(/^['.\-]+|['.\-]+$/g, '')).filter(Boolean);

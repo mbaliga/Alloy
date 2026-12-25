@@ -1,0 +1,126 @@
+// The one reader under every rule file of the prompt (local-prompt, direct-words, part-words, role-words, local-tools, local-focus, meaning-words). It answers the questions they
+// all have to ask of a sentence, once and in one way:
+//   which thing is named     findNamed: exact name, then whole words, then part of a word; every word that says something must fit, and two that fit equally are asked about
+//   which numbers are sizes  maskNames sets names with digits aside (U1, J10, "Body 2") first; amountIn, changeIn, sizesIn and dimsIn read what is left
+//   to a value or by one     changeIn: "to 3 mm" and "3 mm thick" set it, "3 mm thicker" and "by 3 mm" move it, "twice as" multiplies it
+//   take away, or change     REMOVE
+//   several things at once   splitRequests
+// Pure text functions; nothing here knows the design.
+import { N, LEN, TO_MM, inMm } from './word-lengths.js';
+export { N, LEN, TO_MM, inMm };
+
+export const CASE = '(?:enclosure|case|casing|housing|box|shell)';
+/** A request to take something away, at the start of what is asked. */
+export const REMOVE = /^(?:delete|remove|get rid of|scrap|discard|throw away|strip(?: off)?|erase|lose|take (?:away|out|off)|turn off|switch off|disable|no more|do away with)\b\s*/;
+
+// ───────── names
+const ARTICLE = new Set(['the', 'a', 'an', 'my', 'our', 'your', 'this', 'that', 'these', 'those', 'of', 'to', 'for', 'from', 'by', 'at', 'in', 'on', 'and', 'with', 'please', 'it', 'its', 'one', 'some', 'any', 'all', 'whole', 'entire', 'called', 'named']);
+// what a part is rather than which one: it may be left out of the match once another word has found the part ("the hdmi connector" is MINI_HDMI), never the other way round
+const KIND = new Set(['connector', 'port', 'opening', 'socket', 'jack', 'plug', 'receptacle', 'part', 'component', 'chip', 'ic', 'module', 'card', 'slot', 'holder', 'solid', 'cutout', 'hole']);
+const one = (w) => (w.length > 3 && /[^s]s$/.test(w) ? w.slice(0, -1) : w);
+export const flat = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const bare = (s) => flat(String(s || '').replace(/\(.*?\)/g, ' ')) || flat(s);
+/** True when a phrase says what kind of thing it means and not which one ("the connector"). */
+export const kindOnly = (phrase) => { const w = nameWords(phrase); return w.length > 0 && w.every((x) => KIND.has(x)); };
+/** The words of a phrase that say which thing is meant. */
+export const nameWords = (phrase) => flat(phrase).split(' ').filter((w) => w && !ARTICLE.has(w)).map(one);
+
+/**
+ * The thing a phrase names among items [{ name, ... }]: { one: item, how: 'exact' | 'word' | 'part' } | { many: [items] } | { none: true }.
+ * Exact name first, then every word a whole word of the name, then the same without the words that only say what kind of thing it is, then inside a word.
+ */
+export function findNamed(items, phrase) {
+  const want = flat(phrase).split(' ').filter((w) => !/^(?:the|a|an|my|this|that)$/.test(w)).join(''), words = nameWords(phrase); if (!words.length && !want) return { none: true };
+  const answer = (m, how) => (m.length === 1 ? { one: m[0], how } : m.length ? { many: m } : null);
+  const exact = answer(items.filter((x) => { const n = flat(x.name).replace(/ /g, ''), b = bare(x.name).replace(/ /g, ''); return want && (n === want || b === want); }), 'exact'); if (exact) return exact;
+  if (!words.length) return { none: true };
+  const tokens = (x) => bare(x.name).split(' ').map(one), whole = (ws) => { const m = items.filter((x) => { const t = tokens(x); return ws.every((w) => t.includes(w)); }); const same = m.filter((x) => tokens(x).length === ws.length); return answer(same.length === 1 ? same : m, 'word'); };
+  const which = words.filter((w) => !KIND.has(w)), full = whole(words); if (full && which.length) return full;
+  if (!which.length) return full || { none: true };
+  return whole(which) || answer(items.filter((x) => { const n = bare(x.name).replace(/ /g, ''); return which.every((w) => w.length > 2 && !/\d/.test(w) && n.includes(w)); }), 'part') || { none: true };
+}
+
+/** "move J1 2 mm up" with J1 a name -> { text: 'move qza 2 mm up', back }: the digits of a name are never read as a size. */
+export function maskNames(text, names) {
+  let t = String(text || ''); const kept = [];
+  const put = (m, lead, name) => { kept.push(name); return `${lead}qz${String.fromCharCode(96 + kept.length)}`; };
+  for (const n of [...new Set(names)].filter((x) => /\d/.test(x) && flat(x)).sort((a, b) => b.length - a.length)) { if (kept.length > 24) break; t = t.replace(new RegExp(`(^|[^a-z0-9.])(${flat(n).split(' ').join('[^a-z0-9]+')})(?![a-z0-9])`, 'gi'), put); }
+  t = t.replace(/(^|[^a-z0-9.])((?!m\d)[a-z]{1,4}\d+[a-z]?)(?![a-z0-9.])/gi, (m, lead, id) => (kept.length > 24 ? m : put(m, lead, id))); // U1, SW1: an id even when nothing is called that
+  return { text: t, back: (s) => String(s).replace(/\bqz([a-z])\b/g, (m, c) => kept[c.charCodeAt(0) - 97] ?? m) };
+}
+
+// ───────── numbers
+const NUM = '(?<![\\w.])' + N, UNIT = '\\s*(?:mm|millimet(?:er|re)s?)\\b', MMO = `(?:${UNIT})?(?![\\w%/]|\\.\\d)`;
+/** The first length in mm that stands by itself (after inMm and maskNames): { mm, text, index } | null. A number with a unit goes before one without. */
+export function amountIn(t) {
+  const m = new RegExp(NUM + UNIT).exec(t) || new RegExp(NUM + MMO).exec(t);
+  return m ? { mm: parseFloat(m[1]), text: m[0], index: m.index } : null;
+}
+export const MORE = /\b(?:thicker|thicken|longer|lengthen|wider|widen|taller|higher|raise|deeper|bigger|larger|greater|more|extra|increase|enlarge|grow|expand|extend|add|looser|roomier|another|further|stretch)\b/;
+export const LESS = /\b(?:thinner|slimmer|shorter|shorten|narrower|narrow|lower|shallower|flatter|smaller|tighter|less|fewer|decrease|reduce|shrink|cut|trim|take)\b/;
+const TIMES = [[/\b(?:twice|double[ds]?|two times|2 ?x(?= as| the))\b/, 2], [/\b(?:three times|triple|3 ?x(?= as| the))\b/, 3], [/\b(?:half as|half the|halve[ds]?|by half|in half)\b/, 0.5]];
+/**
+ * What a phrase does to a value: { how: 'set' | 'by' | 'times', mm | k, text, bound: 'least' | 'most' | null } | { how: 'dir', sign } (thicker, with no number) | null.
+ * "to 3 mm", "of 3 mm", "= 3", "3 mm thick" set it; "3 mm thicker", "by 3 mm", "increase it 3 mm" move it, down on a word of less.
+ */
+export function changeIn(t) {
+  const k = TIMES.find(([re]) => re.test(t)); if (k) return { how: 'times', k: k[1], text: k[0].exec(t)[0] };
+  const a = amountIn(t), more = MORE.test(t), less = LESS.test(t), sign = less && !/\b(?:more|thicker|longer|wider|taller|higher|deeper|bigger|larger)\b/.test(t) ? -1 : 1;
+  if (!a) return more || less ? { how: 'dir', sign } : null;
+  const before = t.slice(0, a.index), bound = /\b(?:at least|no less than|not less than|minimum(?: of)?|min)\s*$/.test(before) ? 'least' : /\b(?:at most|no more than|not more than|up to|maximum(?: of)?|max|under|below)\s*$/.test(before) || /\bmax(?:imum)?\b/.test(before) ? 'most' : null;
+  const set = !!bound || /(?:\b(?:to|is|are|at|of|be|exactly|now)|[=:])\s*(?:about |around |exactly )?$/.test(before) && !/\badd(?:ing)?\b[^,;]*\bof\s*$/.test(before), by = /\bby\s*(?:about |around |another )?$/.test(before);
+  return by || !set && (more || less) ? { how: 'by', mm: sign * a.mm, text: a.text, bound: null } : { how: 'set', mm: a.mm, text: a.text, bound };
+}
+/** The value a change ends at. */
+export const applyChange = (c, now, step) => (c.how === 'set' ? (c.bound === 'least' ? Math.max(now, c.mm) : c.bound === 'most' ? Math.min(now, c.mm) : c.mm) : c.how === 'by' ? now + c.mm : c.how === 'times' ? now * c.k : now + c.sign * step);
+
+// ───────── outer sizes
+export const AXES = [['length', /^(?:long|longer|length|short|shorter|lengthen|shorten)$/], ['width', /^(?:wide|wider|width|narrow|narrower|widen)$/], ['height', /^(?:tall|taller|high|higher|height|low|lower|deep|deeper|depth|flatter)$/]];
+const axisOf = (w) => AXES.find(([, re]) => re.test(w))[0];
+const COMP = 'longer|shorter|wider|narrower|taller|higher|lower|deeper|flatter', PLAIN = 'long|wide|tall|high|deep', NOUN = 'length|width|height|depth', LIM = '(?:(at least|no less than|minimum|min|at most|no more than|not more than|up to|maximum|max|under|below)\\s+(?:of\\s+)?)?';
+const M = NUM + MMO, bnd = (w) => (!w ? null : /least|less|min/.test(w) ? 'least' : 'most');
+const DOWN = /^(?:shorter|narrower|lower|flatter)$/;
+/** Every outer size a request asks for: [{ axis, how: 'set' | 'by', mm, bound, text }], in the order they are said. "100 x 50 x 30 mm" is length, width, height. */
+export function sizesIn(text) {
+  let t = text; const out = [], take = (m, list) => { t = t.slice(0, m.index) + ' '.repeat(m[0].length) + t.slice(m.index + m[0].length); for (const s of list) out.push({ ...s, text: m[0], index: m.index }); };
+  const times = '\\s*(?:x|by|×)\\s*'; let m;
+  if ((m = new RegExp(`${M}${times}${M}(?:${times}${M})?`).exec(t))) take(m, [m[1], m[2], m[3]].map((v, i) => v && { axis: ['length', 'width', 'height'][i], how: 'set', mm: +v, bound: null }).filter(Boolean));
+  const rules = [
+    [`\\b(add|take|cut|trim|remove)\\s+(?:another\\s+|an extra\\s+)?${M}\\s+(?:more\\s+)?(?:to|from|off|on)\\s+(?:the\\s+|its\\s+)?(?:overall\\s+|total\\s+)?(${NOUN})\\b`, (q) => ({ axis: axisOf(q[3]), how: 'by', mm: (q[1] === 'add' ? 1 : -1) * q[2] })],
+    [`\\b(increase|raise|grow|extend|stretch|decrease|reduce|lower|shrink|cut|shorten|lengthen|widen)\\s+(?:the\\s+|its\\s+)?(?:overall\\s+|total\\s+)?(${NOUN})(?:\\s+of\\s+(?:it|the\\s+\\w+))?\\s*(by|to)?\\s*${M}`, (q) => ({ axis: axisOf(q[2]), how: q[3] === 'to' ? 'set' : 'by', mm: q[3] === 'to' ? +q[4] : (/^(?:de|re|lo|sh|cu)/.test(q[1]) ? -1 : 1) * q[4] })],
+    [`\\b(lengthen|widen|shorten|narrow|extend|stretch)\\s+(?:it|this|the\\s+${CASE})\\s*(by|to)?\\s*${M}`, (q) => ({ axis: /widen|narrow/.test(q[1]) ? 'width' : 'length', how: q[2] === 'to' ? 'set' : 'by', mm: q[2] === 'to' ? +q[3] : (/shorten|narrow/.test(q[1]) ? -1 : 1) * q[3] })],
+    [`(?:by\\s+)?${M}\\s*(${COMP})\\b`, (q) => ({ axis: axisOf(q[2]), how: 'by', mm: (DOWN.test(q[2]) ? -1 : 1) * q[1] })],
+    [`\\b(${COMP})\\s+by\\s+${M}`, (q) => ({ axis: axisOf(q[1]), how: 'by', mm: (DOWN.test(q[1]) ? -1 : 1) * q[2] })],
+    [`${LIM}${M}\\s*(${PLAIN})\\b`, (q) => ({ axis: axisOf(q[3]), how: 'set', mm: +q[2], bound: bnd(q[1]) })],
+    [`(?:\\b(maximum|max|minimum|min)\\s+)?\\b(${NOUN})\\s*(?:is|to|of|=|:|at|should be|must be)?\\s*${LIM}${M}`, (q) => ({ axis: axisOf(q[2]), how: 'set', mm: +q[4], bound: bnd(q[1] || q[3]) })],
+  ];
+  for (const [src, make] of rules) for (let k = 0; k < 4 && (m = new RegExp(src).exec(t)); k++) take(m, [{ bound: null, ...make(m) }]);
+  return out.sort((a, b) => a.index - b.index);
+}
+
+/** The sizes said of one feature (a hole, a slot, a boss, a recess), each with what it is: { pair: [a, b], wide, long, tall, thick, deep, dia, any }. `any` is a size with no word. */
+export function dimsIn(text) {
+  let t = text; const out = {}, cut = (m) => { t = t.replace(m[0], ' '); }; let m;
+  if ((m = new RegExp(`${M}\\s*(?:x|by|×)\\s*${M}(?:\\s*(?:x|by|×)\\s*${M})?`).exec(t))) { out.pair = [+m[1], +m[2]]; if (m[3]) out.deep = +m[3]; cut(m); }
+  for (const [k, w] of [['deep', 'deep|depth'], ['tall', 'tall|high|height'], ['thick', 'thick|thickness'], ['long', 'long|length'], ['wide', 'wide|width|across'], ['dia', 'diameter|dia|round|ø|bore']]) {
+    m = new RegExp(`${M}\\s*(?:in\\s+)?(?:${w})(?![a-z])`).exec(t) || new RegExp(`\\b(?:${w})\\s*(?:of|is|to|=|:)?\\s*${M}`).exec(t); if (m) { out[k] = +m[1]; cut(m); }
+  }
+  if ((m = new RegExp(`\\bradius\\s*(?:of|=|:)?\\s*${M}|${M}\\s*radius\\b`).exec(t))) { out.dia = 2 * (m[1] || m[2]); cut(m); }
+  const a = amountIn(t); if (a) out.any = a.mm;
+  return out;
+}
+
+// ───────── several requests in one sentence
+const START = '(?:delete|remove|get rid of|leave out|skip|ignore|omit|rename|move|nudge|shift|hide|show|unhide|add|put|cut|drill|engrave|emboss|write|label|tag|mark|paint|colou?r|make|design|build|create|generate|round|fillet|chamfer|bevel|close|open|seal|reopen|restore|set|increase|decrease|reduce|raise|lower|widen|turn off|turn on|run|check|test|simulate|analy[sz]e|print|use|give|keep|stop|change|redesign|wrap|hollow|mirror|extrude|revolve|sketch|draw)';
+const SPLIT = new RegExp(`\\s*(?:[,;]\\s*(?:and\\s+then\\s+|and\\s+|then\\s+|also\\s+)*|\\s(?:and\\s+then|and\\s+also|and|then|plus)\\s+(?:then\\s+|also\\s+)?)(?=(?:please\\s+)?${START}\\b|(?:the|my)\\s+[\\w-]+(?:\\s+[\\w-]+){0,2}\\s+(?:draws?|uses?|consumes?|dissipates?|is|gives?)\\b)`, 'i');
+/** True when a piece of a sentence starts as a request of its own ("add ...", "please make ..."). */
+export const asksAt = (t) => new RegExp(`^\\s*(?:please\\s+|and\\s+|then\\s+|also\\s+)*${START}\\b`, 'i').test(t);
+/** The requests in a sentence, split where the next words start one of their own. Text in quotes is never split. */
+export function splitRequests(text) {
+  const kept = [], t = String(text || '').replace(/["“][^"”]*["”]/g, (q) => { kept.push(q); return `\u0001${kept.length - 1}\u0002`; });
+  return t.split(SPLIT).map((x) => x.trim().replace(/\u0001(\d+)\u0002/g, (m, i) => kept[+i])).filter(Boolean);
+}
+
+// ───────── the sides of a design, in one place for the prompt, the pointer card, the view buttons, the reports and the verdicts
+// A case made round a board stands in its own frame: x is its length (the front is where x is least), y is up, z is its width. Everything else is drawn z up.
+export { SIDE_AXES, sideOf, sideWord, frameOfProject, faceWordIn } from '../../packages/core/src/sides.js';

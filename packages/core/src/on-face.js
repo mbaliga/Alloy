@@ -1,0 +1,83 @@
+// What a person puts on a face of a case (a hole, a boss, a rib, a patch, a row of vents, a label, lettering) belongs to that face. The step keeps the side it is on (`on: { face }`)
+// and its place across the face; when a design or an edit of the section moves the face, or makes the wall thicker, the step goes with it. One that cannot follow is named, never left behind quietly.
+// A project saved before this has no `on`: the side is then read from where the step stands against the case it was made on.
+import { fieldValue } from './expr.js';
+
+const AX = { x: 0, y: 1, z: 2 }, r2 = (v) => Math.round(v * 100) / 100, num = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+const encOf = (P) => ((P && P.features) || []).find((f) => f.type === 'enclosure' && !f.suppressed && f.spec && f.spec.stations);
+const HOLES = new Set(['hole', 'rect_hole', 'slot_hole']), SET_ON = new Set([...HOLES, 'slot', 'standoff', 'box', 'text', 'cylinder']);
+/** A step of the case that is made by hand on one of its faces. */
+const placed = (f) => SET_ON.has(f.type) && !f.row && !f.auto && f.op !== 'ref';
+const place = (f) => (f.type === 'text' ? 'at' : 'pos');
+
+/** The outer faces of the case as it is: { wall, bodies, at(face, p) -> coordinate, bodyOf(face, p), holds(face, p) } or null. Read once, so it stays true after the design has changed. */
+export function caseFaces(P) {
+  const f = encOf(P); if (!f) return null;
+  const sp = f.spec, key = f.style === 'bullet' ? 'bullet' : f.style === 'organic' && sp.stations.organic ? 'organic' : 'monolith', wall = fieldValue(P, f.wall, 1.6), clr = fieldValue(P, f.clearance, 0.3);
+  const comps = (P.pcb && P.pcb.components) || [], rear = sp.xRear != null ? num(sp.xRear) : Math.max(0, ...comps.filter((c) => c.insert === 'rear' && c.box).map((c) => c.box[1])) + clr + wall;
+  const front = sp.xFront != null ? num(sp.xFront) : Math.min(0, ...comps.filter((c) => c.box).map((c) => c.box[0])) - clr - wall;
+  const xOf = (v) => { if (typeof v === 'number') return v; const m = /^\s*(rear|front)?\s*([+-]?\s*[\d.]+)?\s*$/.exec(String(v)); return m ? (m[1] === 'rear' ? rear : m[1] === 'front' ? front : 0) + num(String(m[2] || '0').replace(/\s/g, '')) : num(v); };
+  const st = (sp.stations[key] || sp.stations.monolith || []).map((r) => ({ x: xOf(r[0]), hb: num(r[1]), ht: num(r[2]), yb: num(r[3]), yt: num(r[4]), zc: num(r[7]) })); if (!st.length) return null;
+  const arch = f.architecture || 'sleeve', shell = f.body || 'Shell', cap = f.capBody || 'Cap', two = arch !== 'sleeve', x0 = st[0].x, x1 = st[st.length - 1].x, board = comps.find((c) => c.role === 'board' && c.box), seam = board ? board.box[3] : null;
+  const sec = (x) => { if (x <= x0) return st[0]; for (let i = 1; i < st.length; i++) if (x <= st[i].x) { const a = st[i - 1], b = st[i], t = (x - a.x) / Math.max(b.x - a.x, 1e-9), L = (k) => a[k] + (b[k] - a[k]) * t; return { hb: L('hb'), ht: L('ht'), yb: L('yb'), yt: L('yt'), zc: L('zc') }; } return st[st.length - 1]; };
+  const half = (s, y) => s.hb + (s.ht - s.hb) * Math.max(0, Math.min(1, (y - s.yb) / Math.max(s.yt - s.yb, 1e-9)));
+  const mid = Math.max(...st.map((s) => s.yt)), low = Math.min(...st.map((s) => s.yb));
+  const at = (face, p) => { const s = sec(p[0]); return face === '+y' ? s.yt : face === '-y' ? s.yb : face === '+z' ? s.zc + half(s, p[1]) : face === '-z' ? s.zc - half(s, p[1]) : face === '+x' ? x1 : x0; };
+  const holds = (face, p) => { const s = sec(p[0]), e = 0.05, inX = p[0] >= x0 - e && p[0] <= x1 + e, inY = p[1] >= (face[1] === 'x' ? low : s.yb) - e && p[1] <= (face[1] === 'x' ? mid : s.yt) + e, w = face[1] === 'x' ? Math.max(...st.map((q) => q.hb)) : half(s, p[1]), inZ = Math.abs(p[2] - s.zc) <= w + e; return (face[1] === 'x' || inX) && (face[1] === 'y' || inY) && (face[1] === 'z' || inZ); };
+  const bodyOf = (face, p) => (face === '+x' && arch === 'sleeve' ? (f.cap === 'none' ? null : cap) : face === '+y' && two ? cap : two && arch !== 'slide' && face !== '-y' && seam != null && p[1] > seam ? cap : shell);
+  const seamOn = (face) => (two && arch !== 'slide' && face[1] !== 'y' ? seam : null); // the height where the halves of a two-part case meet
+  return { wall, clr, arch, bodies: [shell, cap], at, holds, bodyOf, seamOn };
+}
+
+/** The side of the case a step is on: what it says itself, the way it cuts or stands, else the face it touches. null when it is on none. */
+export function faceOfStep(P, f, C = caseFaces(P)) {
+  if (!C || !placed(f) || !Array.isArray(f[place(f)])) return null;
+  if (f.on && /^[+-][xyz]$/.test(f.on.face)) return f.on.face;
+  if (f.type === 'text') return f.face || null;
+  const p = f.pos.map((v) => fieldValue(P, v, NaN)); if (p.some((v) => !Number.isFinite(v))) return null;
+  const off = (face) => Math.abs(p[AX[face[1]]] - C.at(face, p)), reach = f.type === 'box' ? C.wall + 0.6 : C.wall + 1.2;
+  if (/^[+-][xyz]$/.test(f.dir || '') && f.type !== 'box' && f.type !== 'slot') { const face = f.op === 'cut' ? (f.dir[0] === '+' ? '-' : '+') + f.dir[1] : f.dir; return off(face) <= reach && C.holds(face, p) ? face : null; }
+  const near = ['+y', '-y', '+z', '-z', '-x', '+x'].filter((face) => C.holds(face, p)).map((face) => [off(face), face]).filter(([d]) => d <= reach).sort((a, b) => a[0] - b[0]); return near.length ? near[0][1] : null;
+}
+
+/** How far up and down a step reaches from its place, in mm. */
+const tallOf = (P, f) => { const n = (k) => fieldValue(P, f[k], 0); return f.type === 'box' ? fieldValue(P, (f.size || [])[1], 0) / 2 : f.type === 'text' ? n('size') / 2 : f.type === 'rect_hole' ? Math.max(n('w'), n('h')) / 2 : f.type === 'slot' || f.type === 'slot_hole' ? n('length') / 2 : n('d') / 2; };
+
+/** Remember the side a new step was put on, so it can follow later. Nothing is written for a step that is on no face of a case. */
+export function rememberFace(P, f) { const C = caseFaces(P); if (!C || !C.bodies.includes(f.body) || f.on || f.type === 'text') return; const face = faceOfStep(P, f, C); if (face) f.on = { face }; }
+
+/**
+ * Move every hand-made step of P with the face it is on, from the case `was` (caseFaces of the design before) to the case P has now. Changes P.
+ * locked(f): it may not be touched. Returns { moved: [names], lost: [{ name, why }] }.
+ */
+export function followFaces(P, was, locked = () => false) {
+  const now = caseFaces(P), moved = [], lost = []; if (!was || !now) return { moved, lost };
+  const dw = now.wall - was.wall, shift = (e, d) => (Math.abs(d) < 0.005 ? String(e) : Number.isFinite(Number(e)) ? String(r2(Number(e) + d)) : `(${e}) + ${r2(d)}`);
+  const old = { features: P.features.filter((x) => x.type !== 'enclosure'), params: P.params };
+  for (const f of P.features) {
+    if (!was.bodies.includes(f.body) || f.type === 'enclosure' || f.row || f.auto) continue;
+    const k = place(f), changed = facesMoved(was, now);
+    if (!placed(f)) { if (changed && (['extrude', 'revolve', 'sweep', 'loft'].includes(f.type) || f.type === 'fillet' && f.edges === 'point')) lost.push({ name: f.name, why: 'it is not on one face, so it stayed where it was' }); continue; }
+    const p = (f[k] || []).map((v) => fieldValue(old, v, NaN)), face = p.length === 3 && p.every(Number.isFinite) ? faceOfStep({ ...P, ...old }, f, was) : null;
+    if (!face) { if (changed) lost.push({ name: f.name, why: 'it is on no face of the case, so it stayed where it was' }); continue; }
+    const a = AX[face[1]], out = face[0] === '+' ? 1 : -1, d = now.at(face, p) - was.at(face, p), depth = HOLES.has(f.type) ? 'depth' : f.type === 'slot' ? 'h' : null;
+    const gap = out * (p[a] - was.at(face, p)), deep = depth ? fieldValue(old, f[depth], 0) : 0, through = depth && (f.type === 'slot' ? deep / 2 - gap >= was.wall - 0.05 && gap < -0.05 : f.op === 'cut' && deep >= was.wall + Math.max(0, gap) - 0.05);
+    const inWall = f.type === 'slot' && Math.abs(gap + was.wall / 2) < 0.06 ? -out * dw / 2 : 0, body = now.bodyOf(face, p), swap = body !== f.body && was.bodyOf(face, p) === f.body;
+    if (Math.abs(d + inWall) < 0.005 && !(through && Math.abs(dw) > 0.005) && !swap && now.holds(face, p) && !(now.seamOn(face) != null && was.seamOn(face) == null)) { if (!f.on && f.type !== 'text' && !locked(f)) f.on = { face }; continue; }
+    if (locked(f)) { lost.push({ name: f.name, why: 'it is locked, so it stayed where it was' }); continue; }
+    if (!body && swap) { lost.push({ name: f.name, why: 'it was on the lid, which is left out now' }); continue; }
+    f[k] = f[k].map((v, i) => (i === a ? shift(v, d + inWall) : String(v)));
+    if (through && Math.abs(dw) > 0.005) f[depth] = shift(f[depth], f.type === 'slot' ? 4 * dw : dw);
+    if (swap) f.body = body; if (f.type !== 'text') f.on = { face };
+    const q = p.slice(), line = now.seamOn(face); q[a] = now.at(face, p); if (!now.holds(face, q)) lost.push({ name: f.name, why: 'it is past the edge of that side now' }); else if (line != null && was.seamOn(face) == null && Math.abs(p[1] - line) < tallOf(old, f) - 0.05) lost.push({ name: f.name, why: 'it crosses the line where the two halves meet' }); else moved.push(f.name);
+  }
+  return { moved, lost };
+}
+const CORNERS = [[0, 0, 0], [-30, 5, 0], [30, 5, 0]];
+/** True when a face of the case is somewhere else than it was, or the wall behind it is. */
+export const facesMoved = (was, now) => !!was && !!now && (Math.abs(was.wall - now.wall) > 0.005 || was.arch !== now.arch || CORNERS.some((p) => ['+y', '-y', '+z', '-z', '+x', '-x'].some((q) => Math.abs(now.at(q, p) - was.at(q, p)) > 0.005)));
+/** The two lines a design adds to its log and its reply. */
+export function followLines({ moved, lost }) {
+  const out = []; if (moved.length) out.push(`moved with the case: ${moved.map((n) => `"${n}"`).join(', ')}`);
+  for (const l of lost) out.push(`check "${l.name}": ${l.why}`); return out;
+}

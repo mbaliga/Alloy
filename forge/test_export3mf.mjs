@@ -102,6 +102,6 @@ test('real enclosure: shell stands on its rear face by default; 3MF round-trips;
     // a per-body setting overrides the default
     const P2 = JSON.parse(JSON.stringify(P)); P2.bodies.Shell = { print: { orient: 'bottom' } };
     const p2 = planPlate(bodies, P2).objects.find((x) => x.name === 'Shell');
-    assert.equal(p2.source, 'setting'); assert.ok(Math.abs(p2.size[2] - (sh.bbox.max[2] - sh.bbox.min[2])) < 1e-3, 'as modelled: height is the z extent');
+    assert.equal(p2.source, 'setting'); assert.ok(Math.abs(p2.size[2] - (sh.bbox.max[1] - sh.bbox.min[1])) < 1e-3, 'on its bottom: a case stands with y up');
   } finally { sess.dispose(b.id); }
 });

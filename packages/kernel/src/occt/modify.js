@@ -82,11 +82,12 @@ export function makeModify(k) {
     const bb = k.bounds(shape), eps = 1e-4 * Math.max(1, ...[0, 1, 2].map((i) => bb.max[i] - bb.min[i])) + 1e-6;
     const all = shape.edges, near = (v, w) => Math.abs(v - w) < Math.max(eps, 1e-3);
     const onFace = (e, ax, hi) => samples(e).every((p) => near(p[ax], hi ? bb.max[ax] : bb.min[ax]));
+    const up = AXI[f.up] ?? 2; // a case made round a board stands with y up; everything else with z
     switch (f.edges) {
       case 'all': return all;
-      case 'vertical': return all.filter((e) => { const s = samples(e); return s.every((p) => near(p[0], s[0][0]) && near(p[1], s[0][1])) && !near(s[0][2], s[4][2]); });
-      case 'top': return all.filter((e) => onFace(e, 2, true));
-      case 'bottom': return all.filter((e) => onFace(e, 2, false));
+      case 'vertical': return all.filter((e) => { const s = samples(e); return s.every((p) => [0, 1, 2].every((i) => i === up || near(p[i], s[0][i]))) && !near(s[0][up], s[4][up]); });
+      case 'top': return all.filter((e) => onFace(e, up, true));
+      case 'bottom': return all.filter((e) => onFace(e, up, false));
       case 'face': { const d = f.face || '+z'; return all.filter((e) => onFace(e, AXI[d[1]], d[0] === '+')); }
       case 'point': {
         const p0 = c.vec(f.at), dist = (e) => Math.min(...samples(e).concat([[e.startPoint.x, e.startPoint.y, e.startPoint.z]]).map((p) => Math.hypot(p[0] - p0[0], p[1] - p0[1], p[2] - p0[2])));

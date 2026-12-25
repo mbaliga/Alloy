@@ -15,6 +15,8 @@ import { checkMove } from './layers-tree.js';
 import { describeChange } from './describe.js';
 import { tipText, keymap } from './shortcuts.js';
 import { VIEWS } from './viewnav.js';
+import { frameOfProject } from '../../packages/core/src/sides.js';
+import { rememberFace } from '../../packages/core/src/on-face.js';
 import { confirmDialog } from './confirm.js';
 import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } from '../../packages/core/src/io.js';
 import { buildIdfProject, mountBoardImport } from './ecad/idf.js';
@@ -36,12 +38,13 @@ import { mountViewport } from './viewport.js';
 import { isPlain, unitWord, showValue, readValue, showResult, paramUnit, showMm, readMm } from './fields.js';
 import { wizardProblems } from '../../packages/core/src/box-lid.js';
 import { unitOf } from '../../packages/core/src/field-units.js';
-import { loadUnits, getUnits, setUnits, fmtLen, fmtLens } from './units.js';
+import { loadUnits, getUnits, keepUnits, openUnits, fmtLen, fmtLens } from './units.js';
 import { mountStatusBar } from './statusbar.js';
 import { mountViewKit } from './viewkit.js';
 import { nativePlatform, saveNative, statusBarFor, readyNative } from '../../packages/core/src/native.js';
 import { runChecks } from '../../packages/core/src/checks.js';
 import { addDefaults, pickList, pointTable } from './modelling-ui.js'; // F8 modelling tools
+import { setCaseField } from './case-fields.js';
 import { isHoleType, HOLE_FAMILY, HOLE_LABEL } from '../../packages/core/src/hole-types.js'; // HOLES
 import { mountTools } from './tools.js'; // the three creation tools: Feature, Draw, Modify
 import { organicAdd, organicInspector, organicStyle } from './organic-ui.js'; // ORGANIC
@@ -157,17 +160,17 @@ function commit(np) {
   try { syncVents(np, S.result); } catch (e) { console.warn('vents', e); } // the list the heat analysis reads follows the vent features (src/vents.js)
   if (np.features && np.features.some((f) => f.type === 'enclosure')) { prewarmHeat(); prewarmParts(); }
   S.undo.push(snapshot()); S.undoL.push(describeChange(S.project, np)); if (S.undo.length > 100) { S.undo.shift(); S.undoL.shift(); }
-  S.redo = []; S.redoL = []; snaps.trim(S.undo); S.project = np; scheduleRebuild(); renderTop(); renderKState(); // the kernel picker follows the document at once, not when its build lands
+  S.redo = []; S.redoL = []; snaps.trim(S.undo); S.project = keepUnits(np); scheduleRebuild(); renderTop(); renderKState(); // the kernel picker follows the document at once, not when its build lands
 }
 // The per-flag history (project.risk) records analysis runs that really happened, so a design Undo/Redo keeps it: the restored project takes the
 // CURRENT log unless the snapshot has a longer one (Undo of "clear risk history"). Limit: Redo of a clear does not clear again.
 function carryRisk(restored) { const cur = S.project.risk, was = restored.risk; if (cur && !(was && was.next > cur.next)) restored.risk = cur; return restored; }
-function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); S.redoL.push(S.undoL.pop()); S.project = carryRisk(snaps.unpack(S.undo.pop())); scheduleRebuild(); renderTop(); blip(440); }
-function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); S.undoL.push(S.redoL.pop()); S.project = carryRisk(snaps.unpack(S.redo.pop())); scheduleRebuild(); renderTop(); blip(520); }
+function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); S.redoL.push(S.undoL.pop()); S.project = keepUnits(carryRisk(snaps.unpack(S.undo.pop()))); scheduleRebuild(); renderTop(); blip(440); }
+function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); S.undoL.push(S.redoL.pop()); S.project = keepUnits(carryRisk(snaps.unpack(S.redo.pop()))); scheduleRebuild(); renderTop(); blip(520); }
 function scheduleRebuild() { buildGate.start(); clearTimeout(rebuildT); rebuildT = setTimeout(() => rebuild().catch((e) => { console.error(e); buildGate.done(); }), 30); }
 const meta = () => {
   const B = S.project.bodies || {};
-  return { hidden: new Set(Object.keys(B).filter((k) => B[k].hidden)), solo: soloOf(S), selBody: S.selBody, printVolume: S.project.settings.printVolume };
+  return { hidden: new Set(Object.keys(B).filter((k) => B[k].hidden)), solo: soloOf(S), selBody: S.selBody, printVolume: S.project.settings.printVolume, frame: frameOfProject(S.project) };
 };
 
 function runBuild(p) {
@@ -505,7 +508,7 @@ function renderParams() {
     const v = vals[p.name], pw = paramLabel(p.name), un = paramUnit(S.project, p.name), len = un === 'mm', pl = { ...pw, unit: un, text: un ? `${pw.name}, ${unitWord(un)}` : pw.name }, value = showValue(p.expr, un);
     const free = () => { const by = lockedUsers(S.project, p.name); if (by.length) { say(`${pl.name} also sets the size of ${by.slice(0, 3).map((f) => f.name).join(', ')}, which you locked. Unlock it first.`); blip(150, 0.1); } return !by.length; };
     const inp = h('input', { class: 'pe', value, 'aria-label': pl.text, title: `${pl.text} (variable ${p.name})`, spellcheck: 'false', disabled: !!p.locked,
-      onchange: (e) => { if (!free()) { e.target.value = value; return; } fieldInput(e.target, { kind: 'param', name: p.name, unit: un, prev: value, apply: (expr, np) => { np.params.find((q) => q.name === p.name).expr = String(expr); } }); } });
+      onchange: (e) => { if (!free()) { e.target.value = value; return; } fieldInput(e.target, { kind: 'param', name: p.name, unit: un, prev: value, apply: (expr, np) => { const r = applyOps(np, [{ op: 'set_param', name: p.name, expr: String(expr) }], { actor: 'user' }).project; for (const k of Object.keys(np)) delete np[k]; Object.assign(np, r); } }); } }); // through the op, so a case whose wall is this parameter is fitted again
     box.append(h('div', { class: 'prow' + (p.locked ? ' locked' : '') },
       h('span', { class: 'pn', title: `${pl.text} (variable ${p.name})` }, pl.text), inp,
       h('span', { class: 'pv' }, isPlain(p.expr) ? '' : Number.isFinite(v) ? '= ' + (pl.unit === 'mm' ? fmtLen(v) : +v.toFixed(3)) : '= ?'),
@@ -530,7 +533,7 @@ async function fieldInput(input, o) {
   const vec = o.kind === 'vec3';
   if (isExpr(text)) {
     const np = clone(S.project);
-    o.apply(vec ? null : text, np, text);
+    try { o.apply(vec ? null : text, np, text); } catch (e) { say(String(e.message || e)); input.value = o.prev ?? ''; blip(150, 0.1); return; }
     if (snaps.pack(np) === snapshot()) return; // the same value again (a field that loses focus after Enter): not another undo step
     commitHeld(np); return;
   }
@@ -577,7 +580,8 @@ function renderInspector() {
   const scope = makeScope(S.project.params);
   const T = typeOf(f);
   const lk = featureLocked(S.project, f);
-  const set = (k, v) => { if (k === 'name') return renameFeature(f.id, v); const np = clone(S.project); np.features.find((x) => x.id === f.id)[k] = v; if (k === 'locked') commit(np); else commitHeld(np); };
+  const refit = (k, v, np) => { const c = setCaseField(np, f.id, k, v); if (!c) return false; for (const key of Object.keys(np)) delete np[key]; Object.assign(np, c.project); if (c.notes.length) say(c.notes.join('. ') + '.'); return true; }; // the wall of a case moves its outside too
+  const set = (k, v) => { if (k === 'name') return renameFeature(f.id, v); if (f.type === 'enclosure') { const np = clone(S.project); try { if (refit(k, v, np)) return void commitHeld(np); } catch (e) { say(String(e.message || e)); renderInspector(); return; } } const np = clone(S.project); np.features.find((x) => x.id === f.id)[k] = v; if (k === 'locked') commit(np); else commitHeld(np); };
   const resolved = (e, u) => { try { return isPlain(e) || e === '' ? '' : showResult(scope.ev(e), u); } catch (_) { return '= ?'; } };
   const [ib, it] = tipToggle(T.desc);
   box.append(h('div', { class: 'ihead' }, h('b', {}, T.label), ib,
@@ -609,8 +613,8 @@ function renderInspector() {
           applyVec: (ex, np) => { np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) })));
     } else if (fd.kind === 'num') {
       ctl = h('input', { value: showValue(f[fd.k], un), spellcheck: 'false', disabled: lk, 'data-f': fd.k,
-        oninput: (e) => { if (!isPlain(e.target.value) || un === 'mm' && getUnits().len !== 'mm') return; const np = clone(S.project); np.features.find((x) => x.id === f.id)[fd.k] = e.target.value.trim(); preview(np); }, // typing is live: the part rebuilds as you type, Enter / leaving the field is the one undo step
-        onchange: (e) => fieldInput(e.target, { kind: 'num', field: fd.k, unit: un, prev: showValue(f[fd.k], un), apply: (ex, np) => { np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) });
+        oninput: (e) => { if (!isPlain(e.target.value) || un === 'mm' && getUnits().len !== 'mm') return; const np = clone(S.project), typed = e.target.value.trim(); try { const c = setCaseField(np, f.id, fd.k, typed); if (c) return void preview(c.project); } catch (_) { return; /* half a number, or a wall no case can have: wait for the rest */ } np.features.find((x) => x.id === f.id)[fd.k] = typed; preview(np); }, // typing is live: the part rebuilds as you type, Enter / leaving the field is the one undo step
+        onchange: (e) => fieldInput(e.target, { kind: 'num', field: fd.k, unit: un, prev: showValue(f[fd.k], un), apply: (ex, np) => { if (!refit(fd.k, ex, np)) np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) });
     } else if (fd.kind === 'pts') ctl = pointTable(h, f, lk, (n) => set(fd.k, n), () => (S.project.features.find((x) => x.id === f.id) || f)[fd.k]);
     else if (pickList(fd, f, S.project, S.result)) ctl = h('select', { disabled: lk, 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) }, pickList(fd, f, S.project, S.result).map((o) => h('option', { value: o, selected: f[fd.k] === o }, o === '' ? '—' : o)));
     else ctl = h('input', { value: showValue(f[fd.k], un), spellcheck: 'false', disabled: lk && fd.k !== 'name', 'data-f': fd.k, onchange: (e) => set(fd.k, un ? readValue(e.target.value, un) : e.target.value) });
@@ -943,7 +947,7 @@ function addAtPick(type) {
   const np = clone(S.project);
   const n = axisOf(p.normal);
   const f = defaultFeature(type, { pos: p.point.map(r2), body: p.body, dir: type === 'hole' ? flip(n) : n });
-  np.features.push(f); S.sel = f.id; commit(np); blip(900); showSheet('insp');
+  np.features.push(f); rememberFace(np, f); S.sel = f.id; commit(np); blip(900); showSheet('insp');
 }
 
 function onPick(e, extra) {
@@ -1005,7 +1009,7 @@ async function offerAside() {
   const file = `${(p.name || 'part').replace(/[^\w-]+/g, '_')}.alloy.json`;
   const pick = await sheet({ h, title: 'Project set aside', body: [h('p', { class: 'note' }, `Forge closed twice while opening "${p.name}". It is still on this device.`)], acts: [{ label: 'Later', ghost: true }, { label: 'Save file', ghost: true, act: 'aside-file', value: 'file' }, { label: 'Try again', act: 'aside-open', value: 'open' }] });
   if (pick === 'file' && await download(new Blob([text], { type: 'application/json' }), file)) await keep.dropAside();
-  if (pick === 'open' && (!hasWork(S.project) || await confirmReplace('Open the project set aside'))) { startGuard.begin(); commit(migrate(p)); await rebuildDone(); await keep.dropAside(); }
+  if (pick === 'open' && (!hasWork(S.project) || await confirmReplace('Open the project set aside'))) { startGuard.begin(); commit(openUnits(migrate(p))); await rebuildDone(); await keep.dropAside(); }
 }
 
 // ───────────────────────── dialogs ─────────────────────────
@@ -1039,7 +1043,7 @@ const putAway = (P) => keep.shelf.put({ name: P.name || 'Untitled', info: projec
 async function openShelved(text) {
   let p; try { p = JSON.parse(text); if (!p || !p.features) throw new Error('it is damaged'); p = migrate(p); } catch (e) { say('Could not open: ' + e.message); return false; }
   if (hasWork(S.project) && !await putAway(S.project) && !await confirmDialog({ title: 'No room to keep it', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' })) return false;
-  S.fitted = false; S.solo = null; S.sel = null; S.selBody = null; S.asmSel = null; S.start = false; commit(p); await rebuildDone(); await work.flush(); return work.whole;
+  S.fitted = false; S.solo = null; S.sel = null; S.selBody = null; S.asmSel = null; S.start = false; commit(openUnits(p)); await rebuildDone(); await work.flush(); return work.whole;
 }
 const projects = mountProjects({ h, shelf: keep.shelf, ask: confirmDialog, open: openShelved, say: (t) => say(t), blip: (f) => blip(f) });
 // New project: the empty start (the card). A project with content asks first (Undo brings it back); an empty one just shows the card.
@@ -1054,7 +1058,7 @@ async function newProject() {
 }
 // The example on the start card: the Pi Zero 2 W board alone, as the first screen used to be (not an edit, so the next upload replaces it without asking).
 function loadExample() {
-  S.project = starterProject(); S.undo = []; S.undoL = []; S.redo = []; S.redoL = []; S.fitted = false; S.solo = null; S.sel = null; S.selBody = null; S.asmSel = null; S.start = false;
+  S.project = keepUnits(starterProject()); S.undo = []; S.undoL = []; S.redo = []; S.redoL = []; S.fitted = false; S.solo = null; S.sel = null; S.selBody = null; S.asmSel = null; S.start = false;
   scheduleRebuild(); renderTop(); starterHint(); blip(980);
 }
 // What a person gives the app to start from: a STEP is read as a board with parts, an STL or OBJ as one model, a .json as a project.
@@ -1305,7 +1309,7 @@ async function doImport(file) {
   if (S.startPick) { S.startPick = false; return uploadFile(file); }
   if (S.asmPending) { S.asmPending = false; return doImportAssembly(file); }
   if (file.name.endsWith('.json')) {
-    try { const p = JSON.parse(await file.text()); if (!p.features) throw new Error('not an Alloy Forge project'); if (!isEmptyProject(S.project) && !await confirmReplace('Open project', [`It is replaced by "${p.name || 'Untitled'}" from ${file.name}`])) return; S.fitted = false; S.solo = null; commit(migrate(p)); S.sel = null; } catch (e) { say('Could not open: ' + e.message); }
+    try { const p = JSON.parse(await file.text()); if (!p.features) throw new Error('not an Alloy Forge project'); if (!isEmptyProject(S.project) && !await confirmReplace('Open project', [`It is replaced by "${p.name || 'Untitled'}" from ${file.name}`])) return; S.fitted = false; S.solo = null; commit(openUnits(migrate(p))); S.sel = null; } catch (e) { say('Could not open: ' + e.message); }
     return;
   }
   say('Reading ' + file.name + '…');
@@ -1538,7 +1542,7 @@ async function boot() {
   S.project = proj && proj.features ? migrate(proj) : startQ === 'box' ? wizardProject({ name: 'Enclosure' }) : startQ === 'pizero' ? starterProject() : startEmpty() ? emptyProject() : starterProject();
   S.start = isEmptyProject(S.project);
   S.project.bodies = S.project.bodies || {};
-  if (S.project.settings && S.project.settings.units) setUnits(S.project.settings.units); // a project saved with units opens in them
+  openUnits(S.project); // a project saved with units opens in them
   let saw = false;
   try { const c = JSON.parse(store.get('cfg') || 'null'); if (c) { S.cfg = currentModel({ ...S.cfg, ...c }); delete S.cfg.own; ownKeys.load({ ...c, ...S.cfg }); if (!needsKey(S.cfg)) S.cfg.key = ''; saw = true; } } catch (_) {}
   if (!saw && window.claude) hostedSample().then((s) => { if (s && !S.cfg.key) S.cfg.provider = 'claude'; });

@@ -141,12 +141,12 @@ await send('make this part bigger'); await waitReply(/Opening for USB data conne
 assert.ok(!/Designed a fitted enclosure|Running the/.test(await reply()));
 
 // ───── a spot on the shell: tap it with Pick, then "add vents here"
-await page.evaluate(() => window.__af.view.setView('top'));
+await page.evaluate(() => window.__af.view.setView('right'));
 await page.evaluate(() => window.__af.S.focus && 0);
 await page.click('#pf-clear');
 if (!(await page.isVisible('#pf-pick'))) await page.click('#spark'); // a reply with chips folds the panel
 await page.click('#pf-pick');
-const top = await page.evaluate(() => { const b = window.__af.S.result.bodies.find((x) => x.name === 'Shell'); return [-4.6, 8, b.bbox.max[2]]; }); // the face the Top view looks at (+z), clear of the openings (all on the sides and ends)
+const top = await page.evaluate(() => { const b = window.__af.S.result.bodies.find((x) => x.name === 'Shell'); return [-4.6, 8, b.bbox.max[2]]; }); // the face the Right view of a case looks at (+z), clear of the openings (all on the sides and ends)
 const at = await page.evaluate((p) => window.__af.view.toScreen(p), top);
 const hit = await page.evaluate((a) => window.__af.view.pickAt(a[0], a[1]), at);
 assert.ok(hit && hit.body === 'Shell' && hit.normal[2] > 0.9, 'the view hits the top of the shell: ' + JSON.stringify(hit));
@@ -155,7 +155,7 @@ await page.waitForFunction(() => window.__af.S.focus && window.__af.S.focus.kind
 const F = await page.evaluate(() => window.__af.S.focus);
 assert.equal(F.body, 'Shell'); assert.equal(F.face, '+z'); assert.equal(F.point.length, 3); assert.equal(F.normal.length, 3);
 assert.ok(Math.hypot(F.point[0] - hit.point[0], F.point[2] - hit.point[2]) < 0.02, 'the picked point is kept');
-assert.equal(await page.textContent('#pf-name'), 'Shell, top face');
+assert.equal(await page.textContent('#pf-name'), 'Shell, right face');
 const labels2 = await page.$$eval('#pf-acts .pact', (b) => b.map((x) => x.textContent));
 for (const want of ['add vents here', 'add a hole here', 'add a boss here', 'thicker here', 'add a rib here']) assert.ok(labels2.includes(want), 'chip: ' + want + ' in ' + labels2);
 const vs = await vol();
@@ -187,10 +187,10 @@ assert.ok(!(await proj()).feats.some((f) => /^Vents here/.test(f.name)), 'remove
 // a hole of a given size, a boss, a pad: all typed features that build
 await send('add a 4 mm hole here'); await waitReply(/Added a 4 mm hole/); await settled();
 const hole = (await proj()).feats.find((f) => /^Hole here/.test(f.name)); assert.ok(hole && hole.type === 'hole');
-await send('thicker here'); await waitReply(/Thickened the top of Shell/); await settled();
+await send('thicker here'); await waitReply(/Thickened the right of Shell/); await settled();
 assert.ok((await proj()).feats.some((f) => /^Thicker here/.test(f.name)));
 // something rules cannot do, with a focus: specific, never "found nothing"
-await send('make it purple'); await waitReply(/Pointing at Shell, top face:/);
+await send('make it purple'); await waitReply(/Pointing at Shell, right face:/);
 assert.match(await reply(), /add vents here/);
 // repeating does not stack: the same ask says it is already there; a different size replaces the earlier patch
 const nThick = async () => (await proj()).feats.filter((f) => /^Thicker here/.test(f.name)).length;
@@ -206,7 +206,7 @@ await send('add text here'); await waitReply(/label recess/); await settled();
 // ───── connectors are pickable in the 3D view: a click on (or through) the opening is the connector; a spot beside it resolves "this opening"
 const OP = await page.evaluate(() => { const sh = window.__af.S.result.bodies.find((b) => b.name === 'Shell').bbox, out = {};
   for (const c of window.__af.S.project.pcb.cutouts.filter((x) => /^port:/.test(x.name))) { const b = c.box; out[c.name.slice(6)] = { box: b, top: b[5] > sh.max[2] + 0.5, zmax: sh.max[2] }; } return out; });
-await page.click('#pf-clear'); await page.evaluate(() => window.__af.view.setView('top')); await page.waitForTimeout(400);
+await page.click('#pf-clear'); await page.evaluate(() => window.__af.view.setView('right')); await page.waitForTimeout(400);
 const usbBox = OP.USB_DATA.box, onTop = (x, y) => [x, y, OP.USB_DATA.zmax];
 const usbAt = await page.evaluate((p) => window.__af.view.toScreen(p), onTop((usbBox[0] + usbBox[1]) / 2, (usbBox[2] + usbBox[3]) / 2));
 const uh = await page.evaluate((a) => window.__af.view.pickAt(a[0], a[1]), usbAt);
@@ -247,7 +247,7 @@ await page.mouse.click(at2[0], at2[1], { button: 'right' });
 await page.waitForSelector('#ctxmenu:not([hidden]) [data-act=improve]');
 await page.click('#ctxmenu [data-act=improve]');
 await page.waitForSelector('#promptbar.open #pf-chip:not([hidden])');
-assert.equal(await page.textContent('#pf-name'), 'Shell, top face'); assert.ok((await page.$$('#pf-acts .pact')).length >= 5);
+assert.equal(await page.textContent('#pf-name'), 'Shell, right face'); assert.ok((await page.$$('#pf-acts .pact')).length >= 5);
 
 // ───── phone: the actions are reachable and big enough
 await page.setViewportSize({ width: 390, height: 800 });
@@ -263,7 +263,7 @@ assert.deepEqual(phoneLbl, [['Point', true], ['Selected', true]], 'on a phone th
 if (shots) await page.screenshot({ path: path.join(shots, 'point-phone.png') });
 // long-press on the model (touch) opens the same menu with "Improve this…"
 await page.click('#pclose', { timeout: 2000 }).catch(() => {}); await page.evaluate(() => { window.__af.S.focus = null; window.__af.S.asmSel = null; });
-await page.evaluate(() => window.__af.view.setView('top')); await page.waitForTimeout(300);
+await page.evaluate(() => window.__af.view.setView('right')); await page.waitForTimeout(300);
 const lp = await page.evaluate((p) => window.__af.view.toScreen(p), [top[0] + 12, 1, top[2]]);
 await page.dispatchEvent('#vp canvas', 'pointerdown', { pointerType: 'touch', pointerId: 7, isPrimary: true, clientX: lp[0], clientY: lp[1], button: 0, buttons: 1 });
 await page.waitForSelector('#ctxmenu:not([hidden]) [data-act=improve]', { timeout: 5000 });

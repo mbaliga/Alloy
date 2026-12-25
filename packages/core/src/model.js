@@ -13,6 +13,7 @@ import { pcbFromTags } from './pcb-tags.js'; // E5: set_part_shapes makes the ke
 import { fitForAI } from './compact.js';
 import { keepFeatureFields } from './keep-region.js';
 import { stationsForAI, setStations } from './enclosure-stations.js';
+import { caseFaces, followFaces, followLines, rememberFace, facesMoved } from './on-face.js'; // steps put on a face of the case go with it
 import { orientOf, orientBox } from './assembly.js';
 import { originalCase } from './assembly-design.js';
 import { setPort, setPartClearance } from './port-ops.js';
@@ -443,6 +444,7 @@ export function applyOps(project, ops, opts = {}) {
   const log = [];
   for (const op of ops) {
     const held = op.op === 'rename_body' ? null : lockedShapes(P); // what the locks hold, checked again after the op
+    const facesBefore = /^(?:update_feature|set_part_clearance|apply_style|remove_style|apply_template|remove_template|set_param|set_port)$/.test(op.op) ? caseFaces(P) : null; // these can move a face of the case too (a design and the section table see to it themselves)
     switch (op.op) {
       case 'set_param': {
         const bad = paramNameTrouble(op.name); if (bad) throw new Error(bad);
@@ -474,7 +476,7 @@ export function applyOps(project, ops, opts = {}) {
         if (!fields.name) f.name = f.type === 'sketch' ? freshName(P, 'Sketch') : typeDef(spec.type).label;
         else if (f.type === 'sketch') checkSketchName(P, f.name);
         const idx = Number.isInteger(op.index) ? Math.max(0, Math.min(P.features.length, op.index)) : P.features.length;
-        P.features.splice(idx, 0, f);
+        P.features.splice(idx, 0, f); rememberFace(P, f);
         log.push(`+ ${f.type} "${f.name}"`);
         break;
       }
@@ -489,6 +491,7 @@ export function applyOps(project, ops, opts = {}) {
         const bad = Object.keys(op.set || {}).filter((k) => !(k in merged) && k !== 'suppressed');
         if (bad.length) throw new Error(`feature "${f.name}" (${f.type}) has no field(s): ${bad.join(', ')}`);
         for (const k of changed) if (k === 'name') renameStep(P, f, merged.name); else f[k] = merged[k];
+        if (f.on && changed.some((k) => /^(?:pos|dir|body)$/.test(k))) { const had = f.on; delete f.on; rememberFace(P, f); if (!f.on && !changed.includes('dir') && !changed.includes('body')) f.on = had; } // moved by hand: it may be on another side now
         if ('suppressed' in (op.set || {})) f.suppressed = !!op.set.suppressed;
         log.push(`~ "${f.name}": ${[...changed, ...('suppressed' in (op.set || {}) ? ['suppressed'] : [])].join(', ')}`);
         break;
@@ -524,7 +527,7 @@ export function applyOps(project, ops, opts = {}) {
         const f = defaultFeature('keep_from', keepFeatureFields(P, op));
         guardBody(P, f.body, 'add'); P.features.push(f); log.push(`+ keep_from "${f.name}"`); break;
       }
-      case 'set_enclosure_stations': { log.push(...setStations(P, op)); break; } // the cross-section table (src/enclosure-stations.js)
+      case 'set_enclosure_stations': { log.push(...setStations(P, op, (x) => featureLocked(P, x))); break; } // the cross-section table (src/enclosure-stations.js)
       case 'design_enclosure': {
         // one op for "design an enclosure around the imported board": orient, tag, keep-outs, the enclosure feature, optional board heat
         if (P.features.some((f) => f.type === 'enclosure' && featureLocked(P, f))) throw new Error('the enclosure is locked by the user');
@@ -705,6 +708,10 @@ export function applyOps(project, ops, opts = {}) {
       // ORGANIC END
       default: throw new Error(`unknown op "${op.op}"`);
     }
+    const now = facesBefore && op.op === 'set_param' ? caseFaces(P) : null, thick = now && (Math.abs(now.wall - facesBefore.wall) > 1e-6 || Math.abs(now.clr - facesBefore.clr) > 1e-6), board = thick && Object.keys(P.assets || {}).some((k) => P.assets[k] && P.assets[k].kind === 'assembly') && ((P.pcb || {}).components || []).length;
+    if (board && !P.features.some((f) => f.type === 'enclosure' && featureLocked(P, f))) { // the wall or the space round the parts is this parameter: the case is fitted again, or the wall would eat the room inside
+      const d = designEnclosure(P, null, {}, facesBefore); P = d.project; log.push(...d.log.map((l) => '~ ' + l));
+    } else if (facesBefore && facesMoved(facesBefore, caseFaces(P))) log.push(...followLines(followFaces(P, facesBefore, (x) => featureLocked(P, x))).map((l) => '~ ' + l));
     const lost = held && held.size ? lockBroken(held, P) : '';
     if (lost) throw new Error(`${lost} is locked by the user, and this would change it. Tell the user it needs unlocking.`);
   }

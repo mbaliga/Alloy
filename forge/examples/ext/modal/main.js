@@ -1054,7 +1054,7 @@ const SF_BIG = 1000;    // the summary row when nothing is stressed
 const VOXEL_FILL = { hybrid: 'thin', conservative: true, centre: false };
 
 const DEFAULT_SETTINGS = {
-  quality: 'auto', backend: 'auto', print_axis: 'z', self_weight: 'off', preset: 'none', preset_g: 1000, drop_m: 1, drop_stop_mm: 2, preset_dir: '-z',
+  quality: 'auto', backend: 'auto', print_axis: 'auto', self_weight: 'off', preset: 'none', preset_g: 1000, drop_m: 1, drop_stop_mm: 2, preset_dir: '-z',
   voxelizer: 'hybrid', stress_recovery: 'surface', h_mm: 0, smooth_voxels: 2, knockdown: 'on', tol: 0, preloads: [],
 };
 
@@ -1063,7 +1063,7 @@ function parseSettings(raw) {
   const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], unused = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const en = (k, opts) => { if (r[k] === undefined) return; if (opts.includes(r[k])) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} is not one of ${opts.join(', ')}; ${s[k]} is used.`); };
   const nu = (k, lo, hi) => { if (r[k] === undefined) return; if (typeof r[k] === 'number' && Number.isFinite(r[k]) && r[k] >= lo && r[k] <= hi) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} must be a number from ${lo} to ${hi}; ${s[k]} is used.`); };
-  en('quality', ['auto', ...QUALITIES_3D]); en('backend', ['auto', 'gpu', 'cpu']); en('print_axis', ['x', 'y', 'z']); en('self_weight', ['off', 'on']); en('preset', ['none', 'drop', 'recoil']); en('preset_dir', FACE_LIST);
+  en('quality', ['auto', ...QUALITIES_3D]); en('backend', ['auto', 'gpu', 'cpu']); en('print_axis', ['auto', 'x', 'y', 'z']); en('self_weight', ['off', 'on']); en('preset', ['none', 'drop', 'recoil']); en('preset_dir', FACE_LIST);
   en('voxelizer', ['hybrid', 'conservative', 'centre']); en('stress_recovery', ['surface', 'nodal']); en('knockdown', ['on', 'off']);
   nu('preset_g', 0, 100000); nu('drop_m', 0.01, 100); nu('drop_stop_mm', 0.05, 1000); nu('h_mm', 0, 200); nu('smooth_voxels', 0, 4); nu('tol', 0, 1e-2);
   if (r.preloads !== undefined) {
@@ -1136,7 +1136,7 @@ function buildModel(input, settings, ctx) {
     if (!(strength > 0)) { strength = p.tensile_strength; strengthKind = 'tensile strength'; if (strength > 0) warnings.push(`Body "${b.name}": ${sb.material.name} has no yield strength; the tensile strength is used for the safety factor.`); }
     if (!(strength > 0)) { strength = 0; warnings.push(`Body "${b.name}": ${sb.material.name} has no yield or tensile strength; no safety factor is computed for it.`); }
     const f = p.interlayer_factor > 0 && p.interlayer_factor <= 1 ? p.interlayer_factor : 1;
-    owners.push({ id: owners.length, name: b.name, E: p.E / 1e6, nu: p.nu, rho: p.rho || 0, strength: strength / 1e6, strengthKind, interlayer: f, material: sb.material.name, assumed: sb.assumed });
+    owners.push({ id: owners.length, name: b.name, E: p.E / 1e6, nu: p.nu, rho: p.rho || 0, strength: strength / 1e6, strengthKind, interlayer: f, print: sb.print || null, material: sb.material.name, assumed: sb.assumed });
     bodyOwner.set(b.name, owners.length - 1);
     if (owners.length > MAX_OWNERS) throw new Error('too many bodies for one grid');
   }
@@ -1519,12 +1519,20 @@ function closestOnTriangle(px, py, pz, T, o, out) {
   const den = 1 / (va + vb + vc); return set(vb * den, vc * den);
 }
 
+/** The direction the layers of a body stack in: the axis that was set, else the way the body stands on the print bed (setup.bodies[].print), else z. */
+function layersOf(o, settings) {
+  const i = 'xyz'.indexOf(settings.print_axis); if (i >= 0 && settings.print_axis.length === 1) return [0, 1, 2].map((k) => (k === i ? 1 : 0));
+  const u = o && o.print && o.print.up, l = u && Math.hypot(...u); return l > 0 ? u.map((v) => v / l) : [0, 0, 1];
+}
+const dirWord = (n) => { const k = n.findIndex((v) => Math.abs(v) > 0.999); return k >= 0 ? 'xyz'[k] : `(${n.map((v) => +v.toFixed(2)).join(', ')})`; };
+/** The stress across layers that stack along n: n . s . n (order xx yy zz xy yz zx). */
+const acrossLayers = (s, n, at = 0) => s[at] * n[0] * n[0] + s[at + 1] * n[1] * n[1] + s[at + 2] * n[2] * n[2] + 2 * (s[at + 3] * n[0] * n[1] + s[at + 4] * n[1] * n[2] + s[at + 5] * n[2] * n[0]);
 /** Per node: von Mises of the recovered stress, the effective stress with the inter-layer knock-down, and the safety factor. */
 function utilisation(model, sigN, settings) {
-  const { nn, nodeOwner, owners } = model, ax = 'xyz'.indexOf(settings.print_axis), vm = new Float32Array(nn), eff = new Float32Array(nn), sf = new Float32Array(nn), s = new Float64Array(6);
+  const { nn, nodeOwner, owners } = model, dirs = owners.map((o) => o && layersOf(o, settings)), vm = new Float32Array(nn), eff = new Float32Array(nn), sf = new Float32Array(nn), s = new Float64Array(6);
   for (let q = 0; q < nn; q++) {
     for (let t = 0; t < 6; t++) s[t] = sigN[6 * q + t];
-    const v = vonMises(s), o = owners[nodeOwner[q]], f = settings.knockdown === 'on' ? o.interlayer : 1, tn = Math.max(0, s[ax]); // tension across the layers
+    const v = vonMises(s), o = owners[nodeOwner[q]], f = settings.knockdown === 'on' ? o.interlayer : 1, tn = Math.max(0, acrossLayers(s, dirs[nodeOwner[q]])); // tension across the layers
     const ef = Math.max(v, f < 1 ? tn / f : 0);
     vm[q] = v; eff[q] = ef; sf[q] = o.strength > 0 ? (ef > 1e-9 ? o.strength / ef : SF_BIG) : SF_BIG;
   }

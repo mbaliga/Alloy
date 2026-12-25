@@ -22,6 +22,10 @@ export function setUnits(patch, { persist = true } = {}) {
 export function loadUnits() { try { const s = localStorage.getItem(KEY); if (s) cur = normalize(JSON.parse(s)); } catch (_) { /* keep defaults */ } return getUnits(); }
 export const onUnits = (f) => { subs.add(f); return () => subs.delete(f); };
 export const resetUnits = () => setUnits({ ...DEFAULTS });
+/** Every project on the page carries the unit it is read in, so its exports and reports show it too: also one that came with none, or back through undo. */
+export function keepUnits(project) { if (project) project.settings = { ...project.settings, units: getUnits() }; return project; }
+/** A project opened from a file or from Recent projects brings the unit it was saved with. */
+export function openUnits(project) { if (project && project.settings && project.settings.units) setUnits(project.settings.units); return keepUnits(project); }
 
 export const toUnit = (mm, u = cur.len) => mm / LEN[u];
 export const fromUnit = (v, u = cur.len) => v * LEN[u];

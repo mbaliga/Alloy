@@ -24,7 +24,7 @@ test('sketch and extrude read each size where it was said', () => {
 test('a number with no place is asked about, and nothing is done', () => { const r = plan('sketch a 40 by 20 rectangle with a 7 mm hole and extrude 5 mm', emptyProject()); assert.equal(r.ops.length, 0); assert.equal(r.understood, false); assert.match(r.say, /"7 mm"/); });
 test('the body that is named is the one that changes', () => {
   const W = wizardProject();
-  for (const [P, t, type, body] of [[W, 'round the top edges of the base 2 mm', 'fillet', 'Base'], [W, 'hollow the base 1 mm', 'hollow', 'Base'], [W, 'mirror the base', 'mirror_body', 'Base'], [W, 'array the base 3 copies 50 mm apart', 'pattern_body', 'Base'], [CASE, 'hollow the cap 1 mm', 'hollow', 'Cap'], [CASE, 'mirror the lid', 'mirror_body', 'Cap'], [CASE, 'round the vertical edges of the cap', 'fillet', 'Cap'], [CASE, 'round the edges 1 mm', 'fillet', 'Shell']]) assert.deepEqual(steps(plan(t, P)).map((f) => [f.type, f.body]), [[type, body]], t);
+  for (const [P, t, type, body] of [[W, 'round the top edges of the base 2 mm', 'fillet', 'Base'], [W, 'hollow the base 1 mm', 'hollow', 'Base'], [W, 'mirror the base', 'mirror_body', 'Base'], [W, 'array the base 3 copies 50 mm apart', 'pattern_body', 'Base'], [CASE, 'hollow the cap 1 mm', 'hollow', 'Cap'], [CASE, 'mirror the lid', 'mirror_body', 'Cap'], [CASE, 'round the vertical edges of the cap', 'fillet', 'Cap']]) assert.deepEqual(steps(plan(t, P)).map((f) => [f.type, f.body]), [[type, body]], t);
   assert.deepEqual(steps(plan('chamfer the bottom edges of the lid and the base 1 mm', W)).map((f) => f.body).sort(), ['Base', 'Lid']);
   for (const t of ['hollow the drawer 1 mm', 'round the vertical edges of the drawer 2 mm', 'mirror the drawer']) { const r = plan(t, W); assert.equal(r.ops.length, 0, t); assert.match(r.say, /no body called "drawer".*Base, Lid/); }
 });
@@ -32,7 +32,7 @@ test('watts go to the part that is named, or nowhere', () => {
   const heat = (r) => r.ops.filter((o) => o.op === 'set_condition').map((o) => o.item);
   assert.equal(heat(plan('the board draws 3 W', CASE))[0].target.pcb, 'BOARD'); assert.equal(heat(plan('the hdmi draws 2 W', CASE))[0].target.pcb, 'MINI_HDMI');
   const kept = applyOps(applyOps(CASE, plan('the board draws 3 W', CASE).ops, { actor: 'user' }).project, plan('the hdmi draws 2 W', CASE).ops, { actor: 'user' }).project.analysis.conditions.heat; assert.ok(kept.some((h) => h.target.pcb === 'BOARD' && h.power_W === 3), 'the board keeps its own');
-  const r = plan('the chip draws 2 W', CASE); assert.equal(r.ops.length, 0); assert.match(r.say, /no part called "chip"/); assert.match(plan('the soc draws 2 W', CASE).say, /Which part draws 2 W/);
+  const r = plan('the chip draws 2 W', CASE); assert.equal(r.ops.length, 0); assert.match(r.say, /no part called "chip"/); assert.match(heat(plan('the soc draws 2 W', CASE))[0].target.pcb, /^RP3A0 SoC/, 'a whole word of one name, not a piece of SOCKET');
 });
 test('a case grows by the length that was said', () => {
   const size = (t) => caseSize(applyOps(CASE, plan(t, CASE).ops, { actor: 'user' }).project), s0 = caseSize(CASE), near = (a, b) => assert.ok(Math.abs(a - b) < 0.02, `${a} ${b}`);

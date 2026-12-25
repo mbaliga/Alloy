@@ -14,6 +14,7 @@ import { gridText, vectorFieldSamples, slicePlane } from '../../../packages/core
 import { secLink, layerAt } from '../section-link.js';
 import { writeZip } from '../../../packages/core/src/ext/zip.js';
 import { mountDurability } from './durability-ui.js';
+import { frameOfProject } from '../../../packages/core/src/sides.js';
 import { verdictFor } from './verdict.js';
 import { etaSeconds, etaText, loadHistory, remember, remainingText } from './eta.js';
 import { partTempTable } from './part-temps.js';
@@ -106,7 +107,7 @@ export function mountAnalyze(env) {
     const siblings = {}; // every other temperature result of this same design, so each card discloses the gap to its siblings
     for (const [id, k] of [['thermal-estimate', 'heat'], ['thermal-3d', 'heat3d'], ['airflow', 'airflow']]) { const rc = id !== d.item.id && st.recent[id]; if (rc && rc.key === inputKey() && rc.result) siblings[k] = rc.result; }
     const bs = S.result ? S.result.bodies : [], bbox = bs.length ? { min: [0, 1, 2].map((k) => Math.min(...bs.map((b) => b.bbox.min[k]))), max: [0, 1, 2].map((k) => Math.max(...bs.map((b) => b.bbox.max[k]))) } : null;
-    const v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits, other, siblings, bbox }); if (!v) return null;
+    const v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits, other, siblings, bbox, frame: frameOfProject(P) }); if (!v) return null;
     return { d, v };
   }
   function verdictBlock(r) {

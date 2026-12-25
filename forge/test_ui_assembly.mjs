@@ -253,6 +253,7 @@ await page.close();
   await pg.waitForFunction(() => !window.__af.S.project.features.length); await pg.waitForSelector('#sc-recent:not([hidden])'); await pg.reload(); await pg.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
   await pg.click('#imp'); await pg.click('#imp-recent'); await pg.waitForSelector('#projdlg .opt'); if (shots) await pg.screenshot({ path: path.join(shots, 'recent-projects.png') }); assert.match(await pg.textContent('#projdlg .opt'), /Lamp.*step/s); await pg.click('#projdlg .opt');
   await pg.waitForFunction(() => window.__af.S.project.name === 'Lamp' && window.__af.S.project.features.length > 0); await pg.waitForFunction(async () => { document.querySelector('#imp-recent').click(); await new Promise((r) => setTimeout(r, 200)); return /comes here when/.test(document.querySelector('#projdlg')?.textContent || ''); }, null, { timeout: 10000, polling: 500 });
+  await pg.click('#projdlg .dact .btn'); await pg.waitForSelector('#projdlg', { state: 'detached' });
   // a second tab: opening it says nothing; the tab that is behind asks before it saves, and both copies are kept
   const two = await open(c); await two.waitForFunction(() => window.__af.S.project.name === 'Lamp'); await two.waitForTimeout(500); assert.equal(await pg.$('[data-act=tab-newer]'), null, 'opening a second tab is not a change');
   await two.evaluate(() => { const A = window.__af; A.commit({ ...A.S.project, name: 'Lamp, second tab' }); }); await pg.waitForSelector('[data-act=tab-keep]', { timeout: 20000 });

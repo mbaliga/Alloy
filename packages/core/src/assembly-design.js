@@ -18,6 +18,7 @@ import { partTypeOf, growOpening, withTypeRoom } from './part-types.js'; // E7: 
 import { syncVents, TE_ID } from './vents.js';
 import { autoRows, recordRows, keepRows } from './vent-rows.js';
 import { fieldValue, isLinked } from './expr.js';
+import { caseFaces, followFaces, followLines } from './on-face.js';
 import { ARCHITECTURES, sizeClamshell, fitClamshellVents, CLAM } from './clamshell-design.js'; // E3: the two-part case
 import { sizeSnap } from './snap-design.js'; // E4: snap-fit halves
 import { sizeSlide } from './slide-design.js'; // E4: sliding lid
@@ -209,7 +210,7 @@ function tipRecess(spec, style, bp, sides, c, w) {
  *         limit: { level, why } (set by the exact-check guard when a level failed: the board cannot go that tight) }.
  * Returns { project, log: [string], summary }.
  */
-export function designEnclosure(project, assetId, opts = {}) {
+export function designEnclosure(project, assetId, opts = {}, was = null) {
   let P = clone(project);
   const ids = Object.keys(P.assets || {}).filter((k) => P.assets[k] && P.assets[k].kind === 'assembly');
   const id = assetId || ids[ids.length - 1];
@@ -221,6 +222,7 @@ export function designEnclosure(project, assetId, opts = {}) {
   const num = (v, d, lo, hi, name) => { if (v == null) return d; const n = Number(v); if (!Number.isFinite(n) || n < lo || n > hi) throw new Error(`${name} must be between ${lo} and ${hi}`); return n; };
   let wall = num(opts.wall, undefined, 0.8, 6, 'wall'); const clearance = num(opts.clearance, undefined, 0, 10, 'clearance');
   const log = [];
+  const facesBefore = was || caseFaces(project); // was: the faces before a parameter of the wall changed
   // 1. orientation
   if (opts.orient !== 'keep' && (opts.orient === 'auto' || !Array.isArray(a.orient))) {
     const m = guessOrient(a);
@@ -465,9 +467,11 @@ export function designEnclosure(project, assetId, opts = {}) {
     }
   }
   f.spec.vents = recordRows(made, !wantVents && (opts.vents === false || keptOff), gone);
+  // what a person put on the case goes with the face it is on
+  const follow = followFaces(P, facesBefore, (x) => featureLocked(P, x)); log.push(...followLines(follow));
   if (keptOff) kept.push('no vents, as before');
   for (const l of kept) log.push(`kept: ${l}`); for (const l of dropped) log.push(`replaced: ${l}`);
   syncVents(P, null); // the list the heat analysis reads always equals what the vent features say (also when there are none)
-  const summary = { original: oc, asset: id, style: f.style, architecture: arch, wall: w, clearance: c, kept, dropped, components: r.components, compact: meta, atFloor, device: !(P.pcb.components || []).some((c) => c.role === 'board'), openings: ports.names, closed: ports.removed, envelope_mm: meta.predicted_mm };
+  const summary = { original: oc, asset: id, style: f.style, architecture: arch, wall: w, clearance: c, kept, dropped, moved: follow.moved, lost: follow.lost, components: r.components, compact: meta, atFloor, device: !(P.pcb.components || []).some((c) => c.role === 'board'), openings: ports.names, closed: ports.removed, envelope_mm: meta.predicted_mm };
   return { project: P, log, summary };
 }

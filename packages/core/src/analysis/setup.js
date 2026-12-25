@@ -3,6 +3,7 @@
 import { materialOf, siProps, PROPS, allMaterials } from './materials.js';
 import { validateConditions, defaultConditions } from './conditions.js';
 import { jointBodies } from './durability.js';
+import { resolveOrient } from '../print-orient.js';
 import { withDefaults, assumedOf, ASSUMED_FOR } from './defaults.js';
 
 /** What each kind of condition is called in a sentence. */
@@ -55,6 +56,9 @@ export function resolveSetup(P, build, { analysis = null } = {}) {
   return { bodies, joints, materialsById: byId, conditions, pcb: clone((P && P.pcb) || {}), totalHeat_W: total, assumed: assumedOf(P), ...(unused.length ? { unused } : {}), warnings, units: 'Quantities are SI (K, W, N, Pa, m/s, m/s²); positions are millimetres.' };
 }
 
+/** The analyses that need to know which way the layers lie. */
+const LAYERS = new Set(['structural', 'fatigue', null]);
+
 /** The meshes of the bodies in a build (reference parts are left out: they are not part of the product). */
 export function meshesOf(build) {
   return ((build && build.bodies) || []).map((b) => {
@@ -67,6 +71,10 @@ export function meshesOf(build) {
 export function prepareInput(P0, build, { analysis = null } = {}) {
   const P = analysis ? withDefaults(P0, build, ASSUMED_FOR[analysis] || null).project : P0;
   const setup = resolveSetup(P, build, { analysis }), bodies = meshesOf(build);
+  if (LAYERS.has(analysis)) for (const b of setup.bodies) { // the way each body stands on the print bed, the same as on the print plate: tension pulls its layers apart along `up`
+    const m = bodies.find((x) => x.name === b.name); if (!m || !m.indices.length) continue;
+    const o = resolveOrient(P, b, { pos: m.positions, idx: m.indices }); b.print = { up: o.down.map((v) => (v ? -v : 0)), label: o.label, source: o.source };
+  }
   const strip = clone({ ...P, assets: {} });
   return { setup, bodies, project: strip };
 }

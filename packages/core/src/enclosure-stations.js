@@ -8,6 +8,7 @@
 import { coord, frameOf, componentBox } from '../templates/pcb-enclosure/generate.js';
 import { fieldValue } from './expr.js';
 import { autoRows } from './vent-rows.js';
+import { caseFaces, followFaces, followLines } from './on-face.js';
 
 export const MIN_WALL = 1.2;
 const COLS = [['x_mm', 0], ['half_width_bottom_mm', 1], ['half_width_top_mm', 2], ['y_bottom_mm', 3], ['y_top_mm', 4], ['radius_bottom_mm', 5], ['radius_top_mm', 6], ['center_z_mm', 7]];
@@ -54,7 +55,8 @@ export function reachPorts(P, f = encOf(P)) {
 }
 
 /** Apply set_enclosure_stations to the project P (already a clone). Returns the log lines. Throws a plain sentence on a bad edit. */
-export function setStations(P, op) {
+export function setStations(P, op, locked = () => false) {
+  const facesBefore = caseFaces(P);
   const f = encOf(P); if (!f) throw new Error('set_enclosure_stations needs an enclosure with a station table (run design_enclosure first)');
   if (f.locked) throw new Error(`"${f.name}" is locked by the user — cannot change its stations. Tell the user it needs unlocking.`);
   const style = tableKey(op.style || f.style);
@@ -100,6 +102,7 @@ export function setStations(P, op) {
   for (const { key, f: v } of autoRows(P)) if (Math.abs(by[key] || 0) > 1e-6 && Array.isArray(v.pos) && !v.locked) v.pos = [v.pos[0], Number.isFinite(Number(v.pos[1])) ? String(r2(Number(v.pos[1]) + by[key])) : `(${v.pos[1]}) + ${r2(by[key])}`, v.pos[2]];
   reachPorts(P, f);
   f.spec.stationsEdited = true; // design_enclosure rebuilds the table from the parts and replaces these edits
+  const follow = followLines(followFaces(P, facesBefore, locked)); log.push(...follow.map((l) => '~ ' + l));
   log.push(`~ stations ${[...touched].sort((a, b) => a - b).join(', ')} of the ${style} section`);
   return log;
 }

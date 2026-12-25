@@ -20,7 +20,7 @@ const SF_BIG = 1000;    // the summary row when nothing is stressed
 const VOXEL_FILL = { hybrid: 'thin', conservative: true, centre: false };
 
 const DEFAULT_SETTINGS = {
-  quality: 'auto', backend: 'auto', print_axis: 'z', self_weight: 'off', preset: 'none', preset_g: 1000, drop_m: 1, drop_stop_mm: 2, preset_dir: '-z',
+  quality: 'auto', backend: 'auto', print_axis: 'auto', self_weight: 'off', preset: 'none', preset_g: 1000, drop_m: 1, drop_stop_mm: 2, preset_dir: '-z',
   voxelizer: 'hybrid', stress_recovery: 'surface', h_mm: 0, smooth_voxels: 2, knockdown: 'on', tol: 0, preloads: [],
 };
 
@@ -29,7 +29,7 @@ function parseSettings(raw) {
   const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], unused = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const en = (k, opts) => { if (r[k] === undefined) return; if (opts.includes(r[k])) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} is not one of ${opts.join(', ')}; ${s[k]} is used.`); };
   const nu = (k, lo, hi) => { if (r[k] === undefined) return; if (typeof r[k] === 'number' && Number.isFinite(r[k]) && r[k] >= lo && r[k] <= hi) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} must be a number from ${lo} to ${hi}; ${s[k]} is used.`); };
-  en('quality', ['auto', ...QUALITIES_3D]); en('backend', ['auto', 'gpu', 'cpu']); en('print_axis', ['x', 'y', 'z']); en('self_weight', ['off', 'on']); en('preset', ['none', 'drop', 'recoil']); en('preset_dir', FACE_LIST);
+  en('quality', ['auto', ...QUALITIES_3D]); en('backend', ['auto', 'gpu', 'cpu']); en('print_axis', ['auto', 'x', 'y', 'z']); en('self_weight', ['off', 'on']); en('preset', ['none', 'drop', 'recoil']); en('preset_dir', FACE_LIST);
   en('voxelizer', ['hybrid', 'conservative', 'centre']); en('stress_recovery', ['surface', 'nodal']); en('knockdown', ['on', 'off']);
   nu('preset_g', 0, 100000); nu('drop_m', 0.01, 100); nu('drop_stop_mm', 0.05, 1000); nu('h_mm', 0, 200); nu('smooth_voxels', 0, 4); nu('tol', 0, 1e-2);
   if (r.preloads !== undefined) {
@@ -102,7 +102,7 @@ function buildModel(input, settings, ctx) {
     if (!(strength > 0)) { strength = p.tensile_strength; strengthKind = 'tensile strength'; if (strength > 0) warnings.push(`Body "${b.name}": ${sb.material.name} has no yield strength; the tensile strength is used for the safety factor.`); }
     if (!(strength > 0)) { strength = 0; warnings.push(`Body "${b.name}": ${sb.material.name} has no yield or tensile strength; no safety factor is computed for it.`); }
     const f = p.interlayer_factor > 0 && p.interlayer_factor <= 1 ? p.interlayer_factor : 1;
-    owners.push({ id: owners.length, name: b.name, E: p.E / 1e6, nu: p.nu, rho: p.rho || 0, strength: strength / 1e6, strengthKind, interlayer: f, material: sb.material.name, assumed: sb.assumed });
+    owners.push({ id: owners.length, name: b.name, E: p.E / 1e6, nu: p.nu, rho: p.rho || 0, strength: strength / 1e6, strengthKind, interlayer: f, print: sb.print || null, material: sb.material.name, assumed: sb.assumed });
     bodyOwner.set(b.name, owners.length - 1);
     if (owners.length > MAX_OWNERS) throw new Error('too many bodies for one grid');
   }
@@ -485,12 +485,20 @@ function closestOnTriangle(px, py, pz, T, o, out) {
   const den = 1 / (va + vb + vc); return set(vb * den, vc * den);
 }
 
+/** The direction the layers of a body stack in: the axis that was set, else the way the body stands on the print bed (setup.bodies[].print), else z. */
+function layersOf(o, settings) {
+  const i = 'xyz'.indexOf(settings.print_axis); if (i >= 0 && settings.print_axis.length === 1) return [0, 1, 2].map((k) => (k === i ? 1 : 0));
+  const u = o && o.print && o.print.up, l = u && Math.hypot(...u); return l > 0 ? u.map((v) => v / l) : [0, 0, 1];
+}
+const dirWord = (n) => { const k = n.findIndex((v) => Math.abs(v) > 0.999); return k >= 0 ? 'xyz'[k] : `(${n.map((v) => +v.toFixed(2)).join(', ')})`; };
+/** The stress across layers that stack along n: n . s . n (order xx yy zz xy yz zx). */
+const acrossLayers = (s, n, at = 0) => s[at] * n[0] * n[0] + s[at + 1] * n[1] * n[1] + s[at + 2] * n[2] * n[2] + 2 * (s[at + 3] * n[0] * n[1] + s[at + 4] * n[1] * n[2] + s[at + 5] * n[2] * n[0]);
 /** Per node: von Mises of the recovered stress, the effective stress with the inter-layer knock-down, and the safety factor. */
 function utilisation(model, sigN, settings) {
-  const { nn, nodeOwner, owners } = model, ax = 'xyz'.indexOf(settings.print_axis), vm = new Float32Array(nn), eff = new Float32Array(nn), sf = new Float32Array(nn), s = new Float64Array(6);
+  const { nn, nodeOwner, owners } = model, dirs = owners.map((o) => o && layersOf(o, settings)), vm = new Float32Array(nn), eff = new Float32Array(nn), sf = new Float32Array(nn), s = new Float64Array(6);
   for (let q = 0; q < nn; q++) {
     for (let t = 0; t < 6; t++) s[t] = sigN[6 * q + t];
-    const v = vonMises(s), o = owners[nodeOwner[q]], f = settings.knockdown === 'on' ? o.interlayer : 1, tn = Math.max(0, s[ax]); // tension across the layers
+    const v = vonMises(s), o = owners[nodeOwner[q]], f = settings.knockdown === 'on' ? o.interlayer : 1, tn = Math.max(0, acrossLayers(s, dirs[nodeOwner[q]])); // tension across the layers
     const ef = Math.max(v, f < 1 ? tn / f : 0);
     vm[q] = v; eff[q] = ef; sf[q] = o.strength > 0 ? (ef > 1e-9 ? o.strength / ef : SF_BIG) : SF_BIG;
   }
@@ -635,7 +643,7 @@ const ASSUMPTIONS = [
   'Stress is computed at the centre of each element. With the default stress_recovery (surface) and a volume-preserving voxelizer, each surface node takes a linear least-squares fit of the stress tensor over the elements of its body that lie wholly inside the mesh within 2.5 voxels, evaluated at the nearest point of the true surface, so the stair-steps do not set the value; otherwise (nodal, or the conservative voxelizer) the fit is over the elements within 2 voxels and read at the node. A sharp feature smaller than a few voxels is still under-resolved and a re-entrant corner has no finite stress; a peak on a surface node is flagged as an edge artefact likely.',
   'Supports: a fixed mount holds all three displacements at the nodes of the selected faces; a slider mount holds only the displacement normal to the face (symmetry plane or frictionless support). Faces are picked by direction on a body\'s bounding-box face, or inside a box, not in the viewport.',
   'Acceleration loads (including drop and recoil presets and self weight) are quasi-static body forces rho a toward the stated direction, as for gravity: the part is held while loaded as if accelerating. Impact, vibration and stress waves are not modelled. The parts on the board carry no stiffness; which of them carry a mass is stated with the loads.',
-  'The safety factor is the yield strength (the tensile strength if there is no yield) over the von Mises stress, with an FDM knock-down: tension across the printed layers (along the print axis, default z) is divided by the material\'s inter-layer factor before it is compared. Stiffness is taken isotropic; real printed parts are weaker and softer across the layers.',
+  'The safety factor is the yield strength (the tensile strength if there is no yield) over the von Mises stress, with an FDM knock-down: tension across the printed layers (along the way each body stands on the print bed, or the print axis that is set) is divided by the material\'s inter-layer factor before it is compared. Stiffness is taken isotropic; real printed parts are weaker and softer across the layers.',
   'A bolt preload is two equal and opposite compressive discs on the outermost faces around a point, a simplification of a bolt and washer (no thread, no contact).',
 ];
 
@@ -680,8 +688,8 @@ async function runStructural(input, ctx) {
   const sim = recover(model, settings, r.x, { iters: r.iters, rel: r.rel, converged: r.converged, seconds: tSolve, backend: backend.label });
   const simRest = rRest ? recover(model, settings, rRest.x, { iters: rRest.iters, rel: rRest.rel, converged: rRest.converged, seconds: 0, backend: backend.label }) : null;
   const { grid, owners, h } = model;
-  const pa = presetAccel(settings), axPrint = 'xyz'.indexOf(settings.print_axis);
-  const printStress = (sg) => { const a = new Float32Array(model.nn); for (let q = 0; q < model.nn; q++) a[q] = sg.sigN[6 * q + axPrint]; return a; }, spPeak = printStress(sim), spRest = simRest ? printStress(simRest) : null;
+  const pa = presetAccel(settings), layerDirs = owners.map((o) => o && layersOf(o, settings));
+  const printStress = (sg) => { const a = new Float32Array(model.nn); for (let q = 0; q < model.nn; q++) a[q] = acrossLayers(sg.sigN, layerDirs[model.nodeOwner[q]], 6 * q); return a; }, spPeak = printStress(sim), spRest = simRest ? printStress(simRest) : null;
   // a body whose material has no strength cannot pass: the lowest factor of the others is given only when it already is a failure
   const noStrength = owners.slice(1).filter((o) => !(o.strength > 0)).map((o) => o.name), judged = !noStrength.length || sim.sfMin < 1;
   const rows = [
@@ -737,7 +745,7 @@ async function runStructural(input, ctx) {
   for (const l of model.loads) if (l.kind === 'body') warnings.push(`Body force ${l.label}: total ${Math.hypot(...l.total_N).toFixed(3)} N on ${(l.mass_kg * 1000).toFixed(2)} g of voxelised mass (density scaled so each body's mass equals its mesh volume times rho).`);
   for (const s of model.supports) warnings.push(`Support ${s.id} (${s.kind}) on ${s.body} ${s.face}: ${s.faces} faces, ${s.nodes} nodes held.`);
   const fm = owners.slice(1).filter((o) => o.interlayer < 1 && settings.knockdown === 'on');
-  if (fm.length) warnings.push(`FDM knock-down: tension along ${settings.print_axis} (the print axis; the document has no print orientation, so this is the setting) is divided by the inter-layer factor (${fm.map((o) => `${o.name} ${o.interlayer}`).join(', ')}) before the safety factor. Stiffness is not reduced.`);
+  if (fm.length) warnings.push(`FDM knock-down: tension along ${[...new Set(fm.map((o) => dirWord(layersOf(o, settings))))].length === 1 ? dirWord(layersOf(fm[0], settings)) : fm.map((o) => `${dirWord(layersOf(o, settings))} in ${o.name}`).join(' and ')} (${settings.print_axis !== 'auto' ? 'the print axis that was set' : fm.some((o) => o.print) ? `the way it is printed: ${fm.filter((o) => o.print).map((o) => `${o.name}, ${o.print.label}`).join('; ')}` : 'no print orientation is known, so z'}) is divided by the inter-layer factor (${fm.map((o) => `${o.name} ${o.interlayer}`).join(', ')}) before the safety factor. Stiffness is not reduced.`);
   warnings.push('Validity "estimate": the beam, bar, pressure, symmetry and body-force cases pass (analysis-validation/cases/structural.json) but the bracket against an Elmer reference from the Alloy Runner does not exist yet (skipped, not a pass), so neither displacement nor stress is claimed as validated.');
   warnings.push(...ASSUMPTIONS.map((a) => 'Assumption: ' + a));
   return { summary: rows, fields, warnings, validity: 'estimate', unused: [...su, ...model.unused], ...(noStrength.length ? { noStrength } : {}) };
@@ -755,4 +763,4 @@ if (typeof forge !== 'undefined') {
     return { saved: next, effective: settings };
   });
 }
-if (typeof __core !== 'undefined') Object.assign(__core, { parseSettings, presetAccel, buildModel, solveSync, recover, reactions, elementStresses, recoverNodal, utilisation, sampleDisp, sampleNodal, sampleElems, settingsOf, probeOf, probeU, probeVm, probeSigma, sectionForce, sectionForceNodal, runStructural, specOf, hexMatrices, makeElasticOp, pcgElastic, runSync, cpuElasticBackend, elasticWgsl, ELASTIC_KERNELS, gridBudget, buildElastic, unsupportedPieces, elasticDiagonal, elementStress, vonMises, GRID_BUDGETS });
+if (typeof __core !== 'undefined') Object.assign(__core, { layersOf, acrossLayers, parseSettings, presetAccel, buildModel, solveSync, recover, reactions, elementStresses, recoverNodal, utilisation, sampleDisp, sampleNodal, sampleElems, settingsOf, probeOf, probeU, probeVm, probeSigma, sectionForce, sectionForceNodal, runStructural, specOf, hexMatrices, makeElasticOp, pcgElastic, runSync, cpuElasticBackend, elasticWgsl, ELASTIC_KERNELS, gridBudget, buildElastic, unsupportedPieces, elasticDiagonal, elementStress, vonMises, GRID_BUDGETS });

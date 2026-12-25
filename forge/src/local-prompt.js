@@ -5,7 +5,13 @@ import { readCompact, COMPACT_ANY } from './compact-words.js';
 import { compactState, floorText } from '../../packages/core/src/compact.js';
 import { pcbFromTags } from '../../packages/core/src/pcb-tags.js';
 import { portCutouts, designEnclosure } from '../../packages/core/src/assembly-design.js';
-import { planParts, findPartIn } from './part-words.js';
+import { planParts, findPartIn, manyParts } from './part-words.js';
+import { applyOps } from '../../packages/core/src/model.js';
+import { stationsForAI } from '../../packages/core/src/enclosure-stations.js';
+import { partExtra, PART_CLEARANCE_MAX } from '../../packages/core/src/part-overrides.js';
+import { splitRequests, amountIn, applyChange, flat } from './read-words.js';
+import { readWall, readGap } from './case-words.js';
+import { planRemove } from './remove-words.js';
 import { planRoles } from './role-words.js';
 import { inMm } from './word-lengths.js';
 import { planTools } from './local-tools.js'; // F8 modelling tools in plain sentences
@@ -15,15 +21,52 @@ import { withoutTallest, assumedTallText, nice } from './compact-lever.js';
 import { readUse } from './use-words.js'; // how the device is used over time (heat analyses)
 import { planMeaning } from './meaning-words.js'; // E7: part types, button caps, light pipes, labels
 import { planTemplates, hasTemplates } from '../../packages/core/src/ext/templates.js'; // E8: mounts and style packs from installed extensions
-import { readSentence, planDirect, unreadWords, bodyCalled } from './direct-words.js'; // one thing to change or to know: a colour, a size, a weight, the watts, an opening
+import { readSentence, planDirect, unreadWords, bodyCalled, caseBodies } from './direct-words.js'; // one thing to change or to know: a colour, a size, a weight, the watts, an opening
 import { planFocus } from './local-focus.js';
 const has = (t, re) => re.test(t);
 const RULED = ' (Read by rules: no AI model was used.)';
 // the words that ask an enclosure that is there to be designed again; anything else leaves it alone
 const REDO = /\b(?:re-?design\w*|re-?fit|redo|start (?:over|again)|fit (?:it|the \w+) again)\b|\b(?:design|build|create|generate|make|fit|give me|i (?:need|want))\b\s*(?:me |us )?\b(?:an?|another|a new|the new)\s+(?:(?!(?:in|into|inside|to|on|onto|for|of|from|with|under|over|the)\b)[\w-]+\s+){0,4}(?:enclosure|case|housing|box|shell)\b|\bdesign (?:it|(?:the|my|an?) (?:enclosure|case|housing|box|shell))\b|^\s*(?:an? |the |new )*(?:enclosure|case|housing|box|shell)\s*(?:please|for .*|around .*)?$/;
 const STYLE_WORDS = /\b(?:rugged|tough|sturdy|robust|thick|heavy[- ]duty|protective|honeycomb|hex(?:agonal)?|pattern(?:ed)?|textur(?:e|ed)|cells?|voronoi|lattice|organic|smooth|flowing|flows?|rounded|blobby|blob|curvy|sculpted|soft|bullet|tapered|snout|streamlin\w*|aerodynamic|plain|simple|clean|straight|monolith|boxy|square|roomy|spacious|generous|airy|screws?|screwed|bolted)\b/;
-// every word some rule below reads (compaction, use over time and analysis words included): what is left of a request after these was not used, and is said
-const KNOWN = new RegExp(`${STYLE_WORDS.source}|^(?:compact\\w*|super|ultra|extremely|small\\w*|tiny|tini\\w*|mini\\w*|tight\\w*|slim\\w*|thin\\w*|thick\\w*|shr[iu]nk\\w*|squeez\\w*|loos\\w*|big\\w*|larg\\w*|roomier|low|profile|possible|possibl\\w*|walls?|clearance|gaps?|space|spacing|without|no|not|vents?|ventilation|ports?|connectors?|open|opened|accessible|exposed|reachable|free|clear|usable|closed|usb|hdmi|snap\\w*|fit|fits|fitted|fitting|clips?|clip-on|tools?|tool-?less|tool-?free|slid\\w*|slide-\\w+|top|bottom|upper|lower|two|part|two-\\w+|2-part|piece|one-piece|single\\S*|clam\\w*|halves|half|split|sleeve|together|coarse|dense|fine|large|re-?design\\w*|re-?fit|redo|design\\w*|build|create|generate|analy\\w+|simulat\\w*|heat\\w*|hot\\w*|thermal|temperature|warm|cool\\w*|airflow|air|flow|fan|convection|cfd|strength|strong|structural|stress|drop\\w*|load|stiff\\w*|hold|holds|survive\\w*|break|ambient|room|outside|outdoors?|summer|day|car|cabinet|3d|voxel|on|off|always|time|once|every|seconds?|minutes?|hours?|min|hrs?|continuous\\w*|burst|while|board|heating|styl\\w*|lot|m2(?:\\.5)?|m3|bosses|holes?|screw-?\\w*)$`);
+// words that ask for a case and carry no wish of their own; every other word is used by a rule below, or named in the reply as not used
+const NEUTRAL = /^(?:design\w*|re-?design\w*|re-?fit|redo|build|create|generate|fit|fits|fitted|fitting|styl\w*|new|around|round|closed|together|time|once|start|over)$/;
+const ASKING = /^(?:happens?|happening|enough|fine|ok|okay|safe|ever|actually|likely|probably|possible|withstand|handle|take|stand|before|after|when|person|someone|hand|hands|table|desk|floor|ground|concrete|outside|outdoors|sun|summer|winter|say|think|know|become|becomes|crack|cracks|cope|work|works|working|stay|stays|does|doesn't|won't|isn't|can't|what's|it's|\d.*)$/;
+const CASE_WORDS = /\b(?:enclosure|case|casing|housing|box|shell)\b|\b(?:clam\s*shell|snap[- ]?fit)\b/;
+const NO_PATTERN = /\b(?:no|no more|without(?: the| a| any)?|not)\s+(?:honeycomb|hex(?:agonal)?|pattern(?:ed)?|textur\w+|cells?|voronoi|lattice)\b/;
+const SIZE_WORDS = /\b(?:compact\w*|super|ultra|hyper|extremely|incredibly|insanely|maximally|small\w*|tiny|tini\w*|mini\w*|tight\w*|slim\w*|thin\w*|shr[iu]nk\w*|squeez\w*|loos\w*|big\w*|larg\w*|roomier|relax\w*|low[- ]profile|possibl\w+|physically|reasonably|less|more|room|space)\b/;
+const RUN_WORDS = /\b(?:overheat\w*|run\w*|analy\w+|simulat\w*|check|test|heat\w*|hot\w*|thermal|temperature|warm|cool\w*|airflow|air|flow|fan|convection|cfd|strength|strong|structural|stress|drop\w*|load|stiff\w*|hold|holds|surviv\w*|break|3d|voxel|vents?|ventilation|look|looks|degrees|ambient)\b/;
+const USE_WORDS = /\b(?:on|off|always|every|for|seconds?|minutes?|hours?|min|hrs?|day|a|continuous\w*|burst|while|use|used|runs?|running|heating|\d+(?:\.\d+)?(?=\s*(?:s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?|days?|times|percent)\b))\b/;
+
+/** The design a sentence would make, or null when it cannot be made. */
+function designed(project, ...ops) { try { return applyOps(project, ops, { actor: 'user' }).project; } catch (e) { return null; } }
+
+// one thing and a word about it: "a thicker lid", "bigger screws", "make the base stronger"
+const THING = '(?:lid|cap|cover|base|bottom|top half|screws?|holes?|bolts?|buttons?|text|labels?|standoffs?|boss(?:es)?|ribs?|leds?|lip|feet|foot|board|pcb|ports?|openings?|connectors?|usb|hdmi|corners?|edges?|logo)', ABOUT = '(?:bigger|larger|smaller|tighter|looser|thinner|slimmer|thicker|thick|thin|stronger|sturdier|stiffer|rugged|robust|sturdy|compact|slim|tiny|small|big|large|roomier|wider|narrower|longer|shorter|taller|smooth|soft|plain|simple|square|curvy)';
+function setAside(t0) {
+  const away = []; let t = t0;
+  for (const re of [new RegExp(`\\b(?:make |keep |get )?(?:the |my |a |an )?${THING}\\s+(?:is |are |to be |should be |even |much |slightly |a (?:bit|little) |\\d+(?:\\.\\d+)? ?mm )*${ABOUT}\\b(?!\\s+(?:${CASE_ANY}))`), new RegExp(`\\b(?:with |make |add |use )?(?:the |a |an |some )?(?:much |slightly |\\d+(?:\\.\\d+)? ?mm )*${ABOUT}\\s+${THING}\\b`), new RegExp(`\\b(?:make |set |keep )?(?:the |my |a )?(?:lid|cap|cover|base|bottom)\\s+(?:to |is |of )*\\d+(?:\\.\\d+)? ?mm(?: \\w+)?`)]) for (let k = 0, m; k < 3 && (m = re.exec(t)); k++) {
+    t = t.replace(m[0], ' '); const lid = /\b(?:lid|cap|cover|base|bottom)\b/.test(m[0]);
+    away.push({ words: new RegExp(`\\b${THING}\\b`).exec(m[0])[0], why: lid ? `"${m[0].trim()}" was not done. The lid and the base are as thick as the walls. Say "3 mm walls" for both.` : '' });
+  }
+  return { rest: t, away };
+}
+
+/**
+ * The corners of a case: { rest, op, say } | { rest, no } | null. "rounded corners", "round the edges 2 mm", "corner radius 5 mm", "sharper corners". A case is a rounded section swept
+ * along its length, so its corners are one radius at the top and one at the bottom. Edges said of the lid, or upright ones, stay with the edge tools.
+ */
+function readCorner(t, project) {
+  const m = /\b(?:(?:with|and|make|give it|set|have|want)\s+)*(?:the |its |a |an )?(?:(?:corner|edge) radius(?:es)?(?: (?:of|to|=|:|is))?(?: \d+(?:\.\d+)?(?: ?mm)?)?|(?:more |much )?(?:round(?:ed|er)?|fillet(?:ed)?|soft(?:er|ened)?|sharp(?:er)?|square)(?: off)?\s+(?:the |its |all |all the )*(?:(top|bottom|upper|lower|outer|outside)\s+)?(?:corners?|edges?)|(?:the |its )?(?:(top|bottom) )?(?:corners?|edges?)\s+(?:more |to be |are |a (?:bit|little) )*(?:round(?:ed|er)?|soft(?:er)?|sharp(?:er)?|square))(?:\s+(?:of|on) (?:the (?:enclosure|case|housing|box|shell)|it))?(?:\s*(?:by|to|of|with|at|a radius of|,)*\s*\d+(?:\.\d+)?(?: ?mm)?(?: radius)?)?/.exec(t);
+  if (!m || /\b(?:vertical|upright)\b/.test(t) || /\b(?:lid|cap|cover)\b/.test(t) || /\bchamfer|\bbevel/.test(t)) return null;
+  const rest = `${t.slice(0, m.index)} ${t.slice(m.index + m[0].length)}`.replace(/\b(?:and|with)\s*(?=$|,)/g, ' '), st = stationsForAI(project); if (!st) return { rest, say: '' };
+  const a = amountIn(m[0]), at = m[1] || m[2], keys = /top|upper/.test(at || '') ? ['radius_top_mm'] : /bottom|lower/.test(at || '') ? ['radius_bottom_mm'] : ['radius_bottom_mm', 'radius_top_mm'], now = Math.max(...st.stations.flatMap((q) => keys.map((k) => q[k])));
+  const less = /\b(?:sharp(?:er)?|square)\b/.test(m[0]), want = a ? a.mm : less ? Math.max(0.5, now / 2) : /\b(?:rounder|softer|more)\b/.test(m[0]) ? now + 1.5 : Math.max(4, now), round = !less && !/\bradius\b/.test(m[0]), where = keys.length > 1 ? 'corners' : `${/top/.test(keys[0]) ? 'top' : 'bottom'} corners`;
+  if (Math.abs(want - now) < 0.05 || round && want < now) return { rest, no: `The ${where} of the case are already rounded, ${+now.toFixed(2)} mm. Say "corner radius ${+want.toFixed(2)} mm" to make them exactly that.` }; // "round the edges 1 mm" never makes them sharper
+  const op = { op: 'set_enclosure_stations', stations: st.stations.map((q) => ({ i: q.i, ...Object.fromEntries(keys.map((k) => [k, +Math.max(0.3, Math.min(want, Math.min(q.half_width_bottom_mm, q.half_width_top_mm, (q.y_top_mm - q.y_bottom_mm) / 2) - 0.2)).toFixed(2)])) })) };
+  try { applyOps(project, [op], { actor: 'user' }); } catch (e) { return { rest, no: `The ${where} stay at ${+now.toFixed(2)} mm: ${String(e.message || e).replace(/ — .*$/, '').replace(/^set_enclosure_stations /, '')}.` }; }
+  return { rest, op, say: `${where} rounded to ${+want.toFixed(2)} mm (was ${+now.toFixed(2)})` };
+}
+const CASE_ANY = 'enclosure|case|casing|housing|box|shell|body';
 
 const CLAMSHELL_WORDS = /\b(?:clam\s*shell|two[- ]part|two[- ]piece|2[- ]part|split (?:case|enclosure|housing|box|shell)|(?:top and bottom|upper and lower|two) halves|screwed together|bolted together)\b/;
 const SLEEVE_WORDS = /\b(?:sleeve|one[- ]piece|single[- ]piece|slide[- ]in)\b/;
@@ -80,20 +123,50 @@ export function localPlan(text, project, ctx = {}) {
 function keptNote(project, asm, o, typed = { wall: true, clearance: true }) {
   try {
     const { asset, op, ...opts } = o; if (opts.compact >= 1) for (const k of ['wall', 'clearance']) if (!typed[k]) delete opts[k]; // the level's own numbers, not asked for by name
-    const { kept, dropped } = designEnclosure(project, asm, opts).summary, out = [];
+    const { kept, dropped, moved, lost } = designEnclosure(project, asm, opts).summary, out = [];
     if (dropped.length) out.push(`Replaced: ${dropped.join('; ')}.`); if (kept.length) out.push(`Kept: ${kept.join('; ')}.`);
+    if (moved.length) out.push(`Moved with the case: ${quoted(moved)}.`); if (lost.length) out.push(`Check ${lost.map((l) => `"${l.name}": ${l.why}`).join('; ')}.`);
     return out.join(' ');
   } catch (e) { return ''; }
 }
 const quoted = (l) => l.map((x) => `"${x}"`).join(', ');
 
+// ───────── a sentence can hold several requests: each is read by itself, on the design the ones before it left
+const TOOL = /\b(?:sketch|draw|extrude|revolve|lathe|loft|sweep|hollow|combine|union|merge|subtract|intersect|mirror|array|align|stack)\b|^pattern (?:the|it|this)\b|^(?:round|fillet|chamfer|bevel)\b/i, OWN = /^(?:please\s+)?(?:delete|remove|get rid of|discard|scrap|take|turn off|switch off|leave out|skip|ignore|omit|rename|move|nudge|shift|hide|show|unhide|engrave|emboss|write|label|tag|mark|close|open|seal|reopen|restore|add an? (?:button|light))\b/i, WATTS = /^(?:the |my )?[\w -]+? (?:draws?|uses?|consumes?|dissipates?|gives? off)\s+(?:about )?[\d.]+\s*(?:mw|w|watts?|milliwatts?)\b/i;
+const kindOf = (c) => (TOOL.test(c) ? 'tool' : OWN.test(c) ? 'own' : WATTS.test(c) ? 'watts' : 'general');
+/** The requests of a sentence, neighbours of one kind kept together where they are read together ("sketch a circle and extrude it", "compact, 2 mm walls"). */
+function requests(text) {
+  const out = [];
+  for (const c of splitRequests(text)) { const k = kindOf(c), last = out[out.length - 1]; if (last && last.k === k && (k === 'tool' || k === 'general')) last.t += (k === 'tool' ? ' and ' : ', ') + c; else out.push({ k, t: c }); }
+  return out;
+}
+const PART_OP = /^(?:delete_part|set_part_role|rename_part|move_part|restore_part)$/;
+
 function basePlan(text, project, ctx = {}) {
   const sen = readSentence(text);
   if (sen.dropped.length && !sen.text) return { ops: [], run: null, say: `Nothing changed, as you asked.${RULED}`, understood: true };
   const tail = sen.dropped.length ? ` Not used: ${quoted(sen.dropped)}: rules only read what to change.` : '';
-  const r = readPlan(sen.dropped.length ? sen.text : text, project, sen, ctx);
+  const body = sen.dropped.length ? sen.text : String(text || ''), list = sen.question || !project ? [] : requests(body.replace(/^\s+|[\s.!]+$/g, ''));
+  const r = list.length > 1 ? readSeveral(list, body, project, sen, ctx) : readPlan(body, project, sen, ctx);
   if (tail) r.say = r.say.includes(RULED) ? r.say.replace(RULED, tail + RULED) : r.say + tail;
   return r;
+}
+function readSeveral(list, body, project, sen, ctx) {
+  const try1 = (c, P) => readPlan(c.t, P, { ...sen, text: c.t.toLowerCase() }, ctx), apply = (P, ops) => { try { return applyOps(P, ops, { actor: 'user' }).project; } catch (e) { return null; } };
+  for (const c of list) c.part = c.k === 'own' && (() => { const r = try1(c, project); return r.ops.length > 0 && PART_OP.test(r.ops[0].op); })(); // what is on the board is settled before the case is made round it
+  const hasCase = (project.features || []).some((f) => f.type === 'enclosure' && !f.suppressed), order = hasCase ? list : [...list.filter((c) => c.part), ...list.filter((c) => !c.part)];
+  let P = project, run = null, any = false; const ops = [], says = [], missed = [], ids = new Set((project.features || []).map((f) => f.id));
+  for (const c of order) {
+    const r = try1(c, P);
+    if (!r.understood && !r.ops.length) { missed.push(c.t); if (!/simple rules/.test(r.say)) says.push(r.say); continue; }
+    any = true; const late = r.ops.some((o) => o.id && /_feature$/.test(o.op) && !ids.has(o.id)), Q = r.ops.length && !late ? apply(P, r.ops) : P;
+    if (late || !Q) { says.push(`"${c.t}" was not done: say it again now that the rest is there.`); continue; } // it changes a step that this very sentence makes
+    if (r.ops.some((o) => o.op === 'design_enclosure')) for (let i = ops.length - 1; i >= 0; i--) if (ops[i].op === 'design_enclosure' && Object.keys(ops[i]).every((k) => k === 'op' || k === 'asset')) ops.splice(i, 1); // one design round the parts is enough
+    P = Q; ops.push(...r.ops); run = r.run || run; says.push(r.say);
+  }
+  if (!any) return readPlan(body, project, sen, ctx);
+  const say = [...says.map((x) => x.replace(/ ?\(Read by rules: no AI model was used\.\)/, '').trim()), ...(missed.length ? [`Not used: ${quoted(missed)}.`] : [])].filter(Boolean);
+  return { ops, run, say: say.join(' ') + RULED, understood: true };
 }
 
 function readPlan(text, project, sen, ctx) {
@@ -103,48 +176,61 @@ function readPlan(text, project, sen, ctx) {
   const og = hasAsm && !hasOrgF && !/\b(tower|skyscraper|spire|canopy|pavilion|bridge|wave wall|undulating wall|flowing wall|curved wall|vessel|vase)s?\b/.test(String(text || '').toLowerCase()) ? null : organicPlan(text, project); if (og) return og;
   const rn = /^\s*rename\s+(?:the\s+)?(?:body\s+)?(.+?)\s+(?:to|as)\s+["']?(.+?)["']?\s*[.!]?\s*$/i.exec(text), rb = rn && project && findPartIn(project, rn[1]).none && bodyCalled(project, rn[1].replace(/^["']|["']$/g, ''));
   if (rb) return { ops: [{ op: 'rename_body', body: rb, to: rn[2] }], run: null, say: `Renamed ${rb} to ${rn[2]}.${RULED}`, understood: true };
+  const asm = Object.keys((project && project.assets) || {}).find((k) => project.assets[k] && project.assets[k].kind === 'assembly');
+  const low = inMm(String(text || '').toLowerCase()).replace(/\b(?:please|kindly|thanks|thank you)\b/g, ' ').replace(/^\s*(?:go|switch|swap|change|convert)(?: it)?(?: back)? to\b/, 'use').replace(/(-?\d+(?:\.\d+)?)\s*(?:°|deg(?:rees)?)?\s*f(?:ahrenheit)?\b/g, (m, f) => `${Math.round((f - 32) / 0.18) / 10} c`), firstWords = sen.question ? low : inMm(readSentence(low).text), focusOf = ctx.nested ? null : (x, f, P) => planFocus(x, f, P, { nested: true });
   const rw = planRoles(text, project); if (rw) return rw; // leave out / sticks out / inside / old case for a family or a part (src/role-words.js)
   const pm = planMeaning(text, project); if (pm) return pm; // E7: "tag J1 as USB-C", "add a button over SW1", "label J1 USB" (src/meaning-words.js)
+  const rm = !sen.question && project ? planRemove(firstWords, project, { inCase: caseBodies(project) }) : null; // what is named to be taken away, and nothing near it (src/remove-words.js)
+  if (rm && rm.rewrite) return readPlan(rm.rewrite, project, { ...sen, text: rm.rewrite }, ctx);
+  if (rm) return { ops: rm.ops.map((o) => (o.op === 'design_enclosure' ? { asset: asm, ...o } : o)), run: null, say: `${rm.said.length ? `Done: ${rm.said.join(', ')}. ` : rm.ops.length ? '' : /^Nothing/.test(rm.notes[0] || '') ? '' : 'Nothing changed. '}${rm.notes.join(' ')}`.trim() + RULED, understood: true };
   const pw = planParts(text, project); if (pw) return pw; // delete / hide / move / rename a part of the imported assembly (src/part-words.js)
-  const tl = planTools(text, project); if (tl) return { ops: tl.ops, run: null, say: tl.say + ' (Read by rules: no AI model was used.)', understood: tl.understood };
-  const asm = Object.keys((project && project.assets) || {}).find((k) => project.assets[k] && project.assets[k].kind === 'assembly');
-  const low = inMm(String(text || '').toLowerCase()), dr = project ? planDirect(low, project, { bodies: ctx.bodies, focus: ctx.nested ? null : (x, f, P) => planFocus(x, f, P, { nested: true }), question: sen.question }) : null;
-  if (dr && dr.answer) return { ops: [], run: null, say: dr.answer + RULED, understood: true };
-  const t = dr ? ` ${dr.rest} ` : low;
-  const ops = [], said = [], notes = dr ? [...dr.notes] : [], read = []; // read: the pieces a number was taken from
-  const num = (s, re) => { const m = s.match(re); if (m) read.push(m[0]); return m ? parseFloat(m[1]) : null; };
-  let run = dr ? dr.run : null, floorMsg = '';
-  const cs = project ? compactState(project) : null;
+  const cs = project ? compactState(project) : null, wantsCase = has(low, CASE_WORDS);
+  const corner = asm && (cs || wantsCase) ? readCorner(low, project) : null; // the corners of a case are part of its section, not a step on top of it
+  const tl = corner && !has(corner.rest, TOOL) ? null : planTools(text, project); if (tl) return { ops: tl.ops, run: null, say: tl.say + RULED, understood: tl.understood };
 
-  // lever phrases the reply itself recommends ("0.1 mm clearance", "wall 1 mm", "thinner walls") are a design request once an enclosure exists
-  const NUM = '(\\d+(?:\\.\\d+)?)';
-  let wall = num(t, new RegExp(NUM + '\\s*mm\\s*(?:thick\\s*)?walls?')) ?? num(t, new RegExp('walls?\\s*(?:of|at|=)?\\s*' + NUM + '\\s*mm'));
-  let clr = num(t, new RegExp(NUM + '\\s*mm\\s*(?:of\\s*)?(?:clearance|gap|space|room|spacing)')) ?? num(t, new RegExp('(?:clearance|gap|space|room|spacing)\\s*(?:of|at|=)?\\s*' + NUM + '\\s*mm'));
+  // no case yet, and the sentence asks for one: it is designed first, then the rest of the sentence is read on it ("a red snap-fit case", "a case that is 80 mm long")
+  const onto = has(low, /^\s*(?:add|put|attach|install|fit|mount|fix)\b/) && has(low, /\b(?:to|on|onto|in|into|for) (?:the|my|it)\b/) && !has(low, /\b(?:design|build|create|generate|make)\b/); // "put feet on the case" asks for feet, not for a case
+  const design0 = asm && !cs && !onto && !sen.question && (wantsCase || has(low, COMPACT_ANY)) && !has(low, /^\s*(?:run|analy[sz]e|how hot)/);
+  const base = design0 ? designed(project, { op: 'design_enclosure', asset: asm }) : project, now = compactState(base || {}) || cs;
+  if (corner && corner.no && !corner.rest.trim()) return { ops: [], run: null, say: `Nothing changed. ${corner.no}${RULED}`, understood: true };
+  // the wall and the space round the parts are read first, so their numbers are never taken for a size of the case
+  let t = corner ? corner.rest : low; const early = [], after = []; let wall = null, clr = null, whole = false;
+  if (!sen.question) {
+    if (now) { const w = readWall(t, cs ? cs.wall : null); if (w) { t = w.rest; if (w.no) early.push(w.no); else { wall = w.wall; whole = true; } } }
+    for (let k = 0; k < 2 && now; k++) { const g = readGap(t, cs ? cs.clearance : null, base); if (!g) break; t = g.rest; if (g.no) early.push(g.no); else if (g.gap != null) { clr = g.gap; whole = true; } else after.push(g); }
+  }
+  const dr0 = base ? planDirect(t, base, { bodies: ctx.bodies, focus: focusOf, question: sen.question, fresh: !!design0 }) : null;
+  if (dr0 && dr0.answer) return { ops: [], run: null, say: dr0.answer + RULED, understood: true };
+  let dr = dr0; const asSaid = t; if (dr) t = ` ${dr.rest} `;
+  const apart = cs || design0 ? setAside(t) : { rest: t, away: [] }; t = apart.rest; // "a thicker lid", "bigger screws": said of one thing, so never done to the whole case
+  early.push(...apart.away.map((x) => x.why).filter(Boolean));
+  const ops = [], said = [], notes = [...early], read = []; // read: the pieces of the sentence a rule has used
+  const num = (s, re) => { const m = s.match(re); if (m) read.push(m[0]); return m ? parseFloat(m[1]) : null; }, use = (re) => { const all = t.match(new RegExp(re.source, 'g')) || []; read.push(...all); return all.length > 0; };
+  let run = dr ? dr.run : null, floorMsg = '';
+
   const typed = { wall: wall != null, clearance: clr != null };
   const THIN = /\b(?:thinner|thin|slimmer|thinnest|minimum)\s+walls?\b/, thinWalls = !!cs && THIN.test(t);
   const hasNeg = !!cs && /\b(?:without|no)\s+(?:the\s+|a\s+|an\s+|any\s+)?[a-z0-9]/.test(t);
   const lever = !!cs && (wall != null || clr != null || thinWalls);
-  // "bigger screws" is about the screws, not the case
-  const THING = '(?:screws?|holes?|bolts?|buttons?|text|labels?|standoffs?|boss(?:es)?|ribs?|corners?|leds?|lip|feet)', SIZED = '(?:bigger|larger|smaller|tighter|looser|thinner|slimmer)', aboutThing = !!cs && has(t, new RegExp(`\\b${THING}\\s+(?:a (?:bit|little) )?${SIZED}\\b|\\b${SIZED}\\s+${THING}\\b`));
-  const rc = aboutThing ? { words: false, target: null, step: 0 } : readCompact(thinWalls ? t.replace(THIN, ' ') : t, project); // the compaction words, read against the enclosure there is now (src/compact-words.js: the one list both tests use)
+  const rc = readCompact(thinWalls ? t.replace(THIN, ' ') : t, project); // the compaction words, read against the enclosure there is now (src/compact-words.js: the one list both tests use)
   const baseWords = has(t, /\b(enclosure|case|housing|box|shell|design|make|build|fit(ted)?|rugged|tough|sturdy|style|pattern|honeycomb|texture|organic|smooth|flowing|blobby|rounded)\b/) || has(t, CLAMSHELL_WORDS) || has(t, SNAP_WORDS) || has(t, SLIDE_WORDS); // "two halves, screwed together" (or "clips together", "sliding lid") asks for a design too
-  const td = aboutThing ? t.replace(new RegExp(`\\b${THING}\\b`, 'g'), ' ') : t;
-  const again = has(td, REDO) || has(td, STYLE_WORDS) || has(td, CLAMSHELL_WORDS) || has(td, SNAP_WORDS) || has(td, SLIDE_WORDS) || has(td, SLEEVE_WORDS);
-  const wantsDesign = !sen.question && (rc.words || (cs ? again : baseWords) || lever || hasNeg);
+  const again = [REDO, STYLE_WORDS, CLAMSHELL_WORDS, SNAP_WORDS, SLIDE_WORDS, SLEEVE_WORDS].some((re) => has(t, re));
+  const wantsDesign = !sen.question && (rc.words || (cs ? again : (baseWords && !onto) || !!design0) || lever || hasNeg);
   const negOnly = !rc.words && !(cs ? again : baseWords) && !lever;
   const adding = has(t, /^\s*(?:add|put|attach|install|include)\b/) && !has(t, /\b(?:run|analy[sz]e|simulate|check|test)\b/); // "add a fan" asks for a part, not for an analysis
-  const wantsRun = !adding && has(t, /\b(analy[sz]e|analysis|simulate|run|check|test|how hot|heat|thermal|temperature|hot|airflow|air flow|flow|vents?|fan|strength|structural|stress|drop)\b/) || sen.question && has(t, /\b(?:strong|survive|break|hold|stiff)\b/);
+  const wantsRun = !adding && has(t, /\b(analy[sz]e|analysis|simulate|run|check|test|how hot|heat|thermal|temperature|hot|airflow|air flow|flow|vents?|fan|strength|structural|stress|drop|overheat\w*)\b/) || sen.question && has(t, /\b(?:strong|survive|break|hold|stiff)\b/);
+  let made = null; // the design as this sentence leaves it, for what is set on top of it
   if (asm && wantsDesign && !has(t, /^\s*(run|analy[sz]e|how hot)/)) {
-    const o = { op: 'design_enclosure', asset: asm };
-    if (has(t, /\b(bullet|tapered|snout|streamlin\w*|aerodynamic)\b/)) { o.style = 'bullet'; said.push('tapered (bullet) body'); }
-    else if (has(t, /\b(organic|smooth|flowing|flows?|rounded|blobby|blob|curvy|sculpted|soft|streamlined body)\b/) && !has(t, /\b(?:not|no|without)\s+(?:organic|smooth|rounded)\b/)) { o.style = 'organic'; said.push('organic body'); } // a smooth shell that follows the parts (src/device.js organicStations)
-    else if (has(t, /\b(honeycomb|hex(agonal)?|pattern(ed)?|textur\w+|cell|voronoi|lattice|mesh pattern)\b/)) { o.style = 'cell'; said.push('cell pattern'); }
-    else if (has(t, /\b(plain|simple|clean|straight|monolith|boxy|square)\b/)) { o.style = 'monolith'; said.push('plain body'); }
+    const o = { op: 'design_enclosure', asset: asm }; if (rc.words) use(SIZE_WORDS); if (thinWalls) use(THIN);
+    if (use(/\b(bullet|tapered|snout|streamlin\w*|aerodynamic)\b/)) { o.style = 'bullet'; said.push('tapered (bullet) body'); }
+    else if (!has(t, /\b(?:not|no|without)\s+(?:organic|smooth|rounded)\b/) && use(/\b(organic|smooth|flowing|flows?|rounded|blobby|blob|curvy|sculpted|soft|streamlined body)\b/)) { o.style = 'organic'; said.push('organic body'); } // a smooth shell that follows the parts (src/device.js organicStations)
+    else if (!has(t, NO_PATTERN) && use(/\b(honeycomb|hex(agonal)?|pattern(ed)?|textur\w+|cells?|voronoi|lattice|mesh pattern)\b/)) { o.style = 'cell'; said.push('cell pattern'); }
+    else if (use(/\b(plain|simple|clean|straight|monolith|boxy|square)\b/)) { o.style = 'monolith'; said.push('plain body'); }
     // E3: how the case comes apart. "two-part case with screws" is a clamshell; "one-piece" or "sleeve" goes back to the default
-    if (has(t, SNAP_WORDS)) { o.architecture = 'snap'; said.push('snap-fit halves, tool-free'); }
-    else if (has(t, SLIDE_WORDS)) { o.architecture = 'slide'; said.push('open box with a sliding lid'); }
-    else if (has(t, CLAMSHELL_WORDS)) { o.architecture = 'clamshell'; said.push('two-part clamshell, screwed together'); }
-    else if (has(t, SLEEVE_WORDS)) { o.architecture = 'sleeve'; said.push('one-piece sleeve'); }
+    if (use(SNAP_WORDS)) { o.architecture = 'snap'; said.push('snap-fit halves, tool-free'); use(CLAMSHELL_WORDS); use(/\binstead of (?:the )?screws\b|\b(?:replace|swap)\b(?= (?:the )?screws)|\b(?:the )?screws(?= (?:with|for))\b/); }
+    else if (use(SLIDE_WORDS)) { o.architecture = 'slide'; said.push('open box with a sliding lid'); }
+    else if (use(CLAMSHELL_WORDS)) { o.architecture = 'clamshell'; said.push('two-part clamshell, screwed together'); }
+    else if (use(SLEEVE_WORDS)) { o.architecture = 'sleeve'; said.push('one-piece sleeve'); }
     if (o.style === 'organic' && o.architecture && o.architecture !== 'sleeve') { o.style = 'monolith'; said[said.indexOf('organic body')] = 'plain body (an organic body is one piece)'; } // a two-part case is not made organic (designEnclosure refuses it)
     const pre = [];
     if (thinWalls && wall == null) { wall = 1.2; if (cs && cs.wall <= 1.2 + 1e-9) notes.push('Walls are already 1.2 mm, the thinnest that prints.'); }
@@ -159,45 +245,46 @@ function readPlan(text, project, sen, ctx) {
         if (rc.target >= 1 && !rc.step) { wall = wall ?? 1.2; clr = clr ?? 0.2; }
       }
     }
-    if (o.architecture === 'clamshell') { if (o.compact >= 1) notes.push('A clamshell is built at the normal size: its lip and screw bosses need 1.6 mm walls.'); }
+    const SCREWS = /\b(?:with|and|using|use|add|put in)\s+(?:the |some )?(?:m\d(?:\.\d)?\s+)?screws?\b|\bscrewed\b|\bbolted\b|\bscrew (?:holes|bosses)\b/;
+    if (o.architecture === 'clamshell') { use(SCREWS); if (o.compact >= 1) notes.push('A clamshell is built at the normal size: its lip and screw bosses need 1.6 mm walls.'); }
     else if (o.architecture === 'snap') {
       if (o.compact >= 1) notes.push('A snap-fit is built at the normal size: its lip and snap hooks need 1.6 mm walls.');
-      if (has(t, /\b(?:screwed|bolted)\b|\b(?:with|and|using)\s+(?:m\d(?:\.\d)?\s+)?screws?\b/)) notes.push('I ignored the screws: a snap-fit has none, its halves clip together.');
+      if (use(SCREWS)) notes.push('I ignored the screws: a snap-fit has none, its halves clip together.');
     } else if (o.architecture === 'slide') {
       if (o.compact >= 1) notes.push('A sliding lid is built at the normal size: its rails need 2 mm walls.');
-      if (has(t, /\b(?:with|and|using)\s+(?:m\d(?:\.\d)?\s+)?screws?\b|\bscrewed\b/)) notes.push('I ignored the screws: a sliding lid has none.');
+      if (use(SCREWS)) notes.push('I ignored the screws: a sliding lid has none.');
     }
-    else if (has(t, /\b(?:no|without)\s+screws?\b/)) { o.screws = false; said.push('without screws'); }
-    else if (has(t, /\b(with|and|using)\s+(?:m\d(?:\.\d)?\s+)?screws?\b|\bscrewed\b|\bscrew (?:holes|bosses)\b/)) { o.screws = true; said.push('with screws'); }
-    const fz = /\bm(2(?:\.5)?|3)\b/.exec(t); if (fz && o.screws !== false && !/^(?:snap|slide)$/.test(o.architecture || (cs && cs.feature.architecture) || '')) { o.fastener = `M${fz[1]}`; said.push(`M${fz[1]} screws`); }
-    if (has(t, /\b(rugged|thick|tough|sturdy|robust|heavy[- ]duty|protective)\b/)) {
+    else if (use(/\b(?:no|without)\s+screws?\b/)) { o.screws = false; said.push('without screws'); }
+    else if (use(SCREWS)) { o.screws = true; said.push('with screws'); }
+    const fz = /\bm(2(?:\.5)?|3)\b/.exec(t); if (fz && o.screws !== false && !/^(?:snap|slide)$/.test(o.architecture || (cs && cs.feature.architecture) || '')) { use(/\bm(2(?:\.5)?|3)(?: screws?)?\b/); o.fastener = `M${fz[1]}`; said.push(`M${fz[1]} screws`); }
+    if (use(/\b(rugged|thick|tough|sturdy|robust|heavy[- ]duty|protective)\b/)) {
       if (o.compact >= 1 && !rc.step) notes.push(`I ignored "rugged": it conflicts with "compact" (${wall ?? 1.2} mm walls). Say "${wall != null && wall > 1.2 ? wall : 2.5} mm walls" for stronger walls, or drop "compact".`);
       else { wall = wall ?? 3; clr = clr ?? 1; said.push('rugged'); }
     }
-    if (has(t, /\b(roomy|spacious|generous|airy|room to breathe)\b/)) { clr = clr ?? 3; said.push('roomy'); }
+    if (use(/\b(roomy|spacious|generous|airy|room to breathe)\b/)) { clr = clr ?? 3; said.push('roomy'); }
     if (wall != null) {
       o.wall = Math.min(6, Math.max(1.2, wall)); said.push(`wall ${o.wall} mm`);
       if (wall < 1.2) notes.push(`Raised the wall from ${wall} mm to 1.2 mm, the thinnest that prints.`);
       if (wall > 6) notes.push(`I lowered the wall from ${wall} mm to 6 mm, the most Forge makes.`);
     }
-    if (clr != null) { o.clearance = Math.min(10, Math.max(0, clr)); said.push(`${o.clearance} mm around the parts`); }
-    if (has(t, /\b(?:ports?|connectors?|usb|hdmi)\b[^.,;]*\b(?:open|accessible|exposed|reachable|free|clear|usable)\b|\b(?:open|accessible|exposed|reachable|free|clear|usable)\s+(?:ports?|connectors?)\b|\bwith (?:the )?(?:ports|connectors)\b/) && !has(t, /\b(?:ports?|connectors?)\b[^.,;]*\b(?:closed|sealed|covered|blocked)\b/)) notes.push(portsNote(project, asm, o, wall, clr));
-    if (has(t, /\b(dense|fine|small cells)\b/)) o.textureDensity = 1.6; if (has(t, /\b(coarse|large cells|big cells)\b/)) o.textureDensity = 0.6;
+    if (clr != null) { o.clearance = Math.min(10, Math.max(0, clr)); said.push(`${o.clearance} mm around the parts${o.clearance !== clr ? ` (${clr} mm is outside the 0 to 10 mm I set)` : ''}`); }
+    if (!has(t, /\b(?:ports?|connectors?)\b[^.,;]*\b(?:closed|sealed|covered|blocked)\b/) && use(/\b(?:ports?|connectors?|usb|hdmi)\b[^.,;]*\b(?:open|accessible|exposed|reachable|free|clear|usable)\b|\b(?:open|accessible|exposed|reachable|free|clear|usable)\s+(?:ports?|connectors?)\b|\bwith (?:the )?(?:ports|connectors)\b/)) notes.push(portsNote(project, asm, o, wall, clr));
+    if (use(/\b(dense|fine|small cells)\b/)) o.textureDensity = 1.6; if (use(/\b(coarse|large cells|big cells)\b/)) o.textureDensity = 0.6;
     const w = num(t, /(\d+(?:\.\d+)?)\s*w(?:att|atts)?\b/); if (w != null && w <= 500) { o.power_W = w; said.push(`${w} W of board heat`); }
     if (o.style === 'bullet' && o.compact >= 1) said.push('the snout adds length to a compact body');
     // explicit negations: honoured when they map to an op (a part to delete, vents, the pattern, screws), otherwise said as ignored with the reason
-    for (const m of t.matchAll(/\b(?:without|no)\s+(?:the\s+|a\s+|an\s+|any\s+)?([a-z0-9][a-z0-9 _\-]*?)(?=\s*(?:[,.;:]|\band\b|\bwith\b|\bbut\b|$))/g)) {
-      const w = m[1].trim(); if (/^screws?$/.test(w)) continue; if (o.architecture === 'snap' && /^tools?$/.test(w)) continue; // "without tools" is the snap-fit's word
+    for (const m of t.matchAll(/\b(?:without|no)\s+(?:more\s+)?(?:the\s+|a\s+|an\s+|any\s+)?([a-z0-9][a-z0-9 _\-]*?)(?=\s*(?:[,.;:]|\band\b|\bwith\b|\bbut\b|\bfor\b|$))/g)) {
+      const w = m[1].trim(); if (/^screws?$/.test(w)) continue; read.push(m[0]); if (o.architecture === 'snap' && /^tools?$/.test(w)) continue; // "without tools" is the snap-fit's word
       if (/^(?:vents?|vent slots?|ventilation|slots|air holes?)$/.test(w)) { o.vents = false; said.push('no vents'); continue; }
       if (/^(?:patterns?|textures?|honeycomb|cells?)$/.test(w)) { o.style = 'monolith'; said.push('plain body, no pattern'); continue; }
       if (/^(?:ports?|connectors?|openings?|cutouts?)$/.test(w)) { notes.push(`I ignored "${m[0].trim()}": every edge connector gets an opening. To close one, point at it, or delete the part.`); continue; }
       const f = findPartIn(project, w);
       if (f.i != null && project.assets[f.id].parts[f.i].tag === 'board') notes.push(`I ignored "${m[0].trim()}": the board cannot be left out.`);
       else if (f.i != null) { if (!pre.some((x) => x.part === f.i)) { pre.push({ op: 'delete_part', asset: f.id, part: f.i }); said.push(`without ${nice(f.name)}`); } }
-      else if (f.many) notes.push(`I ignored "${m[0].trim()}": "${w}" fits ${f.many.length} parts (${f.many.slice(0, 4).join(', ')}${f.many.length > 4 ? ', ...' : ''}). Name one of them.`);
+      else if (f.many) notes.push(`I ignored "${m[0].trim()}": ${manyParts(w, f.many)}. Name one of them.`);
       else notes.push(`I ignored "${m[0].trim()}": no part of the board is called "${w}".`);
     }
-    if (floorMsg && (pre.length || Object.keys(o).length > 2)) { floorMsg = ''; said.push('the level stays at the smallest it reaches'); } // the headline follows what happened, not the pre-change state
+    if (floorMsg && (pre.length || Object.keys(o).length > 2)) { floorMsg = ''; said.push(rc.step > 0 ? 'the level stays at the smallest it reaches' : 'already at the normal size'); } // the headline follows what happened, not the pre-change state
     if (negOnly && !pre.length && Object.keys(o).length === 2) { floorMsg = notes.join(' ') || floorMsg; notes.length = 0; } // only a negation that maps to nothing: no redesign, just the reason
     if (o.clearance != null && o.clearance < 0.2) notes.push(`${o.clearance} mm of clearance leaves no room for print tolerance, so the parts may not slide in; the exact check still has to pass, and Undo brings the other back.`);
     if (o.architecture === 'clamshell') notes.push(clamshellNote(project, asm, o));
@@ -205,29 +292,56 @@ function readPlan(text, project, sen, ctx) {
     if (cs && !pre.length) { const k = keptNote(project, asm, o, typed); if (k) notes.push(k); }
     if (pre.length) ops.push(...pre);
     if (pre.length || !(floorMsg && Object.keys(o).length === 2) && !(negOnly && Object.keys(o).length === 2)) ops.push(o); // "even smaller" at the floor changes nothing and says why
+    if (dr0) for (const { op, asset, ...more } of dr0.ops.filter((x) => x.op === 'design_enclosure')) for (const k of Object.keys(more)) o[k] = o[k] ?? more[k];
+    made = ops.length && (dr0 || corner && !corner.no || after.length) ? designed(project, ...ops) : null; // a size, a colour or a drop said with a design is read again on the design it goes on
+    if (made && dr0 && !dr0.ops.some((x) => x.op === 'design_enclosure')) dr = planDirect(asSaid, made, { bodies: ctx.bodies, focus: focusOf, question: false, fresh: !cs }) || dr0;
   }
-  const amb = has(t, /\b(ambient|room|outside|outdoor|summer|hot day|car|cabinet|ambient temperature)\b/) ? num(t, /(-?\d+(?:\.\d+)?)\s*(?:°|deg(?:rees)?)?\s*c\b/) : null;
-  if (amb != null && amb >= -40 && amb <= 90) { ops.push({ op: 'set_ambient', ambient: { temperature_K: +(amb + 273.15).toFixed(2) } }); said.push(`ambient ${amb} °C`); }
+  const on = made || base;
+  if (corner && !corner.no) { const c = (made && readCorner(low, made)) || corner; if (c.op) { after.push({ op: c.op, say: c.say }); } else if (c.no) notes.push(c.no); } else if (corner && corner.no) notes.push(corner.no);
+  const later = []; // what is set on top of the case: room for one part, room above the board, the corners
+  for (const g of after) {
+    if (g.op) { later.push(g.op); said.push(g.say); continue; }
+    const c = on && (g.part ? ((on.pcb || {}).components || []).find((x) => x.source === g.part.id && x.part === g.part.i) : null);
+    if (g.part) {
+      if (!c) { notes.push(`${g.part.name} is not one of the parts the case is made round, so it gets no space of its own.`); continue; }
+      const all = compactState(on).clearance, cur = all + partExtra(on.pcb, c), to = Math.max(0, Math.min(PART_CLEARANCE_MAX, +(applyChange(g.change, cur, 0.5) - all).toFixed(2)));
+      if (Math.abs(to + all - cur) < 0.005) { notes.push(`${nice(c.name)} already has ${+cur.toFixed(2)} mm round it.`); continue; }
+      later.push({ op: 'set_part_clearance', part: c.name, mm: to }); said.push(`${+(all + to).toFixed(2)} mm of space round ${nice(c.name)} (the other parts keep ${all} mm)`); continue;
+    }
+    const b = on && ((on.pcb || {}).components || []).find((x) => x.role === 'board' && x.box), st = on && stationsForAI(on); if (!b || !st) { notes.push('There is no board in a case here to leave space above.'); continue; }
+    const top = Math.max(...st.stations.map((q) => q.y_top_mm)), have = top - compactState(on).wall - b.box[3], want = applyChange(g.above, have, 1);
+    if (want <= have + 0.05) { notes.push(`There is ${have.toFixed(1)} mm above the board already, because the parts on it need that.`); continue; }
+    later.push({ op: 'set_enclosure_stations', stations: st.stations.map((q) => ({ i: q.i, y_top_mm: +(q.y_top_mm + want - have).toFixed(2) })) }); said.push(`${+want.toFixed(1)} mm above the board (was ${have.toFixed(1)})`);
+  }
+  if (dr) notes.unshift(...dr.notes);
+  const amb = has(t, /\b(ambient|room|outside|outdoors?|summer|hot day|car|cabinet|ambient temperature|weather|environment)\b/) ? num(t, /(-?\d+(?:\.\d+)?)\s*(?:°|deg(?:rees)?)?\s*c\b/) : null;
+  if (amb != null && amb >= -40 && amb <= 90) { use(/\b(?:set|ambient|room|outside|outdoors?|summer|hot day|car|cabinet|temperature)\b/); ops.push({ op: 'set_ambient', ambient: { temperature_K: +(amb + 273.15).toFixed(2) } }); said.push(`ambient ${amb} °C`); }
   const ru = (asm && wantsDesign) || /\b(?:wall|clearance|mm|compact)\b/.test(t) ? null : readUse(t);
-  if (ru && ru.note) notes.push(ru.note); else if (ru) { ops.push({ op: 'set_use', use: ru.use }); said.push(ru.said); }
+  if (ru && ru.note) notes.push(ru.note); else if (ru) { use(USE_WORDS); ops.push({ op: 'set_use', use: ru.use }); said.push(ru.said); }
   const fan = num(t, /(\d+(?:\.\d+)?)\s*m\/s/);
-  if (fan != null && fan >= 0 && fan <= 100) { ops.push({ op: 'set_ambient', ambient: { airspeed_ms: fan } }); said.push(`${fan} m/s air`); }
+  if (fan != null && fan >= 0 && fan <= 100) { use(/\b(?:air|wind|airflow|fan|airspeed|speed)\b/); ops.push({ op: 'set_ambient', ambient: { airspeed_ms: fan } }); said.push(`${fan} m/s air`); }
 
   if (wantsRun && (!ops.some((o) => o.op === 'design_enclosure') || has(t, /\b(then|and then|and run|and analy[sz]e|and check|run|analy[sz]e|how hot)\b/))) {
     if (dr && dr.run) run = dr.run;
     else if (has(t, /\b(3d heat|thermal 3d|heat 3d|voxel)\b/)) run = 'thermal3d';
     else if (has(t, /\b(airflow|air flow|flow|vents?|fan|convection|cfd)\b/)) run = 'airflow';
     else if (has(t, /\b(strength|structural|stress|drop|load|stiff\w*)\b/) || sen.question && has(t, /\b(?:strong|survive|break|hold)\b/)) run = 'structural';
-    else if (has(t, /\b(heat|thermal|temperature|hot|cool\w*|degrees)\b/) || has(t, /\b(analy[sz]e|analysis|simulate)\b/)) run = 'thermal';
+    else if (has(t, /\b(heat|thermal|temperature|hot|cool\w*|degrees|overheat\w*)\b/) || has(t, /\b(analy[sz]e|analysis|simulate)\b/)) run = 'thermal';
   }
+  if (run) use(RUN_WORDS);
   if (dr) { // the direct changes: one design at most, before what is set on top of it
     const own = dr.ops.filter((o) => o.op === 'design_enclosure'), d = ops.find((o) => o.op === 'design_enclosure');
     for (const { op, ...o } of own) { if (d) for (const k of Object.keys(o)) d[k] = d[k] ?? o[k]; else ops.unshift({ op, asset: asm, ...o }); }
-    ops.push(...dr.ops.filter((o) => o.op !== 'design_enclosure')); said.unshift(...dr.said);
+    const heat = !cs && d && dr.ops.find((o) => o.op === 'set_condition' && o.item.id === 'board'); if (heat) d.power_W = heat.item.power_W; // the watts of the board go in with its first case
+    const old = new Set((project.features || []).map((f) => f.id)), direct = dr.ops.filter((o) => o.op !== 'design_enclosure' && o !== heat), fresh = direct.filter((o) => /_feature$/.test(o.op) && o.id && !old.has(o.id));
+    if (fresh.length) notes.push('A step this sentence makes cannot be changed in the same sentence: say that part again.');
+    ops.push(...direct.filter((o) => !fresh.includes(o))); said.unshift(...dr.said);
     if (own.length && !d && asm) { const k = keptNote(project, asm, ops.find((o) => o.op === 'design_enclosure')); if (k) notes.push(k); }
   }
-  let rest = t; for (const m of read) rest = rest.replace(m, ' ');
-  const unread = sen.question ? [] : [...unreadWords(rest, KNOWN), ...(rest.match(aboutThing ? /\b(?:screws?|holes?|bolts?|buttons?|text|labels?|standoffs?|bosses|boss|ribs?|corners?|leds?|lip|feet)\b/g : adding ? /\bfans?\b/g : /$^/) || [])].filter((w, i, a) => a.indexOf(w) === i), acts = ops.length > 0 || !!run || !!floorMsg, understood = acts || !!(dr && (said.length || notes.length));
+  ops.push(...later);
+  let rest = t; for (const m of [...read].sort((x, y) => y.length - x.length)) if (m.trim()) rest = rest.replace(new RegExp(`${/^\w/.test(m) ? '(?<!\\w)' : ''}${m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${/\w$/.test(m) ? '(?!\\w)' : ''}`, 'g'), ' '); // whole words: the "a" of "a day" is not in "and"
+  const boardWords = new Set(flat(asm && project.assets[asm].name).split(' ')); // "a case for a raspberry pi zero": the board that is here
+  const acts0 = ops.length > 0 || !!run, acts = acts0 || !!floorMsg, unread = sen.question ? (acts0 ? [...(rest.match(/(?<![\w.])\d+(?:\.\d+)?(?:\s*(?:mm|degrees?|deg|c|w|n|kg|g|m)\b)?/g) || []), ...(ops.length ? unreadWords(rest, NEUTRAL).filter((w) => !ASKING.test(w)) : [])] : []) : [...apart.away.filter((x) => !x.why || !acts).map((x) => x.words), ...unreadWords(rest, NEUTRAL).filter((w) => !boardWords.has(w)), ...(adding ? rest.match(/\bfans?\b/g) || [] : [])].filter((w, i, a) => a.indexOf(w) === i), understood = acts || !!(dr && (said.length || notes.length)) || early.length > 0 || notes.length > 0;
   let msg;
   if (!understood) {
     const what = sen.question ? 'cannot answer that' : `found nothing to do${unread.length ? ` with ${quoted(unread)}` : ''}`;
@@ -235,12 +349,14 @@ function readPlan(text, project, sen, ctx) {
   } else if (floorMsg && !ops.length && !run) msg = floorMsg + RULED;
   else {
     const des = ops.some((o) => o.op === 'design_enclosure'), list = said.join(', ');
-    msg = (floorMsg ? floorMsg + ' ' : '') + (des ? `Designed a fitted enclosure (${list || 'default settings'}).` : dr && dr.said.length ? `Done: ${list}.` : said.length ? `Set ${list}.` : '') + (run ? ` Running the ${run === 'thermal3d' ? 'heat 3D' : run === 'thermal' ? 'heat' : run} analysis.` : '') + RULED;
-    if (dr && !ops.length && !run) msg = (said.length ? `Nothing to change: ${list}.` : 'Nothing changed.') + RULED;
+    msg = (floorMsg ? floorMsg + ' ' : '') + (des && !list && dr && dr.ops.some((o) => o.op === 'design_enclosure') ? '' : des ? `Designed a fitted enclosure (${list || 'default settings'}).` : (dr && dr.said.length) || later.length ? `Done: ${list}.` : said.length ? `Set ${list}.` : '') + (run ? ` Running the ${run === 'thermal3d' ? 'heat 3D' : run === 'thermal' ? 'heat' : run} analysis.` : '') + RULED;
+    if (!ops.length && !run) msg = (floorMsg ? floorMsg : said.length ? `Nothing to change: ${list}.` : 'Nothing changed.') + RULED;
   }
   if (understood) {
     if (unread.length && acts) notes.push(`Not used: ${quoted(unread)}.`);
-    if (notes.length && (acts || dr)) msg = msg.replace(RULED, ` ${notes.join(' ')}${RULED}`).trim();
+    if (/^Nothing changed\./.test(msg) && /^Nothing changed: /.test(notes[0] || '')) { msg = RULED; } // one "nothing changed" is enough
+    if (acts) for (let i = 0; i < notes.length; i++) notes[i] = String(notes[i]).replace(/^Nothing changed[.:]\s*/, ''); // something was done beside it
+    if (notes.length) msg = msg.replace(RULED, ` ${notes.join(' ')}${RULED}`).trim();
   }
   if (!understood) return { ops, run, say: msg, understood, plain: !!cs };
   return { ops, run, say: msg, understood };

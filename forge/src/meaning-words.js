@@ -9,17 +9,17 @@
 import { applyOps } from '../../packages/core/src/model.js';
 import { libraryEntries, partTypeOf, roomBox, requirementText } from '../../packages/core/src/part-types.js';
 import { edgeConnectors } from '../../packages/core/src/port-edges.js';
+import { findNamed, sideOf } from './read-words.js';
 import { CHARSET } from '../../packages/core/src/stroke-font.js';
 
 const RULES = ' (Read by rules: no AI model was used.)';
 const norm = (s) => String(s || '').toLowerCase().replace(/[_\s]+/g, '-').replace(/[^a-z0-9.\-/]/g, '');
 const comps = (P) => ((P && P.pcb && P.pcb.components) || []).filter((c) => c.role !== 'board' && c.box);
 
-/** The pcb part a word names: its exact name (any case), else the one name that contains it. */
+/** The pcb part a word names (read-words.js findNamed), or null when none or several fit. */
 export function partNamed(P, w) {
   if (!w) return null;
-  const all = comps(P), n = norm(w);
-  return all.find((c) => norm(c.name) === n) || (() => { const m = all.filter((c) => norm(c.name).includes(n) && n.length >= 2); return m.length === 1 ? m[0] : null; })();
+  const f = findNamed(comps(P), w); return f.one || null;
 }
 
 /** The library type a phrase names ("usb-c", "a 6x6 tactile switch", "cr2032", "3 mm led"), or null; { many } when it fits several equally. */
@@ -48,6 +48,7 @@ function tryOps(P, ops, done) {
     return { ops, run: null, say: done(r.project, r.log) + RULES, understood: true };
   } catch (e) { return { ops: [], run: null, say: `Nothing changed: ${String(e.message || e).replace(/\.$/, '')}.${RULES}`, understood: true }; }
 }
+const enclosureHere = (P) => (P.features || []).find((f) => f.type === 'enclosure' && !f.suppressed);
 const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const QUOTED = /["“”'‘’]([^"“”'‘’]{1,24})["“”'‘’]/;
 
@@ -107,6 +108,9 @@ export function planMeaning(text, project, { part = null } = {}) {
     return tryOps(project, [{ op: 'add_light_pipe', part: c.name }], (Q, log) => { const f = Q.features.filter((x) => x.type === 'light_pipe' && x.part === c.name).pop(), pt = partTypeOf(Q.pcb, c.name), g = log.some((l) => /guessed/.test(l)); return `Added a ${f.d} mm light pipe over ${c.name} (${g ? 'guessed a ' : 'a '}${pt.label}${g ? ' from its name and size' : ''}), from the LED to the outer face of the ${f.wall}. It prints as its own part ("${f.body}"), in clear or white.`; });
   }
 
+  // "label the top HELLO"
+  const top = /^\s*(?:please\s+)?label\s+the\s+(top|lid|bottom|base|front|rear|back|left|right)(?:\s+(?:side|face|wall|end))?\s+(?:as\s+|with\s+)?(\S.*?)\s*[.!]?$/i.exec(raw);
+  if (top && enclosureHere(project)) return planMeaning(`engrave ${QUOTED.test(top[2]) ? top[2] : `"${top[2]}"`} on the ${top[1]}`, project, { part });
   // a label beside a port
   m = raw.match(/^\s*(?:please\s+)?label\s+(?:(this|that|the|it)\s+)?(?:(port|connector|socket|jack|opening|plug)\s+)?(?:([A-Za-z]+\d+[\w-]*)\s+)?(?:as\s+|with\s+)?(.+?)\s*[.!]?$/i);
   if (m) {
@@ -126,10 +130,12 @@ export function planMeaning(text, project, { part = null } = {}) {
   }
 
   // engrave or emboss a label on a face
-  m = raw.match(/^\s*(?:please\s+)?(engrave|emboss|write|print|put|add)\s+(?:the\s+)?(?:(?:text|label|word|words|name)\s+)?(.+?)\s+(?:on|into|onto|in)\s+(?:the\s+)?(top|lid|bottom|base|underside|front|rear|back|left|right)(?:\s+(?:side|face|wall|end))?\s*[.!]?$/i);
-  if (m && (/^(engrave|emboss)$/i.test(m[1]) || QUOTED.test(m[2]) || /\b(text|label|word|name)\b/i.test(raw))) {
-    const words = labelText(m[2], /^\s*$/), side = m[3].toLowerCase();
-    const face = { top: '+y', lid: '+y', bottom: '-y', base: '-y', underside: '-y', front: '-x', rear: '+x', back: '+x', left: '-z', right: '+z' }[side];
+  const says = /^\s*(?:please\s+)?(?:add|put|make)\s+(?:a |the )?(?:label|text|sign)\s+(?:that\s+)?(?:says?|saying|reads?|reading)\s+(.+?)(?:\s+(?:on|in|onto)\s+(?:the\s+)?(top|lid|bottom|base|front|rear|back|left|right)(?:\s+(?:side|face|wall|end))?)?\s*[.!]?$/i.exec(raw);
+  if (says && enclosureHere(project)) return planMeaning(`engrave ${QUOTED.test(says[1]) ? says[1] : `"${says[1]}"`} on the ${says[2] || 'top'}`, project, { part });
+  m = raw.match(/^\s*(?:please\s+)?(engrave|emboss|write|print|put|add)\s+(?:the\s+)?(?:(?:text|label|word|words|name)\s+)?(.+?)\s+(?:on|into|onto|in)\s+(?:the\s+)?(top|lid|bottom|base|underside|front|rear|back|left|right|it|case|enclosure|housing|box)(?:\s+(?:side|face|wall|end))?\s*[.!]?$/i);
+  if (m && (/^(engrave|emboss|write)$/i.test(m[1]) || QUOTED.test(m[2]) || /\b(text|label|word|name)\b/i.test(raw))) {
+    const words = labelText(m[2], /^\s*$/), side = m[3].toLowerCase().replace(/^(?:it|case|enclosure|housing|box)$/, 'top');
+    const enc = enclosureHere(project), face = side === 'lid' && enc && (enc.architecture || 'sleeve') === 'sleeve' && enc.cap !== 'none' ? '+x' : sideOf(side, 'case'); // the lid of a sleeve is its rear cap
     const mode = /^emboss$/i.test(m[1]) ? 'emboss' : 'engrave';
     if (!words) return null;
     return tryOps(project, [{ op: 'add_text', text: words, face, mode }], (Q) => { const f = Q.features.filter((x) => x.type === 'text').pop(); return `${mode === 'emboss' ? 'Embossed' : 'Engraved'} "${f.text}" ${f.size} mm tall on the ${side} (${f.body}, ${f.face} face), clear of the vents and openings.`; });

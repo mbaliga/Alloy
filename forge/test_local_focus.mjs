@@ -36,15 +36,16 @@ test('plain words: a connector is named like a person would, and the chip says w
   const P = mk();
   assert.equal(plainLabel(P, partFocus(P, 'USB_DATA')), 'USB data connector');
   assert.equal(plainLabel(P, partFocus(P, 'RP3A0 SoC (assumed size and place)')), 'RP3A0 SoC', 'not a connector: no opening');
-  assert.equal(plainLabel(P, pointFocus()), 'Shell, top face');
-  assert.equal(faceWord('+z'), 'top'); assert.equal(faceWord('-y'), 'front'); // the names of the view buttons
+  assert.equal(plainLabel(P, pointFocus()), 'Shell, right face');
+  assert.equal(faceWord('+z', P), 'right'); assert.equal(faceWord('+y', P), 'top'); assert.equal(faceWord('-x', P), 'front'); // the names of the view buttons, for a case
+  assert.equal(faceWord('+z', { features: [], assets: {} }), 'top'); assert.equal(faceWord('-y', { features: [], assets: {} }), 'front'); // and for a part drawn on its own
 });
 
 test('a click on the model keeps its point and normal as a point focus; parts and bodies keep their kinds', () => {
   const P = mk(), S0 = { project: P };
   const f = focusFromHit(S0, { point: [1.234, 8.001, 17.85], normal: [0, 0.01, 0.99], body: 'Shell' });
   assert.equal(f.kind, 'point'); assert.equal(f.body, 'Shell'); assert.equal(f.face, '+z'); assert.deepEqual(f.point, [1.23, 8, 17.85]); assert.equal(f.normal.length, 3);
-  assert.equal(focusLabel(f), 'Shell, top face');
+  assert.equal(focusLabel(f), 'Shell, right face');
   assert.equal(focusFromHit(S0, { point: [0, 0, 0], normal: [0, -1, 0], body: 'Shell' }).face, '-y');
   const i = P.assets[asm].parts.findIndex((p) => p.name === 'USB_DATA');
   const pf = focusFromHit(S0, { asm, part: i, point: [0, 0, 0], normal: null, body: null });

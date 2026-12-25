@@ -26,7 +26,7 @@ export function mountProjects({ h, shelf, ask, open, say, blip = () => {} }) {
       }
     };
     d.addEventListener('close', () => d.remove()); d.addEventListener('click', (ev) => { if (ev.target === d) d.close(); });
-    document.body.append(d); await draw(); d.showModal();
+    document.body.append(d); await draw(); if (d.isConnected) d.showModal(); // pressed twice: the second one took its place
   }
   return { show, count: async () => (await shelf.list()).length };
 }

@@ -3,13 +3,15 @@
 // checks and the analysis results, and draws the off-screen renders through view.capture (same scene as the editor).
 import { fieldValue } from '../../packages/core/src/expr.js';
 import { buildReportHtml } from './report-html.js';
-import { export3MF, ORIENT_LABEL } from './export-3mf.js';
+import { ORIENTS } from '../../packages/core/src/print-orient.js';
+import { export3MF, ORIENT_LABEL, caseOrient } from './export-3mf.js';
 import { bedState } from '../../packages/core/src/bed.js';
 import { originalCase, ASSUMED_POWER_W } from '../../packages/core/src/assembly-design.js';
 import { previewCache } from '../../packages/core/src/assembly.js';
 import { assemblyPartMesh } from './space-report.js';
 import { sampleParts, sampledRows } from './sampled-checks.js';
 import { resolveSetup } from '../../packages/core/src/analysis/setup.js';
+import { frameOfProject } from '../../packages/core/src/sides.js';
 import { verdictFor, powerWhy } from './analysis/verdict.js';
 import { fillNotRun } from './analysis/scorecard.js';
 import { assumedFor } from '../../packages/core/src/analysis/defaults.js';
@@ -63,7 +65,7 @@ export async function analysisSections(S, runner) {
   for (const d of runner.declared(P)) {
     const r = runner.lastResult(d.ext, d.item.id); if (!r) continue;
     const key = `${d.ext}:${d.item.id}:`, limits = Object.fromEntries((d.item.checks || []).map((c) => [c.id, (conds.limits || {})[key + c.id] ?? c.limit]));
-    let v = null; try { v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits }); } catch (_) { /* a result with no sentence */ }
+    let v = null; try { v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits, frame: frameOfProject(P) }); } catch (_) { /* a result with no sentence */ }
     const c = setup.conditions, assumptions = [];
     for (const h of c.heat || []) assumptions.push({ text: `${h.power_W} W of heat in ${h.target.pcb != null ? 'the board part ' + h.target.pcb : 'body ' + h.target.body}${h.assumed ? ` (${powerWhy(h.basis)}, ${ASSUMED_POWER_W} W was assumed: set the real power under Analyze > Conditions)` : ' (set by you)'}`, assumed: !!h.assumed });
     if (c.ambient) assumptions.push({ text: `Ambient ${r1(c.ambient.temperature_K - 273.15)} °C, ${c.ambient.airspeed_ms > 0 ? 'forced air ' + c.ambient.airspeed_ms + ' m/s' : 'still air'}${c.ambient.temperature_set ? '' : ' (nothing was set: room temperature)'}`, assumed: !c.ambient.temperature_set });
@@ -127,9 +129,9 @@ export function mountExports(env) {
   /** A row for the body inspector: how this body is turned for printing (used by the 3MF export). */
   function printField(name, body) {
     const cur = ((S.project.bodies || {})[name] || {}).print, val = cur && typeof cur.orient === 'string' ? cur.orient : '';
-    const isShell = (S.project.features || []).some((f) => f.type === 'enclosure' && !f.suppressed && (f.body || 'Shell') === name), dflt = { label: isShell ? ORIENT_LABEL.rear : ORIENT_LABEL.auto };
+    const dflt = caseOrient(S.project, name) || { label: ORIENT_LABEL.auto };
     const sel = h('select', { id: 'print-orient', 'aria-label': 'Print orientation of ' + name, title: 'Orientation on the 3MF plate', onchange: (e) => setBodyMeta(name, { print: e.target.value ? { orient: e.target.value } : undefined }) },
-      h('option', { value: '', selected: !val }, `default (${dflt.label})`), ...['auto', 'asbuilt', 'rear', 'front', 'top', 'bottom', 'left', 'right'].map((k) => h('option', { value: k, selected: val === k }, ORIENT_LABEL[k])));
+      h('option', { value: '', selected: !val }, `default (${dflt.label})`), ...ORIENTS.map((k) => h('option', { value: k, selected: val === k }, ORIENT_LABEL[k])));
     return h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'print')), sel);
   }
   return { report, reportHtml, threeMF, printField };

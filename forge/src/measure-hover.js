@@ -4,11 +4,12 @@
 //     result the built result (S.result): bodies[] with mesh { pos, idx }, bbox, volume
 //     camera { right, up, ortho, section: { axis, offset } | null, view }  from view.camBasis()
 //     asm    for an assembly part: { name, box:{min,max} }
-//   surfaceAt(mesh, point, normal)   the face (flat) or the round feature (cylinder) the point is on, from the triangles
+//   surfaceAt(mesh, point, normal, frame)   the face (flat) or the round feature (cylinder) the point is on, from the triangles
 //   thicknessAt(mesh, point, normal) straight-line material thickness behind the point, or null
 // Every number carries its unit in the text; nothing is invented: wall thickness and round sizes are measured on the mesh, or left out.
 import { getUnits, fmtLen } from './units.js';
 import { fieldValue } from '../../packages/core/src/expr.js';
+import { frameOfProject, sideWord } from '../../packages/core/src/sides.js';
 import { openingsOf } from './focus-open.js';
 import { plainPartName } from './local-focus.js';
 import { DEFAULT_DENSITY } from '../../packages/core/src/tokens.js';
@@ -17,7 +18,7 @@ import { densityOf } from '../../packages/core/src/weight.js';
 export const AXES = ['x', 'y', 'z'];
 // The model frame (labels.js ASM_WORDS.axes): x is the length, y the height, z the width. Face words follow the view buttons (viewnav.js).
 export const AXIS_WORD = { x: 'Length', y: 'Height', z: 'Width' };
-const FACE_WORD = { '+z': 'the top side (+Z)', '-z': 'the bottom side (-Z)', '-y': 'the front (-Y)', '+y': 'the back (+Y)', '-x': 'the left (-X)', '+x': 'the right (+X)' };
+const faceText = (dir, frame) => { const w = sideWord(dir, frame); return `the ${w}${w === 'top' || w === 'bottom' ? ' side' : ''} (${dir.toUpperCase()})`; }; // a case is named in its own frame, +y up (sides.js)
 const r1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
 const inMm = () => getUnits().len === 'mm', mm = (v) => (inMm() ? `${r1(v)} mm` : fmtLen(v)); // in the unit picked in the status bar
 /** A point in words: "X 1.0, Y 2.0, Z 3.0 mm". */
@@ -30,10 +31,10 @@ const len = (a) => Math.hypot(a[0], a[1], a[2]);
 const unit = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
 /** Which way a normal faces, as the face word: '+z' -> 'up (the top)'. Tilted faces say the nearest side and the angle. */
-export function facing(n) {
+export function facing(n, frame = 'part') {
   const a = n.map(Math.abs), k = a.indexOf(Math.max(...a)), key = (n[k] >= 0 ? '+' : '-') + AXES[k];
   const off = Math.acos(Math.min(1, a[k] / (len(n) || 1))) * 180 / Math.PI;
-  return off < 2 ? FACE_WORD[key] : `mostly ${FACE_WORD[key]}, tilted ${Math.round(off)}°`;
+  return off < 2 ? faceText(key, frame) : `mostly ${faceText(key, frame)}, tilted ${Math.round(off)}°`;
 }
 
 // ───────────── per-mesh index (welded vertices, triangle neighbours), cached on the mesh object
@@ -122,7 +123,7 @@ function fitCircle(pts2) {
  * diameter, depth, and `hole` (the surface faces the axis) or a post. A surface that is neither a clean plane nor a clean cylinder is
  * reported as 'curved' with its area only: no number is guessed.
  */
-export function surfaceAt(mesh, point, normal) {
+export function surfaceAt(mesh, point, normal, frame = 'part') {
   const ix = indexOf(mesh), seed = triangleAt(mesh, point, normal); if (seed < 0) return null;
   const sumArea = (tris) => tris.reduce((s, t) => s + ix.area[t], 0);
   // the planar group (connected coplanar triangles) of any triangle, memoised
@@ -161,7 +162,7 @@ export function surfaceAt(mesh, point, normal) {
       const th = 0.5 * Math.atan2(2 * sxy, sxx - syy); du = unit([u0[0] * Math.cos(th) + v0[0] * Math.sin(th), u0[1] * Math.cos(th) + v0[1] * Math.sin(th), u0[2] * Math.cos(th) + v0[2] * Math.sin(th)]); dv = cross(n0, du);
     }
     const size = [extent(pts, du), extent(pts, dv)].sort((a, b) => b - a);
-    return { kind: 'flat', tris, area: sumArea(tris), normal: n0, size, facing: facing(n0) };
+    return { kind: 'flat', tris, area: sumArea(tris), normal: n0, size, facing: facing(n0, frame) };
   }
   // a round surface: every facet strip joined to this one across a bend of up to 20 degrees
   const seen = new Set([g0]), queue = [g0], tris = [];
@@ -169,7 +170,7 @@ export function surfaceAt(mesh, point, normal) {
     const id = queue.pop(); tris.push(...ix.groups[id]);
     for (const t of ix.groups[id]) for (const u of ix.nb[t]) { if (ix.grp[u] === id) continue; const a = angleBetween(ix, t, u); if (a <= 0.5 || a > 20) continue; const gu = groupOf(u); if (!seen.has(gu) && isFacet(gu)) { seen.add(gu); queue.push(gu); } }
   }
-  const area = sumArea(tris), curved = { kind: 'curved', tris, area, normal: n0, facing: facing(n0) };
+  const area = sumArea(tris), curved = { kind: 'curved', tris, area, normal: n0, facing: facing(n0, frame) };
   // axis: the direction every normal is perpendicular to (smallest eigenvector of the normals' scatter)
   let m = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
   for (const t of tris) { const n = nOf(ix, t); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m[i][j] += n[i] * n[j]; }
@@ -193,7 +194,7 @@ export function surfaceAt(mesh, point, normal) {
   for (const t of tris) { const [a, b, c] = triPts(mesh, t), mid = [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3], rad = sub(mid, centre); inward += dot(nOf(ix, t), rad) < 0 ? 1 : -1; angs.push(Math.atan2(dot(rad, v), dot(rad, u))); }
   angs.sort((p, q) => p - q); let gap = angs[0] + 2 * Math.PI - angs[angs.length - 1]; for (let i = 1; i < angs.length; i++) gap = Math.max(gap, angs[i] - angs[i - 1]);
   const span = (2 * Math.PI - gap) * 180 / Math.PI;
-  return { kind: 'round', tris, area, normal: n0, facing: facing(n0), radius: fit.r, diameter: 2 * fit.r, depth: extent(pts, ax), axis: ax, centre, hole: inward > 0, span };
+  return { kind: 'round', tris, area, normal: n0, facing: facing(n0, frame), radius: fit.r, diameter: 2 * fit.r, depth: extent(pts, ax), axis: ax, centre, hole: inward > 0, span };
 }
 
 /** Material thickness straight behind a point on a surface (the ray goes into the body against the normal), or null when nothing is hit. */
@@ -249,7 +250,7 @@ const sizeRow = (box) => [['Size', `${mm(box.max[0] - box.min[0])} long x ${mm(b
  */
 export function describeHit({ project, result, hit, density = DEFAULT_DENSITY, camera = null, asm = null }) {
   if (!hit) return null;
-  const rows = [], point = hit.point;
+  const rows = [], point = hit.point, frame = frameOfProject(project);
   const where = () => { if (point) rows.push(['Point', xyzText(point)]); };
   const screen = (box) => {
     if (!camera || !camera.right || !(camera.ortho || camera.section)) return;
@@ -269,14 +270,14 @@ export function describeHit({ project, result, hit, density = DEFAULT_DENSITY, c
     const o = openingsOf(project).find((x) => x.name === hit.opening);
     if (o) {
       const bb = { min: [o.box[0], o.box[2], o.box[4]], max: [o.box[1], o.box[3], o.box[5]] };
-      rows.push(['Opening', inMm() ? `${o.size[0]} x ${o.size[1]} mm` : `${mm(o.size[0])} x ${mm(o.size[1])}`], ['Opening faces', FACE_WORD[o.dir] || o.dir]);
+      rows.push(['Opening', inMm() ? `${o.size[0]} x ${o.size[1]} mm` : `${mm(o.size[0])} x ${mm(o.size[1])}`], ['Opening faces', faceText(o.dir, frame)]);
       if (point) where();
       return { kind: 'opening', title: `${plainPartName(o.name)} opening`, rows, hl: { box: bb } };
     }
   }
   if (!body) return null;
   // 3) a body, its face or round feature
-  const surf = body.mesh && point && hit.normal ? surfaceAt(body.mesh, point, hit.normal) : null;
+  const surf = body.mesh && point && hit.normal ? surfaceAt(body.mesh, point, hit.normal, frame) : null;
   // a feature is named only when the thing is small enough to be that feature (a round hole, or a small cut wall), never for a whole wall near it
   const feat = surf && (surf.kind === 'round' || (surf.kind === 'flat' && surf.area < 150)) && featureNear(project, body.name, surf.kind === 'round' ? surf.centre : point, surf.kind === 'round' ? surf.radius * 1.5 + 2 : 12);
   let title = body.name, kind = 'body';

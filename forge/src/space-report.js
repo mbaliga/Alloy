@@ -17,10 +17,11 @@
 import { baseName, meshVolume, apply3, orientOf, eulerZYX, isIdentity } from '../../packages/core/src/assembly.js';
 import { samplePoints } from './sampled-checks.js';
 import { offOf, rotOf } from '../../packages/core/src/part-ops.js';
+import { SIDE_AXES } from '../../packages/core/src/sides.js';
 import { bedSize, DEFAULT_DENSITY } from '../../packages/core/src/tokens.js';
 
-export const SIDES = [['-x', 'front'], ['+x', 'rear'], ['-y', 'floor'], ['+y', 'top'], ['-z', 'side -z'], ['+z', 'side +z']];
-export const sideLabel = (id) => { const s = SIDES.find((x) => x[0] === id); return s ? `${s[1]}${/side/.test(s[1]) ? '' : ' ' + id}` : id; };
+export const SIDES = Object.entries(SIDE_AXES.case).map(([w, d]) => [d, w]).sort((a, b) => a[0][1].localeCompare(b[0][1]) || (a[0] < b[0] ? 1 : -1));
+export const sideLabel = (id) => { const s = SIDES.find((x) => x[0] === id); return s ? `${s[1]} ${id}` : id; };
 const AX = [[1, 2], [0, 2], [0, 1]];
 const NUDGE = [[2.1317e-4, 1.3171e-4], [1.7319e-4, 2.3713e-4], [1.1923e-4, 3.1291e-4]];
 const r2 = (v) => Math.round(v * 100) / 100, r1 = (v) => Math.round(v * 10) / 10;
