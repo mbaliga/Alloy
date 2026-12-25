@@ -206,7 +206,7 @@ const TESTS = {
     await p.setInputFiles('#fpick', { name: 'Bracket.alloy-draft', mimeType: 'application/json', buffer: saved }); await count(p, 3); n = await nodes(p);
     assert.deepEqual([n.length, await p.textContent('#dname')], [3, 'Bracket'], 'the saved drawing opens whole');
     await p.keyboard.press('Control+z'); assert.equal((await nodes(p)).length, 0, 'Undo takes the open back'); await p.keyboard.press('Control+z'); assert.equal((await nodes(p)).length, 3, 'and the new drawing');
-    await p.setInputFiles('#fpick', { name: 'notes.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }); await p.waitForFunction(() => /opens/.test(document.querySelector('#note').textContent)); assert.match(await p.textContent('#note'), /opens \.alloy-draft, SVG and DXF/);
+    await p.setInputFiles('#fpick', { name: 'notes.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }); await p.waitForFunction(() => /opens/.test(document.querySelector('#note').textContent)); assert.match(await p.textContent('#note'), /opens \.alloy-draft, Figma, SVG and DXF/);
     await shot('imported'); await ok(t); await t.c.close();
   },
   async 'desktop: dimensions drive sizes, a parameter drives a dimension, lines are made level, and a clash is refused in words'() {

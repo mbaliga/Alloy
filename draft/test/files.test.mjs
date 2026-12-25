@@ -100,7 +100,7 @@ test('a file\'s shapes come in as one group, by one undoable step', () => {
   const r = act(d, [{ op: 'import_nodes', page: pg, nodes, name: 'logo.svg' }]); assert.equal(r.log[0], 'logo.svg brought in: 3 shapes');
   const g = r.doc.pages[0].nodes.at(-1); assert.deepEqual([g.type, g.name, g.children.map((n) => n.type)], ['group', 'logo.svg', ['rect', 'path', 'path']]); assert.equal(g.children[2].rings.length, 1, 'the hole came in');
   assert.match(tryAct(d, [{ op: 'import_nodes', page: pg, nodes: [] }]).error, /nothing in that file/);
-  assert.match(tryAct(d, [{ op: 'import_nodes', page: pg, nodes: [{ kind: 'rect', w: 0, h: 1, fill: grey }] }]).error, /Shape 1 in the file/);
+  assert.match(tryAct(d, [{ op: 'import_nodes', page: pg, nodes: [{ kind: 'rect', w: 0, h: 1, fill: grey }] }]).error, /Layer 1 in the file/);
 });
 
 import { kindOf, readAny, placeAt, inputsBox, exportSet, fileName, pngSize } from '../src/files.js';
@@ -108,7 +108,7 @@ import { toFile } from '../src/doc.js';
 test('a file is told by its name and its first bytes, and refusals say what to do', () => {
   assert.equal(kindOf('a.svg', ''), 'svg'); assert.equal(kindOf('x', '<?xml version="1.0"?>\n<!-- made by me -->\n<svg width="1">'), 'svg'); assert.equal(kindOf('a.DXF', ''), 'dxf'); assert.equal(kindOf('noext', '  0\nSECTION\n'), 'dxf');
   const { d } = drawing(); assert.equal(kindOf('mine.alloy-draft', ''), 'drawing'); assert.equal(readAny('copy.json', toFile(d)).doc.id, d.id);
-  assert.match(kindOf('plan.dwg', '').message, /as DXF/); assert.match(kindOf('a.fig', '').message, /export the frame from Figma as SVG/); assert.match(kindOf('a.pdf', '%PDF').message, /opens .alloy-draft, SVG and DXF/);
+  assert.match(kindOf('plan.dwg', '').message, /as DXF/); assert.match(kindOf('a.pdf', '%PDF').message, /opens .alloy-draft, Figma, SVG and DXF/);
   assert.match(kindOf('a.dxf', 'AutoCAD Binary DXF\r\n').message, /ASCII DXF/); assert.throws(() => readAny('e.svg', '<svg><image href="a.png"/></svg>'), /nothing in it.*pictures/);
 });
 test('what came in is placed in the middle of the view; an export holds the picked layers or the page', () => {

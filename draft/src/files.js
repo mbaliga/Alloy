@@ -3,12 +3,13 @@
 import { fromFile, FORMAT } from './doc.js';
 import { fromSVG } from './svg.js';
 import { fromDXF } from './dxf.js';
+import { readFig, figToLayers } from './fig.js';
 import { shapeBox } from './shapes.js';
 import { boxOf, isEmpty } from './scene.js';
 
 /** The largest file Draft reads: past this a phone runs out of memory before the drawing is useful. */
 export const MAX_FILE = 30 * 1024 * 1024;
-export const OPEN_TYPES = '.alloy-draft,.json,.svg,.dxf,image/svg+xml,application/dxf';
+export const OPEN_TYPES = '.alloy-draft,.json,.svg,.dxf,.fig,image/svg+xml,application/dxf';
 
 /** What a file is, from its name and its first bytes: 'drawing', 'svg', 'dxf', or an Error that says why it cannot be read. */
 export function kindOf(name, text) {
@@ -17,8 +18,7 @@ export function kindOf(name, text) {
   if (ext === 'svg' || /^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE[^>]*>\s*)?<svg[\s>]/i.test(head)) return 'svg';
   if (ext === 'dxf' || /^\s*(999|0)\s*\r?\n/.test(head)) { if (head.startsWith('AutoCAD Binary DXF')) return new Error('This is a binary DXF. Save it as an ASCII DXF and open that.'); return 'dxf'; }
   if (ext === 'dwg' || head.startsWith('AC10')) return new Error('DWG files cannot be opened. Save the drawing as DXF in your CAD program and open that.');
-  if (ext === 'fig') return new Error('Figma files come in through a later version of Draft. For now, export the frame from Figma as SVG and open that.');
-  return new Error(`Draft opens .alloy-draft, SVG and DXF files. "${name}" is none of these.`);
+  return new Error(`Draft opens .alloy-draft, Figma, SVG and DXF files. "${name}" is none of these.`);
 }
 
 /** Read a file: { kind: 'drawing', doc } or { kind: 'shapes', nodes, notes }. Errors are in words. */
@@ -31,17 +31,33 @@ export function readAny(name, text) {
   return { kind: 'shapes', ...r };
 }
 
+/** 'fig' when the bytes are a Figma file (its own header, or an archive named .fig), else null: then read it as text. */
+export function kindOfBytes(name, u8) {
+  const head = String.fromCharCode(...u8.subarray(0, 8));
+  if (head === 'fig-kiwi' || head === 'fig-jam.') return 'fig';
+  if (u8[0] === 0x50 && u8[1] === 0x4b && (/\.fig$/i.test(name) || new TextDecoder().decode(u8.subarray(0, Math.min(u8.length, 4096))).includes('canvas.fig'))) return 'fig';
+  return /\.fig$/i.test(name) ? 'fig' : null;
+}
+/** Read any file Draft opens, from its bytes: as readAny, plus Figma files. */
+export async function readFile(name, u8) {
+  if (u8.length > MAX_FILE) throw new Error(`"${name}" is larger than 30 MB, which is more than Draft can open on a phone.`);
+  if (kindOfBytes(name, u8) === 'fig') { const r = figToLayers(await readFig(u8)); if (!r.nodes.length) throw new Error(`"${name}" has nothing in it that Draft can draw.${r.notes.length ? ` It holds ${r.notes.join(', ')}.` : ''}`); return { kind: 'shapes', ...r }; }
+  return readAny(name, new TextDecoder().decode(u8));
+}
+
 /** The box of add_shape inputs. */
 export function inputsBox(nodes) {
   let b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
-  for (const n of nodes) { const q = shapeBox({ ...n, type: n.kind }); b = { x0: Math.min(b.x0, q.x0), y0: Math.min(b.y0, q.y0), x1: Math.max(b.x1, q.x1), y1: Math.max(b.y1, q.y1) }; }
+  for (const n of nodes) { const q = n.kind === 'group' ? inputsBox(n.children || []) : n.kind === 'frame' ? { x0: n.x, y0: n.y, x1: n.x + n.w, y1: n.y + n.h } : shapeBox({ ...n, type: n.kind }); if (isEmpty(q)) continue; b = { x0: Math.min(b.x0, q.x0), y0: Math.min(b.y0, q.y0), x1: Math.max(b.x1, q.x1), y1: Math.max(b.y1, q.y1) }; }
   return b;
 }
 const shiftAnchor = (a, dx, dy) => { const o = { ...a, x: a.x + dx, y: a.y + dy }; if (a.ix !== undefined) { o.ix = a.ix + dx; o.iy = a.iy + dy; } if (a.ox !== undefined) { o.ox = a.ox + dx; o.oy = a.oy + dy; } return o; };
 /** add_shape inputs moved so the middle of their box is at `at` [x, y]. */
 export function placeAt(nodes, at) {
-  const b = inputsBox(nodes); if (isEmpty(b)) return nodes; const dx = at[0] - (b.x0 + b.x1) / 2, dy = at[1] - (b.y0 + b.y1) / 2;
-  return nodes.map((n) => (n.kind === 'path' ? { ...n, anchors: n.anchors.map((a) => shiftAnchor(a, dx, dy)), ...(n.rings ? { rings: n.rings.map((r) => r.map((a) => shiftAnchor(a, dx, dy))) } : {}) } : { ...n, x: n.x + dx, y: n.y + dy }));
+  const b = inputsBox(nodes); if (isEmpty(b)) return nodes; return shiftInputs(nodes, at[0] - (b.x0 + b.x1) / 2, at[1] - (b.y0 + b.y1) / 2);
+}
+function shiftInputs(nodes, dx, dy) {
+  return nodes.map((n) => (n.kind === 'group' ? { ...n, children: shiftInputs(n.children || [], dx, dy) } : n.kind === 'frame' ? { ...n, x: n.x + dx, y: n.y + dy, children: shiftInputs(n.children || [], dx, dy) } : n.kind === 'path' ? { ...n, anchors: n.anchors.map((a) => shiftAnchor(a, dx, dy)), ...(n.rings ? { rings: n.rings.map((r) => r.map((a) => shiftAnchor(a, dx, dy))) } : {}) } : { ...n, x: n.x + dx, y: n.y + dy }));
 }
 
 /**

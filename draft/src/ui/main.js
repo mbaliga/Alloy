@@ -25,7 +25,7 @@ import { saveFile } from '../../../packages/pwa/src/save-file.js';
 import { toSVG } from '../svg.js';
 import { toDXF } from '../dxf.js';
 import { toPDF } from '../pdf.js';
-import { readAny, placeAt, exportSet, fileName, pngSize, MAX_FILE } from '../files.js';
+import { readAny, readFile, kindOfBytes, placeAt, exportSet, fileName, pngSize, MAX_FILE } from '../files.js';
 import { pageGeometry, geometryOf, kindOfRef, nodeOfRef, dimLayout, measure as measureCon, freedomOf, constraintWords, DIM_TYPES } from '../constraints.js';
 import { makeScope } from '../../../packages/core/src/expr.js';
 
@@ -997,14 +997,18 @@ async function openFiles(files) {
   await bootDone; // a file handed over at launch waits for the saved drawing to load, or the drawing would replace it
   for (const f of files) {
     if (f.size > MAX_FILE) { note(`"${f.name}" is larger than 30 MB, which is more than Draft can open on a phone.`); continue; }
-    let text; try { text = await f.text(); } catch (_) { note(`"${f.name}" could not be read.`); continue; }
-    bringIn(f.name, text);
+    let bytes; try { bytes = new Uint8Array(await f.arrayBuffer()); } catch (_) { note(`"${f.name}" could not be read.`); continue; }
+    if (kindOfBytes(f.name, bytes) === 'fig') { note(`Reading ${f.name}…`); let r; try { r = await readFile(f.name, bytes); } catch (e) { note(String(e.message || e)); blip(200, 0.08); continue; } placeShapes(f.name, r); continue; }
+    bringIn(f.name, new TextDecoder().decode(bytes));
   }
 }
 /** A drawing replaces this one; the shapes of an SVG or DXF come in as one group in the middle of the view, picked. */
 function bringIn(name, text) {
   let r; try { r = readAny(name, text); } catch (e) { note(String(e.message || e)); blip(200, 0.08); return; }
   if (r.kind === 'drawing') { replaceDoc(r.doc, `Opened ${name}`); toggleFiles(false); return; }
+  placeShapes(name, r);
+}
+function placeShapes(name, r) {
   const scope = S.scope && find(page(), S.scope), parent = scope && scope.node.type === 'frame' ? scope.node.id : undefined;
   const res = change([{ op: 'import_nodes', page: S.page, parent, nodes: placeAt(r.nodes, toWorld(S.cam, [S.view.w / 2, S.view.h / 2])), name }], { quiet: true });
   if (!res) return;
