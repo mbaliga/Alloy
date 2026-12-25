@@ -196,19 +196,7 @@ public final class BatchSliceJobController {
         float packingWidth = config == null ? 180f : config.bedX;
         MeshModel source = loaded.size() == 1 ? loaded.get(0)
                 : MeshModel.combine(name, loaded, null, packingWidth);
-        MeshModel transformed = source.transformed(name, plate.scale, plate.rotationDegrees,
-                plate.tiltXDegrees, plate.tiltYDegrees);
-        int count = Math.min(plate.partTransforms.size(), transformed.parts.length);
-        for (int index = 0; index < count; index++) {
-            MeshModel.PartTransform transform = plate.partTransforms.get(index);
-            if (transform == null) continue;
-            if (transform.scale == 1f && transform.rotationDegrees == 0f
-                    && transform.tiltXDegrees == 0f && transform.tiltYDegrees == 0f
-                    && transform.offsetX == 0f && transform.offsetY == 0f) continue;
-            transformed = transformed.transformedPart(name, index, transform.scale, transform.rotationDegrees,
-                    transform.tiltXDegrees, transform.tiltYDegrees, transform.offsetX, transform.offsetY);
-        }
-        return transformed.leveledOnBed(name);
+        return PartPlacement.place(source, name, plate.scale, plate.rotationDegrees, plate.tiltXDegrees, plate.tiltYDegrees, plate.partTransforms);
     }
 
     private void postIfActive(long jobId, Runnable callback) {

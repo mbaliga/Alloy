@@ -7,6 +7,14 @@ import java.util.Map;
 final class BuildPlate {
     static final String DEFAULT = "Hot Plate";
 
+    /** The engine's name for the plate whose temperatures stand under a key. */
+    static String engineName(String key) {
+        if (key.startsWith("supertack")) return "Supertack Plate";
+        if (key.startsWith("cool")) return "Cool Plate";
+        if (key.startsWith("eng")) return "Engineering Plate";
+        return key.startsWith("textured") ? "Textured PEI Plate" : "High Temp Plate";
+    }
+
     private BuildPlate() { }
 
     /** The setting that holds the temperature of a named plate, or null for a name nobody knows. */

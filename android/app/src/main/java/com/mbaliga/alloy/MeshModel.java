@@ -125,7 +125,7 @@ public final class MeshModel {
     }
 
     private static boolean isLikelyObj(byte[] data) {
-        if (data == null || data.length == 0) return false;
+        if (data == null || data.length == 0 || ModelStore.isBinaryStl(data, Math.min(data.length, 64 * 1024), data.length, false)) return false;
         int length = Math.min(data.length, 64 * 1024);
         String sample = new String(data, 0, length, StandardCharsets.UTF_8);
         boolean vertex = false;
@@ -191,7 +191,8 @@ public final class MeshModel {
             for (int index = 0; index < source.vertices.length; index += 3) {
                 vertices.add(source.vertices[index] + offsetX);
                 vertices.add(source.vertices[index + 1] + offsetY);
-                vertices.add(source.vertices[index + 2]);
+                // Side by side, every model stands on the bed itself, wherever its file had it.
+                vertices.add(source.vertices[index + 2] - source.minZ);
             }
             for (int index : source.triangles) triangles.add(vertexBase + index);
             String sourceLabel = sourceLabels == null ? source.displayName : sourceLabels[sourceIndex];
@@ -221,7 +222,8 @@ public final class MeshModel {
                 ByteBuffer b = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
                 for (int i = 0; i < count; i++)
                     for (int j = 0; j < 9; j++) vs[i * 9 + j] = b.getFloat(84 + i * 50 + 12 + j * 4);
-                return createStl(name, vs, countUp(vs.length / 3));
+                ArrayList<Part> stored = StoredParts.read(data, (int) count);
+                return stored == null ? createStl(name, vs, countUp(vs.length / 3)) : create(name, vs, countUp(vs.length / 3), stored, null);
             }
         }
         Floats vs = new Floats();
@@ -642,7 +644,7 @@ public final class MeshModel {
             try (java.io.FileOutputStream output = new java.io.FileOutputStream(packageFile)) {
                 output.write(data);
             }
-            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(packageFile)) {
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(packageFile, ZipNames.LENIENT)) {
                 java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = zip.entries();
                 int entryCount = 0;
                 while (entries.hasMoreElements()) {
@@ -1194,7 +1196,7 @@ public final class MeshModel {
     }
 
     /** The same triangles and parts with their corners somewhere else. */
-    private MeshModel moved(String name, float[] corners) throws IOException {
+    MeshModel moved(String name, float[] corners) throws IOException {
         return create(name, corners, triangles, new ArrayList<>(Arrays.asList(parts)), null);
     }
 
@@ -1770,6 +1772,17 @@ public final class MeshModel {
         return next;
     }
 
+    /**
+     * No area to speak of, whatever unit the file is in: a millionth of what a triangle with sides this long can have. nx, ny, nz is the
+     * product of the two sides.
+     */
+    private static boolean thin(float nx, float ny, float nz, float ux, float uy, float uz, float vx, float vy, float vz) {
+        double longest = Math.max((double) ux * ux + (double) uy * uy + (double) uz * uz, (double) vx * vx + (double) vy * vy + (double) vz * vz);
+        double wx = (double) ux - vx, wy = (double) uy - vy, wz = (double) uz - vz;
+        longest = Math.max(longest, wx * wx + wy * wy + wz * wz);
+        return (double) nx * nx + (double) ny * ny + (double) nz * nz <= longest * longest * 1e-12d;
+    }
+
     private static boolean zeroAreaByVertexIndex(float[] coordinates, int first, int second, int third) {
         return zeroArea(coordinates, first * 3, second * 3, third * 3);
     }
@@ -1778,7 +1791,7 @@ public final class MeshModel {
         float ux = coordinates[b] - coordinates[a], uy = coordinates[b + 1] - coordinates[a + 1], uz = coordinates[b + 2] - coordinates[a + 2];
         float vx = coordinates[c] - coordinates[a], vy = coordinates[c + 1] - coordinates[a + 1], vz = coordinates[c + 2] - coordinates[a + 2];
         float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-        return !finite(nx) || !finite(ny) || !finite(nz) || nx * nx + ny * ny + nz * nz <= 0.00000001f;
+        return !finite(nx) || !finite(ny) || !finite(nz) || thin(nx, ny, nz, ux, uy, uz, vx, vy, vz);
     }
 
     private static boolean zeroArea(ArrayList<Float> coordinates, int first, int second, int third) {
@@ -1790,7 +1803,7 @@ public final class MeshModel {
         float vy = coordinates.get(c + 1) - coordinates.get(a + 1);
         float vz = coordinates.get(c + 2) - coordinates.get(a + 2);
         float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-        return !finite(nx) || !finite(ny) || !finite(nz) || nx * nx + ny * ny + nz * nz <= 0.00000001f;
+        return !finite(nx) || !finite(ny) || !finite(nz) || thin(nx, ny, nz, ux, uy, uz, vx, vy, vz);
     }
 
     private static int normalizeClosedWinding(ArrayList<Float> vertices, ArrayList<Integer> triangles,
@@ -2027,7 +2040,7 @@ public final class MeshModel {
         float ux = vertices[b] - vertices[a], uy = vertices[b + 1] - vertices[a + 1], uz = vertices[b + 2] - vertices[a + 2];
         float vx = vertices[c] - vertices[a], vy = vertices[c + 1] - vertices[a + 1], vz = vertices[c + 2] - vertices[a + 2];
         float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-        return !finite(nx) || !finite(ny) || !finite(nz) || nx * nx + ny * ny + nz * nz <= 0.00000001f;
+        return !finite(nx) || !finite(ny) || !finite(nz) || thin(nx, ny, nz, ux, uy, uz, vx, vy, vz);
     }
 
     private static void addEdge(HashMap<Long, Integer> edgeCounts, int first, int second) {

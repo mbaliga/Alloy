@@ -37,6 +37,8 @@ public final class ProjectArchive {
     private static final long MAX_ARCHIVE_BYTES = 256L * 1024L * 1024L;
     private static final long MAX_MODEL_BYTES = 64L * 1024L * 1024L;
     private static final long MAX_TOTAL_MODEL_BYTES = 256L * 1024L * 1024L;
+    /** What the models of one project may take, so that the file stays under its own limit even when nothing in it gets smaller. */
+    private static final long ROOM_FOR_MODELS = MAX_ARCHIVE_BYTES - 2L * 1024L * 1024L;
     private static final int MAX_STORED_PROJECTS = 8;
     private static final long MAX_STORED_PROJECT_BYTES = 512L * 1024L * 1024L;
     private static final int MAX_MANIFEST_BYTES = 256 * 1024;
@@ -121,6 +123,7 @@ public final class ProjectArchive {
         HashMap<String, ModelFile> filesByUri = new HashMap<>();
         ArrayList<ModelFile> files = new ArrayList<>();
         int droppedSteps = 0;
+        HashMap<String, Long> sizes = new HashMap<>();
         while (true) {
             filesByUri.clear();
             files.clear();
@@ -131,7 +134,7 @@ public final class ProjectArchive {
                 for (ModelHistoryStore.HistoryEntry entry : timeline.entries) indexModelFiles(entry.plate, filesByUri, files);
             }
             int cut;
-            if (files.size() > MAX_MODEL_FILES) cut = 1;
+            if (files.size() > MAX_MODEL_FILES || totalSize(files, sizes, provider) > ROOM_FOR_MODELS) cut = 1;
             else {
                 int size = manifest(activePlateIndex, plates, filesByUri, config, inventorySnapshot, kept, profile)
                         .toString().getBytes(StandardCharsets.UTF_8).length;
@@ -184,6 +187,25 @@ public final class ProjectArchive {
         return droppedSteps;
     }
 
+    /** Each file is measured once, before anything is written. */
+    private static long totalSize(ArrayList<ModelFile> files, HashMap<String, Long> sizes, SourceProvider provider) throws IOException {
+        long total = 0L;
+        for (ModelFile file : files) {
+            Long size = sizes.get(file.uri);
+            if (size == null) {
+                size = 0L;
+                byte[] buffer = new byte[32 * 1024];
+                try (InputStream input = provider.open(Uri.parse(file.uri))) {
+                    if (input == null) throw new IOException("Could not open model source " + file.name);
+                    for (int read; (read = input.read(buffer)) != -1 && size <= MAX_MODEL_BYTES; ) size += read;
+                }
+                sizes.put(file.uri, size);
+            }
+            total += size;
+        }
+        return total;
+    }
+
     /** Undo steps go first, the oldest of all plates before any other; then redo steps from the far end; the current state goes last. */
     private static void dropOldestStep(ArrayList<ModelHistoryStore.Timeline> timelines) {
         int oldest = -1, longestRedo = -1;
@@ -213,7 +235,7 @@ public final class ProjectArchive {
         long totalBytes = 0L;
         int entries = 0;
         BoundedInputStream boundedInput = new BoundedInputStream(input, MAX_ARCHIVE_BYTES);
-        try (ZipInputStream zip = new ZipInputStream(boundedInput)) {
+        try (ZipInputStream zip = new ZipInputStream(boundedInput, ZipNames.LENIENT)) {
             ZipEntry entry;
             byte[] buffer = new byte[32 * 1024];
             while ((entry = zip.getNextEntry()) != null) {
@@ -318,7 +340,7 @@ public final class ProjectArchive {
             if (!isSupportedUri(key)) throw new IllegalArgumentException("project model URI scheme is unsupported");
             if (!filesByUri.containsKey(key)) {
                 ModelFile file = new ModelFile("models/" + String.format(Locale.US, "%04d", files.size() + 1)
-                        + extension(plate.names.get(index)), key, normalizeName(plate.names.get(index)));
+                        + extension(uri, plate.names.get(index)), key, normalizeName(plate.names.get(index)));
                 // As long as the real ones will be, so the manifest can be measured before any model is written.
                 file.sizeBytes = MAX_MODEL_BYTES;
                 file.sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -699,6 +721,13 @@ public final class ProjectArchive {
                 && value[4] == 0x0d && value[5] == 0x0a && value[6] == 0x1a && value[7] == 0x0a;
     }
 
+    /** The app's own copies carry the ending that fits what is in them; the name is what the person knows them by. */
+    private static String extension(Uri uri, String name) {
+        String path = "file".equalsIgnoreCase(uri.getScheme()) ? uri.getPath() : null;
+        for (String ending : new String[]{".3mf", ".obj", ".step", ".stl"}) if (path != null && path.endsWith(ending)) return ending;
+        return extension(name);
+    }
+
     private static String extension(String name) {
         if (name == null) return ".stl";
         String lower = name.toLowerCase(Locale.US);
@@ -717,7 +746,7 @@ public final class ProjectArchive {
     private static String normalizeName(String value) {
         if (value == null || value.trim().length() == 0) return "model.stl";
         String normalized = value.trim();
-        return normalized.length() > MAX_NAME ? normalized.substring(0, MAX_NAME) : normalized;
+        return FileNames.shortened(normalized, MAX_NAME);
     }
 
     private static void deleteTree(File file) {

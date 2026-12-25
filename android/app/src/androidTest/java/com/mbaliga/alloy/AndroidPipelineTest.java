@@ -766,7 +766,7 @@ public final class AndroidPipelineTest {
         String summary = BambuLanTransport.telemetrySummary(
                 "{\"print\":{\"gcode_state\":\"RUNNING\",\"mc_percent\":42,"
                         + "\"nozzle_temper\":220.5,\"bed_temper\":60,\"mc_remaining_time\":615}}");
-        Assert.assertEquals("Telemetry · state RUNNING · 42% · nozzle 220.5°C · bed 60.0°C · 10m", summary);
+        Assert.assertEquals("Telemetry · state RUNNING · 42% · nozzle 220.5°C · bed 60.0°C · 10 h 15 min left", summary);
         Assert.assertEquals("", BambuLanTransport.telemetrySummary("not-json"));
         Assert.assertFalse(BambuLanTransport.telemetrySummary(
                 "{\"print\":{\"gcode_state\":\"RUNNING\",\"mc_percent\":999999}}").contains("999999"));

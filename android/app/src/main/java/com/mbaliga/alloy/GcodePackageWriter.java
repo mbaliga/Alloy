@@ -64,10 +64,11 @@ public final class GcodePackageWriter {
             String meshHealth = mesh.geometryReport().summary();
             float width = Math.max(0f, mesh.maxX - mesh.minX);
             float depth = Math.max(0f, mesh.maxY - mesh.minY);
-            String plateMetadata = "{\"bbox_all\":[" + coordinate(mesh.minX) + "," + coordinate(mesh.minY)
-                    + "," + coordinate(mesh.maxX) + "," + coordinate(mesh.maxY) + "],\"bbox_objects\":[{\"area\":"
-                    + coordinate(width * depth) + ",\"bbox\":[" + coordinate(mesh.minX) + "," + coordinate(mesh.minY)
-                    + "," + coordinate(mesh.maxX) + "," + coordinate(mesh.maxY) + "],\"id\":1,\"layer_height\":"
+            // Every engine prints in the middle of the bed, and the printer levels and probes where these boxes say.
+            String box = "[" + coordinate((config.bedX - width) / 2f) + "," + coordinate((config.bedY - depth) / 2f)
+                    + "," + coordinate((config.bedX + width) / 2f) + "," + coordinate((config.bedY + depth) / 2f) + "]";
+            String plateMetadata = "{\"bbox_all\":" + box + ",\"bbox_objects\":[{\"area\":"
+                    + coordinate(width * depth) + ",\"bbox\":" + box + ",\"id\":1,\"layer_height\":"
                     + number(config.layerHeight) + ",\"name\":\"" + json(mesh.displayName) + "\"}],\"bed_type\":\"" + PrintMark.packagePlate(config) + "\","
                     + "\"filament_colors\":[\"#FFFFFF\"],\"filament_ids\":[0],\"first_extruder\":0,\"nozzle_diameter\":"
                     + number(config.nozzle) + ",\"version\":2,\"plate\":1,\"printer\":\"" + json(config.printer)

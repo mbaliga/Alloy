@@ -582,6 +582,11 @@ public final class ProfileCatalog {
             case "bridge_flow": return "bridge_flow_ratio";
             case "bridge_no_support": return "dont_support_bridges";
             case "gap_infill_speed": return "gap_fill_speed";
+            case "infill_wall_overlap": return "infill_overlap";
+            case "only_one_wall_top": return "top_one_perimeter_type";
+            case "ironing_type": return "ironing";
+            case "ironing_flow": return "ironing_flowrate";
+            case "deretraction_speed": return "deretract_speed";
             case "minimum_sparse_infill_area": return "solid_infill_below_area";
             case "enable_overhang_speed": return "enable_dynamic_overhang_speeds";
             case "overhang_1_4_speed": return "overhang_speed_0";
@@ -633,6 +638,8 @@ public final class ProfileCatalog {
             return "auto".equals(normalized) || "always".equals(normalized)
                     || "true".equals(normalized) || "1".equals(normalized) ? "1" : "0";
         }
+        if ("only_one_wall_top".equals(sourceKey)) return "1".equals(value.trim()) || "true".equalsIgnoreCase(value.trim()) ? "top" : "none";
+        if ("ironing_type".equals(sourceKey)) return "no ironing".equalsIgnoreCase(value.trim()) ? "0" : value.trim().toLowerCase(Locale.US);
         if (!"support_material_style".equals(nativeKey)) return value;
         String normalized = value.trim().toLowerCase(Locale.US);
         if ("support_type".equals(sourceKey) || "default".equals(normalized)) {

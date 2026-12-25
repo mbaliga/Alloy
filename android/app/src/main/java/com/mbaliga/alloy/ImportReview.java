@@ -9,18 +9,25 @@ final class ImportReview {
     private final String recipeProblem;
     private final List<String> leftOut;
 
-    ImportReview(ProfileCatalog.Profile profile, String recipeProblem, List<String> leftOut) {
+    /** Which of several filaments the recipe is for, or null. */
+    private final String filaments;
+
+    ImportReview(ProfileCatalog.Profile profile, String recipeProblem, List<String> leftOut) { this(profile, recipeProblem, leftOut, null); }
+
+    ImportReview(ProfileCatalog.Profile profile, String recipeProblem, List<String> leftOut, String filaments) {
+        this.filaments = filaments;
         this.profile = profile;
         this.recipeProblem = recipeProblem;
         this.leftOut = leftOut;
     }
 
-    ImportReview withoutProfile() { return new ImportReview(null, recipeProblem, leftOut); }
+    ImportReview withoutProfile() { return new ImportReview(null, recipeProblem, leftOut, filaments); }
 
-    boolean isEmpty() { return profile == null && recipeProblem == null && leftOut.isEmpty(); }
+    boolean isEmpty() { return profile == null && recipeProblem == null && filaments == null && leftOut.isEmpty(); }
 
     String title() {
         if (profile != null) return "Whose recipe?";
+        if (filaments != null && leftOut.isEmpty() && recipeProblem == null) return "One filament";
         return leftOut.isEmpty() ? "Your recipe stays" : "Not everything was opened";
     }
 
@@ -28,6 +35,7 @@ final class ImportReview {
         StringBuilder text = new StringBuilder();
         if (!leftOut.isEmpty())
             text.append("Left out of this file: ").append(MeshModel.leftOutText(leftOut)).append(". Alloy opens only what is printed as a solid.\n\n");
+        if (filaments != null) text.append(filaments).append("\n\n");
         if (recipeProblem != null)
             text.append("The printer settings in this file could not be read, so yours stay. ").append(recipeProblem).append("\n\n");
         if (profile != null)

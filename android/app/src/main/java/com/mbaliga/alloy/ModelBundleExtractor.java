@@ -34,6 +34,32 @@ public final class ModelBundleExtractor {
                 || "application/vnd.ms-package.3dmanufacturing-3dmodel+xml".equals(mime);
     }
 
+    /** One of the app's own copies: those are single models, whatever name the person sees and whatever a provider would call them. */
+    static boolean isOwnCopy(java.io.File appFilesDir, android.net.Uri uri) {
+        if (uri == null || !"file".equalsIgnoreCase(uri.getScheme()) || uri.getPath() == null) return false;
+        try {
+            return new java.io.File(uri.getPath()).getCanonicalPath().startsWith(appFilesDir.getCanonicalPath() + java.io.File.separator);
+        } catch (IOException error) {
+            return false;
+        }
+    }
+
+    /** Whether a ZIP is itself a 3MF, by what is in it: shared files often arrive without a name or type that says so. The caller owns the stream. */
+    static boolean isPackage3mf(InputStream input) throws IOException {
+        boolean relations = false, model = false;
+        ZipInputStream zip = new ZipInputStream(input, ZipNames.LENIENT);
+        byte[] buffer = new byte[32 * 1024];
+        long left = MAX_TOTAL_BYTES;
+        for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
+            String path = entry.getName().replace('\\', '/').toLowerCase(Locale.US);
+            relations |= path.equals("_rels/.rels") || path.equals("[content_types].xml");
+            model |= path.endsWith(".model");
+            if (relations && model) return true;
+            for (int read; (read = zip.read(buffer)) != -1; ) if ((left -= read) < 0) return false;
+        }
+        return false;
+    }
+
     /** Reads and rewinds four bytes so a caller can safely probe a stream. */
     public static boolean isZip(InputStream input) throws IOException {
         if (input == null) throw new IOException("model source could not be opened");
@@ -72,7 +98,7 @@ public final class ModelBundleExtractor {
         long[] totalBytes = {0L};
         int entries = 0, companions = 0;
         boolean projectArchive = false;
-        try (ZipInputStream zip = new ZipInputStream(input)) {
+        try (ZipInputStream zip = new ZipInputStream(input, ZipNames.LENIENT)) {
             ZipEntry entry;
             byte[] buffer = new byte[32 * 1024];
             while ((entry = zip.getNextEntry()) != null) {
@@ -187,7 +213,7 @@ public final class ModelBundleExtractor {
     private static String displayName(String path) {
         int slash = path.lastIndexOf('/');
         String name = slash >= 0 ? path.substring(slash + 1) : path;
-        return name.length() > 160 ? name.substring(name.length() - 160) : name;
+        return FileNames.shortened(name, 160);
     }
 
     public static final class Extracted {

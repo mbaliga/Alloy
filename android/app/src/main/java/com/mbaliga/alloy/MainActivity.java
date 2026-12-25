@@ -2347,7 +2347,7 @@ public final class MainActivity extends Activity {
         EditText offsetX = field(shownOffsetX, "Move X (mm)", true);
         EditText offsetY = field(shownOffsetY, "Move Y (mm)", true);
         addField(fields, scale); addField(fields, rotation); addField(fields, tiltX); addField(fields, tiltY); addField(fields, offsetX); addField(fields, offsetY);
-        TextView note = label("Transforming one part preserves the other parts. Alloy re-levels the assembly on the bed and discards any previous slice.", 13, MUTED);
+        TextView note = label("The other parts stay as they are. A part with nothing under it comes down to the bed. Any earlier slice is dropped.", 13, MUTED);
         note.setPadding(0, 18, 0, 0);
         fields.addView(note);
         showForm(new AlertDialog.Builder(this)
@@ -3507,6 +3507,14 @@ public final class MainActivity extends Activity {
         question.show();
     }
 
+    /** Looks inside with a stream of its own, so the one being read stays at its start. */
+    private boolean isPackage3mf(InputStream probe, Uri uri) throws IOException {
+        if (!ModelBundleExtractor.isZip(probe)) return false;
+        try (InputStream inside = getContentResolver().openInputStream(uri)) {
+            return inside != null && ModelBundleExtractor.isPackage3mf(inside);
+        }
+    }
+
     private void loadUris(ArrayList<Uri> uris, ArrayList<String> preferredNames, boolean restoreTransform) {
         loadUris(uris, preferredNames, restoreTransform, null);
     }
@@ -3547,7 +3555,7 @@ public final class MainActivity extends Activity {
             ArrayList<MeshModel> pristineLoaded = new ArrayList<>();
             ArrayList<Uri> loadedUris = new ArrayList<>();
             ArrayList<String> names = new ArrayList<>();
-            byte[] embeddedProjectSettings = null;
+            BambuFilamentSlots embeddedProjectSettings = null;
             // What the file says about printer and recipe counts when it is opened, not each time its model is loaded again.
             final boolean readSettings = !restoreTransform;
             for (int index = 0; index < requestedUris.size(); index++) {
@@ -3559,7 +3567,8 @@ public final class MainActivity extends Activity {
                 try (InputStream raw = getContentResolver().openInputStream(uri)) {
                     if (raw == null) throw new IllegalArgumentException("The selected file could not be opened");
                     java.io.BufferedInputStream probe = new java.io.BufferedInputStream(raw);
-                    boolean direct3mf = ModelBundleExtractor.isDirect3mf(name, getContentResolver().getType(uri));
+                    boolean direct3mf = ModelBundleExtractor.isOwnCopy(getFilesDir(), uri)
+                            || ModelBundleExtractor.isDirect3mf(name, getContentResolver().getType(uri)) || isPackage3mf(probe, uri);
                     if (ModelBundleExtractor.isZip(probe) && !direct3mf) {
                         if (name.toLowerCase(Locale.US).endsWith(".alloy.zip"))
                             throw new IOException("This is an Alloy project archive; use Open project archive");
@@ -3577,7 +3586,7 @@ public final class MainActivity extends Activity {
                             if (".3mf".equals(item.materialized.extension)) {
                                 rejectUnsupportedMultiPlateBambuProject(item.materialized.file);
                                 if (readSettings) embeddedProjectSettings = mergeProjectSettings(embeddedProjectSettings,
-                                        BambuProjectSettingsExtractor.extract(item.materialized.file));
+                                        BambuFilamentSlots.read(item.materialized.file));
                             }
                             ModelStore.Materialized renderable = renderableMaterialized(item.materialized, itemName, importConfig);
                             loadedUris.add(renderable.uri);
@@ -3594,7 +3603,7 @@ public final class MainActivity extends Activity {
                         if (".3mf".equals(materialized.extension)) {
                             rejectUnsupportedMultiPlateBambuProject(materialized.file);
                             if (readSettings) embeddedProjectSettings = mergeProjectSettings(embeddedProjectSettings,
-                                    BambuProjectSettingsExtractor.extract(materialized.file));
+                                    BambuFilamentSlots.read(materialized.file));
                         }
                         ModelStore.Materialized renderable = renderableMaterialized(materialized, name, importConfig);
                         loadedUris.add(renderable.uri);
@@ -3625,12 +3634,13 @@ public final class MainActivity extends Activity {
             String recipeProblem = null;
             if (embeddedProjectSettings != null) {
                 try {
-                    foundProfile = ProfileCatalog.importBambu(importProfileBaseline, new byte[][]{embeddedProjectSettings});
+                    foundProfile = ProfileCatalog.importBambu(importProfileBaseline, new byte[][]{embeddedProjectSettings.settings});
                 } catch (IOException | RuntimeException error) {
                     recipeProblem = JobFailure.reason(error);
                 }
             }
-            final ImportReview review = new ImportReview(foundProfile, recipeProblem, combined.leftOut);
+            final ImportReview review = new ImportReview(foundProfile, recipeProblem, combined.leftOut,
+                    embeddedProjectSettings == null ? null : embeddedProjectSettings.note);
             mainHandler.post(() -> {
                 synchronized (MainActivity.this) {
                     if (importId != activeImportId || !importing || isFinishing()) return;
@@ -3763,9 +3773,9 @@ public final class MainActivity extends Activity {
         return NativeStepImporter.convertTo3mf(getFilesDir(), materialized, importConfig, displayName);
     }
 
-    private static byte[] mergeProjectSettings(byte[] existing, byte[] candidate) throws IOException {
+    private static BambuFilamentSlots mergeProjectSettings(BambuFilamentSlots existing, BambuFilamentSlots candidate) throws IOException {
         if (candidate == null) return existing;
-        if (existing != null && !Arrays.equals(existing, candidate))
+        if (existing != null && !Arrays.equals(existing.settings, candidate.settings))
             throw new IOException("Select one Bambu 3MF project when embedded recipes differ");
         return candidate;
     }
@@ -4892,7 +4902,7 @@ public final class MainActivity extends Activity {
     private void installGeneratedModel(MeshModel generated, String name) throws Exception {
         boolean mutation = model != null;
         if (mutation) prepareModelMutation("Create  ·  " + name);
-        byte[] stl = ModelWorkbench.toBinaryStl(generated);
+        byte[] stl = ModelWorkbench.toStoredStl(generated);
         ModelStore.Materialized materialized = ModelStore.materializeGenerated(getFilesDir(), stl);
         try (InputStream input = getContentResolver().openInputStream(materialized.uri)) {
             if (input == null) throw new IOException("Generated model cache could not be opened");
@@ -5136,13 +5146,11 @@ public final class MainActivity extends Activity {
         }
         try {
             MeshModel showcase = ModelWorkbench.createShowcaseBoxAssembly();
-            byte[] stl = ModelWorkbench.toBinaryStl(showcase);
+            byte[] stl = ModelWorkbench.toStoredStl(showcase);
             ModelStore.Materialized materialized = ModelStore.materializeGenerated(getFilesDir(), stl);
             ArrayList<Uri> uris = new ArrayList<>(); uris.add(materialized.uri);
             ArrayList<String> names = new ArrayList<>(); names.add(PreviousProject.STARTER);
-            // Keep the authored part names for the first-run study view. The
-            // generated STL is still materialized for offline persistence and
-            // export; reopening a saved project remains parser-backed.
+            // The stored file carries the parts, so the model that opens again has the same ones.
             applyLoadedModel(showcase, showcase, PreviousProject.STARTER, uris, names,
                     1f, 0f, 0f, 0f, false, false);
         } catch (Exception | OutOfMemoryError error) {
@@ -5269,19 +5277,11 @@ public final class MainActivity extends Activity {
 
     private MeshModel rebuildModel(String name) throws Exception {
         if (sourceModel == null) throw new IllegalStateException("No source model is selected");
-        MeshModel rebuilt = sourceModel.transformed(name, modelScale, modelRotationDegrees, modelTiltXDegrees, modelTiltYDegrees);
-        int count = Math.min(partTransforms.size(), rebuilt.parts.length);
-        for (int index = 0; index < count; index++) {
-            MeshModel.PartTransform transform = partTransforms.get(index);
-            if (transform == null) continue;
-            if (transform.scale == 1f && transform.rotationDegrees == 0f
-                    && transform.tiltXDegrees == 0f && transform.tiltYDegrees == 0f
-                    && transform.offsetX == 0f && transform.offsetY == 0f) continue;
-            rebuilt = rebuilt.transformedPart(name, index, transform.scale, transform.rotationDegrees,
-                    transform.tiltXDegrees, transform.tiltYDegrees, transform.offsetX, transform.offsetY);
-        }
-        return rebuilt.leveledOnBed(name);
+        return PartPlacement.place(sourceModel, name, modelScale, modelRotationDegrees, modelTiltXDegrees, modelTiltYDegrees, partTransforms);
     }
+
+    /** Size and turns of the whole plate, as PartPlacement takes them. */
+    private float[] plateTransform() { return new float[]{modelScale, modelRotationDegrees, modelTiltXDegrees, modelTiltYDegrees}; }
 
     /**
      * Pack logical parts into a bounded phone-side layout. The planner may
@@ -5304,48 +5304,16 @@ public final class MainActivity extends Activity {
         }
         prepareModelMutation("Arrange parts");
         try {
-            final float margin = Math.max(2f, config.nozzle * 2f);
-            MeshModel base = sourceModel.transformed(model.displayName, modelScale, modelRotationDegrees,
-                    modelTiltXDegrees, modelTiltYDegrees);
-            ArrayList<PlateArrangementPlanner.Part> specs = new ArrayList<>();
-            for (int index = 0; index < base.parts.length; index++) {
-                MeshModel.PartTransform current = partTransformAt(index);
-                MeshModel preview = base.transformedPart(model.displayName, index, current.scale,
-                        current.rotationDegrees, current.tiltXDegrees, current.tiltYDegrees, 0f, 0f);
-                MeshModel.PartBounds bounds = preview.partBounds(index);
-                specs.add(new PlateArrangementPlanner.Part(index, bounds.width(), bounds.depth()));
-            }
-            ArrayList<PlateArrangementPlanner.Placement> placements = PlateArrangementPlanner.plan(
-                    specs, config.bedX - margin * 2f, config.bedY - margin * 2f, margin);
-            MeshModel arranged = base;
-            ArrayList<MeshModel.PartTransform> next = new ArrayList<>();
-            for (int index = 0; index < arranged.parts.length; index++)
-                next.add(MeshModel.PartTransform.identity());
-            for (PlateArrangementPlanner.Placement placement : placements) {
-                int index = placement.sourceIndex;
-                MeshModel.PartTransform current = partTransformAt(index);
-                float rotation = MeshModel.withinOneTurn(current.rotationDegrees + placement.rotationDegrees);
-                MeshModel oriented = arranged.transformedPart(model.displayName, index, current.scale,
-                        rotation, current.tiltXDegrees, current.tiltYDegrees, 0f, 0f);
-                MeshModel.PartBounds bounds = oriented.partBounds(index);
-                float targetCenterX = margin + placement.x + placement.width / 2f;
-                float targetCenterY = margin + placement.y + placement.depth / 2f;
-                float currentCenterX = (bounds.minX + bounds.maxX) / 2f;
-                float currentCenterY = (bounds.minY + bounds.maxY) / 2f;
-                float offsetX = targetCenterX - currentCenterX;
-                float offsetY = targetCenterY - currentCenterY;
-                arranged = arranged.transformedPart(model.displayName, index, current.scale,
-                        rotation, current.tiltXDegrees, current.tiltYDegrees, offsetX, offsetY);
-                next.set(index, new MeshModel.PartTransform(current.scale, rotation,
-                        current.tiltXDegrees, current.tiltYDegrees, offsetX, offsetY));
-            }
+            ArrayList<MeshModel.PartTransform> next = PartPlacement.arranged(sourceModel, plateTransform(), partTransforms,
+                    config.bedX, config.bedY, Math.max(2f, config.nozzle * 2f));
+            MeshModel arranged = PartPlacement.place(sourceModel, model.displayName, modelScale, modelRotationDegrees,
+                    modelTiltXDegrees, modelTiltYDegrees, next);
             int selectedPart = viewport.getSelectedPart();
-            MeshModel leveled = arranged.leveledOnBed(model.displayName);
             // Saving refuses what it could not read back, so it comes before anything on screen changes.
             projectStore.savePartTransforms(next);
             partTransforms.clear();
             partTransforms.addAll(next);
-            model = leveled;
+            model = arranged;
             discardResults();
             saveCurrentPlate();
             viewport.setModel(model);
@@ -5420,13 +5388,23 @@ public final class MainActivity extends Activity {
     private void transformModel(float scale, float rotation, float tiltX, float tiltY, String step, String done) throws Exception {
         prepareModelMutation(step);
         float oldScale = modelScale, oldRotation = modelRotationDegrees, oldTiltX = modelTiltXDegrees, oldTiltY = modelTiltYDegrees;
+        ArrayList<MeshModel.PartTransform> oldParts = new ArrayList<>(partTransforms);
+        // Parts that were moved go round with the plate, so a row stays a row.
+        ArrayList<MeshModel.PartTransform> nextParts = PartPlacement.carried(oldParts, plateTransform(), new float[]{scale, rotation, tiltX, tiltY});
         modelScale = scale;
         modelRotationDegrees = rotation;
         modelTiltXDegrees = tiltX;
         modelTiltYDegrees = tiltY;
+        partTransforms.clear();
+        partTransforms.addAll(nextParts);
         try {
-            model = rebuildModel(model.displayName);
+            MeshModel rebuilt = rebuildModel(model.displayName);
+            // Saving refuses what it could not read back, so it comes before anything on screen changes.
+            projectStore.savePartTransforms(partTransforms);
+            model = rebuilt;
         } catch (Exception | OutOfMemoryError error) {
+            partTransforms.clear();
+            partTransforms.addAll(oldParts);
             modelScale = oldScale;
             modelRotationDegrees = oldRotation;
             modelTiltXDegrees = oldTiltX;
@@ -5476,7 +5454,7 @@ public final class MainActivity extends Activity {
         addField(fields, target);
         String current = String.format(Locale.US, "Current size: %.1f × %.1f × %.1f mm",
                 model.maxX - model.minX, model.maxY - model.minY, model.maxZ - model.minZ);
-        TextView note = label(current + "\nUniform scale only; existing part placement offsets remain unchanged.\nAllowed scale: 10%–10,000%.", 12, MUTED);
+        TextView note = label(current + "\nEverything on the plate grows or shrinks together, and parts keep their places.\nAllowed scale: 10%–10,000%.", 12, MUTED);
         note.setPadding(0, 12, 0, 0);
         fields.addView(note);
         showForm(new AlertDialog.Builder(this)
@@ -5972,12 +5950,12 @@ public final class MainActivity extends Activity {
                 {"Monotonic", "monotonic"}, {"Rectilinear", "rectilinear"}, {"Concentric", "concentric"}
         }, nativeSetting(config, "bottom_fill_pattern", "monotonic"));
         RadioGroup seamPositions = choiceGroup(new String[][]{
-                {"Aligned", "aligned"}, {"Nearest", "nearest"}, {"Rear", "rear"}, {"Random", "random"}
+                {"Aligned", "aligned", "aligned_back"}, {"Nearest", "nearest"}, {"Rear", "back", "rear"}, {"Random", "random"}
         }, nativeSetting(config, "seam_position", "aligned"));
         CheckBox ironing = new CheckBox(dialogContext());
         ironing.setText("Iron top surfaces");
         ironing.setTextColor(TEXT);
-        ironing.setChecked(nativeBoolean(config, "ironing", false));
+        ironing.setChecked(!"no ironing".equals(NativeSlicerEngine.ironingType(config.nativeSettings.get("ironing"))));
         EditText ironingFlow = field(RecipeNumber.IRONING_FLOW.shown(config.nativeSettings), "Ironing flow (%)");
         EditText bridgeSpeed = field(RecipeNumber.BRIDGE_SPEED.shown(config.nativeSettings), "Bridge speed (mm/s)");
         EditText defaultAcceleration = field(RecipeNumber.DEFAULT_ACCELERATION.shown(config.nativeSettings), "Default acceleration (mm/s²)");
@@ -6799,12 +6777,21 @@ public final class MainActivity extends Activity {
         status.setText("Project  ·  saving portable archive…");
         refreshActions();
         activeProjectTransfer = importExecutor.submit(() -> {
-            try (java.io.OutputStream output = getContentResolver().openOutputStream(destination)) {
-                if (output == null) throw new IllegalArgumentException("The project destination could not be opened");
-                int droppedSteps = ProjectArchive.write(output, active, plates, recipe,
-                        uri -> getContentResolver().openInputStream(uri), inventoryStore.snapshot(), thumbnail,
-                        modelHistory, projectProfile);
-                output.flush();
+            // Built on the phone first: a save that fails halfway leaves the file that was there as it was.
+            java.io.File built = null;
+            try {
+                built = java.io.File.createTempFile("project", ".alloy.zip", getCacheDir());
+                int droppedSteps;
+                try (java.io.OutputStream output = new java.io.BufferedOutputStream(new java.io.FileOutputStream(built))) {
+                    droppedSteps = ProjectArchive.write(output, active, plates, recipe,
+                            uri -> getContentResolver().openInputStream(uri), inventoryStore.snapshot(), thumbnail,
+                            modelHistory, projectProfile);
+                }
+                try (java.io.OutputStream output = getContentResolver().openOutputStream(destination, "wt")) {
+                    if (output == null) throw new IllegalArgumentException("The project destination could not be opened");
+                    java.nio.file.Files.copy(built.toPath(), output);
+                }
+                final int leftBehind = droppedSteps;
                 mainHandler.post(() -> {
                     if (transferId != activeProjectTransferId || isFinishing()) return;
                     projectTransferring = false;
@@ -6816,8 +6803,8 @@ public final class MainActivity extends Activity {
                     }
                     status.setText("Project  ·  portable archive saved");
                     refreshActions();
-                    Toast.makeText(this, droppedSteps == 0 ? "Saved .alloy.zip project"
-                            : "Saved without the " + droppedSteps + " oldest undo steps, which did not fit", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, leftBehind == 0 ? "Saved .alloy.zip project"
+                            : "Saved without the " + leftBehind + " oldest undo steps, which did not fit", Toast.LENGTH_LONG).show();
                 });
             } catch (Exception | OutOfMemoryError error) {
                 mainHandler.post(() -> {
@@ -6828,6 +6815,8 @@ public final class MainActivity extends Activity {
                     refreshActions();
                     Toast.makeText(this, "Project save failed: " + JobFailure.reason(error), Toast.LENGTH_LONG).show();
                 });
+            } finally {
+                if (built != null) built.delete();
             }
         });
     }

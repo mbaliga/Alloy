@@ -350,7 +350,7 @@ public final class NativeEngineSmokeTest {
             Assert.assertTrue(serialized.contains("top_surface_pattern = concentric"));
             Assert.assertTrue(serialized.contains("bottom_surface_pattern = rectilinear"));
             Assert.assertTrue(serialized.contains("seam_position = nearest"));
-            Assert.assertTrue(serialized.contains("ironing = 1"));
+            Assert.assertTrue(serialized.contains("ironing_type = top"));
             Assert.assertTrue(serialized.contains("ironing_flowrate = 15%"));
             Assert.assertTrue(serialized.contains("bridge_speed = 42"));
             Assert.assertTrue(serialized.contains("default_acceleration = 1234"));

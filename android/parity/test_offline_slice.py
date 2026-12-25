@@ -96,6 +96,41 @@ class OfflineSliceTest(unittest.TestCase):
         dragged = re.sub(r"G1 Z[\d.]+ F600\n", "", self.gcode)
         self.assertIn("drags the nozzle", self.run_check("safety-of", stdin=dragged))
 
+    def test_the_safety_check_catches_heat_homing_and_flow(self):
+        first = self.gcode.index(";LAYER:3")
+        end = self.gcode.rindex("M104 S0")
+        start = self.gcode.index("G28")
+        flood = re.sub(r" E([\d.]+)(?= F|$)", lambda m: f" E{float(m[1]) * 100:.4f}", self.gcode, flags=re.M)
+        for changed, said in {
+            re.sub(r"M190 S\d+", "M190 S0", self.gcode): "while the bed heater is off",
+            re.sub(r"M109 S\d+", "M109 S0", self.gcode): "while the nozzle heater is off",
+            self.gcode[:first] + "M104 S0\n" + self.gcode[first:]: "while the nozzle heater is off",
+            self.gcode[:first] + "M140 S0\n" + self.gcode[first:]: "while the bed heater is off",
+            self.gcode[:first] + "M104 S0\nM104 S220\n" + self.gcode[first:]: "before the nozzle is hot",
+            "M104 S0\nM140 S0\n" + self.gcode[:end] + self.gcode[end:].replace("M104 S0\n", ""): "leaves the nozzle heater on",
+            "M104 S0\nM140 S0\n" + self.gcode[:end] + self.gcode[end:].replace("M140 S0\n", ""): "leaves the bed heater on",
+            self.gcode[:start] + self.gcode[start + 4:end] + "G28\n" + self.gcode[end:]: "prints before the G28",
+            re.sub(r"(M10[49]) S2\d\d", r"\1 S390", self.gcode): "limit of 300 °C",
+            re.sub(r"(M1[49]0) S6\d", r"\1 S95", self.gcode): "limit of 80 °C",
+            flood: "far more plastic",
+            re.sub(r" E([\d.]+)(?= F)", " E400", self.gcode, count=1): "far more plastic",
+        }.items():
+            with self.subTest(said):
+                self.assertNotEqual(changed, self.gcode)
+                self.assertIn(said, self.run_check("safety-of", stdin=changed))
+
+    def test_the_safety_check_lets_ordinary_files_through(self):
+        for name, changed in {
+            "machine start code that moves first": "G91\nG1 Z5 F1200\nG90\nG1 X90 Y90 F9000\n" + self.gcode,
+            "waiting while it cools": self.gcode.replace("M109 S", "M109 R"),
+            "a purge line": self.gcode.replace(";LAYER:0", "G1 X10 Y5 F9000\nG1 X70 Y5 E22 F600\n;LAYER:0"),
+            "a warm nozzle to wipe": self.gcode.replace("G28\n", "M109 S140\nG28\n").replace(";LAYER:0", "M109 S220\n;LAYER:0"),
+            "a wipe temperature at the end": self.gcode.replace("M104 S0\n", "M104 S140\nM104 S0\n"),
+        }.items():
+            with self.subTest(name):
+                self.assertNotEqual(changed, self.gcode)
+                self.assertEqual(self.run_check("safety-of", stdin=changed), "G-code passed safety preflight")
+
     def test_the_package_names_the_chosen_plate_and_the_file_says_what_it_is(self):
         for chosen, name in [("Cool Plate", "cool_plate"), ("Textured PEI Plate", "textured_plate"), ("Engineering Plate", "eng_plate"),
                              ("Hot Plate", "hot_plate"), ("SuperTack Plate", "supertack_plate")]:

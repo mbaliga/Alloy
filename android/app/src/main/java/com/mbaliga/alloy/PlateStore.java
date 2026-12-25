@@ -247,7 +247,7 @@ public final class PlateStore {
     private static String normalizeName(String value) {
         if (value == null || value.trim().length() == 0) return "model.stl";
         String normalized = value.trim();
-        return normalized.length() > MAX_NAME_LENGTH ? normalized.substring(0, MAX_NAME_LENGTH) : normalized;
+        return FileNames.shortened(normalized, MAX_NAME_LENGTH);
     }
 
     private static boolean finite(float value) {

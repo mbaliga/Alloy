@@ -187,7 +187,7 @@ public final class NativeSlicerEngine implements SlicerEngine {
         // estimator, but only emits them when this option is explicit. Carry
         // the profile-backed envelope into the file as well so firmware does
         // not have to infer motion ceilings from an otherwise valid print.
-        setting(settings, "machine_limits_usage", "emit_to_gcode");
+        setting(settings, "emit_machine_limits_to_gcode", "1");
         // Projected profile values are defaults/compatibility values. Add them
         // first so Alloy's typed recipe and owned G-code contract remain
         // authoritative if a profile contains an overlapping native key.
@@ -319,7 +319,6 @@ public final class NativeSlicerEngine implements SlicerEngine {
         setting(settings, "support_material", config.supports ? "1" : "0");
         setting(settings, "support_material_auto", config.supports ? "1" : "0");
         setting(settings, "support_material_threshold", number(config.supportThresholdDegrees));
-        setting(settings, "support_material_angle", number(config.supportThresholdDegrees));
         // Current Orca consumes the newer support vocabulary. The legacy
         // support_material_* projection above is retained for older stored
         // recipes, but it is not sufficient to enable the current
@@ -461,6 +460,15 @@ public final class NativeSlicerEngine implements SlicerEngine {
         setting(settings, "inner_wall_speed", number(config.innerWallSpeed));
         setting(settings, "sparse_infill_speed", number(config.infillSpeed));
         optionalSetting(settings, config.nativeSettings, "gap_fill_speed", "gap_infill_speed");
+        optionalSetting(settings, config.nativeSettings, "infill_overlap", "infill_wall_overlap");
+        optionalSetting(settings, config.nativeSettings, "solid_infill_below_area", "minimum_sparse_infill_area");
+        optionalSetting(settings, config.nativeSettings, "deretract_speed", "deretraction_speed");
+        mirrorFilamentSetting(settings, config.nativeSettings, "deretract_speed", "filament_deretraction_speed");
+        String singleWallTop = config.nativeSettings.get("top_one_perimeter_type");
+        if (singleWallTop != null) setting(settings, "only_one_wall_top", "none".equals(singleWallTop.trim()) || "0".equals(singleWallTop.trim()) ? "0" : "1");
+        String seam = config.nativeSettings.get("seam_position");
+        if (seam != null) setting(settings, "seam_position", seamPosition(seam));
+        setting(settings, "ironing_type", ironingType(config.nativeSettings.get("ironing")));
         // The pinned Bambu resolved recipe may use legacy `skirts`, while the
         // Orca core consumes `skirt_loops`. Preserve the resolved count
         // exactly: auto-brim is not evidence that the desktop output adds a
@@ -540,16 +548,13 @@ public final class NativeSlicerEngine implements SlicerEngine {
         if (hasRoleFlowOverrides && !config.nativeSettings.containsKey("set_other_flow_ratios"))
             setting(settings, "set_other_flow_ratios", "1");
         setting(settings, "extrusion_multiplier", number(config.extrusionMultiplier));
-        // Bambu's resolved PLA profile carries the cap on the filament, not
-        // on the global object. Preserve that distinction for SliceBeam while
-        // keeping the typed value as a fallback for custom recipes.
+        // The engine reads the cap from the filament alone. The recipe's value
+        // counts; the profile's own text stays while it says the same.
         String filamentVolumetricCap = config.nativeSettings.get("filament_max_volumetric_speed");
-        if (filamentVolumetricCap != null) {
-            setting(settings, "filament_max_volumetric_speed", filamentVolumetricCap);
-            setting(settings, "max_volumetric_speed", "0");
-        } else {
-            setting(settings, "max_volumetric_speed", number(config.maxVolumetricSpeed));
-        }
+        if (filamentVolumetricCap == null || Math.abs(parseFirstNumber(filamentVolumetricCap) - config.maxVolumetricSpeed) > 0.0005f
+                || Float.isNaN(parseFirstNumber(filamentVolumetricCap))) filamentVolumetricCap = number(config.maxVolumetricSpeed);
+        setting(settings, "filament_max_volumetric_speed", filamentVolumetricCap);
+        setting(settings, "max_volumetric_speed", "0");
         // Bambu's A1 output can explicitly select either legacy `marlin` or
         // the newer `marlin2` vocabulary. Keep the reviewed mobile default on
         // `marlin2`, but honor a source-backed project override so a parity
@@ -597,8 +602,15 @@ public final class NativeSlicerEngine implements SlicerEngine {
         setting(settings, "first_layer_bed_temperature", selectedBedTemperature(config, true));
         setting(settings, "cool_plate_temp", plateTemperature(config, "cool_plate_temp", config.bedTemperature, false));
         setting(settings, "cool_plate_temp_initial_layer", plateTemperature(config, "cool_plate_temp_initial_layer", config.firstLayerBedTemperature, true));
-        setting(settings, "min_fan_speed", number(config.fanMinPercent));
-        setting(settings, "max_fan_speed", number(config.fanMaxPercent));
+        // The engine heats for the plate it is told of, by its own names, so that plate's temperatures have to be there.
+        String bedType = config.nativeSettings.get("curr_bed_type");
+        String plateKey = BuildPlate.knownKey(bedType, false), firstPlateKey = BuildPlate.knownKey(bedType, true);
+        if (plateKey == null) { plateKey = "hot_plate_temp"; firstPlateKey = "hot_plate_temp_initial_layer"; }
+        setting(settings, "curr_bed_type", BuildPlate.engineName(plateKey));
+        if (!settings.containsKey(plateKey)) setting(settings, plateKey, selectedBedTemperature(config, false));
+        if (!settings.containsKey(firstPlateKey)) setting(settings, firstPlateKey, selectedBedTemperature(config, true));
+        setting(settings, "fan_min_speed", number(config.fanMinPercent));
+        setting(settings, "fan_max_speed", number(config.fanMaxPercent));
         String fanCoolingTime = config.nativeSettings.getOrDefault("fan_below_layer_time", "60");
         String slowDownTime = config.nativeSettings.getOrDefault("slowdown_below_layer_time", "8");
         String slowDownMinimumSpeed = config.nativeSettings.getOrDefault("min_print_speed", "10");
@@ -760,6 +772,21 @@ public final class NativeSlicerEngine implements SlicerEngine {
                 || "archimedeanchords".equals(normalized) || "octagramspiral".equals(normalized))
             return normalized;
         return fallback;
+    }
+
+    /** The engine calls the rear of the bed the back. */
+    static String seamPosition(String value) {
+        String normalized = value.trim().toLowerCase(Locale.US);
+        if ("rear".equals(normalized)) return "back";
+        return "nearest".equals(normalized) || "aligned_back".equals(normalized) || "back".equals(normalized) || "random".equals(normalized)
+                ? normalized : "aligned";
+    }
+
+    /** Recipes say 0 or 1 where the engine tells apart which surfaces are ironed. */
+    static String ironingType(String value) {
+        String normalized = value == null ? "" : value.trim().toLowerCase(Locale.US);
+        if ("1".equals(normalized) || "true".equals(normalized) || "yes".equals(normalized)) return "top";
+        return "top".equals(normalized) || "topmost".equals(normalized) || "solid".equals(normalized) ? normalized : "no ironing";
     }
 
     private static String currentWallGenerator(String value) {

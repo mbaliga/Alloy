@@ -40,11 +40,11 @@ class AppJavaTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             # 256 MB is what a phone app commonly gets.
             done = subprocess.run(["java", "-Xmx256m", f"-Dprofile={PROFILE}", "-cp", self.out.name, f"com.mbaliga.alloy.{name}", check, folder],
-                                  capture_output=True, text=True, env=env)
+                                  capture_output=True, text=True, env=env, cwd=ROOT)
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"), done.stderr)
 
 
-for _name in ("AppFilesCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck"):
+for _name in ("AppFilesCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck", "AppPlacementCheck", "AppPrintCheck", "AppPrinterCheck"):
     for _check in java_checks(_name):
         _words = re.sub(r"([A-Z0-9]+)", r"_\1", _check).lower()
         setattr(AppJavaTest, f"test_{_words}", lambda self, name=_name, check=_check: self.run_check(name, check))
@@ -175,7 +175,7 @@ class SourceRulesTest(unittest.TestCase):
     def test_a_restored_plate_does_not_bring_back_the_recipe_of_its_file(self):
         load = dict(java_methods(JAVA / "MainActivity.java"))["loadUris"]
         self.assertIn("readSettings = !restoreTransform", load)
-        self.assertEqual(load.count("BambuProjectSettingsExtractor.extract("), load.count("if (readSettings) embeddedProjectSettings"))
+        self.assertEqual(load.count("BambuFilamentSlots.read("), load.count("if (readSettings) embeddedProjectSettings"))
         for change in ("writeImportedProfile(", "rememberProfile(", ".applyTo(", "saveRecipe("):
             self.assertNotIn(change, load)
 

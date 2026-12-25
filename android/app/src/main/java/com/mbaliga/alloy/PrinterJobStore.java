@@ -282,7 +282,9 @@ public final class PrinterJobStore {
                         || next == PrinterTransport.State.COMPLETED
                         || next == PrinterTransport.State.CANCELLED || next == PrinterTransport.State.FAILED;
             case PAUSE_REQUESTED:
+                // The last layer may be done, or someone may stop the print at the printer, before the request gets there.
                 return next == PrinterTransport.State.PAUSED || next == PrinterTransport.State.CANCEL_REQUESTED
+                        || next == PrinterTransport.State.COMPLETED || next == PrinterTransport.State.CANCELLED
                         || next == PrinterTransport.State.FAILED;
             case PAUSED:
                 return next == PrinterTransport.State.RESUME_REQUESTED || next == PrinterTransport.State.CANCEL_REQUESTED
@@ -290,6 +292,7 @@ public final class PrinterJobStore {
                         || next == PrinterTransport.State.FAILED;
             case RESUME_REQUESTED:
                 return next == PrinterTransport.State.RUNNING || next == PrinterTransport.State.CANCEL_REQUESTED
+                        || next == PrinterTransport.State.COMPLETED || next == PrinterTransport.State.CANCELLED
                         || next == PrinterTransport.State.FAILED;
             case CANCEL_REQUESTED:
                 return next == PrinterTransport.State.CANCELLED || next == PrinterTransport.State.COMPLETED

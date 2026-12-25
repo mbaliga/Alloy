@@ -22,6 +22,25 @@ for k in range(1500):
     sep=random.choice(["\n","\n","\r\n"])
     g=sep.join(ls)+random.choice(["","\n"])
     out.append((random.randint(0,1),g))
+# Whole prints with one thing changed: heat, homing and the amount of plastic.
+heat=["M104 S{}","M109 S{}","M109 R{}","M140 S{}","M190 S{}","M190","M109","M104","M140"]
+def temp(): return random.choice(["0","0.00001","-5","60","95","121","130","140","150","170","220","260","299","301","390","1e3"])
+for k in range(900):
+    x=y=20.0; ls=["M140 S60","M104 S220","M190 S60","M109 S220","G28",random.choice(["G90\nM83","G90\nM82"]),"G92 E0","G1 Z0.2 F720"]
+    absolute="M82" in ls[5]; e=0.0
+    for n in range(random.randint(2,9)):
+        nx,ny=random.choice([(20.0,90.0),(90.0,20.0),(60.0,60.0),(30.5,31.25)])
+        amount=random.choice([0.5,1.0,2.5,2.5,2.5,6.0,24.0,90.0]) ; e+=amount
+        shape=random.choice(["G1 X%g Y%g E%.4f"]*4+["G3 X%g Y%g I10 J0 E%.4f","G2 X%g Y%g I-7.5 J3 E%.4f"])
+        if random.random()<0.1: nx,ny=x,y
+        ls.append(shape%(nx,ny,e if absolute else amount)); x,y=nx,ny
+    ls+=["G1 Z10 F600","M104 S0","M140 S0"]
+    for n in range(random.choice([0,1,1,2])):
+        change=random.random()
+        if change<0.5: ls.insert(random.randint(0,len(ls)),random.choice(heat).replace("{}",temp()))
+        elif change<0.75: ls.pop(random.randrange(len(ls)))
+        else: ls.append(ls.pop(random.randrange(len(ls))))
+    out.append((1 if random.random()<0.9 else 0,"\n".join(ls)+"\n"))
 for strict in (0,1):
     out.append((strict,"G28\nG90\nM83\nG1 X10 Y90\nG3 X90 Y90 I40 J0 E0.4\nM104 S0\nM140 S0\n"))
     out.append((strict,"G28\nG90\nM83\nG1 X10 Y110\nG2 X170 Y110 I80 J0 E0.4\nM104 S0\nM140 S0\n"))

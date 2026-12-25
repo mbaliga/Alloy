@@ -286,11 +286,15 @@ public final class Slicer {
                 // The lines end a quarter of a width into the innermost wall, so the two hold together.
                 double inset = outline.closed ? (config.perimeters - 0.25) * config.nozzle : 0.5 * config.nozzle;
                 ArrayList<Segment> infill = new ArrayList<>();
-                for (double y = outline.minY() + inset + 0.25 * config.nozzle; y <= outline.maxY() - inset; y += spacing) {
+                // Every other layer runs crosswise: lines that all lie the same way only hold in one direction.
+                boolean along = layerIndex % 2 == 0;
+                double last = (along ? outline.maxY() : outline.maxX()) - inset;
+                for (double at = (along ? outline.minY() : outline.minX()) + inset + 0.25 * config.nozzle; at <= last; at += spacing) {
                     checkCancelled();
-                    for (double[] piece : outline.clear(outline.minX() - 1, y, outline.maxX() + 1, y, inset)) {
-                        if (piece[2] - piece[0] < 0.3 || !outline.inside((piece[0] + piece[2]) / 2, y)) continue;
-                        infill.add(new Segment(new Point((float) piece[0], (float) y), new Point((float) piece[2], (float) y)));
+                    for (double[] piece : along ? outline.clear(outline.minX() - 1, at, outline.maxX() + 1, at, inset)
+                            : outline.clear(at, outline.minY() - 1, at, outline.maxY() + 1, inset)) {
+                        if (piece[2] - piece[0] + piece[3] - piece[1] < 0.3 || !outline.inside((piece[0] + piece[2]) / 2, (piece[1] + piece[3]) / 2)) continue;
+                        infill.add(new Segment(new Point((float) piece[0], (float) piece[1]), new Point((float) piece[2], (float) piece[3])));
                     }
                 }
                 if (!infill.isEmpty()) {
@@ -553,12 +557,12 @@ public final class Slicer {
             float downward = -nz / normalLength;
             float angle = (float) Math.toDegrees(Math.acos(Math.max(0f, Math.min(1f, downward))));
             if (angle > config.supportThresholdDegrees) continue;
-            float minZ = Math.min(mesh.vertices[ia + 2], Math.min(mesh.vertices[ib + 2], mesh.vertices[ic + 2]));
-            if (minZ <= mesh.minZ + config.firstLayerHeight + EPS) continue;
+            float maxZ = Math.max(mesh.vertices[ia + 2], Math.max(mesh.vertices[ib + 2], mesh.vertices[ic + 2]));
+            if (maxZ <= mesh.minZ + config.firstLayerHeight + EPS) continue;
             result.add(new SupportProjection(
-                    mesh.vertices[ia], mesh.vertices[ia + 1],
-                    mesh.vertices[ib], mesh.vertices[ib + 1],
-                    mesh.vertices[ic], mesh.vertices[ic + 1], minZ));
+                    mesh.vertices[ia], mesh.vertices[ia + 1], mesh.vertices[ia + 2],
+                    mesh.vertices[ib], mesh.vertices[ib + 1], mesh.vertices[ib + 2],
+                    mesh.vertices[ic], mesh.vertices[ic + 1], mesh.vertices[ic + 2]));
             if (result.size() > MAX_SUPPORT_PROJECTIONS)
                 throw new IllegalArgumentException(TOO_MUCH_SUPPORT);
         }
@@ -573,11 +577,13 @@ public final class Slicer {
         float supportZ = modelMinZ + layer.z;
         TreeMap<Integer, ArrayList<float[]>> lines = new TreeMap<>();
         for (SupportProjection projection : projections) {
-            if (supportZ >= projection.minZ - config.layerHeight * 0.75f) continue;
+            // A sloped overhang is held along its slope: under each spot support goes up to the height of the face there.
+            float lowest = supportZ + config.layerHeight * 0.75f;
+            if (lowest >= projection.maxZ()) continue;
             float minY = Math.max(0f, projection.minY() + shiftY);
             float maxY = Math.min(config.bedY, projection.maxY() + shiftY);
             for (int line = (int) Math.floor(minY / spacing); (line + 0.5f) * spacing <= maxY + EPS; line++) {
-                float[] xs = supportIntersections(projection, (line + 0.5f) * spacing - shiftY);
+                float[] xs = supportIntersections(projection, (line + 0.5f) * spacing - shiftY, lowest);
                 if (xs == null) continue;
                 float left = Math.max(0f, Math.min(config.bedX, xs[0] + shiftX));
                 float right = Math.max(0f, Math.min(config.bedX, xs[1] + shiftX));
@@ -614,36 +620,43 @@ public final class Slicer {
         return result;
     }
 
-    private static float[] supportIntersections(SupportProjection triangle, float y) {
-        float[] intersections = new float[3];
+    /** Where a line along X runs under the part of the triangle that is higher than a height: from and to, or null. */
+    private static float[] supportIntersections(SupportProjection triangle, float y, float above) {
+        float[] crossings = new float[6];
         int count = 0;
-        count = addSupportEdge(intersections, count, triangle.ax, triangle.ay, triangle.bx, triangle.by, y);
-        count = addSupportEdge(intersections, count, triangle.bx, triangle.by, triangle.cx, triangle.cy, y);
-        count = addSupportEdge(intersections, count, triangle.cx, triangle.cy, triangle.ax, triangle.ay, y);
-        if (count < 2) return null;
-        for (int a = 0; a < count - 1; a++) for (int b = a + 1; b < count; b++) {
-            if (intersections[b] < intersections[a]) {
-                float swap = intersections[a]; intersections[a] = intersections[b]; intersections[b] = swap;
-            }
-        }
-        return new float[]{intersections[0], intersections[count - 1]};
+        count = addSupportEdge(crossings, count, triangle.ax, triangle.ay, triangle.az, triangle.bx, triangle.by, triangle.bz, y);
+        count = addSupportEdge(crossings, count, triangle.bx, triangle.by, triangle.bz, triangle.cx, triangle.cy, triangle.cz, y);
+        count = addSupportEdge(crossings, count, triangle.cx, triangle.cy, triangle.cz, triangle.ax, triangle.ay, triangle.az, y);
+        if (count < 4) return null;
+        boolean ordered = crossings[0] <= crossings[2];
+        float left = crossings[ordered ? 0 : 2], leftZ = crossings[ordered ? 1 : 3];
+        float right = crossings[ordered ? 2 : 0], rightZ = crossings[ordered ? 3 : 1];
+        if (leftZ <= above && rightZ <= above) return null;
+        if (leftZ < above) left += (right - left) * (above - leftZ) / (rightZ - leftZ);
+        else if (rightZ < above) right -= (right - left) * (above - rightZ) / (leftZ - rightZ);
+        return new float[]{left, right};
     }
 
-    private static int addSupportEdge(float[] intersections, int count,
-                                      float ax, float ay, float bx, float by, float y) {
+    private static int addSupportEdge(float[] crossings, int count, float ax, float ay, float az,
+                                      float bx, float by, float bz, float y) {
         if ((ay <= y && by > y) || (by <= y && ay > y)) {
-            intersections[count++] = ax + (y - ay) * (bx - ax) / (by - ay);
+            float share = (y - ay) / (by - ay);
+            crossings[count++] = ax + share * (bx - ax);
+            crossings[count++] = az + share * (bz - az);
         }
         return count;
     }
 
     private static final class SupportProjection {
-        final float ax, ay, bx, by, cx, cy, minZ;
+        final float ax, ay, az, bx, by, bz, cx, cy, cz;
 
-        SupportProjection(float ax, float ay, float bx, float by, float cx, float cy, float minZ) {
-            this.ax = ax; this.ay = ay; this.bx = bx; this.by = by;
-            this.cx = cx; this.cy = cy; this.minZ = minZ;
+        SupportProjection(float ax, float ay, float az, float bx, float by, float bz, float cx, float cy, float cz) {
+            this.ax = ax; this.ay = ay; this.az = az;
+            this.bx = bx; this.by = by; this.bz = bz;
+            this.cx = cx; this.cy = cy; this.cz = cz;
         }
+
+        float maxZ() { return Math.max(az, Math.max(bz, cz)); }
 
         float minY() { return Math.min(ay, Math.min(by, cy)); }
         float maxY() { return Math.max(ay, Math.max(by, cy)); }

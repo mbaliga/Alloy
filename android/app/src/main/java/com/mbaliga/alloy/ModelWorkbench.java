@@ -328,6 +328,9 @@ public final class ModelWorkbench {
         return output.array();
     }
 
+    /** As the app keeps a model it made itself: the STL, and after it which triangles belong to which part. */
+    static byte[] toStoredStl(MeshModel model) throws IOException { return StoredParts.append(toBinaryStl(model), model); }
+
     private static void checkDimension(float value, String label) throws IOException {
         if (Float.isNaN(value) || Float.isInfinite(value) || value < MIN_MM || value > MAX_SUPPORTED_MM)
             throw new IOException("Primitive " + label + " must be between " + MIN_MM + " and " + MAX_SUPPORTED_MM + " mm");

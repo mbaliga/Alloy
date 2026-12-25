@@ -527,7 +527,7 @@ public final class BambuLanTransportFakePrinterTest {
         PrinterTransport.PrinterTarget target = new PrinterTransport.PrinterTarget(
                 credentials.name, credentials.host, credentials.serial);
         BambuLanTransport transport = new BambuLanTransport(credentials,
-                new FailOnThirdFlushSocketFactory(), fake.ftpPort(), fake.mqttPort(), false);
+                new FailOnFourthFlushSocketFactory(), fake.ftpPort(), fake.mqttPort(), false);
         AtomicReference<PrinterTransport.State> terminal = new AtomicReference<>();
         CountDownLatch finished = new CountDownLatch(1);
         try {
@@ -566,7 +566,7 @@ public final class BambuLanTransportFakePrinterTest {
         PrinterTransport.PrinterTarget target = new PrinterTransport.PrinterTarget(
                 credentials.name, credentials.host, credentials.serial);
         BambuLanTransport transport = new BambuLanTransport(credentials,
-                new FailOnFlushSocketFactory(4), fake.ftpPort(), fake.mqttPort(), false);
+                new FailOnFlushSocketFactory(5), fake.ftpPort(), fake.mqttPort(), false);
         AtomicReference<PrinterTransport.State> terminal = new AtomicReference<>();
         CountDownLatch finished = new CountDownLatch(1);
         AtomicBoolean requested = new AtomicBoolean();
@@ -607,7 +607,7 @@ public final class BambuLanTransportFakePrinterTest {
         PrinterTransport.PrinterTarget target = new PrinterTransport.PrinterTarget(
                 credentials.name, credentials.host, credentials.serial);
         BambuLanTransport transport = new BambuLanTransport(credentials,
-                new FailOnFlushSocketFactory(4), fake.ftpPort(), fake.mqttPort(), false);
+                new FailOnFlushSocketFactory(5), fake.ftpPort(), fake.mqttPort(), false);
         AtomicReference<PrinterTransport.State> terminal = new AtomicReference<>();
         CountDownLatch finished = new CountDownLatch(1);
         AtomicBoolean requested = new AtomicBoolean();
@@ -818,6 +818,9 @@ public final class BambuLanTransportFakePrinterTest {
                     throw new IOException("fake MQTT expected SUBSCRIBE");
                 send(output, 0x90, new byte[]{subscribe.body[0], subscribe.body[1], 0});
 
+                assertFullReportRequest(readFrame(input));
+                // Most reports name only what changed; this one says nothing of the state yet.
+                send(output, 0x30, publishBody("report", new JSONObject().put("print", new JSONObject().put("nozzle_temper", 24)).toString()));
                 if (busyMode) {
                     sendTelemetry(output, "RUNNING", "existing-job", "/existing-job.gcode.3mf");
                     try {
@@ -830,6 +833,7 @@ public final class BambuLanTransportFakePrinterTest {
                     return;
                 }
 
+                sendTelemetry(output, "FINISH", "an-earlier-job", "/an-earlier-job.gcode.3mf");
                 MqttFrame publish = readFrame(input);
                 if (publish.type() != 3) throw new IOException("fake MQTT expected PUBLISH");
                 startCommands.incrementAndGet();
@@ -842,7 +846,7 @@ public final class BambuLanTransportFakePrinterTest {
                 if (cancelMode) {
                     MqttFrame cancel = readFrame(input);
                     assertControl(cancel, "stop");
-                    sendTelemetry(output, "IDLE", remoteName, "/" + remoteName);
+                    send(output, 0x30, publishBody("report", new JSONObject().put("print", new JSONObject().put("gcode_state", "FAILED")).toString()));
                     return;
                 }
                 if (reconnectMode) {
@@ -872,6 +876,7 @@ public final class BambuLanTransportFakePrinterTest {
                     if (subscribe.type() != 8 || subscribe.body.length < 2)
                         throw new IOException("fake MQTT expected reconnect SUBSCRIBE");
                     send(output, 0x90, new byte[]{subscribe.body[0], subscribe.body[1], 0});
+                    assertFullReportRequest(readFrame(input));
                     sendTelemetry(output, "FINISH", reconnectRemoteName, "/" + reconnectRemoteName);
                     }
                 }
@@ -884,6 +889,11 @@ public final class BambuLanTransportFakePrinterTest {
             } finally {
                 mqttDone.countDown();
             }
+        }
+
+        private static void assertFullReportRequest(MqttFrame frame) throws Exception {
+            if (frame.type() != 3 || !"pushall".equals(new JSONObject(frame.payload()).getJSONObject("pushing").getString("command")))
+                throw new IOException("fake MQTT expected a request for the full report");
         }
 
         private static void assertControl(MqttFrame frame, String command) throws Exception {
@@ -1089,8 +1099,8 @@ public final class BambuLanTransportFakePrinterTest {
         protected SSLSocket wrap(Socket socket) { return new FailOnFlushSocket(socket, failOnFlush); }
     }
 
-    private static final class FailOnThirdFlushSocketFactory extends FailOnFlushSocketFactory {
-        FailOnThirdFlushSocketFactory() { super(3); }
+    private static final class FailOnFourthFlushSocketFactory extends FailOnFlushSocketFactory {
+        FailOnFourthFlushSocketFactory() { super(4); }
     }
 
     private static final class FailOnFlushSocket extends PlaintextTlsSocket {

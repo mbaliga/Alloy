@@ -25,7 +25,7 @@ public final class BambuProjectSettingsExtractor {
                 || !packageFile.isFile() || !packageFile.canRead())
             throw new IOException("3MF project package is not readable");
         ZipEntry found = null;
-        try (ZipFile zip = new ZipFile(packageFile)) {
+        try (ZipFile zip = new ZipFile(packageFile, ZipNames.LENIENT)) {
             java.util.Enumeration<? extends ZipEntry> entries = zip.entries();
             while (entries.hasMoreElements()) {
                 ZipEntry entry = entries.nextElement();

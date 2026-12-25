@@ -11,6 +11,14 @@ public struct BuildVolume: Equatable {
     public var bedX: Float
     public var bedY: Float
     public var bedZ: Float
+    public var nozzle: Float = 0.4
+    public var filamentDiameter: Float = 1.75
+    /// The hottest the printer goes, and the coldest nozzle that still lays plastic, in °C.
+    public var nozzleLimit: Double = 300
+    public var bedLimit: Double = 120
+    public var coldestPrint: Double = 220 * 0.65
+    /// False for a material that is printed on a cold bed.
+    public var heatsBed = true
     public init(bedX: Float = 180, bedY: Float = 180, bedZ: Float = 180) {
         self.bedX = bedX; self.bedY = bedY; self.bedZ = bedZ
     }
@@ -58,8 +66,10 @@ public enum GcodeSafetyValidator {
         return scanner.finish()
     }
 
-    /// Strict artifact preflight: homing, both heaters off, and every explicit
-    /// raw motion coordinate (including arc extrema) inside the build volume.
+    /// Strict artifact preflight: homing before printing, both heaters within
+    /// their limits, hot through the last extrusion and off after it, no more
+    /// plastic than the lines can hold, and every explicit raw motion
+    /// coordinate (including arc extrema) inside the build volume.
     public static func inspect(_ gcode: String?, volume: BuildVolume?) -> GcodeSafetyReport {
         guard let volume = volume else { return inspect(gcode) }
         if !volume.bedX.isFinite || !volume.bedY.isFinite || !volume.bedZ.isFinite
@@ -107,7 +117,16 @@ public enum GcodeSafetyValidator {
         private var hasStopTemperature = false, hasStopBed = false, hasHoming = false
         private var hasMotion = false, hasPrintableMotion = false
         // What would go wrong at the printer: a first layer on a cold bed, a cold nozzle, a finished top scraped by the park move.
-        private var bedWanted = false, bedReached = false, nozzleWanted = false, nozzleReached = false
+        /// What each heater was last told; NaN until the file says anything about it.
+        private var bedTarget = Double.nan, nozzleTarget = Double.nan
+        private var bedReached = false, nozzleReached = false, printsOff = false, isTooHot = false
+        private var unhomedLine = 0
+        private var moved = 0.0, printedLength = 0.0, printedFilament = 0.0
+        private var floods = false
+        /// Filament for one millimetre of a line one nozzle wide and one nozzle high.
+        private let fullLine: Double
+        /// Plastic for each millimetre of path, in squares of the nozzle: a normal line is about half of one, a purge line many.
+        private static let mostInAll = 5.0, mostInOneMove = 20.0
         private var printsCold = false, lastPrintZ = Double.nan, dragged = 0.0
         /// A wipe at the end of the last line is normal; anything longer at that height is the park move.
         private static let maxEndWipeMm = 12.0
@@ -116,7 +135,12 @@ public enum GcodeSafetyValidator {
         private var lineNumber = 0
         private var finished = false
 
-        init(strict: BuildVolume?) { self.strict = strict }
+        init(strict: BuildVolume?) {
+            self.strict = strict
+            let volume = strict ?? BuildVolume()
+            fullLine = Double(volume.nozzle) * Double(volume.nozzle)
+                / (Double.pi / 4 * Double(volume.filamentDiameter) * Double(volume.filamentDiameter))
+        }
 
         func accept(_ text: [UInt16]) {
             if finished { return }
@@ -144,7 +168,13 @@ public enum GcodeSafetyValidator {
                 if !hasPrintableMotion { errors.append("G-code contains no printable extrusion move") }
                 if strict != nil {
                     if !hasHoming { errors.append("G-code is missing a G28 homing command") }
+                    else if unhomedLine > 0 { errors.append("G-code prints before the G28 homing command at line \(unhomedLine)") }
                     if !hasStopBed { errors.append("G-code is missing an M140 S0 bed shutdown command") }
+                    if hasStopTemperature && nozzleTarget > 0 { errors.append("G-code leaves the nozzle heater on at the end") }
+                    if hasStopBed && bedTarget > 0 { errors.append("G-code leaves the bed heater on at the end") }
+                    if !floods && printedFilament > 10 && printedFilament > printedLength * fullLine * Scanner.mostInAll {
+                        errors.append("G-code extrudes far more plastic than its lines can hold")
+                    }
                     if dragged > Scanner.maxEndWipeMm {
                         errors.append("G-code drags the nozzle across the finished print before it lifts")
                     }
@@ -157,13 +187,15 @@ public enum GcodeSafetyValidator {
         }
 
         private static let sLetters: Set<UInt16> = [0x53]
+        /// Waiting commands name the temperature with S, or with R when they also wait for cooling.
+        private static let waitLetters: Set<UInt16> = [0x53, 0x52]
         private static let eLetters: Set<UInt16> = [0x45]
         private static let xyLetters: Set<UInt16> = [0x58, 0x59]
         private static let axisLetters: Set<UInt16> = [0x58, 0x59, 0x5A, 0x45, 0x46]
         private static let arcLetters: Set<UInt16> = [0x49, 0x4A, 0x52]
 
-        private func temperature(_ line: [UInt16]) -> Double? {
-            guard let text = GcodeScan.prefixedParameter(line, letters: Scanner.sLetters) else { return nil }
+        private func temperature(_ line: [UInt16], letters: Set<UInt16> = Scanner.sLetters) -> Double? {
+            guard let text = GcodeScan.prefixedParameter(line, letters: letters) else { return nil }
             return Double(text)
         }
 
@@ -176,11 +208,22 @@ public enum GcodeSafetyValidator {
             case "G91": absoluteXYZ = false
             case "M82", "M83": hasExtrusionMode = true; absoluteE = (code == "M82")
             case "M104":
-                if let t = temperature(line) { if t.isFinite && abs(t) <= 0.0001 { hasStopTemperature = true } else if t > 0 { nozzleWanted = true } }
+                if let t = temperature(line) {
+                    if t.isFinite && abs(t) <= 0.0001 { hasStopTemperature = true }
+                    heatNozzle(t)
+                }
             case "M140":
-                if let t = temperature(line) { if t.isFinite && abs(t) <= 0.0001 { hasStopBed = true } else if t > 0 { bedWanted = true } }
-            case "M190": bedReached = true
-            case "M109": nozzleReached = true
+                if let t = temperature(line) {
+                    if t.isFinite && abs(t) <= 0.0001 { hasStopBed = true }
+                    heatBed(t)
+                }
+            // Waiting for a cold heater waits for nothing.
+            case "M190":
+                if let t = temperature(line, letters: Scanner.waitLetters) { heatBed(t) }
+                bedReached = !(bedTarget <= 0)
+            case "M109":
+                if let t = temperature(line, letters: Scanner.waitLetters) { heatNozzle(t) }
+                nozzleReached = !(nozzleTarget < coldest)
             case "G28":
                 hasHoming = true
                 if strict != nil {
@@ -198,9 +241,11 @@ public enum GcodeSafetyValidator {
             case "G0", "G1", "G2", "G3":
                 hasMotion = true
                 var prints = false
+                var filament = 0.0
                 if GcodeScan.hasPrefixedParameter(line, letters: Scanner.xyLetters),
                    let et = GcodeScan.prefixedParameter(line, letters: Scanner.eLetters),
                    let ev = Double(et) {
+                    filament = absoluteE ? ev - e : ev
                     prints = absoluteE ? ev > e : ev > 0
                     if ev > 0 { hasPrintableMotion = true }
                 }
@@ -208,11 +253,9 @@ public enum GcodeSafetyValidator {
                 if strict != nil {
                     updatePosition(line, reset: false, arc: code == "G2" || code == "G3", ccw: code == "G3")
                     if prints {
-                        let coldBed = bedWanted && !bedReached
-                        if !printsCold && (coldBed || (nozzleWanted && !nozzleReached)) {
-                            printsCold = true
-                            addError("G-code prints before the \(coldBed ? "bed" : "nozzle") is hot at line \(lineNumber)")
-                        }
+                        if !hasHoming && unhomedLine == 0 { unhomedLine = lineNumber }
+                        checkHeat()
+                        checkFlow(filament)
                         lastPrintZ = z
                         dragged = 0
                     } else if !lastPrintZ.isNaN && z <= lastPrintZ + 0.05 {
@@ -224,6 +267,48 @@ public enum GcodeSafetyValidator {
         }
 
         private func addError(_ message: String) { if errors.count < 64 { errors.append(message) } }
+
+        private var coldest: Double { strict?.coldestPrint ?? 150 }
+
+        private func heatNozzle(_ value: Double) {
+            nozzleTarget = value
+            if value < coldest { nozzleReached = false }
+            if let limit = strict?.nozzleLimit, value > limit { tooHot("nozzle", limit) }
+        }
+
+        private func heatBed(_ value: Double) {
+            bedTarget = value
+            if value <= 0 { bedReached = false }
+            if let limit = strict?.bedLimit, value > limit { tooHot("bed", limit) }
+        }
+
+        private func tooHot(_ heater: String, _ limit: Double) {
+            if isTooHot { return }
+            isTooHot = true
+            addError("G-code heats the \(heater) above the printer's limit of \(Scanner.fmt(Float(limit))) \u{00B0}C at line \(lineNumber)")
+        }
+
+        /// A line needs both heaters on and waited for. A bed that is never spoken of, or that is meant to be cold, is left alone.
+        private func checkHeat() {
+            let bedOff = bedTarget <= 0 && (strict?.heatsBed ?? false), nozzleOff = nozzleTarget < coldest
+            if !printsOff && (bedOff || nozzleOff) {
+                printsOff = true
+                addError("G-code prints while the \(nozzleOff ? "nozzle" : "bed") heater is off at line \(lineNumber)")
+            }
+            let coldBed = bedTarget > 0 && !bedReached, coldNozzle = nozzleTarget >= coldest && !nozzleReached
+            if !printsCold && (coldBed || coldNozzle) {
+                printsCold = true
+                addError("G-code prints before the \(coldBed ? "bed" : "nozzle") is hot at line \(lineNumber)")
+            }
+        }
+
+        private func checkFlow(_ filament: Double) {
+            printedLength += moved
+            printedFilament += filament
+            if floods || filament <= 5 || filament <= moved * fullLine * Scanner.mostInOneMove { return }
+            floods = true
+            addError("G-code extrudes far more plastic than its line can hold at line \(lineNumber)")
+        }
 
         private func updatePosition(_ line: [UInt16], reset: Bool, arc: Bool, ccw: Bool) {
             guard let cfg = strict else { return }
@@ -262,6 +347,13 @@ public enum GcodeSafetyValidator {
                 }
             }
             if reset { return }
+            moved = hypot(x - startX, y - startY)
+            if arc && !i.isNaN && !j.isNaN && !radiusArc {
+                let from = atan2(-j, -i), to = atan2(y - startY - j, x - startX - i)
+                let sweep = Scanner.normalize(ccw ? to - from : from - to)
+                // From a spot back to the same spot is a whole turn.
+                moved = hypot(i, j) * (moved < 0.001 ? Double.pi * 2 : sweep)
+            }
             let tolerance = 0.5
             if outsideBed(x, y, tolerance, cfg) {
                 addError("G-code moves outside the \(Scanner.fmt(cfg.bedX)) \u{00D7} \(Scanner.fmt(cfg.bedY)) mm build plate at line \(lineNumber)")

@@ -18,11 +18,21 @@ public final class GcodeSafetyValidator {
     private static final int MAX_GCODE_CHARS = 128 * 1024 * 1024;
     /** A wipe at the end of the last line is normal; anything longer at that height is the park move. */
     private static final double MAX_END_WIPE_MM = 12d;
+    /** Below this share of the recipe's nozzle temperature no plastic flows, and below 150 °C none does whatever the recipe says. */
+    private static final double COLDEST_SHARE = 0.65d;
+    private static final double COLDEST_PRINT_C = 150d;
+    /** Plastic for each millimetre of path, in squares of the nozzle: a normal line is about half of one, a purge line many. */
+    private static final double MOST_IN_ALL = 5d;
+    private static final double MOST_IN_ONE_MOVE = 20d;
     private static final int MAX_LINE_CHARS = 1 * 1024 * 1024;
     private static final Pattern COMMAND = Pattern.compile(
             "^\\s*(?:N\\s*\\d+\\s+)?([GMT]\\s*\\d+)(?=\\s|$)", Pattern.CASE_INSENSITIVE);
     private static final Pattern S_PARAMETER = Pattern.compile(
             "(?:^|\\s)S\\s*([-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?)\\b",
+            Pattern.CASE_INSENSITIVE);
+    /** Waiting commands name the temperature with S, or with R when they also wait for cooling. */
+    private static final Pattern WAIT_PARAMETER = Pattern.compile(
+            "(?:^|\\s)[SR]\\s*([-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?)\\b",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern E_PARAMETER = Pattern.compile(
             "(?:^|\\s)E\\s*([-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?)\\b",
@@ -51,7 +61,9 @@ public final class GcodeSafetyValidator {
 
     /**
      * Strict artifact preflight. In addition to the format-level checks, a
-     * printable result must home the machine, turn both heaters off, and keep
+     * printable result must home the machine before it prints, keep both
+     * heaters within the printer's limits, hot through the last extrusion and
+     * off after it, lay no more plastic than its lines can hold, and keep
      * every explicit raw motion coordinate inside the selected build volume.
      * The preview model is not enough evidence: travel moves and end-gcode are
      * checked here before an artifact can be staged or sent to a printer.
@@ -156,11 +168,24 @@ public final class GcodeSafetyValidator {
         private boolean hasMotion;
         private boolean hasPrintableMotion;
         // What a person would see go wrong at the printer: a first layer on a cold bed, a cold nozzle, a finished top scraped by the park move.
-        private boolean bedWanted;
+        /** What each heater was last told; NaN until the file says anything about it. */
+        private double bedTarget = Double.NaN;
+        private double nozzleTarget = Double.NaN;
         private boolean bedReached;
-        private boolean nozzleWanted;
         private boolean nozzleReached;
         private boolean printsCold;
+        private boolean printsOff;
+        private boolean tooHot;
+        private int unhomedLine;
+        private double moved;
+        private double printedLength;
+        private double printedFilament;
+        private boolean floods;
+        private final double nozzleLimit;
+        private final double bedLimit;
+        private final double coldest;
+        /** Filament for one millimetre of a line one nozzle wide and one nozzle high. */
+        private final double fullLine;
         private double lastPrintZ = Double.NaN;
         private double dragged;
         private boolean absoluteXYZ = true;
@@ -176,6 +201,13 @@ public final class GcodeSafetyValidator {
 
         Scanner(Slicer.Config strictConfig) {
             this.strictConfig = strictConfig;
+            String printer = strictConfig == null || strictConfig.printer == null ? "" : strictConfig.printer.toLowerCase(Locale.US);
+            nozzleLimit = printer.contains("h2") ? 350d : printer.contains("x1e") ? 320d : 300d;
+            bedLimit = printer.contains("a1 mini") ? 80d : 120d;
+            double wanted = strictConfig == null ? 0d : Math.min(strictConfig.nozzleTemperature, strictConfig.firstLayerNozzleTemperature);
+            coldest = wanted > 0d ? Math.min(COLDEST_PRINT_C, wanted * COLDEST_SHARE) : COLDEST_PRINT_C;
+            fullLine = strictConfig == null ? 0d : strictConfig.nozzle * (double) strictConfig.nozzle
+                    / (Math.PI / 4d * strictConfig.filamentDiameter * strictConfig.filamentDiameter);
         }
 
         void accept(CharSequence text) {
@@ -204,7 +236,12 @@ public final class GcodeSafetyValidator {
                 if (!hasPrintableMotion) errors.add("G-code contains no printable extrusion move");
                 if (strictConfig != null) {
                     if (!hasHoming) errors.add("G-code is missing a G28 homing command");
+                    else if (unhomedLine > 0) errors.add("G-code prints before the G28 homing command at line " + unhomedLine);
                     if (!hasStopBed) errors.add("G-code is missing an M140 S0 bed shutdown command");
+                    if (hasStopTemperature && nozzleTarget > 0d) errors.add("G-code leaves the nozzle heater on at the end");
+                    if (hasStopBed && bedTarget > 0d) errors.add("G-code leaves the bed heater on at the end");
+                    if (!floods && printedFilament > 10d && printedFilament > printedLength * fullLine * MOST_IN_ALL)
+                        errors.add("G-code extrudes far more plastic than its lines can hold");
                     if (dragged > MAX_END_WIPE_MM)
                         errors.add("G-code drags the nozzle across the finished print before it lifts");
                 }
@@ -233,7 +270,7 @@ public final class GcodeSafetyValidator {
                     try {
                         double value = Double.parseDouble(temperature.group(1));
                         if (Double.isFinite(value) && Math.abs(value) <= 0.0001d) hasStopTemperature = true;
-                        else if (value > 0d) nozzleWanted = true;
+                        heatNozzle(value);
                     } catch (NumberFormatException ignored) { }
                 }
             } else if ("M140".equals(code)) {
@@ -242,13 +279,21 @@ public final class GcodeSafetyValidator {
                     try {
                         double value = Double.parseDouble(temperature.group(1));
                         if (Double.isFinite(value) && Math.abs(value) <= 0.0001d) hasStopBed = true;
-                        else if (value > 0d) bedWanted = true;
+                        heatBed(value);
                     } catch (NumberFormatException ignored) { }
                 }
-            } else if ("M190".equals(code)) {
-                bedReached = true;
-            } else if ("M109".equals(code)) {
-                nozzleReached = true;
+            } else if ("M190".equals(code) || "M109".equals(code)) {
+                Matcher temperature = WAIT_PARAMETER.matcher(commandLine);
+                if (temperature.find()) {
+                    try {
+                        double value = Double.parseDouble(temperature.group(1));
+                        if ("M190".equals(code)) heatBed(value);
+                        else heatNozzle(value);
+                    } catch (NumberFormatException ignored) { }
+                }
+                // Waiting for a cold heater waits for nothing.
+                if ("M190".equals(code)) bedReached = !(bedTarget <= 0d);
+                else nozzleReached = !(nozzleTarget < coldest);
             } else if ("G28".equals(code)) {
                 hasHoming = true;
                 if (strictConfig != null) {
@@ -269,9 +314,11 @@ public final class GcodeSafetyValidator {
                 Matcher xy = XY_PARAMETER.matcher(commandLine);
                 Matcher extrusion = E_PARAMETER.matcher(commandLine);
                 boolean prints = false;
+                double filament = 0d;
                 if (xy.find() && extrusion.find()) {
                     try {
                         double amount = Double.parseDouble(extrusion.group(1));
+                        filament = absoluteE ? amount - e : amount;
                         prints = absoluteE ? amount > e : amount > 0d;
                         if (amount > 0d) hasPrintableMotion = true;
                     } catch (NumberFormatException ignored) { }
@@ -281,11 +328,9 @@ public final class GcodeSafetyValidator {
                     updatePosition(commandLine, false,
                             "G2".equals(code) || "G3".equals(code), "G3".equals(code));
                     if (prints) {
-                        if (!printsCold && (bedWanted && !bedReached || nozzleWanted && !nozzleReached)) {
-                            printsCold = true;
-                            addError("G-code prints before the " + (bedWanted && !bedReached ? "bed" : "nozzle")
-                                    + " is hot at line " + lineNumber);
-                        }
+                        if (!hasHoming && unhomedLine == 0) unhomedLine = lineNumber;
+                        checkHeat();
+                        checkFlow(filament);
                         lastPrintZ = z;
                         dragged = 0d;
                     } else if (!Double.isNaN(lastPrintZ) && z <= lastPrintZ + 0.05d) {
@@ -293,6 +338,47 @@ public final class GcodeSafetyValidator {
                     }
                 }
             }
+        }
+
+        private void heatNozzle(double value) {
+            nozzleTarget = value;
+            if (value < coldest) nozzleReached = false;
+            if (value > nozzleLimit) tooHot("nozzle", nozzleLimit);
+        }
+
+        private void heatBed(double value) {
+            bedTarget = value;
+            if (value <= 0d) bedReached = false;
+            if (value > bedLimit) tooHot("bed", bedLimit);
+        }
+
+        private void tooHot(String heater, double limit) {
+            if (strictConfig == null || tooHot) return;
+            tooHot = true;
+            addError("G-code heats the " + heater + " above the printer's limit of " + format((float) limit) + " °C at line " + lineNumber);
+        }
+
+        /** A line needs both heaters on and waited for. A bed that is never spoken of, or that the recipe keeps cold, is left alone. */
+        private void checkHeat() {
+            boolean bedOff = bedTarget <= 0d && strictConfig.bedTemperature > 0f && strictConfig.firstLayerBedTemperature > 0f;
+            boolean nozzleOff = nozzleTarget < coldest;
+            if (!printsOff && (bedOff || nozzleOff)) {
+                printsOff = true;
+                addError("G-code prints while the " + (nozzleOff ? "nozzle" : "bed") + " heater is off at line " + lineNumber);
+            }
+            boolean coldBed = bedTarget > 0d && !bedReached, coldNozzle = nozzleTarget >= coldest && !nozzleReached;
+            if (!printsCold && (coldBed || coldNozzle)) {
+                printsCold = true;
+                addError("G-code prints before the " + (coldBed ? "bed" : "nozzle") + " is hot at line " + lineNumber);
+            }
+        }
+
+        private void checkFlow(double filament) {
+            printedLength += moved;
+            printedFilament += filament;
+            if (floods || filament <= 5d || filament <= moved * fullLine * MOST_IN_ONE_MOVE) return;
+            floods = true;
+            addError("G-code extrudes far more plastic than its line can hold at line " + lineNumber);
         }
 
         private void updatePosition(String commandLine, boolean reset) {
@@ -343,6 +429,13 @@ public final class GcodeSafetyValidator {
                 else if (axis == 'E') e = reset || absoluteE ? value : e + value;
             }
             if (reset) return;
+            moved = Math.hypot(x - startX, y - startY);
+            if (arc && !Double.isNaN(i) && !Double.isNaN(j) && !radiusArc) {
+                double from = Math.atan2(-j, -i), to = Math.atan2(y - startY - j, x - startX - i);
+                double sweep = normalizeAngle(counterClockwise ? to - from : from - to);
+                // From a spot back to the same spot is a whole turn.
+                moved = Math.hypot(i, j) * (moved < 0.001d ? Math.PI * 2d : sweep);
+            }
             double tolerance = 0.5d;
             if (outsideBed(x, y, tolerance))
                 addError("G-code moves outside the " + format(strictConfig.bedX) + " × "

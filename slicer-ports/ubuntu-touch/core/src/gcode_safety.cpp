@@ -223,7 +223,11 @@ namespace {
 
 class Scanner {
 public:
-    explicit Scanner(std::optional<BuildVolume> strict) : strict_(strict) {}
+    explicit Scanner(std::optional<BuildVolume> strict) : strict_(strict) {
+        const BuildVolume v = strict.value_or(BuildVolume{});
+        fullLine_ = double(v.nozzle) * double(v.nozzle) / (M_PI / 4 * double(v.filamentDiameter) * double(v.filamentDiameter));
+        coldest_ = strict ? v.coldestPrint : 150;
+    }
 
     void accept(U16View text) {
         if (finished_) return;
@@ -250,7 +254,12 @@ public:
             if (!hasPrintable_) errors_.push_back("G-code contains no printable extrusion move");
             if (strict_) {
                 if (!hasHoming_) errors_.push_back("G-code is missing a G28 homing command");
+                else if (unhomedLine_ > 0) errors_.push_back("G-code prints before the G28 homing command at line " + std::to_string(unhomedLine_));
                 if (!hasStopBed_) errors_.push_back("G-code is missing an M140 S0 bed shutdown command");
+                if (hasStopTemp_ && nozzleTarget_ > 0) errors_.push_back("G-code leaves the nozzle heater on at the end");
+                if (hasStopBed_ && bedTarget_ > 0) errors_.push_back("G-code leaves the bed heater on at the end");
+                if (!floods_ && printedFilament_ > 10 && printedFilament_ > printedLength_ * fullLine_ * kMostInAll)
+                    errors_.push_back("G-code extrudes far more plastic than its lines can hold");
                 if (dragged_ > kMaxEndWipeMm) errors_.push_back("G-code drags the nozzle across the finished print before it lifts");
             }
         }
@@ -262,14 +271,54 @@ public:
     }
 
 private:
-    /// Sets `off` for S0 and `wanted` for a real temperature.
-    static void heat(U16View line, bool& off, bool& wanted) {
-        auto text = prefixedParameter(line, u"S");
-        if (!text) return;
-        auto v = detail::parseDecimal<double>(*text);
-        if (!v) return;
-        if (std::isfinite(*v) && std::fabs(*v) <= 0.0001) off = true;
-        else if (*v > 0) wanted = true;
+    /// The temperature a command names: with S, or with R when a waiting command also waits for cooling.
+    static std::optional<double> temperature(U16View line, U16View letters) {
+        auto text = prefixedParameter(line, letters);
+        if (!text) return std::nullopt;
+        return detail::parseDecimal<double>(*text);
+    }
+
+    static bool off(double v) { return std::isfinite(v) && std::fabs(v) <= 0.0001; }
+
+    void heatNozzle(double value) {
+        nozzleTarget_ = value;
+        if (value < coldest_) nozzleReached_ = false;
+        if (strict_ && value > strict_->nozzleLimit) tooHot("nozzle", strict_->nozzleLimit);
+    }
+
+    void heatBed(double value) {
+        bedTarget_ = value;
+        if (value <= 0) bedReached_ = false;
+        if (strict_ && value > strict_->bedLimit) tooHot("bed", strict_->bedLimit);
+    }
+
+    void tooHot(const char* heater, double limit) {
+        if (tooHot_) return;
+        tooHot_ = true;
+        addError(std::string("G-code heats the ") + heater + " above the printer's limit of " + fmt0(static_cast<float>(limit)) +
+                 " \xC2\xB0" "C at line " + std::to_string(lineNumber_));
+    }
+
+    /// A line needs both heaters on and waited for. A bed that is never spoken of, or that is meant to be cold, is left alone.
+    void checkHeat() {
+        const bool bedOff = bedTarget_ <= 0 && strict_->heatsBed, nozzleOff = nozzleTarget_ < coldest_;
+        if (!printsOff_ && (bedOff || nozzleOff)) {
+            printsOff_ = true;
+            addError(std::string("G-code prints while the ") + (nozzleOff ? "nozzle" : "bed") + " heater is off at line " + std::to_string(lineNumber_));
+        }
+        const bool coldBed = bedTarget_ > 0 && !bedReached_, coldNozzle = nozzleTarget_ >= coldest_ && !nozzleReached_;
+        if (!printsCold_ && (coldBed || coldNozzle)) {
+            printsCold_ = true;
+            addError(std::string("G-code prints before the ") + (coldBed ? "bed" : "nozzle") + " is hot at line " + std::to_string(lineNumber_));
+        }
+    }
+
+    void checkFlow(double filament) {
+        printedLength_ += moved_;
+        printedFilament_ += filament;
+        if (floods_ || filament <= 5 || filament <= moved_ * fullLine_ * kMostInOneMove) return;
+        floods_ = true;
+        addError("G-code extrudes far more plastic than its line can hold at line " + std::to_string(lineNumber_));
     }
 
     void scanLine(const U16& raw) {
@@ -281,10 +330,21 @@ private:
         if (code == "G90") { hasAbs_ = true; absoluteXYZ_ = true; }
         else if (code == "G91") { absoluteXYZ_ = false; }
         else if (code == "M82" || code == "M83") { hasExt_ = true; absoluteE_ = (code == "M82"); }
-        else if (code == "M104") { heat(line, hasStopTemp_, nozzleWanted_); }
-        else if (code == "M140") { heat(line, hasStopBed_, bedWanted_); }
-        else if (code == "M190") { bedReached_ = true; }
-        else if (code == "M109") { nozzleReached_ = true; }
+        else if (code == "M104") {
+            if (auto t = temperature(line, u"S")) { if (off(*t)) hasStopTemp_ = true; heatNozzle(*t); }
+        }
+        else if (code == "M140") {
+            if (auto t = temperature(line, u"S")) { if (off(*t)) hasStopBed_ = true; heatBed(*t); }
+        }
+        // Waiting for a cold heater waits for nothing.
+        else if (code == "M190") {
+            if (auto t = temperature(line, u"SR")) heatBed(*t);
+            bedReached_ = !(bedTarget_ <= 0);
+        }
+        else if (code == "M109") {
+            if (auto t = temperature(line, u"SR")) heatNozzle(*t);
+            nozzleReached_ = !(nozzleTarget_ < coldest_);
+        }
         else if (code == "G28") {
             hasHoming_ = true;
             if (strict_) {
@@ -299,10 +359,12 @@ private:
         else if (code == "G0" || code == "G1" || code == "G2" || code == "G3") {
             hasMotion_ = true;
             bool prints = false;
+            double filament = 0;
             if (prefixedParameter(line, u"XY")) {
                 if (auto et = prefixedParameter(line, u"E")) {
                     auto ev = detail::parseDecimal<double>(*et);
                     if (ev) {
+                        filament = absoluteE_ ? *ev - e_ : *ev;
                         prints = absoluteE_ ? *ev > e_ : *ev > 0;
                         if (*ev > 0) hasPrintable_ = true;
                     }
@@ -312,11 +374,9 @@ private:
             if (strict_) {
                 updatePosition(line, false, code == "G2" || code == "G3", code == "G3");
                 if (prints) {
-                    const bool coldBed = bedWanted_ && !bedReached_;
-                    if (!printsCold_ && (coldBed || (nozzleWanted_ && !nozzleReached_))) {
-                        printsCold_ = true;
-                        addError(std::string("G-code prints before the ") + (coldBed ? "bed" : "nozzle") + " is hot at line " + std::to_string(lineNumber_));
-                    }
+                    if (!hasHoming_ && unhomedLine_ == 0) unhomedLine_ = lineNumber_;
+                    checkHeat();
+                    checkFlow(filament);
                     lastPrintZ_ = z_;
                     dragged_ = 0;
                 } else if (!std::isnan(lastPrintZ_) && z_ <= lastPrintZ_ + 0.05) {
@@ -368,6 +428,13 @@ private:
             }
         }
         if (reset) return;
+        moved_ = std::hypot(x_ - startX, y_ - startY);
+        if (arc && !std::isnan(i) && !std::isnan(j) && !radiusArc) {
+            const double from = std::atan2(-j, -i), to = std::atan2(y_ - startY - j, x_ - startX - i);
+            const double sweep = normalizeAngle(ccw ? to - from : from - to);
+            // From a spot back to the same spot is a whole turn.
+            moved_ = std::hypot(i, j) * (moved_ < 0.001 ? M_PI * 2 : sweep);
+        }
         const double tol = 0.5;
         if (outsideBed(x_, y_, tol, cfg))
             addError("G-code moves outside the " + fmt0(cfg.bedX) + " " + kTimes + " " + fmt0(cfg.bedY) +
@@ -403,7 +470,15 @@ private:
     U16 pending_;
     std::optional<BuildVolume> strict_;
     // What would go wrong at the printer: a first layer on a cold bed, a cold nozzle, a finished top scraped by the park move.
-    bool bedWanted_ = false, bedReached_ = false, nozzleWanted_ = false, nozzleReached_ = false, printsCold_ = false;
+    /// What each heater was last told; NaN until the file says anything about it.
+    double bedTarget_ = std::nan(""), nozzleTarget_ = std::nan("");
+    bool bedReached_ = false, nozzleReached_ = false, printsCold_ = false, printsOff_ = false, tooHot_ = false, floods_ = false;
+    int unhomedLine_ = 0;
+    double moved_ = 0, printedLength_ = 0, printedFilament_ = 0, coldest_ = 150;
+    /// Filament for one millimetre of a line one nozzle wide and one nozzle high.
+    double fullLine_ = 0;
+    /// Plastic for each millimetre of path, in squares of the nozzle: a normal line is about half of one, a purge line many.
+    static constexpr double kMostInAll = 5, kMostInOneMove = 20;
     double lastPrintZ_ = std::nan(""), dragged_ = 0;
     /// A wipe at the end of the last line is normal; anything longer at that height is the park move.
     static constexpr double kMaxEndWipeMm = 12;

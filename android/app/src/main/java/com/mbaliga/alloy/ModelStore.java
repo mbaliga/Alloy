@@ -309,6 +309,8 @@ public final class ModelStore {
             }
         }
         if (length >= 4 && sample[0] == 'P' && sample[1] == 'K') return ".3mf";
+        // Coordinates are any bytes at all, so in millions of them some spell the start of an OBJ line.
+        if (isBinaryStl(sample, length, data.length(), ".stl".equals(hintedExtension))) return ".stl";
         String text = new String(sample, 0, length, StandardCharsets.UTF_8);
         // STEP Part 21 files are text-based and frequently arrive without a
         // useful provider extension. Require the two structural sections so a
@@ -324,6 +326,17 @@ public final class ModelStore {
         if (containsObjDirectives(data)) return ".obj";
         if (hintedExtension != null) return hintedExtension;
         return ".stl";
+    }
+
+    /** A binary STL says how many triangles it has, and is that long; with more after them only when its name or its bytes say it is one. */
+    static boolean isBinaryStl(byte[] start, int read, long length, boolean named) {
+        if (read < 84) return false;
+        long triangles = (start[80] & 0xffL) | (start[81] & 0xffL) << 8 | (start[82] & 0xffL) << 16 | (start[83] & 0xffL) << 24;
+        long end = 84L + triangles * 50L;
+        if (triangles == 0 || end > length) return false;
+        if (end == length || named) return true;
+        for (int index = 0; index < read; index++) if (start[index] == 0) return true;
+        return false;
     }
 
     private static boolean containsObjDirectives(File data) throws IOException {

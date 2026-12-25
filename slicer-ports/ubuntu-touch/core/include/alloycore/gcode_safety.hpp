@@ -18,6 +18,14 @@ struct BuildVolume {
     float bedX = 180.0f;
     float bedY = 180.0f;
     float bedZ = 180.0f;
+    float nozzle = 0.4f;
+    float filamentDiameter = 1.75f;
+    /// The hottest the printer goes, and the coldest nozzle that still lays plastic, in degrees C.
+    double nozzleLimit = 300;
+    double bedLimit = 120;
+    double coldestPrint = 220 * 0.65;
+    /// False for a material that is printed on a cold bed.
+    bool heatsBed = true;
 };
 
 struct GcodeSafetyReport {
@@ -39,7 +47,8 @@ constexpr std::size_t kMaxGcodeLineChars = 1u * 1024u * 1024u;
 
 /// Non-strict inspection (format-level checks only). `nullopt` behaves like Java null.
 GcodeSafetyReport inspectGcode(const std::optional<std::string>& utf8);
-/// Strict inspection: homing, both heaters off, every raw motion coordinate (incl. arc extrema) in the volume.
+/// Strict inspection: homing before printing, both heaters within their limits, hot through the last extrusion and off
+/// after it, no more plastic than the lines can hold, every raw motion coordinate (incl. arc extrema) in the volume.
 /// A `nullopt` volume falls back to the non-strict inspection, as Java does for a null config.
 GcodeSafetyReport inspectGcode(const std::optional<std::string>& utf8, const std::optional<BuildVolume>& volume);
 
