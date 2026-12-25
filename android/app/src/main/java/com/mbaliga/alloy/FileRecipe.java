@@ -27,10 +27,24 @@ final class FileRecipe {
         if (problem != null) return new ImportReview(null, problem, leftOut);
         if (found == null) return new ImportReview(null, null, leftOut);
         try {
-            ProfileCatalog.Imported recipe = ProfileCatalog.importPresets(current, new byte[][]{found.settings}, BundledPresets.NONE);
+            ProfileCatalog.Imported recipe = ProfileCatalog.importPresets(current, new byte[][]{found.settings}, BundledPresets.NONE, "The recipe in it");
+            if (same(recipe.profile, current)) return new ImportReview(null, null, leftOut, found.note);
             return new ImportReview(recipe.profile, null, leftOut, found.note, recipe.notes);
         } catch (IOException | RuntimeException error) {
             return new ImportReview(null, JobFailure.reason(error), leftOut, found.note);
+        }
+    }
+
+    /** A file made with the recipe in use gives nothing to choose between. */
+    private static boolean same(ProfileCatalog.Profile one, ProfileCatalog.Profile other) {
+        Slicer.Config first = new Slicer.Config(), second = new Slicer.Config();
+        one.applyTo(first);
+        other.applyTo(second);
+        try {
+            return first.nativeSettings.equals(second.nativeSettings)
+                    && BatchSliceRequestStore.encodeConfig(first).put("native_settings", 0).toString().equals(BatchSliceRequestStore.encodeConfig(second).put("native_settings", 0).toString());
+        } catch (Exception unusual) {
+            return false;
         }
     }
 }

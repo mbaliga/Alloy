@@ -6,6 +6,23 @@
 
 namespace alloy {
 
+namespace {
+
+std::string mm(float value) { return std::to_string(static_cast<int>(value)); }
+
+/// What keeps one model off the plate, whatever else is on it, or nothing. The planner knows its parts by number only.
+std::string alone(const ImportedModel& m, const BuildVolume& volume) {
+    const float width = m.bounds.width(), depth = m.bounds.depth(), height = m.bounds.height();
+    if (width <= 0 || depth <= 0 || height <= 0) return m.name + " is flat, so there is nothing to print";
+    if (height > volume.bedZ) return m.name + " is taller than the " + mm(volume.bedZ) + " mm build height";
+    auto fits = [&volume](float w, float d) { return w <= volume.bedX + kPlanTolerance && d <= volume.bedY + kPlanTolerance; };
+    if (!fits(width, depth) && !fits(depth, width))
+        return m.name + " is larger than the " + mm(volume.bedX) + " x " + mm(volume.bedY) + " mm build plate";
+    return "";
+}
+
+}  // namespace
+
 ImportResult PreparationSession::importModel(const std::string& name, const std::vector<std::uint8_t>& data) {
     ImportResult r;
     std::string lower = name;
@@ -14,7 +31,7 @@ ImportResult PreparationSession::importModel(const std::string& name, const std:
         r.error = name + ": only STL import is supported on Ubuntu Touch (OBJ, 3MF and STEP are Android-only)";
         return r;
     }
-    if (models_.size() >= kMaxModels) { r.error = "Too many models (limit 64)"; return r; }
+    if (models_.size() >= kMaxModels) { r.error = name + ": there is room for " + std::to_string(kMaxModels) + " models. Remove one first."; return r; }
     StlResult stl = readStl(data);
     if (!stl.ok) { r.error = name + ": " + stl.error; return r; }
     ImportedModel m;
@@ -39,10 +56,8 @@ PlateReview PreparationSession::review() const {
     std::vector<PlanPart> parts;
     for (std::size_t slot = 0; slot < models_.size(); ++slot) {
         const auto& m = models_[slot];
-        if (m.bounds.height() > volume.bedZ) {
-            out.error = m.name + " is taller than the " + std::to_string(static_cast<int>(volume.bedZ)) + " mm build height";
-            return out;
-        }
+        out.error = alone(m, volume);
+        if (!out.error.empty()) return out;
         parts.push_back({static_cast<int>(slot), m.bounds.width(), m.bounds.depth()});
     }
     PlanResult plan = planPlate(parts, volume.bedX, volume.bedY, clearanceMm);

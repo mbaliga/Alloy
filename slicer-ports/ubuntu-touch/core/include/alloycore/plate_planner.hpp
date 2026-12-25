@@ -29,6 +29,7 @@ struct PlanResult {
 };
 
 constexpr int kMaxPlanParts = 64;
+constexpr float kPlanTolerance = 0.0001f;  // how far a part may reach over the edge, for rounding
 
 PlanResult planPlate(const std::vector<PlanPart>& parts, float bedWidth, float bedDepth, float clearanceMm);
 

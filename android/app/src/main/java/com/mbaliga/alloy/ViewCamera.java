@@ -111,6 +111,12 @@ final class ViewCamera {
         return new float[][]{eye, target, right, cross(right, forward)};
     }
 
+    /** A point or a direction as it is seen from a side of the model: how far to the right, how far up and how far towards the eye. */
+    static float[] seenFrom(float yaw, float pitch, float x, float y, float z) {
+        float level = x * (float) Math.sin(yaw) + y * (float) Math.cos(yaw), sine = (float) Math.sin(pitch), cosine = (float) Math.cos(pitch);
+        return new float[]{y * (float) Math.sin(yaw) - x * (float) Math.cos(yaw), z * cosine - level * sine, level * cosine + z * sine};
+    }
+
     /** Left, front, right and back of everything the file prints, in the file's own coordinates; null when it prints nothing. */
     static float[] bounds(java.util.List<Slicer.Layer> layers) {
         float[] box = {Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};

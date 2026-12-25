@@ -29,11 +29,22 @@ public struct TriangleMesh: Equatable {
     }
 }
 
-public enum StlError: Error, Equatable {
+public enum StlError: LocalizedError, Equatable {
     case lineTooLong(Int)
     case invalidVertex(Int)
+    case invalidTriangle(Int)
     case tooLarge
     case noTriangles
+
+    public var errorDescription: String? {
+        switch self {
+        case .lineTooLong(let line): return "Line \(line) is too long, so this is not an STL model."
+        case .invalidVertex(let line): return "The corner on line \(line) is not three numbers, so the file is damaged."
+        case .invalidTriangle(let triangle): return "Triangle \(triangle) has a corner that is not a number, so the file is damaged."
+        case .tooLarge: return "It has more than \(StlReader.maxVertices / 3_000_000) million triangles, which is too much for this app."
+        case .noTriangles: return "There is no whole triangle in it, so it is empty, cut off or not an STL model."
+        }
+    }
 }
 
 public enum StlReader {
@@ -47,11 +58,13 @@ public enum StlReader {
             if count > 0 && count <= 2_000_000 && 84 + Int(count) * 50 <= data.count {
                 var out = [Float](); out.reserveCapacity(Int(count) * 9)
                 var p = 84
-                for _ in 0..<Int(count) {
+                for triangle in 0..<Int(count) {
                     p += 12
                     for _ in 0..<9 {
                         let bits = UInt32(data[p]) | UInt32(data[p + 1]) << 8 | UInt32(data[p + 2]) << 16 | UInt32(data[p + 3]) << 24
-                        out.append(Float(bitPattern: bits)); p += 4
+                        let value = Float(bitPattern: bits)
+                        guard value.isFinite else { throw StlError.invalidTriangle(triangle + 1) }
+                        out.append(value); p += 4
                     }
                     p += 2
                 }

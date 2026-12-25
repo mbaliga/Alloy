@@ -380,18 +380,30 @@ final class GlesViewportSurface extends GLSurfaceView {
         return true;
     }
 
+    private boolean partsApart() { return explodedPresentation && cleanPresentation && !machineStudy; }
+
     private int hitTest(float touchX, float touchY) {
         MeshModel current = model;
-        if (current == null || current.vertices.length / 3 > 600_000) return -1;
+        // From above there are only the paths of one layer to see, and a part nobody sees is not what was tapped.
+        if (current == null || toolpathOnly || current.vertices.length / 3 > 600_000) return -1;
         float[] mvp = camera.matrix(subject(getWidth(), getHeight(), toolpathOnly));
         int vertexCount = current.vertices.length / 3;
         float[] screenX = new float[vertexCount];
         float[] screenY = new float[vertexCount];
         float[] screenZ = new float[vertexCount];
+        // Parts that are pulled apart are tapped where they are drawn.
+        float[] apart = partsApart() ? presentationExplodeOffsets(current) : null;
+        int[] owner = apart == null ? null : new int[vertexCount];
+        if (owner != null) for (int part = 0; part < current.parts.length; part++) {
+            int first = current.parts[part].triangleStart * 3, end = first + current.parts[part].triangleCount * 3;
+            for (int corner = first; corner < end; corner++) owner[current.triangles[corner]] = part * 3;
+        }
         for (int vertex = 0; vertex < vertexCount; vertex++) {
-            int offset = vertex * 3;
+            int offset = vertex * 3, moved = owner == null ? 0 : owner[vertex];
             float[] point = ViewCamera.onScreen(mvp, getWidth(), getHeight(),
-                    current.vertices[offset], current.vertices[offset + 1], current.vertices[offset + 2]);
+                    current.vertices[offset] + (apart == null ? 0f : apart[moved]),
+                    current.vertices[offset + 1] + (apart == null ? 0f : apart[moved + 1]),
+                    current.vertices[offset + 2] + (apart == null ? 0f : apart[moved + 2]));
             screenX[vertex] = point == null ? Float.NaN : point[0];
             screenY[vertex] = point == null ? Float.NaN : point[1];
             screenZ[vertex] = point == null ? Float.NaN : point[2];
@@ -585,27 +597,22 @@ final class GlesViewportSurface extends GLSurfaceView {
         float[] z = new float[vertexCount];
         for (int vertex = 0; vertex < vertexCount; vertex++) {
             int offset = vertex * 3;
-            float vx = current.vertices[offset] - mx;
-            float vy = current.vertices[offset + 1] - my;
-            float vz = current.vertices[offset + 2] - mz;
-            float xa = vx * (float) Math.cos(yaw) - vy * (float) Math.sin(yaw);
-            float ya = vx * (float) Math.sin(yaw) + vy * (float) Math.cos(yaw);
-            float za = vz * (float) Math.cos(pitch) - ya * (float) Math.sin(pitch);
-            float yb = ya * (float) Math.cos(pitch) + vz * (float) Math.sin(pitch);
+            float[] seen = ViewCamera.seenFrom(yaw, pitch, current.vertices[offset] - mx, current.vertices[offset + 1] - my, current.vertices[offset + 2] - mz);
             // A mild perspective term keeps the thumbnail from looking like
             // a flat orthographic CAD export while remaining stable for very
             // large or very small imported meshes.
-            float perspective = clamp(1f - za / Math.max(1f, span * 3.5f), 0.82f, 1.18f);
-            x[vertex] = cx + xa * scale * perspective;
-            y[vertex] = cy - yb * scale * perspective - plate * 0.03f;
-            z[vertex] = za;
+            float perspective = clamp(1f + seen[2] / Math.max(1f, span * 3.5f), 0.82f, 1.18f);
+            x[vertex] = cx + seen[0] * scale * perspective;
+            y[vertex] = cy - seen[1] * scale * perspective - plate * 0.03f;
+            z[vertex] = seen[2];
         }
         int triangleCount = current.triangles.length / 3;
         int stride = meshRenderStride(current);
         ArrayList<Integer> order = new ArrayList<>();
         for (int triangle = 0; triangle < triangleCount; triangle += stride)
             if (renderableTriangle(current, triangle)) order.add(triangle);
-        order.sort((a, b) -> Float.compare(avgDepth(z, current.triangles, b), avgDepth(z, current.triangles, a)));
+        // The nearest is painted last.
+        order.sort((a, b) -> Float.compare(avgDepth(z, current.triangles, a), avgDepth(z, current.triangles, b)));
         paint.setStyle(Paint.Style.FILL);
         for (int triangle : order) {
             int offset = triangle * 3;
@@ -627,12 +634,9 @@ final class GlesViewportSurface extends GLSurfaceView {
             // vertices, then use a small three-point studio rig. The values
             // intentionally mirror the GLES fragment shader closely enough
             // that an archive/BYOK reference does not suddenly become flat.
-            float nxa = nx * (float) Math.cos(yaw) - ny * (float) Math.sin(yaw);
-            float nya = nx * (float) Math.sin(yaw) + ny * (float) Math.cos(yaw);
-            float nza = nz * (float) Math.cos(pitch) - nya * (float) Math.sin(pitch);
-            float nyb = nya * (float) Math.cos(pitch) + nz * (float) Math.sin(pitch);
-            float key = Math.max(0f, nxa * -0.42f + nyb * 0.56f + nza * 0.96f);
-            float fill = Math.max(0f, nxa * 0.72f + nyb * -0.30f + nza * 0.58f);
+            float[] faces = ViewCamera.seenFrom(yaw, pitch, nx, ny, nz);
+            float key = Math.max(0f, faces[0] * -0.42f + faces[1] * 0.56f + faces[2] * 0.96f);
+            float fill = Math.max(0f, faces[0] * 0.72f + faces[1] * -0.30f + faces[2] * 0.58f);
             Path path = new Path();
             path.moveTo(x[a], y[a]);
             path.lineTo(x[b], y[b]);
@@ -1095,8 +1099,7 @@ final class GlesViewportSurface extends GLSurfaceView {
             ByteBuffer bytes = ByteBuffer.allocateDirect(drawnTriangles * 3 * 7 * 4).order(ByteOrder.nativeOrder());
             FloatBuffer buffer = bytes.asFloatBuffer();
             float[] creaseNormals = displayNormals(value);
-            float[] explode = explodedPresentation && cleanPresentation && !machineStudy
-                    ? presentationExplodeOffsets(value) : null;
+            float[] explode = partsApart() ? presentationExplodeOffsets(value) : null;
             for (int triangle = 0; triangle < triangleCount; triangle += stride) {
                 if (!renderableTriangle(value, triangle)) continue;
                 int offset = triangle * 3;

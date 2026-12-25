@@ -29,7 +29,7 @@ import java.util.zip.ZipOutputStream;
  */
 public final class ProjectArchive {
     public static final String MIME_TYPE = "application/zip";
-    private static final String MANIFEST = "alloy/project.json";
+    static final String MANIFEST = "alloy/project.json";
     private static final String THUMBNAIL = "alloy/thumbnail.png";
     private static final int VERSION = 3;
     private static final int MAX_ENTRIES = PlateStore.MAX_PLATES * PlateStore.MAX_MODELS * 2 + 128;
@@ -223,6 +223,8 @@ public final class ProjectArchive {
         timelines.set(chosen, new ModelHistoryStore.Timeline(timeline.plateIndex, oldest >= 0 ? timeline.cursor - 1 : timeline.cursor, entries));
     }
 
+    private static final String NOT_A_PROJECT = "This file is not an Alloy project. Projects end in .alloy.zip; open models and 3MF files with Import model.";
+
     public static ImportedProject read(InputStream input, File destinationRoot) throws IOException {
         if (input == null || destinationRoot == null) throw new IllegalArgumentException("project archive inputs are required");
         if (isSymbolicLink(destinationRoot)) throw new IOException("Project storage root must not be a symbolic link");
@@ -250,7 +252,7 @@ public final class ProjectArchive {
                     if (!isPng(thumbnail)) throw new IOException("Project thumbnail is invalid");
                 } else {
                     if (!path.startsWith("models/") || !validModelPath(path) || modelFiles.containsKey(path))
-                        throw new IOException("Project archive contains an unexpected entry");
+                        throw new IOException(NOT_A_PROJECT);
                     if (modelFiles.size() >= MAX_MODEL_FILES) throw new IOException("Project archive contains too many model files");
                     File file = new File(projectDirectory, path.substring("models/".length()));
                     MessageDigest digest = sha256();
@@ -272,7 +274,7 @@ public final class ProjectArchive {
             throw new IOException("Project archive could not be read", error);
         }
         try {
-            if (manifest == null) throw new IOException("Project archive manifest is missing");
+            if (manifest == null) throw new IOException(NOT_A_PROJECT);
             ImportedProject result = parseManifest(new String(manifest, StandardCharsets.UTF_8), modelFiles, thumbnail);
             if (result.plates.isEmpty()) throw new IOException("Project archive contains no plates");
             return result;

@@ -31,7 +31,28 @@ public struct PreparationSession: Equatable {
         self.volume = volume; self.clearanceMm = clearanceMm
     }
 
-    public enum ImportError: Error, Equatable { case unsupportedFormat(String), tooManyModels, stl(StlError) }
+    public enum ImportError: LocalizedError, Equatable {
+        case unsupportedFormat(String), tooManyModels, stl(StlError), fileTooLarge(megabytes: Int)
+
+        public var errorDescription: String? {
+            switch self {
+            case .unsupportedFormat: return "Only STL models open on iPhone and iPad."
+            case .tooManyModels: return "There is room for \(PreparationSession.maxModels) models. Remove one first."
+            case .stl(let error): return error.errorDescription
+            case .fileTooLarge(let megabytes): return "It is larger than \(megabytes) MB, the most this app opens."
+            }
+        }
+    }
+
+    /// Imports every file it can, and says for each of the others, by name, why not.
+    public mutating func importModels(_ files: [(name: String, read: () throws -> [UInt8])]) -> [String] {
+        var problems: [String] = []
+        for file in files {
+            do { try importModel(name: file.name, data: try file.read()) }
+            catch { problems.append("\(file.name): \(error.localizedDescription)") }
+        }
+        return problems
+    }
 
     /// Only STL is supported on iOS today (OBJ/3MF/STEP readers exist only on Android).
     @discardableResult
@@ -48,14 +69,23 @@ public struct PreparationSession: Equatable {
 
     public mutating func remove(id: Int) { models.removeAll { $0.id == id } }
 
+    /// What keeps one model off the plate, whatever else is on it. The planner knows its parts by number only.
+    private func alone(_ m: ImportedModel) -> String? {
+        let width = m.bounds.width, depth = m.bounds.depth, height = m.bounds.height
+        if width <= 0 || depth <= 0 || height <= 0 { return "\(m.name) is flat, so there is nothing to print" }
+        if height > volume.bedZ { return "\(m.name) is taller than the \(Int(volume.bedZ)) mm build height" }
+        let spare = PlateArrangementPlanner.epsilon
+        let straight = width <= volume.bedX + spare && depth <= volume.bedY + spare
+        let turned = depth <= volume.bedX + spare && width <= volume.bedY + spare
+        return straight || turned ? nil : "\(m.name) is larger than the \(Int(volume.bedX)) x \(Int(volume.bedY)) mm build plate"
+    }
+
     /// Footprint check against the plate. Never changes tilt/upright orientation.
     public func review() -> PlateReview {
         guard !models.isEmpty else { return PlateReview(placements: [], error: "No models imported") }
         var parts: [PlateArrangementPlanner.Part] = []
         for (slot, m) in models.enumerated() {
-            if m.bounds.height > volume.bedZ {
-                return PlateReview(placements: [], error: "\(m.name) is taller than the \(Int(volume.bedZ)) mm build height")
-            }
+            if let problem = alone(m) { return PlateReview(placements: [], error: problem) }
             parts.append(.init(sourceIndex: slot, width: m.bounds.width, depth: m.bounds.depth))
         }
         do {

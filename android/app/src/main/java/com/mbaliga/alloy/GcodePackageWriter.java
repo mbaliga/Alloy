@@ -162,7 +162,14 @@ public final class GcodePackageWriter {
     }
 
     /** Keep project settings at the JSON top level so Bambu can ignore unknown fields safely. */
+    /** The field of the project settings that holds the recipe as Alloy keeps it. */
+    static final String RECIPE = "alloy_recipe";
+
     private static String projectSettingsConfig(Slicer.Config config) {
+        // The other fields are few and for other programs. With the whole recipe, Alloy offers the same one when the file is opened again.
+        String recipe = "";
+        try { recipe = ",\"" + RECIPE + "\":" + BatchSliceRequestStore.encodeConfig(config); }
+        catch (Exception unusual) { /* a print is not kept back because of it */ }
         return "{\"type\":\"project\",\"name\":\"Alloy\",\"from\":\"Project\",\"version\":\"1.0.0\","
                 + "\"printer_model\":\"" + json(GcodeSafetyValidator.printer(config.nativeSettings, config.printer)) + "\",\"filament_type\":\"" + json(config.filament) + "\","
                 + "\"layer_height\":" + number(config.layerHeight) + ",\"first_layer_height\":" + number(config.firstLayerHeight)
@@ -177,7 +184,7 @@ public final class GcodePackageWriter {
                 + ",\"first_layer_temperature\":" + number(config.firstLayerNozzleTemperature)
                 + ",\"bed_temperature\":" + number(config.bedTemperature)
                 + ",\"first_layer_bed_temperature\":" + number(config.firstLayerBedTemperature)
-                + "}";
+                + recipe + "}";
     }
 
     /** Canonical Bambu model-settings XML for the part/object table in this archive. */

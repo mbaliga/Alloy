@@ -29,6 +29,7 @@ final class BundledPresets {
     }
 
     private final Map<String, Preset> presets = new LinkedHashMap<>();
+    private final Map<String, ProfileCatalog.Profile> profiles = new LinkedHashMap<>();
 
     private BundledPresets() { }
 
@@ -37,6 +38,7 @@ final class BundledPresets {
         for (String asset : ProfileCatalog.assetNames()) try (InputStream input = assets.open(asset)) {
             JSONObject root = new JSONObject(new String(ProfileCatalog.readProfileDocument(input), StandardCharsets.UTF_8));
             ProfileCatalog.Profile profile = ProfileCatalog.parse(root);
+            found.profiles.put(profile.id, profile);
             JSONArray files = root.getJSONObject("provenance").getJSONArray("files");
             for (String type : new String[]{MACHINE, PROCESS, FILAMENT}) {
                 String name = chosen(files, type);
@@ -50,6 +52,9 @@ final class BundledPresets {
         }
         return found;
     }
+
+    /** The profile with this name among those that come with the app, or null. */
+    ProfileCatalog.Profile whole(String profileId) { return profiles.get(profileId); }
 
     private static String chosen(JSONArray files, String type) throws JSONException {
         for (int index = 0; index < files.length(); index++) {

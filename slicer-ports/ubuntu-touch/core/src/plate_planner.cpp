@@ -9,7 +9,7 @@
 namespace alloy {
 namespace {
 
-constexpr float kEps = 0.0001f;
+constexpr float kEps = kPlanTolerance;
 
 struct Shelf { float y, height, nextX; };
 

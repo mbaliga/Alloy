@@ -7,7 +7,8 @@ import AlloyCore
 final class PreparationViewModel: ObservableObject {
     @Published private(set) var session = PreparationSession()
     @Published var review = PlateReview(placements: [], error: "No models imported")
-    @Published var importError: String?
+    /// One line for each file that did not open.
+    @Published var importErrors: [String] = []
     @Published var gcode: GcodeCheck?
 
     static let stlType = UTType(filenameExtension: "stl") ?? .data
@@ -18,21 +19,17 @@ final class PreparationViewModel: ObservableObject {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let size = (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        guard size <= limit else { throw CocoaError(.fileReadTooLarge) }
+        guard size <= limit else { throw PreparationSession.ImportError.fileTooLarge(megabytes: limit / (1024 * 1024)) }
         return try Data(contentsOf: url)
     }
 
     func importModels(_ result: Result<[URL], Error>) {
-        importError = nil
         switch result {
-        case .failure(let e): importError = e.localizedDescription
+        case .failure(let e): importErrors = [e.localizedDescription]
         case .success(let urls):
-            for url in urls {
-                do {
-                    let data = try read(url, limit: 200 * 1024 * 1024)
-                    try session.importModel(name: url.lastPathComponent, data: [UInt8](data))
-                } catch { importError = "\(url.lastPathComponent): \(error)" }
-            }
+            importErrors = session.importModels(urls.map { url in
+                (name: url.lastPathComponent, read: { [UInt8](try self.read(url, limit: 200 * 1024 * 1024)) })
+            })
             review = session.review()
         }
     }

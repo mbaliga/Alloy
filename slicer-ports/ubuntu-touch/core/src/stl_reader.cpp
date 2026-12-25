@@ -48,6 +48,7 @@ StlResult readStl(const std::uint8_t* data, std::size_t size) {
                     std::uint32_t bits = le32(data + p);
                     float f;
                     std::memcpy(&f, &bits, 4);
+                    if (!std::isfinite(f)) return fail("STL triangle " + std::to_string(t + 1) + " has a corner that is not a number");
                     r.mesh.vertices.push_back(f);
                     p += 4;
                 }

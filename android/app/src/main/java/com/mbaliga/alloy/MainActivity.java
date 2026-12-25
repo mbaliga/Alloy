@@ -208,6 +208,8 @@ public final class MainActivity extends Activity {
     private final AtomicLong projectTransferIds = new AtomicLong();
     private Future<?> activeProjectTransfer;
     private long activeProjectTransferId;
+    /** Where a project or the plates of a batch are being saved. */
+    private Uri transferTo;
     private final AtomicLong batchTransferIds = new AtomicLong();
     private Future<?> activeBatchTransfer;
     private long activeBatchTransferId;
@@ -747,6 +749,7 @@ public final class MainActivity extends Activity {
                     Gravity.TOP | Gravity.CENTER_HORIZONTAL);
             cancelLp.topMargin = dp(24);
             page.addView(cancel, cancelLp);
+            clearOfBars(page, false);
             sliceProgressDialog.setContentView(page);
             Window dialogWindow = sliceProgressDialog.getWindow();
             if (dialogWindow != null) {
@@ -872,6 +875,9 @@ public final class MainActivity extends Activity {
                     || state == PrinterTransport.State.CANCEL_REQUESTED;
             printerBusy = true;
             status.setText("Printer  ·  " + state.name());
+            // The print goes on, so the state alone would not say that the tap did nothing.
+            if (intent.getBooleanExtra(PrinterJobService.EXTRA_REFUSED, false) && detail != null && detail.length() > 0)
+                Toast.makeText(this, detail, Toast.LENGTH_LONG).show();
         } else if (state == PrinterTransport.State.RECOVERY_REQUIRED) {
             printActive = false;
             printerBusy = false;
@@ -951,30 +957,31 @@ public final class MainActivity extends Activity {
         catch (Exception ignored) { return null; }
     }
 
+    /**
+     * Android 15 draws every window of the app under the system bars, dialogs that fill the screen included. This keeps what is on a page
+     * clear of them, of a camera cutout, and on pages with a field also of the keyboard.
+     */
+    private static void clearOfBars(View page, boolean keyboard) {
+        final int left = page.getPaddingLeft(), top = page.getPaddingTop(), right = page.getPaddingRight(), bottom = page.getPaddingBottom();
+        page.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                        | (keyboard ? WindowInsets.Type.ime() : 0));
+                view.setPadding(left + bars.left, top + bars.top, right + bars.right, bottom + bars.bottom);
+            } else {
+                view.setPadding(left + insets.getSystemWindowInsetLeft(), top + insets.getSystemWindowInsetTop(),
+                        right + insets.getSystemWindowInsetRight(), bottom + insets.getSystemWindowInsetBottom());
+            }
+            return insets;
+        });
+    }
+
     private void buildUi() {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
         root.setPadding(dp(18), dp(12), dp(18), 0);
-        // Android 15 enforces edge-to-edge for target 35. Keep the workshop
-        // header and bottom action rail clear of system bars on every API.
-        root.setOnApplyWindowInsetsListener((view, insets) -> {
-            int left, top, right, bottom;
-            if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                left = bars.left;
-                top = bars.top;
-                right = bars.right;
-                bottom = bars.bottom;
-            } else {
-                left = insets.getSystemWindowInsetLeft();
-                top = insets.getSystemWindowInsetTop();
-                right = insets.getSystemWindowInsetRight();
-                bottom = insets.getSystemWindowInsetBottom();
-            }
-            view.setPadding(dp(18) + left, dp(12) + top, dp(18) + right, bottom);
-            return insets;
-        });
+        clearOfBars(root, false);
         root.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             float density = getResources().getDisplayMetrics().density;
             ScreenLayout next = ScreenLayout.of(Math.round((right - left - view.getPaddingLeft() - view.getPaddingRight()) / density),
@@ -2005,7 +2012,7 @@ public final class MainActivity extends Activity {
             if (activeDiscovery != null) activeDiscovery.close();
             findPrinter.setEnabled(false);
             findPrinter.setText("Searching local network…");
-            activeDiscovery = BambuPrinterDiscovery.discover(this, 5_000L, new BambuPrinterDiscovery.Callback() {
+            activeDiscovery = BambuPrinterDiscovery.discover(this, new BambuPrinterDiscovery.Callback() {
                 @Override public void onComplete(List<BambuPrinterDiscovery.Printer> printers) {
                     runOnUiThread(() -> {
                         if (isFinishing() || pairingDialogRef[0] == null || !pairingDialogRef[0].isShowing()) return;
@@ -2016,7 +2023,7 @@ public final class MainActivity extends Activity {
                                     "No Bambu printer announced itself. Try manual IP entry on blocked/VLAN networks.",
                                     Toast.LENGTH_LONG).show();
                         } else {
-                            showDiscoveredPrinters(printers, name, host, serial, modelCode);
+                            showDiscoveredPrinters(printers, name, host, serial, modelCode, accessCode, fingerprint);
                         }
                     });
                 }
@@ -2044,7 +2051,7 @@ public final class MainActivity extends Activity {
             if (activeCertificateInspection != null) activeCertificateInspection.cancel(true);
             inspectCertificate.setEnabled(false);
             inspectCertificate.setText("Reading certificate…");
-            activeCertificateInspection = importExecutor.submit(() -> {
+            activeCertificateInspection = OtherApps.start(() -> {
                 try {
                     String digest = BambuLanTransport.inspectCertificateFingerprint(hostValue);
                     mainHandler.post(() -> {
@@ -2065,6 +2072,11 @@ public final class MainActivity extends Activity {
             });
         });
         fields.addView(inspectCertificate);
+        if (credentialStore.isSaved()) {
+            Button forget = dialogButton("Forget this printer", view -> forgetPrinter(pairingDialogRef[0]));
+            forget.setTextColor(RED);
+            fields.addView(forget);
+        }
         AlertDialog pairingDialog = showForm(new AlertDialog.Builder(this)
                 .setTitle("Pair printer")
                 .setView(scrolling(fields))
@@ -2102,7 +2114,8 @@ public final class MainActivity extends Activity {
     }
 
     private void showDiscoveredPrinters(List<BambuPrinterDiscovery.Printer> printers,
-                                        EditText name, EditText host, EditText serial, EditText modelCode) {
+                                        EditText name, EditText host, EditText serial, EditText modelCode,
+                                        EditText accessCode, EditText fingerprint) {
         if (printers == null || printers.isEmpty()) return;
         String[] labels = new String[printers.size()];
         for (int index = 0; index < printers.size(); index++) {
@@ -2114,6 +2127,11 @@ public final class MainActivity extends Activity {
                 .setItems(labels, (dialog, which) -> {
                     if (which < 0 || which >= printers.size()) return;
                     BambuPrinterDiscovery.Printer printer = printers.get(which);
+                    if (!printer.serial.equals(serial.getText().toString().trim())) {
+                        // These belong to the printer that was here before.
+                        accessCode.setText("");
+                        fingerprint.setText("");
+                    }
                     name.setText(printer.name);
                     host.setText(printer.host);
                     serial.setText(printer.serial);
@@ -2125,6 +2143,33 @@ public final class MainActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    /** Takes the access code and the other pairing details off this phone. */
+    private void forgetPrinter(AlertDialog pairing) {
+        if (printerBusy || printActive || hasPrinterRecovery()) {
+            Toast.makeText(this, "Alloy is still following a print on this printer. Finish it, or dismiss its record in Printer status, first.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Forget this printer?")
+                .setMessage("Its address, access code and certificate fingerprint are removed from this phone. Nothing changes on the printer. To use it again, pair it again.")
+                .setNegativeButton("Keep it", null)
+                .setPositiveButton("Forget printer", (dialog, which) -> {
+                    try {
+                        credentialStore.clear();
+                    } catch (IllegalStateException error) {
+                        Toast.makeText(this, "The printer is still saved. " + error.getMessage(), Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    if (printerTransport != null) printerTransport.close();
+                    printerTransport = null;
+                    activePrinterTarget = null;
+                    if (pairing != null) pairing.dismiss();
+                    status.setText("Printer  ·  forgotten");
+                    refreshActions();
+                    Toast.makeText(this, "The printer is no longer saved on this phone", Toast.LENGTH_LONG).show();
+                }).show();
     }
 
     private PrinterCredentialStore.Credentials savedCredentials() {
@@ -2555,16 +2600,26 @@ public final class MainActivity extends Activity {
         packaging = false;
         if (activePackage != null) activePackage.cancel(true);
         activePackage = null;
-        // In line after the export itself, so a file that was still finished stays.
-        if (exportingTo != null && !sliceFiles.isShutdown()) nothingSaved(exportingTo);
+        // A file that was still finished stays.
+        if (exportingTo != null) nothingSaved(exportingTo);
         exportingTo = null;
     }
 
-    /** The document that is written over loses all it held, so that a shorter file does not keep the end of a longer one. */
-    private java.io.OutputStream replace(Uri document) throws IOException {
-        java.io.OutputStream output = getContentResolver().openOutputStream(document, "wt");
-        if (output == null) throw new IOException("Output destination could not be opened");
-        return output;
+    /** Writes something small that is ready, and says how it went. */
+    private void saveTo(Uri document, byte[] data, String saved, String failure) {
+        OtherApps.start(() -> {
+            String problem = null;
+            try {
+                OtherApps.save(getContentResolver(), document, output -> output.write(data));
+            } catch (Exception | OutOfMemoryError error) {
+                problem = failure + ": " + JobFailure.reason(error);
+            }
+            final String why = problem;
+            mainHandler.post(() -> {
+                if (why != null) nothingSaved(document, why);
+                else Toast.makeText(this, saved, Toast.LENGTH_LONG).show();
+            });
+        });
     }
 
     private void repairGeometry() {
@@ -2675,6 +2730,7 @@ public final class MainActivity extends Activity {
         if (projectTransferring || batchTransferring) {
             Button busy = action(projectTransferring ? "Project file…" : "Batch archive…", null);
             busy.setEnabled(false);
+            action("Cancel", v -> cancelTransfer()).setTextColor(RED);
         } else if (visualizing) {
             Button busy = action("Visualizing…", null);
             busy.setEnabled(false);
@@ -3311,7 +3367,7 @@ public final class MainActivity extends Activity {
             try {
                 byte[][] documents = new byte[sources.size()][];
                 for (int index = 0; index < sources.size(); index++) {
-                    try (InputStream input = getContentResolver().openInputStream(sources.get(index))) {
+                    try (InputStream input = OtherApps.open(getContentResolver(), sources.get(index))) {
                         if (input == null) throw new IOException("A selected profile could not be opened");
                         documents[index] = ProfileCatalog.readProfileDocument(input);
                     }
@@ -3601,17 +3657,14 @@ public final class MainActivity extends Activity {
     }
 
     private void writeProfileExport(Uri uri) {
+        final byte[] data;
         try {
-            byte[] data = ProfileCatalog.serialize(profile);
-            try (java.io.OutputStream output = replace(uri)) {
-                if (output == null) throw new IOException("Output destination could not be opened");
-                output.write(data);
-                output.flush();
-            }
-            Toast.makeText(this, "Exported normalized Alloy profile", Toast.LENGTH_LONG).show();
+            data = ProfileCatalog.serialize(profile);
         } catch (Exception error) {
-            nothingSaved(uri, "Profile export failed: " + error.getMessage());
+            nothingSaved(uri, "Profile export failed: " + JobFailure.reason(error));
+            return;
         }
+        saveTo(uri, data, "Exported normalized Alloy profile", "Profile export failed");
     }
 
     private void resetImportedProfile() {
@@ -3663,7 +3716,7 @@ public final class MainActivity extends Activity {
             return;
         }
         String arriving = uris.size() > 1 ? uris.size() + " files"
-                : names != null && !names.isEmpty() ? names.get(0) : displayName(uris.get(0));
+                : names != null && !names.isEmpty() ? names.get(0) : displayName(uris.get(0), 300L, "The file");
         String leaving = current.names.size() > 1 ? current.names.size() + " models" : current.names.get(0);
         AlertDialog.Builder question = new AlertDialog.Builder(this)
                 .setTitle("Replace what is on " + currentPlateLabel() + "?")
@@ -3682,7 +3735,7 @@ public final class MainActivity extends Activity {
     /** Looks inside with a stream of its own, so the one being read stays at its start. */
     private boolean isPackage3mf(InputStream probe, Uri uri) throws IOException {
         if (!ModelBundleExtractor.isZip(probe)) return false;
-        try (InputStream inside = getContentResolver().openInputStream(uri)) {
+        try (InputStream inside = OtherApps.open(getContentResolver(), uri)) {
             return inside != null && ModelBundleExtractor.isPackage3mf(inside);
         }
     }
@@ -3736,11 +3789,11 @@ public final class MainActivity extends Activity {
                 if (uri == null) throw new IllegalArgumentException("A selected model URI is missing");
                 String preferred = requestedNames != null && index < requestedNames.size() ? requestedNames.get(index) : null;
                 String name = preferred == null || preferred.trim().length() == 0 ? displayName(uri) : preferred;
-                try (InputStream raw = getContentResolver().openInputStream(uri)) {
+                try (InputStream raw = OtherApps.open(getContentResolver(), uri)) {
                     if (raw == null) throw new IllegalArgumentException("The selected file could not be opened");
                     java.io.BufferedInputStream probe = new java.io.BufferedInputStream(raw);
                     boolean direct3mf = ModelBundleExtractor.isOwnCopy(getFilesDir(), uri)
-                            || ModelBundleExtractor.isDirect3mf(name, getContentResolver().getType(uri)) || isPackage3mf(probe, uri);
+                            || ModelBundleExtractor.isDirect3mf(name, OtherApps.askFor(10_000L, "", () -> getContentResolver().getType(uri))) || isPackage3mf(probe, uri);
                     if (ModelBundleExtractor.isZip(probe) && !direct3mf) {
                         if (name.toLowerCase(Locale.US).endsWith(".alloy.zip"))
                             throw new IOException("This is an Alloy project archive; use Open project archive");
@@ -4048,6 +4101,11 @@ public final class MainActivity extends Activity {
                 showModelLibrary();
             }
         });
+        // Back goes one page back, and from the first page out of the tour.
+        dialog.setOnCancelListener(cancelled -> {
+            if (safeStep > 0) showFirstRunOnboarding(safeStep - 1);
+            else finishFirstRunOnboarding();
+        });
         next.setTypeface(null, android.graphics.Typeface.BOLD);
         LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(0, -2, 1);
         nextLp.leftMargin = dp(8);
@@ -4105,6 +4163,8 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        scroll.setBackgroundColor(BG);
+        clearOfBars(scroll, true);
         dialog.setContentView(scroll);
         dialog.show();
         Window window = dialog.getWindow();
@@ -4126,10 +4186,28 @@ public final class MainActivity extends Activity {
         page.addView(button, lp);
     }
 
+    /** The few pictures of the field guide. One of them stands on many pages, and a search shows new pages with every letter. */
+    private final java.util.HashMap<String, Bitmap> learnPictures = new java.util.HashMap<>();
+
+    private Bitmap learnPicture(String asset) throws IOException {
+        Bitmap known = learnPictures.get(asset);
+        if (known != null) return known;
+        BitmapFactory.Options size = new BitmapFactory.Options();
+        size.inJustDecodeBounds = true;
+        try (InputStream input = getAssets().open(asset)) { BitmapFactory.decodeStream(input, null, size); }
+        // They are shown 164 dp high.
+        size.inSampleSize = 1;
+        while (size.outHeight / (size.inSampleSize * 2) >= dp(164)) size.inSampleSize *= 2;
+        size.inJustDecodeBounds = false;
+        try (InputStream input = getAssets().open(asset)) { known = BitmapFactory.decodeStream(input, null, size); }
+        if (known != null) learnPictures.put(asset, known);
+        return known;
+    }
+
     private void addLearnArtwork(LinearLayout page, String asset, String description) {
         if (asset == null || asset.length() == 0) return;
-        try (InputStream input = getAssets().open(asset)) {
-            Bitmap bitmap = BitmapFactory.decodeStream(input);
+        try {
+            Bitmap bitmap = learnPicture(asset);
             if (bitmap == null) return;
             ImageView image = new ImageView(this);
             image.setImageBitmap(bitmap);
@@ -4627,6 +4705,7 @@ public final class MainActivity extends Activity {
                 selectedName.setText("No preview available");
                 selectedProvenance.setText(error.getMessage());
             }
+            clearOfBars(page, true);
             dialog.setContentView(page);
             dialog.setOnDismissListener(ignored -> preview.onHostPause());
             dialog.show();
@@ -5215,11 +5294,31 @@ public final class MainActivity extends Activity {
         fields.setOrientation(LinearLayout.VERTICAL); fields.setPadding(dp(24), dp(4), dp(24), 0);
         EditText endpoint = textField(current == null ? "" : current.endpoint, "HTTPS image-edit endpoint");
         EditText modelName = textField(current == null ? "" : current.model, "Cloud model name");
-        EditText apiKey = textField("", "BYOK API key (blank keeps saved key)");
+        EditText apiKey = textField("", current == null ? "BYOK API key" : "BYOK API key (blank uses the key saved for " + current.host() + ")");
         apiKey.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         String dimensions = String.format(Locale.US, "%.1f × %.1f × %.1f mm", model.maxX - model.minX, model.maxY - model.minY, model.maxZ - model.minZ);
         EditText prompt = textField("Show this 3D-printed model painted in a premium workshop environment; preserve its shape and proportions.", "Visualization prompt");
         addField(fields, endpoint); addField(fields, modelName); addField(fields, apiKey); addField(fields, prompt);
+        if (visualizationCredentialStore.isSaved()) {
+            final Button remove = dialogButton("Remove saved key", null);
+            remove.setTextColor(RED);
+            remove.setOnClickListener(view -> new AlertDialog.Builder(this)
+                    .setTitle("Remove the saved key?")
+                    .setMessage("The key, its address and the model name are removed from this phone. The key itself keeps working; withdraw it with your provider if you no longer want it.")
+                    .setNegativeButton("Keep it", null)
+                    .setPositiveButton("Remove key", (dialog, which) -> {
+                        try {
+                            visualizationCredentialStore.clear();
+                        } catch (IllegalStateException error) {
+                            Toast.makeText(this, "The key is still saved. " + error.getMessage(), Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        fields.removeView(remove);
+                        apiKey.setHint("BYOK API key");
+                        Toast.makeText(this, "The key is no longer saved on this phone", Toast.LENGTH_LONG).show();
+                    }).show());
+            fields.addView(remove);
+        }
         TextView note = label("On-device visualization: " + new OnDeviceVisualizationProvider(getFilesDir()).availabilityLabel()
                 + "\nBYOK sends only this bounded rendered thumbnail and your prompt to your HTTPS endpoint; it does not upload the STL, project, printer credentials or inventory.", 12, MUTED);
         note.setPadding(0, 14, 0, 0); fields.addView(note);
@@ -5228,16 +5327,19 @@ public final class MainActivity extends Activity {
                 .setView(scrolling(fields))
                 .setNeutralButton("On-device preview", (dialog, which) -> showOnDevicePreview(thumbnail))
                 .setNegativeButton("Cancel", null), "Visualize with BYOK", "BYOK visualization could not start", () -> {
+            check(endpoint, () -> VisualizationCredentialStore.Credentials.endpoint(endpoint.getText().toString()));
             String key = apiKey.getText().toString().trim();
             if (key.length() == 0) {
                 VisualizationCredentialStore.Credentials saved = null;
                 // A key this phone can no longer read has to be typed again.
                 try { saved = visualizationCredentialStore.load(); } catch (Exception ignored) { }
                 if (saved == null) throw new FormMistake(apiKey, "Enter your key. None is saved on this phone.");
+                // A key goes only to the server it was entered for.
+                if (!saved.isFor(endpoint.getText().toString()))
+                    throw new FormMistake(apiKey, "Enter the key for this address. The saved one is for " + saved.host() + " and is not sent anywhere else.");
                 key = saved.apiKey;
             }
             final String usedKey = key;
-            check(endpoint, () -> VisualizationCredentialStore.Credentials.endpoint(endpoint.getText().toString()));
             typedText(modelName, "the model name your endpoint uses");
             typedText(prompt, "what the picture should show");
             VisualizationCredentialStore.Credentials credentials = new VisualizationCredentialStore.Credentials(
@@ -5252,7 +5354,7 @@ public final class MainActivity extends Activity {
         final long id = visualizationIds.incrementAndGet();
         activeVisualizationId = id; visualizing = true;
         status.setText("Visualize  ·  sending bounded reference…"); refreshActions();
-        activeVisualization = importExecutor.submit(() -> {
+        activeVisualization = OtherApps.start(() -> {
             try {
                 VisualizationProvider.Result result = new ByokVisualizationProvider(credentials).generate(request);
                 mainHandler.post(() -> {
@@ -5307,16 +5409,7 @@ public final class MainActivity extends Activity {
             nothingSaved(uri, "Nothing was saved, because the picture is no longer open. Make it again, then save it.");
             return;
         }
-        try (java.io.OutputStream out = replace(uri)) {
-            if (out == null) throw new IOException("Output destination could not be opened");
-            out.write(png);
-            out.flush();
-            Toast.makeText(this, "Saved visualization PNG", Toast.LENGTH_LONG).show();
-        } catch (Exception error) {
-            nothingSaved(uri, "Visualization export failed: " + error.getMessage());
-        } finally {
-            java.util.Arrays.fill(png, (byte) 0);
-        }
+        saveTo(uri, png, "Saved visualization PNG", "Visualization export failed");
     }
 
     private synchronized void cancelVisualization() {
@@ -5654,19 +5747,18 @@ public final class MainActivity extends Activity {
     }
 
     private String displayName(Uri uri) {
-        android.database.Cursor cursor = null;
-        try {
-            cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null);
-            if (cursor != null && cursor.moveToFirst()) {
-                String value = cursor.getString(0);
-                if (value != null && value.trim().length() > 0) return value;
+        String path = uri.getLastPathSegment();
+        return displayName(uri, 10_000L, path == null ? "model.stl" : path);
+    }
+
+    /** The name another app gives the file. It may have none, or not say so in time. */
+    private String displayName(Uri uri, long milliseconds, String otherwise) {
+        String name = OtherApps.askFor(milliseconds, null, () -> {
+            try (android.database.Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                return cursor != null && cursor.moveToFirst() ? cursor.getString(0) : null;
             }
-        } catch (Exception ignored) {
-            // Cloud/document providers are allowed to omit metadata; use the URI below.
-        } finally {
-            if (cursor != null) cursor.close();
-        }
-        String path = uri.getLastPathSegment(); return path == null ? "model.stl" : path;
+        });
+        return name == null || name.trim().isEmpty() ? otherwise : name;
     }
 
     private void startSlice() {
@@ -6013,20 +6105,18 @@ public final class MainActivity extends Activity {
                 nothingSaved(uri, "3D view capture failed");
                 return;
             }
-            try (java.io.OutputStream out = replace(uri)) {
-                if (out == null) throw new IOException("Output destination could not be opened");
-                out.write(png);
-                out.flush();
-                Toast.makeText(this, "Saved 3D view PNG", Toast.LENGTH_LONG).show();
-            } catch (Exception error) {
-                nothingSaved(uri, "3D view export failed: " + error.getMessage());
-            }
+            saveTo(uri, png, "Saved 3D view PNG", "3D view export failed");
         });
     }
 
     /** Nothing was written: takes away the empty document that the "Save to…" screen left. */
     private void nothingSaved(Uri document) {
-        sliceFiles.submit(() -> EmptyDocument.remove(getContentResolver(), document));
+        if (importExecutor.isShutdown() || sliceFiles.isShutdown()) {
+            OtherApps.tidy(getContentResolver(), document);
+            return;
+        }
+        // In line after whatever may still be about to write it.
+        importExecutor.submit(() -> sliceFiles.submit(() -> OtherApps.tidy(getContentResolver(), document)));
     }
 
     private void nothingSaved(Uri document, String why) {
@@ -6045,11 +6135,9 @@ public final class MainActivity extends Activity {
         }
         final boolean printable = canPrint(slice);
         exportingTo = uri;
-        withPackage("Export  ·  checking and writing the file…", "Export failed", artifact -> {
-            try (java.io.OutputStream output = replace(uri)) {
-                PackageFile.copy(artifact, output);
-            }
-        }, artifact -> Toast.makeText(this, printable ? "Exported .gcode.3mf" : PrintMark.SAVED, Toast.LENGTH_LONG).show());
+        withPackage("Export  ·  checking and writing the file…", "Export failed", artifact ->
+                OtherApps.save(getContentResolver(), uri, output -> PackageFile.copy(artifact, output)), artifact ->
+                Toast.makeText(this, printable ? "Exported .gcode.3mf" : PrintMark.SAVED, Toast.LENGTH_LONG).show());
     }
 
     private void showRecipe() {
@@ -6640,6 +6728,7 @@ public final class MainActivity extends Activity {
         final long transferId = batchTransferIds.incrementAndGet();
         activeBatchTransferId = transferId;
         batchTransferring = true;
+        transferTo = destination;
         status.setText("Batch  ·  validating portable archive…");
         refreshActions();
         activeBatchTransfer = importExecutor.submit(() -> {
@@ -6650,18 +6739,12 @@ public final class MainActivity extends Activity {
                     output.flush();
                 }
                 BatchArtifactArchive.validate(temporary);
-                try (java.io.OutputStream output = replace(destination);
-                     java.io.InputStream input = new java.io.FileInputStream(temporary)) {
-                    if (output == null) throw new IOException("The batch destination could not be opened");
-                    byte[] buffer = new byte[32 * 1024];
-                    int read;
-                    while ((read = input.read(buffer)) != -1) if (read > 0) output.write(buffer, 0, read);
-                    output.flush();
-                }
+                OtherApps.save(getContentResolver(), destination, temporary);
                 mainHandler.post(() -> {
                     if (transferId != activeBatchTransferId || isFinishing()) return;
                     batchTransferring = false;
                     activeBatchTransfer = null;
+                    transferTo = null;
                     status.setText("Batch  ·  portable archive saved");
                     refreshActions();
                     Toast.makeText(this, batchPrintable() ? "Exported all plates" : PrintMark.SAVED, Toast.LENGTH_LONG).show();
@@ -6671,6 +6754,7 @@ public final class MainActivity extends Activity {
                     if (transferId != activeBatchTransferId || isFinishing()) return;
                     batchTransferring = false;
                     activeBatchTransfer = null;
+                    transferTo = null;
                     status.setText(model == null ? "Import a model to begin" : "Prepare  ·  " + model.displayName);
                     refreshActions();
                     nothingSaved(destination, "Batch export failed: " + JobFailure.reason(error));
@@ -6977,6 +7061,7 @@ public final class MainActivity extends Activity {
         final long transferId = projectTransferIds.incrementAndGet();
         activeProjectTransferId = transferId;
         projectTransferring = true;
+        transferTo = destination;
         status.setText("Project  ·  saving portable archive…");
         refreshActions();
         activeProjectTransfer = importExecutor.submit(() -> {
@@ -6988,18 +7073,16 @@ public final class MainActivity extends Activity {
                 int droppedSteps;
                 try (java.io.OutputStream output = new java.io.BufferedOutputStream(new java.io.FileOutputStream(built))) {
                     droppedSteps = ProjectArchive.write(output, active, plates, recipe,
-                            uri -> getContentResolver().openInputStream(uri), inventoryStore.snapshot(), thumbnail,
+                            uri -> OtherApps.open(getContentResolver(), uri), inventoryStore.snapshot(), thumbnail,
                             modelHistory, projectProfile);
                 }
-                try (java.io.OutputStream output = replace(destination)) {
-                    if (output == null) throw new IllegalArgumentException("The project destination could not be opened");
-                    java.nio.file.Files.copy(built.toPath(), output);
-                }
+                OtherApps.save(getContentResolver(), destination, built);
                 final int leftBehind = droppedSteps;
                 mainHandler.post(() -> {
                     if (transferId != activeProjectTransferId || isFinishing()) return;
                     projectTransferring = false;
                     activeProjectTransfer = null;
+                    transferTo = null;
                     try {
                         projectHistoryStore.record(historyName, destination, historyModelCount, historyPlateCount);
                     } catch (Exception ignored) {
@@ -7015,6 +7098,7 @@ public final class MainActivity extends Activity {
                     if (transferId != activeProjectTransferId || isFinishing()) return;
                     projectTransferring = false;
                     activeProjectTransfer = null;
+                    transferTo = null;
                     status.setText(model == null ? "Import a model to begin" : "Prepare  ·  " + model.displayName);
                     refreshActions();
                     nothingSaved(destination, "Project save failed: " + JobFailure.reason(error));
@@ -7025,9 +7109,25 @@ public final class MainActivity extends Activity {
         });
     }
 
+    /** The place a project or an export goes to may never answer, so waiting for it can be given up. */
+    private void cancelTransfer() {
+        activeProjectTransferId = projectTransferIds.incrementAndGet();
+        activeBatchTransferId = batchTransferIds.incrementAndGet();
+        if (activeProjectTransfer != null) activeProjectTransfer.cancel(true);
+        if (activeBatchTransfer != null) activeBatchTransfer.cancel(true);
+        activeProjectTransfer = null;
+        activeBatchTransfer = null;
+        projectTransferring = false;
+        batchTransferring = false;
+        if (transferTo != null) nothingSaved(transferTo);
+        transferTo = null;
+        status.setText(model == null ? "Import a model to begin" : "Prepare  ·  " + model.displayName);
+        refreshActions();
+    }
+
     private InputStream openArchive(Uri source) throws IOException {
         try {
-            return getContentResolver().openInputStream(source);
+            return OtherApps.open(getContentResolver(), source);
         } catch (SecurityException error) {
             throw new IOException("Alloy may no longer read this file. Choose it again with Open project archive.", error);
         }
@@ -7039,7 +7139,6 @@ public final class MainActivity extends Activity {
                 Toast.makeText(this, "Finish the current operation first", Toast.LENGTH_SHORT).show();
             return;
         }
-        final String historyName = displayName(source);
         final long transferId = projectTransferIds.incrementAndGet();
         activeProjectTransferId = transferId;
         projectTransferring = true;
@@ -7049,10 +7148,12 @@ public final class MainActivity extends Activity {
             try (InputStream input = openArchive(source)) {
                 if (input == null) throw new IllegalArgumentException("The project archive could not be opened");
                 ProjectArchive.ImportedProject imported = ProjectArchive.read(input, new java.io.File(getFilesDir(), "projects"));
+                final String historyName = displayName(source);
                 mainHandler.post(() -> {
                     if (transferId != activeProjectTransferId || isFinishing()) return;
                     projectTransferring = false;
                     activeProjectTransfer = null;
+                    transferTo = null;
                     status.setText(model == null ? "Import a model to begin" : "Prepare  ·  " + model.displayName);
                     refreshActions();
                     offerImportedProject(imported, historyName, source);
@@ -7062,6 +7163,7 @@ public final class MainActivity extends Activity {
                     if (transferId != activeProjectTransferId || isFinishing()) return;
                     projectTransferring = false;
                     activeProjectTransfer = null;
+                    transferTo = null;
                     status.setText(model == null ? "Import a model to begin" : "Prepare  ·  " + model.displayName);
                     refreshActions();
                     Toast.makeText(this, "Project open failed: " + JobFailure.reason(error), Toast.LENGTH_LONG).show();
@@ -7644,7 +7746,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (projectTransferring || batchTransferring) {
-            Toast.makeText(this, projectTransferring ? "Project file transfer is still running" : "Batch export is still running", Toast.LENGTH_SHORT).show();
+            cancelTransfer();
             return;
         }
         if (batchSlicing) {

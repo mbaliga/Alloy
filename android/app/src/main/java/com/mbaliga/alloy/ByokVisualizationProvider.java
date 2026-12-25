@@ -37,7 +37,8 @@ public final class ByokVisualizationProvider implements VisualizationProvider {
             connection = (HttpURLConnection) url.openConnection();
             connection.setRequestMethod("POST");
             connection.setConnectTimeout(15_000);
-            connection.setReadTimeout(90_000);
+            // A detailed edit takes a model minutes.
+            connection.setReadTimeout(240_000);
             // Never let the platform follow a provider redirect to HTTP (or
             // to an unreviewed host) with the bearer key and rendered model
             // reference still attached. A BYOK endpoint must be explicit.
@@ -51,14 +52,14 @@ public final class ByokVisualizationProvider implements VisualizationProvider {
                 part(output, boundary, "prompt", null, request.prompt.getBytes(StandardCharsets.UTF_8));
                 part(output, boundary, "size", null, "1024x1024".getBytes(StandardCharsets.UTF_8));
                 part(output, boundary, "n", null, "1".getBytes(StandardCharsets.UTF_8));
-                part(output, boundary, "response_format", null, "b64_json".getBytes(StandardCharsets.UTF_8));
+                // No response_format: current image models refuse it, and those that know it answer with an address, which parse() follows.
                 part(output, boundary, "image", "alloy-reference.png", request.referencePng);
                 output.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.US_ASCII));
             }
             int code = connection.getResponseCode();
             InputStream body = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
             String payload = readText(body, MAX_RESPONSE_BYTES);
-            if (code < 200 || code >= 300) throw new IOException("Visualization endpoint returned HTTP " + code + ": " + compact(payload));
+            if (code < 200 || code >= 300) throw new IOException("the service answered with error " + code + ". " + compact(reason(payload)));
             return parse(payload);
         } catch (java.net.MalformedURLException error) {
             throw new IOException("Visualization endpoint is invalid", error);
@@ -133,8 +134,20 @@ public final class ByokVisualizationProvider implements VisualizationProvider {
         connection.setInstanceFollowRedirects(false);
     }
 
+    /** What a service says went wrong, without the JSON around it. */
+    private static String reason(String payload) {
+        try {
+            JSONObject root = new JSONObject(payload);
+            JSONObject error = root.optJSONObject("error");
+            String said = error == null ? root.optString("error", root.optString("message", "")) : error.optString("message", "");
+            return said.trim().isEmpty() ? payload : said;
+        } catch (org.json.JSONException plain) {
+            return payload;
+        }
+    }
+
     private static String compact(String value) {
-        if (value == null) return "no error body";
+        if (value == null || value.trim().isEmpty()) return "It gave no reason.";
         String normalized = value.replaceAll("\\s+", " ").trim();
         return normalized.length() > 300 ? normalized.substring(0, 300) : normalized;
     }

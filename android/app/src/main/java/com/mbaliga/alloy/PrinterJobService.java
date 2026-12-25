@@ -33,6 +33,7 @@ public final class PrinterJobService extends Service {
     public static final String EXTRA_DETAIL = "detail";
     public static final String EXTRA_PROGRESS = "progress";
     public static final String EXTRA_PHASE = "phase";
+    public static final String EXTRA_REFUSED = "refused";
 
     private static final String CHANNEL_ID = "printer_jobs";
     private static final int NOTIFICATION_ID = 701;
@@ -254,9 +255,15 @@ public final class PrinterJobService extends Service {
             PrinterTransport.PrinterTarget target = target(job);
             PrinterTransport.Artifact artifact = artifact(job);
             jobStore.update(PrinterTransport.State.CANCEL_REQUESTED, "Stop command requested", job.remotePath);
-            active.cancel(target, (state, detail) -> onTransportState(jobId, target, artifact, state, detail, null));
+            active.cancel(target, (state, detail) -> {
+                if (state == PrinterTransport.State.FAILED) failJob(jobId, "The print could not be stopped from here: " + detail);
+                else onTransportState(jobId, target, artifact, state, detail, null);
+            });
         } catch (Exception error) {
-            failJob(jobId, "Print cancellation failed: " + safeMessage(error));
+            PrinterJobStore.Job now = jobStore.load();
+            if (now != null && now.state == PrinterTransport.State.CANCEL_REQUESTED)
+                failJob(jobId, "Print cancellation failed: " + safeMessage(error));
+            else refused(jobId, "Print cancellation failed: " + safeMessage(error));
         }
     }
 
@@ -288,12 +295,14 @@ public final class PrinterJobService extends Service {
         try {
             PrinterTransport.PrinterTarget target = target(job);
             PrinterTransport.Artifact artifact = artifact(job);
-            if (pause) active.pause(target, (state, detail) -> onTransportState(
-                    jobId, target, artifact, state, detail, job.remotePath));
-            else active.resume(target, (state, detail) -> onTransportState(
-                    jobId, target, artifact, state, detail, job.remotePath));
+            PrinterTransport.Callback answer = (state, detail) -> {
+                if (state == PrinterTransport.State.FAILED) refused(jobId, detail);
+                else onTransportState(jobId, target, artifact, state, detail, job.remotePath);
+            };
+            if (pause) active.pause(target, answer);
+            else active.resume(target, answer);
         } catch (Exception error) {
-            failJob(jobId, (pause ? "Print pause" : "Print resume") + " failed: " + safeMessage(error));
+            refused(jobId, (pause ? "Print pause" : "Print resume") + " failed: " + safeMessage(error));
         }
     }
 
@@ -323,14 +332,21 @@ public final class PrinterJobService extends Service {
         }
     }
 
+    /** A request that never reached the printer. The print goes on as it was, and so does watching it. */
+    private void refused(String jobId, String detail) {
+        PrinterJobStore.Job current = jobStore.load();
+        if (current != null && jobId.equals(current.jobId)) publish(jobId, current.state, detail, -1, "", true);
+    }
+
     private void failJob(String jobId, String detail) {
         PrinterJobStore.Job current = jobStore.load();
         if (current != null && jobId.equals(current.jobId) && current.state != PrinterTransport.State.RECOVERY_REQUIRED
                 && current.state != PrinterTransport.State.FAILED && current.state != PrinterTransport.State.COMPLETED
                 && current.state != PrinterTransport.State.CANCELLED) {
-            jobStore.update(PrinterTransport.State.FAILED, detail, current.remotePath);
-        }
-        publish(jobId, PrinterTransport.State.FAILED, detail, -1, "");
+            PrinterTransport.State now = current.mayBePrinting() ? PrinterTransport.State.RECOVERY_REQUIRED : PrinterTransport.State.FAILED;
+            jobStore.update(now, detail, current.remotePath);
+            publish(jobId, now, detail, -1, "");
+        } else publish(jobId, PrinterTransport.State.FAILED, detail, -1, "");
         finishWorker(jobId);
     }
 
@@ -376,13 +392,18 @@ public final class PrinterJobService extends Service {
     }
 
     private void publish(String jobId, PrinterTransport.State state, String detail, int progress, String phase) {
+        publish(jobId, state, detail, progress, phase, false);
+    }
+
+    private void publish(String jobId, PrinterTransport.State state, String detail, int progress, String phase, boolean refused) {
         if (state != null) updateNotification(state.name(), detail == null ? "" : detail);
         Intent event = new Intent(ACTION_STATUS).setPackage(getPackageName())
                 .putExtra(EXTRA_JOB_ID, jobId == null ? "" : jobId)
                 .putExtra(EXTRA_STATE, state == null ? PrinterTransport.State.FAILED.name() : state.name())
                 .putExtra(EXTRA_DETAIL, detail == null ? "" : detail)
                 .putExtra(EXTRA_PROGRESS, progress)
-                .putExtra(EXTRA_PHASE, phase == null ? "" : phase);
+                .putExtra(EXTRA_PHASE, phase == null ? "" : phase)
+                .putExtra(EXTRA_REFUSED, refused);
         sendBroadcast(event);
     }
 

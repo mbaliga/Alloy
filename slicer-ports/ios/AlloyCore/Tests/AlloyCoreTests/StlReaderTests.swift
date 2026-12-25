@@ -30,6 +30,9 @@ final class StlReaderTests: XCTestCase {
     }
 
     func testRejectsInvalidAndEmpty() {
+        XCTAssertThrowsError(try StlReader.read(binaryStl([[0, 0, 0, 20, 0, 0, 0, 10, 5], [0, 0, 0, 1, .nan, 0, 0, 1, 1]]))) {
+            XCTAssertEqual($0 as? StlError, .invalidTriangle(2))
+        }
         XCTAssertThrowsError(try StlReader.read(Array("solid x\nvertex 0 0 nan\nvertex 1 1 1\nvertex 2 2 2\n".utf8))) {
             XCTAssertEqual($0 as? StlError, .invalidVertex(2))
         }

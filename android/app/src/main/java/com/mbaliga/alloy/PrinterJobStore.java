@@ -362,6 +362,12 @@ public final class PrinterJobStore {
                     || state == PrinterTransport.State.RECOVERY_REQUIRED;
         }
 
+        /** From the moment it was told to start, a printer may be printing whatever happens here. Such a job never just failed. */
+        boolean mayBePrinting() {
+            return requiresRecovery() && state != PrinterTransport.State.CONNECTING && state != PrinterTransport.State.UPLOADING
+                    && state != PrinterTransport.State.UPLOADED;
+        }
+
         public boolean isUnreadable() {
             return state == PrinterTransport.State.RECOVERY_REQUIRED && artifactSha256.length() == 0;
         }

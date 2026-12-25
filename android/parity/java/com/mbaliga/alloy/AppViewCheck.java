@@ -198,4 +198,26 @@ public final class AppViewCheck {
             return MeshModel.generated("box", vertices, triangles, parts);
         }
     }
+
+    static void thePictureInAFileShowsTheSideOnScreen() throws Exception {
+        ViewCamera camera = new ViewCamera();
+        ViewCamera.Subject subject = subject(false);
+        // So far away that nothing is larger for being near: then the picture and the screen differ in size only.
+        subject.distance = 5_000f;
+        for (float[] side : new float[][]{{-0.55f, 0.55f}, {0f, 0f}, {2.4f, -0.9f}, {-3f, 1.2f}}) {
+            camera.look(side[0], side[1]);
+            float[] middle = spot(camera, subject, subject.centerX, subject.centerY, subject.centerZ);
+            for (float[] point : new float[][]{{9f, 0f, 0f}, {0f, 9f, 0f}, {0f, 0f, 9f}, {-4f, 7f, 3f}}) {
+                float[] there = spot(camera, subject, subject.centerX + point[0], subject.centerY + point[1], subject.centerZ + point[2]);
+                float[] seen = ViewCamera.seenFrom(camera.yaw(), camera.pitch(), point[0], point[1], point[2]);
+                float size = HEIGHT / 2f / (5_000f * (float) Math.tan(Math.toRadians(subject.fieldOfView) / 2d));
+                near(there[0] - middle[0], seen[0] * size, 0.05f, "to the right");
+                near(middle[1] - there[1], seen[1] * size, 0.05f, "up");
+                ViewCamera.Subject close = subject(false);
+                float depth = spot(camera, close, close.centerX + point[0], close.centerY + point[1], close.centerZ + point[2])[2]
+                        - spot(camera, close, close.centerX, close.centerY, close.centerZ)[2];
+                if (Math.abs(seen[2]) > 1f) require(seen[2] > 0f == depth < 0f, "nearer to the eye");
+            }
+        }
+    }
 }

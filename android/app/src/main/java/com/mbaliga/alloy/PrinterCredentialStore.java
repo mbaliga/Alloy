@@ -74,9 +74,20 @@ public final class PrinterCredentialStore {
         }
     }
 
+    /** Whether anything is kept here, also when this phone can no longer read it. */
+    public boolean isSaved() { return preferences.contains(IV) || preferences.contains(ENCRYPTED); }
+
+    /** Takes away what is kept, and the key it was kept with. */
     public void clear() {
         if (!preferences.edit().remove(IV).remove(ENCRYPTED).commit())
-            throw new IllegalStateException("Could not clear encrypted printer credentials");
+            throw new IllegalStateException("The phone could not remove it. Try again.");
+        try {
+            KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+            store.load(null);
+            store.deleteEntry(KEY_ALIAS);
+        } catch (Exception ignored) {
+            // Without what it was for, the key opens nothing. The next save uses it or makes a new one.
+        }
     }
 
     private SecretKey key() throws GeneralSecurityException {

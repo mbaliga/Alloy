@@ -89,9 +89,6 @@ public final class ModelBundleExtractor {
     /** Limits are injectable only within this package so edge cases can be tested without huge fixtures. */
     static ArrayList<Extracted> extract(java.io.File appFilesDir, InputStream input,
                                         int maxModels, long maxEntryBytes, long maxTotalBytes) throws IOException {
-        // Serialize bundle rollback with cache writers so failed imports cannot
-        // remove a content-addressed model another operation has just reused.
-        synchronized (ModelStore.class) {
         if (appFilesDir == null || input == null) throw new IllegalArgumentException("model bundle inputs are required");
         if (maxModels < 1 || maxEntryBytes < 1 || maxTotalBytes < 1)
             throw new IllegalArgumentException("model bundle limits must be positive");
@@ -99,7 +96,6 @@ public final class ModelBundleExtractor {
         ArrayList<Extracted> result = new ArrayList<>();
         long[] totalBytes = {0L};
         int entries = 0;
-        boolean projectArchive = false;
         try (ZipInputStream zip = new ZipInputStream(input, ZipNames.LENIENT)) {
             ZipEntry entry;
             byte[] buffer = new byte[32 * 1024];
@@ -108,8 +104,8 @@ public final class ModelBundleExtractor {
                 boolean macCompanion = isMacCompanion(path);
                 if (++entries > MAX_ENTRIES) throw new IOException("Model bundle has too many files");
                 String lowerPath = path.toLowerCase(Locale.US);
-                if (lowerPath.equals("alloy-project.json") || lowerPath.endsWith("/alloy-project.json"))
-                    projectArchive = true;
+                if (lowerPath.equals(ProjectArchive.MANIFEST) || lowerPath.equals("alloy-project.json") || lowerPath.endsWith("/alloy-project.json"))
+                    throw new IOException("This is an Alloy project archive; use Open project archive");
 
                 boolean modelEntry = !entry.isDirectory() && !macCompanion && isSupportedMesh(path);
                 BoundedEntryInputStream bounded =
@@ -129,8 +125,6 @@ public final class ModelBundleExtractor {
                 }
                 zip.closeEntry();
             }
-            if (projectArchive)
-                throw new IOException("This is an Alloy project archive; use Open project archive");
         } catch (IOException | RuntimeException failure) {
             deleteMaterialized(result);
             throw failure;
@@ -138,16 +132,10 @@ public final class ModelBundleExtractor {
 
         if (result.isEmpty()) throw new IOException("ZIP contains no STL, OBJ, 3MF or STEP model");
         return result;
-    
-        }
     }
 
     private static void deleteMaterialized(ArrayList<Extracted> extracted) {
-        for (Extracted item : extracted) {
-            if (item.materialized != null && item.materialized.cacheEntryCreated
-                    && item.materialized.file != null && item.materialized.file.exists())
-                item.materialized.file.delete();
-        }
+        for (Extracted item : extracted) ModelStore.takeBack(item.materialized);
         extracted.clear();
     }
 

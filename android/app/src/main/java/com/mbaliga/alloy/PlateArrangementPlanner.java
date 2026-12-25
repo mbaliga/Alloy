@@ -18,7 +18,7 @@ import java.util.List;
 public final class PlateArrangementPlanner {
     private static final float EPSILON = 0.0001f;
     /** As many as PlateStore.MAX_MODELS; written out because this file is also built on its own. */
-    private static final int MAX_PARTS = 64;
+    static final int MAX_PARTS = 64;
 
     private PlateArrangementPlanner() { }
 

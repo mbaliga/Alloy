@@ -44,7 +44,7 @@ class AppJavaTest(unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"), done.stderr)
 
 
-for _name in ("AppFilesCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck", "AppPlacementCheck", "AppPrintCheck", "AppPrinterCheck", "AppViewCheck", "AppJobsCheck", "AppRouteCheck", "AppImportCheck", "AppSupportCheck", "AppWallCheck"):
+for _name in ("AppFilesCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck", "AppPlacementCheck", "AppPrintCheck", "AppPrinterCheck", "AppViewCheck", "AppJobsCheck", "AppRouteCheck", "AppImportCheck", "AppSupportCheck", "AppWallCheck", "AppWaitCheck", "AppRoundTripCheck"):
     for _check in java_checks(_name):
         _words = re.sub(r"([A-Z0-9]+)", r"_\1", _check).lower()
         setattr(AppJavaTest, f"test_{_words}", lambda self, name=_name, check=_check: self.run_check(name, check))
@@ -116,6 +116,60 @@ class SourceRulesTest(unittest.TestCase):
                 opened += 1
                 self.assertTrue(call.endswith('"wt"'), f"{path.name}: openOutputStream({call}) keeps the end of a longer file")
         self.assertGreater(opened, 0)
+
+    def test_nothing_waits_in_line_behind_another_app_or_a_server(self):
+        text = (JAVA / "MainActivity.java").read_text(encoding="utf-8")
+        for call in re.finditer(r"getContentResolver\(\)\.(openInputStream|openOutputStream|openFileDescriptor|query|getType)\(([^,()]*)", text):
+            if call[2] == "materialized.uri":  # A file of Alloy's own.
+                continue
+            before = text[:call.start()]
+            self.assertGreater(before.rfind("OtherApps.askFor("), len(before) - 220, call[0])
+        for lane in ("importExecutor", "sliceFiles"):
+            for block in re.findall(lane + r"\.submit\(\(\) -> \{(.*?)\n        \}\);", text, re.S):
+                for server in ("ByokVisualizationProvider(", "inspectCertificateFingerprint("):
+                    self.assertNotIn(server, block)
+        store = (JAVA / "ModelStore.java").read_text(encoding="utf-8")
+        self.assertNotRegex(store, r"synchronized Materialized materialize")
+        self.assertNotIn("synchronized (ModelStore.class)", (JAVA / "ModelBundleExtractor.java").read_text(encoding="utf-8"))
+        # Whatever is under way can be given up from the bar and with Back.
+        methods = dict(java_methods(JAVA / "MainActivity.java"))
+        for name in ("refreshActions", "onBackPressed"):
+            self.assertIn("cancelTransfer()", methods[name], name)
+        self.assertIn("nothingSaved(transferTo)", methods["cancelTransfer"])
+
+    def test_a_tap_finds_what_is_drawn(self):
+        surface = dict(java_methods(JAVA / "GlesViewportSurface.java"))
+        self.assertRegex(surface["hitTest"], r"toolpathOnly \|\|[^;]*return -1;")
+        self.assertIn("partsApart() ? presentationExplodeOffsets(", surface["hitTest"])
+        self.assertIn("partsApart() ? presentationExplodeOffsets(", (JAVA / "GlesViewportSurface.java").read_text(encoding="utf-8").split("void uploadMesh(")[1])
+
+    def test_the_picture_in_a_file_is_painted_from_the_back_to_the_front(self):
+        drawing = dict(java_methods(JAVA / "GlesViewportSurface.java"))["drawThumbnail"]
+        self.assertEqual(drawing.count("ViewCamera.seenFrom(yaw, pitch,"), 2)
+        self.assertIn("order.sort((a, b) -> Float.compare(avgDepth(z, current.triangles, a), avgDepth(z, current.triangles, b)))", drawing)
+
+    def test_pages_that_fill_the_screen_stay_clear_of_its_bars(self):
+        text = (JAVA / "MainActivity.java").read_text(encoding="utf-8")
+        for full in re.finditer(r"\.setLayout\(-1, -1\)", text):
+            method = text[text.rfind("\n    private ", 0, full.start()):full.end() + 120]
+            self.assertTrue("clearOfBars(" in method or "enterPresentationMode(window)" in method, method[:80])
+
+    def test_the_field_guide_does_not_read_its_pictures_with_every_letter(self):
+        methods = dict(java_methods(JAVA / "MainActivity.java"))
+        self.assertNotIn("BitmapFactory", methods["addLearnArtwork"])
+        self.assertIn("learnPictures.get(asset)", methods["learnPicture"])
+
+    def test_what_is_saved_about_a_printer_or_a_service_can_be_removed(self):
+        methods = dict(java_methods(JAVA / "MainActivity.java"))
+        self.assertIn("forgetPrinter(", methods["showPrinterPairing"])
+        self.assertIn("credentialStore.clear()", methods["forgetPrinter"])
+        self.assertIn("visualizationCredentialStore.clear()", methods["showVisualization"])
+        # A saved key is looked at only together with the address it is about to go to.
+        reuse = methods["showVisualization"]
+        self.assertLess(reuse.index("saved.isFor(endpoint"), reuse.index("key = saved.apiKey"))
+        # Another printer does not start with the code and the certificate of the one before.
+        for field in ("accessCode", "fingerprint"):
+            self.assertIn(f'{field}.setText("")', methods["showDiscoveredPrinters"])
 
     def test_the_screen_leaves_reading_and_checking_sliced_files_to_other_threads(self):
         text = (JAVA / "MainActivity.java").read_text(encoding="utf-8")
@@ -428,6 +482,15 @@ class SourceRulesTest(unittest.TestCase):
                 found += 1
                 self.assertNotIn("GCMParameterSpec", call, path.name)
         self.assertEqual(found, 2)
+
+    def test_a_request_the_printer_never_got_does_not_end_the_print(self):
+        methods = dict(java_methods(JAVA / "PrinterJobService.java"))
+        self.assertIn("mayBePrinting() ? PrinterTransport.State.RECOVERY_REQUIRED", methods["failJob"])
+        self.assertNotIn("failJob(", methods["controlJob"])
+        self.assertIn("if (state == PrinterTransport.State.FAILED) refused(", methods["controlJob"])
+        self.assertIn("if (state == PrinterTransport.State.FAILED) failJob(", methods["cancelJob"])
+        self.assertNotIn("finishWorker(", methods["refused"])
+        self.assertIn("EXTRA_REFUSED", (JAVA / "MainActivity.java").read_text(encoding="utf-8"))
 
     def test_jobs_say_so_when_memory_runs_out(self):
         for name in ("SliceJobService", "BatchSliceJobService", "SliceJobController", "BatchSliceJobController"):

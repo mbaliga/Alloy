@@ -146,20 +146,31 @@ final class PartPlacement {
             while (bodies[with] != bodies[part] || !same(now.get(with), now.get(part))) with++;
             together[part] = with;
         }
+        // The planner numbers what it packs from 0, and there may be more pieces than it has numbers.
         ArrayList<PlateArrangementPlanner.Part> units = new ArrayList<>();
+        ArrayList<Integer> parts = new ArrayList<>();
+        final float roomX = bedX - margin * 2f, roomY = bedY - margin * 2f;
         for (int part = 0; part < together.length; part++) {
             if (together[part] != part) continue;
             float[] box = turned(base, bodies, together, part, now.get(part), now.get(part).rotationDegrees);
-            units.add(new PlateArrangementPlanner.Part(part, box[2] - box[0], box[3] - box[1]));
+            float width = box[2] - box[0], depth = box[3] - box[1];
+            if (Math.max(width, depth) > Math.max(roomX, roomY) + 0.0001f || Math.min(width, depth) > Math.min(roomX, roomY) + 0.0001f)
+                throw new IOException(String.format(java.util.Locale.US, "“%s” is %.0f × %.0f mm, and between the margins the plate has room for %.0f × %.0f mm.",
+                        base.parts[part].name, Math.ceil(width), Math.ceil(depth), Math.floor(roomX), Math.floor(roomY)));
+            units.add(new PlateArrangementPlanner.Part(units.size(), width, depth));
+            parts.add(part);
         }
+        if (units.size() > PlateArrangementPlanner.MAX_PARTS)
+            throw new IOException("These are " + units.size() + " parts. Alloy arranges up to " + PlateArrangementPlanner.MAX_PARTS + "; spread them over several plates.");
         ArrayList<MeshModel.PartTransform> next = new ArrayList<>(now);
-        for (PlateArrangementPlanner.Placement place : PlateArrangementPlanner.plan(units, bedX - margin * 2f, bedY - margin * 2f, margin)) {
-            MeshModel.PartTransform t = now.get(place.sourceIndex);
+        for (PlateArrangementPlanner.Placement place : PlateArrangementPlanner.plan(units, roomX, roomY, margin)) {
+            final int unit = parts.get(place.sourceIndex);
+            MeshModel.PartTransform t = now.get(unit);
             float rotation = MeshModel.withinOneTurn(t.rotationDegrees + place.rotationDegrees);
-            float[] box = turned(base, bodies, together, place.sourceIndex, t, rotation);
+            float[] box = turned(base, bodies, together, unit, t, rotation);
             MeshModel.PartTransform moved = new MeshModel.PartTransform(t.scale, rotation, t.tiltXDegrees, t.tiltYDegrees,
                     margin + place.x + place.width / 2f - (box[0] + box[2]) / 2f, margin + place.y + place.depth / 2f - (box[1] + box[3]) / 2f);
-            for (int part = 0; part < together.length; part++) if (together[part] == place.sourceIndex) next.set(part, moved);
+            for (int part = 0; part < together.length; part++) if (together[part] == unit) next.set(part, moved);
         }
         return next;
     }

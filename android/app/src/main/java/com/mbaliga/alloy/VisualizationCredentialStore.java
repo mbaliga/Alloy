@@ -65,9 +65,20 @@ public final class VisualizationCredentialStore {
         }
     }
 
+    /** Whether anything is kept here, also when this phone can no longer read it. */
+    public boolean isSaved() { return preferences.contains(IV) || preferences.contains(ENCRYPTED); }
+
+    /** Takes away what is kept, and the key it was kept with. */
     public void clear() {
         if (!preferences.edit().remove(IV).remove(ENCRYPTED).commit())
-            throw new IllegalStateException("Could not clear visualization credentials");
+            throw new IllegalStateException("The phone could not remove it. Try again.");
+        try {
+            KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+            store.load(null);
+            store.deleteEntry(KEY_ALIAS);
+        } catch (Exception ignored) {
+            // Without what it was for, the key opens nothing. The next save uses it or makes a new one.
+        }
     }
 
     private SecretKey key() throws GeneralSecurityException {
@@ -123,6 +134,18 @@ public final class VisualizationCredentialStore {
             } catch (java.net.URISyntaxException error) { throw new IllegalArgumentException("Visualization endpoint is invalid", error); }
             return normalized;
         }
+
+        /** The host a key would be sent to, with its port. */
+        private static String address(String endpoint) {
+            java.net.URI uri = java.net.URI.create(endpoint(endpoint));
+            int port = uri.getPort() == -1 ? 443 : uri.getPort();
+            return uri.getScheme().toLowerCase(java.util.Locale.US) + "://" + uri.getHost().toLowerCase(java.util.Locale.US) + ":" + port;
+        }
+
+        /** Whether the key of these credentials may go to an endpoint: only to the server it was entered for. */
+        boolean isFor(String endpoint) { return address(this.endpoint).equals(address(endpoint)); }
+
+        String host() { return java.net.URI.create(endpoint).getHost(); }
 
         private static String text(String value, String label, int max) {
             String normalized = value == null ? "" : value.trim();

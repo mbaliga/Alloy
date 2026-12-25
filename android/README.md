@@ -41,7 +41,8 @@ The repository now contains a runnable Android application. It can:
 - require an explicit SHA-256 leaf-certificate pin before physical upload/start is exposed, while keeping read-only LAN probing available during pairing;
 - persist the discovered Bambu model code and refuse the A1 Mini profile at the physical-send boundary unless model `N1` (A1 Mini) is confirmed;
 - discover Bambu printers through a bounded read-only local SSDP scan, with manual host entry retained for VLANs and networks that block discovery;
-- import one or more user-owned Bambu machine/process/filament JSON presets from the phone, or a resolved Bambu `project_settings.config` export, resolve selected inheritance chains, persist the normalized profile privately, and project only bounded allowlisted scalar settings into the native slicer;
+- forget a paired printer, or a saved key for generated pictures, and ask for the key again when the service address changes to another scheme, host or port;
+- import one or more user-owned Bambu machine/process/filament JSON presets from the phone, or a resolved Bambu `project_settings.config` export, or a profile Alloy exported itself; recognise a preset its user saved, which carries no type, by its settings ID, resolve selected inheritance chains, persist the normalized profile privately, and project only bounded allowlisted scalar settings into the native slicer;
 - review the active profile, export the normalized Alloy profile JSON for backup or handoff, or reset an imported override to the bundled A1 Mini profile without touching projects, models, plates, or inventory;
 - remember the selected model and recipe locally so a phone-only session can be resumed; and
 - recover a missing or invalid saved document into the local inspectable showcase without deleting the saved project checkpoint;

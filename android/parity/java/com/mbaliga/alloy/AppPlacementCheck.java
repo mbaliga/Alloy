@@ -377,4 +377,30 @@ public final class AppPlacementCheck {
         for (int part : new int[]{0, 2, 3, 4}) require(!arranged.partBounds(1).intersects(arranged.partBounds(part), 0f), "the cap lies on part " + part);
         sameSize(new float[]{24, 40, 15}, new float[]{size(arranged, 2, 5)[0], size(arranged, 2, 5)[1], size(arranged, 2, 5)[2]}, "the rest");
     }
+
+    static void whatCannotBeArrangedIsSaidInWords() throws Exception {
+        String said = "";
+        try { PartPlacement.arranged(parts(new float[]{0, 40, 0, 40, 0, 20}, new float[]{50, 80, 0, 178, 0, 5}), UPRIGHT, new ArrayList<>(), 180f, 180f, 2f); }
+        catch (java.io.IOException refused) { said = refused.getMessage(); }
+        require(said.contains("“Part 2” is 30 × 178 mm") && said.contains("176 × 176"), said);
+        // A solid of many pieces beside another one: two things to arrange, whatever the numbers of the pieces.
+        MeshModel peg = ModelWorkbench.create(ModelWorkbench.Primitive.CYLINDER, "peg", 30f, 30f, 10f);
+        ArrayList<Float> vertices = new ArrayList<>();
+        ArrayList<Integer> triangles = new ArrayList<>();
+        ArrayList<MeshModel.Part> pieces = new ArrayList<>();
+        for (float value : peg.vertices) vertices.add(value);
+        for (int corner : peg.triangles) triangles.add(corner);
+        for (int triangle = 0; triangle < peg.triangles.length / 3; triangle++) pieces.add(new MeshModel.Part("skin " + triangle, triangle, 1));
+        AppFilesCheck.solid(vertices, triangles, 0, 20, 0, 20, 0, 20);
+        pieces.add(new MeshModel.Part("box", peg.triangles.length / 3, 12));
+        require(pieces.size() > 65, "more pieces than the planner has numbers: " + pieces.size());
+        MeshModel source = MeshModel.generated("peg and box", vertices, triangles, pieces);
+        MeshModel arranged = place(source, UPRIGHT, PartPlacement.arranged(source, UPRIGHT, new ArrayList<>(), 180f, 180f, 2f));
+        AppFilesCheck.near(54f, arranged.maxX, 0.5f, "a peg and a box in a row");
+        float[][] many = new float[70][];
+        for (int part = 0; part < many.length; part++) many[part] = new float[]{part * 3f, part * 3f + 1f, 0, 1, 0, 1};
+        try { PartPlacement.arranged(parts(many), UPRIGHT, new ArrayList<>(), 180f, 180f, 2f); said = ""; }
+        catch (java.io.IOException refused) { said = refused.getMessage(); }
+        require(said.contains("70 parts") && said.contains("64"), said);
+    }
 }

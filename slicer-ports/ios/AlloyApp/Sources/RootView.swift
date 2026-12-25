@@ -30,7 +30,9 @@ struct ModelsView: View {
         NavigationStack {
             List {
                 Section { HonestyBanner() }
-                if let e = vm.importError { Section { Text(e).foregroundColor(.red) } }
+                if !vm.importErrors.isEmpty {
+                    Section("Not opened") { ForEach(Array(vm.importErrors.enumerated()), id: \.offset) { Text($0.element).foregroundColor(.red) } }
+                }
                 ForEach(vm.session.models) { m in
                     VStack(alignment: .leading) {
                         Text(m.name).font(.headline)

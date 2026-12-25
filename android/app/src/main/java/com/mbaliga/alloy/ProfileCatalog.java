@@ -184,9 +184,14 @@ public final class ProfileCatalog {
      * naming another comes from the recipe in use, and the notes say what.
      */
     static Imported importPresets(Profile baseline, byte[][] documents, BundledPresets catalogue) throws IOException {
+        return importPresets(baseline, documents, catalogue, documents != null && documents.length == 1 ? "This file" : "One of the files");
+    }
+
+    /** As above; {@code one} is what a message calls a document without a name. */
+    static Imported importPresets(Profile baseline, byte[][] documents, BundledPresets catalogue, String one) throws IOException {
         if (baseline == null) throw new IllegalArgumentException("A baseline profile is required");
         if (documents == null || documents.length == 0 || documents.length > 32)
-            throw new IOException("Select one to thirty-two Bambu JSON presets");
+            throw new IOException("Choose between one and 32 files.");
         LinkedHashMap<String, Object> all = new LinkedHashMap<>();
         LinkedHashMap<String, Object> machine = new LinkedHashMap<>();
         LinkedHashMap<String, Object> process = new LinkedHashMap<>();
@@ -203,36 +208,41 @@ public final class ProfileCatalog {
         int totalBytes = 0;
         for (byte[] document : documents) {
             if (document == null || document.length == 0 || document.length > MAX_PROFILE_BYTES)
-                throw new IOException("A selected profile is empty or exceeds the 256 KB limit");
+                throw new IOException(one + " is empty or larger than 256 KB.");
             totalBytes += document.length;
-            if (totalBytes > 4 * 1024 * 1024) throw new IOException("Imported profiles exceed the size limit");
+            if (totalBytes > 4 * 1024 * 1024) throw new IOException("Together these files are too large. Choose fewer.");
             digest.update(document);
-            try {
-                JSONObject root = new JSONObject(new String(document, StandardCharsets.UTF_8));
-                String type = scalar(root.opt("type")).toLowerCase(Locale.US);
-                String name = scalar(root.opt("name"));
-                // Bambu exports the effective project as Metadata/project_settings.config.
-                // Unlike a preset, it has no type and contains the resolved scalar
-                // values directly. Accept exactly one such document so a user can
-                // share/import a project from the phone without first splitting it
-                // back into machine, process and filament presets.
-                if (type.length() == 0 && isProjectSettings(root)) {
-                    if (projectSettings != null)
-                        throw new IOException("Only one Bambu project settings document may be imported");
-                    projectSettings = root;
-                    continue;
-                }
-                roots.add(root);
-                if (!"machine".equals(type) && !"process".equals(type) && !"filament".equals(type))
-                    throw new IOException("Unsupported Bambu preset type: " + (type.length() == 0 ? "missing" : type));
-                if (name.length() == 0) throw new IOException("Bambu " + type + " preset name is missing");
-                String identity = type + ":" + name;
-                if (presets.containsKey(identity))
-                    throw new IOException("Duplicate Bambu " + type + " preset: " + name);
-                presets.put(identity, root);
-            } catch (Exception error) {
-                throw new IOException("Invalid Bambu JSON preset: " + error.getMessage(), error);
+            JSONObject root = json(document, one);
+            if (isOwn(root)) {
+                if (documents.length > 1) throw new IOException(called(root, one)
+                        + " is a whole Alloy profile, with a printer, print settings and a filament of its own. Open it without other files.");
+                return ownProfile(root, document, catalogue);
             }
+            JSONObject recipe = "project".equals(scalar(root.opt("type"))) ? root.optJSONObject(GcodePackageWriter.RECIPE) : null;
+            if (recipe != null && documents.length == 1) return new Imported(ofPackage(recipe, baseline), new ArrayList<>());
+            String type = presetType(root);
+            // Bambu exports the effective project as Metadata/project_settings.config.
+            // Unlike a preset, it names a printer, a process and filaments and contains the
+            // resolved scalar values directly. Accept exactly one such document so a user can
+            // share/import a project from the phone without first splitting it
+            // back into machine, process and filament presets.
+            if (type.isEmpty() && isProjectSettings(root)) {
+                if (projectSettings != null) throw new IOException("These files hold the settings of two projects. Choose one of them.");
+                projectSettings = root;
+                continue;
+            }
+            if (!WORDS.containsKey(type)) throw new IOException(called(root, one) + " " + NOT_A_RECIPE);
+            String name = scalar(root.opt("name"));
+            if (name.isEmpty()) name = scalar(root.opt(SETTINGS_ID.get(type)));
+            if (name.isEmpty()) throw new IOException(one + " is a " + WORDS.get(type) + " without a name.");
+            try {
+                root.put("type", type);
+                root.put("name", name);
+            } catch (JSONException impossible) {
+                throw new IOException("The preset could not be read", impossible);
+            }
+            roots.add(root);
+            if (presets.put(type + ":" + name, root) != null) throw new IOException("Two of the files are the " + WORDS.get(type) + " “" + boundedText(name, type) + "”. Choose one of them.");
         }
 
         // Parents first, each preset over the one it builds on.
@@ -446,10 +456,74 @@ public final class ProfileCatalog {
         }
     }
 
+    private static final String NOT_A_RECIPE = "is not a printer, process or filament preset, the settings of a project, or a profile saved by Alloy.";
+
+    private static String called(JSONObject root, String one) {
+        String name = boundedText(scalar(root.opt("name")), "");
+        return name.isEmpty() ? one : "“" + name + "”";
+    }
+
+    private static JSONObject json(byte[] document, String one) throws IOException {
+        if (ModelBundleExtractor.isZip(new java.io.ByteArrayInputStream(document)))
+            throw new IOException(one + " is a package and not a preset. Open a model or a 3MF project with Import model, and unpack a bundle of presets first.");
+        String text = new String(document, StandardCharsets.UTF_8);
+        try {
+            return new JSONObject(text.startsWith("\uFEFF") ? text.substring(1) : text);
+        } catch (JSONException error) {
+            throw new IOException(one + " is not a preset. Those are text in JSON.", error);
+        }
+    }
+
+    /** Where a preset keeps its own name. The desktop programs leave the kind of a preset out of those their users save. */
+    private static final Map<String, String> SETTINGS_ID = new LinkedHashMap<>();
+    static { SETTINGS_ID.put("machine", "printer_settings_id"); SETTINGS_ID.put("process", "print_settings_id"); SETTINGS_ID.put("filament", "filament_settings_id"); }
+
+    /** Which kind of preset this is, or nothing when it is none. A project names one of every kind, a preset only itself. */
+    private static String presetType(JSONObject root) {
+        String given = scalar(root.opt("type")).toLowerCase(Locale.US);
+        if (!given.isEmpty() && !given.equals("project")) return given;
+        String name = scalar(root.opt("name")), found = "";
+        if ("project_settings".equalsIgnoreCase(name)) return "";
+        for (Map.Entry<String, String> id : SETTINGS_ID.entrySet()) if (root.has(id.getValue())) {
+            if (!found.isEmpty()) return "";
+            found = id.getKey();
+        }
+        return name.isEmpty() && isProjectSettings(root) ? "" : found;
+    }
+
+    /** Whether this is what {@link #serialize} wrote. */
+    private static boolean isOwn(JSONObject root) {
+        return root.has("schema_version") && root.optJSONObject("provenance") != null && root.optJSONObject("printer") != null;
+    }
+
+    private static Imported ownProfile(JSONObject root, byte[] document, BundledPresets catalogue) throws IOException {
+        try {
+            Profile saved = decodeForeign(root);
+            ArrayList<String> notes = new ArrayList<>();
+            Profile known = catalogue.whole(saved.id);
+            if (known != null && same(known, saved)) return new Imported(known, notes);
+            if (isImported(saved)) return new Imported(saved, notes);
+            // It has the name of a profile of the app and other values, from another version of the app or by hand. Under its own name those would be lost.
+            String revision = hex(MessageDigest.getInstance("SHA-1").digest(document));
+            JSONObject renamed = encode(saved).put("id", "alloy.project." + revision.substring(0, 12));
+            return new Imported(decodeForeign(renamed), notes);
+        } catch (Exception error) {
+            throw new IOException("This Alloy profile could not be read. " + JobFailure.reason(error), error);
+        }
+    }
+
+    /** Whether two profiles hold the same once they have been saved. */
+    private static boolean same(Profile one, Profile other) throws JSONException {
+        JSONObject first = encode(decodeForeign(encode(one))), second = encode(decodeForeign(encode(other)));
+        first.remove("native_settings");
+        second.remove("native_settings");
+        return one.nativeSettings.equals(other.nativeSettings) && first.toString().equals(second.toString());
+    }
+
     private static boolean isProjectSettings(JSONObject root) {
         if (root == null) return false;
         String name = scalar(root.opt("name")).toLowerCase(Locale.US);
-        return "project_settings".equals(name)
+        return "project_settings".equals(name) || "project".equalsIgnoreCase(scalar(root.opt("type"))) && root.has("printer_model")
                 || (root.has("printer_model")
                 && (root.has("default_print_profile") || root.has("default_filament_profile")
                 || root.has("printer_settings_id") || root.has("print_settings_id")
@@ -494,6 +568,21 @@ public final class ProfileCatalog {
                         && profile.nozzle == recipe.nozzle) return profile;
             }
         return fromRecipe(recipe);
+    }
+
+    /** The recipe in a package that Alloy wrote. Where it is for the printer in use, it is known as that printer. */
+    private static Profile ofPackage(JSONObject recipe, Profile current) throws IOException {
+        try {
+            Slicer.Config config = BatchSliceRequestStore.parseConfig(recipe);
+            Profile saved = fromRecipe(config);
+            if (!current.name.equals(config.printer) || current.bedX != config.bedX || current.bedY != config.bedY || current.nozzle != config.nozzle) return saved;
+            JSONObject own = encode(saved);
+            own.getJSONObject("printer").put("id", current.printerId);
+            own.getJSONObject("filament").put("id", current.filamentId).put("name", current.filamentName);
+            return decodeForeign(own);
+        } catch (JSONException | RuntimeException error) {
+            throw new IOException("The recipe in this package is damaged.", error);
+        }
     }
 
     private static Profile fromRecipe(Slicer.Config recipe) throws IOException {
@@ -801,8 +890,8 @@ public final class ProfileCatalog {
             if (!referenced.contains(type + ":" + name)) topLevel.add(candidate);
         }
         if (topLevel.size() != 1) {
-            throw new IOException("Select exactly one active " + type + " preset; the import contains "
-                    + topLevel.size() + " unrelated candidates");
+            throw new IOException("There " + (topLevel.isEmpty() ? "is no" : "are " + topLevel.size()) + " " + WORDS.get(type) + (topLevel.isEmpty() ? "" : "s")
+                    + " to use among the files. Choose one, with those it builds on.");
         }
         JSONObject selected = topLevel.get(0);
         LinkedHashMap<String, Object> result = new LinkedHashMap<>();

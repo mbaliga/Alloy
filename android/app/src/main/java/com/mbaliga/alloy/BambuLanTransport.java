@@ -1021,8 +1021,10 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
         /** Package-visible protocol seam used by deterministic Android tests. */
         static MqttPacket readMqttPacket(InputStream input) throws IOException {
             if (input == null) throw new IllegalArgumentException("MQTT input is required");
+            // Only between two messages is silence normal. Once one has begun, giving up on it would leave its rest to be read as the next.
             int header = input.read();
             if (header < 0) throw new IOException("Printer closed the MQTT connection");
+            input = new Patient(input);
             int multiplier = 1;
             long remainingLong = 0L;
             int digit;
@@ -1086,6 +1088,26 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
             byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
             if (bytes.length > 65535) throw new IOException("MQTT string is too long");
             out.write((bytes.length >> 8) & 0xff); out.write(bytes.length & 0xff); out.write(bytes);
+        }
+    }
+
+    /** Waits through the short read timeout, but not for ever. */
+    private static final class Patient extends java.io.FilterInputStream {
+        private final long deadline = System.nanoTime() + CONNECT_TIMEOUT_MS * 1_000_000L;
+        Patient(InputStream input) { super(input); }
+
+        @Override public int read() throws IOException {
+            byte[] one = new byte[1];
+            return read(one, 0, 1) < 0 ? -1 : one[0] & 0xff;
+        }
+
+        @Override public int read(byte[] target, int offset, int length) throws IOException {
+            for (;;) try {
+                return in.read(target, offset, length);
+            } catch (SocketTimeoutException slow) {
+                if (System.nanoTime() - deadline > 0L || Thread.currentThread().isInterrupted())
+                    throw new IOException("The printer stopped in the middle of a message", slow);
+            }
         }
     }
 

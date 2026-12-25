@@ -127,6 +127,8 @@ static void stlTests() {
     CHECK(!bad.ok && contains(bad.error, "invalid at line 2"));
     CHECK(!readStl(bytes("solid x\nendsolid\n")).ok);
     CHECK(!readStl(bytes("solid x\nvertex 0 0 0\nvertex 1 1 1\n")).ok);
+    auto broken = readStl(binaryStl({{0, 0, 0, 20, 0, 0, 0, 10, 5}, {0, 0, 0, 1, std::nanf(""), 0, 0, 1, 1}}));
+    CHECK(!broken.ok && contains(broken.error, "triangle 2"));
     auto trunc = binaryStl({{0, 0, 0, 1, 0, 0, 0, 1, 0}});
     trunc.resize(trunc.size() - 10);
     CHECK(!readStl(trunc).ok);
@@ -182,6 +184,18 @@ static void sessionTests() {
     PreparationSession u;
     for (int i = 0; i < 3; ++i) CHECK(u.importModel("p" + std::to_string(i) + ".stl", tri(100)).ok);
     CHECK(!u.review().ok());  // three 100x100 parts cannot share 180x180
+
+    // A model that does not fit is called by its name: the numbers of the planner start at 0 and mean nothing to people.
+    PreparationSession wide;
+    CHECK(wide.importModel("small.stl", tri(40)).ok);
+    CHECK(wide.importModel("table top.stl", bytes("solid c\nvertex 0 0 0\nvertex 200 0 0\nvertex 0 20 20\nendsolid\n")).ok);
+    CHECK_EQ(wide.review().error, std::string("table top.stl is larger than the 180 x 180 mm build plate"));
+    PreparationSession exact;
+    CHECK(exact.importModel("exact.stl", tri(180)).ok);
+    CHECK(exact.review().ok());
+    PreparationSession flat;
+    CHECK(flat.importModel("sheet.stl", bytes("solid c\nvertex 0 0 0\nvertex 0 20 0\nvertex 0 20 20\nendsolid\n")).ok);
+    CHECK(contains(flat.review().error, "sheet.stl is flat"));
     CHECK_EQ(PreparationSession().review().error, std::string("No models imported"));
 }
 
