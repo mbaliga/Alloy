@@ -12,6 +12,8 @@ export const CityLayer = L.GridLayer.extend({
     live.p.then((T) => { live.data = T; const q = el.getContext('2d'); q.setTransform(d, 0, 0, d, 0, 0); const shown = this._map ? this._map.getZoom() : c.z; drawTile(q, T, 512, Math.max(c.z, Math.min(shown, c.z + (z >= this.source.maxZoom ? 5 : 0.5))), this.colours()); done(null, el); this.fire('drawn'); }, (e) => { this.seen.delete(key); done(e, el); this.fire('missed', { error: e, key }); });
     if (this.seen.size > 160) { const old = this.seen.keys().next().value; if (old !== key) this.seen.delete(old); } return el;
   },
+  /** Draws every tile again. Leaflet's own redraw takes the map's zoom as it is, and with a zoom between two whole ones it asks for tiles that do not exist. */
+  redraw() { if (this._map) { this._removeAllTiles(); this._resetView(); } return this; },
   /** The names in view, as { text, at: LatLng, ... }, without doubles. */
   names(map) {
     const z = map.getZoom(), tz = Math.max(this.source.minZoom, Math.min(this.source.maxZoom, Math.round(z) - 1)), b = map.getBounds().pad(0.25), out = [], had = new Map(); for (const t of this.seen.values()) { if (t.z !== tz || !t.data) continue; const n = 2 ** t.z; for (const q of namesIn(t.data, z)) { const lon = ((t.x + q.p[0] / q.e) / n) * 360 - 180, m = Math.PI * (1 - (2 * (t.y + q.p[1] / q.e)) / n), at = L.latLng((Math.atan(Math.sinh(m)) * 180) / Math.PI, lon); if (!b.contains(at)) continue; const k = q.kind + q.text, was = had.get(k); if (was && (q.kind !== 'road' || was.some((w) => map.distance(w, at) < 90000 / 2 ** (z - 8)))) continue; (was || had.set(k, []).get(k)).push(at); out.push({ ...q, at, len: q.len ? q.len * 512 * 2 ** (z - 1 - t.z) : 0 }); } }
