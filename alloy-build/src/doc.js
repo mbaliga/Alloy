@@ -79,7 +79,7 @@ export const TYPES = {
 };
 
 /** A building's own id. It never changes, so what is exported keeps its ids whatever the building is called. */
-const newUid = () => [...globalThis.crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const newUid = () => [...globalThis.crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
 export function emptyDoc(name = 'Untitled') {
   return {
     app: APP, v: VERSION, uid: newUid(), name, units: 'm', params: [],

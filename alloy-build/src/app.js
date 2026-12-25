@@ -20,6 +20,8 @@ import { ask } from './ai.js';
 import { createPanels } from './panels.js';
 import { dxfAsset, imageAsset, assetId, takeAssets, checkAsset, corners, lines as dxfLines, makeTracer } from './trace.js';
 import { DxfError } from './dxf-in.js';
+import { createHistory } from '../../packages/history/src/panel.js';
+import { buildHistory, plainStep } from './history.js';
 
 const $ = (s) => document.querySelector(s), h = (tag, props = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(props)) { if (v == null || v === false) continue; if (k === 'on') for (const [n, f] of Object.entries(v)) e.addEventListener(n, f); else if (k === 'html') e.innerHTML = v; else if (k === 'text') e.textContent = v; else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v); } e.append(...kids.flat().filter((x) => x != null && x !== false)); return e; };
 const ib = (ic, label, fn, more = {}) => h('button', { type: 'button', className: 'ic', title: label, 'aria-label': label, html: icon(ic), on: { click: fn }, ...more });
@@ -27,7 +29,7 @@ const store = { get(k, d) { try { const v = localStorage.getItem('ab.' + k); ret
 
 const S = { doc: emptyDoc(), model: null, bodies: [], errors: [], undo: [], redo: [], sel: [], room: null, und: null, assets: new Map(), level: 'L0', page: 'model', plan: false, drawing: null, scale: 100, sheet: null, sun: { date: '', hour: 12, play: false }, pre: null, history: [] };
 const cfg = { provider: window.claude ? 'claude' : 'rules', key: '', model: '', base: '', sound: true, theme: 'light', stack: true, ...store.get('cfg', {}) };
-let wasm, solids, view, tools, noteT = 0; const traced = makeTracer();
+let wasm, solids, view, tools, H = null, noteT = 0; const traced = makeTracer();
 
 // ── sound: short square blips, off in Settings
 let ac; function blip(f = 660, d = 0.035) { if (!cfg.sound) return; try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); const o = ac.createOscillator(), g = ac.createGain(); o.type = 'square'; o.frequency.value = f; g.gain.value = 0.02; g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + d); o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + d); } catch (_) { /* no audio */ } }
@@ -38,23 +40,33 @@ function buildOf(doc) { const model = resolve(doc, wasm), r = solids.update(mode
 function show({ model, bodies, errors }, live) { S.model = model; S.bodies = bodies; S.errors = errors; if (!live) { S.kept = model; S.keptErrors = errors.length; } view.setLand(model.ground); view.setBodies(bodies); planView(); labels(); if (!live) refresh(); }
 /** Try ops on the building without keeping them. Returns false (and says why) when they are refused. null puts the real one back. */
 function preview(ops, quiet) {
+  if (H?.looking) return false;
   if (!ops) { if (S.pre) { S.pre = null; show(buildOf(S.doc), true); S.kept = S.model; } return false; }
   try { const { doc } = applyOps(S.doc, ops, { actor: 'user' }); S.pre = doc; show(buildOf(doc), true); $('#note').hidden = true; return !quiet || S.errors.length <= (S.keptErrors || 0); } catch (e) { if (!(e instanceof OpError)) throw e; if (S.pre) { S.pre = null; show(buildOf(S.doc), true); } if (!quiet) { say(e.message, true); clearTimeout(noteT); noteT = setTimeout(() => { $('#note').hidden = true; }, 1500); } return false; }
 }
 function commit(ops, { actor = 'user', quiet } = {}) {
+  if (H?.looking) { say('You are looking at another version. Go back to now first', true); return null; }
   let r; try { r = applyOps(S.doc, ops, { actor }); } catch (e) { if (actor !== 'user' || !(e instanceof OpError)) throw e; preview(null); say(e.message, true); return null; }
   const before = S.errors.length; S.pre = null; const b = buildOf(r.doc);
   for (const l of b.model.levels) for (const q of l.rooms) if (q.tag) q.tag.at = q.at.map(Math.round); // a room's name stays in the middle of its room
   S.undo.push(S.doc); if (S.undo.length > 200) S.undo.shift(); S.redo = []; S.doc = r.doc; S.sel = S.sel.filter((id) => b.model.byId.has(id)); if (!S.doc.levels.some((l) => l.id === S.level)) S.level = S.doc.levels[0].id; if (S.room) S.room = b.model.levels.flatMap((l) => l.rooms).find((q) => q.id === S.room.id) || null;
-  show(b); save(); if (!quiet) blip(880); if (b.errors.length > before) say(b.errors.at(-1).message, true); return r.ids;
+  show(b); save(); H?.step(r.log.map((t) => plainStep(t, r.doc)), actor === 'user' ? 'you' : 'ai'); if (!quiet) blip(880); if (b.errors.length > before) say(b.errors.at(-1).message, true); return r.ids;
 }
-function step(from, to) { if (!S[from].length) return; tools.cancel(); S[to].push(S.doc); S.doc = S[from].pop(); S.pre = null; if (!S.doc.levels.some((l) => l.id === S.level)) S.level = S.doc.levels[0].id; S.room = null; const b = buildOf(S.doc); S.sel = S.sel.filter((id) => b.model.byId.has(id)); show(b); save(); blip(from === 'undo' ? 440 : 560); }
+function step(from, to) { if (!S[from].length || H?.looking) return; tools.cancel(); S[to].push(S.doc); S.doc = S[from].pop(); S.pre = null; if (!S.doc.levels.some((l) => l.id === S.level)) S.level = S.doc.levels[0].id; S.room = null; const b = buildOf(S.doc); S.sel = S.sel.filter((id) => b.model.byId.has(id)); show(b); save(); if (from === 'undo') H?.back(); else H?.again(); blip(from === 'undo' ? 440 : 560); }
 const undo = () => step('undo', 'redo'), redo = () => step('redo', 'undo');
-let saveT; function save() { clearTimeout(saveT); saveT = setTimeout(() => { if (!store.set('doc', S.doc)) say('This browser is not keeping the file. Save it from the file menu', true); }, 300); }
+let saveT; function save() { clearTimeout(saveT); saveT = setTimeout(() => { if (!store.set('doc', S.real || S.doc)) say('This browser is not keeping the file. Save it from the file menu', true); }, 300); }
 /** Keep a drawing beside the document, in this browser. Those no document or undo step here uses are let go. */
 function keepAsset(id, a) { S.assets.set(id, a); if (!store.set('asset.' + id, a)) say('This drawing is too large to keep in this browser. A saved copy carries it', true); }
-function tidyAssets() { const used = new Set([S.doc, ...S.undo, ...S.redo].flatMap((d) => d.underlays.map((u) => u.asset))); try { for (const k of Object.keys(localStorage)) if (k.startsWith('ab.asset.') && !used.has(k.slice(9))) localStorage.removeItem(k); } catch (_) { /* nothing kept */ } for (const k of S.assets.keys()) if (!used.has(k)) S.assets.delete(k); }
-function load(file) { const { assets, ...doc } = file; tools?.cancel(); S.doc = migrate(doc); S.und = null; for (const [k, a] of takeAssets(file)) keepAsset(k, a); S.undo = []; S.redo = []; S.sel = []; S.room = null; S.history = []; S.level = sortedLevels(S.doc)[0].id; show(buildOf(S.doc)); view.frame(); save(); tidyAssets(); }
+function tidyAssets() { const used = new Set([S.doc, ...(S.real ? [S.real] : []), ...S.undo, ...S.redo].flatMap((d) => d.underlays.map((u) => u.asset))); try { for (const k of Object.keys(localStorage)) if (k.startsWith('ab.asset.') && !used.has(k.slice(9))) localStorage.removeItem(k); } catch (_) { /* nothing kept */ } for (const k of S.assets.keys()) if (!used.has(k)) S.assets.delete(k); }
+/** The open building as a file: the document and the drawings it traces. The history keeps this. */
+const asFile = () => { const d = S.real || S.doc; return { ...d, assets: Object.fromEntries(d.underlays.filter((u) => S.assets.has(u.asset)).map((u) => [u.asset, S.assets.get(u.asset)])) }; };
+/** Another state of this building from its history: to look at (`on`), or null to come back to the real one. */
+function showOther(file, on) {
+  tools.cancel(); if (on) { const { assets = {}, ...d } = file; for (const [k, x] of Object.entries(assets)) { const a = !S.assets.has(k) && checkAsset(x); if (a) S.assets.set(k, a); } S.real = S.real || S.doc; S.doc = d; } else { if (!S.real) return; S.doc = S.real; S.real = null; }
+  S.und = null; S.pre = null; S.sel = []; S.room = null; if (!S.doc.levels.some((l) => l.id === S.level)) S.level = sortedLevels(S.doc)[0].id; show(buildOf(S.doc));
+}
+const pickOut = (ids) => { const on = (ids || []).filter((id) => S.model.byId.has(id)); if (S.page !== 'model' && on.length) page('model'); select(on); };
+function load(file, begin = true) { const { assets, ...doc } = file, next = migrate(doc), before = begin && H && asFile(); tools?.cancel(); S.real = null; S.doc = next; S.und = null; for (const [k, a] of takeAssets(file)) keepAsset(k, a); S.undo = []; S.redo = []; S.sel = []; S.room = null; S.history = []; S.level = sortedLevels(S.doc)[0].id; show(buildOf(S.doc)); if (begin !== 'here') view.frame(); save(); if (begin === true) H?.begin(before); tidyAssets(); }
 
 // ── view helpers
 const level = () => S.model.level(S.level), len = (mm) => fmtLen(mm, S.doc.units);
@@ -160,7 +172,7 @@ const EXPORT = {
 };
 function exportMenu(e) { if (!S.bodies.length) return say('There is nothing to export yet'); menu(e.currentTarget, [['Drawing set', 'PDF, A2', () => EXPORT.pdf('A2')], ['Drawing set', 'PDF, A3', () => EXPORT.pdf('A3')], ['Drawing set', 'PDF, A1', () => EXPORT.pdf('A1')], ['Building model', 'IFC4', EXPORT.ifc], ['Drawings', 'DXF', EXPORT.dxf], ['This drawing', 'SVG', EXPORT.svg], ['Lists', 'CSV', EXPORT.csv], ['Mesh', 'OBJ', EXPORT.obj], ['Mesh', 'STL', EXPORT.stl], ['Picture of the view', 'PNG', EXPORT.png]]); }
 function fileMenu(e) { menu(e.currentTarget, [['New', '', () => askNew(() => load(emptyDoc()))], ['Open', '.alloybuild', () => $('#file').click()], ['Save a copy', '.alloybuild', EXPORT.file], ['Trace a drawing', 'DXF or picture', () => $('#under').click()], ...Object.entries(SAMPLES).map(([k, s]) => [s.label, 'sample', () => askNew(() => load(sample(k)))])]); }
-const askNew = (go) => (S.doc.elements.length && S.undo.length ? confirmBox('Replace this building? Save a copy first if you want to keep it.', 'Replace', go) : go());
+const askNew = (go) => (!H?.keeps && S.doc.elements.length && S.undo.length ? confirmBox('Replace this building? Save a copy first if you want to keep it.', 'Replace', go) : go());
 $('#file').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { load(JSON.parse(await f.text())); say(`Opened ${f.name}`); } catch (x) { say(x instanceof OpError ? x.message : 'That file could not be read', true); } });
 
 function settings() {
@@ -211,10 +223,10 @@ function sunPanel(p) {
 // ── the prompt
 async function send(e) {
   e?.preventDefault(); const q = $('#q'), text = q.value.trim(); if (!text) return; if ($('#ask').classList.contains('busy')) { S.abort?.abort(); return; } if (noModel(cfg)) { say(needsKey(cfg) && !cfg.key ? 'Add your key first' : 'Choose your model and add your key first'); settings(); return; }
-  $('#ask').classList.add('busy'); S.abort = new AbortController(); let log = [], at = S.doc; const undoN = S.undo.length;
+  if (H?.looking) { say('You are looking at another version. Go back to now first', true); return; } await H?.before(); $('#ask').classList.add('busy'); S.abort = new AbortController(); let log = [], at = S.doc; const undoN = S.undo.length;
   try {
     const r = await ask({ cfg, model: S.model, selection: S.sel.length ? S.sel : S.room ? { room: S.room.name } : null, prompt: text, history: S.history.slice(-8), signal: S.abort.signal, tryApply: (ops) => { if (S.doc !== at) throw new Error('The building changed while you were working. Ask again'); const t = applyOps(S.doc, ops, { actor: 'ai' }); const b = buildOf(t.doc); if (b.errors.length > S.errors.length) { const m = b.errors.map((x) => `${x.id}: ${x.message}`).join('. '); show(buildOf(S.doc)); throw new Error(m); } log = t.log; const ids = commit(ops, { actor: 'ai' }); return { ids, notes: S.model.notes }; } });
-    S.history.push(...r.turn); q.value = ''; if (r.result?.ids?.length) select(r.result.ids); const box = $('#reply'); box.hidden = false; const changed = S.undo.length > undoN;
+    S.history.push(...r.turn); q.value = ''; if (r.result?.ids?.length) select(r.result.ids); const box = $('#reply'); box.hidden = false; const changed = S.undo.length > undoN; if (changed) H?.asked(text);
     box.replaceChildren(h('p', { text: r.explanation || (changed ? 'Done.' : 'Nothing needed changing.') }), h('div', { className: 'row' }, changed && h('button', { className: 'btn', text: 'Undo', on: { click: () => { undo(); box.hidden = true; } } }), h('button', { className: 'btn', text: 'Close', on: { click: () => { box.hidden = true; } } })), log.length > 0 && h('details', {}, h('summary', { text: `${log.length} ${log.length > 1 ? 'changes' : 'change'}` }), h('ul', { className: 'log' }, ...log.map((l) => h('li', { text: l })))));
   } catch (x) { if (x.name !== 'AbortError') say(x.message, true); } finally { $('#ask').classList.remove('busy'); }
 }
@@ -232,7 +244,7 @@ function theme() { document.body.classList.toggle('light', cfg.theme === 'light'
 async function main() {
   wasm = await Module({ wasmBinary: wasmBytes }); wasm.setup(); solids = createSolids(wasm); view = createView($('#vp'), { onFrame: placeLabels }); const now = new Date(); S.sun.date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   tools = createTools({ view, model: () => S.model, level, commit, preview, say, select, selection: () => S.sel, hud, units: () => S.doc.units, stack: () => cfg.stack, blip, undo, roomAt, bodyKey: (id, p, n) => (S.bodies.filter((b) => b.id === id && b.role === 'wall').map((b) => [b.key, Math.max(...[0, 1].map((k) => n[k] * (n[k] > 0 ? b.bbox.max[k] : b.bbox.min[k])))]).sort((a, b) => b[1] - a[1])[0] || [])[0], tapped, kept: () => S.kept, middle, builds: BUILDS, trace: () => traced(S.doc.underlays.filter((u) => u.level === S.level), S.assets), underlay: (id) => S.doc.underlays.find((u) => u.id === id), opts: toolBar, focusSize: () => $('#hud input').focus(), toolChanged: (t, hint) => { document.body.classList.toggle('drawing', t !== 'select'); for (const b of $('#tools').querySelectorAll('[data-t]')) { b.classList.toggle('on', b.dataset.t === t); b.setAttribute('aria-pressed', b.dataset.t === t); } const d = TOOLS.find((x) => x[0] === t); if (hint) say(hint); else if (t !== 'select') say(`${d[1]}. ${d[3]}`); else $('#note').hidden = true; refresh(); } });
-  $('#top').append(ib('undo', 'Undo', undo), ib('redo', 'Redo', redo), ib('file', 'File', fileMenu), ib('out', 'Export', exportMenu), ib('set', 'Settings', settings)); if (window.claude) $('#top').append(document.createElement('claude-share')); // opened as a Claude page: only the viewer's own Claude can be asked there
+  $('#top').append(ib('undo', 'Undo', undo), ib('redo', 'Redo', redo), ib('history', 'History', () => H?.toggle()), ib('file', 'File', fileMenu), ib('out', 'Export', exportMenu), ib('set', 'Settings', settings)); if (window.claude) $('#top').append(document.createElement('claude-share')); // opened as a Claude page: only the viewer's own Claude can be asked there
   $('#tools').append(...TOOLS.map(([k, l, key]) => ib(k, `${l} (${key})`, () => { blip(640); tools.set(k); }, { 'data-t': k, 'aria-pressed': false })), ib('plan', 'Plan view (1)', () => { blip(); togglePlan(); }, { id: 'planb' }), ib('roofhide', 'Hide roofs (H)', () => { S.roof = !S.roof; view.roof(S.roof); $('#roofb').classList.toggle('on', S.roof); }, { id: 'roofb' }), ib('frame', 'Show all (Z)', () => view.frame(S.sel.length ? new Set(S.sel) : null)));
   $('#pages .tabs').append(...[['model', 'Model', 'model'], ['draw', 'Drawings', 'draw'], ['sun', 'Sun', 'sun'], ['list', 'Lists', 'list']].map(([k, l, i]) => h('button', { role: 'tab', 'data-p': k, 'aria-label': l, html: icon(i) + `<span>${l}</span>`, on: { click: () => page(k) } })));
   $('#askset').innerHTML = icon('spark'); $('#askset').addEventListener('click', settings); $('#send').innerHTML = icon('send'); $('#ask').addEventListener('submit', send); $('#pname').addEventListener('change', (e) => commit([{ op: 'set_project', name: e.target.value.trim() || 'Untitled' }], { quiet: true })); $('#pname').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
@@ -241,6 +253,7 @@ async function main() {
   addEventListener('keydown', (e) => { if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || $('#dlg').open) return; const c = e.ctrlKey || e.metaKey; if (c && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? redo() : undo(); } if (c && e.key.toLowerCase() === 'y') { e.preventDefault(); return redo(); } if (c && e.key.toLowerCase() === 's') { e.preventDefault(); return EXPORT.file(); } if (c || e.altKey || S.page !== 'model') return; if (tools.key(e)) { e.preventDefault(); return; } if (e.key === 'Delete' || e.key === 'Backspace') return removeSel(); if (e.key === '1') return togglePlan(); const k = e.key.toUpperCase(); if (k === 'H') return $('#roofb').click(); if (k === 'Z') return view.frame(); const t = TOOLS.find((x) => x[2] === k); if (t) tools.set(t[0]); });
   document.addEventListener('dragover', (e) => e.preventDefault()); document.addEventListener('drop', async (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && !/\.(alloybuild|json)$/i.test(f.name)) return addUnder(f); if (f) try { const d = JSON.parse(await f.text()); migrate((({ assets, ...x }) => x)(d)); askNew(() => load(d)); } catch (x) { say('That file could not be read', true); } });
   theme(); const old = store.get('doc', null); let d = null; try { d = old && migrate(old); } catch (_) { /* start clean */ } S.doc = d || emptyDoc(); for (const u of S.doc.underlays) { const a = checkAsset(store.get('asset.' + u.asset, null)); if (a) S.assets.set(u.asset, a); } S.level = sortedLevels(S.doc)[0].id; show(buildOf(S.doc)); page('model'); tools.set('select'); view.frame(); tidyAssets();
-  window.__build = { S, addUnder, select, commit, view, get tools() { return tools; }, load, sample, page, togglePlan, cfg, EXPORT, get wasm() { return wasm; } }; document.body.dataset.ready = '1';
+  H = await createHistory({ app: buildHistory, get: asFile, set: (f, why) => load(f, why === 'open' ? false : 'here'), show: showOther, select: pickOut, blip, say, save: saveFile, hosted: !!window.claude }); await H.open(!!d);
+  window.__build = { S, H, addUnder, select, commit, view, get tools() { return tools; }, load, sample, page, togglePlan, cfg, EXPORT, get wasm() { return wasm; } }; document.body.dataset.ready = '1';
 }
 main().catch((e) => { console.error(e); document.body.dataset.ready = 'error'; say('Alloy Build could not start: ' + e.message, true); });
