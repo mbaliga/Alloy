@@ -265,7 +265,8 @@ export function partOp(P, op, actor = 'ai') {
         const was = c.name; c.name = nn;
         for (const cu of P.pcb.cutouts || []) if (cu.name === 'port: ' + was) cu.name = 'port: ' + nn;
         const heat = P.analysis && P.analysis.conditions && P.analysis.conditions.heat; for (const h of heat || []) if (h.target && h.target.pcb === was) h.target.pcb = nn;
-        for (const key of ['portOverrides', 'partClearance']) { const o = P.pcb[key]; if (o && typeof o === 'object' && !Array.isArray(o) && was in o) { o[nn] = o[was]; delete o[was]; } }
+        for (const key of ['portOverrides', 'partClearance', 'partTypes']) { const o = P.pcb[key]; if (o && typeof o === 'object' && !Array.isArray(o) && was in o) { o[nn] = o[was]; delete o[was]; } }
+        for (const f of P.features || []) if (['button_cap', 'light_pipe'].includes(f.type) && f.part === was) f.part = nn; // the cap or pipe stays on its part
       }
       log.push(`~ rename part "${old}" to "${name}"`); break;
     }

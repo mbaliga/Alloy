@@ -10,6 +10,8 @@ import { makeScope } from '../../../core/src/expr.js';
 import { TYPES } from '../../../core/src/model.js';
 import { holeOcct } from '../../../core/src/hole-types.js'; // HOLES
 import { makeModify } from './modify.js'; // F8 modelling tools
+import { freeBody } from '../body-ops.js';
+import { checkSizes } from '../../../core/src/sizes.js';
 import { PROFILE_SOLIDS, isModelling } from '../../../core/src/modelling-types.js';
 import { generateEnclosure, throughBox } from '../../../core/templates/pcb-enclosure/generate.js';
 import { withTypeRoom } from '../../../core/src/part-types.js'; // E7
@@ -375,6 +377,7 @@ export function createSession(k, { log = () => {} } = {}) {
         }
         if (f.type === 'split') {
           const s = bodies.get(f.body); if (!s) throw new Error(`no body "${f.body}" to split`);
+          if (f.other) freeBody(bodies, f.other, mod.adapter.isEmpty);
           const { above, below } = k.splitAxis(s, f.axis, num(f.offset));
           const keepA = f.keep === 'above';
           bodies.set(f.body, keepA ? above : below);
@@ -383,6 +386,7 @@ export function createSession(k, { log = () => {} } = {}) {
         }
         if (TYPES[f.type] && TYPES[f.type].meaning) { meaningStep(f, { k, project, num, bodies, extra }); return; } // E7
         if (isModelling(f.type) && mod.step(f, mctx)) return;
+        checkSizes(f, num);
         const m = placed(f, num, vec, f.type === 'import' ? importSolid(f, project, src, num) : PROFILE_SOLIDS.has(f.type) ? mod.profileSolid(f, mctx) : null);
         if (f.op === 'ref') { refs.push({ id: f.id, name: f.name, shape: m }); return; }
         const targets = f.body === '*' ? [...bodies.keys()] : [f.body || 'Body'];
@@ -410,7 +414,7 @@ export function createSession(k, { log = () => {} } = {}) {
       }
     }
     const out = { id, kernel: 'occt', bodies: [], refs: [], status, params: sc.values(), warnings, fatal };
-    const rec = { project, status, bodies: new Map(), refs: new Map(), extra };
+    const rec = { project, status, bodies: new Map(), refs: new Map(), sketches: new Map(), extra }; // a sketch's thin plate is drawn, and is no part of anything
     let ci = 0;
     const encBodies = new Set(); if (extra.enclosure) { encBodies.add(extra.enclosure.feature.body || 'Shell'); if (extra.enclosure.feature.capBody) encBodies.add(extra.enclosure.feature.capBody); }
     const pack = (name, shape, ghost) => {
@@ -422,7 +426,7 @@ export function createSession(k, { log = () => {} } = {}) {
       };
     };
     for (const [name, s] of bodies) { if (!s.solids.length) continue; out.bodies.push(pack(name, s, false)); rec.bodies.set(name, s); }
-    for (const r of refs) { out.refs.push(pack(r.name, r.shape, true)); rec.refs.set(r.name, r.shape); }
+    for (const r of refs) { out.refs.push({ ...pack(r.name, r.shape, true), ...(r.sketch ? { sketch: true } : {}) }); (r.sketch ? rec.sketches : rec.refs).set(r.name, r.shape); }
     builds.set(id, rec);
     return out;
   }
@@ -487,7 +491,7 @@ export function createSession(k, { log = () => {} } = {}) {
   function dispose(id) {
     const rec = builds.get(id); if (!rec) return;
     for (const s of rec.bodies.values()) k.dispose(s);
-    for (const s of rec.refs.values()) k.dispose(s);
+    for (const s of [...rec.refs.values(), ...rec.sketches.values()]) k.dispose(s);
     builds.delete(id);
   }
   /**

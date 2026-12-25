@@ -206,8 +206,8 @@ await page.close();
 
 // ───── phone
 const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
-page = await open(phone);
-await page.evaluate(() => { localStorage.clear(); window.__af.commit({ ...window.__af.S.project, features: [], bodies: {} }); });
+page = await open(phone); // a new browser context: nothing is stored yet, and clearing the store would take this tab's own mark on its project with it (packages/pwa/src/tabs.js)
+await page.evaluate(() => { window.__af.commit({ ...window.__af.S.project, features: [], bodies: {} }); });
 await importAsm(page);
 // round 15 Q7/Q10: on a phone the import does not open the Layers sheet (the model fills the view); the reply card's Parts chip opens it
 const openParts = async (page) => {

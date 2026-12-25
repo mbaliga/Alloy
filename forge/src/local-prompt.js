@@ -7,6 +7,7 @@ import { pcbFromTags } from '../../packages/core/src/pcb-tags.js';
 import { portCutouts, designEnclosure } from '../../packages/core/src/assembly-design.js';
 import { planParts, findPartIn } from './part-words.js';
 import { planRoles } from './role-words.js';
+import { inMm } from './word-lengths.js';
 import { planTools } from './local-tools.js'; // F8 modelling tools in plain sentences
 import { organicPlan } from '../../packages/core/src/organic-ai.js'; // ORGANIC
 import { ORGANIC_TYPES } from '../../packages/core/src/organic-types.js'; // ORGANIC
@@ -107,7 +108,7 @@ function readPlan(text, project, sen, ctx) {
   const pw = planParts(text, project); if (pw) return pw; // delete / hide / move / rename a part of the imported assembly (src/part-words.js)
   const tl = planTools(text, project); if (tl) return { ops: tl.ops, run: null, say: tl.say + ' (Read by rules: no AI model was used.)', understood: tl.understood };
   const asm = Object.keys((project && project.assets) || {}).find((k) => project.assets[k] && project.assets[k].kind === 'assembly');
-  const low = String(text || '').toLowerCase(), dr = project ? planDirect(low, project, { bodies: ctx.bodies, focus: ctx.nested ? null : (x, f, P) => planFocus(x, f, P, { nested: true }), question: sen.question }) : null;
+  const low = inMm(String(text || '').toLowerCase()), dr = project ? planDirect(low, project, { bodies: ctx.bodies, focus: ctx.nested ? null : (x, f, P) => planFocus(x, f, P, { nested: true }), question: sen.question }) : null;
   if (dr && dr.answer) return { ops: [], run: null, say: dr.answer + RULED, understood: true };
   const t = dr ? ` ${dr.rest} ` : low;
   const ops = [], said = [], notes = dr ? [...dr.notes] : [], read = []; // read: the pieces a number was taken from

@@ -124,6 +124,9 @@ function planarFaces(pos, idx) {
   return faces;
 }
 
+/** A text as a STEP file holds it (ISO 10303-21): an apostrophe and a backslash are doubled, and letters outside plain ASCII are written by their code. */
+export const stepText = (s) => String(s).replace(/['\\]/g, '$&$&').replace(/[^\x20-\x7e]+/gu, (t) => { let out = '', on = ''; for (const c of t) { const n = c.codePointAt(0), k = n > 0xffff ? 'X4' : 'X2'; if (k !== on) { out += (on ? '\\X0\\' : '') + `\\${k}\\`; on = k; } out += n.toString(16).toUpperCase().padStart(k === 'X4' ? 8 : 4, '0'); } return out + '\\X0\\'; });
+
 /**
  * STEP AP203 B-rep with planar faces (coplanar triangles merged). Every piece of a body is its own solid; a hollow one is a BREP_WITH_VOIDS whose inner
  * shells face into the void. Curved surfaces stay faceted. Opens in Creo, Fusion, FreeCAD, SolidWorks.
@@ -132,7 +135,7 @@ export function toSTEP(bodies, name = 'Alloy Forge') {
   const L = [];
   let id = 0;
   const E = (s) => { id++; L.push(`#${id}=${s};`); return id; };
-  const safe = (s) => String(s).replace(/'/g, '');
+  const safe = stepText;
   const app = E("APPLICATION_CONTEXT('configuration controlled 3D designs of mechanical parts and assemblies')");
   E(`APPLICATION_PROTOCOL_DEFINITION('international standard','config_control_design',1994,#${app})`);
   const mech = E(`MECHANICAL_CONTEXT('none',#${app},'mechanical')`);

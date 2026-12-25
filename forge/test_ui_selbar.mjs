@@ -82,6 +82,17 @@ for (const vp of [{ width: 1280, height: 860, name: 'desktop' }, { width: 390, h
   });
   assert.equal(moved.last, 'transform:move');
   assert.ok(Math.abs(moved.dx - 10) < 1e-6, `${vp.name}: body moved 10 mm (got ${moved.dx})`);
+
+  // Isolate follows a rename and ends with the project; a sketch keeps what is built from it when it is renamed; a taken parameter name is refused in words
+  const rules = await page.evaluate(async () => {
+    const af = window.__af, { S } = af, wait = () => new Promise((r) => setTimeout(r, 500)), out = {}, el = (q) => document.querySelector(q);
+    const change = (q, v) => { const i = el(q); i.value = v; i.dispatchEvent(new Event('change', { bubbles: true })); };
+    S.sel = null; S.selBody = 'Lid'; S.solo = 'Lid'; af.refreshSel(); change('#insp input', 'Cover'); await wait(); out.solo = S.solo; S.solo = null;
+    const P = JSON.parse(JSON.stringify(S.project)); P.features.push({ ...P.features[0], id: 'sk1', type: 'sketch', name: 'Outline', body: 'Sketches', plane: 'xy', offset: '0', shape: 'rect', w: '10', h: '10', cx: '200', cy: '0' }, { ...P.features[0], id: 'ex1', type: 'extrude', name: 'Ext', body: 'Peg', op: 'add', profile: 'Outline', dist: '5', mode: 'blind', taper: '0' });
+    af.commit(P); await wait(); S.selBody = null; S.sel = 'sk1'; af.refreshSel(); change('#insp [data-f=name]', 'Peg shape'); await wait(); out.profile = S.project.features.find((f) => f.id === 'ex1').profile;
+    const n = S.project.params.length, row = el('#p-params .prow.add'), [a, b] = row.querySelectorAll('input'); a.value = 'tau'; b.value = '5'; row.querySelector('button').click(); await wait(); out.tau = S.project.params.length - n; return out;
+  });
+  assert.deepEqual(rules, { solo: 'Cover', profile: 'Peg shape', tau: 0 }, vp.name);
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', `-${vp.name}.png`) });
   await page.close();
 }

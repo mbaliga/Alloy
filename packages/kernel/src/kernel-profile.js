@@ -3,7 +3,7 @@
 import { ShapeUtils, Vector2 } from 'three';
 import { PROFILE_SOLIDS, BODY_OPS } from '../../core/src/modelling-types.js';
 import { runBodyOp } from './body-ops.js';
-import { sketchPlane, sketchSegs, samplePoly, ccw, toWorld, taperScale, resampleRing, alignRing, cross3, dot3, unit3 } from './profile.js';
+import { sketchPlane, sketchSegs, samplePoly, ccw, toWorld, taperScale, checkProfile, resampleRing, alignRing, cross3, dot3, unit3 } from './profile.js';
 
 const AXV = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -13,7 +13,7 @@ const frame = (o, ex, ey, ez) => [ex[0], ex[1], ex[2], 0, ey[0], ey[1], ey[2], 0
 export function getSketch(project, ref, num, bounds, want) {
   const f = (project.features || []).find((x) => x.type === 'sketch' && (x.name === ref || x.id === ref));
   if (!f) throw new Error(`no sketch called "${ref}": add a sketch first (Add, Sketch)`);
-  const plane = sketchPlane(f, num, bounds), { segs, closed, spline } = sketchSegs(f, num);
+  const plane = sketchPlane(f, num, bounds), { segs, closed, spline } = sketchSegs(f, num); checkProfile(f, segs, closed);
   if (want === 'closed' && !closed) throw new Error(`sketch "${f.name}" is open: close it (or use it as a sweep path)`);
   if (want === 'open' && closed) throw new Error(`sketch "${f.name}" is closed: set it to open to use it as a path`);
   return { f, plane, segs, closed, spline };
@@ -67,7 +67,9 @@ export function profileSolid(f, c) {
     const ts = tp ? taperScale(segs, h, tp) : { sx: 1, sy: 1, c: [0, 0] };
     const poly = samplePoly(segs, true, seg).map((p) => [p[0] - ts.c[0], p[1] - ts.c[1]]);
     let m = A(crossSection(wasm, poly).extrude(h, 0, 0, tp ? [ts.sx, ts.sy] : [1, 1]));
-    m = A(m.translate([ts.c[0], ts.c[1], f.mode === 'symmetric' || f.mode === 'through' ? -h / 2 : d < 0 ? -h : 0]));
+    const both = f.mode === 'symmetric' || f.mode === 'through';
+    if (tp && d < 0 && !both) m = A(m.mirror([0, 0, 1])); // the far end is the one that narrows, on whichever side it is
+    m = A(m.translate([ts.c[0], ts.c[1], both ? -h / 2 : d < 0 && !tp ? -h : 0]));
     return A(m.transform(frame(pl.o, pl.u, pl.v, pl.n)));
   }
   if (f.type === 'revolve') {
@@ -78,8 +80,8 @@ export function profileSolid(f, c) {
     let pts = samplePoly(segs, true, seg).map((p) => (alongV ? [p[0] - off, p[1]] : [p[1] - off, p[0]]));
     const xs = pts.map((p) => p[0]), lo = Math.min(...xs), hi = Math.max(...xs);
     if (lo < -1e-6 && hi > 1e-6) throw new Error('the sketch crosses the revolve axis. Keep it on one side (move the axis or the sketch)');
-    if (hi <= 1e-6) pts = pts.map((p) => [-p[0], p[1]]);
-    const m = A(crossSection(wasm, pts).revolve(seg, ang));
+    const left = hi <= 1e-6; if (left) pts = pts.map((p) => [-p[0], p[1]]);
+    let m = A(crossSection(wasm, pts).revolve(seg, ang)); if (left) m = A(m.rotate([0, 0, 180])); // a turn that starts where the sketch is
     const ex = alongV ? pl.u : pl.v, ey = alongV ? pl.n.map((v) => -v) : pl.n, ez = alongV ? pl.v : pl.u;
     const o = [0, 1, 2].map((i) => pl.o[i] + off * (alongV ? pl.u[i] : pl.v[i]));
     return A(m.transform(frame(o, ex, ey, ez)));
@@ -89,17 +91,20 @@ export function profileSolid(f, c) {
     const path = samplePoly(pa.segs, false, seg).map((p) => toWorld(pa.plane, p)).filter((p, i, a) => !i || Math.hypot(...sub3(p, a[i - 1])) > 1e-6);
     if (path.length < 2) throw new Error('the path needs at least two points');
     const prof = ccw(samplePoly(pr.segs, true, seg)).map((p) => toWorld(pr.plane, p));
-    const tan = path.map((p, i) => unit3(sub3(path[Math.min(path.length - 1, i + 1)], path[Math.max(0, i - 1)])));
+    const tan = path.slice(1).map((p, i) => unit3(sub3(p, path[i]))); // the direction of each piece of the path
     const rings = [], rot = (v, ax, a) => { const cs = Math.cos(a), sn = Math.sin(a), k = cross3(ax, v), d = dot3(ax, v); return [0, 1, 2].map((i) => v[i] * cs + k[i] * sn + ax[i] * d * (1 - cs)); };
-    // parallel transport: rotate the previous frame by the minimal rotation taking the last tangent to this one
-    let Rm = (v) => v, prevT = tan[0];
+    // parallel transport: the profile is carried square to each piece and turned by the smallest turn at each corner. The ring at a corner lies on the
+    // plane halfway between the two pieces, so both keep the profile's full width there (a mitre).
+    let Rm = (v) => v;
     for (let i = 0; i < path.length; i++) {
-      if (i) {
-        const ax = cross3(prevT, tan[i]), l = Math.hypot(...ax);
-        if (l > 1e-9) { const a = unit3(ax), an = Math.atan2(l, dot3(prevT, tan[i])), prevR = Rm; Rm = (v) => rot(prevR(v), a, an); }
-        prevT = tan[i];
+      const t = tan[Math.max(0, i - 1)], q = prof.map((p) => Rm(sub3(p, path[0]))), next = i && tan[i];
+      let cut = (v) => v;
+      if (next) {
+        const mid = unit3([0, 1, 2].map((c2) => t[c2] + next[c2])), along = dot3(t, mid); if (!(along > 0.1)) throw new Error('the path turns back on itself: open the corner up');
+        cut = (v) => { const k = dot3(v, mid) / along; return [0, 1, 2].map((c2) => v[c2] - t[c2] * k); };
       }
-      rings.push(prof.map((p) => { const q = Rm(sub3(p, path[0])); return [0, 1, 2].map((k2) => path[i][k2] + q[k2]); }));
+      rings.push(q.map((v) => { const w = cut(v); return [0, 1, 2].map((k2) => path[i][k2] + w[k2]); }));
+      if (next) { const ax = cross3(t, next), l = Math.hypot(...ax); if (l > 1e-9) { const a = unit3(ax), an = Math.atan2(l, dot3(t, next)), prevR = Rm; Rm = (v) => rot(prevR(v), a, an); } }
     }
     return A(ringsToManifold(wasm, rings));
   }
@@ -146,7 +151,7 @@ export function modellingStep(f, c) {
     const s = getSketch(c.project, f.id, c.num, c.bounds), { wasm, A, seg } = c;
     if (!s.closed) { return true; } // an open path has no plate to draw
     const m = A(crossSection(wasm, samplePoly(s.segs, true, seg)).extrude(0.2));
-    c.refs.push({ id: f.id, name: f.name, manifold: A(A(m.translate([0, 0, -0.1])).transform(frame(s.plane.o, s.plane.u, s.plane.v, s.plane.n))) });
+    c.refs.push({ id: f.id, name: f.name, sketch: true, manifold: A(A(m.translate([0, 0, -0.1])).transform(frame(s.plane.o, s.plane.u, s.plane.v, s.plane.n))) });
     return true;
   }
   if (['fillet', 'hollow', 'offset_body'].includes(f.type)) throw new Error(`${f.type === 'fillet' ? 'fillet and chamfer need' : f.type === 'hollow' ? 'hollow needs' : 'offset needs'} the OCCT kernel (exact B-rep): switch the kernel to B-rep in the header. The mesh kernel cannot round or thicken existing edges honestly.`);

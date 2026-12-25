@@ -3,6 +3,7 @@
 // several; the grip reorders features in history through the typed `move_feature` op (see layers-tree.js for what is refused).
 import { buildLayerTree, planDrop, checkMove, ALL } from './layers-tree.js';
 import { featureLocked, bodyLocked } from '../../packages/core/src/model.js';
+import { soloOf } from './selbar.js';
 import { icon } from './icons.js';
 import { tipText } from './shortcuts.js';
 import { tagLabel } from '../../packages/core/src/labels.js';
@@ -119,7 +120,7 @@ export function createLayersPanel(env) {
     const chev = h('span', { class: 'chev', role: 'button', 'aria-label': closed ? 'Expand' : 'Collapse', title: closed ? 'Expand' : 'Collapse', onclick: (e) => { e.stopPropagation(); closed ? S.collapsed.delete(g.key) : S.collapsed.add(g.key); render(); } }); chev.append(icon('chevron-down', 14));
     const lead = g.kind === 'all' ? (() => { const s = h('span', { class: 'ti', title: 'Steps that apply to every body' }); s.append(icon('layers', 16)); return s; })() : h('i', { class: 'dot', style: `background:${g.result?.color || 'var(--pal-aqua)'};margin:0 5px`, title: ghost ? 'Reference body' : 'Body' });
     const nm = h('span', { class: 'nm', title: g.kind === 'all' ? 'Steps for every earlier body' : g.name }, g.kind === 'all' ? 'All bodies' : g.name);
-    const row = h('div', { class: 'row grp' + (closed ? ' closed' : '') + (sel ? ' sel' : '') + (multi ? ' multi' : '') + (m.hidden ? ' off' : '') + (S.solo && S.solo !== g.name && key ? ' dimmed' : '') + (lk ? ' locked' : ''), 'data-body': g.key, 'data-key': key || '', tabindex: '0',
+    const row = h('div', { class: 'row grp' + (closed ? ' closed' : '') + (sel ? ' sel' : '') + (multi ? ' multi' : '') + (m.hidden ? ' off' : '') + (soloOf(S) && S.solo !== g.name && key ? ' dimmed' : '') + (lk ? ' locked' : ''), 'data-body': g.key, 'data-key': key || '', tabindex: '0',
       onclick: (e) => { if (key) select(key, e, row); else { closed ? S.collapsed.delete(g.key) : S.collapsed.add(g.key); render(); } },
       ondblclick: (e) => { if (!key || ghost || e.target.closest('.ra')) return; env.showSheet('layers'); rename((document.querySelector(`#p-layers [data-key="${key}"] .nm`) || row.querySelector('.nm')), g.name, (v) => env.renameBody(g.name, v)); },
       onkeydown: (e) => { if (e.target !== row) return; if (e.key === 'Enter' && key) select(key, e, row); else if (e.key === 'F2' && key && !ghost) rename(row.querySelector('.nm'), g.name, (v) => env.renameBody(g.name, v)); } });

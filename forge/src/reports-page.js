@@ -143,13 +143,13 @@ export function mountReports(env) {
     try {
       say('Preparing the report…');
       const { html } = await env.reportHtml({ space: r.rep, subject: r.subject, analyses: r.analyses.map((a) => a.id) });
-      await download(new Blob([html], { type: 'text/html' }), `${slug()}_detailed_report.html`);
+      if (!await download(new Blob([html], { type: 'text/html' }), `${slug()}_detailed_report.html`)) return; // not saved: download() has said why
       say(`Saved ${slug()}_detailed_report.html: one printable page.`);
     } catch (e) { say('✕ Report: ' + String(e.message || e)); }
   }
   async function exportCsv() {
     const r = st.report; if (!r) return;
-    await download(new Blob([clearanceCsv(r.rep)], { type: 'text/csv' }), `${slug()}_clearances.csv`);
+    if (!await download(new Blob([clearanceCsv(r.rep)], { type: 'text/csv' }), `${slug()}_clearances.csv`)) return;
     say(`Saved ${slug()}_clearances.csv: ${r.rep.clearances.length} parts.`);
   }
 

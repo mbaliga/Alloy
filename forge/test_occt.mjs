@@ -185,7 +185,7 @@ test('occt kernel builds the classic features too and agrees with Manifold on vo
   assert.equal(r.refs.length, man.refs.length);
   man.dispose();
   const c = S.check(r.id);
-  assert.deepEqual(c.checks.map((x) => x.id), ['features', 'bodies', 'interference', 'print_volume']);
+  assert.deepEqual(c.checks.map((x) => x.id), ['features', 'bodies', 'interference', 'closed', 'print_volume']);
   S.dispose(r.id);
   // unsupported-on-OCCT features report a clear error
   const Q = wizardProject(); Q.settings.kernel = 'occt';

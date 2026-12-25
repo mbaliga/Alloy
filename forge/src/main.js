@@ -2,7 +2,8 @@ import { rippleTheme, originOf } from './theme-ripple.js';
 import Module from 'manifold-3d';
 import wasmBin from '../node_modules/manifold-3d/manifold.wasm';
 import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
-import { selectionActions, renderSelBar, openCtxMenu } from './selbar.js';
+import { renameStep, putStep } from '../../packages/core/src/recipe.js';
+import { selectionActions, renderSelBar, openCtxMenu, lockRefusal, soloOf, badParamName } from './selbar.js';
 import { lockedUsers, TYPES, fieldsFor, defaultFeature, emptyProject, wizardProject, WIZARD_DEFAULTS, applyOps, clone, featureLocked, bodyLocked, migrate, usesOcct, typeDef, extTypes } from '../../packages/core/src/model.js';
 import { paramLabel, projectSummaryLine } from '../../packages/core/src/labels.js';
 import { build } from '../../packages/kernel/src/kernel.js';
@@ -19,14 +20,13 @@ import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } fr
 import { buildIdfProject, mountBoardImport } from './ecad/idf.js';
 import { previewCache, ensurePreview, storable } from '../../packages/core/src/assembly.js';
 import { guessOrient, guessTags, applyGuess } from '../../packages/core/src/assembly-design.js';
-import { summaryOf, wrapSentence, recessText, sizeHint, roleOf } from '../../packages/core/src/device.js';
+import { summaryOf, wrapSentence, recessText, sizeHint } from '../../packages/core/src/device.js';
 import { canFlush, flushPlan, recessedTips } from './flush-tips.js';
 import { keepEditing } from './keep-edit.js';
 import { mountReview } from './review-ui.js'; // the review card after an import: one model call in the background, or the local rules
 import { stepModelImport, asksEnclosure, modelToAssembly, assemblyId } from './import-review.js';
 import { bedState, bedLabel, bedTitle, dropToBedOps } from '../../packages/core/src/bed.js';
-import { containment, containmentApplies } from './containment.js';
-import { orientOf, apply3 } from '../../packages/core/src/assembly.js';
+import { containCheck, realRefs } from './device-refs.js';
 import { mountAskFocus, focusForAI, focusFromHit, focusFromSelection, selectionKey } from './ask-focus.js';
 import { isUndoText, plainLabel as focusPlainLabel, plainPartName } from './local-focus.js';
 import { runFocusPrompt } from './focus-run.js';
@@ -167,7 +167,7 @@ function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); S.undoL.p
 function scheduleRebuild() { buildGate.start(); clearTimeout(rebuildT); rebuildT = setTimeout(() => rebuild().catch((e) => { console.error(e); buildGate.done(); }), 30); }
 const meta = () => {
   const B = S.project.bodies || {};
-  return { hidden: new Set(Object.keys(B).filter((k) => B[k].hidden)), solo: S.solo, selBody: S.selBody, printVolume: S.project.settings.printVolume };
+  return { hidden: new Set(Object.keys(B).filter((k) => B[k].hidden)), solo: soloOf(S), selBody: S.selBody, printVolume: S.project.settings.printVolume };
 };
 
 function runBuild(p) {
@@ -266,35 +266,6 @@ function syncAssemblies(redraw = true) {
 }
 let selBarShowsPart = false;
 // Checks: exact B-rep scorecard on the OCCT path (runs in the worker), mesh estimates on Manifold.
-/**
- * The containment guard for bodies made around a device where the exact enclosure check does not apply (no enclosure feature): the device is
- * every imported model body, every reference body and the kept parts of an assembly (not the ones that stick out); the outer bodies are the other
- * printed bodies. Null when there is no device or nothing is built around it. A row like the exact check's: "Every kept part is inside".
- */
-function containCheck(P, R) {
-  if (!R || !R.bodies || P.features.some((f) => f.type === 'enclosure' && !f.suppressed)) return null;
-  const imp = new Set(P.features.filter((f) => f.type === 'import' && !f.suppressed && f.op !== 'ref').map((f) => f.body)), refs = [];
-  const outers = R.bodies.filter((b) => !imp.has(b.name) && !b.ghost && b.mesh && b.mesh.idx && b.mesh.idx.length).map((b) => ({ name: b.name, pos: b.mesh.pos, idx: b.mesh.idx, bbox: b.bbox }));
-  if (!outers.length) return null; // nothing printed yet: nothing to check
-  for (const b of R.bodies) if (imp.has(b.name) && b.mesh) refs.push({ name: b.name, pos: b.mesh.pos });
-  for (const r of R.refs || []) if (r.mesh) refs.push({ name: r.name, pos: r.mesh.pos });
-  const id = assemblyId(P), a = id && P.assets[id], pv = a && previewCache.get(id, a);
-  if (pv) {
-    const M = orientOf(a);
-    a.parts.forEach((p, i) => {
-      const q = pv.parts[i]; if (!q || !['board', 'inside'].includes(roleOf(p))) return;
-      const off = Array.isArray(p.offset) ? p.offset : [0, 0, 0], out = new Float32Array(q.vn * 3);
-      for (let v = 0; v < q.vn; v++) { const o = (q.v0 + v) * 3, w = apply3(M, [pv.pos[o], pv.pos[o + 1], pv.pos[o + 2]]); out[v * 3] = w[0] + off[0]; out[v * 3 + 1] = w[1] + off[1]; out[v * 3 + 2] = w[2] + off[2]; }
-      refs.push({ name: p.name, pos: out });
-    });
-  }
-  if (!refs.length) return null;
-  const rb = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
-  for (const r of refs) for (let i = 0; i < r.pos.length; i += 3) for (let k = 0; k < 3; k++) { const v = r.pos[i + k]; if (v < rb.min[k]) rb.min[k] = v; if (v > rb.max[k]) rb.max[k] = v; }
-  if (!containmentApplies(rb, outers.map((o) => o.bbox))) return null;
-  const c = containment(refs, outers);
-  return { id: 'contain', label: 'Every kept part is inside', severity: 'hard', pass: c.pass, detail: c.detail, items: c.names.map((n) => ({ part: n })), result: c };
-}
 async function runCard(force) {
   const R = S.result; if (!R) return;
   const cc = force || !S.containOn ? null : containCheck(S.prep?.project || S.project, R); // after an assistant turn built around a device, its scorecard keeps the row (a manifold card otherwise runs on demand)
@@ -448,7 +419,7 @@ async function refineInLoop() {
 }
 // the actions behind the "next steps" chips after an analysis or an edit (src/next-steps.js); each is a typed op or an existing prompt
 const nextAct = {
-  addVents: (n) => { const asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly'); if (!asm) return say('No board assembly to add vents to. Point at a part and say "add vents here".'); try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, vents: n }], { actor: 'user' }); S.fitted = false; commit(r.project); blip(980); say(`Vents: ${n} slots per row. Run Heat again.`, h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'))); } catch (e) { say('✕ ' + String(e.message || e)); } },
+  addVents: (n) => { const asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly'); if (!asm) return say('No board assembly to add vents to. Point at a part and say "add vents here".'); try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, vents: n }], { actor: 'user' }); S.fitted = false; S.solo = null; commit(r.project); blip(980); say(`Vents: ${n} slots per row. Run Heat again.`, h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'))); } catch (e) { say('✕ ' + String(e.message || e)); } },
   refine: () => refineInLoop(), send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); },
   point: () => startPick(), analyze: (k) => openAnalysis(k, { run: true }), more: () => openPicker(),
 };
@@ -469,7 +440,8 @@ function setFeatureFlag(f, flag, multi) {
   let skipped = 0;
   for (const g of targets) { if (flag === 'suppressed' && featureLocked(S.project, g)) { skipped++; continue; } g[flag] = want; }
   if (skipped === targets.length) return say('Unlock it first.');
-  commit(np); blip(flag === 'locked' ? (want ? 300 : 500) : 360);
+  if (flag === 'suppressed') { if (!commitHeld(np)) return; } else commit(np);
+  blip(flag === 'locked' ? (want ? 300 : 500) : 360);
   if (skipped) say(`${skipped} locked step${skipped > 1 ? 's' : ''} left as they were.`);
 }
 function setBodyFlag(name, flag, multi) {
@@ -495,7 +467,8 @@ async function bulk(kind) {
   const want = !(fs.length ? fs.every((f) => f[flag]) : bs.every((n) => (np.bodies[n] || {})[bflag]));
   for (const f of fs) { const g = np.features.find((x) => x.id === f.id); if (flag === 'suppressed' && featureLocked(S.project, f)) continue; g[flag] = want; }
   for (const n of bs) np.bodies[n] = { ...(np.bodies[n] || {}), [bflag]: want };
-  commit(np); blip(360);
+  if (flag === 'suppressed') { if (!commitHeld(np)) return; } else commit(np);
+  blip(360);
 }
 // Reorder: checked first (locks, dependencies, locked neighbours), then applied as a typed op, then trial-built so a move that makes
 // a step fail is refused with the build error. One undoable step.
@@ -515,7 +488,14 @@ function moveFeature(id, index, keepFocus) {
   if (keepFocus) setTimeout(() => document.querySelector(`#p-layers [data-fid="${id}"]`)?.focus(), 80);
   return true;
 }
-function renameFeature(id, name) { const np = clone(S.project); const f = np.features.find((x) => x.id === id); if (!f) return; f.name = name; commit(np); blip(800); }
+function renameFeature(id, name) { // what is built from a sketch follows its name
+  const np = clone(S.project), f = np.features.find((x) => x.id === id); if (!f) return;
+  try { renameStep(np, f, name); } catch (e) { sayNo(e); renderInspector(); return renderPanes(); }
+  commit(np); blip(800);
+}
+const sayNo = (e) => { const m = String(e.message || e); say(m[0].toUpperCase() + m.slice(1) + (/[.!?]$/.test(m) ? '' : '.')); blip(150, 0.1); };
+/** Commits a change to the steps, unless it would change something locked: then it says so and leaves the document alone. */
+function commitHeld(np) { const why = lockRefusal(S.project, np); if (!why) { commit(np); return true; } say(why); blip(150, 0.1); renderInspector(); return false; }
 function openRowMenu(x, y) { openCtxMenu($('#ctxmenu'), withImprove(selectionActions(selCtx())), x, y, h); S.ctxAt = performance.now(); blip(700); }
 
 function renderParams() {
@@ -535,7 +515,7 @@ function renderParams() {
   const nn = h('input', { class: 'pn-in', placeholder: 'name', spellcheck: 'false' });
   const ne = h('input', { class: 'pe', placeholder: 'value, expression or words', spellcheck: 'false' });
   const add = () => {
-    if (!/^[A-Za-z_]\w*$/.test(nn.value) || !ne.value.trim() || S.project.params.some((p) => p.name === nn.value)) { blip(150, 0.1); return; }
+    const no = badParamName(S.project, nn.value); if (no || !ne.value.trim()) { if (no) say(no); blip(150, 0.1); return; }
     const name = nn.value;
     if (isExpr(ne.value)) { const np = clone(S.project); np.params.push({ name, expr: ne.value.trim() }); commit(np); blip(880); return; }
     fieldInput(ne, { kind: 'param', name, isNew: true, apply: (expr, np) => { np.params.push({ name, expr: String(expr) }); } });
@@ -552,7 +532,7 @@ async function fieldInput(input, o) {
     const np = clone(S.project);
     o.apply(vec ? null : text, np, text);
     if (snaps.pack(np) === snapshot()) return; // the same value again (a field that loses focus after Enter): not another undo step
-    commit(np); return;
+    commitHeld(np); return;
   }
   if (noModel(S.cfg)) { say('That isn’t a number or expression. Add an AI key in Settings to type values in words.'); input.value = o.prev ?? ''; return; }
   input.classList.add('nl'); input.disabled = true;
@@ -565,14 +545,14 @@ async function fieldInput(input, o) {
     });
     const np = clone(S.project);
     for (const p of out.new_params) {
-      if (!/^[A-Za-z_]\w*$/.test(p.name || '') || np.params.some((q) => q.name === p.name)) continue;
+      if (badParamName(np, p.name)) continue;
       checkSyntax(String(p.expr)); np.params.push({ name: p.name, expr: String(p.expr) });
     }
     const exprs = vec ? out.exprs.map(String) : [String(out.expr)];
     const sc = makeScope(np.params);
     exprs.forEach((e) => sc.ev(e));
     if (vec) o.applyVec(exprs, np); else o.apply(exprs[0], np);
-    commit(np); blip(980);
+    if (!commitHeld(np)) { input.classList.remove('nl'); input.disabled = false; return; } blip(980);
     say(`✦ ${o.kind === 'param' ? o.name : o.field} ← ${exprs.join(', ')}` + (out.new_params.length ? `  (+ ${out.new_params.map((p) => p.name).join(', ')})` : '') + (out.note ? ' · ' + out.note : ''));
   } catch (e) { say('✕ ' + (e.message || e)); input.value = o.prev ?? ''; blip(150, 0.15); }
   input.classList.remove('nl'); input.disabled = false;
@@ -597,7 +577,7 @@ function renderInspector() {
   const scope = makeScope(S.project.params);
   const T = typeOf(f);
   const lk = featureLocked(S.project, f);
-  const set = (k, v) => { const np = clone(S.project); np.features.find((x) => x.id === f.id)[k] = v; commit(np); };
+  const set = (k, v) => { if (k === 'name') return renameFeature(f.id, v); const np = clone(S.project); np.features.find((x) => x.id === f.id)[k] = v; if (k === 'locked') commit(np); else commitHeld(np); };
   const resolved = (e, u) => { try { return isPlain(e) || e === '' ? '' : showResult(scope.ev(e), u); } catch (_) { return '= ?'; } };
   const [ib, it] = tipToggle(T.desc);
   box.append(h('div', { class: 'ihead' }, h('b', {}, T.label), ib,
@@ -605,7 +585,7 @@ function renderInspector() {
       ibtn(f.locked ? 'on' : '', f.locked ? 'lock' : 'lock-open', f.locked ? 'Unlock' : 'Lock', 'lock', () => set('locked', !f.locked)),
       ibtn('', 'chevron-up', 'Move up in history', 'reorder', () => move(-1), { disabled: lk }),
       ibtn('', 'chevron-down', 'Move down in history', 'reorder', () => move(1), { disabled: lk }),
-      ibtn('', 'copy', 'Duplicate', 'dup', dup),
+      ibtn('', 'copy', 'Duplicate', 'dup', dup, { disabled: bodyLocked(S.project, f.body) }),
       ibtn('', 'trash-2', 'Delete', 'del', del, { disabled: lk }))), it);
   if (lk) box.append(h('div', { class: 'lockline' }, f.locked ? 'Locked. The AI and the gizmo can’t change it.' : `Body ${f.body} is locked.`));
   if (isHoleType(f.type)) { // hole, rect hole, slot: switch kind in one tap; the sizes come first
@@ -643,8 +623,8 @@ function renderInspector() {
   if (st && st.ok === false) box.append(h('div', { class: 'errbox' }, st.error));
   if (st && st.warning) box.append(h('div', { class: 'errbox warn' }, st.warning));
   function move(d) { const i = S.project.features.findIndex((x) => x.id === f.id); const j = i + d; if (j < 0 || j >= S.project.features.length) return; moveFeature(f.id, j); }
-  function dup() { const np = clone(S.project); const i = np.features.findIndex((x) => x.id === f.id); const g = clone(f); g.id = defaultFeature('box').id; g.name = f.name + ' copy'; g.locked = false; np.features.splice(i + 1, 0, g); S.sel = g.id; commit(np); blip(800); }
-  async function del() { if (!await confirmDialog({ title: 'Delete step', dontAsk: 'delete', lose: [`"${f.name}" (${f.type}) and its settings`], note: 'Undo brings it back.' })) return; const np = clone(S.project); np.features = np.features.filter((x) => x.id !== f.id); S.sel = null; commit(np); blip(200, 0.08); }
+  function dup() { runAction('dup'); }
+  async function del() { if (!await confirmDialog({ title: 'Delete step', dontAsk: 'delete', lose: [`"${f.name}" (${f.type}) and its settings`], note: 'Undo brings it back.' })) return; const np = clone(S.project); np.features = np.features.filter((x) => x.id !== f.id); if (commitHeld(np)) { S.sel = null; refreshSel(); blip(200, 0.08); } }
 }
 
 function renderBodyInspector(box) {
@@ -692,6 +672,7 @@ function renameBody(from, to) {
   if (!to || to === from || to === '*') return renderInspector();
   let r; try { r = applyOps(S.project, [{ op: 'rename_body', body: from, to }], { actor: 'user' }); } // the op reaches the loads, mounts, joints and steps that name the body
   catch (e) { const m = String(e.message || e).split(' — ')[0]; say(m[0].toUpperCase() + m.slice(1) + '.'); blip(200, 0.08); renderInspector(); return renderPanes(); }
+  if (S.solo === from) S.solo = to;
   S.selBody = to; commit(r.project); blip(800);
 }
 
@@ -776,7 +757,7 @@ function gzHint(r) {
   if (r.act) el.append(h('button', { class: 'chip', type: 'button', 'data-gzact': '1', onclick: (e) => { e.stopPropagation(); r.act.run(); blip(700); } }, r.act.label));
   el.hidden = false;
 }
-const setFeat = (f, patch) => { const np = clone(S.project); Object.assign(np.features.find((x) => x.id === f.id), patch); commit(np); };
+const setFeat = (f, patch) => { const np = clone(S.project); Object.assign(np.features.find((x) => x.id === f.id), patch); if ('locked' in patch) commit(np); else commitHeld(np); };
 function lockWhy(f) { // the reason a feature cannot be moved, with the one tap that lifts the user's own lock
   if (f.locked) return { why: `Locked: unlock to ${gzVerb()}`, act: { label: 'Unlock', run: () => setFeat(f, { locked: false }) } };
   return { why: `Body ${f.body} is locked: unlock to ${gzVerb()}`, act: { label: 'Unlock', run: () => setBodyMeta(f.body, { locked: false }) } };
@@ -818,7 +799,7 @@ const snapOpts = () => (S.snap ? { t: 0.5, r: 15 } : null);
 const slowBuild = (p) => usesOcct(p) || hasExtFeatures(p);
 const gizmoCbs = (apply, after, live) => ({
   change: (v) => { const p = apply(v, clone(S.project)); preview(p); if (live && slowBuild(p)) live(v); },
-  end: (v) => { clearTimeout(previewT); const p = apply(v, clone(S.project)); commit(p); if (live && slowBuild(p)) live(v); blip(820); if (after) after(v); updateGizmo(); }, // the gizmo is re-based on what was just written, so a second drag before the build lands adds to the first
+  end: (v) => { clearTimeout(previewT); const p = apply(v, clone(S.project)); if (!commitHeld(p)) { scheduleRebuild(); updateGizmo(); return; } if (live && slowBuild(p)) live(v); blip(820); if (after) after(v); updateGizmo(); }, // the gizmo is re-based on what was just written, so a second drag before the build lands adds to the first
 });
 const sub3 = (a, b) => a.map((x, i) => r3(x - b[i]));
 const bboxCentre = (bb) => bb.max.map((v, i) => r3((v + bb.min[i]) / 2));
@@ -1058,14 +1039,14 @@ const putAway = (P) => keep.shelf.put({ name: P.name || 'Untitled', info: projec
 async function openShelved(text) {
   let p; try { p = JSON.parse(text); if (!p || !p.features) throw new Error('it is damaged'); p = migrate(p); } catch (e) { say('Could not open: ' + e.message); return false; }
   if (hasWork(S.project) && !await putAway(S.project) && !await confirmDialog({ title: 'No room to keep it', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' })) return false;
-  S.fitted = false; S.sel = null; S.selBody = null; S.asmSel = null; S.start = false; commit(p); await rebuildDone(); await work.flush(); return work.whole;
+  S.fitted = false; S.solo = null; S.sel = null; S.selBody = null; S.asmSel = null; S.start = false; commit(p); await rebuildDone(); await work.flush(); return work.whole;
 }
 const projects = mountProjects({ h, shelf: keep.shelf, ask: confirmDialog, open: openShelved, say: (t) => say(t), blip: (f) => blip(f) });
 // New project: the empty start (the card). A project with content asks first (Undo brings it back); an empty one just shows the card.
 async function newProject() {
   if (!isEmptyProject(S.project)) {
     if (!await confirmReplace('New project')) return;
-    const np = emptyProject(); S.fitted = false; S.sel = null; S.selBody = null; S.asmSel = null; S.start = true; commit(np);
+    const np = emptyProject(); S.fitted = false; S.solo = null; S.sel = null; S.selBody = null; S.asmSel = null; S.start = true; commit(np);
   } else { S.start = true; renderTop(); }
   if (matchMedia('(max-width:899px)').matches) showSheet('none'); // on a phone a sheet left open would cover the card
   const r = $('#reply'); if (r && !r.hidden) { r.hidden = true; r.dispatchEvent(new CustomEvent('replyshown')); }
@@ -1073,7 +1054,7 @@ async function newProject() {
 }
 // The example on the start card: the Pi Zero 2 W board alone, as the first screen used to be (not an edit, so the next upload replaces it without asking).
 function loadExample() {
-  S.project = starterProject(); S.undo = []; S.undoL = []; S.redo = []; S.redoL = []; S.fitted = false; S.sel = null; S.selBody = null; S.asmSel = null; S.start = false;
+  S.project = starterProject(); S.undo = []; S.undoL = []; S.redo = []; S.redoL = []; S.fitted = false; S.solo = null; S.sel = null; S.selBody = null; S.asmSel = null; S.start = false;
   scheduleRebuild(); renderTop(); starterHint(); blip(980);
 }
 // What a person gives the app to start from: a STEP is read as a board with parts, an STL or OBJ as one model, a .json as a project.
@@ -1110,7 +1091,7 @@ function openWizard() {
   $('#wgo').onclick = async () => {
     if (!judge()) return;
     if (!isEmptyProject(S.project) && !await confirmReplace('Start a new enclosure')) return;
-    const p = wizardProject({ ...w, name: S.project.name }); p.name = S.project.name; S.fitted = false; S.sel = null; S.selBody = null; commit(p); d.close(); blip(980);
+    const p = wizardProject({ ...w, name: S.project.name }); p.name = S.project.name; S.fitted = false; S.solo = null; S.sel = null; S.selBody = null; commit(p); d.close(); blip(980);
   };
   d.showModal();
 }
@@ -1293,7 +1274,7 @@ async function doImportAssembly(file) {
       a.orient = guessOrient(a); applyGuess(a, guessTags(a));
       np = emptyProject(); np.name = a.name.slice(0, 40) || 'Board'; np.assets[id] = a;
     }
-    delete S.asmPrev[id]; S.asmSel = null; S.sel = null; S.selBody = null; S.fitted = false; S.famOpen = {}; S.famAll = false; S.asmAllOpen = false;
+    delete S.asmPrev[id]; S.asmSel = null; S.sel = null; S.selBody = null; S.fitted = false; S.solo = null; S.famOpen = {}; S.famAll = false; S.asmAllOpen = false;
     commit(np);
     const g = a.guess;
     // the parts list: docked on a desktop; on a phone the sheet stays closed so the model fills the view, and the reply card offers a Parts chip that opens it
@@ -1324,7 +1305,7 @@ async function doImport(file) {
   if (S.startPick) { S.startPick = false; return uploadFile(file); }
   if (S.asmPending) { S.asmPending = false; return doImportAssembly(file); }
   if (file.name.endsWith('.json')) {
-    try { const p = JSON.parse(await file.text()); if (!p.features) throw new Error('not an Alloy Forge project'); if (!isEmptyProject(S.project) && !await confirmReplace('Open project', [`It is replaced by "${p.name || 'Untitled'}" from ${file.name}`])) return; S.fitted = false; commit(migrate(p)); S.sel = null; } catch (e) { say('Could not open: ' + e.message); }
+    try { const p = JSON.parse(await file.text()); if (!p.features) throw new Error('not an Alloy Forge project'); if (!isEmptyProject(S.project) && !await confirmReplace('Open project', [`It is replaced by "${p.name || 'Untitled'}" from ${file.name}`])) return; S.fitted = false; S.solo = null; commit(migrate(p)); S.sel = null; } catch (e) { say('Could not open: ' + e.message); }
     return;
   }
   say('Reading ' + file.name + '…');
@@ -1334,7 +1315,7 @@ async function doImport(file) {
     const np = clone(S.project); np.assets[id] = a;
     const f = defaultFeature('import', { asset: id, name: a.name, body: a.name.replace(/\W+/g, '_').slice(0, 24), op: 'add' });
     if (!S.project.features.length && !Object.keys(S.project.assets || {}).length && S.project.name === 'Untitled') np.name = a.name.slice(0, 40) || 'Model'; // an upload that starts the project names it
-    np.features.push(f); S.sel = f.id; S.fitted = false; commit(np);
+    np.features.push(f); S.sel = f.id; S.fitted = false; S.solo = null; commit(np);
     const said = `Imported ${a.name}: ${a.tris} triangles${a.solids > 1 ? `, ${a.solids} solids` : ''}.`;
     say(said);
     if (a.stepB64 && reviewUi) { reviewUi.cancel(true); await rebuildDone(); reviewUi.start({ kind: 'review', auto: true, importText: said }); } // a STEP model is reviewed like an assembly
@@ -1352,7 +1333,7 @@ async function modelAsAssembly() {
   const a = await importAssembly(new File([bytes], (m.a.name || 'model') + '.step'), '', id, { onStage: (n) => say(`Sorting ${n} solids…`) });
   a.orient = guessOrient(a); applyGuess(a, guessTags(a));
   const r = modelToAssembly(S.project, m.f, a, id);
-  delete S.asmPrev[id]; S.asmSel = null; S.sel = null; S.selBody = null; S.fitted = false;
+  delete S.asmPrev[id]; S.asmSel = null; S.sel = null; S.selBody = null; S.fitted = false; S.solo = null;
   commit(r.project); await rebuildDone();
   S.convertNote = r.note;
   return true;
@@ -1441,7 +1422,7 @@ async function runLocalPlan(lp, { before } = {}) {
   const inp = $('#ask');
   try {
     const r = lp.ops.length ? applyOps(S.project, lp.ops, { actor: 'user' }) : null;
-    if (r) { S.fitted = false; commit(r.project); blip(980); }
+    if (r) { S.fitted = false; S.solo = null; commit(r.project); blip(980); }
     inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
     const designed = lp.ops.some((o) => o.op === 'design_enclosure');
     const log = r ? r.log.filter((l) => !(designed && /^! the enclosure was designed with the old roles/.test(l))) : []; // a role changed and the design ran again in the same step: it is not out of date
@@ -1502,7 +1483,7 @@ async function sendPrompt() {
   const f = selFeature();
   const summary = {
     bodies: (S.result?.bodies || []).map((b) => ({ name: b.name, size_mm: b.bbox.max.map((v, i) => r3(v - b.bbox.min[i])), min: b.bbox.min.map(r3), max: b.bbox.max.map(r3), volume_mm3: Math.round(b.volume), locked: bodyLocked(S.project, b.name) || undefined })),
-    refs: (S.result?.refs || []).filter((b) => b.bbox).map((b) => ({ name: b.name, size_mm: b.bbox.max.map((v, i) => r3(v - b.bbox.min[i])), min: b.bbox.min.map(r3), max: b.bbox.max.map(r3) })), // reference bodies: what an enclosure must contain
+    refs: realRefs(S.result).filter((b) => b.bbox).map((b) => ({ name: b.name, size_mm: b.bbox.max.map((v, i) => r3(v - b.bbox.min[i])), min: b.bbox.min.map(r3), max: b.bbox.max.map(r3) })), // reference bodies: what an enclosure must contain
     errors: Object.entries(S.result?.status || {}).filter(([, v]) => v.ok === false).map(([k, v]) => ({ feature: S.project.features.find((x) => x.id === k)?.name, error: v.error })),
     param_values: S.result?.params,
   };
@@ -1583,8 +1564,8 @@ async function boot() {
   const template = async (t) => {
     if (t === 'box') return openWizard(); // the plain box and lid keeps its own dialog; it asks before it replaces anything
     if (!isEmptyProject(S.project) && !await confirmReplace('New from template')) return;
-    if (t === 'pi-zero-2w') { const p = piZeroProject(); p.sample = t; S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('Pi Zero 2 W enclosure loaded. Outline, holes and ports are from the official drawing; heights are assumed (templates/pi-zero-2w/SOURCE.md). The first build loads the B-rep kernel once.', undefined, { passive: true }); }
-    if (t === 'pcb-enclosure') { const p = pcbEnclosureProject(); p.sample = t; S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('PCB enclosure template: an invented demo board on the OCCT kernel. The first build loads the B-rep kernel (once).', undefined, { passive: true }); }
+    if (t === 'pi-zero-2w') { const p = piZeroProject(); p.sample = t; S.fitted = false; S.solo = null; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('Pi Zero 2 W enclosure loaded. Outline, holes and ports are from the official drawing; heights are assumed (templates/pi-zero-2w/SOURCE.md). The first build loads the B-rep kernel once.', undefined, { passive: true }); }
+    if (t === 'pcb-enclosure') { const p = pcbEnclosureProject(); p.sample = t; S.fitted = false; S.solo = null; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('PCB enclosure template: an invented demo board on the OCCT kernel. The first build loads the B-rep kernel (once).', undefined, { passive: true }); }
   };
   const pickFile = mountBoardImport($('#file'), {
     hint: $('#impasm small'),
@@ -1599,7 +1580,7 @@ async function boot() {
       const id = 'asm-idf-' + Date.now().toString(36);
       const { project, asset, preview } = await buildIdfProject(data, wasm, id);
       if (S.project !== previous) throw new Error('The project changed during import. Select the IDF pair again.');
-      S.asmReplace = null; S.asmSel = null; S.sel = null; S.selBody = null; S.fitted = false;
+      S.asmReplace = null; S.asmSel = null; S.sel = null; S.selBody = null; S.fitted = false; S.solo = null;
       previewCache.put(id, asset, preview);
       commit(project);
       const mounts = data.holes.filter((hole) => hole.mounting && !hole.panel).length;
@@ -1620,7 +1601,7 @@ async function boot() {
     const np = clone(S.project);
     const f = defaultFeature(t, { ...(t === 'sketch' ? {} : { body: target }), ...addDefaults(t, S.project, bodies, target), ...over }); if (S.pick && 'pos' in f) f.pos = S.pick.point.map(r2);
     if (S.pick && t === 'fillet') { f.edges = 'point'; f.at = S.pick.point.map((v) => String(r2(v))); } // a point picked on the model chooses the edge
-    np.features.push(f); S.sel = f.id; commit(np); blip(900); showSheet('insp');
+    putStep(np, f); if (!commitHeld(np)) return; S.sel = f.id; blip(900); showSheet('insp');
   };
   const exp = $('#expm');
   $('#exp').onclick = (e) => {
@@ -1770,7 +1751,7 @@ async function boot() {
     callText: (messages, signal, system) => callModel(S.cfg, messages, signal, system), openSettings, isPopped: (p) => !!(popout && popout.isOut(p)) });
   layersPanel = createLayersPanel({ h, S, $, blip, say, tip: tipToggle, typeOf, refreshSel, showSheet, openMenu: openRowMenu, moveFeature, renameFeature, renameBody, setFeatureFlag, setBodyFlag, bulk,
     extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip, undo, updateGizmo, showSheet,
-      design: (id, opts) => { const go = () => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); blip(980); say('Designed a fitted enclosure. The first build loads the B-rep kernel (once).', h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l.replace(/^~ /, ''))), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'), nextStrip())); designGuard(); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } };
+      design: (id, opts) => { const go = () => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; S.solo = null; commit(r.project); blip(980); say('Designed a fitted enclosure. The first build loads the B-rep kernel (once).', h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l.replace(/^~ /, ''))), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'), nextStrip())); designGuard(); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } };
         if (matchMedia('(max-width:899px)').matches) { showSheet('none'); requestAnimationFrame(() => setTimeout(go, 0)); } else go(); /* on a phone the sheet would hide the result and the next steps: it closes at the press, the work starts after the next paint, however long it takes */ },
       reimport: (id) => { chromeEnv.pickFile ? chromeEnv.pickFile('assembly', id) : null; }, review: (kind) => reviewUi && reviewUi.start({ kind }) }) });
   askFocus = mountAskFocus({ S, $, say, blip, fold: () => { if (chromeEnv && chromeEnv.foldAsk) chromeEnv.foldAsk(); }, mark: (pts) => view.setMarks(pts), run: (t) => { if (S.busy) return; S.focusChip = true; $('#ask').value = t; sendPrompt(); } });

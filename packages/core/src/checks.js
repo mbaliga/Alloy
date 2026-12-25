@@ -19,6 +19,8 @@ import { organicRows } from './organic-checks.js'; // ORGANIC
 import { bedSize } from './tokens.js';
 import { closedRow } from './box-lid.js';
 
+/** The reference parts something can run into: not a sketch, whose thin plate is only drawn. */
+export const solidRefs = (result) => ((result && result.refs) || []).filter((r) => !r.sketch);
 export const DEFAULTS = { minWall: 1.2, interferenceTol: 0.05, maxWallSamples: 900, maxRayWork: 4e7 };
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -121,7 +123,7 @@ export function runChecks(project, result, opts = {}) {
   const ignore = (o.ignorePairs || []).map((p) => p.join('|'));
   const hits = [];
   for (const b of bodies) {
-    for (const r of result.refs || []) {
+    for (const r of solidRefs(result)) {
       if (ignore.includes(`${b.name}|${r.name}`)) continue;
       const v = sharedVolume(b, r);
       if (v > o.interferenceTol) hits.push({ a: b.name, b: r.name, kind: 'reference', volume_mm3: r2(v) });
@@ -133,7 +135,7 @@ export function runChecks(project, result, opts = {}) {
     if (v > o.interferenceTol) hits.push({ a: bodies[i].name, b: bodies[j].name, kind: 'body', volume_mm3: r2(v) });
   }
   add({ id: 'interference', label: 'No interference with reference parts or between bodies', pass: hits.length === 0,
-    detail: hits.length ? hits.map((h) => `${h.a} overlaps ${h.b} by ${h.volume_mm3} mm³`).join('; ') : `${bodies.length} bodies, ${(result.refs || []).length} reference parts clear`, items: hits });
+    detail: hits.length ? hits.map((h) => `${h.a} overlaps ${h.b} by ${h.volume_mm3} mm³`).join('; ') : `${bodies.length} bodies, ${solidRefs(result).length} reference parts clear`, items: hits });
 
   // 3b. a lid drawn above its box is checked shut (box-lid.js)
   if (!skip.has('closed') && bodies.length && bodies.every((b) => b.manifold)) {
@@ -142,7 +144,7 @@ export function runChecks(project, result, opts = {}) {
       let m = a.translate(mv); for (let k = 0; k < 6; k++) { const n = [0, 0, 0], s = k % 2 ? -1 : 1; n[k >> 1] = s; const t = m.trimByPlane(n, s * q[k]); m.delete(); m = t; }
       try { return m.isEmpty() ? 0 : m.volume(); } finally { m.delete(); }
     };
-    const shapes = (l) => l.filter((b) => b.manifold).map((b) => ({ name: b.name, shape: b.manifold, bbox: b.bbox })), row = closedRow(project, { bodies: shapes(bodies), refs: shapes(result.refs || []), overlap: (a, b, mv) => vol(a, mv, b), inBox }, o.interferenceTol);
+    const shapes = (l) => l.filter((b) => b.manifold).map((b) => ({ name: b.name, shape: b.manifold, bbox: b.bbox })), row = closedRow(project, { bodies: shapes(bodies), refs: shapes(solidRefs(result)), overlap: (a, b, mv) => vol(a, mv, b), inBox }, o.interferenceTol);
     if (row) add(row);
   }
 

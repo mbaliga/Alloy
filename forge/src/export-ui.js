@@ -6,7 +6,8 @@ import { buildReportHtml } from './report-html.js';
 import { export3MF, ORIENT_LABEL } from './export-3mf.js';
 import { bedState } from '../../packages/core/src/bed.js';
 import { originalCase, ASSUMED_POWER_W } from '../../packages/core/src/assembly-design.js';
-import { previewCache, orientOf, apply3 } from '../../packages/core/src/assembly.js';
+import { previewCache } from '../../packages/core/src/assembly.js';
+import { assemblyPartMesh } from './space-report.js';
 import { sampleParts, sampledRows } from './sampled-checks.js';
 import { resolveSetup } from '../../packages/core/src/analysis/setup.js';
 import { verdictFor, powerWhy } from './analysis/verdict.js';
@@ -24,15 +25,8 @@ export function sampledForBuild(P, build) {
     const names = new Set([enc.body || 'Shell', enc.capBody].filter(Boolean)), shell = (build.bodies || []).filter((b) => names.has(b.name) && b.mesh).map((b) => b.mesh);
     const id = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'); if (!id || !shell.length) return [];
     const asset = P.assets[id], pv = previewCache.get(id, asset); if (!pv) return [];
-    const M = orientOf(asset), parts = [];
-    asset.parts.forEach((p, i) => {
-      if (p.tag !== 'board' && p.tag !== 'component') return;
-      const pp = pv.parts[i], pos = new Float64Array(pp.vn * 3), idx = new Uint32Array(pp.tn * 3);
-      for (let v = 0; v < pp.vn; v++) pos.set(apply3(M, [pv.pos[(pp.v0 + v) * 3], pv.pos[(pp.v0 + v) * 3 + 1], pv.pos[(pp.v0 + v) * 3 + 2]]), v * 3);
-      for (let t = 0; t < idx.length; t++) idx[t] = pv.idx[pp.t0 * 3 + t] - pp.v0;
-      parts.push({ name: p.name, pos, idx });
-    });
-    return parts.length ? sampledRows(sampleParts(shell, parts), { clearance: fieldValue(S.project, enc.clearance, 0.3) }) : [];
+    const parts = []; asset.parts.forEach((p, i) => { if (!p.deleted && (p.tag === 'board' || p.tag === 'component')) parts.push({ name: p.name, ...assemblyPartMesh(asset, pv, i) }); });
+    return parts.length ? sampledRows(sampleParts(shell, parts), { clearance: fieldValue(P, enc.clearance, 0.3) }) : [];
   } catch (_) { return []; /* a sample that cannot run says nothing */ }
 }
 
@@ -113,7 +107,7 @@ export function mountExports(env) {
     say('Preparing the report…');
     try {
       const { html, card } = await reportHtml();
-      await download(new Blob([html], { type: 'text/html' }), `${slug()}_report.html`);
+      if (!await download(new Blob([html], { type: 'text/html' }), `${slug()}_report.html`)) return; // not saved: download() has said why
       say(`Report saved as ${slug()}_report.html: one page, printable (Print > Save as PDF).${card ? '' : ' The checks could not be run, so the scorecard section says so.'}`);
     } catch (e) { say('✕ Report: ' + String(e.message || e)); }
   }
@@ -123,7 +117,7 @@ export function mountExports(env) {
     const bodies = (S.result ? S.result.bodies : []).filter((b) => !b.ghost);
     if (!bodies.length) return say('Nothing to export yet.');
     const { plan, bytes } = export3MF(bodies, S.project);
-    await download(new Blob([bytes], { type: 'model/3mf' }), `${slug()}.3mf`);
+    if (!await download(new Blob([bytes], { type: 'model/3mf' }), `${slug()}.3mf`)) return;
     const lines = plan.objects.map((o) => `${o.name}: ${o.label}`).join('; ');
     const n = plan.objects.length, pv = (S.project.settings && S.project.settings.printVolume) || bedSize();
     const moved = bodies.filter((b) => !b.noPlate && ['below', 'off'].includes(bedState(b.bbox, pv))).map((b) => b.name); // under the bed or beside the plate in the model: the plate places them; only a size over the plate is a warning

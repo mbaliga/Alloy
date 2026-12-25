@@ -9,6 +9,7 @@
 // ctx = { bodies: [{ name, bbox: { min, max } }] } (the built result), so a row of vents can stay inside the face it was put on.
 // It never invents geometry it cannot name: a request it cannot do with rules says what it CAN do for that kind of focus, and a
 // request that would change nothing says "Nothing changed: ...". Pure functions; Node-testable.
+import { inMm } from './word-lengths.js';
 import { fieldValue } from '../../packages/core/src/expr.js';
 import { localPlan } from './local-prompt.js';
 import { planMeaning } from './meaning-words.js'; // E7
@@ -630,7 +631,7 @@ function coolPlan(f, project, ctx, label) {
  * with ops or with an honest message: never a silent redesign.
  */
 export function planFocus(text, focus, project, ctx = {}) {
-  const t = String(text || '').toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ').trim();
+  const t = inMm(String(text || '').toLowerCase()).replace(/[’']/g, '').replace(/\s+/g, ' ').trim();
   if (!focus || !t) return { handled: false };
   if (isUndoText(t)) return { handled: true, ops: [], say: '', undo: true };
   if (!aboutFocus(t, focus)) {

@@ -1,11 +1,12 @@
 // Project model: feature schema registry, defaults, enclosure wizard, op application (used by UI undo and AI edits).
-import { checkSyntax, fieldValue } from './expr.js';
+import { checkSyntax, fieldValue, paramNameTrouble } from './expr.js';
 import { allMaterials, validateMaterial, isBuiltin } from './analysis/materials.js';
 import { defaultConditions, validateConditions } from './analysis/conditions.js';
 import { validateDuty, validateJoint, jointBodies } from './analysis/durability.js';
 import { wizardProblems, needsNotch, notchFields } from './box-lid.js';
 import { markUnits, unitFromTip } from './field-units.js';
 import { bodyNames, renameBodyIn } from './bodies.js';
+import { drivers, lockedShapes, lockBroken, freshName, renameStep, checkSketchName } from './recipe.js';
 import { recordRevision, validateRiskLog } from './analysis/risk-history.js';
 import { designEnclosure } from './assembly-design.js';
 import { pcbFromTags } from './pcb-tags.js'; // E5: set_part_shapes makes the keep-outs again
@@ -282,6 +283,7 @@ export function migrate(p) {
   out.pcb = Object.assign(emptyPcb(), out.pcb || {});
   for (const k of ['params', 'features']) out[k] = Array.isArray(out[k]) ? out[k].filter((x) => x && typeof x === 'object') : []; // a damaged file must not keep the app from starting
   for (const k of ['bodies', 'assets']) if (!out[k] || typeof out[k] !== 'object' || Array.isArray(out[k])) out[k] = {};
+  const drawn = new Set(); for (const f of out.features) if (f.type === 'sketch') { if (drawn.has(f.name)) f.name = freshName(out, f.name || 'Sketch'); drawn.add(f.name); } // two sketches with one name: the first is the one in use, so the others get their own
   if (!Array.isArray(out.extensions)) out.extensions = [];
   if (!out.ext || typeof out.ext !== 'object' || Array.isArray(out.ext)) out.ext = {};
   const an = out.analysis && typeof out.analysis === 'object' && !Array.isArray(out.analysis) ? out.analysis : {};
@@ -414,14 +416,7 @@ export const COMPONENT_STIFFNESS = ['rigid', 'compliant', 'flexible'];
 
 export const bodyLocked = (P, b) => !!(P.bodies && P.bodies[b] && P.bodies[b].locked);
 export const featureLocked = (P, f) => !!f.locked || (f.body !== '*' && bodyLocked(P, f.body));
-const WORDS = new Set(['id', 'name', 'type', 'body', 'onBody', 'profile', 'profiles', 'path', 'text', 'tool', 'note']); // names, not numbers
-const namesIn = (v, out, k = '') => { if (WORDS.has(k)) return out; if (typeof v === 'string') for (const m of v.match(/[A-Za-z_]\w*/g) || []) out.add(m); else if (v && typeof v === 'object') for (const [q, x] of Object.entries(v)) namesIn(x, out, Array.isArray(v) ? k : q); return out; };
-/** The parameters a feature's sizes come from, through other parameters too: Set of names. */
-export function drivers(P, f) {
-  const ps = new Map((P.params || []).map((p) => [p.name, p])), seen = new Set(), todo = [...namesIn(f, new Set())];
-  while (todo.length) { const n = todo.pop(); if (!ps.has(n) || seen.has(n)) continue; seen.add(n); todo.push(...namesIn(String(ps.get(n).expr), new Set())); }
-  return seen;
-}
+export { drivers };
 /** The locked features whose size a parameter sets. A lock on the shape would mean little if a parameter could still change it. */
 export const lockedUsers = (P, name) => (P.features || []).filter((f) => featureLocked(P, f) && drivers(P, f).has(name));
 const guardParam = (P, name, verb) => { const by = lockedUsers(P, name); if (by.length) throw new Error(`parameter "${name}" sets the size of ${by.slice(0, 3).map((f) => `"${f.name}"`).join(', ')}, locked by the user — cannot ${verb} it. Tell the user it needs unlocking.`); };
@@ -447,9 +442,10 @@ export function applyOps(project, ops, opts = {}) {
   let P = clone(project);
   const log = [];
   for (const op of ops) {
+    const held = op.op === 'rename_body' ? null : lockedShapes(P); // what the locks hold, checked again after the op
     switch (op.op) {
       case 'set_param': {
-        if (!/^[A-Za-z_][A-Za-z_0-9]*$/.test(op.name || '')) throw new Error(`bad parameter name "${op.name}"`);
+        const bad = paramNameTrouble(op.name); if (bad) throw new Error(bad);
         const expr = typeof op.expr === 'number' ? String(op.expr) : String(op.expr);
         checkSyntax(expr);
         const ex = P.params.find((p) => p.name === op.name);
@@ -475,7 +471,8 @@ export function applyOps(project, ops, opts = {}) {
         if (spec.suppressed) f.suppressed = true;
         guardBody(P, f.body, f.op);
         for (const b of extraBodies(f)) guardBody(P, b, 'add');
-        if (!fields.name) f.name = typeDef(spec.type).label;
+        if (!fields.name) f.name = f.type === 'sketch' ? freshName(P, 'Sketch') : typeDef(spec.type).label;
+        else if (f.type === 'sketch') checkSketchName(P, f.name);
         const idx = Number.isInteger(op.index) ? Math.max(0, Math.min(P.features.length, op.index)) : P.features.length;
         P.features.splice(idx, 0, f);
         log.push(`+ ${f.type} "${f.name}"`);
@@ -491,7 +488,7 @@ export function applyOps(project, ops, opts = {}) {
         const changed = Object.keys(op.set || {}).filter((k) => k in merged);
         const bad = Object.keys(op.set || {}).filter((k) => !(k in merged) && k !== 'suppressed');
         if (bad.length) throw new Error(`feature "${f.name}" (${f.type}) has no field(s): ${bad.join(', ')}`);
-        for (const k of changed) f[k] = merged[k];
+        for (const k of changed) if (k === 'name') renameStep(P, f, merged.name); else f[k] = merged[k];
         if ('suppressed' in (op.set || {})) f.suppressed = !!op.set.suppressed;
         log.push(`~ "${f.name}": ${[...changed, ...('suppressed' in (op.set || {}) ? ['suppressed'] : [])].join(', ')}`);
         break;
@@ -708,6 +705,8 @@ export function applyOps(project, ops, opts = {}) {
       // ORGANIC END
       default: throw new Error(`unknown op "${op.op}"`);
     }
+    const lost = held && held.size ? lockBroken(held, P) : '';
+    if (lost) throw new Error(`${lost} is locked by the user, and this would change it. Tell the user it needs unlocking.`);
   }
   return { project: P, log };
 }

@@ -15,6 +15,11 @@ const EXT_LISTS = { 'xyz.mdhv.structural': [['settings', 'preloads']], 'xyz.mdhv
 const feats = (P) => ((P && P.features) || []).filter((f) => f && typeof f === 'object');
 const bodyOf = (f, k) => f[k] || (k === 'body' && f.type !== 'sketch' ? (BLANK[f.type] || {}).body || 'Body' : k === 'capBody' && ['clamshell', 'snap', 'slide'].includes(f.architecture) ? 'Cap' : '');
 
+/** The body a step's field names, with the name the kernels use when it is blank. */
+export const bodyFieldOf = bodyOf;
+/** The bodies a step makes besides its own: a split's other half, the cap, a mirrored copy, a combined result. */
+export const madeBy = (f) => (MAKES[f.type] || []).map((k) => bodyOf(f, k)).filter(Boolean);
+
 /** Every body the features make (a split's other half, the cap, a combined result included): Set of names. `refs: true` adds reference parts and sketches. */
 export function madeBodies(P, { refs = false } = {}) {
   const out = new Set();

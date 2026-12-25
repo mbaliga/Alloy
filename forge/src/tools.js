@@ -68,7 +68,7 @@ export const DRAW_ITEMS = [
   DRAW_BASE('slot', 'Slot solid', 'rectangle-horizontal', 'A stadium-shaped solid, long axis along X.', { length: '24', width: '8', h: '10' }, (f) => [num(f.length) / 2, num(f.width) / 2, num(f.h) / 2]),
   DRAW_BASE('shell_box', 'Shell box', 'package', 'A hollow rounded box, one enclosure half.', { size: ['60', '40', '20'] }, (f) => [0, 0, 0]),
   { id: 'sketch', label: 'Sketch', icon: 'pencil', tip: 'A 2D rectangle on the plane at that height. Extrude it from Modify.', drawType: 'sketch',
-    make: (h) => ({ type: 'sketch', name: 'Sketch', plane: 'xy', offset: S2(h.point[2]), cx: S2(h.point[0]), cy: S2(h.point[1]), shape: 'rect', w: '20', h: '10' }) },
+    make: (h) => ({ type: 'sketch', plane: 'xy', offset: S2(h.point[2]), cx: S2(h.point[0]), cy: S2(h.point[1]), shape: 'rect', w: '20', h: '10' }) },
 ];
 
 /** Which Modify operations exist and what they need. need(ctx) returns '' when applicable, else the reason. */
@@ -119,6 +119,26 @@ export function ghostOf(f) {
 }
 const ghostRadius = (g) => Math.max(2, ...g.parts.map((q) => Math.max(q.d || 0, q.w || 0, q.h && q.shape === 'box' ? q.h : 0, q.L || 0)) .map((v) => v / 2));
 
+/**
+ * Where a tool puts its step without a pointer: { point, axis, body } or null when there is no body to add to. A picked point comes first, then the middle of
+ * the selected (or first free) body, on the surface seen from above; a drawn shape with nothing selected stands on the bed at the origin.
+ */
+export function centreHit(kind, { pick = null, body = null, bodies = [], free = () => true }) {
+  const b = bodies.find((x) => x.name === body && (kind === 'draw' || free(x.name))) || (kind === 'draw' || body ? null : bodies.find((x) => free(x.name)));
+  if (pick && (kind === 'draw' || free(pick.body))) return { point: pick.point.slice(), axis: axisOf(pick.normal), body: pick.body };
+  if (!b) return kind === 'draw' ? { point: [0, 0, 0], axis: '+z', body: null } : null;
+  const { min, max } = b.bbox, c = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, max[2]], M = b.mesh; if (!M || !M.idx) return { point: c, axis: '+z', body: b.name };
+  let under = null, near = null, best = Infinity;
+  for (let t = 0; t < M.idx.length; t += 3) {
+    const [p, q, r] = [0, 1, 2].map((k) => [0, 1, 2].map((i) => M.pos[M.idx[t + k] * 3 + i])), u = q.map((v, i) => v - p[i]), w = r.map((v, i) => v - p[i]);
+    const nz = u[0] * w[1] - u[1] * w[0], len = Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], nz); if (!(nz > 0.9 * len)) continue; // faces that look up
+    const x = c[0] - p[0], y = c[1] - p[1], s = (x * w[1] - y * w[0]) / nz, v = (u[0] * y - u[1] * x) / nz, z = p[2] + s * u[2] + v * w[2];
+    if (s >= -1e-9 && v >= -1e-9 && s + v <= 1 + 1e-9) { if (!under || z > under[2]) under = [c[0], c[1], z]; continue; }
+    const m = [0, 1, 2].map((i) => (p[i] + q[i] + r[i]) / 3), d = Math.hypot(m[0] - c[0], m[1] - c[1]); if (d < best) { best = d; near = m; }
+  }
+  return { point: under || near || c, axis: '+z', body: b.name };
+}
+
 export function mountTools(env) {
   const { S, view, h, blip, say, $ } = env;
   const btn = { feature: $('#t-feature'), draw: $('#t-draw'), modify: $('#t-modify') };
@@ -145,7 +165,7 @@ export function mountTools(env) {
   function row(kind, it, off) {
     const d = h('div', { class: 'mdesc', hidden: true }, it.tip);
     const b = h('button', { class: 'mi', type: 'button', role: 'menuitem', 'data-tool-item': it.id, 'data-tool': kind, disabled: !!off, title: off || it.tip, 'aria-label': off ? `${it.label}: ${off}` : it.label,
-      onclick: () => choose(kind, it) }, ic(it.icon || 'puzzle', 'mic'), h('span', { class: 'mtx' }, it.label), off ? h('span', { class: 'mwhy' }, off) : null);
+      onclick: (e) => choose(kind, it, e.detail === 0) }, ic(it.icon || 'puzzle', 'mic'), h('span', { class: 'mtx' }, it.label), off ? h('span', { class: 'mwhy' }, off) : null);
     const i = h('button', { class: 'mtip', type: 'button', 'aria-label': `About ${it.label}`, 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); d.hidden = !d.hidden; i.setAttribute('aria-expanded', String(!d.hidden)); } }, 'i');
     return h('div', { class: 'mrow' + (off ? ' off' : '') }, b, i, d);
   }
@@ -176,12 +196,12 @@ export function mountTools(env) {
     placePop(pop, btn[kind], 'above');
     blip(740, 0.03);
   }
-  function choose(kind, it) {
+  function choose(kind, it, keys) {
     closePops();
     if (kind === 'modify') { if (it.act) it.act(env); else env.addType(it.type || it.id, it.over); blip(900); return; }
     if (it.organic) { env.addType(it.id); return; }
     if (it.ext) { env.addType(it.id); return; }
-    arm(kind, it);
+    arm(kind, it); if (keys) $('#tool-centre').focus(); // chosen with the keyboard: Enter again places it
   }
 
   // ── placement
@@ -203,8 +223,9 @@ export function mountTools(env) {
     const it = armed.it, tch = touch();
     bar.textContent = '';
     bar.append(ic(it.icon, 'tb-i'), h('b', { class: 'tb-n' }, it.label),
-      h('span', { class: 'tb-h' }, tch ? (ghost ? 'Place, or tap it' : armed.kind === 'draw' ? 'Tap a spot' : 'Tap a surface') : (armed.kind === 'draw' ? 'Click a spot. Shift keeps placing. Esc cancels.' : 'Click a surface. Shift keeps placing. Esc cancels.')));
+      h('span', { class: 'tb-h' }, tch ? (ghost ? 'Place, or tap it' : armed.kind === 'draw' ? 'Tap a spot' : 'Tap a surface') : (armed.kind === 'draw' ? 'Click a spot, or press Enter for the centre. Shift keeps placing. Esc cancels.' : 'Click a surface, or press Enter for the centre. Shift keeps placing. Esc cancels.')));
     if (tch) bar.append(h('button', { class: 'chip', id: 'tool-place', type: 'button', disabled: !ghost, onclick: () => placeGhost(false) }, 'Place'));
+    if (!tch || !ghost) bar.append(h('button', { class: 'chip', id: 'tool-centre', type: 'button', title: 'Place without pointing', onclick: () => placeCentre() }, 'Centre'));
     bar.append(h('button', { class: 'chip', id: 'tool-cancel', type: 'button', onclick: () => { cancel(); } }, 'Cancel'));
   }
   const showWhy = (text, x, y) => { if (!text) { why.hidden = true; return; } why.textContent = text; why.hidden = false; why.style.left = Math.min(innerWidth - why.offsetWidth - 8, x + 16) + 'px'; why.style.top = Math.min(innerHeight - why.offsetHeight - 8, y + 18) + 'px'; };
@@ -257,6 +278,16 @@ export function mountTools(env) {
     placeGhost(!!(extra && extra.shift));
     return true;
   }
+  /** Places the armed tool with no pointer: the ghost where it is, or the middle of the selected body. */
+  function placeCentre() {
+    if (!armed) return;
+    if (!ghost) {
+      const c = ctx(), hit = centreHit(armed.kind, { pick: S.pick, body: c.body, bodies: (S.result ? S.result.bodies : []).filter((b) => !b.ghost), free: (n) => !env.bodyLocked(S.project, n) });
+      if (!hit) { say(c.body ? `${c.body} is locked. Unlock it or select another body.` : 'There is no body to add to. Draw a shape first.'); blip(150, 0.1); return; }
+      setGhostAt({ hit: armed.kind === 'draw' ? { ...hit, body: newBody(armed.it.label), on: hit.body } : hit });
+    }
+    placeGhost(false);
+  }
   function placeGhost(keep) {
     if (!armed || !ghost) return;
     const { draft } = ghost, kind = armed.kind;
@@ -272,13 +303,13 @@ export function mountTools(env) {
 
   // ── buttons
   for (const k of Object.keys(btn)) btn[k].addEventListener('click', (e) => { e.stopPropagation(); if (armed && armed.kind === k) { cancel(); return; } toggle(k); });
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && armed) { e.stopImmediatePropagation(); cancel(); } }, true);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && armed) { e.stopImmediatePropagation(); cancel(); } else if (e.key === 'Enter' && armed && !(e.target.closest && e.target.closest('button, input, textarea, select, [contenteditable], [role="menuitem"]'))) { e.preventDefault(); e.stopImmediatePropagation(); placeCentre(); } }, true);
 
   const api = {
     get armed() { return armed ? { kind: armed.kind, id: armed.it.id } : null; },
     get ghost() { return ghost ? { draft: ghost.draft, at: ghost.at } : null; },
     arm: (id) => { const it = FEATURE_ITEMS.find((x) => x.id === id), kind = it ? 'feature' : 'draw'; const t = it || DRAW_ITEMS.find((x) => x.id === id); if (t) arm(kind, t); return !!t; },
-    cancel: () => cancel(), hover, pick, place: (keep) => placeGhost(keep), openMenu: toggle, refresh: () => { for (const k of Object.keys(pops)) if (!pops[k].hidden) build(k); },
+    cancel: () => cancel(), hover, pick, place: (keep) => placeGhost(keep), centre: placeCentre, openMenu: toggle, refresh: () => { for (const k of Object.keys(pops)) if (!pops[k].hidden) build(k); },
     keyOf,
   };
   return api;

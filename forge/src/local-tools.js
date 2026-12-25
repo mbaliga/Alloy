@@ -2,8 +2,11 @@
 // extrude it 10 mm", "round the top edges 2 mm", "hollow it 2 mm open top", "subtract Hole from Body", "mirror it across x".
 // It returns typed ops (the same ones the copilot writes) or null when the words are not about these tools. It never invents geometry
 // it was not told: a missing size takes the default said in the reply.
+import { inMm } from './word-lengths.js';
+import { bodyCalled } from './direct-words.js';
+
 const NUM = '(\\d+(?:\\.\\d+)?)';
-const n1 = (t, re) => { const m = t.match(re); return m ? parseFloat(m[1]) : null; };
+const r2 = (v) => +(+v).toFixed(3);
 const SIDES = { triangle: 3, square: 4, pentagon: 5, hexagon: 6, heptagon: 7, octagon: 8, nonagon: 9, decagon: 10 };
 
 function bodyNames(P) { return [...new Set(P.features.filter((f) => f.op !== 'ref' && f.body && f.body !== '*').map((f) => f.body))]; }
@@ -13,47 +16,61 @@ function findBody(P, t, word) {
 }
 function uniq(P, taken, base) { const all = new Set([...P.features.map((f) => f.name), ...taken]); if (!all.has(base)) return base; for (let i = 2; ; i++) if (!all.has(`${base} ${i}`)) return `${base} ${i}`; }
 
+// words for a body that name none, and words round a tool that are no body at all
+const ANY = /^(?:it|its|this|that|them|these|those|the|a|an|my|our|body|bodies|part|model|shape|solid|thing|object|piece|design|selection|everything|all|both|each|every|case|box|enclosure|housing|shell|edges?|corners?|sides?|faces?|walls?|top|bottom|upper|lower|vertical|horizontal|outer|inner|outside|inside|front|back|rear|left|right|sharp|rounded|round|open|closed|out|by|with|to|at|in|on|of|across|about|over|and|copy|copies|times|hole|holes|x|y|z|[xyz][xyz]|plane|axis|centre|center|origin|sketch|profile|circle|rect\w*|square|slot|polygon|symmetrically|again|please|now|then|mm)$/;
+
 /** planTools(text, project) -> { ops, say } | null */
 export function planTools(text, project) {
-  const t = String(text || '').toLowerCase();
+  const t = inMm(String(text || '').toLowerCase(), { metres: true });
   const P = project || { features: [], settings: {} };
   const verbs = /\b(sketch|draw|extrude|revolve|lathe|loft|sweep|fillet|chamfer|bevel|hollow|combine|union|merge|subtract|intersect|mirror|array|align|stack)\b|\b(round|rounded)\b.*\b(edges?|corners?)\b|\bshell out\b/;
   if (!verbs.test(t)) return null;
   const ops = [], said = [], taken = [];
-  const mm = n1(t, new RegExp(NUM + '\\s*mm'));
+  const used = []; // where in the text a number was read: one that nothing read is asked about, not left out
+  const see = (re) => { const m = new RegExp(re.source || re, 'd').exec(t); if (m) m.indices.slice(1).forEach((x) => { if (x) used.push(x); }); return m; };
+  const n1 = (_, re) => { const m = see(re); return m ? parseFloat(m[1]) : null; };
   const sketches = () => [...P.features, ...ops.filter((o) => o.op === 'add_feature').map((o) => o.feature)].filter((f) => f.type === 'sketch');
   const isOpen = (s) => ['points', 'spline'].includes(s.shape) && s.closed === 'open';
   const lastClosed = () => sketches().filter((s) => !isOpen(s)).pop();
   const lastOpen = () => sketches().filter(isOpen).pop();
   const bodies = () => [...new Set([...bodyNames(P), ...ops.filter((o) => o.op === 'add_feature').map((o) => o.feature.body).filter((b) => b && b !== 'Sketches' && b !== '*')])];
-  const target = (word) => findBody(P, t, word) || bodies().slice(-1)[0] || 'Body';
+  const refuse = (say) => ({ ops: [], say, understood: false });
+  // the bodies the words mean: each one named, else the last one made. A name nothing has is asked about: another body is never changed in its place
+  const word = (n) => new RegExp(`(?<![a-z0-9])${n.toLowerCase().replace(/[^a-z0-9]+/g, '[^a-z0-9]+')}(?![a-z0-9])`), spoken = () => {
+    const all = bodies(), got = all.filter((n) => word(n).test(t)); if (got.length) return { names: got };
+    const lid = /\b(lid|cap|cover)\b/.exec(t), cap = lid && bodyCalled(P, lid[1]); if (cap) return { names: [cap] };
+    for (const re of [/\b(?:of|on|from) (?:the |my |this )?([a-z][\w-]*)/g, /\b(?:hollow|shell|mirror|pattern|array|repeat|fillet|chamfer|bevel|round)(?: out)? (?:the |my |this )?(?:(?:top|bottom|vertical|outer|sharp) )?([a-z][\w-]*)/g]) for (const m of t.matchAll(re)) if (!ANY.test(m[1])) return { missing: m[1] };
+    return { names: [all.slice(-1)[0] || 'Body'] };
+  };
+  const unknown = (w) => refuse(`There is no body called "${w}": there is ${bodies().join(', ') || 'none yet'}. Nothing was changed.`);
   const needBrep = () => { if (P.settings?.kernel !== 'occt' && !ops.some((o) => o.op === 'set_setting')) { ops.unshift({ op: 'set_setting', key: 'kernel', value: 'occt' }); said.push('switched to the B-rep kernel (needed for this)'); } };
 
   // sketch ("sketch a 40 by 20 rectangle", "draw a circle 25 mm", "hexagon 30 mm")
   const shp = t.match(/\b(rounded rect(?:angle)?|rect(?:angle)?|square|circle|ellipse|slot|triangle|pentagon|hexagon|heptagon|octagon|nonagon|decagon|polygon)\b/);
   if (/\b(sketch|draw)\b/.test(t) && shp) {
-    const kind = shp[1], by = t.match(new RegExp(NUM + '\\s*(?:x|by|×)\\s*' + NUM)), r = n1(t, new RegExp('radius\\s*' + NUM)), d = n1(t, new RegExp('(?:diameter|dia)\\s*' + NUM)) ?? mm;
+    const kind = shp[1], by = see(new RegExp(NUM + '(?:\\s*mm)?\\s*(?:x|by|×)\\s*' + NUM)), round = /rounded/.test(kind);
+    const r = round ? null : n1(t, new RegExp('radius\\s*(?:of\\s*)?' + NUM)) ?? n1(t, new RegExp(NUM + '(?:\\s*mm)?\\s*radius')), d = by || r != null ? null : n1(t, new RegExp('(?:diameter|dia)\\s*(?:of\\s*)?' + NUM)) ?? n1(t, new RegExp(`\\b${kind}\\b(?:\\s+of)?\\s*` + NUM)) ?? n1(t, new RegExp(NUM + `(?:\\s*mm)?\\s*(?:wide\\s*)?\\b${kind}\\b`)) ?? (/\bextrude\b/.test(t) ? null : n1(t, new RegExp(NUM + '\\s*mm')));
     const plane = /\b(front|xz)\b/.test(t) ? 'xz' : /\b(side|right|yz)\b/.test(t) ? 'yz' : 'xy';
     const f = { type: 'sketch', name: uniq(P, taken, 'Sketch'), plane };
-    if (/rounded/.test(kind)) { f.shape = 'rounded_rect'; f.w = String(by ? by[1] : d ?? 40); f.h = String(by ? by[2] : (d ?? 40) / 2); f.r = String(n1(t, new RegExp('(?:corner|round(?:ed)?|r)\\s*' + NUM)) ?? 3); }
+    if (/rounded/.test(kind)) { f.shape = 'rounded_rect'; f.w = String(by ? by[1] : d ?? 40); f.h = String(by ? by[2] : (d ?? 40) / 2); f.r = String(n1(t, new RegExp('\\b(?:corners?|radius|rounded|r)(?:\\s*(?:of|by|at))?\\s*' + NUM + '(?!\\d|\\.\\d|(?:\\s*mm)?\\s*(?:x|by|×))')) ?? n1(t, new RegExp(NUM + '(?:\\s*mm)?\\s*(?:corners?|radius|rounded corners?|rounding)\\b')) ?? 3); }
     else if (/^(rect|square)/.test(kind)) { f.shape = 'rect'; const w = by ? +by[1] : d ?? 40; f.w = String(w); f.h = String(kind === 'square' ? w : by ? +by[2] : w / 2); }
     else if (kind === 'circle') { f.shape = 'circle'; f.w = String(r != null ? r * 2 : d ?? 20); }
     else if (kind === 'ellipse') { f.shape = 'ellipse'; f.w = String(by ? by[1] : d ?? 40); f.h = String(by ? by[2] : (d ?? 40) / 2); }
     else if (kind === 'slot') { f.shape = 'slot'; f.w = String(by ? by[1] : d ?? 30); f.h = String(by ? by[2] : 8); }
     else { f.shape = 'polygon'; f.n = String(SIDES[kind] || n1(t, new RegExp(NUM + '[- ]?(?:sides|gon)')) || 6); f.w = String(d ?? 30); }
     taken.push(f.name); ops.push({ op: 'add_feature', feature: f });
-    said.push(`sketched a ${f.shape.replace('_', ' ')} on ${plane}`);
+    said.push(`sketched ${f.shape === 'ellipse' ? 'an' : 'a'} ${f.shape.replace('_', ' ')} on ${plane}`);
   }
 
   // extrude
   if (/\bextrude\b/.test(t)) {
     const sk = lastClosed();
     if (!sk) return { ops: [], say: 'Extrude needs a sketch. Say "sketch a 40 by 20 rectangle and extrude it 10 mm", or add a sketch first (Add, Sketch).', understood: false };
-    const dist = n1(t, new RegExp('extrude[^.]*?' + NUM + '\\s*mm')) ?? mm ?? 10, taper = n1(t, new RegExp('(?:taper|draft)(?:ed)?(?:\\s*(?:of|by|at))?\\s*' + NUM)) ?? 0;
-    const cut = /\b(cut|through|subtract|remove|pocket)\b/.test(t);
-    const f = { type: 'extrude', name: uniq(P, taken, 'Extrude'), profile: sk.name, dist: String(dist), mode: /\b(symmetric|both ways|both sides|mid[- ]?plane)\b/.test(t) ? 'symmetric' : /\bthrough\b/.test(t) ? 'through' : 'blind', taper: String(taper), body: cut ? target() : 'Body', op: cut ? 'cut' : 'add' };
+    const dist = n1(t, new RegExp('\\bextrude\\b(?:(?!\\b(?:taper|draft)).)*?' + NUM + '(?!\\s*(?:°|deg)|\\d|\\.\\d)')) ?? 10, taper = n1(t, new RegExp('(?:taper|draft)(?:ed)?(?:\\s*(?:of|by|at))?\\s*' + NUM)) ?? n1(t, new RegExp(NUM + '\\s*(?:°|deg\\w*)?\\s*(?:of\\s*)?(?:taper|draft)\\b')) ?? 0;
+    const cut = /\b(cut|through|subtract|remove|pocket)\b/.test(t), w = cut ? spoken() : null; if (w && w.missing) return unknown(w.missing); if (w && w.names.length > 1) return refuse(`Which body should it cut: ${w.names.join(' or ')}? Nothing was changed.`);
+    const f = { type: 'extrude', name: uniq(P, taken, 'Extrude'), profile: sk.name, dist: String(dist), mode: /\b(symmetric|both ways|both sides|mid[- ]?plane)\b/.test(t) ? 'symmetric' : /\bthrough\b/.test(t) ? 'through' : 'blind', taper: String(taper), body: cut ? w.names[0] : 'Body', op: cut ? 'cut' : 'add' };
     taken.push(f.name); ops.push({ op: 'add_feature', feature: f });
-    said.push(`extruded "${sk.name}" ${f.mode === 'through' ? 'through' : dist + ' mm'}${f.mode === 'symmetric' ? ' both ways' : ''}${taper ? `, ${taper} degree draft` : ''}${cut ? ' as a cut' : ''}`);
+    said.push(`extruded "${sk.name}" ${f.mode === 'through' ? 'through' : r2(dist) + ' mm'}${f.mode === 'symmetric' ? ' both ways' : ''}${taper ? `, ${taper} degree draft` : ''}${cut ? ' as a cut' : ''}`);
   }
   // revolve
   if (/\b(revolve|lathe|spin)\b/.test(t)) {
@@ -78,19 +95,19 @@ export function planTools(text, project) {
   const fil = /\b(fillet|round|rounded)\b/.test(t) && /\b(edges?|corners?)\b/.test(t) && !/\brounded rect/.test(t), cha = /\b(chamfer|bevel)\b/.test(t);
   if (fil || cha) {
     const edges = /\bvertical\b/.test(t) ? 'vertical' : /\btop\b/.test(t) ? 'top' : /\bbottom\b/.test(t) ? 'bottom' : 'all';
-    const r = n1(t, new RegExp(NUM + '\\s*mm')) ?? 1;
-    const body = target();
+    const r = n1(t, new RegExp('\\b(?:edges?|corners?)\\b[^,;]*?' + NUM + '\\s*mm')) ?? n1(t, new RegExp(NUM + '\\s*mm')) ?? n1(t, new RegExp('(?:by|to|radius|of|edges?|corners?)\\s*' + NUM)) ?? 1;
+    const w = spoken(); if (w.missing) return unknown(w.missing);
     if (!bodies().length) return { ops: [], say: 'There is no body to round yet.', understood: false };
     needBrep();
-    ops.push({ op: 'add_feature', feature: { type: 'fillet', name: uniq(P, taken, cha && !fil ? 'Chamfer' : 'Fillet'), body, edges, radius: String(r), mode: cha && !fil ? 'chamfer' : 'fillet' } });
-    said.push(`${cha && !fil ? 'chamfered' : 'rounded'} the ${edges} edges of ${body} by ${r} mm`);
+    for (const body of w.names) { const name = uniq(P, taken, cha && !fil ? 'Chamfer' : 'Fillet'); taken.push(name); ops.push({ op: 'add_feature', feature: { type: 'fillet', name, body, edges, radius: String(r), mode: cha && !fil ? 'chamfer' : 'fillet' } }); }
+    said.push(`${cha && !fil ? 'chamfered' : 'rounded'} ${edges === 'all' ? 'all' : `the ${edges}`} edges of ${w.names.join(' and ')} by ${r2(r)} mm`);
   }
   if (/\b(hollow|shell out)\b/.test(t)) {
-    const body = target(), wall = n1(t, new RegExp(NUM + '\\s*mm')) ?? 2;
+    const wall = n1(t, new RegExp(NUM + '\\s*mm')) ?? n1(t, new RegExp('\\b(?:to|by|with|walls?|out|it)\\s*' + NUM)) ?? 2, w = spoken(); if (w.missing) return unknown(w.missing);
     const open = /\bopen (?:the )?(top|bottom)\b|\b(top|bottom) open\b/.exec(t);
     needBrep();
-    ops.push({ op: 'add_feature', feature: { type: 'hollow', name: uniq(P, taken, 'Hollow'), body, wall: String(wall), open: open ? ((open[1] || open[2]) === 'top' ? '+z' : '-z') : /\bclosed\b/.test(t) ? 'none' : '+z' } });
-    said.push(`hollowed ${body} with ${wall} mm walls`);
+    for (const body of w.names) { const name = uniq(P, taken, 'Hollow'); taken.push(name); ops.push({ op: 'add_feature', feature: { type: 'hollow', name, body, wall: String(wall), open: open ? ((open[1] || open[2]) === 'top' ? '+z' : '-z') : /\bclosed\b/.test(t) ? 'none' : '+z' } }); }
+    said.push(`hollowed ${w.names.join(' and ')} with ${r2(wall)} mm walls`);
   }
 
   // combine ("subtract Tool from Body", "union A and B", "intersect A with B")
@@ -107,15 +124,16 @@ export function planTools(text, project) {
   }
   // mirror, pattern, align
   if ((m = t.match(/\bmirror\b[^.]*?\b(?:across|about|over|in|on)\s+(?:the\s+)?([xyz])\b/)) || (/\bmirror\b/.test(t) && (m = [null, 'x']))) {
-    const body = target(), off = n1(t, new RegExp('(?:at|offset)\\s*' + NUM)) ?? 0;
-    ops.push({ op: 'add_feature', feature: { type: 'mirror_body', name: uniq(P, taken, 'Mirror'), body, plane: m[1], offset: String(off) } }); said.push(`mirrored ${body} across ${m[1]}${off ? ' at ' + off : ''}`);
+    const off = n1(t, new RegExp('(?:at|offset|=)\\s*(?:by\\s*|[xyz]\\s*=?\\s*)?' + NUM)) ?? 0, w = spoken(); if (w.missing) return unknown(w.missing);
+    for (const body of w.names) { const name = uniq(P, taken, 'Mirror'); taken.push(name); ops.push({ op: 'add_feature', feature: { type: 'mirror_body', name, body, plane: m[1], offset: String(off) } }); } said.push(`mirrored ${w.names.join(' and ')} across ${m[1]}${off ? ' at ' + off : ''}`);
   }
-  if ((m = t.match(new RegExp('\\b(?:array|pattern|repeat)\\b[^.]*?' + NUM + '\\s*(?:copies|times|instances|x)?')))) {
-    const n = Math.round(parseFloat(m[1])), body = target(), step = n1(t, new RegExp(NUM + '\\s*mm\\s*(?:apart|spacing|between|pitch)?')) ?? 15;
+  if ((m = see(new RegExp('\\b(?:array|pattern|repeat)\\b[^.]*?' + NUM + '(?!\\s*mm|\\d|\\.\\d)\\s*(?:copies|times|instances|x)?')))) {
+    const n = Math.round(parseFloat(m[1])), w = spoken(); if (w.missing) return unknown(w.missing);
+    const step = n1(t, new RegExp(NUM + '\\s*mm\\s*(?:apart|spacing|between|pitch)?')) ?? 15;
     const polar = /\b(around|circular|polar|radial)\b/.test(t), ax = /\bin y\b|\balong y\b/.test(t) ? [0, 1, 0] : /\bin z\b|\balong z\b/.test(t) ? [0, 0, 1] : [1, 0, 0];
     if (n >= 2 && n <= 200) {
-      ops.push({ op: 'add_feature', feature: { type: 'pattern_body', name: uniq(P, taken, 'Pattern'), body, kind: polar ? 'polar' : 'linear', count: String(n), step: ax.map((v) => String(v * step)) } });
-      said.push(`repeated ${body} ${n} times${polar ? ' around z' : `, ${step} mm apart`}`);
+      for (const body of w.names) ops.push({ op: 'add_feature', feature: { type: 'pattern_body', name: uniq(P, taken, 'Pattern'), body, kind: polar ? 'polar' : 'linear', count: String(n), step: ax.map((v) => String(v * step)) } });
+      said.push(`repeated ${w.names.join(' and ')} ${n} times${polar ? ' around z' : `, ${r2(step)} mm apart`}`);
     }
   }
   if ((m = t.match(/\bstack\s+(?:the\s+)?([\w-]+)\s+(?:on top of|on|onto|above)\s+(?:the\s+)?([\w-]+)/)) || (m = t.match(/\balign\s+(?:the\s+)?([\w-]+)\s+(?:to|with)\s+(?:the\s+)?([\w-]+)/))) {
@@ -126,5 +144,8 @@ export function planTools(text, project) {
   }
 
   if (!ops.length) return null;
+  const named = [...bodies(), ...sketches().map((x) => x.name)].flatMap((n) => { const x = word(n).exec(t); return x ? [[x.index, x.index + x[0].length]] : []; }); // "Body 2" is a name, not a size
+  const left = [...t.matchAll(/(?<![\w.-])\d+(?:\.\d+)?(?!\w)(?:\s*(?:mm|°|deg\w*))?/g)].filter((x) => ![...used, ...named].some(([a, b]) => x.index >= a && x.index < b)).map((x) => x[0].trim());
+  if (left.length) return refuse(`I could not tell what ${left.map((x) => `"${x}"`).join(' and ')} is for, so nothing was changed. Say one thing at a time, like "round the top edges 2 mm".`);
   return { ops, say: `${said[0][0].toUpperCase()}${said.join(', ').slice(1)}.`, understood: true };
 }

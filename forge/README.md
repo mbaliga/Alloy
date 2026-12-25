@@ -232,9 +232,11 @@ Whatever mode you are in (Select or Measure), selecting a feature or body brings
 | Isolate | I | | solo |
 | Lock | L | lock | lock |
 | Frame | F | frames its body | frames the body |
-| Delete | ⌫ | remove | remove the body's features (not for bodies made by a split) |
+| Delete | ⌫ | remove | remove the body's features (not for a body that another step makes) |
 
-Every action is one undoable step. Locked items keep Hide, Lock and Frame, nothing else.
+Every action is one undoable step. Locked items keep Hide, Lock and Frame, nothing else. A lock holds the shape: a change anywhere else that would reach a locked body (its sketch, a cut through every body, the board a case is made round) is refused and says so. A copied body brings the bodies it was combined with; a body that another step makes (a split's half, a cap, a mirrored copy) is copied and deleted through that step.
+
+Feature and Draw also work without a pointer: open the menu, pick a tool with Enter, and Enter again places it in the middle of the selected body, or at the origin for a new shape.
 
 ## Design loop
 

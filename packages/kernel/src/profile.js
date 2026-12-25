@@ -153,6 +153,20 @@ export function samplePoly(segs, closed, seg = 48) {
   if (!closed && segs.length) { const l = segs[segs.length - 1]; pts.push(l.t === 'line' || l.t === 'arc' ? l.b : l.c); }
   return pts;
 }
+/** True when a closed polygon runs across itself. Corners that only touch are not a crossing. */
+export function crosses(p) {
+  const n = p.length, side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const box = p.map((a, i) => { const b = p[(i + 1) % n]; return [Math.min(a[0], b[0]), Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[1], b[1])]; });
+  for (let i = 0; i < n - 2; i++) for (let j = i + 2; j < n; j++) {
+    if (i === 0 && j === n - 1) continue; const A = box[i], B = box[j]; if (A[1] <= B[0] || B[1] <= A[0] || A[3] <= B[2] || B[3] <= A[2]) continue;
+    const a = p[i], b = p[i + 1], c = p[j], d = p[(j + 1) % n], e = 1e-7 * (1 + Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(d[0] - c[0], d[1] - c[1]));
+    const s1 = side(a, b, c), s2 = side(a, b, d), s3 = side(c, d, a), s4 = side(c, d, b);
+    if (((s1 > e && s2 < -e) || (s1 < -e && s2 > e)) && ((s3 > e && s4 < -e) || (s3 < -e && s4 > e))) return true;
+  }
+  return false;
+}
+/** A drawn profile that crosses itself has no inside to speak of: refused in words, on both kernels. */
+export function checkProfile(f, segs, closed) { if (closed && (f.shape === 'points' || f.shape === 'spline') && crosses(samplePoly(segs, true, 48))) throw new Error(`sketch "${f.name}" crosses itself: move its points so that the outline does not run over itself`); }
 export const polyArea = (p) => { let a = 0; for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; a += p[i][0] * q[1] - q[0] * p[i][1]; } return a / 2; };
 export const ccw = (p) => (polyArea(p) < 0 ? [...p].reverse() : p);
 export function segsBBox(segs, seg = 48) {

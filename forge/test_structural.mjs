@@ -284,7 +284,7 @@ test('package: the FDM knock-down lowers the safety factor of a part pulled alon
 });
 
 test('package: a body whose material has no strength gets no safety factor, so no check and no sentence can say that it holds', async () => {
-  const bare = mat('bare', 2e9, 0.35, 0); delete bare.properties.yield_strength; delete bare.properties.tensile_strength;
+  const bare = mat('bare', 2e9, 0.35, null); for (const k of ['yield_strength', 'tensile_strength']) bare.properties[k].quality = 'n/a'; // every property is there, and these two are not known
   const s = await rig(block({ size: [60, 6, 3], mounts: [fixedW], loads: [tip], ext: { h_mm: 1.5 }, material: bare }));
   try {
     const r = await s.runner.run(s.box.P, s.box.build, EXT, 'structural'); assert.ok(!r.summary.some((q) => q.metric === 'min_safety_factor')); assert.deepEqual(r.noStrength, ['Block']);

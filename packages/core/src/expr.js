@@ -14,6 +14,14 @@ const FN = {
 };
 const CONST = { pi: Math.PI, tau: Math.PI * 2 };
 
+/** Names an expression reads as something of its own, so a parameter cannot have them. */
+export const isReserved = (n) => Object.hasOwn(CONST, n) || Object.hasOwn(FN, n);
+/** Why a parameter cannot be called this, or ''. */
+export function paramNameTrouble(n) {
+  if (isReserved(n)) return `"${n}" is a number the app already knows (${n === 'pi' ? '3.1416' : n === 'tau' ? '6.2832' : 'a function'}): give the parameter another name`;
+  return /^[A-Za-z_]\w*$/.test(n || '') ? '' : `bad parameter name "${n || ''}": letters, digits and _, starting with a letter`;
+}
+
 const astCache = new Map();
 
 function tokenize(src) {

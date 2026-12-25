@@ -9,9 +9,8 @@ import { boardPart } from '../../packages/core/src/analysis/defaults.js';
 import { autoRows } from '../../packages/core/src/vent-rows.js';
 import { densityText, massOf } from '../../packages/core/src/weight.js';
 import { findPartIn } from './part-words.js';
+import { N, LEN, TO_MM } from './word-lengths.js';
 
-const N = '(\\d+(?:\\.\\d+)?|\\.\\d+)', LEN = '(mm|millimet(?:er|re)s?|cm|centimet(?:er|re)s?|m|met(?:er|re)s?|in|inch(?:es)?|ft|feet|foot|"|\')';
-const TO_MM = (n, u) => { const s = String(u || 'mm').toLowerCase(); return +n * (/^mm|^milli/.test(s) ? 1 : /^c/.test(s) ? 10 : /^i|"/.test(s) ? 25.4 : /^f|'/.test(s) ? 304.8 : 1000); };
 const r1 = (v) => Math.round(v * 10) / 10, r2 = (v) => Math.round(v * 100) / 100, S = (v) => String(r2(v));
 const encOf = (P) => ((P && P.features) || []).find((f) => f.type === 'enclosure' && !f.suppressed);
 const plainErr = (e) => String(e.message || e).replace(/ — .*$/, '').replace(/^set_enclosure_stations /, '');
@@ -87,6 +86,11 @@ function plainBox(P, t) {
   return !change && add.length === 1 && /^(box|shell_box)$/.test(add[0].type) ? add[0] : null;
 }
 
+/** The thing a power is said of ("the chip draws 2 W" -> "chip"), or '' when it is the board or the whole device. */
+function heatOf(t, pw) {
+  const before = t.slice(0, pw.index), after = t.slice(pw.index + pw[0].length), m = /(?:^|[,;]|\band\b)\s*(?:the |my |our )?([a-z][\w -]*?)\s+(?:draws?|uses?|consumes?|dissipates?|burns?|gives? off|puts? out|makes?|runs? at|is)\s+(?:about |around |up to |some )?$/.exec(before) || /^\s*(?:of (?:heat|power)\s+)?(?:in|on|for|from|into|to)\s+(?:the |my |our )?([a-z][\w -]*?)\s*(?:$|[,;]|\band\b)/.exec(after);
+  const who = m ? m[1].trim() : ''; return /^(?:how|what|why|when|if|does|will)\b|^(?:|it|this|that|he|she|they|we|you|i|(?:whole |entire |full |main )?(?:board|pcb|circuit|electronics|device|thing|product|unit|system|design|assembly|power|heat|consumption|total|everything|all|enclosure|case|pi|box))$/.test(who) ? '' : who;
+}
 /**
  * planDirect(text, project, { bodies, focus }) -> { ops, said: [..], notes: [..], run, rest } | null. `rest` is the text without what was read here (the design and analysis
  * rules get it). bodies: the built bodies [{ name, volume, bbox }] for the questions; focus(text, focus): local-focus.js planFocus, for one opening and the vents.
@@ -197,7 +201,11 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
   if (pw) {
     const w = +pw[1] * (/^m/.test(pw[2]) ? 0.001 : 1), part = boardPart(P), heat = ((P.analysis || {}).conditions || {}).heat || [], old = heat.find((h) => h.id === 'board') || heat.find((h) => h.assumed) || (heat.length === 1 ? heat[0] : null);
     if (w > 500) no(`${w} W is more than Forge takes (500 W).`);
-    else if (!old && !part) no('There is no board part to put the watts on.');
+    else if (heatOf(t, pw)) {
+      const who = heatOf(t, pw), f = findPartIn(P, who), c = f.i != null && ((P.pcb || {}).components || []).find((x) => x.source === f.id && x.part === f.i), was = c && heat.find((h) => h.target && h.target.pcb === c.name);
+      if (!c) no(f.many ? `Which part draws ${w} W? "${who}" fits ${f.many.slice(0, 5).join(', ')}. No power was changed.` : `There is no part called "${who}" to put ${w} W on, so no power was changed.`, true);
+      else { cut(pw[0]); t = t.replace(who, ' ').replace(/\b(?:power|consum\w*|draws?|dissipat\w*|uses?|heat of)\b/g, ' '); const { assumed, basis, ...rest } = was || { id: `part-${c.name}`.replace(/[^\w-]+/g, '-'), target: { pcb: c.name } }; ops.push({ op: 'set_condition', list: 'heat', item: { ...rest, power_W: +w.toFixed(4) } }); said.push(`${+w.toFixed(4)} W of heat in ${c.name}`); }
+    } else if (!old && !part) no('There is no board part to put the watts on.');
     else { cut(pw[0]); t = t.replace(/\b(?:power|consum\w*|draws?|dissipat\w*|uses?|heat of)\b/g, ' '); const { assumed, basis, ...rest } = old || { id: 'board', target: { pcb: part && part.name } }; ops.push({ op: 'set_condition', list: 'heat', item: { ...rest, power_W: +w.toFixed(4) } }); said.push(`${+w.toFixed(4)} W of heat in ${rest.target.pcb || rest.target.body}`); }
   }
   const drop = new RegExp(`\\b(?:drop\\w*|fall\\w*|fell)\\b[^.;]*?${N}\\s*${LEN}(?![a-z])|${N}\\s*${LEN}\\s*(?:drop|fall)\\b`).exec(t);
