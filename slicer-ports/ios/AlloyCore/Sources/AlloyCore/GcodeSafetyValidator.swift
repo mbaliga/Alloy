@@ -106,6 +106,11 @@ public enum GcodeSafetyValidator {
         private var hasAbsolutePositioning = false, hasExtrusionMode = false
         private var hasStopTemperature = false, hasStopBed = false, hasHoming = false
         private var hasMotion = false, hasPrintableMotion = false
+        // What would go wrong at the printer: a first layer on a cold bed, a cold nozzle, a finished top scraped by the park move.
+        private var bedWanted = false, bedReached = false, nozzleWanted = false, nozzleReached = false
+        private var printsCold = false, lastPrintZ = Double.nan, dragged = 0.0
+        /// A wipe at the end of the last line is normal; anything longer at that height is the park move.
+        private static let maxEndWipeMm = 12.0
         private var absoluteXYZ = true, absoluteE = true
         private var x = 0.0, y = 0.0, z = 0.0, e = 0.0
         private var lineNumber = 0
@@ -140,6 +145,9 @@ public enum GcodeSafetyValidator {
                 if strict != nil {
                     if !hasHoming { errors.append("G-code is missing a G28 homing command") }
                     if !hasStopBed { errors.append("G-code is missing an M140 S0 bed shutdown command") }
+                    if dragged > Scanner.maxEndWipeMm {
+                        errors.append("G-code drags the nozzle across the finished print before it lifts")
+                    }
                 }
             }
             return GcodeSafetyReport(errors: errors, hasAbsolutePositioning: hasAbsolutePositioning,
@@ -154,10 +162,9 @@ public enum GcodeSafetyValidator {
         private static let axisLetters: Set<UInt16> = [0x58, 0x59, 0x5A, 0x45, 0x46]
         private static let arcLetters: Set<UInt16> = [0x49, 0x4A, 0x52]
 
-        private func isZeroTemperature(_ line: [UInt16]) -> Bool {
-            guard let text = GcodeScan.prefixedParameter(line, letters: Scanner.sLetters),
-                  let value = Double(text) else { return false }
-            return value.isFinite && abs(value) <= 0.0001
+        private func temperature(_ line: [UInt16]) -> Double? {
+            guard let text = GcodeScan.prefixedParameter(line, letters: Scanner.sLetters) else { return nil }
+            return Double(text)
         }
 
         private func scanLine(_ raw: [UInt16]) {
@@ -168,8 +175,12 @@ public enum GcodeSafetyValidator {
             case "G90": hasAbsolutePositioning = true; absoluteXYZ = true
             case "G91": absoluteXYZ = false
             case "M82", "M83": hasExtrusionMode = true; absoluteE = (code == "M82")
-            case "M104": if isZeroTemperature(line) { hasStopTemperature = true }
-            case "M140": if isZeroTemperature(line) { hasStopBed = true }
+            case "M104":
+                if let t = temperature(line) { if t.isFinite && abs(t) <= 0.0001 { hasStopTemperature = true } else if t > 0 { nozzleWanted = true } }
+            case "M140":
+                if let t = temperature(line) { if t.isFinite && abs(t) <= 0.0001 { hasStopBed = true } else if t > 0 { bedWanted = true } }
+            case "M190": bedReached = true
+            case "M109": nozzleReached = true
             case "G28":
                 hasHoming = true
                 if strict != nil {
@@ -186,12 +197,28 @@ public enum GcodeSafetyValidator {
                 if strict != nil { updatePosition(line, reset: true, arc: false, ccw: false) }
             case "G0", "G1", "G2", "G3":
                 hasMotion = true
+                var prints = false
                 if GcodeScan.hasPrefixedParameter(line, letters: Scanner.xyLetters),
                    let et = GcodeScan.prefixedParameter(line, letters: Scanner.eLetters),
-                   let ev = Double(et), ev > 0 {
-                    hasPrintableMotion = true
+                   let ev = Double(et) {
+                    prints = absoluteE ? ev > e : ev > 0
+                    if ev > 0 { hasPrintableMotion = true }
                 }
-                if strict != nil { updatePosition(line, reset: false, arc: code == "G2" || code == "G3", ccw: code == "G3") }
+                let fromX = x, fromY = y
+                if strict != nil {
+                    updatePosition(line, reset: false, arc: code == "G2" || code == "G3", ccw: code == "G3")
+                    if prints {
+                        let coldBed = bedWanted && !bedReached
+                        if !printsCold && (coldBed || (nozzleWanted && !nozzleReached)) {
+                            printsCold = true
+                            addError("G-code prints before the \(coldBed ? "bed" : "nozzle") is hot at line \(lineNumber)")
+                        }
+                        lastPrintZ = z
+                        dragged = 0
+                    } else if !lastPrintZ.isNaN && z <= lastPrintZ + 0.05 {
+                        dragged += hypot(x - fromX, y - fromY)
+                    }
+                }
             default: break
             }
         }

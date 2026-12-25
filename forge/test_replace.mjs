@@ -9,7 +9,8 @@ import { hasWork, isUntouchedStarter } from './src/replace.js';
 const reloaded = (P) => migrate(JSON.parse(JSON.stringify(P)));
 
 test('an empty project and the untouched example have nothing to lose, also after a reload', () => {
-  for (const P of [emptyProject(), starterProject(), starterProject('a7')]) { assert.equal(hasWork(P), false); assert.equal(hasWork(reloaded(P)), false); }
+  const read = starterProject(); read.settings.units = { len: 'in', dec: 3, ang: 'deg' }; // the page writes the person's unit into it at once
+  for (const P of [emptyProject(), starterProject(), starterProject('a7'), read]) { assert.equal(hasWork(P), false); assert.equal(hasWork(reloaded(P)), false); }
 });
 test('a design, an imported board and a touched example are work, also after a reload', () => {
   const designed = applyOps(starterProject('a1'), [{ op: 'design_enclosure', asset: 'a1' }], { actor: 'user' }).project;

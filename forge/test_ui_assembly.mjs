@@ -231,6 +231,7 @@ assert.ok(same((await info(page)).colors[3].slice(0, 3), hex('#8ff0c4')), 'a tap
 // the Layers sheet opened from the Parts chip never blocks the prompt: import, open it, type, send, without touching the sheet
 {
   await page.close(); page = await open(phone);
+  await page.evaluate(() => { window.__af.commit({ ...window.__af.S.project, features: [], bodies: {}, assets: {} }); }); // nothing to lose, so the import does not ask
   await importAsm(page); await openParts(page);
   const probe = (sel) => page.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { rect: [r.left, r.top, r.right, r.bottom].map(Math.round), hit: e ? (e.id || e.className || e.tagName) + ' in ' + (e.closest('#left') ? 'left' : '-') : null, ok: !!(e && (e === document.querySelector(s) || document.querySelector(s).contains(e))) }; }, sel);
   for (const sel of ['#ask', '#send']) assert.ok((await probe(sel)).ok, sel + ' is not covered by the open sheet: ' + JSON.stringify(await probe(sel)));

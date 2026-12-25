@@ -251,6 +251,7 @@ public:
             if (strict_) {
                 if (!hasHoming_) errors_.push_back("G-code is missing a G28 homing command");
                 if (!hasStopBed_) errors_.push_back("G-code is missing an M140 S0 bed shutdown command");
+                if (dragged_ > kMaxEndWipeMm) errors_.push_back("G-code drags the nozzle across the finished print before it lifts");
             }
         }
         GcodeSafetyReport r;
@@ -261,11 +262,14 @@ public:
     }
 
 private:
-    static bool isZeroTemperature(U16View line) {
+    /// Sets `off` for S0 and `wanted` for a real temperature.
+    static void heat(U16View line, bool& off, bool& wanted) {
         auto text = prefixedParameter(line, u"S");
-        if (!text) return false;
+        if (!text) return;
         auto v = detail::parseDecimal<double>(*text);
-        return v && std::isfinite(*v) && std::fabs(*v) <= 0.0001;
+        if (!v) return;
+        if (std::isfinite(*v) && std::fabs(*v) <= 0.0001) off = true;
+        else if (*v > 0) wanted = true;
     }
 
     void scanLine(const U16& raw) {
@@ -277,8 +281,10 @@ private:
         if (code == "G90") { hasAbs_ = true; absoluteXYZ_ = true; }
         else if (code == "G91") { absoluteXYZ_ = false; }
         else if (code == "M82" || code == "M83") { hasExt_ = true; absoluteE_ = (code == "M82"); }
-        else if (code == "M104") { if (isZeroTemperature(line)) hasStopTemp_ = true; }
-        else if (code == "M140") { if (isZeroTemperature(line)) hasStopBed_ = true; }
+        else if (code == "M104") { heat(line, hasStopTemp_, nozzleWanted_); }
+        else if (code == "M140") { heat(line, hasStopBed_, bedWanted_); }
+        else if (code == "M190") { bedReached_ = true; }
+        else if (code == "M109") { nozzleReached_ = true; }
         else if (code == "G28") {
             hasHoming_ = true;
             if (strict_) {
@@ -292,13 +298,31 @@ private:
         else if (code == "G92") { if (strict_) updatePosition(line, true, false, false); }
         else if (code == "G0" || code == "G1" || code == "G2" || code == "G3") {
             hasMotion_ = true;
+            bool prints = false;
             if (prefixedParameter(line, u"XY")) {
                 if (auto et = prefixedParameter(line, u"E")) {
                     auto ev = detail::parseDecimal<double>(*et);
-                    if (ev && *ev > 0) hasPrintable_ = true;
+                    if (ev) {
+                        prints = absoluteE_ ? *ev > e_ : *ev > 0;
+                        if (*ev > 0) hasPrintable_ = true;
+                    }
                 }
             }
-            if (strict_) updatePosition(line, false, code == "G2" || code == "G3", code == "G3");
+            const double fromX = x_, fromY = y_;
+            if (strict_) {
+                updatePosition(line, false, code == "G2" || code == "G3", code == "G3");
+                if (prints) {
+                    const bool coldBed = bedWanted_ && !bedReached_;
+                    if (!printsCold_ && (coldBed || (nozzleWanted_ && !nozzleReached_))) {
+                        printsCold_ = true;
+                        addError(std::string("G-code prints before the ") + (coldBed ? "bed" : "nozzle") + " is hot at line " + std::to_string(lineNumber_));
+                    }
+                    lastPrintZ_ = z_;
+                    dragged_ = 0;
+                } else if (!std::isnan(lastPrintZ_) && z_ <= lastPrintZ_ + 0.05) {
+                    dragged_ += std::hypot(x_ - fromX, y_ - fromY);
+                }
+            }
         }
     }
 
@@ -378,6 +402,11 @@ private:
     std::vector<std::string> errors_;
     U16 pending_;
     std::optional<BuildVolume> strict_;
+    // What would go wrong at the printer: a first layer on a cold bed, a cold nozzle, a finished top scraped by the park move.
+    bool bedWanted_ = false, bedReached_ = false, nozzleWanted_ = false, nozzleReached_ = false, printsCold_ = false;
+    double lastPrintZ_ = std::nan(""), dragged_ = 0;
+    /// A wipe at the end of the last line is normal; anything longer at that height is the park move.
+    static constexpr double kMaxEndWipeMm = 12;
     bool hasAbs_ = false, hasExt_ = false, hasStopTemp_ = false, hasStopBed_ = false, hasHoming_ = false;
     bool hasMotion_ = false, hasPrintable_ = false, absoluteXYZ_ = true, absoluteE_ = true;
     double x_ = 0, y_ = 0, z_ = 0, e_ = 0;
