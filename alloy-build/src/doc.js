@@ -1,7 +1,7 @@
 // The building document: typed, versioned JSON in millimetres. Nothing edits geometry directly. The tools, the panels and the model all
 // send the ops in applyOps below, which validate, respect locks and return a new document (so every step can be undone).
 import { makeScope, checkSyntax, ExprError } from '../../packages/core/src/expr.js';
-import { ccw, tidy, area, crossesItself, dist, len, sub, add, unit, left, along, dot, cross, meet, onSegment, mul, rot } from './geom.js';
+import { ccw, tidy, area, crossesItself, dist, len, sub, add, unit, left, along, dot, cross, meet, onSegment, mul, rot, inside } from './geom.js';
 import { pathOf } from './path.js';
 import { zoneAt } from './sun.js';
 import { pinNames, wallMarks, followNames, carryNames, wallsRound, openSides } from './names.js';
@@ -339,12 +339,20 @@ function push(d, e, face, by, touch, stack) {
   }
   return bad();
 }
-/** Height of a wall or column that has none of its own: to the underside of the floor or flat roof above, or the level's height. */
-export function wallHeight(d, e, sc = scopeOf(d)) {
-  const l = levelOf(d, e.level), up = nextLevel(d, e.level), H = up ? up.elev - l.elev : l.height;
-  const s = up && d.elements.find((x) => x.type === 'slab' && x.level === up.id), r = up && !s && d.elements.find((x) => x.type === 'roof' && x.kind === 'flat' && x.level === l.id); // a flat roof with a level above is that level's floor: its top is the level
-  return H - (s ? val(d, s, 't', sc) + val(d, s, 'drop', sc) : r ? val(d, r, 't', sc) : 0) - (e.base ? val(d, e, 'base', sc) : 0);
+/**
+ * What lies over a wall or column, where the level above has a floor: { by: how far under that level it stops, cut: ids of floors that reach into it }.
+ * A floor with an outline of its own may leave a part of the wall free. Where a wall of the level above stands on that part, this one runs up to
+ * meet it, and the floor is cut out of it where it does lie over it, so that no slot is left between the two.
+ */
+export function floorOver(d, e, sc = scopeOf(d)) {
+  const l = levelOf(d, e.level), up = nextLevel(d, l.id), none = { by: 0, cut: [] }; if (!up) return none; let S = d.elements.filter((x) => x.type === 'slab' && x.level === up.id); if (!S.length) S = d.elements.filter((x) => x.type === 'roof' && x.kind === 'flat' && x.level === l.id).slice(0, 1); if (!S.length) return none; // a flat roof with a level above is that level's floor: its top is the level
+  const deep = (s) => val(d, s, 't', sc) + (s.type === 'slab' ? val(d, s, 'drop', sc) : 0); if (S.some((s) => !s.pts)) return { by: deep(S[0]), cut: [] };
+  const wall = e.type === 'wall', path = wall && wallPath(d, e, sc), h = wall ? wallT(d, e, sc) / 2 : 0, N = wall ? 24 : 1, by = new Set(), hit = (p) => S.filter((s) => inside(p, s.pts) || s.pts.some((q, i) => onSegment(p, q, s.pts[(i + 1) % s.pts.length]).d < 1)), above = d.elements.filter((x) => x.level === up.id && (x.type === 'wall' || x.type === 'column')).map((x) => (x.type === 'wall' ? { path: wallPath(d, x, sc), r: wallT(d, x, sc) / 2 } : { at: x.at, r: Math.min(val(d, x, 'w', sc), val(d, x, 'd', sc)) / 2 })); let free = false;
+  for (let i = 0; i < N && !free; i++) for (const k of wall ? [-1, 0, 1] : [0]) { const q = wall ? path.at((i + 0.5) / N * path.len) : { p: e.at, n: [0, 0] }, p = along(q.p, q.n, k * Math.max(0, h - 10)), on = hit(p); on.forEach((s) => by.add(s)); if (!on.length && above.some((x) => (x.path ? x.path.near(p).d : dist(x.at, p)) < x.r + 1)) { free = true; break; } }
+  if (!by.size && !free) return { by: deep(S[0]), cut: [] }; const low = free ? 0 : Math.min(...[...by].map(deep)); return { by: low, cut: S.filter((s) => deep(s) > low + 0.5).map((s) => s.id) };
 }
+/** Height of a wall or column that has none of its own: to the underside of the floor or flat roof above, or the level's height. */
+export function wallHeight(d, e, sc = scopeOf(d)) { const l = levelOf(d, e.level), up = nextLevel(d, e.level); return (up ? up.elev - l.elev : l.height) - floorOver(d, e, sc).by - (e.base ? val(d, e, 'base', sc) : 0); }
 
 /** Locks hold against changes from a distance too: a parameter, or the height of a level. */
 function keepLocked(was, d) {
@@ -548,5 +556,6 @@ export function copiesOf(d, rep, sc = scopeOf(d), more = []) {
     } out.left += loose - made; }
   return out;
 }
-export const USES = ['habitable', 'kitchen', 'wet', 'other'];
-export const guessUse = (n) => (/stair|upstairs|landing|entrance|pantry|store|closet/i.test(n) ? 'other' : /kitchen/i.test(n) ? 'kitchen' : /bath|toilet|wc|wash|powder|utility|shower/i.test(n) ? 'wet' : /bed|living|dining|study|family|office|guest|hall\b|lounge/i.test(n) ? 'habitable' : 'other');
+/** 'open' is no floor area: a void over a room below, or a space open to the sky. */
+export const USES = ['habitable', 'kitchen', 'wet', 'other', 'open'];
+export const guessUse = (n) => (/\b(court ?yard|void|light ?well|air ?shaft|open to (the )?(sky|below))\b/i.test(n) ? 'open' : /stair|upstairs|landing|entrance|pantry|store|closet/i.test(n) ? 'other' : /kitchen/i.test(n) ? 'kitchen' : /bath|toilet|wc|wash|powder|utility|shower/i.test(n) ? 'wet' : /bed|living|dining|study|family|office|guest|hall\b|lounge/i.test(n) ? 'habitable' : 'other');

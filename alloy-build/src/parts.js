@@ -61,8 +61,8 @@ function gableWings(M, r) {
   return W;
 }
 /** The roof piece over a point, for a roof on more than one block. */
-const pieceOf = (r, p) => { const q = r.all?.length > 1 && (r.all.find((o) => inside(p, offset(o, 5))) || r.all.find((o) => inside(p, offset(o, r.overhang)))); return q ? { ...r, pts: q } : r; };
-const falls = (r) => (r.dir != null ? r : { ...r, dir: r.kind === 'shed' ? shedDir(r) : undefined });
+export const pieceOf = (r, p) => { const q = r.all?.length > 1 && (r.all.find((o) => inside(p, offset(o, 5))) || r.all.find((o) => inside(p, offset(o, r.overhang)))); return q ? { ...r, pts: q } : r; };
+export const falls = (r) => (r.dir != null ? r : { ...r, dir: r.kind === 'shed' ? shedDir(r) : undefined });
 /** The sloping planes of a pitched roof, wing by wing: [{ has(p), planes: [{ p, in, z }] }], z = the height at p, rising along `in` by tan(pitch). */
 export function roofPlanes(r0, lift = 0) {
   const r = falls(r0), k = tan(r.pitch), z = r.z0 - r.overhang * k + lift, M = maxRects(r.pts), o = r.overhang;
@@ -205,8 +205,9 @@ function shapesOf(model, o) {
         if (under) f.push(...under(), join(b, 'U', 'intersect'));
         if (o.h2 != null && Math.abs(o.h2 - o.h) > 1) { const g = Math.atan2(o.h2 - o.h, o.len) * 180 / Math.PI; f.push(g > 0 ? above(b, o.a, o.z0 + o.h, angle(o.u) - 90, g) : above(b, o.b, o.z0 + o.h2, angle(o.u) + 90, -g)); }
         for (const w of o.openings) f.push(onWall(b, o, w, [w.w, deep(w.w), w.h + (w.sill ? 0 : 1)], 0, 0, w.z0 - (w.sill ? 0 : 1), 'cut'));
+        for (const s of overs) for (const q of s.all) f.push(...prism(b, q, s.z0, s.z1 ?? s.z0 + s.t, 'cut')); // a floor that reaches into it
         f.push(...carve(model, b, bb, o.id)); return f;
-      }, PA = (...a) => ({ ...P(...a), assets });
+      }, overs = (o.cut || []).map((i) => model.byId.get(i)).filter((s) => s && !s.empty && (s.type === 'slab' || s.kind === 'flat')), PA = (...a) => ({ ...P(...a), assets });
       if (o.kind === 'curtain') {
         if (o.h2 != null && Math.abs(o.h2 - o.h) > 1) return slopedGlass(o, solid('W', -h, h), solid('Y', -6, 6), PA);
         const F = 50, n = Math.max(1, Math.round(o.len / o.bay)), nr = o.row ? Math.max(1, Math.round(o.h / o.row)) : 1, rh = o.h / nr, frame = solid('W', -h, h), glass = solid('Y', -6, 6), cells = [];

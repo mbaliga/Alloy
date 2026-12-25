@@ -1,6 +1,6 @@
 // Lists that come from the model: rooms with their targets, doors and windows by size, materials by volume.
 import { MATERIALS } from './doc.js';
-import { compass, missing } from './resolve.js';
+import { compass, missing, lights, OPEN } from './resolve.js';
 import { mul } from './geom.js';
 import { dormerPane } from './parts.js';
 import { isBulk, volumes, sharedNote } from './volumes.js';
@@ -8,9 +8,9 @@ import { isBulk, volumes, sharedNote } from './volumes.js';
 export function rooms(model) {
   const T = model.doc.targets, out = [];
   for (const l of model.levels) for (const r of l.rooms) {
-    const glass = r.openings.filter((o) => o.type === 'window' || o.kind === 'sliding').reduce((s, o) => s + o.lit.reduce((t, k) => t + (k.room === r ? k.s1 - k.s0 : 0), 0) * o.h / 1e6, r.glass), min = r.use === 'habitable' ? T.habitable : r.use === 'kitchen' ? T.kitchen : 0, lit = r.use === 'habitable' || r.use === 'kitchen';
-    const flags = []; if (min && r.area < min - 0.005) flags.push(`Under the ${model.doc.units === 'ft' ? `${Math.round(min * 10.7639)} sq ft` : `${min} m²`} target`); if (lit && glass / r.area < T.glazing - 0.0005) flags.push(glass ? `Windows are ${Math.floor(1000 * glass / r.area) / 10}% of the floor. Target ${Math.round(T.glazing * 100)}%` : 'No window to the outside'); if (!r.openings.some((o) => o.type === 'door')) flags.push('No door');
-    out.push({ id: r.id, level: l.id, levelName: l.name, name: r.name, use: r.use, area: r.area, perimeter: r.perimeter, glazing: glass / r.area, glass, flags, room: r });
+    const over = model.levels.flatMap((x) => x.rooms.filter((q) => q !== r && lights(q) === r)), all = r.open ? [r] : [r, ...over], glass = [...new Set(all.flatMap((q) => q.openings))].filter((o) => o.type === 'window' || o.kind === 'sliding').reduce((s, o) => s + o.lit.reduce((t, k) => t + (all.includes(k.room) ? k.s1 - k.s0 : 0), 0) * o.h / 1e6, all.reduce((s, q) => s + q.glass, 0)), min = r.use === 'habitable' ? T.habitable : r.use === 'kitchen' ? T.kitchen : 0, lit = r.use === 'habitable' || r.use === 'kitchen';
+    const flags = []; if (min && r.area < min - 0.005) flags.push(`Under the ${model.doc.units === 'ft' ? `${Math.round(min * 10.7639)} sq ft` : `${min} m²`} target`); if (lit && glass / r.area < T.glazing - 0.0005) flags.push(glass ? `Windows are ${Math.floor(1000 * glass / r.area) / 10}% of the floor. Target ${Math.round(T.glazing * 100)}%` : 'No window to the outside'); if (r.open) flags.push(`${OPEN[r.open]}: not in the totals`); else if (!r.openings.some((o) => o.type === 'door')) flags.push('No door');
+    out.push({ id: r.id, level: l.id, levelName: l.name, name: r.name, use: r.use, area: r.area, open: r.open, perimeter: r.perimeter, glazing: glass / r.area, glass, flags, room: r });
   }
   return out;
 }
@@ -26,8 +26,9 @@ export function materials(bodies) {
   const g = new Map(), V = volumes(bodies); for (const b of bodies) if (isBulk(b)) { const k = b.role + '|' + b.mat; g.set(k, (g.get(k) || 0) + V.of(b) / 1e9); }
   return [...g].map(([k, v]) => { const [role, m] = k.split('|'); return { role, mat: m, label: MATERIALS[m]?.label || m, volume: v }; }).sort((a, b) => b.volume - a.volume);
 }
+/** Floor area inside the walls and over them. A void or a courtyard is in neither, nor is the part of a room that has no floor under it. */
 export function totals(model) {
-  const floor = model.levels.reduce((s, l) => s + l.rooms.reduce((t, r) => t + r.area, 0), 0), built = model.levels.reduce((s, l) => s + l.tops.reduce((t, o) => t + Math.abs(o.reduce((a, p, i) => { const q = o[(i + 1) % o.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0) / 2), 0) / 1e6, 0);
+  const all = model.levels.flatMap((l) => l.rooms), floor = all.reduce((t, r) => t + (r.open ? 0 : r.area), 0), none = all.reduce((t, r) => t + (r.open ? r.area : (r.gross ?? r.area) - r.area), 0), built = model.levels.reduce((s, l) => s + l.tops.reduce((t, o) => t + Math.abs(o.reduce((a, p, i) => { const q = o[(i + 1) % o.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0) / 2), 0) / 1e6, 0) - none;
   return { carpet: floor, built, levels: model.levels.length };
 }
 const q = (v) => (/[",\n]/.test(String(v)) || /^[=+\-@]/.test(String(v)) && isNaN(v) ? `"${String(v).replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"` : String(v));

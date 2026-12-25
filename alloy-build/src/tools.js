@@ -6,6 +6,7 @@ import { sub, add, mul, dot, unit, left, along, dist, onSegment, bounds, meet } 
 import { TYPES } from './doc.js';
 import { roomPts, roomSize, roomTo } from './room.js';
 import { pathOf, bowThrough } from './path.js';
+import { dormerFit } from './parts.js';
 
 export const TOOLS = [
   ['select', 'Select', 'V', 'Tap a part. Drag it to move it'], ['push', 'Push / pull', 'P', 'Point at a face, drag it, or type a size'],
@@ -150,6 +151,12 @@ export function createTools(app) {
     if (st.drag) return dragEnd(); if (st.pushing) { if (!moved && !st.by) { st.sticky = true; if (st.armed) return pushEnd(); st.armed = true; return; } return pushEnd(); } // a tap arms it: move, then tap again
     V.controls.enabled = true; if (tool === 'select') { if (!moved) { const r = !d.h && app.roomAt(e); app.tapped(d.h ? d.h.id : null, e.shiftKey || M.multi, r || null); if (d.h) app.blip(660); } return; }
     if (tool !== 'push' && !(d.began && !moved)) { tap(e); if (d.touch && !st.from && !st.a && !st.pts) app.hud(null); } // a tap starts, a drag draws in one go
+    if (d.touch) lifted();
+  }
+  /** A finger that let go points at nothing, and the view may move under where it was, as when a keyboard comes up. What is typed next goes straight on from the last stretch, or to the right. */
+  function lifted() {
+    hover = null; const p = tool === 'wall' && !st.to ? st.from : tool === 'railing' ? st.pts?.at(-1) : null; if (!p) return;
+    const was = tool === 'wall' ? st.last : st.pts.length > 1 && st.pts.slice(-2); st.s = { p: along(p, was ? unit(sub(was[1], was[0])) : [1, 0], 1000), guides: [] };
   }
   function tap(e) {
     move(e);
@@ -173,7 +180,7 @@ export function createTools(app) {
     if (M.shape === 'curved') { st = { ...st, to: p, bow: 0 }; typed = ''; app.preview(null); app.blip(700); hud('Bows out', 'Tap where its middle goes'); return app.opts(); }
     const ops = wallOps(p), ids = app.commit(ops); if (!ids) return; typed = ''; const seg = st.next;
     if (dist(p, st.first) < 2) reset({ t: undefined }); else st = { ...st, t: st.t ?? app.model().byId.get(ids[0])?.t, from: p, last: seg, firstC: st.firstC || seg }; app.opts(); if (!st.from) return;
-    if (hover && hover.pointerType !== 'mouse') { hover = null; st.s = { p: along(p, unit(sub(seg[1], seg[0])), 1000), guides: [] }; app.preview(null); V.overlay([]); hud('Length', 'Tap or type'); } else if (hover) move(hover); // a finger is no longer where it was: what is typed next goes straight on
+    if (hover?.pointerType !== 'mouse') { lifted(); app.preview(null); V.overlay([]); hud('Length', 'Tap or type'); } else move(hover); // a finger is no longer where it was, and a keyboard never was anywhere: what is typed next goes straight on
   }
   /** End what is being drawn, keeping it. */
   function finish() { if (typed && take() === false) return; if (tool === 'railing' && st.pts?.length > 1) { const ids = app.commit([railOp(st.pts)]); reset(); if (ids) { set('select'); app.select(ids); } return; } reset(); }
@@ -208,9 +215,25 @@ export function createTools(app) {
     const had = typed, was = app.doc(); typed = ''; if (!had.trim()) return true; const ok = size(had); if (ok === false) { typed = refused = had; return false; } refused = '';
     if (ok !== null && (app.doc() !== was || ['door', 'window', 'railing', 'volume'].includes(tool))) { const how = app.readAs?.(had); if (how) app.say(how); } return true;
   }
-  /** Takes what was typed, or ends what is being drawn. False when there was nothing to do. */
+  /** What a tool places with nobody pointing: where its preview is, else at a spot that is free. Then its panel opens, where it goes to a typed place. False when the tool places nothing. */
+  function place() {
+    const l = kept(), W = l.walls, S = (p) => p.map((v) => Math.round(v / 50) * 50), room = l.rooms.filter((r) => !r.open).sort((a, b) => b.area - a.area)[0], spot = room ? S(room.at) : freeCorner(W, belowWalls()), put = (op, words) => { app.preview(null); const ids = op && app.commit([op]); if (ids) { set('select'); app.select(ids); app.placed?.(); if (words) app.say(words); } return true; };
+    if (['wall', 'railing'].includes(tool) && !st.from && !st.pts) { const p = hover && st.s ? st.s.p : tool === 'wall' ? freeCorner(W, belowWalls()) : spot; if (tool === 'wall') st = { ...st, from: p, first: p }; else st.pts = [p]; hover = null; head([1, 0]); app.opts(); if (!V.plan) V.frame(); return true; }
+    if (hover && st.op && ['column', 'stair', 'dormer', 'door', 'window'].includes(tool)) { tap(hover); return true; }
+    const taken = app.kept().items.filter((o) => o.type === tool && o.lv === l).map((o) => o.at), free = (p) => { let q = p; for (let i = 0; taken.some((t) => dist(t, q) < 600) && i < 50; i++) q = [q[0] + 1000, q[1]]; return q; }, go = 'It is in the middle of the largest room. Type its place under Place it by number';
+    if (tool === 'column') return put({ op: 'add', type: 'column', level: l.id, at: free(spot) }, go);
+    if (tool === 'stair') { const d = st.dir || 0, u = [Math.cos(d * Math.PI / 180), Math.sin(d * Math.PI / 180)]; return put({ op: 'add', type: 'stair', level: l.id, at: free(S(along(spot, u, -1500))), dir: d, kind: M.stair, turn: M.hand }, go); }
+    if (tool === 'dormer') { const roofs = app.kept().items.filter((o) => o.type === 'roof' && o.kind !== 'flat' && !o.empty), near = [...roofs.filter((o) => o.lv === l), ...roofs.filter((o) => o.lv !== l)];
+      for (const r of near) { const b = bounds(r.pts), m = [0, 1].map((k) => (b.min[k] + b.max[k]) / 2), at = []; for (let x = b.min[0]; x <= b.max[0]; x += 500) for (let y = b.min[1]; y <= b.max[1]; y += 500) at.push(S([x, y])); at.sort((p, q) => Math.min(Math.abs(p[0] - m[0]), Math.abs(p[1] - m[1])) - Math.min(Math.abs(q[0] - m[0]), Math.abs(q[1] - m[1])) || dist(p, m) - dist(q, m)); for (const h of [1500, 1200, 900, 700]) for (const p of at) { const o = { ...TYPES.dormer.fields, h }, op = { op: 'add', type: 'dormer', roof: r.id, at: p, kind: M.dormer, h }; if (fitsRoof(r, op, o) && app.preview([op], true)) return put(op); } }
+      app.say(near.length ? 'There is no room for a dormer on this roof' : 'A dormer needs a sloping roof', true); return true; }
+    if (tool === 'door' || tool === 'window') { app.say(`Choose a wall in the list of parts (L), then Add a door or window`); return true; } return false;
+  }
+  const fitsRoof = (r, op, f) => { try { dormerFit({ ...Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x?.def ?? x])), ...op, w: f.w.def, onRoof: r }); return true; } catch (_) { return false; } };
+  /** The way the next stretch goes when it is typed: the arrow keys turn it. */
+  function head(u) { const a = tool === 'wall' ? st.from : st.pts.at(-1); st.s = { p: along(a, u, 1000), guides: [] }; const h = z(); app.preview(null); V.overlay([{ k: 'line', pts: [at3(a, h), at3(st.s.p, h)] }]); hud('Length', `Type it. The arrow keys turn it, now ${u[0] > 0 ? 'right' : u[0] < 0 ? 'left' : u[1] > 0 ? 'up the plan' : 'down the plan'}`); }
+  /** Takes what was typed, or ends what is being drawn, or places a part. False when there was nothing to do. */
   function enter() {
-    if (!typed.trim()) { typed = ''; if ((tool === 'wall' && st.from) || (tool === 'railing' && st.pts)) finish(); else if (st.high) finishVolume(); else if (st.pushing) pushEnd(); else return false; return true; }
+    if (!typed.trim()) { typed = ''; if ((tool === 'wall' && st.from) || (tool === 'railing' && st.pts)) finish(); else if (st.high) finishVolume(); else if (st.pushing) pushEnd(); else return place(); return true; }
     take(); typed = ''; return true;
   }
   function size(had) {
@@ -222,7 +245,7 @@ export function createTools(app) {
     if (tool === 'scale' && st.a) { if (!(v > 0)) return bad(); return rescale(v); }
     if (tool === 'wall' && st.to) { if (!Number.isFinite(v)) return bad(); st.bow = signed ? v : v * (Math.sign(st.bow) || 1); wallTo(); return; }
     if (['copy', 'repeat', 'shift'].includes(tool) && st.a && st.s) { if (!(v > 0)) return bad(); const d = sub(st.s.p, st.a); step(along(st.a, unit(Math.hypot(...d) > 1 ? d : [1, 0]), v)); return; }
-    if (tool === 'railing' && st.pts && st.s) { if (!(v > 0)) return bad(); const a = st.pts.at(-1), d = sub(st.s.p, a); st.pts = [...st.pts, along(a, unit(Math.hypot(...d) > 1 ? d : [1, 0]), v)]; if (hover) move(hover); return; }
+    if (tool === 'railing' && st.pts && st.s) { if (!(v > 0)) return bad(); const a = st.pts.at(-1), d = sub(st.s.p, a); st.pts = [...st.pts, along(a, unit(Math.hypot(...d) > 1 ? d : [1, 0]), v)]; if (hover) move(hover); else lifted(); return; }
     if (tool === 'wall' && st.from) { if (!(v > 0) || !st.s) return bad(); const d = sub(st.s.p, st.from); wallTo(along(st.from, unit(Math.hypot(...d) > 1 ? d : [1, 0]), v)); return; }
     if (st.high) { if (!Number.isFinite(v) || !v) return bad(); st.h = v * (signed ? 1 : Math.sign(st.h) || 1); finishVolume(); return; }
     if ((tool === 'room' || tool === 'volume') && pair) { if (Math.min(...pair) < 100) { app.say(`That is too small. The least is ${L(100)} each way`, true); return false; } const unseen = !st.a, a = st.a || freeCorner(kept().walls, belowWalls()), s = st.a && st.s ? [Math.sign(st.s.p[0] - a[0]) || 1, Math.sign(st.s.p[1] - a[1]) || 1] : [1, 1]; st.a = a; corner(tool === 'room' ? roomTo(a, s, pair, roomCtx()) : [a[0] + s[0] * pair[0], a[1] + s[1] * pair[1]], unseen); return; }
@@ -232,6 +255,7 @@ export function createTools(app) {
   function key(e) {
     if (e.key === 'Escape') { if (st.from || st.a || st.pts || st.pushing || st.high || st.drag) { V.controls.enabled = true; reset(st.on ? { on: st.on } : undefined); } else if (tool !== 'select') set('select'); else app.select([]); typed = ''; lastPush = null; app.hud(null); return true; }
     if ((e.key === 'Enter' || e.key === ' ') && !typed && onControl(e.target)) return false; if (e.key === 'Enter') return enter(); if (e.key === ' ' && tool === 'stair') { st.dir = ((st.dir || 0) + 90) % 360; if (hover) move(hover); return true; }
+    const way = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (way && ((tool === 'wall' && st.from && !st.to) || (tool === 'railing' && st.pts))) { hover = null; const t = typed; head(way); if (t) type(t); return true; }
     if (e.key === 'Backspace' && typed) { type(typed.slice(0, -1)); return true; }
     const busy = st.from || st.a || st.pts || st.pushing || st.high || lately() || ['room', 'volume', 'door', 'window'].includes(tool); if (busy && (/^[\d.,'"’′”″½¼¾+*/()−-]$/.test(e.key) || (typed && /^[a-z_ ×]$/i.test(e.key)))) { type(typed + e.key); return true; }
     return false;
@@ -241,5 +265,5 @@ export function createTools(app) {
   const again = () => { if (st.last && M.shape === 'curved') { delete st.last; delete st.firstC; } st.k = null; if (hover && tool !== 'select') move(hover); };
   /** The building changed: a push from before can no longer be corrected. */
   const changed = () => { if (lastPush && !lately()) { typed = ''; app.hud(null); } };
-  return { changed, set, begin, finish, again, thick, key, type, enter, take, mode: M, turn: () => { st.dir = ((st.dir || 0) + 90) % 360; if (hover) move(hover); }, get tool() { return tool; }, get typing() { return typed; }, busy: () => !!(st.from || st.a || st.pts || st.pushing || st.high || st.drag), drawing: () => !!((tool === 'wall' && st.from && !st.to) || (tool === 'railing' && st.pts?.length > 1)), cancel: () => { V.controls.enabled = true; reset(); lastPush = null; } };
+  return { changed, set, begin, place, finish, again, thick, key, type, enter, take, mode: M, turn: () => { st.dir = ((st.dir || 0) + 90) % 360; if (hover) move(hover); }, get tool() { return tool; }, get typing() { return typed; }, busy: () => !!(st.from || st.a || st.pts || st.pushing || st.high || st.drag), drawing: () => !!((tool === 'wall' && st.from && !st.to) || (tool === 'railing' && st.pts?.length > 1)), cancel: () => { V.controls.enabled = true; reset(); lastPush = null; } };
 }

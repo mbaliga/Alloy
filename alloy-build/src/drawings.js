@@ -2,9 +2,9 @@
 //   { k: 'fill', loops, tone, layer }  { k: 'line', pts, closed, w (pen, mm on paper), dash, layer }  { k: 'text', at, s, size (mm on paper), align, rot, bold, layer }
 // Coordinates are millimetres in the building. A drawing: { id, title, items, box: { min, max }, scale (chosen), north }.
 import { MATERIALS } from './doc.js';
-import { compass, missing } from './resolve.js';
+import { compass, missing, OPEN } from './resolve.js';
 import { frameOf, project, toView } from './project.js';
-import { add, sub, mul, along, dist, dot, cross, unit, left, mid, bounds, hatch, rot, tidy } from './geom.js';
+import { add, sub, mul, along, dist, dot, cross, unit, left, mid, bounds, hatch, rot, tidy, inside } from './geom.js';
 
 export const PEN = { cut: 0.5, edge: 0.18, fine: 0.13, sym: 0.25 };
 export const SCALES = [20, 50, 100, 200, 500, 1000]; // the ones on a scale rule
@@ -101,6 +101,18 @@ function sectionMarks(model, B, past, scale) {
   }
   return out;
 }
+/** Whether a level box [x0, y0, x1, y1] and an outline share anything: a side of one runs through the other, or one holds the other. */
+function touches([x0, y0, x1, y1], poly) {
+  if (inside([x0, y0], poly) || (poly[0][0] > x0 && poly[0][0] < x1 && poly[0][1] > y0 && poly[0][1] < y1)) return true;
+  return poly.some((p, i) => { const q = poly[(i + 1) % poly.length], d = sub(q, p); let a = 0, b = 1; for (const [k, lo, hi] of [[0, x0, x1], [1, y0, y1]]) { if (Math.abs(d[k]) < 1e-9) { if (p[k] <= lo || p[k] >= hi) return false; continue; } const s = (lo - p[k]) / d[k], t = (hi - p[k]) / d[k]; a = Math.max(a, Math.min(s, t)); b = Math.min(b, Math.max(s, t)); } return a < b; });
+}
+/** Where the words of a room go: at its label point when they are clear of walls, stairs and columns there, else the nearest place that is, with fewer or smaller words when there is none. Returns text items. */
+function roomWords(o, sets, solid, scale) {
+  const b = bounds(o.poly), w = (l) => Math.max(...l.map((t) => t.s.length * t.size * (t.bold ? 0.6 : 0.54))) / 2 * scale, near = solid.filter((p) => touches([...b.min, ...b.max], p)), spots = [o.at]; for (let i = 1; i < 24; i++) for (let j = 1; j < 24; j++) spots.push([b.min[0] + (b.max[0] - b.min[0]) * i / 24, b.min[1] + (b.max[1] - b.min[1]) * j / 24]); spots.sort((p, q) => dist(p, o.at) - dist(q, o.at));
+  const put = (l, at) => l.map(({ y, ...t }) => ({ k: 'text', at: along(at, [0, 1], y * scale), align: 'middle', rot: 0, layer: 'ROOM', ...t }));
+  for (const l of sets) { const h = w(l) + 0.4 * scale, up = Math.max(...l.map((t) => t.y + t.size * 0.8)) * scale, lo = Math.min(...l.map((t) => t.y - 0.4)) * scale, at = spots.find((p) => { const r = [p[0] - h, p[1] + lo, p[0] + h, p[1] + up]; return inside(p, o.poly) && inside([r[0], r[1]], o.poly) && !o.poly.some((q, i) => touches(r, [q, o.poly[(i + 1) % o.poly.length]])) && ![...o.holes, ...near].some((q) => touches(r, q)); }); if (at) return put(l, at); }
+  return put(sets.at(-1), o.at);
+}
 export function plan(model, bodies, wasm, levelId, { scale = 100, cut = 1200, notes = true } = {}) {
   const l = model.level(levelId), z = l.elev + cut, units = model.doc.units, items = [], f = frameOf([0, 0, 1], [0, 1, 0]);
   const vis = bodies.filter((b) => !['window', 'glass', 'door', 'leaf'].includes(b.role) && !(b.role === 'roof' && b.bbox.min[2] > z) && b.bbox.min[2] < z);
@@ -111,17 +123,20 @@ export function plan(model, bodies, wasm, levelId, { scale = 100, cut = 1200, no
   for (const s of model.items.filter((x) => x.type === 'stair' && x.to === l.id)) { const c = bounds(s.foot); items.push({ k: 'text', at: [(c.min[0] + c.max[0]) / 2, c.max[1] - 3 * scale], s: 'DN', size: 1.8, align: 'middle', rot: 0, layer: 'TEXT' }); }
   if (l.roof && !l.roof.empty && l.roof.overhang) for (const b of bodies.filter((x) => x.id === l.roof.id && x.role === 'roof')) { const p = b.manifold.project(), loops = p.toPolygons(); p.delete(); for (const q of loops) S(q.map((v) => [v[0], v[1]]), PEN.fine, 'ROOF', { closed: true, dash: [4, 2] }); }
   const lay = l.outline ? layAngle(l) : 0, X = rot([1, 0], lay), Y = rot([0, 1], lay), F = (p) => (lay ? [dot(p, X), dot(p, Y)] : p), back = (p) => (lay ? add(mul(X, p[0]), mul(Y, p[1])) : p); // sizes are taken along the walls, also where the building stands at an angle on the page
+  const solid = [...l.walls.filter((w) => w.z1 > l.elev).map((w) => w.poly), ...model.items.filter((x) => x.type === 'stair' && x.foot && (x.level === l.id || x.to === l.id)).map((x) => x.foot), ...model.items.filter((x) => x.type === 'column' && x.lv === l).map((x) => { const c = Math.cos((x.dir || 0) * Math.PI / 180), s = Math.sin((x.dir || 0) * Math.PI / 180), k = [x.w / 2, (x.shape === 'round' ? x.w : x.d) / 2]; return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [x.at[0] + i * k[0] * c - j * k[1] * s, x.at[1] + i * k[0] * s + j * k[1] * c]); })];
   if (notes) for (const o of l.rooms) {
     const b = bounds(o.poly.map(F)), w = b.max[0] - b.min[0], sq = o.poly.length === 4 && Math.abs(w * (b.max[1] - b.min[1]) / 1e6 - o.area) < 0.05, narrow = (lay ? bounds(o.poly).max[0] - bounds(o.poly).min[0] : w) / scale < 22;
-    items.push({ k: 'text', at: along(o.at, [0, 1], 1.4 * scale), s: o.name, size: narrow ? 2 : 2.6, align: 'middle', rot: 0, bold: true, layer: 'ROOM' }, { k: 'text', at: along(o.at, [0, 1], -1.6 * scale), s: fmtArea(o.area, units), size: narrow ? 1.7 : 2, align: 'middle', rot: 0, layer: 'ROOM' });
-    if (sq && !narrow) items.push({ k: 'text', at: along(o.at, [0, 1], -4.4 * scale), s: `${fmtLen(w, units)} × ${fmtLen(b.max[1] - b.min[1], units)}`, size: 1.7, align: 'middle', rot: 0, layer: 'ROOM' });
+    const words = (a, c) => [{ s: o.name, size: a, bold: true, y: 1.4 }, { s: o.open ? OPEN[o.open] : fmtArea(o.area, units), size: c, y: -1.6 }], full = words(2.6, 2), small = [words(2, 1.7), words(1.5, 1.5)];
+    items.push(...roomWords(o, narrow ? small : [...(sq ? [[...full, { s: `${fmtLen(w, units)} × ${fmtLen(b.max[1] - b.min[1], units)}`, size: 1.7, y: -4.4 }]] : []), full, ...small], solid, scale));
   }
   if (notes) items.push(...openingMarks(l, scale, z));
   if (l.outline) { // two strings on each side: openings and corners, then the whole
     const B = bounds(l.blocks.flat().map(F)), past = l.roof && !l.roof.empty ? l.roof.overhang / scale : 0, clear = (past + 16) * scale; if (notes) { const E = bounds([[B.min[0] - clear, B.min[1] - clear], [B.max[0] + clear, B.min[1] - clear], [B.max[0] + clear, B.max[1] + clear], [B.min[0] - clear, B.max[1] + clear]].map(back)); items.push(...sectionMarks(model, { min: E.min.map((v) => v + clear), max: E.max.map((v) => v - clear) }, past, scale)); } // clear of the strings
-    const walls = l.walls.map((w) => ({ w, u: F(w.u), a: F(w.a), b: F(w.b) }));
+    const walls = l.walls.map((w) => ({ w, u: F(w.u), a: F(w.a), b: F(w.b) })), rings = l.blocks.map((O) => O.map(F));
+    /** Whether a corner can be seen from outside the building on one side: nothing of the outline stands before it, just to one side of it or just to the other. */
+    const seenFrom = (p, ax, s) => [-2, 2].some((e) => { const x = p[ax] + e, k = 1 - ax; let far = -Infinity, any = false; for (const O of rings) O.forEach((a, i) => { const b = O[(i + 1) % O.length]; if ((a[ax] > x) === (b[ax] > x)) return; any = true; far = Math.max(far, s * (a[k] + (x - a[ax]) * (b[k] - a[k]) / (b[ax] - a[ax]))); }); return any && far < s * p[k] + 5; });
     for (const [u, ax, lo, flip] of [[X, 0, true, 1], [X, 0, false, -1], [Y, 1, true, -1], [Y, 1, false, 1]]) {
-      const k = 1 - ax, edge = lo ? B.min[k] : B.max[k], s = lo ? -1 : 1, ps = l.blocks.flatMap((O) => O.map(F).filter((p, i, a) => { const q = a[(i + a.length - 1) % a.length], r = a[(i + 1) % a.length]; return Math.abs(cross(unit(sub(p, q)), unit(sub(r, p)))) > 0.2 || p[ax] === B.min[ax] || p[ax] === B.max[ax]; })).map((p) => p[ax]), near = []; // corners, not the chords of a curve
+      const k = 1 - ax, edge = lo ? B.min[k] : B.max[k], s = lo ? -1 : 1, ps = l.blocks.flatMap((O) => O.map(F).filter((p, i, a) => { const q = a[(i + a.length - 1) % a.length], r = a[(i + 1) % a.length]; return Math.abs(cross(unit(sub(p, q)), unit(sub(r, p)))) > 0.2 || p[ax] === B.min[ax] || p[ax] === B.max[ax]; })).filter((p) => p[ax] === B.min[ax] || p[ax] === B.max[ax] || seenFrom(p, ax, s)).map((p) => p[ax]), near = []; // corners, not the chords of a curve
       for (const w of walls) if (w.w.outer.length && !w.w.path.arc && Math.abs(w.u[k]) < 0.01) { const f0 = w.a[k], hid = walls.some((x) => x !== w && Math.abs(x.u[k]) < 0.01 && s * (x.a[k] - f0) > 1 && Math.min(x.a[ax], x.b[ax]) < Math.max(w.a[ax], w.b[ax]) - 300 && Math.max(x.a[ax], x.b[ax]) > Math.min(w.a[ax], w.b[ax]) + 300); if (!hid) for (const o of w.w.openings) { const c = F(o.c)[ax]; near.push(c - o.w / 2, c + o.w / 2); } }
       const at = (d) => (d += past, back(ax === 0 ? [0, edge + s * d * scale] : [edge + s * d * scale, 0])); const inner = [...ps, ...near];
       if (new Set(inner.map(Math.round)).size > 2) items.push(...dimension(at(9), u, inner, units, scale, flip)); items.push(...dimension(at(16), u, [B.min[ax], B.max[ax]], units, scale, flip));

@@ -2,7 +2,8 @@
 // what changed, and what has to hold after two branches come together. A design here is a saved file: the document with its traced drawings.
 import { rows, lines, line, same } from '../../packages/history/src/doc.js';
 import { APP, VERSION, TYPES, migrate, applyOps, newUid, sortedLevels, storeyOf } from './doc.js';
-import { dist, sub } from './geom.js';
+import { dist, sub, inside, bounds } from './geom.js';
+import { mergeEnd, mergeAt, joinUp } from './together.js';
 
 const FILES = { levels: 'levels.json', elements: 'elements.json', rooms: 'rooms.json', params: 'parameters.json', builds: 'wall-types.json', underlays: 'drawings.json' }, made = new WeakMap(), once = (a) => { let t = made.get(a); if (!t) made.set(a, (t = line(a) + '\n')); return t; };
 const OWN = new RegExp(`^(building\\.json|${Object.values(FILES).join('|').replace(/\./g, '\\.')}|drawings/[\\w-]+\\.json)$`);
@@ -26,6 +27,14 @@ function restack(levels, ours, theirs) {
   at[k] = zero.elev ?? was.find((x) => x.id === zero.id)?.elev ?? 0; for (let i = k + 1; i < all.length; i++) at[i] = at[i - 1] + all[i - 1].height; for (let i = k - 1; i >= 0; i--) at[i] = at[i + 1] - all[i].height;
   return all.map(({ above, elev, ...l }, i) => ({ ...l, elev: Math.round(at[i] * 1e4) / 1e4 }));
 }
+/** One part of a side under another id, and everything that names it. */
+function rekey(T, id, to) {
+  const x = T.elements.get(id); T.elements.delete(id); T.elements.set(to, { ...x, id: to }); const on = ['wall', 'roof', 'around'], ids = (l) => l.map((i) => (i === id ? to : i));
+  for (const [k, e] of T.elements) if (on.some((f) => e[f] === id) || e.ids?.includes(id)) T.elements.set(k, { ...e, ...Object.fromEntries(on.filter((f) => e[f] === id).map((f) => [f, to])), ...(e.ids ? { ids: ids(e.ids) } : {}) });
+  for (const [k, r] of T.rooms) if (r.walls?.includes(id)) T.rooms.set(k, { ...r, walls: ids(r.walls).sort() }); return to;
+}
+/** Two floors, or two roofs, that lie over the same part of a level. One that follows the walls lies over all of it. */
+function sameGround(a, b) { if (!a.pts || !b.pts) return true; const mid = (p) => { const x = bounds(p); return [(x.min[0] + x.max[0]) / 2, (x.min[1] + x.max[1]) / 2]; }; return inside(mid(a.pts), b.pts) || inside(mid(b.pts), a.pts); }
 const KEPT = ['above', 'out']; // what Alloy works out by itself: no news to anyone
 
 export const buildHistory = {
@@ -41,23 +50,28 @@ export const buildHistory = {
   },
   fromFiles(m, version) { const get = (f, x) => (m.has(f) ? JSON.parse(m.get(f)) : x), d = { ...get('building.json', {}), app: APP, v: version }; for (const [k, f] of Object.entries(FILES)) d[k] = get(f, []); const out = migrate(d), assets = {}; for (const u of out.underlays) { const a = get(`drawings/${u.asset}.json`); if (a) assets[u.asset] = a; } return { ...out, assets }; },
 
-  sets: { project: { fields: { last: ({ ours, theirs }) => { const o = { ...theirs }; for (const k in ours) o[k] = Math.max(ours[k], o[k] || 0); return o; } } }, rooms: { fields: { at: ({ ours }) => ours } }, elements: { fields: { mark: ({ ours }) => ours, out: ({ ours }) => ours } }, levels: { fields: { above: ({ ours }) => ours } }, assets: { whole: true } }, // a room's point follows its walls and a mark its sizes, by themselves
+  sets: { project: { fields: { last: ({ ours, theirs }) => { const o = { ...theirs }; for (const k in ours) o[k] = Math.max(ours[k], o[k] || 0); return o; } } }, rooms: { fields: { at: ({ ours }) => ours, walls: ({ ours }) => ours } }, elements: { fields: { a: mergeEnd, b: mergeEnd, at: mergeAt, mark: ({ ours }) => ours, out: ({ ours }) => ours } }, levels: { fields: { above: ({ ours }) => ours } }, assets: { whole: true } }, // a room's point and walls follow the walls and a mark its sizes, by themselves
   model({ assets = {}, ...d }) {
     const by = (l, k = 'id') => new Map(l.map((x) => [x[k], x])), { app, v, site, targets, levels, elements, rooms, params, builds, underlays, ...project } = d, one = (x) => new Map([['', x]]), used = new Set(underlays.map((u) => u.asset));
     return { project: one(project), site: one(site), targets: one(targets), levels: by(storeys(d)), params: by(params, 'name'), builds: by(builds), elements: by(elements), rooms: by(rooms), underlays: by(underlays), assets: new Map(Object.entries(assets).filter(([k]) => used.has(k))) };
   },
   /** Back from parts to a building. What something still stands in or on comes back rather than leaving it in the air. */
-  design(m, ours, theirs) {
+  design(m, ours, theirs, sides) {
     const list = (k) => (k === 'rooms' ? [...m[k].values()].filter((r, i, l) => !l.slice(0, i).some((q) => sameRoom(q, r) && q.name === r.name)) : [...m[k].values()]), one = (k) => m[k].get(''), notes = [], d = { app: APP, v: VERSION, ...one('project'), site: one('site'), targets: one('targets'), levels: list('levels'), params: list('params'), builds: list('builds'), elements: list('elements'), rooms: list('rooms'), underlays: list('underlays') };
     const from = (set, id) => ours?.[set].find((x) => x.id === id) || theirs?.[set].find((x) => x.id === id), keep = (id, who) => { if (d.elements.some((x) => x.id === id)) return true; const e = from('elements', id); if (!e) return false; d.elements.push(e); notes.push(`${nameOf(e)} stays, because ${nameOf(who)} needs it`); return true; };
     for (let i = 0; i < d.elements.length; i++) { const e = d.elements[i]; for (const k of ['wall', 'roof', 'around']) if (e[k] && !keep(e[k], e)) { d.elements.splice(i--, 1); break; } if (e.type === 'repeat') { const ids = e.ids.filter((x) => d.elements.some((y) => y.id === x)); if (!ids.length) { d.elements.splice(i--, 1); continue; } if (ids.length < e.ids.length) d.elements[i] = { ...e, ids }; } }
     for (const e of [...d.elements, ...d.underlays, ...d.rooms]) if (e.level && !d.levels.some((l) => l.id === e.level)) { const l = from('levels', e.level); if (l) { const { elev, ...x } = l; d.levels.push(x); notes.push(`Level ${l.name} stays, because there is something on it`); } } for (const e of d.elements) if (e.build && !d.builds.some((b) => b.id === e.build)) { const b = from('builds', e.build); if (b) d.builds.push(b); }
-    d.levels = restack(d.levels, ours, theirs); return { design: { ...migrate(d), assets: Object.fromEntries(m.assets) }, notes };
+    d.levels = restack(d.levels, ours, theirs); if (sides) { d.rooms = d.rooms.map((r) => ({ ...r })); notes.push(...joinUp(d, sides, nameOf)); } return { design: { ...migrate(d), assets: Object.fromEntries(m.assets) }, notes };
   },
   check({ assets, ...d }) { applyOps(d, [], { actor: 'user' }); return []; },
+  /** A level has one roof, and one floor in one place. When both sides added one, they are two answers to one question. */
+  twin(T, set, id, ours, base, renamed) {
+    if (set !== 'elements') return null; const t = T.elements.get(id); if (!['slab', 'roof'].includes(t.type)) return null; const o = [...ours.elements.values()].find((e) => e.type === t.type && e.level === t.level && !base.elements.has(e.id) && sameGround(e, t)); if (!o) return null;
+    if (o.id !== id) { if (T.elements.has(o.id)) { const to = this.rename(T, set, o.id, ours, base); if (to) renamed.push([set, o.id, to]); } rekey(T, id, o.id); } return o.id;
+  },
   rename(T, set, id, ours, base) {
     const free = (pre) => { let n = 1 + Math.max(0, ...[T, ours].map((m) => m.project.get('').last?.[pre] || 0)); const has = (k) => [T, ours, base].some((m) => m[set]?.has(k)); while (has(pre + n)) n++; return pre + n; }, put = (s, f) => { for (const [k, x] of T[s]) { const y = f(x); if (y !== x) T[s].set(k, y); } }, swap = (to) => { const x = T[set].get(id); T[set].delete(id); T[set].set(to, { ...x, id: to }); return to; };
-    if (set === 'elements') { const o = ours.elements.get(id), t = T.elements.get(id); if (o.type !== t.type && o.type === undefined) return null; const to = swap(free(TYPES[t.type].pre)); put('elements', (e) => (['wall', 'roof', 'around'].some((k) => e[k] === id) || e.ids?.includes(id) ? { ...e, ...Object.fromEntries(['wall', 'roof', 'around'].filter((k) => e[k] === id).map((k) => [k, to])), ...(e.ids ? { ids: e.ids.map((x) => (x === id ? to : x)) } : {}) } : e)); return to; }
+    if (set === 'elements') { const o = ours.elements.get(id), t = T.elements.get(id); if (o.type !== t.type && o.type === undefined) return null; return rekey(T, id, free(TYPES[t.type].pre)); }
     if (set === 'levels') { const high = (m) => restack([...m.levels.values()].map((l) => ({ ...l }))).find((l) => l.id === id).elev; if (Math.abs(high(ours) - high(T)) < 1) return null; const to = free('L'), L = [...T.levels.values()]; T.levels.clear(); for (const l of L) T.levels.set(l.id === id ? to : l.id, { ...l, ...(l.id === id ? { id: to } : {}), ...(l.above === id ? { above: to } : {}) }); for (const s of ['elements', 'underlays', 'rooms']) put(s, (e) => (e.level === id ? { ...e, level: to } : e)); return to; }
     if (set === 'rooms') return sameRoom(ours.rooms.get(id), T.rooms.get(id)) ? null : swap(free('m'));
     if (set === 'builds') { const to = swap(free('b')); put('elements', (e) => (e.build === id ? { ...e, build: to } : e)); return to; } if (set === 'underlays') return swap(free('u')); return null;
@@ -79,6 +93,8 @@ export const buildHistory = {
     }
   },
   clash(c, O, T) {
+    if (c.moved) { const ids = [c.id, ...(c.also || [])], by = (v) => `Moved by ${show(v)}`; return { text: ids.length > 1 ? `Where ${ids.slice(0, -1).join(', ')} and ${ids.at(-1)} end` : `${nameOf(c.thing)}, where it ends`, ours: by(c.moved[0]), theirs: by(c.moved[1]), ids }; }
+    if (c.twin) { const say = (e) => (e.type === 'roof' ? `${e.kind[0].toUpperCase()}${e.kind.slice(1)}${e.kind === 'flat' ? '' : `, ${e.pitch}°`}` : `${show(e.t)} thick${e.pts ? ', its own outline' : ''}`); return { text: `The ${c.ours.type === 'roof' ? 'roof' : 'floor'} on ${levelName(O, c.ours)}: both added one, and only one can stay`, ours: say(c.ours), theirs: say(c.theirs), ids: [c.id] }; }
     const e = c.thing || c.ours || c.theirs, what = c.set === 'elements' ? nameOf(e) : c.set === 'levels' ? `Level ${e.name}` : e?.name || { project: 'Building', site: 'Site', targets: 'Targets' }[c.set] || c.set; if (c.field) return { text: `${what}, ${NAME[c.field] || c.field}`, ours: show(c.ours), theirs: show(c.theirs), ids: [c.id] };
     return { text: what, ours: c.ours === undefined ? 'Removed' : 'Changed', theirs: c.theirs === undefined ? 'Removed' : 'Changed', ids: [c.id] };
   },

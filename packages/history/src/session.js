@@ -1,7 +1,7 @@
 // The history of the design that is open. An app hands over its design and hears back when another state of it should be shown; versions,
 // branches, clones, comparing, bringing branches together and the connection to Git are all here, with no page and no app in sight.
-//   app: { id, name, version (of its files), words: { one: 'design', many: 'designs', a: 'a design' }, sets, toFiles(design) Map of path to text, fromFiles(Map, version) design, owns(path), model(design), design(model, like),
-//          rename, titleOf(design), withTitle(design, name), describe(change, a, b) { group, text, ids }, check(design) notes or throws }
+//   app: { id, name, version (of its files), words: { one: 'design', many: 'designs', a: 'a design' }, sets, toFiles(design) Map of path to text, fromFiles(Map, version) design, owns(path), model(design), design(model, ours, theirs, { base, ours, theirs } as models) { design, notes },
+//          rename, twin (see merge in doc.js), titleOf(design), withTitle(design, name), describe(change, a, b) { group, text, ids }, check(design) notes or throws }
 //   host: { get() the design now (also while an earlier one is shown), set(design, why) go on with this one and forget undo, show(design, true) only show
 //          it and show(null, false) come back, changed() the history moved, who() { name, email } }
 import { Graph } from './repo.js';
@@ -133,7 +133,7 @@ export class Session {
   weigh(ref, picks = {}, called) { return this.turn(async () => {
     this.leave(); await this.write({}); const mine = this.tip, theirs = this.rec.refs[ref] || this.rec.seen[ref] || ref, name = called || label(ref); if (await this.g.isBehind(theirs, mine)) return { nothing: true, name }; const base = await this.g.base(mine, theirs); if (!base) throw new Error('These two have no version in common, so they cannot be brought together.');
     if (base === mine) return { ref, name, follow: theirs, mine, clashes: [], notes: [], changes: await this.compare(mine, theirs), picks };
-    const [B, O, T] = [await this.design(base), await this.design(mine), await this.design(theirs)], m = merge(this.app.model(B), this.app.model(O), this.app.model(T), this.app, picks), made = this.app.design(m.model, O, T); let notes = [...m.notes, ...(made.notes || [])], design = made.design, wrong = null; try { notes = [...notes, ...(this.app.check?.(design) || [])]; } catch (e) { wrong = e.message; }
+    const [B, O, T] = [await this.design(base), await this.design(mine), await this.design(theirs)], M = [B, O, T].map((d) => this.app.model(d)), m = merge(...M, this.app, picks), made = this.app.design(m.model, O, T, { base: M[0], ours: M[1], theirs: m.theirs }); let notes = [...m.notes, ...(made.notes || [])], design = made.design, wrong = null; try { notes = [...notes, ...(this.app.check?.(design) || [])]; } catch (e) { wrong = e.message; }
     const extra = await this.others(base, mine, theirs, picks); return { ref, name, mine, theirs, design, wrong, notes, picks, extra: extra.files, clashes: [...m.clashes.map((c) => ({ key: c.key, ...this.app.clash(c, O, T) })), ...extra.clashes], changes: wrong ? [] : this.told(O, design) };
   }); }
   /** Files in the repository that are not the app's: the same rule, whole files. */

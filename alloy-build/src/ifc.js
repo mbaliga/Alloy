@@ -2,7 +2,7 @@
 // roofs, stairs, columns, volumes as proxies, spaces, materials and base quantities. Millimetres. A part keeps its id for as long as it lives:
 // ids come from the building's own id and the part's, never from a name.
 import { MATERIALS } from './doc.js';
-import { missing } from './resolve.js';
+import { missing, OPEN } from './resolve.js';
 import { dormerPane } from './parts.js';
 import { volumeOf } from './volumes.js';
 import { across } from './path.js';
@@ -44,7 +44,7 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
   for (const o of model.items) {
     if (o.empty || o.host || o.type === 'repeat') continue; const s = S.get(o.level), z = s.l.elev; let e, q;
     if (o.type === 'wall') {
-      const plain = o.kind !== 'curtain' && !o.lean && !o.bands && o.h2 == null && !(o.endsUp && o.lv.walls.some((x) => x.lean)) && !(o.lv.roof && !o.lv.roof.empty && o.lv.roof.kind !== 'flat' && !o.src.h) && !model.items.some((v) => v.type === 'volume' && v.mode === 'cut'); let r;
+      const plain = o.kind !== 'curtain' && !o.lean && !o.bands && !o.cut?.length && o.h2 == null && !(o.endsUp && o.lv.walls.some((x) => x.lean)) && !(o.lv.roof && !o.lv.roof.empty && o.lv.roof.kind !== 'flat' && !o.src.h) && !model.items.some((v) => v.type === 'volume' && v.mode === 'cut'); let r;
       if (plain) { const its = [prism(o.poly, o.z0 - z, o.h), ...(o.down ? [prism(o.poly, o.z0 - o.down - z, o.down)] : [])]; for (const it of its) paint(it, o.mat); r = rep(its, 'SweptSolid'); } else { const its = of(o.id).map((b) => { const it = mesh(b, z); paint(it, b.mat); return it; }); if (!its.length) continue; r = rep(its, 'Tessellation'); } // under a pitched roof the shape already has its openings cut
       const ax = put(`IFCSHAPEREPRESENTATION(${foot},'Axis','Curve2D',(${put(`IFCPOLYLINE((${o.path.pts().map((p) => put(`IFCCARTESIANPOINT((${num(p[0])},${num(p[1])}))`)).join(',')}))`)}))`), pl = place(s.p);
       const glassy = o.kind === 'curtain'; e = put(`${glassy ? 'IFCCURTAINWALL' : 'IFCWALL'}(${G(o.id)},${H},${name(o, glassy ? 'Glass wall' : 'Wall')},$,$,${pl},${shape([ax, r])},${str(o.id)},.${plain ? 'STANDARD' : 'NOTDEFINED'}.)`);
@@ -55,7 +55,7 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
         const op = place(pl), host = put(`IFCOPENINGELEMENT(${G('o' + w.id)},${H},${str('Opening ' + w.id)},$,$,${op},${shape([rep([prism(box, w.z0 - z, w.h)], 'SweptSolid', !plain)])},$,.OPENING.)`); put(`IFCRELVOIDSELEMENT(${G('v' + w.id)},${H},$,$,${e},${host})`); // where the wall's shape is cut already, the opening is only its reference shape
         if (w.kind === 'opening') continue; const T = w.type === 'door', open = T && w.side !== 'left' ? -1 : 1, x = mul(u, open), F = { x, p: [...along(c, x, -hw), w.z0] }, sh = meshes(w, z, F); // y points the way the door opens, as IFC reads left and right
         const f = put(`${T ? 'IFCDOOR' : 'IFCWINDOW'}(${G(w.id)},${H},${name(w, T ? 'Door' : 'Window')},$,$,${spot(op, [F.p[0], F.p[1], w.z0 - z], x)},${sh},${str(w.id)},${num(w.h)},${num(w.w)},.${T ? 'DOOR' : 'WINDOW'}.,.${T ? { swing: (w.hinge === 'start') === (open > 0) ? 'SINGLE_SWING_LEFT' : 'SINGLE_SWING_RIGHT', double: 'DOUBLE_DOOR_SINGLE_SWING', sliding: 'DOUBLE_DOOR_SLIDING' }[w.kind] : 'NOTDEFINED'}.,$)`);
-        put(`IFCRELFILLSELEMENT(${G('f' + w.id)},${H},$,$,${host},${f})`); s.has.push(f); mat(w.mat, f); rel(w.id, f, qty(w.id, T ? 'Qto_DoorBaseQuantities' : 'Qto_WindowBaseQuantities', [['LENGTH', 'Width', w.w], ['LENGTH', 'Height', w.h], ['AREA', 'Area', w.w * w.h / 1e6]])); rel('p' + w.id, f, pset(w.id, T ? 'Pset_DoorCommon' : 'Pset_WindowCommon', [['Reference', 'IFCIDENTIFIER', str(w.src.mark)], ['IsExternal', 'IFCBOOLEAN', w.out ? '.T.' : '.F.']]));
+        put(`IFCRELFILLSELEMENT(${G('f' + w.id)},${H},$,$,${host},${f})`); s.has.push(f); mat(w.mat, f); rel(w.id, f, qty(w.id, T ? 'Qto_DoorBaseQuantities' : 'Qto_WindowBaseQuantities', [['LENGTH', 'Width', w.w], ['LENGTH', 'Height', w.h], ['AREA', 'Area', w.w * w.h / 1e6]])); rel('p' + w.id, f, pset(w.id, T ? 'Pset_DoorCommon' : 'Pset_WindowCommon', [['Reference', 'IFCIDENTIFIER', str(w.src.mark)], ['IsExternal', 'IFCBOOLEAN', w.outside ? '.T.' : '.F.']]));
       }
     } else {
       const pane = o.type === 'dormer' && dormerPane(o), isPane = (b) => b.role === 'window' || b.role === 'glass', sh = meshes(o, z, null, pane ? (b) => !isPane(b) : undefined); if (sh === '$') continue; const head = (t) => `${G(o.id)},${H},${name(o, t)},$,$,${place(s.p)},${sh},${str(o.id)}`;
@@ -74,8 +74,8 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
   for (const s of st) {
     for (const r of s.l.rooms) {
       const rk = roomKey(s.l, r);
-      const h = Math.min(...s.l.walls.filter((w) => w.h >= 1800).map((w) => w.h)), it = prism(r.poly, 0, h, r.holes), e = put(`IFCSPACE(${G(rk)},${H},${str(r.id)},$,$,${place(s.p)},${shape([rep([it], 'SweptSolid')])},${str(r.name)},.ELEMENT.,.INTERNAL.,$)`);
-      rel(rk, e, qty(rk, 'Qto_SpaceBaseQuantities', [['AREA', 'NetFloorArea', r.area], ['LENGTH', 'NetPerimeter', r.perimeter * 1e3], ['LENGTH', 'Height', h]])); s.rooms.push(e);
+      const h = r.height, it = prism(r.poly, 0, h, r.holes), e = put(`IFCSPACE(${G(rk)},${H},${str(r.no)},${r.open ? str(OPEN[r.open]) : '$'},$,${place(s.p)},${shape([rep([it], 'SweptSolid')])},${str(r.name)},.ELEMENT.,.${r.open === 'sky' ? 'EXTERNAL' : 'INTERNAL'}.,$)`); // a void or a courtyard is a space without floor area
+      rel(rk, e, qty(rk, 'Qto_SpaceBaseQuantities', [...(r.open ? [] : [['AREA', 'NetFloorArea', r.area]]), ['LENGTH', 'NetPerimeter', r.perimeter * 1e3], ['LENGTH', 'Height', h]])); s.rooms.push(e);
     }
     if (s.has.length) put(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${G('c' + s.l.id)},${H},$,$,(${s.has.join(',')}),${s.id})`); if (s.rooms.length) put(`IFCRELAGGREGATES(${G('rr' + s.l.id)},${H},$,$,${s.id},(${s.rooms.join(',')}))`);
   }

@@ -1,6 +1,7 @@
 // Where the sun is (NOAA's equations: about 0.01° for the years 1950 to 2050, before refraction) and what it reaches.
 import { along } from './geom.js';
 import { topAt, dormerPane } from './parts.js';
+import { lights } from './resolve.js';
 const R = Math.PI / 180;
 /** date: { y, m, d }, hour: local clock time in hours, site: { lat, lon, tz }. Returns altitude and azimuth in degrees (azimuth clockwise from north). */
 export function sunAt({ y, m, d }, hour, { lat, lon, tz }) {
@@ -57,8 +58,8 @@ export function shadower(bodies) {
 export function sunHours(model, bodies, date, step = 10) {
   const day = daylight(date, model.doc.site) || { rise: 0, set: 0 }, hit = shadower(bodies), out = [];
   const glass = model.items.flatMap((o) => { // windows, sliding doors, and each room's stretch of a glass wall
-    if ((o.type === 'window' || o.type === 'door' && o.kind === 'sliding') && o.out) return o.lit.map((k) => { const q = along(o.c, o.u, (k.s0 + k.s1) / 2); return { id: o.id, lv: o.lv, c: q, u: o.u, n: o.n, out: k.out, w: k.s1 - k.s0, h: () => o.h, z0: o.z0, wall: o.host, room: k.room.name }; }); // each room's stretch of the glass
-    if (o.type === 'wall' && o.kind === 'curtain') return [...o.rooms].map(([r, k]) => { const a = o.path.at(o.len * k.s0).p, b = o.path.at(o.len * k.s1).p, q = o.path.at(o.len * (k.s0 + k.s1) / 2), w = Math.hypot(b[0] - a[0], b[1] - a[1]); return { id: o.id, lv: o.lv, c: q.p, u: q.u, n: q.n, out: k.out, w: o.path.arc ? w * 0.5 : w, h: (x) => topAt(o, Math.min(o.len, Math.max(0, o.len * (k.s0 + k.s1) / 2 + x))) - o.z0, z0: o.z0, wall: o, room: r.name }; });
+    if ((o.type === 'window' || o.type === 'door' && o.kind === 'sliding') && o.out) return o.lit.map((k) => { const q = along(o.c, o.u, (k.s0 + k.s1) / 2); return { id: o.id, lv: o.lv, c: q, u: o.u, n: o.n, out: k.out, w: k.s1 - k.s0, h: () => o.h, z0: o.z0, wall: o.host, room: lights(k.room).name }; }); // each room's stretch of the glass
+    if (o.type === 'wall' && o.kind === 'curtain') return [...o.rooms].map(([r, k]) => { const a = o.path.at(o.len * k.s0).p, b = o.path.at(o.len * k.s1).p, q = o.path.at(o.len * (k.s0 + k.s1) / 2), w = Math.hypot(b[0] - a[0], b[1] - a[1]); return { id: o.id, lv: o.lv, c: q.p, u: q.u, n: q.n, out: k.out, w: o.path.arc ? w * 0.5 : w, h: (x) => topAt(o, Math.min(o.len, Math.max(0, o.len * (k.s0 + k.s1) / 2 + x))) - o.z0, z0: o.z0, wall: o, room: lights(r).name }; });
     if (o.type === 'dormer') { const p = dormerPane(o); return p ? [{ ...p, id: o.id, lv: o.lv, out: 1, h: () => p.h, wall: null, room: 'Dormer' }] : []; } return []; });
   for (const o of glass) {
     const l = (o.wall?.lean || 0) * R, n = [o.n[0] * o.out * Math.cos(l), o.n[1] * o.out * Math.cos(l), -Math.sin(l) * o.out], u = o.u, off = (z) => (l ? Math.tan(l) * (z - o.wall.z0) : 0), // glass in a wall that leans looks up or down, and stands where the wall is at its height

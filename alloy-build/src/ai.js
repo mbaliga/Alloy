@@ -32,7 +32,7 @@ OPERATIONS
 {"op":"set","id":"w1","set":{"t":300}}
 {"op":"push","id":"w1","face":"right","by":600}   moves one face by mm, outward when positive. Walls joined to it stretch, openings stay put, floors and roofs follow. Add "stack":true to move the walls in line on the other levels too. Faces: ${Object.entries(FACES).map(([k, v]) => `${k}: ${v}`).join('. ')}
 {"op":"move","ids":["c1"],"by":[dx,dy]}  {"op":"move_corner","level":"L0","from":[x,y],"to":[x,y]}  {"op":"remove","ids":["w3"]}   removing a wall removes its doors and windows
-{"op":"name_room","level":"L0","at":[x,y],"name":"Kitchen","use":"${USES.join('|')}"}   the point must be inside a closed room
+{"op":"name_room","level":"L0","at":[x,y],"name":"Kitchen","use":"${USES.join('|')}"}   the point must be inside a closed room. "open" is a void or a courtyard: no floor area, and windows onto a courtyard look outside. To make one, cut the floor or the roof there with a volume of mode "cut"
 {"op":"add_level","name":"First","height":3000}  {"op":"set_level","id":"L0","height":3300}   a new height lifts the levels above; "elev" on the lowest level raises the whole building  {"op":"copy_level","from":"L0","name":"First"}   copy_level puts the walls, openings, floor, columns and room names on the level above (made if missing) and lifts the roof. A door to the outside would lead nowhere up there: remove it
 {"op":"remove_level","id":"L1","lower":true}   removes a level and what is on it; "lower" brings the levels above down by its height, without it the level below gets that much taller
 {"op":"copy","ids":["w1","w2"],"by":[dx,dy],"times":1}   also "turn":degrees with "about":[x,y], "mirror":"x" (swaps left and right) or "y" through "about", or "level":"L1". The doors and windows of a copied wall come along
@@ -60,7 +60,7 @@ export function context(model, selection) {
   const d = model.doc, r = Math.round;
   return { name: d.name, units_shown: d.units, site: d.site, params: d.params, levels: d.levels, last_ids: d.last || {}, ...(d.builds.length ? { builds: d.builds.map((b) => ({ id: b.id, name: b.name, layers: b.layers.map((l) => [l.mat, l.t]) })) } : {}), ...(d.underlays.length ? { drawings_to_trace: d.underlays.map((u) => ({ name: u.name, level: u.level })) } : {}),
     elements: d.elements.map((e) => { const o = model.byId.get(e.id), x = {}; for (const [k, v] of Object.entries(e)) if (v !== '' && v !== TYPES[e.type].fields[k]?.def && !TYPES[e.type].fields[k]?.own) x[k] = v; if (e.type === 'wall') { x.length = r(o.len); if (o.build) x.thickness = r(o.t); if (o.outer.length) x.faces = compass(mul(o.n, o.outer[0]), d.site.north); } return x; }),
-    rooms: roomRows(model).map((q) => ({ name: q.name, level: q.level, use: q.use, area_m2: Number(q.area.toFixed(1)), at: q.room.at.map(r), box: [0, 1].map((k) => [r(Math.min(...q.room.poly.map((p) => p[k]))), r(Math.max(...q.room.poly.map((p) => p[k])))]), openings: q.room.openings.map((o) => o.id), notes: q.flags })),
+    rooms: roomRows(model).map((q) => ({ name: q.name, level: q.level, use: q.use, area_m2: Number(q.area.toFixed(1)), at: q.room.at.map(r), box: [0, 1].map((k) => [r(Math.min(...q.room.poly.map((p) => p[k]))), r(Math.max(...q.room.poly.map((p) => p[k])))]), openings: q.room.openings.map((o) => o.id), ...(q.open ? { open: q.open } : {}), notes: q.flags })),
     warnings: model.notes, selection: selection || null };
 }
 /** What is shown after a turn, [[text, class]]: the model's own words, and the plain fact when nothing changed, whatever those words say. */

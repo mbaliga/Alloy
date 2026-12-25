@@ -6,7 +6,7 @@ One history for the whole family, in [`packages/history`](../packages/history/RE
 
 - **Versions.** Type a name and press Keep. Alloy also keeps one by itself after ten minutes of work and a pause, after 80 changes, and before anything that would replace the design. Each lists what was done. A request to an AI model is a version of its own, named by the request.
 - **Looking back.** Tap a version and the canvas shows it, with what is different; tap a difference and it is picked out. "Go on from here" puts the old state on top as a new version, so nothing is lost.
-- **Branches.** A second line of work on the same design. Bringing one into another works wall by wall and step by step. Only what was changed on both sides in different ways is asked about.
+- **Branches.** A second line of work on the same design. Bringing one into another works wall by wall and step by step. Only what was changed on both sides in different ways is asked about. In Build walls stay joined: two pushed walls meet where both pushes lead, a partition reaches the wall the other side moved, a window stays at its place in the building, and a room that opens on the way is named.
 - **Clones.** A second design with the same past, free to go its own way.
 - **Git, when wanted.** A folder on the computer, GitHub, a Git server or a file. Nothing is sent until Sync is pressed, and Sync never writes over anything.
 

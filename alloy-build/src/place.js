@@ -19,6 +19,15 @@ export function openingFrom(w, type, d, from, size, more = {}, units = 'm') {
   if (hi < lo) return { why: `${w.id} is too short for it` }; if (!(at >= lo - 1 && at <= hi + 1)) return { why: `It can be ${L(Math.max(0, from === 'end' ? b - hi - W / 2 : lo - W / 2 - a))} to ${L(from === 'end' ? b - lo - W / 2 : hi - W / 2 - a)} from that corner` };
   return { op: openingOp(w, type, Math.round(Math.max(lo, Math.min(hi, at)) * 10) / 10, size, more) };
 }
+/**
+ * A wall that starts at another one, for those who type: d from the corner at its start or far end to the new wall, going out square on one side of it
+ * (1 = left, -1 = right). With no length it runs to the next wall across. { op } or { why }.
+ */
+export function wallFrom(w, d, from, side, length = 0, t = 115, units = 'm') {
+  if (w.path.arc) return { why: `${w.id} is curved. Draw a wall from it with the Wall tool` }; const [a, b] = clearOf(w, side), at = from === 'end' ? b - d - t / 2 : a + d + t / 2, L = (x) => fmtLen(x, units); if (at < t / 2 - 1 || at > w.len - t / 2 + 1) return { why: `It can be 0 to ${L(Math.max(0, b - a - t))} from that corner` };
+  const q = w.path.at(at), n = mul(q.n, side); let best = null; if (!(length > 0)) { for (const x of w.lv.walls) { if (x === w || x.h < 1800) continue; const p = x.path.meet(q.p, n); if (!p) continue; const k = (p[0] - q.p[0]) * n[0] + (p[1] - q.p[1]) * n[1], s = x.path.near(p); if (k > w.t / 2 + 50 && s.d < 1 && (best == null || k < best)) best = k; } if (best == null) return { why: 'There is no wall across from it on that side. Type a length' }; } const len = best ?? length + w.t / 2, end = [q.p[0] + n[0] * len, q.p[1] + n[1] * len], R = (p) => p.map((v) => Math.round(v * 10) / 10);
+  return { op: { op: 'add', type: 'wall', level: w.lv.id, a: R(q.p), b: R(end), t } };
+}
 /** Where a typed room starts when nobody pointed: at the right-hand wall of what stands there, which the two then share; over the level below when this one is empty; else at the origin. */
 export function freeCorner(walls, below = []) {
   const least = (l, k) => Math.min(...l.map((p) => p[k])); if (!walls.length) { const p = below.flatMap((w) => [w.a, w.b]); return p.length ? [least(p, 0), least(p, 1)] : [0, 0]; }
