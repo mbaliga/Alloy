@@ -80,6 +80,7 @@ export function makeActions() {
     { id: 'zoom-100', label: 'Zoom to 100%', key: 'Shift+0', group: 'View', when: () => true, run: (c) => c.zoom100() },
     { id: 'layers', label: 'Layers panel', key: 'Alt+1', group: 'View', when: () => true, run: (c) => c.toggleLayers() },
     { id: 'params', label: 'Parameters', key: 'Alt+2', group: 'View', when: () => true, run: (c) => c.toggleParams() },
+    { id: 'ask', label: 'Ask for a change', key: '/', group: 'View', when: () => true, run: (c) => c.toggleAsk() },
     { id: 'delete', label: 'Delete', key: 'Delete', group: 'Edit', row: true, danger: true, when: unlocked, run: (c) => c.remove() },
     { id: 'keys', label: 'Keyboard shortcuts', key: '?', group: 'View', when: () => true, run: (c) => c.showKeys() },
   ];

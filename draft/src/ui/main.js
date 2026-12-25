@@ -25,9 +25,11 @@ import { saveFile } from '../../../packages/pwa/src/save-file.js';
 import { toSVG } from '../svg.js';
 import { toDXF } from '../dxf.js';
 import { toPDF } from '../pdf.js';
-import { readAny, placeAt, exportSet, fileName, pngSize, MAX_FILE } from '../files.js';
+import { readAny, readFile, kindOfBytes, placeAt, exportSet, fileName, pngSize, MAX_FILE } from '../files.js';
 import { pageGeometry, geometryOf, kindOfRef, nodeOfRef, dimLayout, measure as measureCon, freedomOf, constraintWords, DIM_TYPES } from '../constraints.js';
 import { makeScope } from '../../../packages/core/src/expr.js';
+import { PROVIDERS, callModel, noModel, explainModelError, testModel } from '../../../packages/core/src/models.js';
+import { askModel, applyPlan } from '../ai.js';
 
 const $ = (q) => document.querySelector(q);
 const cv = $('#cv'), rx = $('#rx'), ry = $('#ry'), cx = cv.getContext('2d'), rxc = rx.getContext('2d'), ryc = ry.getContext('2d');
@@ -262,6 +264,7 @@ function paintChrome() {
   $('#corner').textContent = unit();
   const g = S.doc.grid;
   for (const [id, on] of [['#gridb', g.show], ['#snapb', g.snap], ['#snapb2', g.snap], ['#soundb', S.sound]]) { const b = $(id); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+  if (!$('#sheet').hidden) paintAI();
   $('#soundb').textContent = S.sound ? 'On' : 'Off'; $('#snapb2').textContent = g.snap ? 'On' : 'Off';
   for (const id of ['#gsize', '#gsize2']) if (document.activeElement !== $(id)) { $(id).value = formatLength(g.size, unit()); $(id).classList.remove('bad'); }
   if (document.activeElement !== $('#gevery')) $('#gevery').value = String(g.every);
@@ -309,7 +312,7 @@ function ctx() {
     align: (how) => { const nodes = selNodes(), boxes = nodes.map(boxOf), ref = nodes.length > 1 ? selBox() : boxOf(find(page(), nodes[0].id).parent); moveEach(nodes, alignMoves(boxes, how, ref)); },
     distribute: (axis) => { const nodes = selNodes(); moveEach(nodes, distributeMoves(nodes.map(boxOf), axis)); },
     toggleLayers: () => { S.layers = !S.layers; store.set('layers', S.layers); paintChrome(); },
-    con: (t) => conOps(t), constrain, toggleParams: () => toggleParams(),
+    con: (t) => conOps(t), constrain, toggleAsk: () => toggleAsk(), toggleParams: () => toggleParams(),
     showKeys, openFile: () => $('#fpick').click(), saveCopy, exportSheet: () => toggleFiles(true, true),
   };
 }
@@ -751,6 +754,10 @@ document.addEventListener('click', (e) => {
   else if (a === 'keys-close') $('#keys').hidden = true;
   else if (a === 'files') toggleFiles();
   else if (a === 'params') toggleParams();
+  else if (a === 'ask') toggleAsk();
+  else if (a === 'ask-go') askNow();
+  else if (a === 'ask-stop') { if (asking) asking.abort(); }
+  else if (a === 'ai-test') testAI();
   else if (a === 'p-add') addParam();
   else if (a === 'p-del') { if (change([{ op: 'remove_param', name: b.dataset.name }], { quiet: true })) { paintParams(); blip(500); } }
   else if (a === 'dp-set') setDimFromField();
@@ -784,6 +791,9 @@ $('#dp-val').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.pre
 $('#pe-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') addParam(); e.stopPropagation(); }); $('#pn-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#pe-new').focus(); e.stopPropagation(); });
 $('#plist').addEventListener('change', (e) => { const f = e.target.closest('[data-param]'); if (!f) return; const v = f.value.trim(), q = (S.doc.params || []).find((x) => x.name === f.dataset.param); if (!q || v === q.expr) return; if (!change([{ op: 'set_param', name: q.name, expr: v }], { quiet: true })) { f.classList.add('bad'); } else blip(880); paintParams(); });
 $('#plist').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-param]')) e.target.blur(); e.stopPropagation(); });
+$('#askin').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); askNow(); } if (e.key === 'Escape') { e.preventDefault(); if (asking) asking.abort(); else toggleAsk(false); } e.stopPropagation(); });
+for (const id of ['#ai-prov', '#ai-key', '#ai-model', '#ai-base']) $(id).addEventListener('change', saveAI);
+for (const id of ['#ai-key', '#ai-model', '#ai-base']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') $(id).blur(); e.stopPropagation(); });
 $('#ted').addEventListener('input', sizeText);
 $('#ted').addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); $('#ted').blur(); } e.stopPropagation(); });
 $('#ted').addEventListener('blur', closeText);
@@ -975,6 +985,42 @@ function addParam() {
   if (change([{ op: 'set_param', name: n.value.trim(), expr: e.value.trim() }], { quiet: true })) { n.value = ''; e.value = ''; paintParams(); n.focus(); blip(880); }
 }
 
+// ───────── ask: say what to change; the model's steps are checked like a person's and undo in one step
+const aiCfg = () => ({ provider: window.claude ? 'claude' : 'anthropic', key: '', model: '', base: '', ...store.get('ai', {}) });
+let asking = null, aiHistory = [];
+function toggleAsk(on = $('#ask').hidden) { $('#ask').hidden = !on; if (on) { paintAsk(); $('#askin').focus(); } else if ($('#ask').contains(document.activeElement)) document.activeElement.blur(); blip(740); }
+function paintAsk() { const c = aiCfg(); $('#askwho').textContent = c.provider === 'claude' ? 'Claude' : (PROVIDERS[c.provider] || {}).label || ''; $('#asksend').hidden = !!asking; $('#askstop').hidden = !asking; $('#askin').readOnly = !!asking; }
+async function askNow() {
+  const text = $('#askin').value.trim(); if (!text || asking) return; const cfg = aiCfg(); cfg.model = cfg.model || (PROVIDERS[cfg.provider] || {}).model || '';
+  if (noModel(cfg)) { $('#sheet').hidden = false; toggleFiles(false); paintChrome(); $('#ai-key').focus(); note('Pick a model and add your key in Settings first. The key stays in this browser.'); return; }
+  const ctrl = new AbortController(); asking = ctrl; paintAsk(); $('#askst').textContent = 'Working on it…';
+  const actor = { kind: 'model', name: cfg.provider, request: text };
+  try {
+    const out = await askModel({ cfg, prompt: text, doc: S.doc, page: S.page, sel: [...S.sel], history: aiHistory, call: callModel, signal: ctrl.signal, apply: (ops) => applyPlan(S.doc, ops, { page: S.page, actor }) });
+    if (out.result) {
+      H.record(S.doc, `Asked: ${text.slice(0, 60)}`); S.doc = out.result.doc; tidy(); saveSoon();
+      const made = out.result.steps.map((st) => st.op.id).filter((id) => id && find(page(), id)); if (made.length) S.sel = new Set(made);
+    }
+    aiHistory = [...aiHistory, { role: 'user', content: text }, { role: 'assistant', content: out.text }].slice(-8);
+    note(out.plan.explanation || (out.result ? 'Done.' : 'Nothing was changed.'), !!out.result); $('#askin').value = ''; blip(900);
+  } catch (e) { note(ctrl.signal.aborted ? 'Stopped. Nothing was changed.' : `Nothing was changed. ${String(e && e.message || '').startsWith('Step ') ? e.message : explainModelError(cfg, e)}`); blip(200, 0.08); }
+  finally { asking = null; $('#askst').textContent = ''; paintAsk(); paintChrome(); draw(); }
+}
+function paintAI() {
+  const c = aiCfg(), p = $('#ai-prov');
+  if (!p.options.length) for (const k of ['claude', 'anthropic', 'openai', 'local']) if (k !== 'claude' || window.claude) p.append(new Option(k === 'claude' ? 'Claude in this preview' : PROVIDERS[k].label, k));
+  p.value = c.provider; const needs = !['claude', 'local'].includes(c.provider);
+  $('#ai-keyrow').hidden = !needs; $('#ai-modelrow').hidden = c.provider === 'claude'; $('#ai-baserow').hidden = !['openai', 'local'].includes(c.provider);
+  for (const [id, k] of [['#ai-key', 'key'], ['#ai-model', 'model'], ['#ai-base', 'base']]) if (document.activeElement !== $(id)) $(id).value = c[k] || '';
+  $('#ai-model').placeholder = (PROVIDERS[c.provider] || {}).model || 'model name'; $('#ai-base').placeholder = (PROVIDERS[c.provider] || {}).base || '';
+}
+function saveAI() { store.set('ai', { provider: $('#ai-prov').value, key: $('#ai-key').value.trim(), model: $('#ai-model').value.trim(), base: $('#ai-base').value.trim() }); $('#ai-st').textContent = ''; paintAI(); if (!$('#ask').hidden) paintAsk(); }
+async function testAI() {
+  saveAI(); const cfg = aiCfg(); cfg.model = cfg.model || (PROVIDERS[cfg.provider] || {}).model || ''; $('#ai-st').textContent = 'Testing…';
+  const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), 20000);
+  try { await testModel(cfg, ctrl.signal); $('#ai-st').textContent = 'It works.'; blip(900); } catch (e) { $('#ai-st').textContent = explainModelError(cfg, e, ctrl.signal.aborted); blip(200, 0.08); } finally { clearTimeout(t); }
+}
+
 // ───────── files: open, bring in, save, export, install
 const inFrame = (() => { try { return window.self !== window.top; } catch (_) { return true; } })();
 const offline = createOffline({ beforeReload: async () => { keep.save(toFile(S.doc)); return keep.flush(); } }), install = createInstall({ app: 'Draft' });
@@ -997,14 +1043,18 @@ async function openFiles(files) {
   await bootDone; // a file handed over at launch waits for the saved drawing to load, or the drawing would replace it
   for (const f of files) {
     if (f.size > MAX_FILE) { note(`"${f.name}" is larger than 30 MB, which is more than Draft can open on a phone.`); continue; }
-    let text; try { text = await f.text(); } catch (_) { note(`"${f.name}" could not be read.`); continue; }
-    bringIn(f.name, text);
+    let bytes; try { bytes = new Uint8Array(await f.arrayBuffer()); } catch (_) { note(`"${f.name}" could not be read.`); continue; }
+    if (kindOfBytes(f.name, bytes) === 'fig') { note(`Reading ${f.name}…`); let r; try { r = await readFile(f.name, bytes); } catch (e) { note(String(e.message || e)); blip(200, 0.08); continue; } placeShapes(f.name, r); continue; }
+    bringIn(f.name, new TextDecoder().decode(bytes));
   }
 }
 /** A drawing replaces this one; the shapes of an SVG or DXF come in as one group in the middle of the view, picked. */
 function bringIn(name, text) {
   let r; try { r = readAny(name, text); } catch (e) { note(String(e.message || e)); blip(200, 0.08); return; }
   if (r.kind === 'drawing') { replaceDoc(r.doc, `Opened ${name}`); toggleFiles(false); return; }
+  placeShapes(name, r);
+}
+function placeShapes(name, r) {
   const scope = S.scope && find(page(), S.scope), parent = scope && scope.node.type === 'frame' ? scope.node.id : undefined;
   const res = change([{ op: 'import_nodes', page: S.page, parent, nodes: placeAt(r.nodes, toWorld(S.cam, [S.view.w / 2, S.view.h / 2])), name }], { quiet: true });
   if (!res) return;

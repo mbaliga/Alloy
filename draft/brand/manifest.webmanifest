@@ -58,6 +58,9 @@
         ],
         "application/dxf": [
           ".dxf"
+        ],
+        "application/octet-stream": [
+          ".fig"
         ]
       }
     }

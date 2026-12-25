@@ -14,6 +14,12 @@ Precision 2D drafting in the browser: Figma's ease, AutoCAD's precision. The sco
 
 **Item 6:** parameters, constraints and dimensions. Name values in the Parameters panel and use them in dimensions, such as `width / 2`; dimension lengths, angles, radii and diameters with the Dimension tool or Shift+D; make lines level, upright, parallel, square, equal or touching, join ends and fix layers in place. Every change is solved again with the shared 2D solver, and a change the constraints cannot meet is refused in words.
 
+**Item 7:** Figma files and AI. Open a `.fig` saved from Figma (File, Save local copy): its pages, frames, shapes, text, fills and strokes come in as Draft layers, and what Draft cannot carry is listed. Press `/` and say what to change: the model you set up in Settings (bring your own key; it stays in the browser) returns typed steps that are checked like your own, keep locks and constraints, and undo in one step. Agents on your computer can use the same steps through `bin/draft-mcp.mjs`:
+
+```sh
+claude mcp add alloy-draft -- node /path/to/alloy/draft/bin/draft-mcp.mjs --root .
+```
+
 ```sh
 npm ci
 npm test          # units, view maths, the document and its ops (Node)
@@ -36,6 +42,9 @@ npm run test:ui   # the built page in Chrome on a desktop and a phone (PLAYWRIGH
 | `src/dxf.js` | DXF R12 out, DXF in (bulges, arcs, text, splines). No DOM. |
 | `src/pdf.js` | A vector PDF at true size, written by hand. No DOM. |
 | `src/constraints.js` | Constraints and dimensions on the shared solver: the points and sides of each layer, solving a page, measures, where dimensions are drawn. No DOM. |
+| `src/fig.js` | Figma files in: a kiwi reader that takes the schema from the file, zstd, zlib, deflate and ZIP unpacking, and Figma layers to Draft's. No DOM. |
+| `src/ai.js` | What the model reads (the ops and the drawing) and how its answer becomes one change. No DOM. |
+| `src/mcp-tools.mjs`, `bin/draft-mcp.mjs` | The tools for agents: open, import, read, change, save and export, inside one folder. |
 | `src/files.js` | What a file is, what an export holds, file names, placing what came in. No DOM. |
 | `src/ui/actions.js` | Every action in one list: the menu at the pointer, the row beside the selection, the keys and the `?` list read it. |
 | `src/ui/layers.js` | The layers panel. |

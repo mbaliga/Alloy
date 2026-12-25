@@ -517,14 +517,33 @@ export const OPS = defineOps({
     clean(op, doc, ctx) {
       const p = pageOf(doc, op.page); parentOk(p, op.parent);
       if (!Array.isArray(op.nodes) || !op.nodes.length) throw new Error('There is nothing in that file that Draft can draw.');
-      if (op.nodes.length > 50000) throw new Error('That file has more than 50,000 shapes, which is more than one drawing should carry.');
-      const shapes = op.nodes.map((n, i) => { try { const c = OPS.defs.add_shape.clean({ ...n, op: 'add_shape', page: op.page, parent: undefined }, doc, ctx); const { op: _, page, parent, kind, ...rest } = c; for (const k of Object.keys(rest)) if (rest[k] === undefined) delete rest[k]; if (rest.rings && !rest.rings.length) delete rest.rings; return { ...rest, type: kind }; } catch (e) { throw new Error(`Shape ${i + 1} in the file: ${e.message}`); } });
-      for (const n of op.nodes) if (n.kind === 'path' && Array.isArray(n.rings) && n.rings.length) { const s = shapes[op.nodes.indexOf(n)]; s.rings = n.rings.map(anchorsOk); }
+      let count = 0, at = 0;
+      // a file's layers: shapes as add_shape takes them, and frames and groups holding more ({ kind: 'frame' | 'group', name, children, x, y, w, h, fill })
+      const one = (n, depth) => {
+        if (++count > 50000) throw new Error('That file has more than 50,000 layers, which is more than one drawing should carry.');
+        if (depth > 40) throw new Error('That file nests layers more than 40 deep.');
+        const i = ++at;
+        try {
+          if (n && (n.kind === 'group' || n.kind === 'frame')) {
+            const kids = Array.isArray(n.children) ? n.children.map((k) => one(k, depth + 1)).filter(Boolean) : [];
+            const name = String(n.name ?? '').trim().slice(0, 80) || (n.kind === 'frame' ? 'Frame' : 'Group');
+            if (n.kind === 'group') return kids.length ? { id: ctx.newId('gr'), type: 'group', name, children: kids } : null;
+            const w = finite(n.w, 'A frame width'), h = finite(n.h, 'A frame height'); if (!(w > 0 && h > 0)) throw new Error('A frame needs a width and a height above zero.');
+            const f = { id: ctx.newId('f'), type: 'frame', name, x: finite(n.x, 'A frame position'), y: finite(n.y, 'A frame position'), w, h, children: kids };
+            if (n.fill !== undefined) f.fill = fillOk(n.fill); return f;
+          }
+          const c = OPS.defs.add_shape.clean({ ...n, op: 'add_shape', page: op.page, parent: undefined }, doc, ctx); const { op: _, page, parent, kind, ...rest } = c;
+          for (const k of Object.keys(rest)) if (rest[k] === undefined) delete rest[k];
+          if (kind === 'path' && Array.isArray(n.rings) && n.rings.length) rest.rings = n.rings.map(anchorsOk); else delete rest.rings;
+          return { ...rest, type: kind };
+        } catch (e) { if (/^(Layer|That file)/.test(e.message)) throw e; throw new Error(`Layer ${i} in the file${n && n.name ? ` (${String(n.name).slice(0, 40)})` : ''}: ${e.message}`); }
+      };
+      const shapes = op.nodes.map((n) => one(n, 0)).filter(Boolean); if (!shapes.length) throw new Error('There is nothing in that file that Draft can draw.');
       const name = String(op.name ?? '').trim().slice(0, 80) || 'Imported';
-      return { op: 'import_nodes', page: op.page, parent: op.parent, id: ctx.newId('gr'), name, shapes };
+      return { op: 'import_nodes', page: op.page, parent: op.parent, id: ctx.newId('gr'), name, shapes, count };
     },
     apply(doc, op) { const p = pageOf(doc, op.page); (op.parent ? find(p, op.parent).node.children : p.nodes).push({ id: op.id, type: 'group', name: op.name, children: JSON.parse(JSON.stringify(op.shapes)) }); },
-    say: (op) => `${op.name} brought in: ${op.shapes.length} ${op.shapes.length === 1 ? 'shape' : 'shapes'}`,
+    say: (op) => { const n = op.count ?? op.shapes.length; return `${op.name} brought in: ${n} ${n === 1 ? 'shape' : 'layers'}`.replace(/(\d+) layers$/, (m, k) => (op.shapes.every((x) => x.type !== 'frame' && x.type !== 'group') ? `${k} shapes` : m)); },
   },
   set_layout_grids: {
     clean(op, doc) {

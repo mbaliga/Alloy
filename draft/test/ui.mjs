@@ -206,7 +206,7 @@ const TESTS = {
     await p.setInputFiles('#fpick', { name: 'Bracket.alloy-draft', mimeType: 'application/json', buffer: saved }); await count(p, 3); n = await nodes(p);
     assert.deepEqual([n.length, await p.textContent('#dname')], [3, 'Bracket'], 'the saved drawing opens whole');
     await p.keyboard.press('Control+z'); assert.equal((await nodes(p)).length, 0, 'Undo takes the open back'); await p.keyboard.press('Control+z'); assert.equal((await nodes(p)).length, 3, 'and the new drawing');
-    await p.setInputFiles('#fpick', { name: 'notes.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }); await p.waitForFunction(() => /opens/.test(document.querySelector('#note').textContent)); assert.match(await p.textContent('#note'), /opens \.alloy-draft, SVG and DXF/);
+    await p.setInputFiles('#fpick', { name: 'notes.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }); await p.waitForFunction(() => /opens/.test(document.querySelector('#note').textContent)); assert.match(await p.textContent('#note'), /opens \.alloy-draft, Figma, SVG and DXF/);
     await shot('imported'); await ok(t); await t.c.close();
   },
   async 'desktop: dimensions drive sizes, a parameter drives a dimension, lines are made level, and a clash is refused in words'() {
@@ -232,6 +232,20 @@ const TESTS = {
     const dims = (await cons()).filter((c) => c.type === 'distance'); assert.equal(dims.length, 3, 'the Dimension tool measured the line'); assert.equal(dims[2].axis, 'x', 'a level line gets an across dimension');
     await p.press('#dp-val', 'Escape'); await p.keyboard.press('Control+z'); assert.equal((await cons()).filter((c) => c.type === 'distance').length, 2, 'undo takes it back');
     await ok(t); await t.c.close();
+  },
+  async 'desktop: the Ask bar sends the drawing to the model the person set up, and its answer lands as one undoable change'() {
+    const t = await open(), { p, shot } = t; let sent = null;
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS' };
+    await p.route('https://api.anthropic.com/v1/messages', (route) => { if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors }); sent = route.request(); route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ explanation: 'Added a 30 mm square.', ops: [{ op: 'add_shape', kind: 'rect', x: 0, y: 0, w: 30, h: 30, fill: { color: '#336699', opacity: 1 }, name: 'Square' }] }) }] }) }); });
+    await p.keyboard.press('Slash'); await p.waitForSelector('#ask:not([hidden])'); await p.fill('#askin', 'add a 30 mm square'); await p.press('#askin', 'Enter');
+    await p.waitForSelector('#sheet:not([hidden])'); assert.match(await p.textContent('#note'), /add your key in Settings/, 'no key yet: Settings opens');
+    await p.selectOption('#ai-prov', 'anthropic'); await p.fill('#ai-key', 'test-key'); await p.press('#ai-key', 'Enter'); await p.click('#set');
+    await p.click('#askin'); await p.press('#askin', 'Enter'); await p.waitForFunction(() => window.__draft.page().nodes.length === 1, null, { timeout: 5000 });
+    const n = (await nodes(p))[0]; assert.deepEqual([n.type, n.w, n.name], ['rect', 30, 'Square']); assert.match(await p.textContent('#note'), /Added a 30 mm square/);
+    assert.equal(sent.headers()['x-api-key'], 'test-key', 'the key goes only to the provider'); assert.match(sent.postData(), /THE DRAWING/);
+    assert.equal(await st(p, () => window.__draft.S.doc.pages[0].nodes.length), 1); await shot('ask');
+    await p.press('#askin', 'Escape'); await p.keyboard.press('Control+z'); assert.equal((await nodes(p)).length, 0, 'one undo takes the whole answer back');
+    assert.deepEqual(t.bad, []); assert.deepEqual([...new Set(t.out)], ['https://api.anthropic.com/v1/messages'], 'the only request is the one to the provider the person chose'); await t.c.close();
   },
   async 'phone: the file sheet fits the screen and opens from the drawing name'() {
     const t = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }), { p, shot } = t;
