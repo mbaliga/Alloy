@@ -79,14 +79,16 @@ export function buildNetwork(roads, opt = {}) {
   for (const s of ext) { if (jOf(s.a).ways === 1 && (s.edge0 || nearEdge(s.a))) jOf(s.a).gate = true; if (jOf(s.b).ways === 1 && (s.edge1 || nearEdge(s.b))) jOf(s.b).gate = true; }
 
   // ── links
+  // a small ring is too short to change lanes on, whatever the map says: it is driven as one wide lane
+  const tight = new Set(), rs = ext.filter((s) => s.road.round); for (const s of rs) { if (tight.has(s)) continue; const g = [s], at = new Set([jOf(s.a), jOf(s.b)]); for (let k = -1; k !== g.length;) { k = g.length; for (const t of rs) if (!g.includes(t) && (at.has(jOf(t.a)) || at.has(jOf(t.b)))) { g.push(t); at.add(jOf(t.a)); at.add(jOf(t.b)); } } if (g.reduce((a, t) => a + t.len, 0) < 220) for (const t of g) tight.add(t); }
   const links = [];
   const width = (s) => (s.road.f + s.road.b) * s.road.laneW;
   const trimAt = (s, j) => { if (j.ways <= 1) return 0; if (j.ways === 2) return 0.4; let w = 0; for (const t of ext) if (t !== s && (jOf(t.a) === j || jOf(t.b) === j)) w = Math.max(w, width(t)); return Math.max(4, w / 2 + 2.5); };
   for (const s of ext) {
     const ja = jOf(s.a), jb = jOf(s.b); let ta = Math.min(trimAt(s, ja), s.len * 0.38), tb = Math.min(trimAt(s, jb), s.len * 0.38);
-    const pts = slice(s.pts, ta, s.len - tb), C = CLASSES[s.road.cls], W = width(s), n1 = f(s), n2 = b(s);
+    const pts = slice(s.pts, ta, s.len - tb), C = CLASSES[s.road.cls], W = width(s), one = tight.has(s) && f(s) + b(s) > 1 && !(f(s) && b(s)), n1 = one ? +!!f(s) : f(s), n2 = one ? +!!b(s) : b(s), laneW = one ? W : s.road.laneW;
     const mk = (p, from, to, lanes, back) => {
-      const c = cumLength(p), l = { i: links.length, id: `${s.road.id}${s.a === s.ids[0] ? '' : ''}@${s.a}${back ? '<' : '>'}${s.b}`, road: s.road.id, alias: s.alias || null, name: s.road.name, cls: s.road.cls, rank: C.rank + (s.road.round ? 100 : 0) + (s.road.slip ? -0.5 : 0), from, to, pts: p, cum: c, len: c[c.length - 1], lanes, laneW: s.road.laneW, W: lanes * s.road.laneW, edge: W / 2, speed: s.road.speed / 3.6, conns: [], twin: -1, round: !!s.road.round, bus: s.road.bus || 0 };
+      const c = cumLength(p), l = { i: links.length, id: `${s.road.id}${s.a === s.ids[0] ? '' : ''}@${s.a}${back ? '<' : '>'}${s.b}`, road: s.road.id, alias: s.alias || null, name: s.road.name, cls: s.road.cls, rank: C.rank + (s.road.round ? 100 : 0) + (s.road.slip ? -0.5 : 0), from, to, pts: p, cum: c, len: c[c.length - 1], lanes, laneW, W: lanes * laneW, edge: W / 2, speed: s.road.speed / 3.6, conns: [], twin: -1, round: !!s.road.round, bus: s.road.bus || 0 };
       links.push(l); from.outs.push(l); to.ins.push(l); return l;
     };
     const F = n1 > 0 ? mk(pts, ja, jb, n1, false) : null, R = n2 > 0 ? mk([...pts].reverse(), jb, ja, n2, true) : null;
@@ -117,7 +119,7 @@ export function buildNetwork(roads, opt = {}) {
       const n = l.lanes, thr = list.filter((t) => t.kind === 'through'), near = list.filter((t) => t.kind === 'near'), far = list.filter((t) => t.kind === 'far' || t.kind === 'back');
       for (const t of list) {
         let lo = 0, hi = n - 1;
-        if (n > 1 && j.ways > 2) {
+        if (n > 1 && j.ways > 2 && !(l.round && t.o.round)) { // any lane may go on round; leaving is from the kerb lane
           if (t.kind === 'near') hi = thr.length ? (n > 3 ? 1 : 0) : Math.max(0, Math.ceil(n / 2) - 1);
           else if (t.kind === 'far' || t.kind === 'back') lo = thr.length ? n - (n > 3 ? 2 : 1) : Math.floor(n / 2);
           else if (n >= 3) { if (far.length && ov?.farLane !== false && n > 3) hi = n - 2; }
@@ -136,9 +138,11 @@ export function buildNetwork(roads, opt = {}) {
     if (j.ins.some((l) => l.round) || j.outs.some((l) => l.round)) j.control = 'roundabout';
     for (const c of j.conns) c.rank = (j.control === 'signal' || j.control === 'allway' ? 0 : Math.floor(c.from.rank) * 4 + (c.from.hasThrough ? 2 : 0)) + (c.kind === 'far' || c.kind === 'back' ? 0 : 1);
     findConflicts(j);
+    if (j.control === 'roundabout') for (const c of j.conns) if (c.kind !== 'back') c.v = Math.max(c.v, Math.min(RING_V, Math.max(c.from.speed, c.to.speed))); // the way in and out is flared, so it is wider than the drawn corner
     for (const c of j.conns) c.yields = (j.control === 'priority' || j.control === 'roundabout' || j.control === 'allway') && c.conf.some((f) => f.c.rank > c.rank || j.control === 'allway');
     if (j.control === 'signal') j.plan = defaultPlan(j, ov(j), opt);
   }
+  markRings(links, conns);
   function ov(j) { return j.override; }
   function signalled(j) { return j.nodes.some((n) => nearSig.has(n)); }
   const net = { links, conns, junctions, side, left, gates: junctions.filter((j) => j.gate), byKey: new Map() };
@@ -150,6 +154,7 @@ export function buildNetwork(roads, opt = {}) {
 /** Where a vehicle is: s metres along a link, y metres from the kerb. */
 export function place(l, s, y, side) { const p = along(l.pts, l.cum, s), o = side * (l.edge - y); return { x: p.x - p.uy * o, y: p.y + p.ux * o, ux: p.ux, uy: p.uy }; }
 
+const RING_V = 6; // m/s, about 22 km/h: circulating speeds of 20 to 25 km/h are usual on a small roundabout
 function makeConn(i, j, a, o, kind, turn, lo, hi, side) {
   // lanes keep their order; where the next street has fewer lanes the extra ones merge
   const m = o.lanes, map = []; for (let k = lo; k <= hi; k++) map[k] = kind === 'near' ? Math.min(m - 1, k - lo) : kind === 'far' || kind === 'back' ? Math.max(0, m - 1 - (hi - k)) : Math.min(m - 1, k);
@@ -214,6 +219,12 @@ export function lightsAt(j, t) {
     for (const l of ph.links) out.set(l, { st, left: st === 'g' ? ph.green - u : 0 }); u -= ph.green + p.amber + p.red; if (st !== 'r') u = -1;
   }
   return out;
+}
+
+/** The pieces of each roundabout, and how much it holds: drivers look round it before they join, and never fill it. */
+function markRings(links, conns) {
+  const R = new Map(), top = (l) => { while (R.get(l) !== l) l = R.get(l); return l; }, on = conns.filter((c) => c.from.round && c.to.round); for (const l of links) if (l.round) R.set(l, l); for (const c of on) R.set(top(c.from), top(c.to));
+  for (const l of links) if (l.round) { const t = top(l), r = (t.ring = t.ring || { parts: [], room: 0 }); l.ring = r; r.parts.push(l); r.room += l.len * l.lanes; } for (const c of on) { const r = c.from.ring; r.parts.push(c); r.room += c.len * Math.min(c.from.lanes, c.to.lanes); }
 }
 
 /** Marks the links a trip can start from and still get somewhere, and the ones it can end on. */

@@ -24,6 +24,10 @@
 | Turning off the main road across 400 cars/h | 975 ± 7 | cars/h | 1170 (HCM gap acceptance formula) | 760 to 1637 | in |
 | Turning off the main road across 800 cars/h | 803 ± 58 | cars/h | 832 (HCM gap acceptance formula) | 541 to 1165 | in |
 | Most one open lane carries, 50 km/h | 1692 ± 32 | cars/h | 1,700 (3,200 both ways) (HCM 2000, two-lane roads) | 1450 to 1950 | in |
+| Joining a roundabout, 300 cars/h coming round | 939 ± 40 | cars/h | 849 to 1032 (HCM 2010 and HCM 6, one lane) | 595 to 1238 | in |
+| Joining a roundabout, 600 cars/h coming round | 663 ± 127 | cars/h | 660 to 797 (HCM 2010 and HCM 6, one lane) | 462 to 957 | in |
+| Most a roundabout carries, four equal arms of 1 lane each way | 2207 ± 59 | cars/h | 2450 to 2743 (the same curves) | 1715 to 3291 | in |
+| Most a roundabout carries, four equal arms of 2 lanes each way | 2148 ± 54 | cars/h | as above, as Plan draws one lane round (as above) | 1715 to 3291 | in |
 <!--end-->
 
 Where the published side comes from:
@@ -32,11 +36,15 @@ Where the published side comes from:
 - **Mixed traffic:** the base saturation flow of Indo-HCM 2017 (630 PCU an hour a metre below 7 m, 1,140 − 60w from 7 to 10.5 m, 500 above), read from [a set of lecture slides](https://www.slideshare.net/slideshow/248889022), not from the manual.
 - **Delay at a signal:** the [HCM 2000 control delay formula](https://archive.nptel.ac.in/content/storage2/courses/105101008/572_Delay_A/point8/point.html).
 - **Side roads and turns:** the HCM gap acceptance formula with its base values: 6.2 s and 3.3 s to join, 6.5 s and 4.0 s to cross, 4.1 s and 2.2 s to turn off the main road ([the study behind them](https://nap.nationalacademies.org/read/6340/chapter/8)). **Since 23 Dec 2026 the drivers are set to this formula, so these rows no longer test them from outside.** The SUMO rows below do. The formula describes drivers who keep lanes. How big a gap a rider in Hyderabad takes was looked for in Indo-HCM and not found.
+- **Roundabouts:** the entry capacity of one lane into one lane round, 1,130 × e^(−0.001 v) in HCM 2010 and 1,380 × e^(−0.00102 v) in HCM 6, where v is the traffic coming round in cars an hour. For four equal arms with a third of the traffic going each way, v is the same as what one arm puts in, so the most in all is where the curve meets that line. Both curves were recalled, not looked up again. They describe United States drivers, and no Indian figure was looked for.
 - **An open lane:** HCM 2000 gives 3,200 cars an hour for both directions of a two-lane road ([FHWA HPMS manual, appendix N](https://www.fhwa.dot.gov/ohim/hpmsmanl/appn3.cfm)). The 1,700 for one direction was recalled.
 
 What to read from it:
 
 - Drivers at **give-way junctions** now carry about what the formula says. Before 23 Dec 2026 they crossed a third bolder. Joining the far lane from a side road is still up to a quarter too generous, and crossing varies a lot from run to run.
+- **Roundabouts** carry a little less than the curves say, about a tenth under the older one. The gap grows with the traffic coming round: at 300 and 600 cars an hour Plan is on the older curve, and near 850 it lets in about a quarter fewer. Until 25 Dec 2026 they locked up at ordinary traffic: with 1,400 cars an hour on four arms of two lanes, one run in two came to a stop. Drivers now look round the ring before they join, wait while it is nearly full or their own way out is blocked, and those already on it keep moving. In the runs behind these rows nobody had to be taken off the road.
+- **Plan draws one lane round**, whatever the arms, so wide arms gain nothing. A mapped ring under about 70 m across is also driven as one wide lane, since it is too short to change lanes on. A real roundabout with two lanes round carries more.
+- A vehicle that stands still for four minutes with nothing but traffic in its way is taken off the road. The app counts them, says how many in the comparison, and calls an option where they pass 1 % of the trips locked up.
 - Simulated drivers **start off a little too briskly** at a green light: under a second is lost, where about two is usual.
 - **Wide roads with mixed traffic are too generous**: 10.5 m carries about 30 % more than Indo-HCM gives.
 
@@ -44,7 +52,7 @@ What to read from it:
 
 `validation/sumo/export.mjs` writes Plan's network, trips, routes and signal times out for [SUMO](https://eclipse.dev/sumo/) 1.29, and `compare.py` runs it and compares. Both sides get the same trips on the same routes, so this tests how the drivers move, not how many there are or where they go. SUMO's own default drivers are used. GEH is the usual measure of how far two flows differ. Traffic models are commonly accepted when it is under 5 on 85 % of links.
 
-Central Helsinki, about 300 links that carry traffic, OpenStreetMap streets, lane-keeping traffic. Three seeds unless noted, each measured over 15 to 30 minutes after a warm-up. Plan first, SUMO second.
+Central Helsinki, about 300 links that carry traffic, OpenStreetMap streets, lane-keeping traffic. Three seeds unless noted, each measured over 15 to 30 minutes after a warm-up. Plan first, SUMO second. Made before the change to roundabouts of 25 Dec 2026, and not made again since.
 
 | Traffic | Trips finished an hour | Seconds a trip | Average km/h | Links with GEH under 5 |
 | --- | --- | --- | --- | --- |

@@ -35,3 +35,21 @@ export async function firstPlan(store, { fresh = false } = {}) {
   if (why) hold = !(await setAside(store, text));
   const aside = (await store.get('aside')) || (hold ? [text] : []); return { plan, text, aside, why, hold };
 }
+
+/**
+ * One saved plan, several tabs. tabs is createTabs() of packages/pwa. A tab saves only while nobody else has; once another tab has saved,
+ * it is behind and saves nothing until the person has said which plan stays, and the other one is set aside first.
+ */
+export function keeper(store, tabs) {
+  let last = null;
+  return {
+    /** The plan as it was read: saving it again unchanged would only make the other tabs ask. */
+    loaded(text) { last = text; }, behind: () => !tabs.clear(),
+    /** 'kept', 'same' (nothing new), 'behind' (another tab has saved) or 'lost' (this browser keeps nothing). */
+    async save(text) { if (!tabs.clear()) return 'behind'; if (text === last) return 'same'; if (!(await store.put(text))) return 'lost'; tabs.wrote(); last = text; return 'kept'; },
+    /** Before the newer plan is opened: this tab's plan goes aside. False when it could not be stored, and then nothing may be reloaded. */
+    async giveWay(plan) { return !hasWork(plan) || setAside(store, JSON.stringify(plan)); },
+    /** This tab's plan stays: what the other one saved goes aside, then this one is saved. */
+    async takeOver(text) { const theirs = await store.get(); if (theirs && theirs !== text && !(await setAside(store, theirs))) return false; tabs.start(); last = null; return (await this.save(text)) === 'kept'; },
+  };
+}

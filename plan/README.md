@@ -12,7 +12,7 @@ npm ci
 npm test             # map reader, plan document, plots, walking, drivers
 npm run build        # writes dist/index.html, the whole app in one file
 npm run serve        # http://localhost:8766
-npm run validate     # drivers against published figures, about 20 seconds
+npm run validate     # drivers against published figures, about 40 seconds
 ```
 
 `npm run test:ui` runs the built page in a browser. It needs Playwright and Chrome: `PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome npm run test:ui`.
@@ -22,7 +22,11 @@ npm run validate     # drivers against published figures, about 20 seconds
 | Path | What |
 | --- | --- |
 | `src/osm.js` | Reads OpenStreetMap streets, buildings, land and places, and fills in what the map does not say |
+| `src/where.js` | Which side traffic keeps, anywhere, and reading a place from a link or two numbers |
 | `src/doc.js` | The plan document. An option is a list of typed steps over the map; the map itself is never changed |
+| `src/vet.js` | Checks a plan file before it is opened |
+| `src/keep.js` | The plan saved on this device, with several tabs open too |
+| `src/street.js`, `src/find.js` | A street made of many pieces, and the list of all there is to choose |
 | `src/network.js` | Lanes, turns, junction paths, signals |
 | `src/sim.js`, `src/demand.js` | The drivers, and who drives where |
 | `src/count.js`, `src/tune.js` | A count made at a junction, and tuning the drivers and trips to it |

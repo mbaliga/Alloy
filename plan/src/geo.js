@@ -89,23 +89,30 @@ export function cross(a, b, c, d) {
   return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [t, u] : null;
 }
 export const simple = (r) => { const n = r.length; for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) { if (i === 0 && j === n - 1) continue; if (cross(r[i], r[(i + 1) % n], r[j], r[(j + 1) % n])) return false; } return true; };
-/** A ring pulled in by d metres on every side, or null when nothing (or no single clean shape) is left. */
+/** The rings of an area with any holes, outer one way round and holes the other, so that a plain fill leaves the holes empty. */
+export const areaRings = (a) => [area(a.ring) < 0 ? [...a.ring].reverse() : a.ring, ...(a.holes || []).map((h) => (area(h) > 0 ? [...h].reverse() : h))];
+/**
+ * A ring pulled in by d metres on every side, or null when nothing is left. The sides move in together: one that shrinks to nothing on the
+ * way (a cut corner, a small step) drops out and its neighbours meet. Where the shape pinches in two, the larger part is kept.
+ */
 export function inset(ring, d) {
-  const r = dedupe(area(ring) < 0 ? [...ring].reverse() : ring), n = r.length;
-  if (n < 3) return null;
-  if (d <= 0) return r;
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    const u1 = unit(r[(i + n - 1) % n], r[i]), u2 = unit(r[i], r[(i + 1) % n]), k = u1[0] * u2[1] - u1[1] * u2[0], dot = u1[0] * u2[0] + u1[1] * u2[1];
-    if (Math.abs(k) < 1e-3) { if (dot < 0) return null; out.push([r[i][0] - u1[1] * d, r[i][1] + u1[0] * d]); continue; }
-    // the corner of the two edges moved in
-    const t = d * (1 - dot) / k;
-    out.push([r[i][0] - u1[1] * d - u1[0] * t, r[i][1] + u1[0] * d - u1[1] * t]);
+  const r = dedupe(area(ring) < 0 ? [...ring].reverse() : ring); if (r.length < 3) return null; if (d <= 0) return r;
+  let E = r.map((p, i) => ({ p, u: unit(p, r[(i + 1) % r.length]) })), t = 0; if (E.some((e) => !e.u)) return null;
+  // where two neighbouring sides meet once both have moved in by q: a point that moves in a straight line
+  const at = (a, b, q) => { const k = a.u[0] * b.u[1] - a.u[1] * b.u[0], x = b.p[0] - b.u[1] * q, y = b.p[1] + b.u[0] * q; if (Math.abs(k) < 1e-3) return a.u[0] * b.u[0] + a.u[1] * b.u[1] < 0 ? null : [x, y]; const s = ((a.p[0] - a.u[1] * q - x) * a.u[1] - (a.p[1] + a.u[0] * q - y) * a.u[0]) / -k; return [x + b.u[0] * s, y + b.u[1] * s]; };
+  const ringAt = (q) => { const V = E.map((e, i) => at(E[(i + E.length - 1) % E.length], e, q)); return V.includes(null) ? null : V; }, size = (V, i) => { const a = V[i], b = V[(i + 1) % V.length]; return (b[0] - a[0]) * E[i].u[0] + (b[1] - a[1]) * E[i].u[1]; };
+  for (;;) {
+    if (E.length < 3) return null; const n = E.length, back = E.findIndex((e, i) => { const q = E[(i + n - 1) % n]; return Math.abs(q.u[0] * e.u[1] - q.u[1] * e.u[0]) < 1e-3 && q.u[0] * e.u[0] + q.u[1] * e.u[1] < 0; });
+    if (back >= 0) { const a = E[(back + n - 1) % n], e = E[back], p = at(E[(back + n - 2) % n], a, t), q = at(e, E[(back + 1) % n], t); if (!p || !q) return null; E.splice((p[0] - q[0]) * a.u[0] + (p[1] - q[1]) * a.u[1] > 0 ? (back + n - 1) % n : back, 1); continue; } // two sides met face to face: the shorter is used up
+    const V = ringAt(t), W = ringAt(d); let first = null;
+    for (let i = 0; i < E.length; i++) { const a = size(V, i), b = size(W, i); if (b > 1e-9) continue; const q = a <= 0 ? t : t + ((d - t) * a) / (a - b); if (!first || q < first.q) first = { q, i }; }
+    if (!first) { let best = null; for (const l of loops(W)) { const A = area(l); if (A > 0.5 && (!best || A > best.A) && l.every((p) => nearest([...r, r[0]], p[0], p[1]).d > d - 0.05 && inRing(p, r))) best = { A, l }; } return best && best.A < area(r) ? best.l : null; }
+    E.splice(first.i, 1); t = first.q;
   }
-  const a0 = area(r), a1 = area(out);
-  // an edge that turned round has been eaten by the setback: that shape is not buildable as drawn
-  for (let i = 0; i < n; i++) { const e = unit(r[i], r[(i + 1) % n]), f = unit(out[i], out[(i + 1) % n]); if (!f || e[0] * f[0] + e[1] * f[1] < 0) return null; }
-  return a1 > 0 && a1 < a0 && simple(out) ? out : null;
+}
+/** A ring that crosses itself, cut at its crossings into plain ones. */
+function loops(r, deep = 0) {
+  const n = r.length; for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) { if (i === 0 && j === n - 1) continue; const h = cross(r[i], r[i + 1], r[j], r[(j + 1) % n]); if (!h) continue; const x = [r[i][0] + (r[i + 1][0] - r[i][0]) * h[0], r[i][1] + (r[i + 1][1] - r[i][1]) * h[0]]; if (deep > 20) return []; return [[x, ...r.slice(i + 1, j + 1)], [x, ...r.slice(j + 1), ...r.slice(0, i + 1)]].map(dedupe).filter((q) => q.length > 2).flatMap((q) => loops(q, deep + 1)); } return [r];
 }
 export const dedupe = (r) => { const o = r.filter((p, i) => i === 0 || hyp(p, r[i - 1]) > 0.02); if (o.length > 1 && hyp(o[0], o[o.length - 1]) < 0.02) o.pop(); return o; };
 

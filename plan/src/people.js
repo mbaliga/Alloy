@@ -18,7 +18,7 @@ export function livingIn(buildings) {
 
 /** The share of a car town's vehicle trips that is made here. In 72 Indian cities 34 % of trips to work were by two-wheeler, car or auto (2011 census: pmc.ncbi.nlm.nih.gov/articles/PMC7197754). The figure for places that keep right is a middle with no study behind it. */
 export const DRIVE = { left: 0.35, right: 0.6 };
-export const driveOf = (p) => p.traffic.drive ?? (p.base.left ? DRIVE.left : DRIVE.right);
+export const driveOf = (p) => p.traffic.drive ?? ((p.settings?.left ?? p.base.left) ? DRIVE.left : DRIVE.right);
 
 /**
  * Their trips, gathered into about a hundred blocks. A block keeps its place and its name in every option, worked out from today's

@@ -24,7 +24,7 @@ export function plotFacts(plot, peak = 'pm', drive = 1) {
   if (!inner) notes.push(`A ${p.setback} m setback leaves nothing to build on.`);
   const foot = Math.min(can, p.cover * A); if (inner && can < p.cover * A) notes.push('The setback, not the coverage limit, sets the footprint.');
   const want = p.far * A; let floors = foot > 0 ? Math.max(1, Math.ceil(want / foot - 1e-6)) : 0;
-  const cap = p.maxH > 0 ? Math.max(1, Math.floor(p.maxH / p.floorH)) : Infinity; if (floors > cap) { floors = cap; notes.push(`The ${p.maxH} m height limit stops it at ${cap} floors.`); }
+  const cap = p.maxH > 0 ? Math.max(1, Math.floor(p.maxH / p.floorH + 1e-6)) : Infinity; if (floors > cap) { floors = cap; notes.push(`The ${p.maxH} m height limit stops it at ${cap} floors.`); }
   const gfa = Math.min(want, floors * foot), ring = foot > 0 ? footprintRing(p.ring, p.setback, foot) : null;
   let homesF = 0, officeF = 0, shopF = 0, otherF = 0;
   if (p.use === 'homes') homesF = gfa; else if (p.use === 'mixed') { shopF = Math.min(foot, gfa); homesF = gfa - shopF; } else if (p.use === 'offices') officeF = gfa; else if (p.use === 'shops') shopF = gfa; else otherF = gfa;

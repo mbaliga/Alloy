@@ -4,7 +4,7 @@ import L from 'leaflet';
 import { place, bez, lightsAt } from '../network.js';
 import { TYPES } from '../sim.js';
 import { needsWidth } from '../checks.js';
-import { nearest, inRing, hyp, bounds, cumLength, along } from '../geo.js';
+import { nearest, inRing, hyp, bounds, cumLength, along, areaRings } from '../geo.js';
 
 const R = 6378137;
 export class PlanMap {
@@ -22,6 +22,8 @@ export class PlanMap {
   toWorld(x, y) { const t = this.tr(); return [(x - t.x) / t.k, -(y - t.y) / t.k]; }
   latlng(p) { const o = this.data.view.origin, m = (R * Math.PI) / 180; return [o[0] + p[1] / m, o[1] + p[0] / (m * Math.cos((o[0] * Math.PI) / 180))]; }
   fit(b = this.data.view.box, pad = this.pad?.() || [40, 90, 40, 130]) { const [l, t, r, d] = pad; this.map.fitBounds([this.latlng([b[0], b[1]]), this.latlng([b[2], b[3]])], { paddingTopLeft: [l, t], paddingBottomRight: [r, d], animate: false }); if (this.w < 700 && this.h > this.w) this.map.setZoom(this.map.getZoom() + 0.85, { animate: false }); this.dirty = true; }
+  /** Brings a spot into the middle, when it is not well in view. */
+  look(p) { const s = this.toScreen(p), [l, t, r, d] = this.pad?.() || [40, 90, 40, 130]; if (s[0] < l + 30 || s[1] < t + 30 || s[0] > this.w - r - 30 || s[1] > this.h - d - 30) this.map.panBy([s[0] - (l + this.w - r) / 2, s[1] - (t + this.h - d) / 2], { animate: false }); this.dirty = true; }
   /** Keeps a spot clear of what covers the bottom of the screen. */
   clear(p, y) { const s = this.toScreen(p); if (s[1] > y - 40) this.map.panBy([0, s[1] - (y + 110) / 2], { animate: false }); }
   tiles(url, credit) { if (this.tl) { this.tl.remove(); this.tl = null; } if (url) this.tl = L.tileLayer(url, { attribution: credit, maxZoom: 22, maxNativeZoom: 19 }).addTo(this.map); this.dirty = true; }
@@ -30,7 +32,7 @@ export class PlanMap {
     this.data = data; const v = data.view, P = {};
     const poly = (rings) => { const p = new Path2D(); for (const r of rings) { r.forEach((q, i) => (i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1]))); p.closePath(); } return p; };
     const lines = (ls) => { const p = new Path2D(); for (const l of ls) l.forEach((q, i) => (i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1]))); return p; };
-    P.green = poly(v.areas.filter((a) => a.kind === 'green').map((a) => a.ring)); P.water = poly(v.areas.filter((a) => a.kind === 'water').map((a) => a.ring)); P.stream = lines(v.areas.filter((a) => a.line).map((a) => a.line));
+    P.green = poly(v.areas.filter((a) => a.kind === 'green').flatMap(areaRings)); P.water = poly(v.areas.filter((a) => a.kind === 'water').flatMap(areaRings)); P.stream = lines(v.areas.filter((a) => a.line).map((a) => a.line));
     P.build = poly(v.buildings.filter((b) => b.levels < 5).map((b) => b.ring)); P.tall = poly(v.buildings.filter((b) => b.levels >= 5).map((b) => b.ring)); P.walks = lines(v.walks.map((w) => w.pts)); P.rails = lines(v.rails.map((w) => w.pts));
     P.roads = []; const by = new Map(); for (const r of v.roads) { const w = (r.f + r.b) * r.laneW, side = r.foot ?? (r.cls === 'service' || r.cls === 'motorway' ? 0 : 1.5), key = `${w}|${side + (r.cycle || 0) + (r.park || 0)}|${r.closed ? 1 : 0}|${r.bridge ? 1 : 0}`; const e = by.get(key); if (e) e.push(r.pts); else by.set(key, [r.pts]); }
     for (const [k, l] of by) { const [w, e, closed, br] = k.split('|').map(Number); P.roads.push({ w, e, closed, br, p: lines(l) }); } P.roads.sort((a, b) => a.br - b.br || a.w - b.w);

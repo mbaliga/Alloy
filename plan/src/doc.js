@@ -8,14 +8,17 @@ import { buildNetwork } from './network.js';
 import { armsOf, cleanCount } from './count.js';
 import { newBuildings, withBuildings, SOURCES } from './footprints.js';
 import { parkGone } from './land.js';
+import { vet } from './vet.js';
 
 export const FORMAT = 'alloy-plan', VERSION = 1;
+const usual = (left) => (left ? { preset: 'mixed', phasing: 'split' } : { preset: 'lanes', phasing: 'paired' }); // what Plan starts with on each side of the road
+const driversOf = (preset) => ({ preset, ...structuredClone(PRESETS[preset]), label: undefined });
 export function newProject(base, name) {
-  return { format: FORMAT, version: VERSION, name: name || base.name, base, settings: { left: base.left, phasing: base.left ? 'split' : 'paired' }, drivers: { preset: base.left ? 'mixed' : 'lanes', ...PRESETS[base.left ? 'mixed' : 'lanes'], label: undefined }, traffic: { level: 1, peak: 'pm', gates: {} }, options: [{ id: 'today', name: 'Today', ops: [] }], active: 'today', locks: [] };
+  return { format: FORMAT, version: VERSION, name: name || base.name, base, settings: { left: base.left, phasing: usual(base.left).phasing }, drivers: driversOf(usual(base.left).preset), traffic: { level: 1, peak: 'pm', gates: {} }, options: [{ id: 'today', name: 'Today', ops: [] }], active: 'today', locks: [] };
 }
 export function readProject(text) {
   const p = JSON.parse(text); if (p.format !== FORMAT) throw new Error('This is not an Alloy Plan file.'); if (p.version > VERSION) throw new Error('This plan was made with a newer version of Alloy Plan.');
-  if (!p.base?.roads || !Array.isArray(p.options) || !p.options.length) throw new Error('This plan file is damaged: its map or its options are missing.'); return p;
+  if (!p.base?.roads || !Array.isArray(p.options) || !p.options.length) throw new Error('This plan file is damaged: its map or its options are missing.'); return vet(p);
 }
 export const optionOf = (p, id = p.active) => p.options.find((o) => o.id === id);
 
@@ -28,7 +31,8 @@ export const PLACES = { transit: 'Transit stop', school: 'School', health: 'Heal
 /** Checks one op against the plan it will change and returns it cleaned. Throws with a plain reason. */
 function clean(op, view, project) {
   const locked = (id) => { if (project.locks.includes(id)) throw new Error('That is locked. Unlock it first.'); };
-  const street = (id) => { const r = view.roads.find((q) => q.id === id); if (!r) throw new Error('No such street in this plan.'); locked(id); return r; };
+  const roads = view.source || view.roads; // as drawn: a roundabout takes the junction in its middle out of view.roads
+  const street = (id) => { const r = roads.find((q) => q.id === id); if (!r) throw new Error('No such street in this plan.'); locked(id); return r; };
   switch (op.op) {
     case 'set_street': {
       const ids = [...new Set(op.ids || [op.id])]; if (!ids.length) throw new Error('Say which street.'); const set = {};
@@ -44,7 +48,7 @@ function clean(op, view, project) {
     }
     case 'remove_street': { const r = street(op.id); if (!r.added) throw new Error('That street is on the map today. Close it to cars instead.'); return { op: 'remove_street', id: op.id }; }
     case 'set_junction': {
-      const at = String(op.at); if (!view.roads.some((r) => r.nodes.includes(at))) throw new Error('No junction there.'); locked('j' + at);
+      const at = String(op.at); if (!roads.some((r) => r.nodes.includes(at))) throw new Error('No junction there.'); locked('j' + at);
       const o = { op: 'set_junction', at }; if (op.type !== undefined) { if (op.type !== null && !JTYPES.includes(op.type)) throw new Error(`A junction is one of ${JTYPES.join(', ')}.`); o.type = op.type; }
       if (op.cycle !== undefined) o.cycle = n(op.cycle, 30, 240, 'The cycle'); if (op.green !== undefined) o.green = op.green.map((g) => n(g, 5, 200, 'Green time')); if (op.phasing !== undefined) { if (!['paired', 'split'].includes(op.phasing)) throw new Error('Phasing is paired or split.'); o.phasing = op.phasing; } if (op.offset !== undefined) o.offset = n(op.offset, -240, 240, 'The offset');
       return o;
@@ -63,20 +67,20 @@ function plotSet(o, partial) {
   if (o.use !== undefined) { if (!USES[o.use]) throw new Error(`A plot is one of ${Object.keys(USES).join(', ')}.`); s.use = o.use; } else if (!partial) s.use = PLOT_DEFAULTS.use;
   for (const k in P) if (o[k] !== undefined) s[k] = n(o[k], ...P[k]); if (o.name !== undefined) s.name = String(o.name).slice(0, 80); return s;
 }
-function freeId(view, k) { const used = new Set([...view.roads, ...view.plots, ...view.places].map((q) => q.id)); let i = 1; while (used.has(k + i)) i++; return k + i; }
+function freeId(view, k) { const used = new Set([...(view.source || view.roads), ...view.plots, ...view.places].map((q) => q.id)); let i = 1; while (used.has(k + i)) i++; return k + i; }
 
 /** Ops that hold for every option, so that options are always compared on the same day with the same drivers. */
 const SHARED = {
-  set_traffic(p, op) { const t = p.traffic; if (op.level !== undefined) t.level = n(op.level, 0, 5, 'The traffic level'); if (op.peak !== undefined) { if (!['am', 'pm'].includes(op.peak)) throw new Error('The peak is am or pm.'); t.peak = op.peak; } if (op.drive !== undefined) t.drive = n(op.drive, 0, 1.5, 'The share of trips by vehicle'); if (op.gate !== undefined) { const k = String(op.gate); if (op.in === null) delete t.gates[k]; else t.gates[k] = { in: n(op.in ?? 0, 0, 12000, 'A count'), out: n(op.out ?? 0, 0, 12000, 'A count') }; } return op.drive !== undefined ? `${Math.round(t.drive * 100)} % of trips by vehicle` : op.level !== undefined ? `Traffic at ${Math.round(t.level * 100)} %` : op.peak ? (op.peak === 'am' ? 'Morning peak' : 'Evening peak') : 'Count set'; },
-  set_drivers(p, op) { const d = p.drivers; if (op.preset) { if (!PRESETS[op.preset]) throw new Error('No such set of drivers.'); p.drivers = { preset: op.preset, ...structuredClone(PRESETS[op.preset]) }; delete p.drivers.label; return PRESETS[op.preset].label; } for (const k of ['mix', 'moods']) if (op[k]) { d[k] = { ...d[k] }; for (const q in op[k]) { if (!(q in PRESETS.mixed[k])) throw new Error(`No drivers called "${q}".`); d[k][q] = n(op[k][q], 0, 1, 'A share'); } } for (const k of ['free', 'informed']) if (op[k] !== undefined) d[k] = n(op[k], 0, 1, 'A share'); d.preset = 'own'; return 'Drivers changed'; },
-  set_setting(p, op) { if (op.key === 'left') { p.settings.left = !!op.value; return op.value ? 'Traffic keeps left' : 'Traffic keeps right'; } if (op.key === 'phasing') { if (!['paired', 'split'].includes(op.value)) throw new Error('Phasing is paired or split.'); p.settings.phasing = op.value; return 'Signals changed'; } throw new Error('No such setting.'); },
+  set_traffic(p, op, by) { const t = p.traffic; if (op.gate !== undefined && by !== 'user') throw new Error('Only you can put in a count.'); if (op.level !== undefined) t.level = n(op.level, 0, 5, 'The traffic level'); if (op.peak !== undefined) { if (!['am', 'pm'].includes(op.peak)) throw new Error('The peak is am or pm.'); t.peak = op.peak; } if (op.drive !== undefined) t.drive = n(op.drive, 0, 1.5, 'The share of trips by vehicle'); if (op.gate !== undefined) { const k = String(op.gate); if (op.in === null) delete t.gates[k]; else t.gates[k] = { in: n(op.in ?? 0, 0, 12000, 'A count'), out: n(op.out ?? 0, 0, 12000, 'A count') }; } return op.drive !== undefined ? `${Math.round(t.drive * 100)} % of trips by vehicle` : op.level !== undefined ? `All traffic at ${Math.round(t.level * 100)} %` : op.peak ? (op.peak === 'am' ? 'Morning peak' : 'Evening peak') : 'Count set'; },
+  set_drivers(p, op) { const d = p.drivers; if (op.preset) { if (!PRESETS[op.preset]) throw new Error('No such set of drivers.'); p.drivers = { ...driversOf(op.preset), set: true }; return PRESETS[op.preset].label; } for (const k of ['mix', 'moods']) if (op[k]) { d[k] = { ...d[k] }; for (const q in op[k]) { if (!(q in PRESETS.mixed[k])) throw new Error(`No drivers called "${q}".`); d[k][q] = n(op[k][q], 0, 1, 'A share'); } } for (const k of ['free', 'informed']) if (op[k] !== undefined) d[k] = n(op[k], 0, 1, 'A share'); d.preset = 'own'; return 'Drivers changed'; },
+  set_setting(p, op) { if (op.key === 'left') { const was = usual(p.settings.left), now = usual(!!op.value); p.settings.left = !!op.value; if (!p.drivers.set && p.drivers.preset === was.preset) p.drivers = driversOf(now.preset); if (!p.settings.phasingSet && p.settings.phasing === was.phasing) p.settings.phasing = now.phasing; return op.value ? 'Traffic keeps left' : 'Traffic keeps right'; } if (op.key === 'phasing') { if (!['paired', 'split'].includes(op.value)) throw new Error('Phasing is paired or split.'); p.settings.phasing = op.value; p.settings.phasingSet = true; return 'Signals changed'; } throw new Error('No such setting.'); },
   set_count(p, op) {
-    const at = String(op.at); if (op.count === null) { delete p.counts[at]; if (p.traffic.fit?.at === at) delete p.traffic.fit; return 'Count removed'; }
+    const at = String(op.at); if (op.count === null) { delete p.counts[at]; if (p.traffic.fit?.at === at) untune(p); return 'Count removed'; }
     const v = resolve({ ...p, counts: {} }, 'today'), j = buildNetwork(v.roads, { left: v.left, signals: v.signals, control: v.control, phasing: v.phasing, box: v.box }).byKey.get(at); if (!j) throw new Error('No junction there today.');
     p.counts[at] = cleanCount(op.count, armsOf({ side: v.left ? 1 : -1 }, j)); return 'Count kept';
   },
   add_buildings(p, op) { const list = newBuildings(p.base, op.found || [], `${op.source || 'file'}-${p.base.buildings.length}-`); if (!list.length) throw new Error('The map already has every building in that file.'); p.base = withBuildings(p.base, list, SOURCES[op.source] ? op.source : null); return `${list.length.toLocaleString('en')} buildings added`; },
-  set_fit(p, op) { if (op.fit === null) { delete p.traffic.fit; p.drivers = { ...p.drivers }; delete p.drivers.pace; return 'Back to the guess'; } if (!p.counts[op.fit?.at]) throw new Error('There is no count to tune to.'); p.traffic.fit = structuredClone(op.fit); p.drivers = { ...structuredClone(op.drivers), preset: 'own' }; return 'Tuned to the count'; },
+  set_fit(p, op) { if (op.fit === null) { untune(p); return 'Back to the guess'; } if (!p.counts[op.fit?.at]) throw new Error('There is no count to tune to.'); if (p.traffic.fit) untune(p); const was = structuredClone(p.drivers); p.drivers = { ...structuredClone(op.drivers), preset: 'own' }; p.traffic.fit = { ...structuredClone(op.fit), was, tuned: structuredClone(p.drivers) }; return 'Tuned to the count'; },
   add_option(p, op) { const from = optionOf(p, op.from || p.active); let i = 1; while (p.options.some((o) => o.id === 'o' + i)) i++; const id = 'o' + i; p.options.push({ id, name: String(op.name || `Option ${String.fromCharCode(64 + Math.min(26, i))}`).slice(0, 40), ops: structuredClone(from?.ops || []) }); p.active = id; return `${p.options[p.options.length - 1].name} started`; },
   rename_option(p, op) { const o = optionOf(p, op.id); if (!o || o.id === 'today') throw new Error('Today keeps its name.'); o.name = String(op.name || o.name).slice(0, 40); return 'Renamed'; },
   remove_option(p, op) { if (op.id === 'today') throw new Error('Today stays, so there is always something to compare with.'); const i = p.options.findIndex((o) => o.id === op.id); if (i < 0) throw new Error('No such option.'); const [o] = p.options.splice(i, 1); if (p.active === o.id) p.active = p.options[Math.max(0, i - 1)].id; return `${o.name} removed`; },
@@ -84,6 +88,11 @@ const SHARED = {
   lock(p, op) { if (!p.locks.includes(op.id)) p.locks.push(op.id); return 'Locked'; },
   unlock(p, op) { p.locks = p.locks.filter((q) => q !== op.id); return 'Unlocked'; },
 };
+/** Takes the tuning out again: the trips, and whatever of the drivers it set and nobody has changed since. */
+function untune(p) {
+  const { was, tuned } = p.traffic.fit || {}; delete p.traffic.fit; const d = { ...p.drivers }, same = (a, b) => JSON.stringify(a) === JSON.stringify(b); if (!was || !tuned) { delete d.pace; if (d.preset === 'own') d.mix = structuredClone(PRESETS[usual(p.settings.left).preset].mix); p.drivers = d; return; } // tuned before the drivers of before were kept
+  let all = true; for (const k of ['mix', 'moods', 'free', 'informed', 'pace']) if (same(d[k], tuned[k])) { if (was[k] === undefined) delete d[k]; else d[k] = structuredClone(was[k]); } else all = false; p.drivers = all ? structuredClone(was) : d;
+}
 /** Only the user may do these. A count is a fact about a street, so no model may write one. */
 const USER_ONLY = new Set(['lock', 'unlock', 'remove_option', 'set_count', 'set_fit', 'add_buildings']);
 
@@ -94,7 +103,7 @@ export function applyOps(project, ops, { by = 'user' } = {}) {
   for (const op of ops) {
     try {
       if (by !== 'user' && USER_ONLY.has(op.op)) throw new Error('Only you can do that.');
-      if (SHARED[op.op]) { const m = SHARED[op.op](p, op); if (m) log.push(m); view = null; changed = true; continue; }
+      if (SHARED[op.op]) { const m = SHARED[op.op](p, op, by); if (m) log.push(m); view = null; changed = true; continue; }
       if (p.active === 'today') { clean(op, view || (view = resolve(p)), p); log.push(SHARED.add_option(p, {})); view = null; }
       const o = optionOf(p), c = clean(op, view || (view = resolve(p)), p); o.ops.push(c); log.push(say(c, view)); view = null; changed = true;
     } catch (e) { errors.push(e.message); }
@@ -102,9 +111,9 @@ export function applyOps(project, ops, { by = 'user' } = {}) {
   return { project: changed ? p : project, log, errors, changed };
 }
 function say(o, view) {
-  const nm = (id) => { const r = view.roads.find((q) => q.id === id); return r?.name || (r ? CLASSES[r.cls].label : 'Street'); };
+  const nm = (id) => { const r = (view.source || view.roads).find((q) => q.id === id); return r?.name || (r ? CLASSES[r.cls].label : 'Street'); };
   switch (o.op) {
-    case 'set_street': { const s = o.set, who = nm(o.ids[0]), t = []; if ('closed' in s) t.push(s.closed ? 'closed to cars' : 'open to cars'); if ('f' in s || 'b' in s) t.push(s.b === 0 || s.f === 0 ? 'one-way' : `${(s.f ?? 1) + (s.b ?? 1)} lanes`); if ('speed' in s) t.push(`${s.speed} km/h`); if ('laneW' in s) t.push(`lanes ${s.laneW} m`); if ('foot' in s) t.push(`footpaths ${s.foot} m`); if ('cycle' in s) t.push(s.cycle ? `cycle tracks ${s.cycle} m` : 'no cycle tracks'); if ('park' in s) t.push(s.park ? 'parking' : 'no parking'); if ('cls' in s) t.push(CLASSES[s.cls].label.toLowerCase()); if ('name' in s) t.push('renamed'); return `${who}: ${t.join(', ')}`; }
+    case 'set_street': { const s = o.set, who = nm(o.ids[0]), t = []; if ('closed' in s) t.push(s.closed ? 'closed to cars' : 'open to cars'); if ('f' in s || 'b' in s) { const r = view.source?.find((q) => q.id === o.ids[0]) || {}, f = s.f ?? r.f ?? 1, b = s.b ?? r.b ?? 1; t.push(`${f + b} lane${f + b === 1 ? '' : 's'}${f && b ? '' : ', one-way'}`); } if ('speed' in s) t.push(`${s.speed} km/h`); if ('laneW' in s) t.push(`lanes ${s.laneW} m`); if ('foot' in s) t.push(`footpaths ${s.foot} m`); if ('cycle' in s) t.push(s.cycle ? `cycle tracks ${s.cycle} m` : 'no cycle tracks'); if ('park' in s) t.push(s.park ? 'parking' : 'no parking'); if ('cls' in s) t.push(CLASSES[s.cls].label.toLowerCase()); if ('name' in s) t.push('renamed'); return `${who}: ${t.join(', ')}`; }
     case 'add_street': return `${o.name || CLASSES[o.cls].label} added`; case 'remove_street': return 'Street removed';
     case 'set_junction': return { signal: 'Signals', priority: 'Give way', allway: 'All give way', roundabout: 'Roundabout' }[o.type] ? `${{ signal: 'Signals', priority: 'Give way', allway: 'All give way', roundabout: 'Roundabout' }[o.type]} at the junction` : o.type === null ? 'Junction back as it was' : 'Signal timing changed';
     case 'add_plot': return `${USES[o.use].label} plot added`; case 'update_plot': return 'Plot changed'; case 'remove_plot': return 'Plot removed'; case 'remove_building': return 'Building removed'; case 'add_place': return `${o.name} added`; case 'remove_place': return 'Place removed';

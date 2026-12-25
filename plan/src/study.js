@@ -30,6 +30,7 @@ export function runOnce(project, id, { seed = 1, minutes = 30, warm = 600, onPro
   s.run(total, 240, onProgress ? (q) => onProgress(q.t / total) : null); const r = s.result(); return { ...r, streets: streetFlows(net, r.links), served: r.asked ? Math.min(100, (100 * r.arrived) / r.asked) : 100, demand: demand.total, through: demand.through };
 }
 /** The measures options are compared on. better: which way is good. */
+export const LOCKED = 0.01, STUCK = 'Vehicles that stood still for four minutes with nothing but the traffic itself in their way. Plan takes them off the road, or nothing behind them would move again. On a real street they would still be there, so an option with many of them does not work as drawn.';
 export const MEASURES = {
   door: { label: 'Time per trip', unit: 's', better: -1, d: 0, tip: 'From wanting to leave to arriving, detours and waiting to get into the area included. Trips that arrived in the measured time.' },
   delayKm: { label: 'Time lost per km', unit: 's', better: -1, d: 0, tip: 'Seconds lost for every kilometre driven, against driving at one’s own free speed. Waiting to get into the area counts.' },
@@ -52,8 +53,11 @@ export function compare(runs, ref = 'today') {
       const a = runs[id].map((r) => r[k]), s = stats(a), o = (out[id][k] = { ...s });
       if (id !== ref && R.length) { const n = Math.min(a.length, R.length), d = stats(a.slice(0, n).map((x, i) => x - R[i][k])), base = stats(R.map((r) => r[k])).mean; o.diff = d.mean; o.diffCi = d.ci; o.pct = base ? d.mean / base : 0; o.verdict = n < 3 ? 'too few runs' : Math.abs(d.mean) <= d.ci || Math.abs(o.pct) < 0.01 ? 'no clear change' : Math.sign(d.mean) === MEASURES[k].better ? 'better' : 'worse'; }
     }
-    out[id].full = runs[id].some((r) => r.arrived < 0.85 * r.asked);
+    out[id].full = runs[id].some((r) => r.arrived < 0.85 * r.asked); const n = runs[id].length || 1, stuck = runs[id].reduce((s, r) => s + (r.gaveUp || 0), 0) / n, set = runs[id].reduce((s, r) => s + (r.asked || 0) * (r.hours || 0), 0) / n;
+    out[id].stuck = stuck; out[id].locked = stuck > 0 && stuck > LOCKED * set;
   }
+  // where traffic locks up, the few trips that do arrive say nothing about the rest: nothing there may read as better
+  for (const id in out) if (out[id].locked || out[ref]?.locked) for (const k in MEASURES) if (out[id].locked ? out[id][k].verdict === 'better' || out[id][k].verdict === 'no clear change' : out[id][k].verdict === 'worse') out[id][k].verdict = 'traffic locks up';
   return out;
 }
 /**
@@ -72,3 +76,22 @@ export function webster(j, flows, { sat = 1730 } = {}) {
   const lost = (j.plan.amber + j.plan.red) * j.plan.phases.length, y = j.plan.phases.map((p) => Math.max(0.03, ...p.links.map((i) => flows[i].flow / (sat * flows[i].lanes)))), Y = y.reduce((a, b) => a + b, 0);
   const cycle = Y >= 0.92 ? 150 : Math.max(40, Math.min(150, Math.round((1.5 * lost + 5) / (1 - Y)))), g = cycle - lost; return { cycle, green: y.map((v) => Math.max(7, Math.round((g * v) / Y))), load: Y };
 }
+
+/** What the runs depend on besides the steps of an option. A comparison made under another key is about another plan. */
+export const planKey = (p, minutes) => JSON.stringify([p.name, p.base.origin, p.base.box, p.base.roads.length, p.base.buildings.length, p.traffic, p.drivers, p.settings, p.counts || {}, minutes]);
+/** The runs that still belong to the plan as it is, by option. results: { optionId: { key, runs } }, made under `madeKey`. */
+export const liveRuns = (p, results, madeKey, key) => (madeKey === key ? Object.fromEntries(p.options.filter((o) => results[o.id]?.runs.length && results[o.id].key === JSON.stringify(o.ops)).map((o) => [o.id, results[o.id].runs])) : {});
+/**
+ * The one line a comparison comes to. T: compare(). Trips that never get through come before the time of those that do, because time is
+ * only measured on trips that arrived. Returns { id, kind, text } for the option worth naming, or null with nothing to compare.
+ */
+export function headline(T, name) {
+  const ids = Object.keys(T).filter((id) => id !== 'today'); if (!T.today || !ids.length) return null; const pc = (v) => Math.round(v), fails = (id) => T[id].locked || T[id].served.verdict === 'worse', order = ids.sort((a, b) => fails(a) - fails(b) || T[a].locked - T[b].locked || T[a].door.mean - T[b].door.mean), id = order[0], m = T[id], d = m.door, s = m.served, by = Math.abs(pc(d.pct * 100)), out = (kind, text) => ({ id, kind, text });
+  if (m.locked) return out('locked', T.today.locked ? 'Traffic locks up today and in every option' : `Traffic locks up in ${name(id)}`);
+  if (d.verdict === 'too few runs') return out('few', 'Too few runs to tell'); if (T.today.locked) return out('better', `Traffic locks up today, and gets through in ${name(id)}`);
+  if (s.verdict === 'worse') return out('worse', `Fewer trips get through in ${name(id)}: ${pc(s.mean)} % against ${pc(T.today.served.mean)} % today`);
+  if (d.verdict === 'better') return out('better', `Trips take ${by} % less time in ${name(id)}`); if (d.verdict === 'worse') return out('worse', `Trips take ${by} % more time in ${name(id)}`);
+  return s.verdict === 'better' ? out('better', `More trips get through in ${name(id)}: ${pc(s.mean)} % against ${pc(T.today.served.mean)} % today`) : out('none', `${name(id)} makes no clear difference to trip times`);
+}
+/** Says it when vehicles had to be taken off the road, for every option where that happened. Empty when it did not. */
+export function stuckNote(T, name) { const l = Object.keys(T).filter((id) => T[id].stuck > 0).map((id) => { const v = T[id].stuck, k = v < 1 ? 'less than one' : `about ${Math.round(v)}`; return `${k} a run ${id === 'today' ? 'today' : `in ${name(id)}`}`; }); return l.length ? `Vehicles that stood stuck for four minutes were taken off the road: ${l.join(', ')}.` : ''; }

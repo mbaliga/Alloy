@@ -18,6 +18,8 @@ const gap = (a, b) => { let d = Infinity; for (const p of a) d = Math.min(d, nea
 
 /** Distances to keep from water, from Telangana's building rules: 30 m from a lake of 10 hectares or more, 9 m from a smaller one or a stream. */
 export const KEEP = { big: 30, small: 9, stream: 9 };
+/** The same for an area that may have holes in it: an island in a lake, a clearing in a wood. */
+const onArea = (ring, a) => (a.holes || []).reduce((s, h) => s - overlap(ring, h), overlap(ring, a.ring)), through = (line, a) => (a.holes || []).reduce((s, h) => s - inside(line, h), inside(line, a.ring));
 const SLOP = 30; // m² of overlap put down to a finger on a screen
 
 /**
@@ -29,15 +31,15 @@ export function landUse(view, facts) {
   const out = { wet: [], near: [], ford: [], parks: [], green: [], twice: [], parkLost: 0 }, waters = view.areas.filter((a) => a.kind === 'water'), greens = view.areas.filter((a) => a.kind === 'green'), streams = view.areas.filter((a) => a.line);
   facts.forEach(([p, f], i) => {
     const park = p.use === 'park', body = f.ring ? shut(f.ring) : null;
-    for (const a of waters) { const m2 = overlap(p.ring, a.ring); if (m2 > SLOP) { out.wet.push({ id: p.id, of: a.id, name: a.name, m2 }); continue; } const size = Math.abs(area(a.ring)), keep = size >= 1e5 ? KEEP.big : KEEP.small; if (!park && body && size > 500) { const d = gap(body, shut(a.ring)); if (d < keep) out.near.push({ id: p.id, of: a.id, name: a.name, m: d, keep }); } }
+    for (const a of waters) { const m2 = onArea(p.ring, a); if (m2 > SLOP) { out.wet.push({ id: p.id, of: a.id, name: a.name, m2 }); continue; } const size = Math.abs(area(a.ring)), keep = size >= 1e5 ? KEEP.big : KEEP.small; if (!park && body && size > 500) { const d = Math.min(...[a.ring, ...(a.holes || [])].map((q) => gap(body, shut(q)))); if (d < keep) out.near.push({ id: p.id, of: a.id, name: a.name, m: d, keep }); } }
     for (const a of streams) { if (inside(a.line, p.ring) > 3) { if (!park) out.wet.push({ id: p.id, of: a.id, name: a.name, stream: true, m2: 0 }); } else if (!park && body) { const d = gap(body, a.line); if (d < KEEP.stream) out.near.push({ id: p.id, of: a.id, name: a.name, m: d, keep: KEEP.stream, stream: true }); } }
-    if (!park) for (const a of greens) { const m2 = overlap(p.ring, a.ring); if (m2 > SLOP) { (a.park ? out.parks : out.green).push({ id: p.id, of: a.id, name: a.name, m2 }); if (a.park) out.parkLost += m2; } }
+    if (!park) for (const a of greens) { const m2 = onArea(p.ring, a); if (m2 > SLOP) { (a.park ? out.parks : out.green).push({ id: p.id, of: a.id, name: a.name, m2 }); if (a.park) out.parkLost += m2; } }
     for (let k = 0; k < i; k++) { const q = facts[k][0], m2 = overlap(p.ring, q.ring); if (m2 > SLOP) out.twice.push({ id: p.id, of: q.id, m2 }); }
   });
   for (const r of view.source) if (r.added && !r.bridge) {
-    for (const a of waters) { const m = inside(r.pts, a.ring); if (m > 5) out.wet.push({ id: r.id, of: a.id, name: a.name, m, street: true }); }
+    for (const a of waters) { const m = through(r.pts, a); if (m > 5) out.wet.push({ id: r.id, of: a.id, name: a.name, m, street: true }); }
     for (const a of streams) if (r.pts.some((q, i) => i && a.line.some((s, k) => k && cross(r.pts[i - 1], q, a.line[k - 1], s)))) out.ford.push({ id: r.id, of: a.id, name: a.name });
-    for (const a of greens) { const m = inside(r.pts, a.ring); if (m > 5) (a.park ? out.parks : out.green).push({ id: r.id, of: a.id, name: a.name, m, m2: m * (r.f + r.b) * r.laneW, street: true }); }
+    for (const a of greens) { const m = through(r.pts, a); if (m > 5) (a.park ? out.parks : out.green).push({ id: r.id, of: a.id, name: a.name, m, m2: m * (r.f + r.b) * r.laneW, street: true }); }
   }
   return out;
 }
