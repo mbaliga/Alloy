@@ -1,6 +1,6 @@
 // A small reader for height files in GeoTIFF: strips or tiles, plain, LZW or deflate, predictors 1 to 3, whole and decimal numbers, 8 to 64 bits.
 // It reads through `get(from, to)`, so a file on a server can be read a piece at a time and only the part that is needed is fetched.
-const TYPES = { 1: [1, 'getUint8'], 2: [1, 'getUint8'], 3: [2, 'getUint16'], 4: [4, 'getUint32'], 6: [1, 'getInt8'], 8: [2, 'getInt16'], 9: [4, 'getInt32'], 11: [4, 'getFloat32'], 12: [8, 'getFloat64'], 16: [8, 'big'] };
+const TYPES = { 1: [1, 'getUint8'], 2: [1, 'getUint8'], 3: [2, 'getUint16'], 4: [4, 'getUint32'], 6: [1, 'getInt8'], 7: [1, 'getUint8'], 8: [2, 'getInt16'], 9: [4, 'getInt32'], 11: [4, 'getFloat32'], 12: [8, 'getFloat64'], 16: [8, 'big'] };
 export class TiffError extends Error {}
 const fail = (m) => { throw new TiffError(m); };
 
@@ -35,16 +35,19 @@ function image(T, get, le) {
       if (!lens[k]) return null; const raw = new Uint8Array(await get(offs[k], offs[k] + lens[k])), most = (tw * th * per * bits) / 8; if (![8, 16, 32, 64].includes(bits)) fail(`Heights of ${bits} bits cannot be read.`); if (per > 1 && planar !== 1) fail('The colours of this file are kept apart, which cannot be read.');
       let u; if (comp === 1) u = raw.slice(); else if (comp === 5) u = lzw(raw, most); else if (comp === 8 || comp === 32946) u = await inflate(raw); else fail(`This file is packed in a way that cannot be read (TIFF compression ${comp}).`);
       const B = bits / 8, row = tw * per * B, rows = Math.floor(u.length / row); if (pred === 3) { const line = new Uint8Array(row); for (let y = 0; y < rows; y++) { const o = y * row; for (let i = per; i < row; i++) u[o + i] = (u[o + i] + u[o + i - per]) & 255; line.set(u.subarray(o, o + row)); const w = tw * per; for (let i = 0; i < w; i++) for (let b = 0; b < B; b++) u[o + i * B + (le ? B - 1 - b : b)] = line[b * w + i]; } }
-      const d = new DataView(u.buffer, u.byteOffset, u.byteLength), name = fmt === 3 ? { 32: 'getFloat32', 64: 'getFloat64' }[bits] : `get${fmt === 2 ? 'Int' : 'Uint'}${bits}`; if (!name || !d[name] || bits === 64 && fmt !== 3) fail('The numbers in this file cannot be read.'); const out = new Float64Array(tw * rows);
-      const span = 2 ** bits, wrap = (x) => { x = ((x % span) + span) % span; return fmt === 2 && x >= span / 2 ? x - span : x; }; for (let y = 0; y < rows; y++) { let run = 0; for (let x = 0; x < tw; x++) { let z = d[name]((y * tw + x) * per * B, le); if (pred === 2 && fmt !== 3) z = run = x ? wrap(run + z) : z; out[y * tw + x] = z; } }
+      if (pred === 2 && fmt === 3) { if (bits !== 32) fail('The numbers in this file cannot be read.'); const w = new DataView(u.buffer, u.byteOffset, u.byteLength); for (let y = 0; y < rows; y++) for (let x = per; x < tw * per; x++) { const i = y * row + x * 4; w.setUint32(i, (w.getUint32(i, le) + w.getUint32(i - per * 4, le)) >>> 0, le); } } // decimal numbers are differenced as if they were whole ones
+      const d = new DataView(u.buffer, u.byteOffset, u.byteLength), name = fmt === 3 ? { 32: 'getFloat32', 64: 'getFloat64' }[bits] : `get${fmt === 2 ? 'Int' : 'Uint'}${bits}`; if (!name || !d[name] || bits === 64 && fmt !== 3) fail('The numbers in this file cannot be read.'); const out = new Float64Array(tw * rows * per);
+      const span = 2 ** bits, wrap = (x) => { x = ((x % span) + span) % span; return fmt === 2 && x >= span / 2 ? x - span : x; }; for (let y = 0; y < rows; y++) for (let b = 0; b < per; b++) { let run = 0; for (let x = 0; x < tw; x++) { const i = (y * tw + x) * per + b; let z = d[name](i * B, le); if (pred === 2 && fmt !== 3) z = run = x ? wrap(run + z) : z; out[i] = z; } }
       return out;
     })(); kept.set(k, job); return job;
   };
   /** Heights of the pixels from column c0 to c1 and row r0 to r1 (ends included), row by row from the top, NaN where there is none. */
-  async function read(c0 = 0, r0 = 0, c1 = width - 1, r1 = height - 1) {
+  async function read(c0 = 0, r0 = 0, c1 = width - 1, r1 = height - 1, { band = 0, most = 12000 } = {}) {
     c0 = Math.max(0, c0); r0 = Math.max(0, r0); c1 = Math.min(width - 1, c1); r1 = Math.min(height - 1, r1); const w = c1 - c0 + 1, h = r1 - r0 + 1; if (w < 1 || h < 1) fail('That part is outside the file.'); if (w * h > 1.6e7) fail('That is too many heights at once.'); const z = new Float32Array(w * h).fill(NaN), jobs = [];
-    for (let j = Math.floor(r0 / th); j <= Math.floor(r1 / th); j++) for (let i = Math.floor(c0 / tw); i <= Math.floor(c1 / tw); i++) jobs.push(cell(j * across + i).then((t) => { if (!t) return; for (let y = Math.max(r0, j * th); y <= Math.min(r1, j * th + th - 1); y++) for (let x = Math.max(c0, i * tw); x <= Math.min(c1, i * tw + tw - 1); x++) { const q = t[(y - j * th) * tw + x - i * tw]; if (q !== undefined && q !== nodata && Number.isFinite(q) && Math.abs(q) < 12000) z[(y - r0) * w + x - c0] = q; } })); await Promise.all(jobs); return { width: w, height: h, c0, r0, z };
+    for (let j = Math.floor(r0 / th); j <= Math.floor(r1 / th); j++) for (let i = Math.floor(c0 / tw); i <= Math.floor(c1 / tw); i++) jobs.push(cell(j * across + i).then((t) => { if (!t) return; for (let y = Math.max(r0, j * th); y <= Math.min(r1, j * th + th - 1); y++) for (let x = Math.max(c0, i * tw); x <= Math.min(c1, i * tw + tw - 1); x++) { const q = t[((y - j * th) * tw + x - i * tw) * per + band]; if (q !== undefined && q !== nodata && Number.isFinite(q) && Math.abs(q) < most) z[(y - r0) * w + x - c0] = q; } })); await Promise.all(jobs); return { width: w, height: h, c0, r0, z };
   }
-  return { width, height, epsg, place, nodata, read };
+  /** What a picture or a file of several measurements needs besides: how many bands, what they mean, and the packed tiles themselves. */
+  const raw = async (k) => (lens[k] ? new Uint8Array(await get(offs[k], offs[k] + lens[k])) : null);
+  return { width, height, epsg, place, nodata, read, bands: per, bits, whole: fmt !== 3, colours: one(262), part: one(254, 0), palette: T[320] || null, names: String(T[42112] || ''), citation: String(T[34737] || ''), packing: comp, tables: T[347] ? Uint8Array.from(T[347]) : null, tiles: { across, tw, th, count: offs.length }, raw, forget: () => kept.clear() };
 }
 export const fromBuffer = (b) => async (from, to) => b.slice(from, Math.min(to, b.byteLength));

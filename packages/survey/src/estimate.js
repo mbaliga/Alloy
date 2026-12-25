@@ -1,0 +1,14 @@
+// Between samples: a weighted average of the nearest ones, and an honest answer to how good that is. Each sample is left out in turn and
+// estimated from the rest; when that does no better than the plain average, the samples show no pattern and nothing is coloured between them.
+
+/** samples: [[x, y, v]] in metres. Returns { n, reach, error, skill, fill, at(x, y) -> { v, d } | null }. */
+export function between(samples, { most = 8 } = {}) {
+  const by = new Map(); for (const [x, y, v] of samples) { if (!Number.isFinite(v)) continue; const k = `${Math.round(x * 2)},${Math.round(y * 2)}`, q = by.get(k); if (q) { q[2] += v; q[3]++; } else by.set(k, [x, y, v, 1]); } const P = [...by.values()].map(([x, y, v, n]) => [x, y, v / n]), n = P.length; if (n < 2) return { n, reach: 0, error: null, skill: null, fill: false, at: () => null };
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of P) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
+  const size = Math.max(1, Math.max(x1 - x0, y1 - y0) / Math.max(1, Math.sqrt(n / 2))), cell = new Map(), key = (i, j) => i + ',' + j; for (const p of P) { const k = key(Math.floor((p[0] - x0) / size), Math.floor((p[1] - y0) / size)), a = cell.get(k); if (a) a.push(p); else cell.set(k, [p]); } const span = Math.ceil(Math.max(x1 - x0, y1 - y0) / size) + 2;
+  const nearest = (x, y, m, skip, far = Infinity) => { const i = Math.floor((x - x0) / size), j = Math.floor((y - y0) / size), got = []; for (let r = 0; r <= span * 2 && !(!got.length && (r - 1) * size > far); r++) { for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) { if (Math.max(Math.abs(a), Math.abs(b)) !== r) continue; const l = cell.get(key(i + a, j + b)); if (l) for (const p of l) if (p !== skip) got.push([Math.hypot(p[0] - x, p[1] - y), p]); } if (got.length >= m) { got.sort((a, b) => a[0] - b[0]); if (got[m - 1][0] <= r * size) break; } } return got.sort((a, b) => a[0] - b[0]).slice(0, m); };
+  const mix = (l) => { if (!l.length) return null; if (l[0][0] < 0.5) return l[0][1][2]; let s = 0, w = 0; for (const [d, p] of l) { const q = 1 / (d * d); s += q * p[2]; w += q; } return s / w; };
+  const test = n > 1500 ? P.filter((_, i) => i % Math.ceil(n / 1500) === 0) : P, gaps = [], mean = P.reduce((s, p) => s + p[2], 0) / n; let se = 0, sv = 0, ae = 0; for (const p of test) { const l = nearest(p[0], p[1], most, p); gaps.push(l[0][0]); const e = mix(l) - p[2]; se += e * e; ae += Math.abs(e); sv += (p[2] - mean) ** 2; }
+  gaps.sort((a, b) => a - b); const reach = 1.5 * gaps[Math.floor(gaps.length / 2)], skill = sv > 0 ? 1 - se / sv : 0;
+  return { n, reach, error: ae / test.length, skill, fill: n >= 6 && skill > 0.1, at(x, y) { const l = nearest(x, y, most, null, reach); return !l.length || l[0][0] > reach ? null : { v: mix(l), d: l[0][0], at: l[0][1] }; } };
+}
