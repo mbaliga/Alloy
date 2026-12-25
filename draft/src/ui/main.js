@@ -87,6 +87,8 @@ function size(c, ctx) {
 const crisp = (v) => Math.round(v) + 0.5;
 let frame = 0;
 const draw = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; drawNow(); }); };
+/** The handles worth showing on a screen box: a flat box (a level line) keeps only its end handles, so a tap on it still picks it. */
+const liveHandles = (b) => { const fw = b.x1 - b.x0 < 14, fh = b.y1 - b.y0 < 14; return HANDLES.filter((h) => (fh ? h === 'e' || h === 'w' : true) && (fw ? h === 'n' || h === 's' : true) && !(fw && fh)); };
 const sbox = (b) => { const [x0, y0] = toScreen(S.cam, [b.x0, b.y0]), [x1, y1] = toScreen(S.cam, [b.x1, b.y1]); return { x0, y0, x1, y1 }; };
 const visibleNode = (n) => !isHidden(page(), n.id) && (!S.solo || n.id === S.solo || ancestors(page(), n.id).some((a) => a.id === S.solo) || [...walk([n])].some(({ node }) => node.id === S.solo));
 let labels = []; // frame name labels on screen, in world boxes, for picking
@@ -129,7 +131,7 @@ function drawNow() {
     const b = sbox(selBox()), locked = nodes.some((n) => isLocked(page(), n.id));
     if (nodes.length > 1) { cx.strokeStyle = colours.acc; cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(b.x1 - b.x0), Math.round(b.y1 - b.y0)); }
     if (S.edit) drawEditPoints();
-    else if (!locked && !(S.drag && S.drag.kind === 'move')) for (const hd of HANDLES) { const [x, y] = handlePoint(b, hd); cx.fillStyle = colours.ground; cx.strokeStyle = colours.acc; cx.lineWidth = 1.5; cx.fillRect(x - 4, y - 4, 8, 8); cx.strokeRect(x - 4, y - 4, 8, 8); }
+    else if (!locked && !(S.drag && S.drag.kind === 'move')) for (const hd of liveHandles(b)) { const [x, y] = handlePoint(b, hd); cx.fillStyle = colours.ground; cx.strokeStyle = colours.acc; cx.lineWidth = 1.5; cx.fillRect(x - 4, y - 4, 8, 8); cx.strokeRect(x - 4, y - 4, 8, 8); }
     const wb = selBox(), t = `${fmt(wb.x1 - wb.x0, false)} × ${fmt(wb.y1 - wb.y0)}`; cx.font = '10.5px ' + colours.mono; const tw = cx.measureText(t).width + 12, lx = (b.x0 + b.x1) / 2 - tw / 2, ly = b.y1 + 10;
     cx.fillStyle = colours.acc; roundRect(lx, ly, tw, 18, 6); cx.fill(); cx.fillStyle = colours.ground; cx.fillText(t, lx + 6, ly + 13); S.sizeLabel = { x0: lx, y0: ly, x1: lx + tw, y1: ly + 18 };
   } else S.sizeLabel = null;
@@ -470,7 +472,7 @@ cv.addEventListener('pointerdown', (e) => {
   // the selection's handles first, then guides, then layers
   const nodes = selNodes();
   if (nodes.length && !nodes.some((n) => isLocked(page(), n.id))) {
-    const b = sbox(selBox()); for (const hd of HANDLES) { const [hx, hy] = handlePoint(b, hd); if (Math.abs(hx - p[0]) <= tol && Math.abs(hy - p[1]) <= tol) { S.drag = { kind: 'resize', handle: hd, start: selBox(), at: p, moved: false }; return; } }
+    const b = sbox(selBox()); for (const hd of liveHandles(b)) { const [hx, hy] = handlePoint(b, hd); if (Math.abs(hx - p[0]) <= tol && Math.abs(hy - p[1]) <= tol) { S.drag = { kind: 'resize', handle: hd, start: selBox(), at: p, moved: false }; return; } }
     if (S.sizeLabel && p[0] >= S.sizeLabel.x0 && p[0] <= S.sizeLabel.x1 && p[1] >= S.sizeLabel.y0 && p[1] <= S.sizeLabel.y1 && nodes.length === 1) { S.drag = { kind: 'sizelabel', at: p, moved: false }; return; }
   }
   const g = guideAt(S.cam, page().guides.filter((q) => !q.frame || (find(page(), q.frame) && !isHidden(page(), q.frame))), p, e.pointerType === 'touch' ? 10 : 4);
@@ -492,7 +494,7 @@ cv.addEventListener('pointermove', (e) => {
     const w = toWorld(S.cam, p), g = guideAt(S.cam, page().guides, p), n = g ? null : hitTest(page(), w, { scope: S.scope, labels });
     S.hover = g ? g.id : null; S.hoverNode = n ? n.id : null; S.measuring = e.altKey;
     let cur = S.tool === 'hand' || S.space ? 'grab' : S.tool === 'text' ? 'text' : S.tool !== 'select' ? 'crosshair' : g ? (g.locked ? 'not-allowed' : g.axis === 'x' ? 'col-resize' : 'row-resize') : '';
-    if (!cur && S.sel.size && !selNodes().some((q) => isLocked(page(), q.id))) { const b = sbox(selBox()); for (const hd of HANDLES) { const [hx, hy] = handlePoint(b, hd); if (Math.abs(hx - p[0]) <= 6 && Math.abs(hy - p[1]) <= 6) cur = { n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize' }[hd]; } }
+    if (!cur && S.sel.size && !selNodes().some((q) => isLocked(page(), q.id))) { const b = sbox(selBox()); for (const hd of liveHandles(b)) { const [hx, hy] = handlePoint(b, hd); if (Math.abs(hx - p[0]) <= 6 && Math.abs(hy - p[1]) <= 6) cur = { n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize' }[hd]; } }
     cv.style.cursor = cur; draw(); return;
   }
   if (Math.hypot(p[0] - d.at[0], p[1] - d.at[1]) > (e.pointerType === 'touch' ? 6 : 3)) { if (!d.moved) clearTimeout(press); d.moved = true; }
