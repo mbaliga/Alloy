@@ -38,7 +38,9 @@ slash-qualified face references and negative vertex indices, and triangulates
 polygons. The 3MF reader follows the package root relationship, applies build/component
 transforms, honors the declared unit of each file, and reports each build item as a
 part. Models kept in files of their own inside the package, as Bambu Studio and
-OrcaSlicer do, are read too, and items marked not to print are left out.
+OrcaSlicer do, are read too. What a file holds beside the model is left out as in the app
+and listed under `left_out`: items marked not to print, support blockers and enforcers,
+modifiers and parts that cut a hole.
 This keeps box assemblies and imported multi-part designs inspectable before a
 slicer is started.
 

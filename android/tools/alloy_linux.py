@@ -84,6 +84,8 @@ class ModelStats:
     non_manifold_edges: int
     degenerate_facets: int
     parts: tuple[PartStats, ...]
+    # What a 3MF also holds but does not print, such as a support blocker.
+    left_out: tuple[str, ...] = ()
 
 
 def _finite_vertex(values: Iterable[str], source: str) -> Vertex:
@@ -202,7 +204,7 @@ def _geometry_report(triangles: list[Triangle]) -> tuple[int, int, int, int]:
     return solids, boundary, non_manifold, degenerate
 
 
-def _stats(path: Path, model_format: str, triangles: list[Triangle], parts: list[PartStats] | None = None) -> ModelStats:
+def _stats(path: Path, model_format: str, triangles: list[Triangle], parts: list[PartStats] | None = None, left_out: Iterable[str] = ()) -> ModelStats:
     if not triangles or len(triangles) > MAX_TRIANGLES:
         raise AlloyError(f"{path}: expected 1..{MAX_TRIANGLES} triangles")
     minimum, maximum = _bounds(triangles)
@@ -236,6 +238,7 @@ def _stats(path: Path, model_format: str, triangles: list[Triangle], parts: list
         non_manifold_edges=non_manifold,
         degenerate_facets=degenerate,
         parts=tuple(parts),
+        left_out=tuple(left_out),
     )
 
 
@@ -597,7 +600,85 @@ def _placement(element: ElementTree.Element, unit: float, path: Path) -> tuple[f
     return tuple(value * unit if index % 4 == 3 else value for index, value in enumerate(matrix))
 
 
-def _read_3mf(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats]]:
+HELPER_KINDS = {
+    "negative_part": "a part that cuts a hole", "negativevolume": "a part that cuts a hole",
+    "modifier_part": "a settings modifier", "parametermodifier": "a settings modifier",
+    "support_blocker": "a support blocker", "supportblocker": "a support blocker",
+    "support_enforcer": "a support enforcer", "supportenforcer": "a support enforcer",
+}
+PRUSA_CONFIG = "Metadata/Slic3r_PE_model.config"
+BAMBU_CONFIG = "Metadata/model_settings.config"
+
+
+def _helper_kind(value: str | None) -> str | None:
+    """What to call a part that steers a slicer instead of being printed; None for one that is printed."""
+    return HELPER_KINDS.get((value or "").strip().lower())
+
+
+def _config_objects(path: Path, zf: ZipFile, name: str) -> list[tuple[str, ElementTree.Element]]:
+    if name not in zf.namelist():
+        return []
+    try:
+        root = ElementTree.fromstring(_read_zip_part(zf, name))
+    except ElementTree.ParseError as exc:
+        raise AlloyError(f"{path}: {name} is malformed") from exc
+    return [(element.attrib.get("id", ""), element) for element in _children(root, "object")]
+
+
+def _noted(element: ElementTree.Element, key: str) -> str:
+    return next((note.attrib.get("value", "").strip() for note in _children(element, "metadata") if note.attrib.get("key") == key), "")
+
+
+def _volumes(path: Path, zf: ZipFile) -> dict[str, list[tuple[int, int, str | None]]]:
+    """PrusaSlicer keeps all parts of an object in one mesh and notes beside it which triangles are whose: first, last and, for a part
+    that is not printed, what it is."""
+    result: dict[str, list[tuple[int, int, str | None]]] = {}
+    for object_id, element in _config_objects(path, zf, PRUSA_CONFIG):
+        volumes = []
+        for index, volume in enumerate(_children(element, "volume"), 1):
+            try:
+                first, last = int(volume.attrib["firstid"]), int(volume.attrib["lastid"])
+            except (KeyError, ValueError) as exc:
+                raise AlloyError(f"{path}: 3MF model config contains an invalid volume range") from exc
+            # Older files only say whether a volume is a modifier.
+            kind = _helper_kind(_noted(volume, "volume_type")) if _noted(volume, "volume_type") \
+                else HELPER_KINDS["parametermodifier"] if _noted(volume, "modifier") == "1" else None
+            volumes.append((first, last, None if kind is None else f"{_noted(volume, 'name') or f'part-{index}'} ({kind})"))
+        result[object_id] = volumes
+    return result
+
+
+def _helpers(path: Path, zf: ZipFile) -> dict[tuple[str, str], str]:
+    """Bambu Studio and OrcaSlicer list the parts of each object, with what each is for."""
+    result = {}
+    for object_id, element in _config_objects(path, zf, BAMBU_CONFIG):
+        for part in _children(element, "part"):
+            kind = _helper_kind(part.attrib.get("subtype"))
+            if kind is not None:
+                name = _noted(part, "name")
+                result[(object_id, part.attrib.get("id", ""))] = f"{name} ({kind})" if name else kind
+    return result
+
+
+def _printed_volumes(path: Path, object_id: str, triangles: list[Triangle], volumes: list[tuple[int, int, str | None]],
+                     left_out: list[str]) -> list[Triangle]:
+    result: list[Triangle] = []
+    after = 0
+    for first, last, helper in volumes:
+        if first < after or last < first or last >= len(triangles):
+            raise AlloyError(f"{path}: 3MF model config volume range does not match object {object_id}")
+        # Triangles that no volume claims are still part of the object.
+        result.extend(triangles[after:first])
+        if helper is None:
+            result.extend(triangles[first:last + 1])
+        else:
+            left_out.append(helper)
+        after = last + 1
+    return result + triangles[after:]
+
+
+def _read_3mf(path: Path, data: bytes, left_out: list[str] | None = None) -> tuple[list[Triangle], list[PartStats]]:
+    """What a 3MF prints. The names of what it holds beside that go into `left_out`, each once."""
     # ZipFile accepts file-like objects; keeping the bounded bytes avoids a
     # second filesystem race between validation and parsing.
     from io import BytesIO
@@ -610,6 +691,8 @@ def _read_3mf(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats]]
         model_name = _model_root(names, zf)
         objects, root, unit = _read_model_part(path, zf, model_name)
         loaded = {model_name}
+        volumes, helpers = _volumes(path, zf), _helpers(path, zf)
+        skipped: list[str] = []
 
         def find(key: tuple[str, str]) -> _Object:
             if key[0] not in loaded:
@@ -622,6 +705,10 @@ def _read_3mf(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats]]
         build = next((child for child in root if _local_name(child.tag) == "build"), None)
         items = _children(build, "item") if build is not None else []
         if not items:
+            # Without a build list, take what the root file holds, but not twice: a part of an assembly comes with the assembly.
+            used = {child for current in objects.values() for child, _transform_of in current.components}
+            items = [ElementTree.Element("item", {"objectid": key[1]}) for key in objects if key not in used]
+        if not items:
             raise AlloyError(f"{path}: 3MF build has no items")
         all_triangles: list[Triangle] = []
         parts: list[tuple[str, int, int]] = []
@@ -631,10 +718,17 @@ def _read_3mf(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats]]
                 raise AlloyError(f"{path}: 3MF component graph contains a cycle")
             current = find(key)
             if not current.printed:
+                skipped.append(f"{current.name} (not a printable part)")
                 return []
-            output = [_apply(transform, vertex, 1.0) for triangle in current.triangles for vertex in triangle]
+            noted = volumes.get(key[1]) if key[0] == model_name else None
+            own = _printed_volumes(path, key[1], current.triangles, noted, skipped) if noted and current.triangles else current.triangles
+            output = [_apply(transform, vertex, 1.0) for triangle in own for vertex in triangle]
             result = [tuple(output[index:index + 3]) for index in range(0, len(output), 3)]  # type: ignore[misc]
             for child, child_transform in current.components:
+                helper = helpers.get((key[1], child[1])) if key[0] == model_name else None
+                if helper is not None:
+                    skipped.append(helper)
+                    continue
                 result.extend(expand(child, _multiply(transform, child_transform), (*stack, key)))
                 if len(all_triangles) + len(result) > MAX_TRIANGLES:
                     raise AlloyError(f"{path}: exceeds the supported triangle count")
@@ -644,9 +738,10 @@ def _read_3mf(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats]]
             object_id = item.attrib.get("objectid")
             if not object_id:
                 raise AlloyError(f"{path}: 3MF build item is missing objectid")
-            if item.attrib.get("printable", "1").lower() in ("0", "false"):
-                continue
             key = (_named_part(item, model_name, names), object_id)
+            if item.attrib.get("printable", "1").lower() in ("0", "false"):
+                skipped.append(f"{find(key).name} (marked not to print)")
+                continue
             item_triangles = expand(key, _placement(item, unit, path), ())
             if not item_triangles:
                 continue
@@ -659,8 +754,11 @@ def _read_3mf(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats]]
             if label == f"Object {object_id}" and len(named.components) == 1:
                 label = find(named.components[0][0]).name
             parts.append((label, len(all_triangles) - len(item_triangles), len(all_triangles)))
+        skipped = list(dict.fromkeys(skipped))
+        if left_out is not None:
+            left_out.extend(skipped)
         if not parts:
-            raise AlloyError(f"{path}: every object in this 3MF is marked not to print")
+            raise AlloyError(f"{path}: nothing in this 3MF is meant to be printed" + (f"; it holds {', '.join(skipped[:6])}" if skipped else ""))
         return _printed(all_triangles, parts)
 
 
@@ -671,14 +769,16 @@ def inspect_model(path: Path) -> ModelStats:
     # content signatures, then use the suffix to choose the strict parser for
     # malformed files that should fail closed instead of being reinterpreted.
     if data[:4] == b"PK\x03\x04" or data[:4] == b"PK\x05\x06" or data[:4] == b"PK\x07\x08":
-        triangles, parts = _read_3mf(path, data)
-        return _stats(path, "3mf", triangles, parts)
+        left_out: list[str] = []
+        triangles, parts = _read_3mf(path, data, left_out)
+        return _stats(path, "3mf", triangles, parts, left_out)
     if _likely_obj(data):
         triangles, parts = _read_obj(path, data)
         return _stats(path, "obj", triangles, parts)
     if suffix.endswith(".3mf"):
-        triangles, parts = _read_3mf(path, data)
-        return _stats(path, "3mf", triangles, parts)
+        left_out: list[str] = []
+        triangles, parts = _read_3mf(path, data, left_out)
+        return _stats(path, "3mf", triangles, parts, left_out)
     if suffix.endswith(".obj"):
         triangles, parts = _read_obj(path, data)
         return _stats(path, "obj", triangles, parts)
@@ -1241,7 +1341,7 @@ def build_engine_command(
     executable: Path,
     model: Path,
     workdir: Path,
-    output: Path,
+    output_name: str,
     machine: Path | None = None,
     process: Path | None = None,
     filament: Path | None = None,
@@ -1250,10 +1350,11 @@ def build_engine_command(
     if machine or process:
         if not machine or not process:
             raise AlloyError("--machine and --process must be supplied together")
-        command.extend(["--load-settings", f"{machine};{process}"])
+        command.extend(["--load-settings", f"{machine.resolve()};{process.resolve()}"])
     if filament:
-        command.extend(["--load-filaments", str(filament)])
-    command.extend(["--allow-newer-file", "--outputdir", str(workdir), "--export-3mf", str(output), str(model)])
+        command.extend(["--load-filaments", str(filament.resolve())])
+    # The slicer puts the name behind the folder by itself, so a whole path would be taken for a folder in the folder.
+    command.extend(["--allow-newer-file", "--outputdir", str(workdir), "--export-3mf", output_name, str(model)])
     return command
 
 
@@ -1273,7 +1374,7 @@ def slice_model(args: argparse.Namespace) -> dict[str, object]:
     with tempfile.TemporaryDirectory(prefix=".alloy-slice-", dir=str(destination.parent)) as temporary:
         workdir = Path(temporary)
         staged = workdir / destination.name
-        command = build_engine_command(executable, model, workdir, staged, args.machine, args.process, args.filament)
+        command = build_engine_command(executable, model, workdir, destination.name, args.machine, args.process, args.filament)
         try:
             completed = subprocess.run(command, check=False, shell=False, text=True, capture_output=True, timeout=args.timeout)
         except subprocess.TimeoutExpired as exc:

@@ -45,7 +45,7 @@ final class NativeStepImporter {
         try {
             NativeSlicerEngine.writeConfig(config, configFile);
             try {
-                modelPtr = Native.model_read_from_file(source.file.getCanonicalPath(), safeBaseName(displayName), 0);
+                modelPtr = Native.model_read_from_file(source.file.getCanonicalPath(), baseName(displayName), 0);
                 if (modelPtr == 0L) throw new IOException("OCCT returned an empty STEP model");
                 Native.model_export_3mf(modelPtr, configFile.getCanonicalPath(), outputFile.getCanonicalPath());
             } catch (Slic3rRuntimeError error) {
@@ -110,14 +110,11 @@ final class NativeStepImporter {
         return bytes.toByteArray();
     }
 
-    private static String safeBaseName(String name) {
-        String value = name == null ? "step-model" : name.trim();
-        if (value.length() == 0) value = "step-model";
-        int slash = Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\'));
-        if (slash >= 0) value = value.substring(slash + 1);
-        value = value.replaceAll("[^A-Za-z0-9_.-]", "_");
-        if (value.length() > 120) value = value.substring(0, 120);
-        return value.length() == 0 ? "step-model" : value;
+    /** What the parts of the model are called after. The native side reads text of two bytes a letter, so rarer ones become a space. */
+    private static String baseName(String name) {
+        String value = name == null ? "" : name;
+        value = value.substring(Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\')) + 1);
+        return FileNames.forPart(value.replaceAll("[^\\u0000-\\uffff]", " "), "step-model");
     }
 
     private static String message(Throwable error) {

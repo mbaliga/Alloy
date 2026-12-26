@@ -21,6 +21,12 @@ final class FileNames {
         return cut(name, limit);
     }
 
+    /** The name of a part or a model on screen: letters of every language stay, and so does what a file was called. */
+    static String forPart(String name, String fallback) {
+        String value = name == null ? "" : name.replaceAll("[\\p{Cntrl}/\\\\]+", " ").trim();
+        return value.isEmpty() ? fallback : value.length() > 120 ? cut(value, 120) : value;
+    }
+
     /** The name a file from Alloy is offered under, without the ending of the model it is made from. Letters of every language stay. */
     static String forSaving(String name) {
         String value = name == null ? "" : name.replaceAll("[^\\p{L}\\p{M}\\p{N}._-]+", "_").replaceAll("(?i)(\\.(stl|obj|3mf|step|stp|gcode))+$", "")

@@ -80,6 +80,19 @@ public final class AppPrintCheck {
 
     private static final Charset CP437 = Charset.forName("IBM437");
 
+    /** Copies and mirrored parts are still called what they were called, in every language. */
+    static void copiesKeepTheNameOfTheirModel() throws Exception {
+        MeshModel box = AppPlacementCheck.parts(new float[]{0, 10, 0, 10, 0, 10});
+        for (String name : new String[]{"Würfel groß.stl", "कप.stl", "घर.stl", "Чашка (2) & Co.stl", "杯子 😀.stl", "a, b #1.stl"}) {
+            MeshModel array = ModelWorkbench.createArray(name, box, 2);
+            require(array.displayName.equals(name) && array.parts[0].name.equals(name + " copy 1") && array.parts[1].name.equals(name + " copy 2"), array.displayName + ", " + array.parts[1].name);
+            require(ModelWorkbench.mirror(name, box, true).displayName.equals(name), name);
+        }
+        require(FileNames.forPart(" a/b\\c\nd\u0007 ", "x").equals("a b c d") && FileNames.forPart(" / ", "x").equals("x") && FileNames.forPart(null, "x").equals("x"), "what no name may hold");
+        String cut = FileNames.forPart(String.join("", java.util.Collections.nCopies(119, "a")) + "😀😀", "x");
+        require(cut.length() == 119, "half a letter: " + cut.length());
+    }
+
     static void zipNamesWithUmlautsFromWindowsOpen() throws Exception {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(bytes, CP437)) {

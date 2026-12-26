@@ -214,6 +214,8 @@ class AlloyLinuxApp:
     def _set_report(self, stats: alloy_linux.ModelStats) -> None:
         lines = ["GEOMETRY HEALTH", f"boundary edges  {stats.boundary_edges}", f"non-manifold    {stats.non_manifold_edges}", f"degenerate      {stats.degenerate_facets}", "", "PARTS"]
         lines.extend(f"{part.name}\n  {part.triangles:,} triangles · {part.size_mm[0]:.1f} × {part.size_mm[1]:.1f} × {part.size_mm[2]:.1f} mm" for part in stats.parts)
+        if stats.left_out:
+            lines.extend(["", "IN THE FILE, NOT PRINTED", *stats.left_out])
         self.report.configure(state="normal")
         self.report.delete("1.0", "end")
         self.report.insert("1.0", "\n".join(lines))

@@ -78,6 +78,42 @@ public final class AppProjectCheck {
         return recipe.review(mini(), leftOut, painted);
     }
 
+    // ---- plates of a Bambu project
+
+    private static String plate(int id, String more, int objects) {
+        String text = "<plate><metadata key='plater_id' value='" + id + "'/><metadata key='plater_name' value=''/><metadata key='locked' value='false'/>" + more;
+        for (int index = 0; index < objects; index++)
+            text += "<model_instance><metadata key='object_id' value='2'/><metadata key='instance_id' value='" + index + "'/><metadata key='identify_id' value='7" + index + "'/></model_instance>";
+        return text + "</plate>";
+    }
+
+    /** Bambu Studio lists the empty plates of a project as well. */
+    static void emptyPlatesDoNotKeepAProjectFromOpening() throws Exception {
+        String one = plate(1, "", 1), two = plate(2, "", 2);
+        for (String plates : new String[]{one, one + plate(2, "", 0), plate(1, "", 0) + two, plate(1, "", 0) + plate(2, "", 0) + plate(3, "", 1), one + one, ""})
+            require(!BambuPlateAssignmentExtractor.hasMultiplePlates(project(plates)), plates);
+        require(BambuPlateAssignmentExtractor.hasMultiplePlates(project(one + two)), "two plates with objects");
+        require(BambuPlateAssignmentExtractor.hasMultiplePlates(project(one + plate(2, "", 0) + plate(3, "", 1))), "the first and the third");
+    }
+
+    /** A plate can have another bed than the project, and is as warm as that one wants. */
+    static void thePlateThatIsUsedBringsItsOwnBed() throws Exception {
+        String bed = "<metadata key='bed_type' value='%s'/>", spiral = "<metadata key='spiral_mode' value='true'/>";
+        JSONObject settings = recipe().put("curr_bed_type", "Textured PEI Plate").put("textured_plate_temp", new JSONArray().put("65")).put("cool_plate_temp", new JSONArray().put("35"))
+                .put("eng_plate_temp", new JSONArray().put("0")).put("spiral_mode", "0");
+        String[][] cases = {{plate(1, "", 1), "Textured PEI Plate", "0"}, {plate(1, String.format(bed, "Cool Plate"), 1), "Cool Plate", "0"},
+                {plate(1, String.format(bed, "Engineering Plate"), 0) + plate(2, String.format(bed, "Cool Plate") + spiral, 1), "Cool Plate", "1"},
+                {plate(1, String.format(bed, "Default Plate"), 1) + plate(2, String.format(bed, "Cool Plate"), 0), "Textured PEI Plate", "0"}};
+        for (String[] each : cases) {
+            File file = packed(StandardCharsets.UTF_8, "3D/3dmodel.model", MODEL, "Metadata/project_settings.config", settings.toString(),
+                    "Metadata/model_settings.config", "<config>" + each[0].replace('\'', '"') + "</config>");
+            JSONObject read = new JSONObject(new String(BambuFilamentSlots.read(file).settings, StandardCharsets.UTF_8));
+            require(read.getString("curr_bed_type").equals(each[1]) && read.getString("spiral_mode").equals(each[2]), read + " for " + each[0]);
+            ProfileCatalog.Profile profile = ProfileCatalog.importBambu(mini(), new byte[][]{BambuFilamentSlots.read(file).settings});
+            require(profile.bedTemperature == (each[1].startsWith("Cool") ? 35f : 65f), each[1] + " at " + profile.bedTemperature);
+        }
+    }
+
     // ---- names in the package
 
     static void namesWithoutAMarkAreFound() throws Exception {

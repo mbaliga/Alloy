@@ -90,7 +90,7 @@ class AlloyLinuxTests(unittest.TestCase):
                     if fits:
                         self.assertEqual(inspect_model(path).size_mm, (10.0, 10.0, 10.0))
                     else:
-                        with self.assertRaisesRegex(AlloyError, "marked not to print"):
+                        with self.assertRaisesRegex(AlloyError, "nothing in this 3MF is meant to be printed; it holds"):
                             inspect_model(path)
 
     def test_3mf_names_and_texts_may_be_written_in_every_way_the_standard_allows(self) -> None:
@@ -250,7 +250,7 @@ class AlloyLinuxTests(unittest.TestCase):
             Path("/opt/orca-slicer"),
             Path("/tmp/box.stl"),
             Path("/tmp/work"),
-            Path("/tmp/work/box.gcode.3mf"),
+            "box.gcode.3mf",
             Path("/tmp/machine.json"),
             Path("/tmp/process.json"),
             Path("/tmp/filament.json"),
@@ -260,6 +260,8 @@ class AlloyLinuxTests(unittest.TestCase):
         self.assertIn("/tmp/machine.json;/tmp/process.json", command)
         self.assertIn("--load-filaments", command)
         self.assertNotIn("/bin/sh", command)
+        # As the desktop reference run does it: the slicer puts the name into the folder itself.
+        self.assertEqual(command[-6:], ["--allow-newer-file", "--outputdir", "/tmp/work", "--export-3mf", "box.gcode.3mf", "/tmp/box.stl"])
 
     def test_validates_the_minimum_alloy_gcode_package(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -380,7 +382,8 @@ from pathlib import Path
 from zipfile import ZipFile
 import sys
 
-output = Path(sys.argv[sys.argv.index('--export-3mf') + 1])
+# Orca and Bambu Studio put the folder in front of the name themselves, whatever the name looks like.
+output = Path(sys.argv[sys.argv.index('--outputdir') + 1] + '/' + sys.argv[sys.argv.index('--export-3mf') + 1])
 with ZipFile(output, 'w') as archive:
     archive.writestr('[Content_Types].xml', '3dmodel.model Metadata/plate_1.gcode application/vnd.ms-package.3dmanufacturing-3dmodel+xml')
     archive.writestr('_rels/.rels', '3dmodel /3D/3dmodel.model')
@@ -432,7 +435,8 @@ with ZipFile(output, 'w') as archive:
             executable.write_text("""#!/usr/bin/env python3
 from pathlib import Path
 import sys
-output = Path(sys.argv[sys.argv.index('--export-3mf') + 1])
+# Orca and Bambu Studio put the folder in front of the name themselves, whatever the name looks like.
+output = Path(sys.argv[sys.argv.index('--outputdir') + 1] + '/' + sys.argv[sys.argv.index('--export-3mf') + 1])
 output.write_bytes(b'not a 3mf package')
 """)
             executable.chmod(0o755)

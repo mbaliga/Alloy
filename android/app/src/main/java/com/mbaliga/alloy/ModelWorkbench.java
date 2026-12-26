@@ -79,8 +79,8 @@ public final class ModelWorkbench {
         }
         if (triangles.size() / 3 > MAX_TRIANGLES) throw new IOException("Generated primitive is too detailed");
         ArrayList<MeshModel.Part> parts = new ArrayList<>();
-        parts.add(new MeshModel.Part(safeName(name, primitive.label), 0, triangles.size() / 3));
-        return MeshModel.generated(safeName(name, primitive.label), vertices, triangles, parts);
+        parts.add(new MeshModel.Part(FileNames.forPart(name, primitive.label), 0, triangles.size() / 3));
+        return MeshModel.generated(FileNames.forPart(name, primitive.label), vertices, triangles, parts);
     }
 
     /**
@@ -98,8 +98,8 @@ public final class ModelWorkbench {
         addChamferedBoxAt(vertices, triangles, width, depth, height, bevel, 0f, 0f, 0f);
         if (triangles.size() / 3 > MAX_TRIANGLES) throw new IOException("Generated primitive is too detailed");
         ArrayList<MeshModel.Part> parts = new ArrayList<>();
-        parts.add(new MeshModel.Part(safeName(name, Primitive.CHAMFERED_BOX.label), 0, triangles.size() / 3));
-        return MeshModel.generated(safeName(name, Primitive.CHAMFERED_BOX.label), vertices, triangles, parts);
+        parts.add(new MeshModel.Part(FileNames.forPart(name, Primitive.CHAMFERED_BOX.label), 0, triangles.size() / 3));
+        return MeshModel.generated(FileNames.forPart(name, Primitive.CHAMFERED_BOX.label), vertices, triangles, parts);
     }
 
     /**
@@ -118,8 +118,8 @@ public final class ModelWorkbench {
         addHollowBox(vertices, triangles, width, depth, height, wall, bottom);
         if (triangles.size() / 3 > MAX_TRIANGLES) throw new IOException("Generated primitive is too detailed");
         ArrayList<MeshModel.Part> parts = new ArrayList<>();
-        parts.add(new MeshModel.Part(safeName(name, Primitive.HOLLOW_BOX.label), 0, triangles.size() / 3));
-        return MeshModel.generated(safeName(name, Primitive.HOLLOW_BOX.label), vertices, triangles, parts);
+        parts.add(new MeshModel.Part(FileNames.forPart(name, Primitive.HOLLOW_BOX.label), 0, triangles.size() / 3));
+        return MeshModel.generated(FileNames.forPart(name, Primitive.HOLLOW_BOX.label), vertices, triangles, parts);
     }
 
     /**
@@ -150,9 +150,9 @@ public final class ModelWorkbench {
         String[] labels = new String[copies];
         for (int index = 0; index < copies; index++) {
             sources.add(source);
-            labels[index] = safeName(name, "Array") + " copy " + (index + 1);
+            labels[index] = FileNames.forPart(name, "Array") + " copy " + (index + 1);
         }
-        MeshModel result = MeshModel.combine(safeName(name, "Array"), sources, labels, bedX);
+        MeshModel result = MeshModel.combine(FileNames.forPart(name, "Array"), sources, labels, bedX);
         if (result.minX < -0.001f || result.minY < -0.001f || result.minZ < -0.001f
                 || result.maxX > bedX + 0.001f || result.maxY > bedY + 0.001f || result.maxZ > bedZ + 0.001f)
             throw new IOException("Array copies do not fit the selected build volume");
@@ -177,7 +177,7 @@ public final class ModelWorkbench {
             triangles[index + 1] = source.triangles[index + 2];
             triangles[index + 2] = source.triangles[index + 1];
         }
-        return MeshModel.generated(safeName(name, "Mirrored model"), vertices, triangles, new ArrayList<>(java.util.Arrays.asList(source.parts)));
+        return MeshModel.generated(FileNames.forPart(name, "Mirrored model"), vertices, triangles, new ArrayList<>(java.util.Arrays.asList(source.parts)));
     }
 
     /**
@@ -283,8 +283,8 @@ public final class ModelWorkbench {
         }
         if (triangles.size() / 3 > MAX_TRIANGLES) throw new IOException("Generated sketch is too detailed");
         ArrayList<MeshModel.Part> parts = new ArrayList<>();
-        parts.add(new MeshModel.Part(safeName(name, "Sketch extrusion"), 0, triangles.size() / 3));
-        return MeshModel.generated(safeName(name, "Sketch extrusion"), vertices, triangles, parts);
+        parts.add(new MeshModel.Part(FileNames.forPart(name, "Sketch extrusion"), 0, triangles.size() / 3));
+        return MeshModel.generated(FileNames.forPart(name, "Sketch extrusion"), vertices, triangles, parts);
     }
 
     /** Export only the validated indexed mesh into a standard binary STL. */
@@ -377,13 +377,6 @@ public final class ModelWorkbench {
         if (Float.isNaN(bottom) || Float.isInfinite(bottom) || bottom < MIN_MM || bottom > maximumBottom)
             throw new IOException("Floor thickness must be between " + MIN_MM + " and "
                     + String.format(Locale.US, "%.2f", maximumBottom) + " mm");
-    }
-
-    private static String safeName(String name, String fallback) {
-        String value = name == null ? "" : name.trim();
-        if (value.length() == 0) value = fallback;
-        value = value.replaceAll("[^A-Za-z0-9 ._+\u00b7-]", "_");
-        return value.length() > 120 ? value.substring(0, 120) : value;
     }
 
     private static int vertex(ArrayList<Float> vertices, float x, float y, float z) {

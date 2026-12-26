@@ -43,7 +43,19 @@ final class BambuFilamentSlots {
     /** Reads the settings a package was saved with, or null when it has none. */
     static BambuFilamentSlots read(File packageFile) throws IOException {
         byte[] settings = BambuProjectSettingsExtractor.extract(packageFile);
-        return settings == null ? null : choose(settings, used(packageFile));
+        return settings == null ? null : choose(forPlate(settings, BambuPlateAssignmentExtractor.plateSettings(packageFile)), used(packageFile));
+    }
+
+    /** A plate may have a bed of its own, and then its temperatures are the ones that count. */
+    private static byte[] forPlate(byte[] settings, java.util.Map<String, String> own) {
+        if (own.isEmpty()) return settings;
+        try {
+            JSONObject root = new JSONObject(new String(settings, StandardCharsets.UTF_8));
+            for (java.util.Map.Entry<String, String> setting : own.entrySet()) root.put(setting.getKey(), setting.getValue());
+            return root.toString().getBytes(StandardCharsets.UTF_8);
+        } catch (JSONException notSettings) {
+            return settings;
+        }
     }
 
     private static BambuFilamentSlots choose(byte[] settings, List<Integer> slots) throws IOException {
