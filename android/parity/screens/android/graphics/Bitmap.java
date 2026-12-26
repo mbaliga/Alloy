@@ -1,0 +1,5 @@
+package android.graphics;
+
+public class Bitmap {
+public enum Config{ARGB_8888,RGB_565} public enum CompressFormat{PNG,JPEG} private int wide, high; private static Bitmap of(int w,int h){Bitmap b=new Bitmap();b.wide=w;b.high=h;return b;} public static Bitmap createBitmap(int w,int h,Config c){return of(w,h);} public static Bitmap createBitmap(int[] p,int w,int h,Config c){return of(w,h);} public static Bitmap createBitmap(Bitmap b,int x,int y,int w,int h){return of(w,h);} public static Bitmap createScaledBitmap(Bitmap b,int w,int h,boolean f){return of(w,h);} public boolean compress(CompressFormat f,int q,java.io.OutputStream o){return true;} public void recycle(){} public boolean isRecycled(){return false;} public int getWidth(){return wide;} public int getHeight(){return high;} public int getPixel(int x,int y){return 0;} public void setPixels(int[] p,int a,int b,int c,int d,int e,int f){} public void getPixels(int[] p,int a,int b,int c,int d,int e,int f){} public void eraseColor(int c){} public Bitmap copy(Config c,boolean m){return of(wide,high);} public void setHasAlpha(boolean b){}
+}

@@ -1,9 +1,12 @@
 package com.mbaliga.alloy;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.BufferedWriter;
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -18,9 +21,11 @@ import java.nio.file.Files;
 import java.nio.file.FileAlreadyExistsException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 
 /** Immutable, app-private input snapshot consumed by SliceJobService. */
 public final class SliceRequestStore {
@@ -29,6 +34,7 @@ public final class SliceRequestStore {
     private static final String CONFIG = "config.json";
     private static final long MAX_REQUEST_BYTES = 256L * 1024L * 1024L;
     private static final int MAX_CONFIG_BYTES = 64 * 1024;
+    private static final int MAX_PARTS = 64;
 
     private SliceRequestStore() { }
 
@@ -47,9 +53,17 @@ public final class SliceRequestStore {
         File configTarget = new File(jobDir, CONFIG);
         if (PrinterTransport.isSymbolicLink(modelTarget) || PrinterTransport.isSymbolicLink(configTarget))
             throw new IOException("Slice request target must not be a symbolic link");
-        writeBinaryStl(model, modelTarget);
-        writeConfig(config, displayName, fingerprint(model), configFingerprint(config), configTarget);
-        return fingerprint(model);
+        String modelHash = fingerprint(model);
+        boolean complete = false;
+        try {
+            writeBinaryStl(model, modelTarget);
+            writeConfig(config, model.parts, displayName, modelHash, configFingerprint(config), configTarget);
+            complete = true;
+            return modelHash;
+        } finally {
+            // A cancelled or failed request leaves nothing behind; the directory goes only when it holds nothing else.
+            if (!complete) { modelTarget.delete(); configTarget.delete(); jobDir.delete(); }
+        }
     }
 
     public static Request read(File filesDir, String jobId) throws IOException {
@@ -62,16 +76,13 @@ public final class SliceRequestStore {
                 || !modelFile.isFile() || !configFile.isFile() || modelFile.length() <= 84L
                 || modelFile.length() > MAX_REQUEST_BYTES || configFile.length() <= 0L || configFile.length() > MAX_CONFIG_BYTES)
             throw new IOException("Slice request files are invalid");
-        MeshModel model;
-        try (InputStream input = new BufferedInputStream(new FileInputStream(modelFile))) {
-            model = MeshModel.read("model.stl", input);
-        }
         JSONObject encoded;
         try {
             encoded = new JSONObject(new String(readBytes(configFile, MAX_CONFIG_BYTES), StandardCharsets.UTF_8));
         } catch (Exception error) {
             throw new IOException("Slice request recipe is invalid", error);
         }
+        MeshModel model = readBinaryStl(modelFile, parts(encoded.optJSONArray("parts")));
         String displayName = boundedName(encoded.optString("display_name", "model"));
         String expectedHash = encoded.optString("model_sha256", "");
         if (!expectedHash.matches("[0-9a-fA-F]{64}") || !expectedHash.equalsIgnoreCase(fingerprint(model)))
@@ -101,15 +112,21 @@ public final class SliceRequestStore {
         return directory;
     }
 
+    /**
+     * Identity of the geometry itself: every triangle's corners, in order. How a file shares corners between triangles does not count,
+     * because the request is kept as STL, which shares none.
+     */
     public static String fingerprint(MeshModel model) throws IOException {
         if (model == null || model.vertices == null || model.triangles == null) throw new IOException("Model is missing");
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            ByteBuffer buffer = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
-            updateInt(digest, buffer, model.vertices.length);
-            for (float value : model.vertices) updateInt(digest, buffer, Float.floatToIntBits(value));
-            updateInt(digest, buffer, model.triangles.length);
-            for (int value : model.triangles) updateInt(digest, buffer, value);
+            ByteBuffer buffer = ByteBuffer.allocate(36 * 1024).order(ByteOrder.LITTLE_ENDIAN);
+            buffer.putInt(model.triangles.length);
+            for (int corner : model.triangles) {
+                if (buffer.remaining() < 12) { digest.update(buffer.array(), 0, buffer.position()); buffer.clear(); }
+                for (int axis = 0; axis < 3; axis++) buffer.putFloat(model.vertices[corner * 3 + axis]);
+            }
+            digest.update(buffer.array(), 0, buffer.position());
             return hex(digest.digest());
         } catch (NoSuchAlgorithmException error) {
             throw new IOException("SHA-256 is unavailable", error);
@@ -152,39 +169,72 @@ public final class SliceRequestStore {
         if (triangles <= 0L || 84L > MAX_REQUEST_BYTES - triangles * 50L)
             throw new IOException("Slice request model is too large");
         File temporary = new File(target.getParentFile(), "." + target.getName() + ".part");
-        try (FileOutputStream output = new FileOutputStream(temporary)) {
-            output.write(new byte[80]);
-            writeIntLE(output, (int) triangles);
-            for (int index = 0; index < model.triangles.length; index += 3) {
-                int ia = model.triangles[index] * 3;
-                int ib = model.triangles[index + 1] * 3;
-                int ic = model.triangles[index + 2] * 3;
-                float ax = model.vertices[ia], ay = model.vertices[ia + 1], az = model.vertices[ia + 2];
-                float bx = model.vertices[ib], by = model.vertices[ib + 1], bz = model.vertices[ib + 2];
-                float cx = model.vertices[ic], cy = model.vertices[ic + 1], cz = model.vertices[ic + 2];
-                float ux = bx - ax, uy = by - ay, uz = bz - az;
-                float vx = cx - ax, vy = cy - ay, vz = cz - az;
-                float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-                float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-                if (length > 0f) { nx /= length; ny /= length; nz /= length; }
-                writeFloatLE(output, nx); writeFloatLE(output, ny); writeFloatLE(output, nz);
-                writeFloatLE(output, ax); writeFloatLE(output, ay); writeFloatLE(output, az);
-                writeFloatLE(output, bx); writeFloatLE(output, by); writeFloatLE(output, bz);
-                writeFloatLE(output, cx); writeFloatLE(output, cy); writeFloatLE(output, cz);
-                output.write(0); output.write(0);
+        try {
+            try (FileOutputStream raw = new FileOutputStream(temporary);
+                 BufferedOutputStream output = new BufferedOutputStream(raw, 64 * 1024)) {
+                ByteBuffer buffer = ByteBuffer.allocate(84).order(ByteOrder.LITTLE_ENDIAN);
+                buffer.putInt(80, (int) triangles);
+                output.write(buffer.array(), 0, 84);
+                for (int index = 0; index < model.triangles.length; index += 3) {
+                    if ((index & 0xfff) == 0 && Thread.currentThread().isInterrupted())
+                        throw new CancellationException("Slice cancelled");
+                    int ia = model.triangles[index] * 3;
+                    int ib = model.triangles[index + 1] * 3;
+                    int ic = model.triangles[index + 2] * 3;
+                    float ax = model.vertices[ia], ay = model.vertices[ia + 1], az = model.vertices[ia + 2];
+                    float bx = model.vertices[ib], by = model.vertices[ib + 1], bz = model.vertices[ib + 2];
+                    float cx = model.vertices[ic], cy = model.vertices[ic + 1], cz = model.vertices[ic + 2];
+                    float ux = bx - ax, uy = by - ay, uz = bz - az;
+                    float vx = cx - ax, vy = cy - ay, vz = cz - az;
+                    float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                    float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+                    if (length > 0f) { nx /= length; ny /= length; nz /= length; }
+                    buffer.clear();
+                    buffer.putFloat(nx).putFloat(ny).putFloat(nz).putFloat(ax).putFloat(ay).putFloat(az)
+                            .putFloat(bx).putFloat(by).putFloat(bz).putFloat(cx).putFloat(cy).putFloat(cz).putShort((short) 0);
+                    output.write(buffer.array(), 0, 50);
+                }
+                output.flush(); raw.getFD().sync();
             }
-            output.flush(); output.getFD().sync();
+            moveIntoPlace(temporary, target);
+        } finally {
+            if (temporary.exists()) temporary.delete();
         }
-        moveIntoPlace(temporary, target);
     }
 
-    private static void writeConfig(Slicer.Config config, String displayName, String modelHash,
+    /** Triangles in the order they were written: the ordinary STL reader regroups them by solid, which would change their identity. */
+    private static MeshModel readBinaryStl(File file, ArrayList<MeshModel.Part> parts) throws IOException {
+        try (DataInputStream input = new DataInputStream(new BufferedInputStream(new FileInputStream(file), 64 * 1024))) {
+            byte[] block = new byte[84];
+            input.readFully(block);
+            ByteBuffer buffer = ByteBuffer.wrap(block).order(ByteOrder.LITTLE_ENDIAN);
+            int triangles = buffer.getInt(80);
+            if (triangles <= 0 || 84L + triangles * 50L != file.length()) throw new IOException("Slice request model is incomplete");
+            float[] vertices = new float[triangles * 9];
+            for (int triangle = 0; triangle < triangles; triangle++) {
+                input.readFully(block, 0, 50);
+                for (int value = 0; value < 9; value++) vertices[triangle * 9 + value] = buffer.getFloat(12 + value * 4);
+            }
+            return MeshModel.separateTriangles("model.stl", vertices, parts);
+        } catch (OutOfMemoryError error) {
+            throw new IOException(MeshModel.tooLarge(0), error);
+        }
+    }
+
+    private static void writeConfig(Slicer.Config config, MeshModel.Part[] parts, String displayName, String modelHash,
                                     String recipeHash, File target) throws IOException {
         JSONObject value = new JSONObject();
         try {
-            value.put("display_name", boundedName(displayName));
+            value.put("display_name", cleaned(displayName));
             value.put("model_sha256", modelHash);
             value.put("recipe_sha256", recipeHash);
+            // STL keeps no names, so the parts go beside it; past this many they are not worth naming one by one.
+            if (parts != null && parts.length > 1 && parts.length <= MAX_PARTS) {
+                JSONArray named = new JSONArray();
+                for (MeshModel.Part part : parts)
+                    named.put(new JSONObject().put("name", cleaned(part.name)).put("start", part.triangleStart).put("count", part.triangleCount));
+                value.put("parts", named);
+            }
             value.put("layer_height", config.layerHeight).put("first_layer_height", config.firstLayerHeight)
                     .put("nozzle", config.nozzle).put("filament_diameter", config.filamentDiameter)
                     .put("infill", config.infill).put("bed_x", config.bedX).put("bed_y", config.bedY).put("bed_z", config.bedZ)
@@ -206,6 +256,18 @@ public final class SliceRequestStore {
             output.write(value.toString()); output.flush(); raw.getFD().sync();
         }
         moveIntoPlace(temporary, target);
+    }
+
+    private static ArrayList<MeshModel.Part> parts(JSONArray named) throws IOException {
+        ArrayList<MeshModel.Part> parts = new ArrayList<>();
+        if (named == null) return parts;
+        if (named.length() > MAX_PARTS) throw new IOException("Slice request has too many parts");
+        for (int index = 0; index < named.length(); index++) {
+            JSONObject part = named.optJSONObject(index);
+            if (part == null) throw new IOException("Slice request part is invalid");
+            parts.add(new MeshModel.Part(boundedName(part.optString("name", "Part")), part.optInt("start", -1), part.optInt("count", 0)));
+        }
+        return parts;
     }
 
     private static Slicer.Config parseConfig(JSONObject value) throws IOException {
@@ -285,10 +347,6 @@ public final class SliceRequestStore {
         if (PrinterTransport.isSymbolicLink(target) || !target.isFile()) throw new IOException("Slice request write could not be verified");
     }
 
-    private static void updateInt(MessageDigest digest, ByteBuffer buffer, int value) {
-        buffer.clear(); buffer.putInt(value); digest.update(buffer.array());
-    }
-
     private static void updateInt(MessageDigest digest, int value) {
         digest.update((byte) (value >>> 24)); digest.update((byte) (value >>> 16));
         digest.update((byte) (value >>> 8)); digest.update((byte) value);
@@ -303,16 +361,17 @@ public final class SliceRequestStore {
         updateInt(digest, bytes.length); digest.update(bytes);
     }
 
-    private static void writeIntLE(FileOutputStream output, int value) throws IOException {
-        output.write(value & 0xff); output.write((value >>> 8) & 0xff); output.write((value >>> 16) & 0xff); output.write((value >>> 24) & 0xff);
-    }
-
-    private static void writeFloatLE(FileOutputStream output, float value) throws IOException { writeIntLE(output, Float.floatToIntBits(value)); }
-
     private static String hex(byte[] digest) {
         StringBuilder result = new StringBuilder(digest.length * 2);
         for (byte value : digest) result.append(String.format(java.util.Locale.US, "%02x", value & 0xff));
         return result.toString();
+    }
+
+    /** A file name may be longer or odder than a job name may be; that is no reason to refuse the slice. */
+    private static String cleaned(String value) {
+        String result = value == null ? "" : value.replaceAll("\\p{Cntrl}", " ").trim();
+        if (result.length() > 150) result = result.substring(0, 150).trim();
+        return result.length() == 0 ? "model" : result;
     }
 
     private static String boundedName(String value) throws IOException {

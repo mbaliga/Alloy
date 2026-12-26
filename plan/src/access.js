@@ -1,19 +1,20 @@
 // What is within a walk: times along the footways and streets to the nearest place of each kind.
 import { hyp, centroid, Grid, nearest } from './geo.js';
 import { heap } from './sim.js';
-import { living } from './people.js';
+import { living, EMPTY } from './people.js';
 
 export const WALK = 1.33; // m/s, about 4.8 km/h
-const SKIP = new Set(['motorway', 'trunk']);
+const PART = 300; // metres of ways that make a part worth keeping
 export function walkGraph(view) {
   const id = new Map(), P = [], E = []; const node = (k, p) => { let i = id.get(k); if (i === undefined) { id.set(k, i = P.length); P.push(p); E.push([]); } return i; };
   const lines = []; const add = (nodes, pts) => { for (let i = 1; i < pts.length; i++) { const a = node(nodes[i - 1], pts[i - 1]), b = node(nodes[i], pts[i]), d = hyp(pts[i - 1], pts[i]); E[a].push(b, d); E[b].push(a, d); lines.push([a, b]); } };
-  for (const r of view.roads) if (!SKIP.has(r.cls)) add(r.nodes, r.pts); for (const w of view.walks) add(w.nodes, w.pts);
-  // the largest connected part only, so that a stray path does not swallow a school
-  const comp = new Int32Array(P.length).fill(-1); let best = -1, size = 0, k = 0;
-  for (let i = 0; i < P.length; i++) if (comp[i] < 0) { const st = [i]; comp[i] = k; let m = 0; while (st.length) { const a = st.pop(); m++; for (let e = 0; e < E[a].length; e += 2) if (comp[E[a][e]] < 0) { comp[E[a][e]] = k; st.push(E[a][e]); } } if (m > size) { size = m; best = k; } k++; }
-  const grid = new Grid(80); lines.forEach(([a, b], i) => { if (comp[a] === best) grid.add(i, [Math.min(P[a][0], P[b][0]), Math.min(P[a][1], P[b][1]), Math.max(P[a][0], P[b][0]), Math.max(P[a][1], P[b][1])]); });
-  return { P, E, lines, grid, comp, best };
+  for (const r of view.roads) if (r.cls !== 'motorway' && !r.nowalk) add(r.nodes, r.pts); for (const w of view.walks) add(w.nodes, w.pts);
+  // every part of some size, so that both sides of a road nobody can cross count, and a stray path still does not swallow a school
+  const comp = new Int32Array(P.length).fill(-1); const size = []; let k = 0;
+  for (let i = 0; i < P.length; i++) if (comp[i] < 0) { const st = [i]; comp[i] = k; let m = 0; while (st.length) { const a = st.pop(); for (let e = 0; e < E[a].length; e += 2) { m += E[a][e + 1] / 2; if (comp[E[a][e]] < 0) { comp[E[a][e]] = k; st.push(E[a][e]); } } } size[k++] = m; }
+  const big = Math.max(...size, 0), kept = size.map((m) => m >= PART || m === big);
+  const grid = new Grid(80); lines.forEach(([a, b], i) => { if (kept[comp[a]]) grid.add(i, [Math.min(P[a][0], P[b][0]), Math.min(P[a][1], P[b][1]), Math.max(P[a][0], P[b][0]), Math.max(P[a][1], P[b][1])]); });
+  return { P, E, lines, grid };
 }
 /** Nearest way to a point: { a, b, da, db, d }. */
 function snap(g, x, y, max = 160) { let best = null; for (const r of [60, max]) { for (const i of g.grid.near(x, y, r)) { const [a, b] = g.lines[i], q = nearest([g.P[a], g.P[b]], x, y); if (q.d <= max && (!best || q.d < best.d)) best = { a, b, da: q.s, db: hyp(g.P[a], g.P[b]) - q.s, d: q.d }; } if (best && best.d <= r) break; } return best; }
@@ -27,7 +28,7 @@ export function walkTimes(g, places) {
 /** For each kind of place: the share of the people living here who are within 5, 10 and 15 minutes' walk, and each building's time. */
 export function walkReport(view, facts = []) {
   const g = walkGraph(view), homes = [];
-  for (const b of view.buildings) { if (b.use === 'minor') continue; const c = centroid(b.ring), s = snap(g, c[0], c[1]); homes.push({ id: b.id, s, w: living(b).people }); }
+  for (const b of view.buildings) { if (EMPTY.has(b.use)) continue; const c = centroid(b.ring), s = snap(g, c[0], c[1]); homes.push({ id: b.id, s, w: living(b).people }); }
   for (const [p, f] of facts) if (f.homes || f.jobs) { const s = snap(g, f.x, f.y); homes.push({ id: p.id, s, w: f.people }); }
   const kinds = {};
   for (const kind of ['transit', 'food', 'school', 'health', 'park']) {

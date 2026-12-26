@@ -74,7 +74,7 @@ function fatigueSettings(input) {
 function evaluateFatigue(input) {
   const setup = input.setup, conditions = setup.conditions, duty = conditions.duty || null, up = input.upstream || {}, joints = setup.joints || [];
   const cfg = fatigueSettings(input), validity = 'estimate';
-  const flags = [], rows = [], warnings = [], fields = [];
+  const flags = [], rows = [], warnings = [], fields = [], keys = new Set();
   const bodyMaterial = {}; for (const b of setup.bodies) bodyMaterial[b.name] = { ...b.material, assumed: b.assumed };
   const w0 = joints.length ? joints[0].where : [0, 0, 0];
   const flag = (f, quals) => flags.push({ ...f, confidence: confidenceOf(validity, quals) });
@@ -232,8 +232,8 @@ function evaluateFatigue(input) {
     const humNote = hum !== 'dry' && plastic && wetF !== 1 ? `; humidity ${hum} x${wetF}` : '';
     const why = `${mat.name}: at the worst point the damage over ${years} years is ${Dw >= 100 ? '>100' : Dw.toPrecision(3)} (${dom}), a life of ${capY ? `over ${fmtBig(lifeY)} years (capped)` : `${fmtY(lifeY)} years`} (${Number.isFinite(lifeShots) ? `${capS ? 'over ' : ''}${fmtBig(lifeShots)} shots${capS ? ', capped' : ''}` : 'no shots'}) against the ${target} years targeted; equivalent amplitude ${fmtS(worstSar[iw])} MPa after the ${cfg.mean_stress} correction${humNote}, at ${Tf ? Tf[iw].toFixed(0) + ' °C (' + tempSource + ')' : tempSource}.${edge ? ' The peak is an edge artefact likely: confirm with the Alloy Runner (A4).' : ''}`.slice(0, 400);
     // fixes: typed ops
-    const proposalsF = [], enc = (input.project.features || []).find((f) => (f.type === 'enclosure' || f.type === 'shell_box') && (f.type === 'enclosure' ? (f.body || 'Shell') === b.name || (f.capBody || 'Cap') === b.name : f.body === b.name) && finite(parseFloat(f.wall)));
-    if (enc) { const w = parseFloat(enc.wall), nw = +(w + 0.8).toFixed(2); proposalsF.push({ id: 'wall', label: `Thicker wall: ${w} to ${nw} mm on "${enc.name || enc.type}" (more section, lower stress everywhere; the enclosure is regenerated)`, ops: [{ op: 'update_feature', id: enc.id, set: { wall: String(nw) } }] }); }
+    const proposalsF = [], enc = (input.project.features || []).find((f) => (f.type === 'enclosure' || f.type === 'shell_box') && (f.type === 'enclosure' ? (f.body || 'Shell') === b.name || (f.capBody || 'Cap') === b.name : f.body === b.name) && f.wall);
+    const tw = enc && thickerWall(enc); if (tw) { proposalsF.push({ id: 'wall', label: `Thicker wall: ${enc.wall} to ${tw.to} mm on "${enc.name || enc.type}" (more section, lower stress everywhere; the enclosure is regenerated)`, ops: tw.ops }); }
     proposalsF.push({ id: 'rib', label: `Add a 10 x 6 x 1.6 mm rib block to "${b.name}" at the worst point (a union; check the fit and place it with Move)`, ops: [{ op: 'add_feature', feature: { type: 'box', body: b.name, name: `Rib at fatigue peak`, size: [10, 6, 1.6], anchor: 'center', pos: wh.map((v) => +v.toFixed(2)) } }] });
     flag({ id: `fatigue:${b.name}`.replace(/[^\w.:-]/g, '_').slice(0, 80), mechanism: 'fatigue', severity: sev, body: b.name, where: wh, metric: 'fatigue_life_years', value: lifeY, limit: target, margin, why,
       fix: { text: `Lower the peak stress where the damage is highest: a larger fillet or radius there (no fillet operation exists yet, model it by hand), a thicker wall, a rib, or a material with a better S-N curve${hum !== 'dry' ? ' and less moisture sensitivity' : ''}. Replace the typical fatigue data with your own S-N test to move the confidence off low.`, proposals: proposalsF } }, quals);
@@ -255,7 +255,7 @@ function evaluateFatigue(input) {
     }
     // rows
     const R = (metric, value, unit, where, capped) => rows.push({ metric, value: +Number(value).toPrecision(6), unit, ...(where ? { where } : {}), ...(capped ? { capped: true } : {}) }); // capped: the true value is above this one (the UI says "over … (capped)")
-    const key = safeName(b.name);
+    const key = ownName(keys, b.name, 24);
     R(`life_years.${key}`, lifeY, 'years', wh, capY); R(`damage.${key}`, Math.min(Dw, D_CAP), '', wh);
     if (Number.isFinite(lifeShots)) R(`life_shots.${key}`, lifeShots, 'shots', wh, capS);
     R(`damage_recoil.${key}`, Drec[iw], ''); R(`damage_thermal.${key}`, Dth[iw], ''); R(`damage_vibration.${key}`, Dvib[iw], '');
@@ -301,7 +301,7 @@ function evaluateFatigue(input) {
   }
   warnings.push(...FATIGUE_ASSUMPTIONS.map((a) => 'Assumption: ' + a));
   if (rows.length > 190) { warnings.push(`Only the first 190 of ${rows.length} summary rows are returned; the flags are complete.`); rows.length = 190; }
-  return { summary: rows, flags, fields, warnings, validity };
+  return { summary: rows, flags: ownFlagIds(flags), fields, warnings, validity };
 }
 /** The summary as a nested object, life_years.Shell -> out.life_years.Shell (for the validation harness, which reads one number per call). */
 function summaryMap(input) {

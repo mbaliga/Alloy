@@ -87,7 +87,7 @@ export function createView(el, { onFrame } = {}) {
   const clear = (g) => { while (g.children.length) { const c = g.children.pop(); c.geometry?.dispose(); c.material?.dispose(); } };
 
   // ── what is under the pointer
-  const ray = new THREE.Raycaster(), v2 = new THREE.Vector2(); const cast = (x, y) => { const r = R.domElement.getBoundingClientRect(); v2.set((x - r.left) / r.width * 2 - 1, -(y - r.top) / r.height * 2 + 1); ray.setFromCamera(v2, cam); return ray; };
+  const ray = new THREE.Raycaster(), v2 = new THREE.Vector2(); const cast = (x, y) => { const r = R.domElement.getBoundingClientRect(); v2.set((x - r.left) / r.width * 2 - 1, -(y - r.top) / r.height * 2 + 1); cam.updateMatrixWorld(); ray.setFromCamera(v2, cam); return ray; }; // the camera as it is now, also before the next picture is drawn
   const visible = (h) => !(planes.length && h.point.z > clip.constant + 1e-4) && h.object.visible;
   /** { id, key, role, point (mm), normal, tri } of the nearest visible body, or null. */
   function pick(x, y, filter) { const hits = cast(x, y).intersectObjects([...meshes.values()].filter((m) => m.mesh.visible && (!filter || filter(m.body))).map((m) => m.mesh), false); let h = hits.find(visible);
@@ -97,7 +97,7 @@ export function createView(el, { onFrame } = {}) {
   function onPlane(x, y, z) { const r = cast(x, y).ray, d = r.direction.z; if (Math.abs(d) < 1e-4) return null; const t = (z * K - r.origin.z) / d; if (t < 0 && !isPlan) return null; const p = r.at(t, new THREE.Vector3()); return Math.abs(p.x) > 400 || Math.abs(p.y) > 400 ? null : [p.x / K, p.y / K]; }
   /** Position along the line p + s·n nearest to the pointer's ray, in mm. */
   function alongLine(x, y, p, n) { const r = cast(x, y).ray, o = new THREE.Vector3(...p).multiplyScalar(K), d = new THREE.Vector3(...n), w = o.clone().sub(r.origin), b = d.dot(r.direction), den = 1 - b * b; if (den < 1e-4) return null; return ((b * w.dot(r.direction) - w.dot(d)) / den) / K; }
-  const toScreen = (p) => { const v = new THREE.Vector3(p[0] * K, p[1] * K, (p[2] || 0) * K).project(cam), r = R.domElement.getBoundingClientRect(); return [(v.x + 1) / 2 * r.width + r.left, (1 - v.y) / 2 * r.height + r.top, v.z < 1]; };
+  const toScreen = (p) => { cam.updateMatrixWorld(); const v = new THREE.Vector3(p[0] * K, p[1] * K, (p[2] || 0) * K).project(cam), r = R.domElement.getBoundingClientRect(); return [(v.x + 1) / 2 * r.width + r.left, (1 - v.y) / 2 * r.height + r.top, v.z < 1]; };
   /** Millimetres in the model per screen pixel near p. */
   const mmPerPx = (p) => { const h = R.domElement.clientHeight || 1; return cam === ortho ? (ortho.top - ortho.bottom) / ortho.zoom / h / K : 2 * Math.tan(persp.fov * Math.PI / 360) * persp.position.distanceTo(new THREE.Vector3(p[0] * K, p[1] * K, (p[2] || 0) * K)) / h / K; };
 
@@ -117,10 +117,11 @@ export function createView(el, { onFrame } = {}) {
     }
   }
   function frame(only) {
+    ctl.enableDamping = false; ctl.update(); // a view that still glides after a finger let go stops here, or it would drift off what is shown
     const b = new THREE.Box3(); if (only) for (const m of meshes.values()) if (only.has(m.body.id)) { b.expandByPoint(new THREE.Vector3(...m.body.bbox.min).multiplyScalar(K)); b.expandByPoint(new THREE.Vector3(...m.body.bbox.max).multiplyScalar(K)); } if (!only && (isPlan || box.isEmpty())) { if (!box.isEmpty()) b.copy(box); for (const p of underAt) b.expandByPoint(new THREE.Vector3(p[0] * K, p[1] * K, 0)); } if (b.isEmpty()) b.copy(box.isEmpty() ? new THREE.Box3(new THREE.Vector3(-1, -1, 0), new THREE.Vector3(9, 7, 3)) : box);
     const c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3()), w = el.clientWidth || 1, h = el.clientHeight || 1, asp = w / h;
     if (isPlan) { const H = Math.max(s.y, s.x / asp) * 1.5 + 1; ortho.zoom = 1; ortho.top = H / 2; ortho.bottom = -H / 2; ortho.right = H * asp / 2; ortho.left = -H * asp / 2; ortho.position.set(c.x, c.y, 100); ctl.target.set(c.x, c.y, 0); ortho.updateProjectionMatrix(); } else { const r = s.length() / 2 + 0.5, d = r / Math.sin(persp.fov * Math.PI / 360) / Math.min(1, asp) * 1.02, dir = persp.position.clone().sub(ctl.target).normalize(); if (!(dir.length() > 0.5) || dir.z > 0.98) dir.set(-0.5, -0.8, 0.5).normalize(); ctl.target.copy(c); persp.position.copy(c).addScaledVector(dir, d); }
-    ctl.update(); dirty = true;
+    ctl.update(); ctl.enableDamping = true; dirty = true;
   }
   function look(dir) { const d = persp.position.distanceTo(ctl.target); persp.position.copy(ctl.target).addScaledVector(new THREE.Vector3(...dir).normalize(), d); ctl.update(); frame(); }
   function resize() { const w = el.clientWidth, h = el.clientHeight; if (!w || !h) return; R.setSize(w, h); const up = Math.round(Math.min(52, h * 0.07)); persp.aspect = w / h; persp.setViewOffset(w, h, 0, up, w, h); ortho.setViewOffset(w, h, 0, up, w, h); persp.updateProjectionMatrix(); const H = ortho.top - ortho.bottom; ortho.right = H * w / h / 2; ortho.left = -ortho.right; ortho.updateProjectionMatrix(); dirty = true; }

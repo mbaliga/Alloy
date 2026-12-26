@@ -4,7 +4,7 @@
 export function acceptsImages(cfg) {
   if (!cfg) return false;
   if (cfg.provider === 'anthropic' || cfg.provider === 'alloy') return true;
-  if (cfg.provider === 'openai') return cfg.vision === true || (/api\.openai\.com/.test(cfg.base || 'https://api.openai.com') && /^(gpt-4o|gpt-4\.1|gpt-5|o\d)/i.test(cfg.model || '')) ;
+  if (cfg.provider === 'openai') return cfg.vision === true || (/api\.openai\.com/.test(cfg.base || 'https://api.openai.com') && /^(gpt-4o|gpt-4\.1|gpt-[5-9]|o\d)/i.test(cfg.model || '')) ;
   return false;
 }
 export const textOf = (content) => (typeof content === 'string' ? content : (content || []).filter((p) => p.type === 'text').map((p) => p.text).join('\n\n'));

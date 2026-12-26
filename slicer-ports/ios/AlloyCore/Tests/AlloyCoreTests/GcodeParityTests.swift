@@ -18,7 +18,7 @@ final class GcodeParityTests: XCTestCase {
                 return UInt8(f[1][s..<f[1].index(s, offsetBy: 2)], radix: 16)!
             }
             let gcode = String(decoding: bytes, as: UTF8.self)
-            let r = f[0] == "1" ? GcodeSafetyValidator.inspect(gcode, volume: BuildVolume())
+            let r = f[0] == "2" ? GcodeSafetyValidator.inspect(gcode, volume: .p1s) : f[0] == "1" ? GcodeSafetyValidator.inspect(gcode, volume: BuildVolume())
                                 : GcodeSafetyValidator.inspect(gcode)
             let flags = [r.hasAbsolutePositioning, r.hasExtrusionMode, r.hasStopTemperature, r.hasStopBed,
                          r.hasHoming, r.hasMotion, r.hasPrintableMotion].map { $0 ? "1" : "0" }.joined()

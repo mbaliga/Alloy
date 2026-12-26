@@ -1,0 +1,72 @@
+package com.mbaliga.alloy;
+
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+
+/** The project that was open before the last one replaced it: plates, undo steps, recipe, and the inventory if that was replaced too. */
+public final class PreviousProject {
+    private static final String NAME = "previous_name";
+    private static final String RECIPE = "previous_recipe";
+    private static final String PROFILE = "previous_profile";
+    private static final String INVENTORY = "previous_inventory";
+
+    /** The model a first start shows. Until it is changed there is nothing of anyone's to lose. */
+    static final String STARTER = "Alloy showcase";
+    /** What earlier versions called theirs. */
+    private static final String EARLIER_STARTER = "Alloy showcase box";
+
+    private final SharedPreferences preferences;
+    private final PlateStore plates;
+    private final ModelHistoryStore history;
+
+    public PreviousProject(SharedPreferences preferences) {
+        this.preferences = preferences;
+        plates = new PlateStore(preferences);
+        history = new ModelHistoryStore(preferences);
+    }
+
+    /** Whether replacing this plate would take something away. */
+    static boolean isWork(PlateStore.Plate plate, ModelHistoryStore history) {
+        if (plate == null || plate.uris.isEmpty()) return false;
+        boolean starter = plate.names.size() == 1 && (STARTER.equals(plate.names.get(0)) || EARLIER_STARTER.equals(plate.names.get(0)));
+        return !starter || history != null && history.canUndo(plate.index);
+    }
+
+    /** Keeps what is open now, in place of what was kept before. */
+    public void keep(String name, PlateStore current, ModelHistoryStore currentHistory, Slicer.Config config, JSONArray inventory,
+                     ProfileCatalog.Profile profile) throws Exception {
+        String recipe = BatchSliceRequestStore.encodeConfig(config).toString();
+        if (!preferences.edit().clear().putString(NAME, name == null ? "Project" : name).putString(RECIPE, recipe)
+                .putString(PROFILE, profile == null ? null : ProfileCatalog.encode(profile).toString())
+                .putString(INVENTORY, inventory == null ? null : inventory.toString()).commit())
+            throw new IllegalStateException("the open project could not be kept");
+        for (PlateStore.Plate plate : current.plates()) plates.save(plate);
+        plates.setActiveIndex(current.activeIndex());
+        history.importTimelines(currentHistory.exportTimelines());
+    }
+
+    public boolean exists() { return !plates.plates().isEmpty(); }
+
+    public String name() { return preferences.getString(NAME, "Project"); }
+
+    /** In the shape of an opened project file, so both come back the same way. */
+    public ProjectArchive.ImportedProject load() throws Exception {
+        String inventory = preferences.getString(INVENTORY, null);
+        String profile = preferences.getString(PROFILE, null);
+        return new ProjectArchive.ImportedProject(plates.plates(), plates.activeIndex(),
+                BatchSliceRequestStore.parseConfig(new JSONObject(preferences.getString(RECIPE, ""))),
+                inventory == null ? null : new JSONArray(inventory), null, history.exportTimelines(),
+                profile == null ? null : ProfileCatalog.decodeForeign(new JSONObject(profile)));
+    }
+
+    /** Every plate whose model files must stay on the phone for this project to come back. */
+    public ArrayList<PlateStore.Plate> referencedPlates() {
+        ArrayList<PlateStore.Plate> result = plates.plates();
+        result.addAll(history.referencedPlates());
+        return result;
+    }
+}

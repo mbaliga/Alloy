@@ -83,7 +83,9 @@ public enum PlateArrangementPlanner {
         for part in sorted {
             var best: Candidate?
             for (idx, shelf) in shelves.enumerated() {
-                best = chooseBetter(best, candidateForShelf(part, shelf, idx, bedWidth, bedDepth))
+                // Only the top shelf can grow deeper: the next one starts right above every other.
+                let canGrow = idx == shelves.count - 1
+                best = chooseBetter(best, candidateForShelf(part, shelf, idx, canGrow, bedWidth, bedDepth))
             }
             let newShelfY: Float = packedDepth == 0 ? 0 : packedDepth + clearanceMm
             best = chooseBetter(best, candidateForNewShelf(part, shelves.count, newShelfY, bedWidth, bedDepth))
@@ -106,12 +108,14 @@ public enum PlateArrangementPlanner {
         return placed
     }
 
-    private static func candidateForShelf(_ part: Part, _ shelf: Shelf, _ shelfIndex: Int,
+    private static func candidateForShelf(_ part: Part, _ shelf: Shelf, _ shelfIndex: Int, _ canGrow: Bool,
                                           _ bw: Float, _ bd: Float) -> Candidate? {
         var best: Candidate?
-        best = chooseBetter(best, candidate(part, shelf.nextX, shelf.y, part.width, part.depth, 0,
-                                            shelfIndex, false, shelf.height, bw, bd))
-        if abs(part.width - part.depth) > epsilon {
+        if canGrow || part.depth <= shelf.height {
+            best = chooseBetter(best, candidate(part, shelf.nextX, shelf.y, part.width, part.depth, 0,
+                                                shelfIndex, false, shelf.height, bw, bd))
+        }
+        if (canGrow || part.width <= shelf.height) && abs(part.width - part.depth) > epsilon {
             best = chooseBetter(best, candidate(part, shelf.nextX, shelf.y, part.depth, part.width, 90,
                                                 shelfIndex, false, shelf.height, bw, bd))
         }

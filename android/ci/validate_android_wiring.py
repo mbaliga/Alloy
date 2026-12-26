@@ -44,6 +44,7 @@ def main() -> None:
     batch_slice_request_path = ROOT / "app/src/main/java/com/mbaliga/alloy/BatchSliceRequestStore.java"
     batch_slice_result_path = ROOT / "app/src/main/java/com/mbaliga/alloy/BatchSliceResultStore.java"
     safety_path = ROOT / "app/src/main/java/com/mbaliga/alloy/GcodeSafetyValidator.java"
+    package_path = ROOT / "app/src/main/java/com/mbaliga/alloy/PackageFile.java"
     manifest_path = ROOT / "app/src/main/AndroidManifest.xml"
     splash_path = ROOT / "app/src/main/res/drawable/splash_screen.xml"
     logo_path = ROOT / "app/src/main/res/drawable-nodpi/alloy_logo.png"
@@ -87,12 +88,11 @@ def main() -> None:
         "Thread.currentThread().isInterrupted()",
         "cancelImport()",
         "loadShowcaseModel()",
-        "ModelWorkbench.createShowcaseBoxAssembly",
+        "ModelWorkbench.createShowcase",
         "ACTION_OPEN_DOCUMENT",
         "setType(\"*/*\")",
         "EXTRA_ALLOW_MULTIPLE",
         "FLAG_GRANT_PERSISTABLE_URI_PERMISSION",
-        "model/obj",
         "firstLayerNozzleTemperature",
         "maxVolumetricSpeed",
         "updateRecipeMarkers()",
@@ -107,10 +107,9 @@ def main() -> None:
         "recoveredArtifact",
         "hasPrinterRecovery()",
         "printerJobStore.begin(target, artifact, filament, filamentMm, filamentDiameterMm)",
-        "ArtifactStore.recover(getFilesDir()",
-        "ArtifactStore.stage(getFilesDir()",
-        "Export destination received an incomplete artifact",
-        "Export source changed while copying",
+        "SliceRestore.single(getFilesDir()",
+        "SliceRestore.plate(getFilesDir()",
+        "PackageFile.ready(getFilesDir()",
         "PrinterTransport.State.RECOVERY_REQUIRED",
         "Review printer job",
         "partTransforms",
@@ -122,7 +121,8 @@ def main() -> None:
         "PlateStore plateStore",
         "showPlates()",
         "saveCurrentPlate()",
-        "restorePlateCheckpoint",
+        "plateChange.begin(",
+        "returnToPlate",
         "onPause()",
         "POST_NOTIFICATIONS",
         "REQUEST_NOTIFICATIONS",
@@ -139,7 +139,7 @@ def main() -> None:
         "showProjectHistory",
         "projectModelCount",
         "applyImportedProject",
-        "modelUriFromIntent",
+        "modelUrisFromIntent",
         "ModelStore.materialize",
         "ModelStore.materializeAsset",
         "ModelStore.prune",
@@ -187,8 +187,12 @@ def main() -> None:
     for token in ("REQUEST_BATCH_EXPORT", "beginBatchSlice()", "BatchSliceJobController", "exportBatchArchive()",
                   "writeBatchArchive", "batchSlicing", "batchTransferring", "Export all plates"):
         require(activity, token, activity_path)
+    package = package_path.read_text(encoding="utf-8")
+    for token in ("ArtifactValidator.validate(", "ArtifactStore.stage(", "Export source changed while copying",
+                  "Export destination received an incomplete artifact"):
+        require(package, token, package_path)
     for token in ("registerSliceEvents", "handleSliceEvent", "SliceJobService.start", "SliceJobService.cancel",
-                  "restoreForegroundSliceIfMatching", "refreshSliceUi", "activeSliceJobId", "sameConfig"):
+                  "openFinishedSlice", "refreshSliceUi", "activeSliceJobId", "sameConfig"):
         require(activity, token, activity_path)
     for token in (
         "FIRST_LAYER_HEIGHT",
@@ -211,7 +215,7 @@ def main() -> None:
         require(project, token, project_path)
     mesh_path = ROOT / "app/src/main/java/com/mbaliga/alloy/MeshModel.java"
     mesh = mesh_path.read_text()
-    for token in ("if (isZip(data)) return read3mf(name + \".3mf\", data)", "if (isLikelyObj(data)) return readObj(name + \".obj\", data)", "return readStl(name + \".stl\", data)", "if (lower.endsWith(\".obj\")) return readObj(name, data)", "private static MeshModel readObj", "MAX_3MF_RELATIONSHIPS_BYTES", "readEntryBytes", "root relationships do not target", "MAX_STL_LINE_CHARS", "MAX_OBJ_LINE_CHARS", "public RepairResult repair", "removedDegenerateTriangles", "normalizeClosedWinding", "RepairVertexKey", "RepairTriangleKey"):
+    for token in ("if (isZip(data)) return read3mf(name + \".3mf\", data)", "if (isLikelyObj(data)) return readObj(name + \".obj\", data)", "return readStl(name + \".stl\", data)", "if (lower.endsWith(\".obj\")) return readObj(name, data)", "private static MeshModel readObj", "MAX_3MF_RELATIONSHIPS_BYTES", "readEntryBytes", "root relationships name a model that is not in the file", "MAX_STL_LINE_CHARS", "MAX_OBJ_LINE_CHARS", "public RepairResult repair", "removedDegenerateTriangles", "normalizeClosedWinding", "RepairVertexKey", "RepairTriangleKey"):
         require(mesh, token, mesh_path)
     for token in ("public static Report validate", "isReady", "build volume", "profile.verified", "config.supports"):
         require(preparation, token, preparation_path)
@@ -235,7 +239,7 @@ def main() -> None:
     for token in ("Finish", "Environment", "MATTE_BLACK", "WORKSHOP", "MAX_PIXELS", "finishMatrix", "drawEnvironment", "concept renderer"):
         require(studio_preview, token, studio_preview_path)
     for token in ("setEGLContextClientVersion(2)", "RENDERMODE_WHEN_DIRTY", "setPreserveEGLContextOnPause",
-                  "MESH_VERTEX_SHADER", "MESH_FRAGMENT_SHADER", "MAX_TOOLPATH_SEGMENTS", "outsideBuildVolume",
+                  "MESH_VERTEX_SHADER", "MESH_FRAGMENT_SHADER", "MAX_TOOLPATH_SEGMENTS", "ViewCamera.fits",
                   "uSelectedPart", "uOutOfBounds", "thumbnailPng", "capturePng", "PixelCopy", "setBuildVolume", "hitTest"):
         require(gles_viewport, token, gles_viewport_path)
     for token in ("slicebeam_commit", "required", "excluded", "rationales", "unreviewed unsupported field", "status_by_key"):
@@ -263,7 +267,7 @@ def main() -> None:
     require(activity, "viewport.capturePng(1_024", activity_path)
     for token in ("typedRecipeOwnsOverlappingNativeSettings",):
         require(native_smoke_test, token, native_smoke_test_path)
-    for token in ("MAX_GCODE_CHARS", "class Stream", "hasPrintableMotion", "removeCommentsAndChecksum"):
+    for token in ("MAX_GCODE_CHARS", "class Stream", "hasPrintableMotion", "words(raw)"):
         require(safety, token, safety_path)
     for token in ("normalizeAssetPath", "verify(AssetManager assets, Entry entry)", "sha256", "MAX_CATALOG_BYTES"):
         require(catalog, token, catalog_path)
@@ -325,8 +329,8 @@ def main() -> None:
                   "setModel", "setResult", "setToolpathOnly", "setSelectedLayer", "setSelectedPart",
                   "thumbnailPng", "onHostPause", "onHostResume"):
         require(viewport, token, viewport_path)
-    if gles_viewport.count("panX += focusX - lastFocusX;") != 1:
-        raise SystemExit(f"{gles_viewport_path}: two-finger horizontal pan must apply exactly once")
+    if gles_viewport.count("camera.pan(") != 1:
+        raise SystemExit(f"{gles_viewport_path}: two-finger pan must apply exactly once")
     for token in (
         'android:allowBackup="false"',
         'android:icon="@drawable/ic_alloy_launcher"',
@@ -336,7 +340,7 @@ def main() -> None:
         'android:exported="true"',
         'android:name=".PrinterJobService"',
         'android:exported="false"',
-        'android:foregroundServiceType="dataSync|connectedDevice"',
+        'android:foregroundServiceType="connectedDevice"',
         'android:name=".SliceJobService"',
         'android:foregroundServiceType="dataSync"',
         'android:name=".BatchSliceJobService"',
@@ -346,11 +350,16 @@ def main() -> None:
         'android.permission.CHANGE_NETWORK_STATE',
         'android.permission.POST_NOTIFICATIONS',
         'android.intent.action.VIEW',
-        'android.intent.action.SEND',
+        'android.intent.action.SEND"',
+        'android.intent.action.SEND_MULTIPLE',
         'android:mimeType="model/stl"',
         'android:mimeType="model/obj"',
         'android:mimeType="model/3mf"',
         'android:mimeType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"',
+        'android:mimeType="application/vnd.ms-pki.stl"',
+        'android:mimeType="application/sla"',
+        'android:mimeType="application/octet-stream"',
+        'android:launchMode="singleTask"',
     ):
         require(manifest, token, manifest_path)
     for token in ('@drawable/alloy_logo', '@color/splash_black'):
@@ -358,6 +367,9 @@ def main() -> None:
     if not logo_path.is_file() or logo_path.stat().st_size == 0:
         raise SystemExit(f"missing or empty Alloy logo asset: {logo_path}")
     require(activity, "onNewIntent(Intent intent)", activity_path)
+    open_model = activity[activity.index("private void openModel()"):]
+    if "EXTRA_MIME_TYPES" in open_model[:open_model.index("startActivityForResult")]:
+        raise SystemExit(f"{activity_path}: a file type list greys out models on phones that name the types differently")
     require(pipeline_test, "sharedModelIntentCarriesStreamUri", pipeline_test_path)
     for asset in (
         "app/src/main/assets/models/box-and-lid.stl",

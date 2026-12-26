@@ -182,7 +182,7 @@ public final class ProfileCatalogImportTest {
         byte[][] documents = {
                 json("{\"type\":\"machine\",\"name\":\"Bambu Lab A1 mini\","
                         + "\"printer_model\":\"Bambu Lab A1 mini\",\"printable_area\":[\"0x0\",\"180x0\",\"180x180\",\"0x180\"],"
-                        + "printable_height\":\"180\"}"),
+                        + "\"printable_height\":\"180\"}"),
                 json("{\"type\":\"process\",\"name\":\"0.20mm Standard @BBL A1M\","
                         + "\"enable_support\":\"1\",\"support_type\":\"tree(auto)\","
                         + "\"support_style\":\"default\",\"support_base_pattern\":\"default\","
@@ -340,6 +340,9 @@ public final class ProfileCatalogImportTest {
         Assert.assertEquals("Cool Plate", imported.nativeSettings.get("curr_bed_type"));
         Assert.assertEquals("35", imported.nativeSettings.get("cool_plate_temp"));
         Assert.assertEquals("35", imported.nativeSettings.get("cool_plate_temp_initial_layer"));
+        Assert.assertEquals(35f, imported.bedTemperature, 0.001f);
+        Assert.assertEquals(35f, imported.firstLayerBedTemperature, 0.001f);
+        Assert.assertEquals("Alloy G3 PLA @BBL A1M", imported.filamentName);
         Assert.assertEquals("0.28", imported.nativeSettings.get("max_layer_height"));
         Assert.assertEquals("0.08", imported.nativeSettings.get("min_layer_height"));
         Assert.assertEquals("disabled", imported.nativeSettings.get("draft_shield"));
@@ -569,7 +572,7 @@ public final class ProfileCatalogImportTest {
             ProfileCatalog.importBambu(baseline, new byte[0][]);
             Assert.fail("empty import must be rejected");
         } catch (java.io.IOException expected) {
-            Assert.assertTrue(expected.getMessage().contains("Select one"));
+            Assert.assertTrue(expected.getMessage().contains("Choose between one"));
         }
     }
 
@@ -623,7 +626,7 @@ public final class ProfileCatalogImportTest {
             ProfileCatalog.importBambu(baseline, documents);
             Assert.fail("ambiguous process presets must be rejected");
         } catch (java.io.IOException expected) {
-            Assert.assertTrue(expected.getMessage().contains("exactly one active process"));
+            Assert.assertTrue(expected.getMessage().contains("There are 2 process presets"));
         }
     }
 
@@ -640,7 +643,7 @@ public final class ProfileCatalogImportTest {
             ProfileCatalog.importBambu(baseline, documents);
             Assert.fail("duplicate preset IDs must be rejected");
         } catch (java.io.IOException expected) {
-            Assert.assertTrue(expected.getMessage().contains("Duplicate Bambu process preset"));
+            Assert.assertTrue(expected.getMessage().contains("Two of the files are the process preset"));
         }
     }
 
@@ -674,7 +677,7 @@ public final class ProfileCatalogImportTest {
             ProfileCatalog.importBambu(baseline, documents);
             Assert.fail("unsupported preset types must be rejected");
         } catch (java.io.IOException expected) {
-            Assert.assertTrue(expected.getMessage().contains("Unsupported Bambu preset type"));
+            Assert.assertTrue(expected.getMessage().contains("is not a printer, process or filament preset"));
         }
     }
 

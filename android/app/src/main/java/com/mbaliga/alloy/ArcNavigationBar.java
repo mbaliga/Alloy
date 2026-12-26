@@ -204,10 +204,14 @@ public final class ArcNavigationBar extends FrameLayout {
         canvas.drawText("!", rightCx, sideCy + dp(6), ink); canvas.restore();
 
         Path upperPath = upperPath(stageLeft, stageTop, scale);
-        Paint labelPaint = new Paint(ink); fill(labelPaint); labelPaint.setTextSize(dp(13));
+        Paint labelPaint = new Paint(ink); fill(labelPaint);
         labelPaint.setTypeface(Typeface.DEFAULT_BOLD); labelPaint.setTextAlign(Paint.Align.LEFT);
         PathMeasure measure = new PathMeasure(upperPath, false);
         String shownLabel = displayedContextLabel();
+        // Drawn on a curve, so the phone's text size has to be followed by hand, as far as the band has room.
+        labelPaint.setTextSize(100f);
+        labelPaint.setTextSize(labelSize(13f * getResources().getDisplayMetrics().scaledDensity, labelPaint.measureText(shownLabel) / 100f,
+                44f * scale * 0.62f, measure.getLength() - dp(64)));
         canvas.drawTextOnPath(shownLabel, upperPath,
                 Math.max(0f, (measure.getLength() - labelPaint.measureText(shownLabel)) / 2f), dp(5), labelPaint);
         float actionX = 344f;
@@ -280,6 +284,11 @@ public final class ArcNavigationBar extends FrameLayout {
         if (previewIndex < 0) return;
         previewIndex = -1;
         invalidate();
+    }
+
+    /** The wanted size, or less where the band is too low or the words are too long for it. */
+    static float labelSize(float wanted, float widthPerSize, float mostHigh, float mostWide) {
+        return Math.max(1f, Math.min(Math.min(wanted, mostHigh), widthPerSize <= 0f ? wanted : mostWide / widthPerSize));
     }
 
     String displayedContextLabel() {
@@ -378,7 +387,7 @@ public final class ArcNavigationBar extends FrameLayout {
         return path;
     }
     private void layoutTarget(View target, float cx, float cy) {
-        int hit = dp(44);
+        int hit = dp(48);
         int left = Math.max(0, Math.min(getWidth() - hit, Math.round(cx - hit / 2f)));
         int top = Math.max(0, Math.min(getHeight() - hit, Math.round(cy - hit / 2f)));
         target.layout(left, top, left + hit, top + hit);

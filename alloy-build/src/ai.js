@@ -5,12 +5,13 @@ import { TYPES, FACES, USES, MATERIALS, BUILDS } from './doc.js';
 import { compass } from './resolve.js';
 import { mul, mid } from './geom.js';
 import { rooms as roomRows } from './schedule.js';
+import { sizesIn } from './typed.js';
 
 export function systemPrompt() {
-  const types = Object.entries(TYPES).map(([k, T]) => `- ${k}: ${T.desc}. Fields: ${Object.entries(T.fields).map(([f, d]) => `${f}${d.kind === 'enum' ? ` (${d.opts.join('|')})` : d.kind === 'pt' ? ' [x,y]' : d.kind === 'pts' || d.kind === 'path' ? ' [[x,y],...]' : d.kind === 'ptopt' ? ' [x,y] or blank' : d.kind === 'ids' ? ' [ids]' : d.kind === 'build' ? ' (wall type id)' : ['level', 'wall', 'roof', 'stair'].includes(d.kind) ? ` (${d.kind} id)` : ` =${d.def === '' ? 'auto' : d.def}`}${d.tip && d.kind !== 'enum' ? ` ${d.tip}` : d.tip ? ` ${d.tip}` : ''}`).join('; ')}`).join('\n');
+  const types = Object.entries(TYPES).map(([k, T]) => `- ${k}: ${T.desc}. Fields: ${Object.entries(T.fields).filter(([, d]) => !d.own).map(([f, d]) => `${f}${d.kind === 'enum' ? ` (${d.opts.join('|')})` : d.kind === 'pt' ? ' [x,y]' : d.kind === 'pts' || d.kind === 'path' ? ' [[x,y],...]' : d.kind === 'ptopt' ? ' [x,y] or blank' : d.kind === 'ids' ? ' [ids]' : d.kind === 'build' ? ' (wall type id)' : ['level', 'wall', 'roof', 'stair'].includes(d.kind) ? ` (${d.kind} id)` : ` =${d.def === '' ? 'auto' : d.def}`}${d.tip && d.kind !== 'enum' ? ` ${d.tip}` : d.tip ? ` ${d.tip}` : ''}`).join('; ')}`).join('\n');
   return `You are the modelling assistant inside Alloy Build, an architecture app. You change the user's building by returning typed operations. You are working for an architect: use correct terms and be brief.
 
-UNITS AND AXES: every length is in MILLIMETRES. Plan x is to the right, y is up the page, z is up. North is +y unless site.north says otherwise. Angles are degrees from +x, counter-clockwise.
+UNITS AND AXES: every length is in MILLIMETRES. People write feet and inches as 12'-6" (12 feet 6 inches, 3810 mm; the hyphen takes nothing away) and fractions as 6 1/2" (165.1 mm). Plan x is to the right, y is up the page, z is up. North is +y unless site.north says otherwise. Angles are degrees from +x, counter-clockwise.
 A wall runs along its CENTRE LINE from a to b. Its left side is on the left when you walk from a to b. Go round a building counter-clockwise, so that "left" is inside and "right" is outside.
 Walls whose ends share a point join by themselves. A wall that ends on another wall makes a tee: end it on the other wall's centre line. Draw each wall once: rooms next to each other share a wall.
 Rooms are found from closed walls. Never add a room; name it with name_room at a point inside.
@@ -31,8 +32,9 @@ OPERATIONS
 {"op":"set","id":"w1","set":{"t":300}}
 {"op":"push","id":"w1","face":"right","by":600}   moves one face by mm, outward when positive. Walls joined to it stretch, openings stay put, floors and roofs follow. Add "stack":true to move the walls in line on the other levels too. Faces: ${Object.entries(FACES).map(([k, v]) => `${k}: ${v}`).join('. ')}
 {"op":"move","ids":["c1"],"by":[dx,dy]}  {"op":"move_corner","level":"L0","from":[x,y],"to":[x,y]}  {"op":"remove","ids":["w3"]}   removing a wall removes its doors and windows
-{"op":"name_room","level":"L0","at":[x,y],"name":"Kitchen","use":"${USES.join('|')}"}
-{"op":"add_level","name":"First","height":3000}  {"op":"set_level","id":"L0","height":3300}  {"op":"copy_level","from":"L0","name":"First"}   copy_level puts the walls, openings, floor, columns and room names on the level above (made if missing) and lifts the roof. A door to the outside would lead nowhere up there: remove it
+{"op":"name_room","level":"L0","at":[x,y],"name":"Kitchen","use":"${USES.join('|')}"}   the point must be inside a closed room. "open" is a void or a courtyard: no floor area, and windows onto a courtyard look outside. To make one, cut the floor or the roof there with a volume of mode "cut"
+{"op":"add_level","name":"First","height":3000}  {"op":"set_level","id":"L0","height":3300}   a new height lifts the levels above; "elev" on the lowest level raises the whole building  {"op":"copy_level","from":"L0","name":"First"}   copy_level puts the walls, openings, floor, columns and room names on the level above (made if missing) and lifts the roof. A door to the outside would lead nowhere up there: remove it
+{"op":"remove_level","id":"L1","lower":true}   removes a level and what is on it; "lower" brings the levels above down by its height, without it the level below gets that much taller
 {"op":"copy","ids":["w1","w2"],"by":[dx,dy],"times":1}   also "turn":degrees with "about":[x,y], "mirror":"x" (swaps left and right) or "y" through "about", or "level":"L1". The doors and windows of a copied wall come along
 {"op":"group","ids":[...],"name":"Unit A"}  {"op":"ungroup","ids":["Unit A"]}   the name of a group can be used in ids of move, copy, remove and repeat
 {"op":"set_build","id":"cavity","name":"Insulated cavity","layers":[["brick",110],["air",50],["insulation",80],["block",100],["render",12]]}   changes or adds a wall type, thicknesses in mm  {"op":"explode","id":"x1"}   turns a repeat into separate parts
@@ -47,6 +49,7 @@ A size the user gives for a room is the clear size inside the walls, unless they
 BEFORE YOU ANSWER, CHECK: every opening fits: at - w/2 >= 0 and at + w/2 <= the wall's length, and openings in one wall do not overlap. Every room has a door. Living rooms, bedrooms and kitchens have a window in an outside wall. New outer walls are closed. Coordinates are in mm, so a 4 m room is 4000.
 Sizes when none are given: outer walls 230, inner walls 115, storey 3000, doors 900 x 2100 (bath 750), habitable rooms 9.5 m² or more, stairs 900 wide or more.
 Elements with "locked": true must not change. If the request needs that, return no ops and say which one to unlock.
+If a step would leave everything as it is, leave it out, and never say a change was made that is not in ops.
 If the request is a question, return "ops": [] and answer it from CURRENT STATE. Never state that anything meets a code or is structurally safe.
 
 REPLY with ONE JSON object and nothing else:
@@ -56,17 +59,23 @@ Material ids: ${Object.keys(MATERIALS).join(', ')}.`;
 export function context(model, selection) {
   const d = model.doc, r = Math.round;
   return { name: d.name, units_shown: d.units, site: d.site, params: d.params, levels: d.levels, last_ids: d.last || {}, ...(d.builds.length ? { builds: d.builds.map((b) => ({ id: b.id, name: b.name, layers: b.layers.map((l) => [l.mat, l.t]) })) } : {}), ...(d.underlays.length ? { drawings_to_trace: d.underlays.map((u) => ({ name: u.name, level: u.level })) } : {}),
-    elements: d.elements.map((e) => { const o = model.byId.get(e.id), x = {}; for (const [k, v] of Object.entries(e)) if (v !== '' && v !== TYPES[e.type].fields[k]?.def) x[k] = v; if (e.type === 'wall') { x.length = r(o.len); if (o.build) x.thickness = r(o.t); if (o.outer.length) x.faces = compass(mul(o.n, o.outer[0]), d.site.north); } return x; }),
-    rooms: roomRows(model).map((q) => ({ name: q.name, level: q.level, use: q.use, area_m2: Number(q.area.toFixed(1)), at: q.room.at.map(r), box: [0, 1].map((k) => [r(Math.min(...q.room.poly.map((p) => p[k]))), r(Math.max(...q.room.poly.map((p) => p[k])))]), openings: q.room.openings.map((o) => o.id), notes: q.flags })),
+    elements: d.elements.map((e) => { const o = model.byId.get(e.id), x = {}; for (const [k, v] of Object.entries(e)) if (v !== '' && v !== TYPES[e.type].fields[k]?.def && !TYPES[e.type].fields[k]?.own) x[k] = v; if (e.type === 'wall') { x.length = r(o.len); if (o.build) x.thickness = r(o.t); if (o.outer.length) x.faces = compass(mul(o.n, o.outer[0]), d.site.north); } return x; }),
+    rooms: roomRows(model).map((q) => ({ name: q.name, level: q.level, use: q.use, area_m2: Number(q.area.toFixed(1)), at: q.room.at.map(r), box: [0, 1].map((k) => [r(Math.min(...q.room.poly.map((p) => p[k]))), r(Math.max(...q.room.poly.map((p) => p[k])))]), openings: q.room.openings.map((o) => o.id), ...(q.open ? { open: q.open } : {}), notes: q.flags })),
     warnings: model.notes, selection: selection || null };
 }
-/** One turn. tryApply(ops) validates and builds (throws with a plain reason). Returns { explanation, ops, result, turn }. */
+/** What is shown after a turn, [[text, class]]: the model's own words, and the plain fact when nothing changed, whatever those words say. */
+export const replyLines = (r, changed) => [[r.explanation || (changed ? 'Done' : ''), ''], [changed ? '' : 'Nothing was changed', r.ops?.length ? 'warn' : 'dim']].filter(([t]) => t);
+/** One turn. tryApply(ops) validates and builds (throws with a plain reason, one with `final` when asking again cannot help; { changed: false, log } when it all was so already). Returns { explanation, ops, result, turn }. */
 export async function ask({ cfg, model, selection, prompt, history = [], tryApply, signal, retries = 2, call = callModel }) {
-  const user = `CURRENT STATE (JSON):\n${JSON.stringify(context(model, selection))}\n\nREQUEST: ${prompt}`, msgs = [...history, { role: 'user', content: user }], sys = systemPrompt(), meta = { maxTokens: 8192 }; let last;
+  const told = sizesIn(prompt), user = `CURRENT STATE (JSON):\n${JSON.stringify(context(model, selection))}\n\nREQUEST: ${prompt}${told.length ? `\n\nSIZES IN THE REQUEST, as the app reads them: ${told.map(([t, mm]) => `${t} = ${mm} mm`).join('; ')}` : ''}`, msgs = [...history, { role: 'user', content: user }], sys = systemPrompt(), meta = { maxTokens: 8192 }; let last;
   for (let i = 0; i <= retries; i++) {
     const text = await call(cfg, msgs, signal, sys, meta);
-    try { const plan = extractJSON(text), ops = Array.isArray(plan.ops) ? plan.ops : [], result = ops.length ? await tryApply(ops) : null; return { explanation: String(plan.explanation || '').slice(0, 1200), ops, result, turn: [{ role: 'user', content: 'REQUEST: ' + prompt }, { role: 'assistant', content: JSON.stringify({ explanation: plan.explanation, ops }) }] }; }
-    catch (e) { last = e; msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `That was refused, and nothing changed: ${e.message}\nReturn the whole corrected JSON object.` }); }
+    try {
+      const plan = extractJSON(text); if (plan.ops != null && !Array.isArray(plan.ops)) throw new Error('"ops" must be a list'); const ops = plan.ops || [], result = ops.length ? await tryApply(ops) : null, idle = result?.changed === false, explanation = String(plan.explanation || '').slice(0, 1200);
+      if (idle && i < retries) throw new Error(`Every step was accepted, but none of them changes anything: ${(result.log || []).join('; ')}. Correct them, or return no ops and say that it is so already`);
+      return { explanation, ops, result, turn: [{ role: 'user', content: 'REQUEST: ' + prompt }, { role: 'assistant', content: JSON.stringify({ explanation: idle ? 'Nothing was changed' : explanation, ops: idle ? [] : ops }) }] };
+    }
+    catch (e) { if (e.final) throw e; last = e; msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `That was refused, and nothing changed: ${e.message}\nReturn the whole corrected JSON object.` }); }
   }
   throw new Error(`The model's changes were refused: ${last.message}`);
 }

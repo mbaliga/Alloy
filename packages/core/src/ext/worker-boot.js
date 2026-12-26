@@ -1,16 +1,15 @@
 // The code that runs inside every package Worker, before the package's own `main.js`.
 //
-// `bootFn` is serialised with Function.prototype.toString and must stay SELF-CONTAINED (no imports, no closures over module
-// scope). The final worker script is: the package source wrapped in a function that is only *defined* (never eval'd, so a strict
-// CSP without 'unsafe-eval' still works), then bootFn. After the host's `init` message, bootFn removes network and storage
-// globals (unless the manifest grants them), builds the permission-neutral `forge` object from the host's method list and runs
-// the package function.
+// `bootFn` is serialised with Function.prototype.toString and must stay SELF-CONTAINED (no imports, no closures over module scope). It is handed the package source as a plain
+// string. After the host's `init` message it removes the network and storage globals (unless the manifest grants them), builds the permission-neutral `forge` object from the
+// host's method list, and only then reads the source and runs it. The Function constructor reads the source on its own, as the body of one function: text that would close that
+// function and go on outside it is a syntax error, and the package does not start. (The page's content policy allows this: the STEP reader needs it too.)
 //
 // Be clear about what this is: the hard boundaries are (1) a Worker has no DOM and no access to the page, (2) every privileged
 // operation is a message to the host, which checks the manifest on every call. Removing network globals here is defence in depth,
 // not a sandbox: a Worker started from a blob shares the page's origin. See docs/EXTENSION_API.md, "Security model".
 
-export function bootFn() {
+export function bootFn(source) {
   const isNode = typeof self === 'undefined' || typeof self.postMessage !== 'function';
   let send, listen;
   if (isNode) { const pp = require('node:worker_threads').parentPort; send = (m) => pp.postMessage(m); listen = (f) => pp.on('message', f); }
@@ -24,7 +23,7 @@ export function bootFn() {
   const mkErr = (o) => { const e = new Error(o.message); e.code = o.code; return e; };
 
   function lockdown(grants) {
-    const names = ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'WebTransport', 'importScripts', 'Worker', 'SharedWorker', 'indexedDB', 'caches', 'BroadcastChannel', 'require', 'process', 'Request', 'Response', 'Headers'];
+    const names = ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'WebTransport', 'importScripts', 'Worker', 'SharedWorker', 'indexedDB', 'caches', 'BroadcastChannel', 'require', 'process', 'Request', 'Response', 'Headers', 'WebSocketStream', 'RTCPeerConnection', 'FontFace', 'fonts', 'CacheStorage', 'IDBFactory', 'navigation', 'cookieStore'];
     if (!grants.gpu) names.push('GPU');
     const objs = []; for (let o = root; o && objs.length < 8; o = Object.getPrototypeOf(o)) objs.push(o);
     for (const o of objs) for (const n of names) { try { delete o[n]; } catch (_) {} try { if (n in o) Object.defineProperty(o, n, { value: undefined, configurable: true, writable: true }); } catch (_) {} }
@@ -90,7 +89,8 @@ export function bootFn() {
         for (const lv of ['log', 'info', 'warn', 'error']) consoleProxy[lv] = (...a) => send({ t: 'log', level: lv, text: a.map((x) => { try { return typeof x === 'string' ? x : JSON.stringify(x); } catch (_) { return String(x); } }).join(' ').slice(0, 2000) });
         const forge = buildForge(msg.methods);
         lockdown(grants);
-        root.__alloyMain(forge, consoleProxy);
+        let main; try { main = new Function('forge', 'console', '"use strict";\n' + source + '\n'); } catch (e) { throw Object.assign(new Error('its code cannot be read as one script: ' + ((e && e.message) || e)), { code: 'E_PACKAGE' }); }
+        main(forge, consoleProxy);
         send({ t: 'ready' });
       } catch (e) { send({ t: 'initerr', e: errObj(e) }); }
     } else if (msg.t === 'res') {
@@ -101,7 +101,7 @@ export function bootFn() {
   });
 }
 
-/** Full Worker script for a package. The package source is wrapped in a function and only defined here, never eval'd. */
+/** Full Worker script for a package. Its source travels as a string and is read only once the network and storage globals are gone. */
 export function workerScript(packageSource) {
-  return `globalThis.__alloyMain=function(forge,console){"use strict";\n${packageSource}\n};\n(${bootFn.toString()})();`;
+  return `(${bootFn.toString()})(${JSON.stringify(String(packageSource))});`;
 }

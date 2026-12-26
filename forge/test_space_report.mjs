@@ -140,7 +140,7 @@ test('CSV and HTML: one row per part with units and method; the page has every s
   const sp = await spaceReport({ enclosure: [encMesh()], parts: [{ name: 'A, "quoted"', tag: 'component', ...boxMesh(A) }, { name: 'B', ...boxMesh(B) }] }, { tick });
   const csv = clearanceCsv(sp).trim().split('\n');
   assert.equal(csv[0], 'part,family,tag,status,min_clearance_mm,nearest_wall,overlap_mm3,method');
-  assert.equal(csv.length, 3); assert.match(csv[1], /^"A, ""quoted""",/); assert.match(csv[2], /^B,B,,clear,2(\.0\d?)?,side -z,0,sampled$/);
+  assert.equal(csv.length, 3); assert.match(csv[1], /^"A, ""quoted""",/); assert.match(csv[2], /^B,B,,clear,2(\.0\d?)?,left -z,0,sampled$/);
   const html = buildReportHtml({ name: 'Box <test>', when: Date.UTC(2026, 11, 8), kernel: 'occt', images: [], card: null, size: {}, heat: [], analyses: [{ id: 'x/thermal-estimate', label: 'Heat', validity: 'estimate', summary: [], assumptions: [{ text: '1 W of heat in the board', assumed: true }], warnings: [] }], warnings: [], space: sp, subject: 'Original case (1 part)' });
   for (const id of ['r-summary', 'r-space', 'r-analyses', 'r-assumptions', 'r-warnings']) assert.ok(html.includes(`id="${id}"`), 'section ' + id);
   assert.doesNotMatch(html, /<script|<link|<iframe|@import/i); assert.doesNotMatch(html, /(src|href)\s*=\s*["']\s*(https?:)?\/\//i);

@@ -23,7 +23,7 @@ const box = (x0, y0, z0, x1, y1, z1) => {
 };
 const parse = (bytes) => {
   const z = unzipStore(bytes), xml = new TextDecoder().decode(z['3D/3dmodel.model']);
-  const objs = [...xml.matchAll(/<object id="(\d+)" name="([^"]*)"[^>]*>(?:<metadatagroup><metadata name="PrintOrientation">[^<]*<\/metadata><\/metadatagroup>)?<mesh><vertices>(.*?)<\/vertices><triangles>(.*?)<\/triangles>/g)].map((m) => {
+  const objs = [...xml.matchAll(/<object id="(\d+)" name="([^"]*)"[^>]*>(?:<metadatagroup><metadata name="alloy:PrintOrientation">[^<]*<\/metadata><\/metadatagroup>)?<mesh><vertices>(.*?)<\/vertices><triangles>(.*?)<\/triangles>/g)].map((m) => {
     const pos = [...m[3].matchAll(/x="([^"]+)" y="([^"]+)" z="([^"]+)"/g)].flatMap((v) => [+v[1], +v[2], +v[3]]);
     const idx = [...m[4].matchAll(/v1="(\d+)" v2="(\d+)" v3="(\d+)"/g)].flatMap((t) => [+t[1], +t[2], +t[3]]);
     const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
@@ -84,7 +84,7 @@ test('real enclosure: shell stands on its rear face by default; 3MF round-trips;
     assert.deepEqual(Object.keys(z).sort(), ['3D/3dmodel.model', '[Content_Types].xml', '_rels/.rels']);
     assert.match(xml, /unit="millimeter"/); assert.match(new TextDecoder().decode(z['_rels/.rels']), /\/3D\/3dmodel\.model/);
     assert.equal(objs.length, bodies.length); assert.equal((xml.match(/<item /g) || []).length, bodies.length);
-    for (const o of plan.objects) assert.ok(xml.includes(`name="${o.name}" type="model"><metadatagroup><metadata name="PrintOrientation">${o.label}</metadata>`), `${o.name}: orientation in the metadata`);
+    for (const o of plan.objects) assert.ok(xml.includes(`name="${o.name}" type="model"><metadatagroup><metadata name="alloy:PrintOrientation">${o.label}</metadata>`), `${o.name}: orientation in the metadata`);
     for (const body of bodies) {
       const ob = objs.find((x) => x.name === body.name), stl = await stlVolume([body]);
       assert.ok(ob.volume > 0, body.name + ' winding is outward (positive signed volume)');
@@ -102,6 +102,6 @@ test('real enclosure: shell stands on its rear face by default; 3MF round-trips;
     // a per-body setting overrides the default
     const P2 = JSON.parse(JSON.stringify(P)); P2.bodies.Shell = { print: { orient: 'bottom' } };
     const p2 = planPlate(bodies, P2).objects.find((x) => x.name === 'Shell');
-    assert.equal(p2.source, 'setting'); assert.ok(Math.abs(p2.size[2] - (sh.bbox.max[2] - sh.bbox.min[2])) < 1e-3, 'as modelled: height is the z extent');
+    assert.equal(p2.source, 'setting'); assert.ok(Math.abs(p2.size[2] - (sh.bbox.max[1] - sh.bbox.min[1])) < 1e-3, 'on its bottom: a case stands with y up');
   } finally { sess.dispose(b.id); }
 });

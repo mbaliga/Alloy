@@ -19,7 +19,7 @@ final class NativeSettings {
     private static final Pattern KEY = Pattern.compile("[A-Za-z0-9_]+");
     /** Source-verified projections plus explicitly bounded parity experiments. */
     private static final Set<String> APPROVED_KEYS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "arc_fitting", "bottom_fill_pattern", "bottom_solid_min_thickness", "bridge_fan_speed", "bridge_flow_ratio", "bridge_speed", "brim_object_gap", "brim_separation", "brim_type", "brim_width",
+            "arc_fitting", "bed_exclude_area", "bottom_fill_pattern", "bottom_solid_min_thickness", "bridge_fan_speed", "bridge_flow_ratio", "bridge_speed", "brim_object_gap", "brim_separation", "brim_type", "brim_width",
             "chamber_temperature", "complete_objects", "cool_plate_temp", "cool_plate_temp_initial_layer", "curr_bed_type", "default_acceleration", "deretract_speed", "dont_support_bridges", "draft_shield",
             "elefant_foot_compensation", "enable_dynamic_overhang_speeds", "external_perimeter_acceleration", "external_perimeter_extrusion_width", "extrusion_width", "filament_cost", "filament_density",
             "filament_max_volumetric_speed", "filament_minimal_purge_on_wipe_tower", "filament_soluble", "filament_vendor", "fill_angle", "fill_pattern", "set_other_flow_ratios",
@@ -51,7 +51,7 @@ final class NativeSettings {
             // until the pinned Orca process snapshot exposes a source value.
             "support_tree_branch_distance", "support_tree_branch_distance_organic", "support_tree_branch_diameter_angle", "support_tree_branch_diameter_organic", "support_material_pattern", "support_material_spacing", "support_material_style", "support_tree_branch_diameter_double_wall", "support_interface_spacing", "support_bottom_interface_spacing", "support_remove_small_overhang", "support_object_first_layer_gap", "support_interface_not_for_body", "thin_walls", "top_fill_pattern", "top_infill_extrusion_width",
             "top_one_perimeter_type", "top_solid_infill_acceleration", "top_solid_infill_speed", "top_solid_min_thickness", "travel_acceleration", "travel_slope", "travel_speed_z",
-            "supertack_plate_temp", "supertack_plate_temp_initial_layer", "textured_plate_temp", "textured_plate_temp_initial_layer",
+            "supertack_plate_temp", "supertack_plate_temp_initial_layer", "textured_cool_plate_temp", "textured_cool_plate_temp_initial_layer", "textured_plate_temp", "textured_plate_temp_initial_layer",
             "wipe", "wipe_distance", "wipe_tower_no_sparse_layers")));
 
     private NativeSettings() { }
@@ -66,6 +66,8 @@ final class NativeSettings {
         }
         return encoded;
     }
+
+    static Set<String> approvedKeys() { return APPROVED_KEYS; }
 
     static boolean isApprovedKey(String key) {
         return key != null && APPROVED_KEYS.contains(key);

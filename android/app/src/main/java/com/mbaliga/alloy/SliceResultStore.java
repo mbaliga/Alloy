@@ -90,7 +90,7 @@ public final class SliceResultStore {
         int warnings = value.optInt("warnings", parsed.warnings);
         if (warnings < 0 || warnings > 1_000_000) throw new IOException("Slice warning count is invalid");
         return new Slicer.Result(parsed.gcode, parsed.layers, filament, warnings, engineId, verified,
-                time, timeSource, travel, supportFilament, startupFilament);
+                time, timeSource, travel, supportFilament, startupFilament, parsed.previewLayers);
     }
 
     private static String safePrintTimeSource(String value, String fallback) {

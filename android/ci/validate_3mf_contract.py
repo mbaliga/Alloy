@@ -21,7 +21,9 @@ def main() -> None:
         "MAX_3MF_MODEL_ENTRIES",
         "MAX_3MF_ENTRIES",
         "MAX_PROJECT_MODELS",
-        '"3D/3dmodel.model".equals(entryName)',
+        "needed3mfEntry(entryName)",
+        "rootRelationship(relationships, contents)",
+        "pathAttribute(parser, contents)",
         "public final Part[] parts",
         "class Part",
         "public static MeshModel combine",
@@ -31,7 +33,6 @@ def main() -> None:
         "duplicate object id",
         "component graph contains a cycle",
         "safeZipEntryName",
-        "drain(entryInput)",
         "MAX_3MF_ENTRY_BYTES",
     )
     missing = [token for token in required if token not in text]

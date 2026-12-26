@@ -48,6 +48,21 @@ public final class ModelBundleExtractorTest {
         }
     }
 
+    @Test public void skipsTheHiddenCopiesMacsPutInZipFiles() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        ByteArrayOutputStream archive = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(archive)) {
+            put(zip, "Bow/limb.stl", "solid limb\nendsolid limb\n");
+            put(zip, "__MACOSX/Bow/._limb.stl", "attributes");
+            put(zip, "Bow/._limb.stl", "attributes");
+        }
+        ArrayList<ModelBundleExtractor.Extracted> extracted = ModelBundleExtractor.extract(
+                context.getFilesDir(), new ByteArrayInputStream(archive.toByteArray()));
+        Assert.assertEquals(1, extracted.size());
+        Assert.assertEquals("limb.stl", extracted.get(0).displayName);
+        Assert.assertTrue(extracted.get(0).materialized.file.delete());
+    }
+
     @Test public void rejectsUnsafeEntryPathsBeforeMaterializing() throws Exception {
         ByteArrayOutputStream archive = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(archive)) {

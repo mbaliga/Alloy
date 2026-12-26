@@ -29,10 +29,15 @@ defaults:
     working-directory: forge
 
 jobs:
-  test-and-build:
-    name: npm test and npm run build
+  # The tests take over 40 minutes on one slow runner, so they run in three shares side by side (forge/tools/test-share.mjs).
+  headless-tests:
+    name: Headless tests (${{ matrix.share }} of 3)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -43,7 +48,27 @@ jobs:
       - name: Install (node_modules is not committed)
         run: npm ci
       - name: Headless tests (kernel, design loop, selection actions, OCCT)
-        run: npm test
+        run: npm run pretest && node tools/test-share.mjs ${{ matrix.share }}/3
+
+  # Keeps its name, so it can stay a required check: it passes only when every share of the tests passed and the app builds.
+  test-and-build:
+    name: npm test and npm run build
+    needs: headless-tests
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Every share of the tests passed
+        working-directory: .
+        run: test "${{ needs.headless-tests.result }}" = success
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: forge/package-lock.json
+      - name: Install (node_modules is not committed)
+        run: npm ci
       - name: Production build
         run: npm run build
       - name: The build produced the app and the OCCT kernel files

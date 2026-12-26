@@ -1,0 +1,5 @@
+package android.opengl;
+
+public class Matrix {
+public static void setIdentityM(float[] m,int o){} public static void multiplyMM(float[] a,int b,float[] c,int d,float[] e,int f){} public static void multiplyMV(float[] a,int b,float[] c,int d,float[] e,int f){} public static void rotateM(float[] m,int o,float a,float x,float y,float z){} public static void translateM(float[] m,int o,float x,float y,float z){} public static void scaleM(float[] m,int o,float x,float y,float z){} public static void perspectiveM(float[] m,int o,float f,float a,float n,float g){} public static void frustumM(float[] m,int o,float f,float a,float n,float g,float h,float i){} public static void orthoM(float[] m,int o,float f,float a,float n,float g,float h,float i){} public static void setLookAtM(float[] m,int o,float a,float b,float c,float d,float e,float f,float g,float h,float i){} public static boolean invertM(float[] a,int b,float[] c,int d){return true;} public static void transposeM(float[] a,int b,float[] c,int d){}
+}

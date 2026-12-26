@@ -6,12 +6,15 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -31,6 +34,13 @@ public final class ArtifactStore {
     public static PrinterTransport.Artifact stage(File storageDir, MeshModel mesh, Slicer.Result result,
                                                    Slicer.Config config, String displayName,
                                                    byte[] thumbnailPng) throws IOException {
+        return stage(storageDir, mesh, result, config, displayName, thumbnailPng, Collections.emptySet());
+    }
+
+    /** Files named in {@code inUse}, such as the other plates of a batch, stay whatever room they take. */
+    static PrinterTransport.Artifact stage(File storageDir, MeshModel mesh, Slicer.Result result,
+                                           Slicer.Config config, String displayName,
+                                           byte[] thumbnailPng, Set<String> inUse) throws IOException {
         if (storageDir == null || mesh == null || result == null || config == null)
             throw new IllegalArgumentException("artifact inputs are required");
         if (PrinterTransport.isSymbolicLink(storageDir))
@@ -39,7 +49,7 @@ public final class ArtifactStore {
         if (!report.isValid()) throw new IOException("Artifact preflight failed: " + report.summary());
         if (!storageDir.exists() && !storageDir.mkdirs()) throw new IOException("Could not create artifact storage");
         if (!storageDir.isDirectory()) throw new IOException("Artifact storage is not a directory");
-        String safeName = safeName(displayName) + ARTIFACT_SUFFIX;
+        String safeName = fileName(displayName);
         File temp = new File(storageDir, "." + safeName + "." + UUID.randomUUID() + ".part");
         File target = new File(storageDir, safeName);
         if (PrinterTransport.isSymbolicLink(target))
@@ -59,7 +69,7 @@ public final class ArtifactStore {
             long size = target.length();
             if (size <= 0) throw new IOException("Staged artifact is empty");
             PrinterTransport.Artifact artifact = new PrinterTransport.Artifact(target, safeName, size, sha256(target));
-            prune(storageDir, target);
+            prune(storageDir, target, inUse);
             return artifact;
         } finally {
             if (temp.exists()) temp.delete();
@@ -98,9 +108,11 @@ public final class ArtifactStore {
         }
     }
 
-    /** Recover a durable staged artifact only when its immutable identity matches the checkpoint. */
+    /** Recover a durable staged artifact only when its immutable identity matches the checkpoint, checked against the recipe it was made with. */
     public static PrinterTransport.Artifact recover(File storageDir, String displayName,
-                                                     long expectedSize, String expectedSha256) throws IOException {
+                                                     long expectedSize, String expectedSha256,
+                                                     Slicer.Config config) throws IOException {
+        if (config == null) throw new IllegalArgumentException("The recipe of the staged artifact is required");
         if (storageDir == null || !validArtifactName(displayName) || expectedSize <= 0L
                 || expectedSha256 == null || !expectedSha256.matches("[0-9a-fA-F]{64}"))
             throw new IOException("Staged artifact checkpoint is invalid");
@@ -109,9 +121,8 @@ public final class ArtifactStore {
         File target = new File(storageDir, displayName);
         if (PrinterTransport.isSymbolicLink(target) || !target.isFile() || !target.canRead() || target.length() != expectedSize)
             throw new IOException("The staged artifact is no longer available");
-        // Recovery is an A1 Mini physical-send boundary. Re-run strict
-        // package safety checks before returning an artifact to a caller.
-        GcodePackageValidator.validate(target, new Slicer.Config());
+        // Re-run strict package safety checks before returning an artifact to a caller.
+        GcodePackageValidator.validate(target, config);
         String actual = sha256(target);
         if (!actual.equalsIgnoreCase(expectedSha256)) throw new IOException("The staged artifact digest does not match");
         return new PrinterTransport.Artifact(target, displayName, expectedSize, actual);
@@ -120,17 +131,24 @@ public final class ArtifactStore {
     /** Recover an artifact only for the physical-printer boundary. */
     public static PrinterTransport.Artifact recoverForPhysicalPrint(File storageDir, String displayName,
                                                                      long expectedSize, String expectedSha256) throws IOException {
-        PrinterTransport.Artifact artifact = recover(storageDir, displayName, expectedSize, expectedSha256);
-        GcodePackageValidator.validateForPhysicalPrint(artifact.sourceFile, new Slicer.Config());
+        PrinterTransport.Artifact artifact = recover(storageDir, displayName, expectedSize, expectedSha256, sendTarget());
+        GcodePackageValidator.validateForPhysicalPrint(artifact.sourceFile, sendTarget());
         return artifact;
     }
 
     /** Recover only the narrow, explicitly compiled A1 Mini acceptance pilot artifact. */
     public static PrinterTransport.Artifact recoverForA1MiniNoSupportPilot(File storageDir, String displayName,
                                                                             long expectedSize, String expectedSha256) throws IOException {
-        PrinterTransport.Artifact artifact = recover(storageDir, displayName, expectedSize, expectedSha256);
-        GcodePackageValidator.validateForA1MiniNoSupportPilot(artifact.sourceFile, new Slicer.Config());
+        PrinterTransport.Artifact artifact = recover(storageDir, displayName, expectedSize, expectedSha256, sendTarget());
+        GcodePackageValidator.validateForA1MiniNoSupportPilot(artifact.sourceFile, sendTarget());
         return artifact;
+    }
+
+    /** The bed that a file for a real printer has to fit: only the A1 Mini can be sent to, whatever the recipe on screen says. */
+    static Slicer.Config sendTarget() {
+        Slicer.Config config = new Slicer.Config();
+        config.bedX = config.bedY = config.bedZ = 180f;
+        return config;
     }
 
     public static String sha256(File file) throws IOException {
@@ -149,6 +167,9 @@ public final class ArtifactStore {
         }
     }
 
+    /** What the package of a slice with this name is called in the store. */
+    static String fileName(String displayName) { return safeName(displayName) + ARTIFACT_SUFFIX; }
+
     private static String safeName(String name) {
         String value = name == null ? "alloy-job" : name.replaceAll("(?i)(\\.(stl|3mf|gcode))+$", "");
         value = value.replaceAll("[^A-Za-z0-9._-]", "_");
@@ -163,20 +184,28 @@ public final class ArtifactStore {
     }
 
     /** Retain a small durable history without ever deleting files outside the app-owned directory. */
-    private static void prune(File storageDir, File keep) {
+    private static void prune(File storageDir, File keep, Set<String> inUse) {
         if (PrinterTransport.isSymbolicLink(storageDir)) return;
         File[] files = storageDir.listFiles((directory, name) -> name != null && name.endsWith(ARTIFACT_SUFFIX));
         if (files == null || files.length == 0) return;
-        Arrays.sort(files, (left, right) -> Long.compare(left.lastModified(), right.lastModified()));
         long total = 0L;
         int retained = 0;
+        // What is needed now takes its room first, then the newest of the rest.
+        ArrayList<File> rest = new ArrayList<>();
+        HashMap<File, Long> made = new HashMap<>();
         for (File file : files) {
             if (PrinterTransport.isSymbolicLink(file)) continue;
-            if (file.equals(keep)) {
+            if (file.equals(keep) || inUse.contains(file.getName())) {
                 total += Math.max(0L, file.length());
                 retained++;
-                continue;
+            } else {
+                rest.add(file);
+                made.put(file, file.lastModified());
             }
+        }
+        rest.sort((left, right) -> made.get(left).equals(made.get(right)) ? left.getName().compareTo(right.getName())
+                : Long.compare(made.get(right), made.get(left)));
+        for (File file : rest) {
             long size = Math.max(0L, file.length());
             if (retained >= MAX_STAGED_ARTIFACTS || total > MAX_STAGED_BYTES - size) {
                 file.delete();

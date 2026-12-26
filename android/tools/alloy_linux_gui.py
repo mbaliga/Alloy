@@ -214,6 +214,8 @@ class AlloyLinuxApp:
     def _set_report(self, stats: alloy_linux.ModelStats) -> None:
         lines = ["GEOMETRY HEALTH", f"boundary edges  {stats.boundary_edges}", f"non-manifold    {stats.non_manifold_edges}", f"degenerate      {stats.degenerate_facets}", "", "PARTS"]
         lines.extend(f"{part.name}\n  {part.triangles:,} triangles · {part.size_mm[0]:.1f} × {part.size_mm[1]:.1f} × {part.size_mm[2]:.1f} mm" for part in stats.parts)
+        if stats.left_out:
+            lines.extend(["", "IN THE FILE, NOT PRINTED", *stats.left_out])
         self.report.configure(state="normal")
         self.report.delete("1.0", "end")
         self.report.insert("1.0", "\n".join(lines))
@@ -246,7 +248,8 @@ class AlloyLinuxApp:
                 result = alloy_linux.slice_model(args)
                 self.root.after(0, lambda: self.status.set(f"Validated artifact · {result['bytes']:,} bytes"))
             except Exception as error:
-                self.root.after(0, lambda: messagebox.showerror("Slice failed", str(error), parent=self.root))
+                # `error` is gone by the time the window gets to it.
+                self.root.after(0, lambda reason=str(error): messagebox.showerror("Slice failed", reason, parent=self.root))
                 self.root.after(0, lambda: self.status.set("Slice failed · no artifact published"))
         threading.Thread(target=worker, name="alloy-linux-slice", daemon=True).start()
 

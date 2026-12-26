@@ -64,7 +64,9 @@ final class PrinterTelemetryReducer {
             return decision(Event.RESUMED, true, true, nextMatchingJobSeen, ControlRequest.NONE);
         }
         if (BambuLanTransport.telemetryHasState(payload, "failed", "error", "cancelled")) {
-            if (BambuLanTransport.telemetryHasState(payload, "cancelled") && accepted && !running)
+            // Until the printer takes the job up, this is how the last print of the same file ended.
+            if (!accepted) return decision(Event.IGNORE, false, running, nextMatchingJobSeen, controlRequest);
+            if (BambuLanTransport.telemetryHasState(payload, "cancelled"))
                 return decision(Event.CANCELLED, accepted, running, nextMatchingJobSeen, ControlRequest.NONE);
             return decision(Event.FAILED, accepted, running, nextMatchingJobSeen, ControlRequest.NONE);
         }

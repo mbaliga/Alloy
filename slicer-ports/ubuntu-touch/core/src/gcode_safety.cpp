@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <set>
+#include <limits>
 
 #include "numparse.hpp"
 
@@ -77,28 +77,40 @@ std::string ascii(U16View v) {
     return out;
 }
 
-/// `^\s*(?:N\s*\d+\s+)?([GMT]\s*\d+)(?=\s|$)` case-insensitive; returns e.g. "G1".
-std::optional<std::string> commandCode(U16View s) {
+struct Command { std::string code; bool unreadable = false; };
+
+/// The code of a line, such as "G1" for G1, G01 and G1.0; empty when it has none. `unreadable` is set for what starts like a command or
+/// a coordinate and is neither a command, a variant of one such as G29.1 nor the name of a macro. GcodeSafetyValidator.java says it as
+/// two patterns, COMMAND and UNREADABLE.
+Command commandCode(U16View s) {
     auto skipSpace = [&](std::size_t i) { while (i < s.size() && isSpace(s[i])) ++i; return i; };
     auto digits = [&](std::size_t i) { while (i < s.size() && isDigit(s[i])) ++i; return i; };
-    auto tryCode = [&](std::size_t start) -> std::optional<std::string> {
-        if (start >= s.size()) return std::nullopt;
-        char16_t letter = upper(s[start]);
-        if (letter != 'G' && letter != 'M' && letter != 'T') return std::nullopt;
-        std::size_t d0 = skipSpace(start + 1), d1 = digits(d0);
-        if (d1 == d0) return std::nullopt;
-        if (!(d1 == s.size() || isSpace(s[d1]))) return std::nullopt;
-        return std::string(1, static_cast<char>(letter)) + ascii(s.substr(d0, d1 - d0));
-    };
+    auto ends = [&](std::size_t i) { return i == s.size() || isSpace(s[i]); };
     std::size_t start = skipSpace(0);
     if (start < s.size() && upper(s[start]) == 'N') {
-        std::size_t d0 = skipSpace(start + 1), d1 = digits(d0);
-        if (d1 > d0 && d1 < s.size() && isSpace(s[d1])) {
-            if (auto code = tryCode(skipSpace(d1))) return code;
-        }
-        return std::nullopt;
+        const std::size_t d0 = skipSpace(start + 1), d1 = digits(d0);
+        if (d1 == d0 || d1 == s.size() || !isSpace(s[d1])) return {};
+        start = skipSpace(d1);
     }
-    return tryCode(start);
+    if (start >= s.size()) return {};
+    const char16_t letter = upper(s[start]);
+    const bool command = letter == 'G' || letter == 'M' || letter == 'T';
+    if (!command && letter != 'X' && letter != 'Y' && letter != 'Z') return {};
+    std::size_t d0 = skipSpace(start + 1);
+    const std::size_t d1 = digits(d0);
+    if (d1 == d0) {
+        const bool sign = d0 + 1 < s.size() && (s[d0] == '-' || s[d0] == '+' || s[d0] == '.') && isDigit(s[d0 + 1]);
+        return {"", sign};
+    }
+    while (d0 + 1 < d1 && s[d0] == '0') ++d0;
+    const bool dot = d1 < s.size() && s[d1] == '.';
+    const std::size_t end = dot ? digits(d1 + 1) : d1;
+    const bool plain = !dot || std::all_of(s.begin() + d1 + 1, s.begin() + end, [](char16_t c) { return c == '0'; });
+    if (command && plain && ends(end)) return {std::string(1, static_cast<char>(letter)) + ascii(s.substr(d0, d1 - d0)), false};
+    const bool variant = dot && end > d1 + 1;
+    if (letter == 'G' && variant && d1 == d0 + 1 && s[d0] <= '3') return {"", true};
+    if (command && variant && ends(end)) return {};
+    return {"", !(d1 < s.size() && s[d1] == '_')};
 }
 
 bool contains(U16View letters, char16_t c) { return letters.find(c) != U16View::npos; }
@@ -158,15 +170,20 @@ bool onArcSweep(double sx, double sy, double ex, double ey, double cx, double cy
     return normalizeAngle(start - c) <= normalizeAngle(start - end) + 1e-9;
 }
 
-U16 removeCommentsAndChecksum(const U16& raw) {
+bool isLetter(char16_t c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
+
+/// The words of a line, without comments and checksum. A letter starts a word wherever it stands, as it does for a printer: G1X5E2 is G1 X5 E2.
+U16 words(const U16& raw) {
     U16 result;
-    result.reserve(raw.size());
+    result.reserve(raw.size() + 8);
     bool paren = false;
     for (char16_t c : raw) {
         if (c == ';' || c == '*') break;
         if (c == '(') { paren = true; continue; }
         if (c == ')') { paren = false; continue; }
-        if (!paren) result.push_back(c);
+        if (paren) continue;
+        if (isLetter(c) && !result.empty() && result.back() != ' ') result.push_back(' ');
+        result.push_back(c);
     }
     return result;
 }
@@ -223,7 +240,11 @@ namespace {
 
 class Scanner {
 public:
-    explicit Scanner(std::optional<BuildVolume> strict) : strict_(strict) {}
+    explicit Scanner(std::optional<BuildVolume> strict) : strict_(strict) {
+        const BuildVolume v = strict.value_or(BuildVolume{});
+        fullLine_ = double(v.nozzle) * double(v.nozzle) / (M_PI / 4 * double(v.filamentDiameter) * double(v.filamentDiameter));
+        coldest_ = strict ? v.coldestPrint : 150;
+    }
 
     void accept(U16View text) {
         if (finished_) return;
@@ -250,7 +271,14 @@ public:
             if (!hasPrintable_) errors_.push_back("G-code contains no printable extrusion move");
             if (strict_) {
                 if (!hasHoming_) errors_.push_back("G-code is missing a G28 homing command");
+                else if (unhomedLine_ > 0) errors_.push_back("G-code prints before the G28 homing command at line " + std::to_string(unhomedLine_));
+                if (airLine_ > 0) errors_.push_back("G-code starts printing in the air, higher than the first layer, at line " + std::to_string(airLine_));
                 if (!hasStopBed_) errors_.push_back("G-code is missing an M140 S0 bed shutdown command");
+                if (hasStopTemp_ && nozzleTarget_ > 0) errors_.push_back("G-code leaves the nozzle heater on at the end");
+                if (hasStopBed_ && bedTarget_ > 0) errors_.push_back("G-code leaves the bed heater on at the end");
+                if (!floods_ && printedFilament_ > 10 && printedFilament_ > printedLength_ * fullLine_ * kMostInAll)
+                    errors_.push_back("G-code extrudes far more plastic than its lines can hold");
+                if (dragged_ > kMaxEndWipeMm) errors_.push_back("G-code drags the nozzle across the finished print before it lifts");
             }
         }
         GcodeSafetyReport r;
@@ -261,54 +289,219 @@ public:
     }
 
 private:
-    static bool isZeroTemperature(U16View line) {
-        auto text = prefixedParameter(line, u"S");
-        if (!text) return false;
-        auto v = detail::parseDecimal<double>(*text);
-        return v && std::isfinite(*v) && std::fabs(*v) <= 0.0001;
+    /// The temperature a command names: with S, or with R when a waiting command also waits for cooling.
+    static std::optional<double> temperature(U16View line, U16View letters) {
+        auto text = prefixedParameter(line, letters);
+        if (!text) return std::nullopt;
+        return detail::parseDecimal<double>(*text);
+    }
+
+    static bool off(double v) { return std::isfinite(v) && std::fabs(v) <= 0.0001; }
+
+    void cannotRead() {
+        if (!unreadable_) addError("G-code contains a command that cannot be read at line " + std::to_string(lineNumber_));
+        unreadable_ = true;
+    }
+
+    void heatNozzle(double value) {
+        nozzleTarget_ = value;
+        if (value < coldest_) nozzleReached_ = false;
+        if (strict_ && value > strict_->nozzleLimit) tooHot("nozzle", strict_->nozzleLimit);
+    }
+
+    void heatBed(double value) {
+        bedTarget_ = value;
+        if (value <= 0) bedReached_ = false;
+        if (strict_ && value > strict_->bedLimit) tooHot("bed", strict_->bedLimit);
+    }
+
+    void tooHot(const char* heater, double limit) {
+        if (tooHot_) return;
+        tooHot_ = true;
+        addError(std::string("G-code heats the ") + heater + " above the printer's limit of " + fmt0(static_cast<float>(limit)) +
+                 " \xC2\xB0" "C at line " + std::to_string(lineNumber_));
+    }
+
+    /// A line needs both heaters on and waited for. A bed that is never spoken of, or that is meant to be cold, is left alone.
+    void checkHeat() {
+        const bool bedOff = bedTarget_ <= 0 && strict_->heatsBed, nozzleOff = nozzleTarget_ < coldest_;
+        if (!printsOff_ && (bedOff || nozzleOff)) {
+            printsOff_ = true;
+            addError(std::string("G-code prints while the ") + (nozzleOff ? "nozzle" : "bed") + " heater is off at line " + std::to_string(lineNumber_));
+        }
+        const bool coldBed = bedTarget_ > 0 && !bedReached_, coldNozzle = nozzleTarget_ >= coldest_ && !nozzleReached_;
+        if (!printsCold_ && (coldBed || coldNozzle)) {
+            printsCold_ = true;
+            addError(std::string("G-code prints before the ") + (coldBed ? "bed" : "nozzle") + " is hot at line " + std::to_string(lineNumber_));
+        }
+    }
+
+    void checkFlow(double filament) {
+        filament *= flow_;
+        printedLength_ += moved_;
+        printedFilament_ += filament;
+        if (floods_ || filament <= 5 || filament <= moved_ * fullLine_ * kMostInOneMove) return;
+        floods_ = true;
+        addError("G-code extrudes far more plastic than its line can hold at line " + std::to_string(lineNumber_));
+    }
+
+    /// What comes out while the head stands still. Before the first line and beside the plate it is purged.
+    void checkSpot(double filament) {
+        filament *= flow_;
+        if (moved_ > 1) blob_ = 0;
+        if (filament < 0) {
+            pulled_ -= filament;
+            return;
+        }
+        const double extra = std::max(0.0, filament - pulled_);
+        pulled_ = std::max(0.0, pulled_ - filament);
+        if (moved_ > 0.001 || std::isnan(lastPrintZ_) || outsideBed(x_, y_, 0.5, *strict_)) return;
+        blob_ += extra;
+        if (floods_ || blob_ <= (z_ > lastPrintZ_ + kClearOfThePrintMm ? kMostInTheAirMm : kMostInOneSpotMm)) return;
+        floods_ = true;
+        addError("G-code lays a blob of plastic in one spot at line " + std::to_string(lineNumber_));
     }
 
     void scanLine(const U16& raw) {
         ++lineNumber_;
-        U16 line = removeCommentsAndChecksum(raw);
-        auto codeOpt = commandCode(line);
-        if (!codeOpt) return;
-        const std::string& code = *codeOpt;
-        if (code == "G90") { hasAbs_ = true; absoluteXYZ_ = true; }
+        const U16 line = words(raw);
+        const Command command = commandCode(line);
+        if (command.unreadable) cannotRead();
+        if (command.code.empty()) return;
+        const std::string& code = command.code;
+        // S1e2 is 1 to one printer and 100 to another.
+        const bool moves = code == "G0" || code == "G1" || code == "G2" || code == "G3";
+        const bool heats = code == "M104" || code == "M109" || code == "M140" || code == "M190";
+        if ((moves || heats) && std::count_if(line.begin(), line.end(), [](char16_t c) { return upper(c) == 'E'; }) > (moves ? 1 : 0)) cannotRead();
+        if (code == "G20") addError("G-code measures in inches, which cannot be checked, at line " + std::to_string(lineNumber_));
+        else if (code == "G90") { hasAbs_ = true; absoluteXYZ_ = true; }
         else if (code == "G91") { absoluteXYZ_ = false; }
         else if (code == "M82" || code == "M83") { hasExt_ = true; absoluteE_ = (code == "M82"); }
-        else if (code == "M104") { if (isZeroTemperature(line)) hasStopTemp_ = true; }
-        else if (code == "M140") { if (isZeroTemperature(line)) hasStopBed_ = true; }
+        else if (code == "M104") {
+            if (auto t = temperature(line, u"S")) { if (off(*t)) hasStopTemp_ = true; heatNozzle(*t); }
+        }
+        else if (code == "M140") {
+            if (auto t = temperature(line, u"S")) { if (off(*t)) hasStopBed_ = true; heatBed(*t); }
+        }
+        // Waiting for a cold heater waits for nothing.
+        else if (code == "M190") {
+            if (auto t = temperature(line, u"SR")) heatBed(*t);
+            bedReached_ = !(bedTarget_ <= 0);
+        }
+        else if (code == "M109") {
+            if (auto t = temperature(line, u"SR")) heatNozzle(*t);
+            nozzleReached_ = !(nozzleTarget_ < coldest_);
+        }
         else if (code == "G28") {
             hasHoming_ = true;
-            if (strict_) {
-                std::set<char16_t> axes;
-                for (auto& m : axisMatches(line, u"XYZEF")) axes.insert(m.axis);
-                bool xa = axes.count('X'), ya = axes.count('Y'), za = axes.count('Z');
-                if (!xa && !ya && !za) { x_ = y_ = z_ = 0; }
-                else { if (xa) x_ = 0; if (ya) y_ = 0; if (za) z_ = 0; }
-            }
+            const bool xa = hasWord(line, 'X'), ya = hasWord(line, 'Y'), za = hasWord(line, 'Z'), all = !xa && !ya && !za;
+            if (all || xa) { x_ = offsetX_ = 0; homedX_ = true; }
+            if (all || ya) { y_ = offsetY_ = 0; homedY_ = true; }
+            if (all || za) { z_ = offsetZ_ = 0; homedZ_ = true; }
         }
-        else if (code == "G92") { if (strict_) updatePosition(line, true, false, false); }
-        else if (code == "G0" || code == "G1" || code == "G2" || code == "G3") {
+        else if (code == "M18" || code == "M84") {
+            // With S this sets how long the motors wait before they let go, and with E alone only the filament goes loose.
+            const bool axis = hasWord(line, 'X') || hasWord(line, 'Y') || hasWord(line, 'Z');
+            if (axis || (!hasWord(line, 'S') && !hasWord(line, 'E'))) homedX_ = homedY_ = homedZ_ = false;
+        }
+        else if (code == "M221") {
+            if (auto share = temperature(line, u"S")) flow_ = std::max(0.0, *share / 100);
+        }
+        else if (code == "G92") { if (strict_) updatePosition(line, true, false, false, false); }
+        else if (moves) {
             hasMotion_ = true;
-            if (prefixedParameter(line, u"XY")) {
-                if (auto et = prefixedParameter(line, u"E")) {
-                    auto ev = detail::parseDecimal<double>(*et);
-                    if (ev && *ev > 0) hasPrintable_ = true;
+            bool prints = false;
+            double filament = 0;
+            // An arc without X and Y is a whole turn.
+            const bool travels = prefixedParameter(line, u"XY") || ((code == "G2" || code == "G3") && !axisMatches(line, u"IJR").empty());
+            if (auto et = prefixedParameter(line, u"E")) {
+                if (auto ev = detail::parseDecimal<double>(*et)) {
+                    filament = absoluteE_ ? *ev - e_ : *ev;
+                    prints = travels && (absoluteE_ ? *ev > e_ : *ev > 0);
+                    if (travels && *ev > 0) hasPrintable_ = true;
                 }
             }
-            if (strict_) updatePosition(line, false, code == "G2" || code == "G3", code == "G3");
+            const double fromX = x_, fromY = y_;
+            if (strict_) {
+                updatePosition(line, false, code == "G2" || code == "G3", code == "G3", prints);
+                checkSpot(filament);
+                if (prints) {
+                    if (!homedZ_ && unhomedLine_ == 0) unhomedLine_ = lineNumber_;
+                    checkHeat();
+                    checkFlow(filament);
+                }
+                if (prints && !purges(fromX, fromY)) {
+                    if (!inThePlate_ && z_ <= kLowestLineMm) {
+                        inThePlate_ = true;
+                        addError("G-code prints with the nozzle in the build plate at line " + std::to_string(lineNumber_));
+                    }
+                    if (std::isnan(lastPrintZ_) && z_ > double(strict_->firstLayerHeight) + kFirstLineSlackMm) airLine_ = lineNumber_;
+                    lastPrintZ_ = z_;
+                    dragged_ = 0;
+                } else if (!prints && !std::isnan(lastPrintZ_) && z_ <= lastPrintZ_ + 0.05) {
+                    dragged_ += moved_;
+                }
+            }
         }
     }
 
+    /// Whether a word starts with this letter, with or without a number behind it: G28 X homes one axis.
+    static bool hasWord(U16View line, char16_t wanted) {
+        return std::any_of(line.begin(), line.end(), [&](char16_t c) { return upper(c) == wanted; });
+    }
+
+    /// G92 gives the place where the head is another number. Before the printer knows that place, the number is all there is to go by.
+    void rename(char16_t axis, double value) {
+        if (axis == 'X') { offsetX_ = homedX_ ? x_ - value : 0; x_ = value + offsetX_; }
+        else if (axis == 'Y') { offsetY_ = homedY_ ? y_ - value : 0; y_ = value + offsetY_; }
+        else if (axis == 'Z') { offsetZ_ = homedZ_ ? z_ - value : 0; z_ = value + offsetZ_; }
+        else if (axis == 'E') e_ = value;
+    }
+
     void addError(const std::string& m) { if (errors_.size() < 64) errors_.push_back(m); }
+
+    static bool crossesNoPrint(double fromX, double fromY, double toX, double toY, double tol, const BuildVolume& c) {
+        return std::any_of(c.noPrint.begin(), c.noPrint.end(),
+                           [&](const NoPrintRectangle& r) { return r.crossedBy(fromX, fromY, toX, toY, tol); });
+    }
+
+    /// An arc is followed in steps of a millimetre.
+    bool crossesNoPrint(double startX, double startY, double i, double j, bool ccw, double tol, const BuildVolume& c) const {
+        if (std::isnan(i) || std::isnan(j)) return crossesNoPrint(startX, startY, x_, y_, tol, c);
+        const int steps = static_cast<int>(std::max(1.0, std::min(4096.0, std::ceil(moved_))));
+        const double radius = std::hypot(i, j), sweep = radius > 0 ? moved_ / radius : 0, first = std::atan2(-j, -i);
+        double fromX = startX, fromY = startY;
+        for (int step = 1; step <= steps; ++step) {
+            const double angle = first + (ccw ? sweep : -sweep) * step / steps;
+            const double toX = step == steps ? x_ : startX + i + radius * std::cos(angle), toY = step == steps ? y_ : startY + j + radius * std::sin(angle);
+            if (crossesNoPrint(fromX, fromY, toX, toY, tol, c)) return true;
+            fromX = toX;
+            fromY = toY;
+        }
+        return false;
+    }
 
     bool outsideBed(double px, double py, double tol, const BuildVolume& c) const {
         return px < -tol || px > double(c.bedX) + tol || py < -tol || py > double(c.bedY) + tol;
     }
 
-    void updatePosition(U16View line, bool reset, bool arc, bool ccw) {
+    bool allowed(double px, double py, double tol, bool free, const BuildVolume& c) const {
+        return !outsideBed(px, py, tol, c) || (free && c.reach() && c.reach()->holds(px, py));
+    }
+
+    /// Both ends lie beyond the same edge of the plate, so the way between them does not cross it.
+    bool beside(double fromX, double fromY, double toX, double toY) const {
+        const double tol = 0.5;
+        return std::max(fromX, toX) < -tol || std::min(fromX, toX) > double(strict_->bedX) + tol ||
+               std::max(fromY, toY) < -tol || std::min(fromY, toY) > double(strict_->bedY) + tol;
+    }
+
+    /// Whether the move from there to here lays its plastic beside the plate, before anything lies on it.
+    bool purges(double fromX, double fromY) const {
+        return strict_->reach() && std::isnan(lastPrintZ_) && beside(fromX, fromY, x_, y_);
+    }
+
+    void updatePosition(U16View line, bool reset, bool arc, bool ccw, bool prints) {
         const BuildVolume cfg = *strict_;
         double startX = x_, startY = y_;
         double i = std::nan(""), j = std::nan("");
@@ -324,9 +517,14 @@ private:
                 else if (m.axis == 'J') j = *value;
                 else if (m.axis == 'R') radiusArc = true;
             }
-            if (radiusArc && (std::isnan(i) || std::isnan(j)))
-                addError("G-code radius arcs cannot be bounded safely at line " + ln);
+            if (radiusArc) addError("G-code radius arcs cannot be bounded safely at line " + ln);
+            // A printer takes the one that is left out as 0.
+            if (std::isnan(i)) i = 0;
+            if (std::isnan(j)) j = 0;
         }
+        const bool centred = arc && !radiusArc;
+        const double startZ = z_;
+        bool named = false;
         for (auto& m : axisMatches(line, u"XYZEF")) {
             std::string axisName(1, static_cast<char>(m.axis));
             auto value = detail::parseDecimal<double>(m.value);
@@ -335,27 +533,51 @@ private:
                 addError("G-code contains an unsafe " + axisName + " coordinate at line " + ln);
                 continue;
             }
+            named |= m.axis != 'F';
+            if (reset) { rename(m.axis, *value); continue; }
             switch (m.axis) {
-                case 'X': x_ = (reset || absoluteXYZ_) ? *value : x_ + *value; break;
-                case 'Y': y_ = (reset || absoluteXYZ_) ? *value : y_ + *value; break;
-                case 'Z': z_ = (reset || absoluteXYZ_) ? *value : z_ + *value; break;
-                case 'E': e_ = (reset || absoluteE_) ? *value : e_ + *value; break;
+                case 'X': x_ = absoluteXYZ_ ? *value + offsetX_ : x_ + *value; break;
+                case 'Y': y_ = absoluteXYZ_ ? *value + offsetY_ : y_ + *value; break;
+                case 'Z': z_ = absoluteXYZ_ ? *value + offsetZ_ : z_ + *value; break;
+                case 'E': e_ = absoluteE_ ? *value : e_ + *value; break;
                 default: break;
             }
         }
-        if (reset) return;
+        if (reset) {
+            // Alone it calls every axis 0.
+            if (!named) for (char16_t axis : {u'X', u'Y', u'Z', u'E'}) rename(axis, 0);
+            return;
+        }
+        moved_ = std::hypot(x_ - startX, y_ - startY);
+        // From a spot back to the same spot is a whole turn.
+        const bool wholeTurn = centred && moved_ < 0.001;
+        if (centred) {
+            const double from = std::atan2(-j, -i), to = std::atan2(y_ - startY - j, x_ - startX - i);
+            const double sweep = normalizeAngle(ccw ? to - from : from - to);
+            moved_ = std::hypot(i, j) * (wholeTurn ? M_PI * 2 : sweep);
+        }
         const double tol = 0.5;
-        if (outsideBed(x_, y_, tol, cfg))
+        // Only a move that lays nothing on the plate may leave it.
+        const auto reach = cfg.reach();
+        const bool free = reach && (!prints || purges(startX, startY));
+        if (!allowed(x_, y_, tol, free, cfg) || (reach && prints && !free && outsideBed(startX, startY, tol, cfg)))
             addError("G-code moves outside the " + fmt0(cfg.bedX) + " " + kTimes + " " + fmt0(cfg.bedY) +
                      " mm build plate at line " + ln);
-        if (arc && !std::isnan(i) && !std::isnan(j) && !radiusArc)
-            checkArcEnvelope(startX, startY, x_, y_, i, j, ccw, tol, cfg);
-        if (z_ < -tol || z_ > double(cfg.bedZ) + 5)
+        const bool lifts = wholeTurn && !prints && z_ > startZ && std::hypot(i, j) <= kMaxLiftTurnMm;
+        if (centred && !lifts) checkArcEnvelope(startX, startY, x_, y_, i, j, ccw, wholeTurn, tol, free, cfg);
+        const double none = std::nan("");
+        if (prints && !free && !printsWhereItCannot_ && !cfg.noPrint.empty() &&
+            crossesNoPrint(startX, startY, centred ? i : none, centred ? j : none, ccw, tol, cfg)) {
+            printsWhereItCannot_ = true;
+            addError("G-code prints in the part of the plate that the printer keeps free at line " + ln);
+        }
+        const bool low = z_ < -tol && !(reach && reach->goesDownTo(z_) && beside(startX, startY, x_, y_));
+        if (low || z_ > double(cfg.bedZ) + 5)
             addError("G-code moves outside the configured Z range at line " + ln);
     }
 
-    void checkArcEnvelope(double sx, double sy, double ex, double ey, double i, double j, bool ccw, double tol,
-                          const BuildVolume& cfg) {
+    void checkArcEnvelope(double sx, double sy, double ex, double ey, double i, double j, bool ccw, bool wholeTurn, double tol,
+                          bool free, const BuildVolume& cfg) {
         double cx = sx + i, cy = sy + j;
         double radius = std::hypot(i, j);
         std::string ln = std::to_string(lineNumber_);
@@ -363,11 +585,11 @@ private:
             addError("G-code contains an invalid arc radius at line " + ln);
             return;
         }
-        if (outsideBed(sx, sy, tol, cfg)) return;
+        if (!allowed(sx, sy, tol, free, cfg)) return;
         for (int q = 0; q < 4; ++q) {
             double angle = q * M_PI / 2;
             double px = cx + radius * std::cos(angle), py = cy + radius * std::sin(angle);
-            if (onArcSweep(sx, sy, ex, ey, cx, cy, angle, ccw) && outsideBed(px, py, tol, cfg)) {
+            if ((wholeTurn || onArcSweep(sx, sy, ex, ey, cx, cy, angle, ccw)) && !allowed(px, py, tol, free, cfg)) {
                 addError("G-code arc leaves the " + fmt0(cfg.bedX) + " " + kTimes + " " + fmt0(cfg.bedY) +
                          " mm build plate at line " + ln);
                 return;
@@ -378,9 +600,41 @@ private:
     std::vector<std::string> errors_;
     U16 pending_;
     std::optional<BuildVolume> strict_;
+    // What would go wrong at the printer: a first layer on a cold bed, a cold nozzle, a finished top scraped by the park move.
+    /// What each heater was last told; NaN until the file says anything about it.
+    double bedTarget_ = std::nan(""), nozzleTarget_ = std::nan("");
+    bool bedReached_ = false, nozzleReached_ = false, printsCold_ = false, printsOff_ = false, tooHot_ = false, floods_ = false, unreadable_ = false, printsWhereItCannot_ = false;
+    int unhomedLine_ = 0, airLine_ = 0;
+    /// How much higher than the first layer the first line may lie: no more than what rounding makes of it.
+    static constexpr double kFirstLineSlackMm = 0.05;
+    double moved_ = 0, printedLength_ = 0, printedFilament_ = 0, coldest_ = 150;
+    /// Filament for one millimetre of a line one nozzle wide and one nozzle high.
+    double fullLine_ = 0;
+    /// Plastic for each millimetre of path, in squares of the nozzle: a normal line is about half of one, a purge line many.
+    static constexpr double kMostInAll = 5, kMostInOneMove = 20;
+    /// Filament that may come out while the nozzle stands still over a print, beyond what was pulled back before: a drop, and no more.
+    static constexpr double kMostInOneSpotMm = 10;
+    /// The same while it is held well clear of the print, where some files prime again after a pause.
+    static constexpr double kMostInTheAirMm = 100, kClearOfThePrintMm = 2;
+    /// Filament that was pulled back and is still to be pushed forward again, and what came out in one spot beyond that.
+    double pulled_ = 0, blob_ = 0;
+    /// The height of the last line on the plate; NaN until there is one. What is laid down beside the plate before that is purged.
+    double lastPrintZ_ = std::nan(""), dragged_ = 0;
+    /// A wipe at the end of the last line is normal; anything longer at that height is the park move.
+    static constexpr double kMaxEndWipeMm = 12;
+    /// The turn with which Bambu Studio and OrcaSlicer lift the nozzle is this wide at most, from its middle, and may pass the edge of the plate.
+    static constexpr double kMaxLiftTurnMm = 3;
     bool hasAbs_ = false, hasExt_ = false, hasStopTemp_ = false, hasStopBed_ = false, hasHoming_ = false;
     bool hasMotion_ = false, hasPrintable_ = false, absoluteXYZ_ = true, absoluteE_ = true;
+    /// Where the head is on the machine, which G92 does not change; what the file calls that place is less by the offset.
     double x_ = 0, y_ = 0, z_ = 0, e_ = 0;
+    double offsetX_ = 0, offsetY_ = 0, offsetZ_ = 0;
+    /// Whether the printer has found this end of the axis, and has held its motor since.
+    bool homedX_ = false, homedY_ = false, homedZ_ = false, inThePlate_ = false;
+    /// What M221 makes of every length of filament.
+    double flow_ = 1;
+    /// No first layer is this thin: a line at this height or below it is one with the nozzle in the plate.
+    static constexpr double kLowestLineMm = 0.01;
     int lineNumber_ = 0;
     bool finished_ = false;
 };
@@ -406,6 +660,24 @@ GcodeSafetyReport run(const std::optional<std::string>& g, std::optional<BuildVo
 }
 
 }  // namespace
+
+bool NoPrintRectangle::crossedBy(double fromX, double fromY, double toX, double toY, double slack) const {
+    const double inf = std::numeric_limits<double>::infinity();
+    const double from[2] = {fromX, fromY}, way[2] = {toX - fromX, toY - fromY};
+    const double low[2] = {left <= 0 ? -inf : left + slack, front <= 0 ? -inf : front + slack}, high[2] = {right - slack, back - slack};
+    double enter = 0, leave = 1;
+    for (int axis = 0; axis < 2; ++axis) {
+        if (way[axis] == 0) {
+            if (from[axis] <= low[axis] || from[axis] >= high[axis]) return false;
+            continue;
+        }
+        const double one = (low[axis] - from[axis]) / way[axis], other = (high[axis] - from[axis]) / way[axis];
+        enter = std::max(enter, std::min(one, other));
+        leave = std::min(leave, std::max(one, other));
+        if (enter >= leave) return false;
+    }
+    return true;
+}
 
 GcodeSafetyReport inspectGcode(const std::optional<std::string>& utf8) { return run(utf8, std::nullopt); }
 

@@ -10,9 +10,9 @@ import android.graphics.Path;
 import android.graphics.Shader;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
-import android.opengl.Matrix;
 import android.view.PixelCopy;
 import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.view.ScaleGestureDetector;
 import android.os.Handler;
 import android.os.Looper;
@@ -66,11 +66,8 @@ final class GlesViewportSurface extends GLSurfaceView {
     private volatile boolean nightStage;
     private ViewportView.PartSelectionListener partSelectionListener;
 
-    private float yaw = -0.55f;
-    private float pitch = 0.55f;
-    private float zoom = 1f;
-    private float panX;
-    private float panY;
+    private final ViewCamera camera = new ViewCamera();
+    private final int touchSlop;
     private float downX;
     private float downY;
     private float lastX;
@@ -93,10 +90,11 @@ final class GlesViewportSurface extends GLSurfaceView {
         setFocusableInTouchMode(true);
         setRenderer(renderer);
         setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
+        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         scaleDetector = new ScaleGestureDetector(context,
                 new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                     @Override public boolean onScale(ScaleGestureDetector detector) {
-                        zoom = clamp(zoom * detector.getScaleFactor(), 0.45f, 4.5f);
+                        camera.zoomBy(detector.getScaleFactor());
                         requestRender();
                         return true;
                     }
@@ -110,11 +108,7 @@ final class GlesViewportSurface extends GLSurfaceView {
         selectedPart = -1;
         toolpathOnly = false;
         explodedPresentation = false;
-        yaw = -0.55f;
-        pitch = 0.55f;
-        zoom = 1f;
-        panX = 0f;
-        panY = 0f;
+        camera.look(-0.55f, 0.55f);
         requestRender();
     }
 
@@ -125,7 +119,6 @@ final class GlesViewportSurface extends GLSurfaceView {
         bedX = Math.min(2_000f, x);
         bedY = Math.min(2_000f, y);
         buildZ = Math.min(2_000f, z);
-        renderer.invalidateMeshUpload();
         requestRender();
     }
 
@@ -137,7 +130,10 @@ final class GlesViewportSurface extends GLSurfaceView {
     }
 
     void setToolpathOnly(boolean value) {
-        toolpathOnly = value && result != null;
+        boolean above = value && result != null;
+        // A view moved or enlarged from the side says nothing about where to look from above.
+        if (above != toolpathOnly) camera.fit();
+        toolpathOnly = above;
         requestRender();
     }
 
@@ -146,14 +142,11 @@ final class GlesViewportSurface extends GLSurfaceView {
         presentationMode = value;
         // Match the supplied study's right-front camera when entering the
         // machine frame; Hero keeps the quieter object-first angle.
-        yaw = value ? (machineStudy ? studyCameraYaw() : 0.78f) : -0.55f;
         // Convert the handoff's Three.js polar angle to this camera's
         // elevation convention; copying 1.02 directly made the Android view
         // much more top-down than the supplied reference.
-        pitch = value && machineStudy ? STUDY_CAMERA_ELEVATION : 0.55f;
-        zoom = 1f;
-        panX = 0f;
-        panY = 0f;
+        camera.look(value ? (machineStudy ? studyCameraYaw() : 0.78f) : -0.55f,
+                value && machineStudy ? STUDY_CAMERA_ELEVATION : 0.55f);
         requestRender();
     }
 
@@ -193,11 +186,7 @@ final class GlesViewportSurface extends GLSurfaceView {
             // Preserve the supplied preview's three-quarter product angle.
             // Translate its camera parameters into Alloy's Z-up coordinate
             // system rather than copying Three.js values literally.
-            yaw = studyCameraYaw();
-            pitch = STUDY_CAMERA_ELEVATION;
-            zoom = 1f;
-            panX = 0f;
-            panY = 0f;
+            camera.look(studyCameraYaw(), STUDY_CAMERA_ELEVATION);
         }
         requestRender();
     }
@@ -255,18 +244,12 @@ final class GlesViewportSurface extends GLSurfaceView {
     }
 
     void fitModel() {
-        zoom = 1f;
-        panX = 0f;
-        panY = 0f;
+        camera.fit();
         requestRender();
     }
 
     void resetView() {
-        yaw = -0.55f;
-        pitch = 0.55f;
-        zoom = 1f;
-        panX = 0f;
-        panY = 0f;
+        camera.look(-0.55f, 0.55f);
         requestRender();
     }
 
@@ -348,6 +331,8 @@ final class GlesViewportSurface extends GLSurfaceView {
             downX = lastX = event.getX();
             downY = lastY = event.getY();
             moved = false;
+            // Turning the model is not scrolling the page that it is on.
+            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
             return true;
         }
         if (action == MotionEvent.ACTION_POINTER_DOWN) {
@@ -357,9 +342,9 @@ final class GlesViewportSurface extends GLSurfaceView {
             return true;
         }
         if (action == MotionEvent.ACTION_MOVE && event.getPointerCount() == 1) {
-            if (Math.hypot(event.getX() - downX, event.getY() - downY) > 10f) moved = true;
-            yaw += (event.getX() - lastX) * 0.009f;
-            pitch = clamp(pitch + (event.getY() - lastY) * 0.009f, -1.35f, 1.35f);
+            if (ViewCamera.isDrag(event.getX() - downX, event.getY() - downY, touchSlop)) moved = true;
+            if (!moved) return true;
+            camera.orbit(event.getX() - lastX, event.getY() - lastY);
             lastX = event.getX();
             lastY = event.getY();
             requestRender();
@@ -368,8 +353,7 @@ final class GlesViewportSurface extends GLSurfaceView {
         if (action == MotionEvent.ACTION_MOVE && event.getPointerCount() >= 2) {
             float focusX = focusX(event);
             float focusY = focusY(event);
-            panX += focusX - lastFocusX;
-            panY += focusY - lastFocusY;
+            camera.pan(subject(getWidth(), getHeight(), toolpathOnly), focusX - lastFocusX, focusY - lastFocusY);
             lastFocusX = focusX;
             lastFocusY = focusY;
             moved = true;
@@ -397,31 +381,33 @@ final class GlesViewportSurface extends GLSurfaceView {
         return true;
     }
 
+    private boolean partsApart() { return explodedPresentation && cleanPresentation && !machineStudy; }
+
     private int hitTest(float touchX, float touchY) {
         MeshModel current = model;
-        if (current == null || current.vertices.length / 3 > 600_000) return -1;
-        float[] mvp = new float[16];
-        buildMvp(getWidth(), getHeight(), toolpathOnly, mvp);
+        // From above there are only the paths of one layer to see, and a part nobody sees is not what was tapped.
+        if (current == null || toolpathOnly || current.vertices.length / 3 > 600_000) return -1;
+        float[] mvp = camera.matrix(subject(getWidth(), getHeight(), toolpathOnly));
         int vertexCount = current.vertices.length / 3;
         float[] screenX = new float[vertexCount];
         float[] screenY = new float[vertexCount];
         float[] screenZ = new float[vertexCount];
-        float[] input = new float[4];
-        float[] output = new float[4];
+        // Parts that are pulled apart are tapped where they are drawn.
+        float[] apart = partsApart() ? presentationExplodeOffsets(current) : null;
+        int[] owner = apart == null ? null : new int[vertexCount];
+        if (owner != null) for (int part = 0; part < current.parts.length; part++) {
+            int first = current.parts[part].triangleStart * 3, end = first + current.parts[part].triangleCount * 3;
+            for (int corner = first; corner < end; corner++) owner[current.triangles[corner]] = part * 3;
+        }
         for (int vertex = 0; vertex < vertexCount; vertex++) {
-            int offset = vertex * 3;
-            input[0] = current.vertices[offset];
-            input[1] = current.vertices[offset + 1];
-            input[2] = current.vertices[offset + 2];
-            input[3] = 1f;
-            Matrix.multiplyMV(output, 0, mvp, 0, input, 0);
-            if (Math.abs(output[3]) < 0.0001f) continue;
-            float inverseW = 1f / output[3];
-            float x = output[0] * inverseW;
-            float y = output[1] * inverseW;
-            screenX[vertex] = (x + 1f) * getWidth() * 0.5f;
-            screenY[vertex] = (1f - y) * getHeight() * 0.5f;
-            screenZ[vertex] = output[2] * inverseW;
+            int offset = vertex * 3, moved = owner == null ? 0 : owner[vertex];
+            float[] point = ViewCamera.onScreen(mvp, getWidth(), getHeight(),
+                    current.vertices[offset] + (apart == null ? 0f : apart[moved]),
+                    current.vertices[offset + 1] + (apart == null ? 0f : apart[moved + 1]),
+                    current.vertices[offset + 2] + (apart == null ? 0f : apart[moved + 2]));
+            screenX[vertex] = point == null ? Float.NaN : point[0];
+            screenY[vertex] = point == null ? Float.NaN : point[1];
+            screenZ[vertex] = point == null ? Float.NaN : point[2];
         }
         int best = -1;
         float bestDepth = Float.POSITIVE_INFINITY;
@@ -600,7 +586,9 @@ final class GlesViewportSurface extends GLSurfaceView {
         if (current == null) return;
         float span = Math.max(current.maxX - current.minX,
                 Math.max(current.maxY - current.minY, current.maxZ - current.minZ));
-        float scale = plate * 0.82f / Math.max(1f, span) * zoom;
+        // The picture that goes into a file shows the whole model, from the side that is on screen.
+        float yaw = camera.yaw(), pitch = camera.pitch();
+        float scale = plate * 0.82f / Math.max(1f, span);
         float mx = (current.minX + current.maxX) / 2f;
         float my = (current.minY + current.maxY) / 2f;
         float mz = (current.minZ + current.maxZ) / 2f;
@@ -610,27 +598,22 @@ final class GlesViewportSurface extends GLSurfaceView {
         float[] z = new float[vertexCount];
         for (int vertex = 0; vertex < vertexCount; vertex++) {
             int offset = vertex * 3;
-            float vx = current.vertices[offset] - mx;
-            float vy = current.vertices[offset + 1] - my;
-            float vz = current.vertices[offset + 2] - mz;
-            float xa = vx * (float) Math.cos(yaw) - vy * (float) Math.sin(yaw);
-            float ya = vx * (float) Math.sin(yaw) + vy * (float) Math.cos(yaw);
-            float za = vz * (float) Math.cos(pitch) - ya * (float) Math.sin(pitch);
-            float yb = ya * (float) Math.cos(pitch) + vz * (float) Math.sin(pitch);
+            float[] seen = ViewCamera.seenFrom(yaw, pitch, current.vertices[offset] - mx, current.vertices[offset + 1] - my, current.vertices[offset + 2] - mz);
             // A mild perspective term keeps the thumbnail from looking like
             // a flat orthographic CAD export while remaining stable for very
             // large or very small imported meshes.
-            float perspective = clamp(1f - za / Math.max(1f, span * 3.5f), 0.82f, 1.18f);
-            x[vertex] = cx + xa * scale * perspective + panX;
-            y[vertex] = cy - yb * scale * perspective + panY - plate * 0.03f;
-            z[vertex] = za;
+            float perspective = clamp(1f + seen[2] / Math.max(1f, span * 3.5f), 0.82f, 1.18f);
+            x[vertex] = cx + seen[0] * scale * perspective;
+            y[vertex] = cy - seen[1] * scale * perspective - plate * 0.03f;
+            z[vertex] = seen[2];
         }
         int triangleCount = current.triangles.length / 3;
         int stride = meshRenderStride(current);
         ArrayList<Integer> order = new ArrayList<>();
         for (int triangle = 0; triangle < triangleCount; triangle += stride)
             if (renderableTriangle(current, triangle)) order.add(triangle);
-        order.sort((a, b) -> Float.compare(avgDepth(z, current.triangles, b), avgDepth(z, current.triangles, a)));
+        // The nearest is painted last.
+        order.sort((a, b) -> Float.compare(avgDepth(z, current.triangles, a), avgDepth(z, current.triangles, b)));
         paint.setStyle(Paint.Style.FILL);
         for (int triangle : order) {
             int offset = triangle * 3;
@@ -652,12 +635,9 @@ final class GlesViewportSurface extends GLSurfaceView {
             // vertices, then use a small three-point studio rig. The values
             // intentionally mirror the GLES fragment shader closely enough
             // that an archive/BYOK reference does not suddenly become flat.
-            float nxa = nx * (float) Math.cos(yaw) - ny * (float) Math.sin(yaw);
-            float nya = nx * (float) Math.sin(yaw) + ny * (float) Math.cos(yaw);
-            float nza = nz * (float) Math.cos(pitch) - nya * (float) Math.sin(pitch);
-            float nyb = nya * (float) Math.cos(pitch) + nz * (float) Math.sin(pitch);
-            float key = Math.max(0f, nxa * -0.42f + nyb * 0.56f + nza * 0.96f);
-            float fill = Math.max(0f, nxa * 0.72f + nyb * -0.30f + nza * 0.58f);
+            float[] faces = ViewCamera.seenFrom(yaw, pitch, nx, ny, nz);
+            float key = Math.max(0f, faces[0] * -0.42f + faces[1] * 0.56f + faces[2] * 0.96f);
+            float fill = Math.max(0f, faces[0] * 0.72f + faces[1] * -0.30f + faces[2] * 0.58f);
             Path path = new Path();
             path.moveTo(x[a], y[a]);
             path.lineTo(x[b], y[b]);
@@ -691,16 +671,20 @@ final class GlesViewportSurface extends GLSurfaceView {
         return (depth[triangles[offset]] + depth[triangles[offset + 1]] + depth[triangles[offset + 2]]) / 3f;
     }
 
+    /** The middle of the fingers that stay: one that is lifted is still in the event that says so. */
     private static float focusX(MotionEvent event) {
+        int lifted = event.getActionMasked() == MotionEvent.ACTION_POINTER_UP ? event.getActionIndex() : -1;
         float value = 0f;
-        for (int index = 0; index < event.getPointerCount(); index++) value += event.getX(index);
-        return value / Math.max(1, event.getPointerCount());
+        for (int index = 0; index < event.getPointerCount(); index++) if (index != lifted) value += event.getX(index);
+        return value / Math.max(1, event.getPointerCount() - (lifted < 0 ? 0 : 1));
     }
 
+    /** The middle of the fingers that stay: one that is lifted is still in the event that says so. */
     private static float focusY(MotionEvent event) {
+        int lifted = event.getActionMasked() == MotionEvent.ACTION_POINTER_UP ? event.getActionIndex() : -1;
         float value = 0f;
-        for (int index = 0; index < event.getPointerCount(); index++) value += event.getY(index);
-        return value / Math.max(1, event.getPointerCount());
+        for (int index = 0; index < event.getPointerCount(); index++) if (index != lifted) value += event.getY(index);
+        return value / Math.max(1, event.getPointerCount() - (lifted < 0 ? 0 : 1));
     }
 
     private static boolean inside(float x, float y, float ax, float ay, float bx, float by, float cx, float cy) {
@@ -710,8 +694,12 @@ final class GlesViewportSurface extends GLSurfaceView {
         return (ab >= 0f && bc >= 0f && ca >= 0f) || (ab <= 0f && bc <= 0f && ca <= 0f);
     }
 
-    private void buildMvp(int width, int height, boolean topDown, float[] output) {
+    /** What the camera has to frame now. */
+    private ViewCamera.Subject subject(int width, int height, boolean topDown) {
         float aspect = Math.max(0.1f, width / (float) Math.max(1, height));
+        ViewCamera.Subject subject = new ViewCamera.Subject();
+        subject.width = width;
+        subject.height = height;
         // Imported and generated meshes retain their real build-volume
         // coordinates; their origin is not guaranteed to be the plate
         // centre. Aim the initial camera at the model bounds so a valid part
@@ -725,13 +713,17 @@ final class GlesViewportSurface extends GLSurfaceView {
         // viewport even though the model itself is correctly positioned.
         MeshModel framing = (machineStudy || (presentationMode && !cleanPresentation)) && referencePresentationModel != null
                 ? referencePresentationModel : current;
-        float targetX = sceneCenterX(framing) - panX / Math.max(1f, width) * bedX;
-        float targetY = sceneCenterY(framing) + panY / Math.max(1f, height) * bedY;
         float targetZ = sceneCenterZ(framing);
-        float[] view = new float[16];
-        float[] projection = new float[16];
+        subject.centerX = sceneCenterX(framing);
+        subject.centerY = sceneCenterY(framing);
+        subject.centerZ = targetZ;
+        subject.topDown = topDown;
         if (topDown) {
-            Matrix.setLookAtM(view, 0, targetX, targetY, 420f, targetX, targetY, 0f, 0f, 1f, 0f);
+            Slicer.Result paths = result;
+            int layer = selectedLayer;
+            float[] move = ViewCamera.fileToModel(current, bedX, bedY), box = paths == null ? null : paths.pathBounds();
+            if (box != null) subject.paths = new float[]{box[0] + move[0], box[1] + move[1], box[2] + move[0], box[3] + move[1]};
+            if (paths != null && layer >= 0 && layer < paths.layers.size()) subject.pathZ = paths.layers.get(layer).z + move[2];
         } else {
             // Frame the actual subject, not the full 180 mm machine volume.
             // This keeps a small imported part legible while the bed/grid
@@ -781,25 +773,18 @@ final class GlesViewportSurface extends GLSurfaceView {
             float frameScale = machineStudy ? 6.85f : 3.35f;
             float frameMax = machineStudy ? 920f : 620f;
             float frameMin = cleanPresentation ? 12f : 92f;
-            float distance = (framing == null ? fallbackDistance : clamp(span * frameScale, frameMin, frameMax))
-                    / Math.max(0.45f, zoom);
-            float horizontal = distance * (float) Math.cos(pitch);
-            float eyeX = targetX + (float) Math.sin(yaw) * horizontal;
-            float eyeY = targetY + (float) Math.cos(yaw) * horizontal;
-            float eyeZ = targetZ + (float) Math.sin(pitch) * distance;
+            subject.distance = framing == null ? fallbackDistance : clamp(span * frameScale, frameMin, frameMax);
             // The reference-study focal point belongs only to the standalone
             // machine view. Hero must look directly at the imported object's
             // own centre, especially for compact or small-unit OBJ sources.
-            float lookAtZ = presentationMode && !cleanPresentation
+            subject.lookAtZ = presentationMode && !cleanPresentation
                     ? (machineStudy ? STUDY_CAMERA_TARGET_Z : Math.max(targetZ, buildZ * 0.34f)) : targetZ;
-            Matrix.setLookAtM(view, 0, eyeX, eyeY, eyeZ, targetX, targetY, lookAtZ, 0f, 0f, 1f);
         }
         // A portrait phone has a much narrower horizontal field of view than
         // the supplied desktop composition. Give the standalone study a
         // modestly wider lens so the gantry does not become a crop artifact.
-        float fieldOfView = machineStudy && aspect < 0.85f ? 49f : 42f;
-        Matrix.perspectiveM(projection, 0, fieldOfView, aspect, 0.2f, 6_000f);
-        Matrix.multiplyMM(output, 0, projection, 0, view, 0);
+        subject.fieldOfView = machineStudy && aspect < 0.85f ? 49f : 42f;
+        return subject;
     }
 
     private float sceneCenterX(MeshModel value) {
@@ -932,6 +917,8 @@ final class GlesViewportSurface extends GLSurfaceView {
         private int machineSolidVertexCount;
         private float machineAnchorX = Float.NaN;
         private float machineAnchorY = Float.NaN;
+        private float machineBedX;
+        private float machineBedY;
         private boolean machinePresentationMode;
         private boolean machineCleanPresentation;
         private MeshModel machineModel;
@@ -1007,7 +994,7 @@ final class GlesViewportSurface extends GLSurfaceView {
         @Override public void onSurfaceChanged(javax.microedition.khronos.opengles.GL10 unused, int width, int height) {
             GLES20.glViewport(0, 0, Math.max(1, width), Math.max(1, height));
             if (machineStudy && height > 0) {
-                yaw = width / (float) height < 0.85f ? STUDY_PORTRAIT_YAW : 0.70f;
+                camera.turn(width / (float) height < 0.85f ? STUDY_PORTRAIT_YAW : 0.70f);
             }
         }
 
@@ -1018,8 +1005,7 @@ final class GlesViewportSurface extends GLSurfaceView {
             // clean depth buffer so the presentation surface never changes
             // the model's draw ordering.
             GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT);
-            float[] mvp = new float[16];
-            buildMvp(getWidth(), getHeight(), toolpathOnly, mvp);
+            float[] mvp = camera.matrix(subject(getWidth(), getHeight(), toolpathOnly));
             MeshModel current = model;
             MeshModel machineFrame = (machineStudy || (presentationMode && !cleanPresentation)) && referenceMachineModel != null
                     ? referenceMachineModel : current;
@@ -1027,10 +1013,13 @@ final class GlesViewportSurface extends GLSurfaceView {
             float anchorY = sceneCenterY(machineFrame);
             if (!finite(machineAnchorX) || Math.abs(anchorX - machineAnchorX) > 0.01f
                     || Math.abs(anchorY - machineAnchorY) > 0.01f
+                    || machineBedX != bedX || machineBedY != bedY
                     || machinePresentationMode != presentationMode
                     || machineCleanPresentation != cleanPresentation || machineModel != current) {
                 machineAnchorX = anchorX;
                 machineAnchorY = anchorY;
+                machineBedX = bedX;
+                machineBedY = bedY;
                 machinePresentationMode = presentationMode;
                 machineCleanPresentation = cleanPresentation;
                 machineModel = current;
@@ -1120,8 +1109,7 @@ final class GlesViewportSurface extends GLSurfaceView {
             ByteBuffer bytes = ByteBuffer.allocateDirect(drawnTriangles * 3 * 7 * 4).order(ByteOrder.nativeOrder());
             FloatBuffer buffer = bytes.asFloatBuffer();
             float[] creaseNormals = displayNormals(value);
-            float[] explode = explodedPresentation && cleanPresentation && !machineStudy
-                    ? presentationExplodeOffsets(value) : null;
+            float[] explode = partsApart() ? presentationExplodeOffsets(value) : null;
             for (int triangle = 0; triangle < triangleCount; triangle += stride) {
                 if (!renderableTriangle(value, triangle)) continue;
                 int offset = triangle * 3;
@@ -1273,15 +1261,8 @@ final class GlesViewportSurface extends GLSurfaceView {
         }
 
         private void drawMesh(MeshModel value, float[] mvp) {
-            // The immersive Hero view is an object study, not a placement
-            // verdict. Imported CAD/STL files commonly use a centred origin
-            // (for example X=-84..84 for a 169 mm chassis), while the print
-            // preparation path intentionally evaluates the leveled model
-            // against the real build-volume coordinates. Do not let that
-            // source-coordinate convention flatten a valid presentation into
-            // the warning-gray material; Machine/Prepare views still expose
-            // the true out-of-volume state.
-            boolean placementWarning = !cleanPresentation && outsideBuildVolume(value);
+            // Grey says that the model is larger than the printer. The Hero view is an object study and never says it.
+            boolean placementWarning = !cleanPresentation && !ViewCamera.fits(value, bedX, bedY, buildZ);
             drawMeshBuffer(meshBuffer, meshVertexCount, mvp, selectedPart,
                     placementWarning ? 1 : 0, 0);
         }
@@ -1351,14 +1332,15 @@ final class GlesViewportSurface extends GLSurfaceView {
                                   float r, float g, float b, float a, float[] mvp) {
             if (segments == null || segments.isEmpty()) return;
             int count = Math.min(MAX_TOOLPATH_SEGMENTS, segments.size());
+            float[] move = ViewCamera.fileToModel(model, bedX, bedY);
             ByteBuffer bytes = ByteBuffer.allocateDirect(count * 2 * 7 * 4).order(ByteOrder.nativeOrder());
             FloatBuffer buffer = bytes.asFloatBuffer();
             int written = 0;
             for (int index = 0; index < count; index++) {
                 Slicer.Segment segment = segments.get(index);
                 if (segment == null || segment.a == null || segment.b == null) continue;
-                putLineVertex(buffer, segment.a.x, segment.a.y, z, r, g, b, a);
-                putLineVertex(buffer, segment.b.x, segment.b.y, z, r, g, b, a);
+                putLineVertex(buffer, segment.a.x + move[0], segment.a.y + move[1], z + move[2], r, g, b, a);
+                putLineVertex(buffer, segment.b.x + move[0], segment.b.y + move[1], z + move[2], r, g, b, a);
                 written += 2;
             }
             buffer.flip();
@@ -1871,12 +1853,6 @@ final class GlesViewportSurface extends GLSurfaceView {
         float[] output = new float[values.size()];
         for (int index = 0; index < values.size(); index++) output[index] = values.get(index);
         return output;
-    }
-
-    private boolean outsideBuildVolume(MeshModel value) {
-        return value.minX < -0.01f || value.maxX > bedX + 0.01f
-                || value.minY < -0.01f || value.maxY > bedY + 0.01f
-                || value.minZ < -0.01f || value.maxZ > buildZ + 0.01f;
     }
 
     private static final String BACKDROP_VERTEX_SHADER =

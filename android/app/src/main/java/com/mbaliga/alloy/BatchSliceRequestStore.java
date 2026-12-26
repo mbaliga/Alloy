@@ -73,7 +73,7 @@ public final class BatchSliceRequestStore {
             try {
                 encodedPlates.put(encodePlate(new PlateStore.Plate(plate.index, plate.name, cachedUris, names,
                         plate.scale, plate.rotationDegrees, plate.tiltXDegrees, plate.tiltYDegrees,
-                        plate.selectedPart, plate.partTransforms)));
+                        plate.selectedPart, plate.partTransforms, plate.geometryRepairEnabled, plate.packingWidth)));
             } catch (Exception error) {
                 throw new IOException("Batch plate could not be encoded", error);
             }
@@ -181,7 +181,8 @@ public final class BatchSliceRequestStore {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             ArrayList<PlateStore.Plate> sorted = new ArrayList<>();
-            for (PlateStore.Plate plate : plates) if (plate != null) sorted.add(plate);
+            // An empty plate is no part of the job, so a new one leaves the results of the others as they are.
+            for (PlateStore.Plate plate : plates) if (plate != null && !plate.uris.isEmpty()) sorted.add(plate);
             Collections.sort(sorted, Comparator.comparingInt(value -> value.index));
             updateInt(digest, sorted.size());
             for (PlateStore.Plate plate : sorted) {
@@ -193,7 +194,9 @@ public final class BatchSliceRequestStore {
                 }
                 updateFloat(digest, plate.scale); updateFloat(digest, plate.rotationDegrees);
                 updateFloat(digest, plate.tiltXDegrees); updateFloat(digest, plate.tiltYDegrees);
-                updateInt(digest, plate.selectedPart); updateInt(digest, plate.partTransforms.size());
+                // Which part is selected is where the person looks, not what is printed.
+                updateFloat(digest, plate.packingWidth); updateInt(digest, plate.geometryRepairEnabled ? 1 : 0);
+                updateInt(digest, plate.partTransforms.size());
                 for (MeshModel.PartTransform transform : plate.partTransforms) {
                     if (transform == null) throw new IOException("Batch part transform is missing");
                     updateFloat(digest, transform.scale); updateFloat(digest, transform.rotationDegrees);
@@ -232,7 +235,9 @@ public final class BatchSliceRequestStore {
         return new JSONObject().put("index", plate.index).put("name", boundedText(plate.name)).put("uris", uris)
                 .put("names", names).put("scale", plate.scale).put("rotation", plate.rotationDegrees)
                 .put("tilt_x", plate.tiltXDegrees).put("tilt_y", plate.tiltYDegrees)
-                .put("selected_part", plate.selectedPart).put("part_transforms", transforms);
+                .put("selected_part", plate.selectedPart).put("part_transforms", transforms)
+                .put("geometry_repair", plate.geometryRepairEnabled)
+                .put("packing_width", plate.packingWidth);
     }
 
     private static PlateStore.Plate parsePlate(JSONObject value) throws IOException, JSONException {
@@ -241,7 +246,7 @@ public final class BatchSliceRequestStore {
         String name = boundedText(value.getString("name"));
         JSONArray uriValues = value.getJSONArray("uris");
         JSONArray nameValues = value.getJSONArray("names");
-        if (uriValues.length() <= 0 || uriValues.length() > 32 || nameValues.length() != uriValues.length())
+        if (uriValues.length() <= 0 || uriValues.length() > PlateStore.MAX_MODELS || nameValues.length() != uriValues.length())
             throw new IOException("Batch plate sources are invalid");
         ArrayList<Uri> uris = new ArrayList<>(); ArrayList<String> names = new ArrayList<>();
         for (int item = 0; item < uriValues.length(); item++) {
@@ -252,7 +257,7 @@ public final class BatchSliceRequestStore {
         JSONArray transformValues = value.optJSONArray("part_transforms");
         ArrayList<MeshModel.PartTransform> transforms = new ArrayList<>();
         if (transformValues != null) {
-            if (transformValues.length() > 32) throw new IOException("Batch transform list is too large");
+            if (transformValues.length() > PlateStore.MAX_PART_TRANSFORMS) throw new IOException("Batch transform list is too large");
             for (int item = 0; item < transformValues.length(); item++) {
                 JSONObject transform = transformValues.getJSONObject(item);
                 transforms.add(new MeshModel.PartTransform(number(transform, "scale", 1f, 0.1f, 10f),
@@ -266,7 +271,8 @@ public final class BatchSliceRequestStore {
         return new PlateStore.Plate(index, name, uris, names,
                 number(value, "scale", 1f, MeshModel.MIN_MODEL_SCALE, MeshModel.MAX_MODEL_SCALE), number(value, "rotation", 0f, -360f, 360f),
                 number(value, "tilt_x", 0f, -360f, 360f), number(value, "tilt_y", 0f, -360f, 360f),
-                selectedPart, transforms);
+                selectedPart, transforms, value.optBoolean("geometry_repair", false),
+                value.has("packing_width") ? number(value, "packing_width", 0f, 0f, 5000f) : 0f);
     }
 
     private static void validateCachedSources(File filesDir, PlateStore.Plate plate) throws IOException {
@@ -284,7 +290,7 @@ public final class BatchSliceRequestStore {
         }
     }
 
-    private static JSONObject encodeConfig(Slicer.Config config) throws Exception {
+    static JSONObject encodeConfig(Slicer.Config config) throws Exception {
         return new JSONObject().put("layer_height", config.layerHeight).put("first_layer_height", config.firstLayerHeight)
                 .put("nozzle", config.nozzle).put("filament_diameter", config.filamentDiameter).put("infill", config.infill)
                 .put("bed_x", config.bedX).put("bed_y", config.bedY).put("bed_z", config.bedZ)
@@ -301,7 +307,7 @@ public final class BatchSliceRequestStore {
                 .put("native_settings", NativeSettings.encode(config.nativeSettings));
     }
 
-    private static Slicer.Config parseConfig(JSONObject value) throws IOException, JSONException {
+    static Slicer.Config parseConfig(JSONObject value) throws IOException, JSONException {
         Slicer.Config config = new Slicer.Config();
         config.layerHeight = number(value, "layer_height", config.layerHeight, 0.001f, 2f);
         config.firstLayerHeight = number(value, "first_layer_height", config.firstLayerHeight, 0.001f, 2f);

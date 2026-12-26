@@ -7,16 +7,27 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
+import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 
 /** Bounded structure check for the package that leaves the phone. */
 public final class GcodePackageValidator {
     private static final long MAX_ENTRY_BYTES = 128L * 1024L * 1024L;
     private static final long MAX_PACKAGE_BYTES = 256L * 1024L * 1024L;
+    /** Unpacked, without the mesh, which has a limit of its own. */
+    private static final long MAX_UNPACKED_BYTES = 256L * 1024L * 1024L;
     private static final long MAX_VALIDATION_TEXT_BYTES = 4L * 1024L * 1024L;
+    private static final String OBJECT_MODEL = "3D/Objects/object_1.model";
+    /** Room for the largest mesh the app opens: a triangle with three corners of its own takes under 256 bytes of text. */
+    private static final long MAX_OBJECT_MODEL_BYTES = MeshModel.MAX_TRIANGLES * 256L;
+    private static final String[] OBJECT_MODEL_PARTS = {"<model", "<resources", "<object", "<mesh", "<vertices", "<triangles", "<build"};
     private static final long MAX_THUMBNAIL_BYTES = 1L * 1024L * 1024L;
     private static final int MAX_ENTRY_COUNT = 4096;
     private GcodePackageValidator() { }
@@ -66,12 +77,13 @@ public final class GcodePackageValidator {
         if (file == null || !file.isFile() || file.length() <= 0) throw new IOException("Package is missing or empty");
         if (file.length() > MAX_PACKAGE_BYTES) throw new IOException("Package exceeds the 256 MB limit");
         Set<String> names = new HashSet<>();
+        Map<String, ZipEntry> read = new HashMap<>();
         Set<String> required = new HashSet<>();
         required.add("[Content_Types].xml");
         required.add("_rels/.rels");
         required.add("3D/_rels/3dmodel.model.rels");
         required.add("3D/3dmodel.model");
-        required.add("3D/Objects/object_1.model");
+        required.add(OBJECT_MODEL);
         required.add("Metadata/plate_1.gcode");
         required.add("Metadata/plate_1.json");
         required.add("Metadata/slice_info.config");
@@ -93,38 +105,43 @@ public final class GcodePackageValidator {
                     throw new IOException("Package contains an unsafe or duplicate ZIP entry");
                 long entryBytes = 0L;
                 boolean gcodeEntry = "Metadata/plate_1.gcode".equals(name);
+                boolean objectEntry = OBJECT_MODEL.equals(name);
                 boolean md5Entry = "Metadata/plate_1.gcode.md5".equals(name);
                 boolean pngEntry = name.toLowerCase(java.util.Locale.US).endsWith(".png");
                 byte[] pngHeader = pngEntry ? new byte[8] : null;
                 int pngHeaderBytes = 0;
-                StringBuilder text = !gcodeEntry && isTextEntry(name) ? new StringBuilder() : null;
+                StringBuilder text = !gcodeEntry && !objectEntry && isTextEntry(name) ? new StringBuilder() : null;
+                TextSearch objectModel = objectEntry ? new TextSearch(OBJECT_MODEL_PARTS) : null;
                 GcodeSafetyValidator.Stream gcodeScanner = gcodeEntry
                         ? new GcodeSafetyValidator.Stream(safetyConfig) : null;
                 MessageDigest gcodeDigest = gcodeEntry ? md5Digest() : null;
-                int read;
-                while ((read = zip.read(buffer)) != -1) {
-                    entryBytes += read;
-                    total += read;
-                    if (entryBytes > MAX_ENTRY_BYTES || total > MAX_PACKAGE_BYTES)
+                int count;
+                while ((count = zip.read(buffer)) != -1) {
+                    entryBytes += count;
+                    if (!objectEntry) total += count;
+                    if (entryBytes > (objectEntry ? MAX_OBJECT_MODEL_BYTES : MAX_ENTRY_BYTES) || total > MAX_UNPACKED_BYTES)
                         throw new IOException("Package decompression limit exceeded");
+                    if (objectEntry) objectModel.accept(buffer, count);
                     if (pngEntry) {
                         if (entryBytes > MAX_THUMBNAIL_BYTES)
                             throw new IOException("Package thumbnail exceeds the 1 MB validation limit");
-                        int copy = Math.min(read, pngHeader.length - pngHeaderBytes);
+                        int copy = Math.min(count, pngHeader.length - pngHeaderBytes);
                         if (copy > 0) {
                             System.arraycopy(buffer, 0, pngHeader, pngHeaderBytes, copy);
                             pngHeaderBytes += copy;
                         }
                     }
                     if (gcodeEntry) {
-                        gcodeScanner.accept(buffer, 0, read);
-                        gcodeDigest.update(buffer, 0, read);
+                        gcodeScanner.accept(buffer, 0, count);
+                        gcodeDigest.update(buffer, 0, count);
                     } else if (text != null) {
                         if (entryBytes > MAX_VALIDATION_TEXT_BYTES)
                             throw new IOException("Package text metadata exceeds the 4 MB validation limit");
-                        text.append(new String(buffer, 0, read, StandardCharsets.UTF_8));
+                        text.append(new String(buffer, 0, count, StandardCharsets.UTF_8));
                     }
                 }
+                // Reading to its end has filled in the size and the checksum.
+                read.put(name, entry);
                 if (pngEntry && !isPng(pngHeader, pngHeaderBytes))
                     throw new IOException("Package thumbnail is not a PNG: " + name);
                 if (required.contains(name)) {
@@ -138,7 +155,7 @@ public final class GcodePackageValidator {
                     if (text != null && "_rels/.rels".equals(name)) validateRootRelationships(text.toString());
                     if (text != null && "3D/_rels/3dmodel.model.rels".equals(name)) validateModelRelationships(text.toString());
                     if (text != null && "3D/3dmodel.model".equals(name)) validatePackageModel(text.toString());
-                    if (text != null && "3D/Objects/object_1.model".equals(name)) validateObjectModel(text.toString());
+                    if (objectEntry) validateObjectModel(objectModel);
                     if (text != null && "Metadata/plate_1.json".equals(name))
                         validateMetadata(text.toString(), physicalPrintBoundary, a1MiniNoSupportPilot);
                     if (text != null && "Metadata/slice_info.config".equals(name)) validateConfig(text.toString());
@@ -157,6 +174,29 @@ public final class GcodePackageValidator {
         if (expectedGcodeMd5 != null && (!expectedGcodeMd5.matches("[0-9a-fA-F]{32}")
                 || actualGcodeMd5 == null || !expectedGcodeMd5.equalsIgnoreCase(actualGcodeMd5)))
             throw new IOException("Package G-code MD5 does not match its toolpath");
+        checkDirectory(file, read);
+    }
+
+    /**
+     * Other apps open a ZIP through the list at its end, not from the front as above. After a file has been written over a longer one that
+     * list can still be the old one, and then the package is damaged for everybody else.
+     */
+    private static void checkDirectory(File file, Map<String, ZipEntry> read) throws IOException {
+        try (ZipFile zip = new ZipFile(file)) {
+            int listed = 0;
+            for (Enumeration<? extends ZipEntry> entries = zip.entries(); entries.hasMoreElements(); listed++) {
+                ZipEntry entry = entries.nextElement(), found = read.get(entry.getName());
+                if (found == null || found.getSize() != entry.getSize() || found.getCrc() != entry.getCrc())
+                    throw new IOException("Package is damaged: its list of files does not match what is in it");
+            }
+            if (listed != read.size()) throw new IOException("Package is damaged: its list of files does not match what is in it");
+        } catch (java.util.zip.ZipException error) {
+            throw new IOException("Package is damaged: its list of files cannot be read", error);
+        }
+    }
+
+    private static void validateObjectModel(TextSearch text) throws IOException {
+        if (!text.foundAll()) throw new IOException("Package related object model is structurally incomplete");
     }
 
     private static boolean isTextEntry(String name) {
@@ -206,11 +246,49 @@ public final class GcodePackageValidator {
             throw new IOException("Package 3D model wrapper is structurally incomplete");
     }
 
-    private static void validateObjectModel(String model) throws IOException {
-        if (!model.contains("<model") || !model.contains("<resources") || !model.contains("<object")
-                || !model.contains("<mesh") || !model.contains("<vertices") || !model.contains("<triangles")
-                || !model.contains("<build"))
-            throw new IOException("Package related object model is structurally incomplete");
+    /** Looks for a few words in a text that is too long to hold, chunk by chunk. */
+    private static final class TextSearch {
+        private final byte[][] words;
+        private final boolean[] found;
+        private final int longest;
+        private byte[] tail = new byte[0];
+        private int missing;
+
+        TextSearch(String... wanted) {
+            words = new byte[wanted.length][];
+            found = new boolean[wanted.length];
+            missing = wanted.length;
+            int length = 0;
+            for (int index = 0; index < wanted.length; index++) {
+                words[index] = wanted[index].getBytes(StandardCharsets.US_ASCII);
+                length = Math.max(length, words[index].length);
+            }
+            longest = length;
+        }
+
+        void accept(byte[] chunk, int length) {
+            if (missing == 0 || length == 0) return;
+            // A word can be cut in two by the end of the last chunk.
+            byte[] text = Arrays.copyOf(tail, tail.length + length);
+            System.arraycopy(chunk, 0, text, tail.length, length);
+            for (int word = 0; word < words.length; word++) {
+                if (found[word] || !contains(text, words[word])) continue;
+                found[word] = true;
+                missing--;
+            }
+            tail = Arrays.copyOfRange(text, Math.max(0, text.length - longest + 1), text.length);
+        }
+
+        boolean foundAll() { return missing == 0; }
+
+        private static boolean contains(byte[] text, byte[] word) {
+            search:
+            for (int start = 0; start <= text.length - word.length; start++) {
+                for (int index = 0; index < word.length; index++) if (text[start + index] != word[index]) continue search;
+                return true;
+            }
+            return false;
+        }
     }
 
     private static void validateMetadata(String metadata, boolean physicalPrintBoundary,

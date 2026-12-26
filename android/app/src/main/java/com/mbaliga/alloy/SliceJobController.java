@@ -49,8 +49,8 @@ public final class SliceJobController {
                     postIfActive(jobId, () -> callback.onProgress(jobId, percent, phase));
                 });
                 postIfActive(jobId, () -> callback.onComplete(jobId, result));
-            } catch (Exception error) {
-                postIfActive(jobId, () -> callback.onFailure(jobId, error));
+            } catch (Exception | OutOfMemoryError error) {
+                postIfActive(jobId, () -> callback.onFailure(jobId, JobFailure.asException(error)));
             }
         });
         return jobId;

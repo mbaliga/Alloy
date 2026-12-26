@@ -199,6 +199,25 @@ public final class ModelHistoryStore {
         saveDocuments(documents);
     }
 
+    /** As PlateStore.fillPackingWidth, for the steps back and forth. */
+    public synchronized void fillPackingWidth(float width) { inEveryStep(plate -> plate.packedFor(width)); }
+
+    /** As PlateStore.readdress, for the steps back and forth: a file that moved is no other model, so they stay. */
+    public synchronized void readdress(java.util.Map<String, android.net.Uri> moved) { inEveryStep(plate -> plate.readdressed(moved)); }
+
+    private void inEveryStep(java.util.function.Function<PlateStore.Plate, PlateStore.Plate> change) {
+        ArrayList<Document> documents = readDocuments();
+        boolean changed = false;
+        for (Document document : documents) for (int index = 0; index < document.entries.size(); index++) {
+            Entry entry = document.entries.get(index);
+            PlateStore.Plate now = change.apply(entry.plate);
+            if (now == entry.plate) continue;
+            document.entries.set(index, new Entry(now, entry.label, entry.at));
+            changed = true;
+        }
+        if (changed) saveDocuments(documents);
+    }
+
     private static void resetInMemory(ArrayList<Document> documents, int plateIndex,
                                       PlateStore.Plate plate, String label) {
         Document document = documentFor(documents, plateIndex, true);
@@ -324,7 +343,7 @@ public final class ModelHistoryStore {
         return new PlateStore.Plate(plate.index, plate.name, new ArrayList<>(plate.uris),
                 new ArrayList<>(plate.names), plate.scale, plate.rotationDegrees, plate.tiltXDegrees,
                 plate.tiltYDegrees, plate.selectedPart, new ArrayList<>(plate.partTransforms),
-                plate.geometryRepairEnabled);
+                plate.geometryRepairEnabled, plate.packingWidth);
     }
 
     private static boolean same(PlateStore.Plate left, PlateStore.Plate right) {

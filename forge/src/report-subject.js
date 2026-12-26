@@ -6,6 +6,7 @@
 //     kind 'shell': the designed Shell and Cap; the parts are the imported assembly's parts (all but the case) or the pcb block's components
 //     kind 'case' : the parts tagged "original case" (and "keep original") of the imported assembly; the parts are all the others
 import { boxMesh, assemblyPartMesh } from './space-report.js';
+import { isLayer } from '../../packages/core/src/device.js';
 
 const encFeature = (P) => (P.features || []).find((f) => f.type === 'enclosure' && !f.suppressed);
 export const assetOf = (P) => Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly') || null;
@@ -31,7 +32,7 @@ export function gatherSubject(P, result, kind, pv) {
   const s = subjectsOf(P, result), id = s.asset, a = id ? P.assets[id] : null;
   const live = a ? a.parts.map((p, i) => ({ p, i })).filter(({ p }) => !p.deleted) : [];
   const parts = [], exact = { kind, asset: id, parts: [] };
-  const addAsm = (list) => { for (const { p, i } of list) { if (!pv || !pv.parts[i]) continue; const m = assemblyPartMesh(a, pv, i); exact.parts.push({ i: parts.length, name: p.name, part: i }); parts.push({ name: p.name, tag: p.tag || '', ...m }); } };
+  const addAsm = (list) => { for (const { p, i } of list) { if (!pv || !pv.parts[i]) continue; const m = assemblyPartMesh(a, pv, i); exact.parts.push({ i: parts.length, name: p.name, part: i }); parts.push({ name: p.name, tag: isLayer(p) ? 'board' : p.tag || '', ...m }); } };
   if (kind === 'case') {
     if (!s.case) throw new Error('no part is tagged as the original case');
     if (!pv) throw new Error('the imported model is not loaded yet');

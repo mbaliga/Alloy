@@ -17,7 +17,7 @@ public final class PreparationValidator {
 
     public static Report validate(MeshModel mesh, Slicer.Config config, ProfileCatalog.Profile profile) {
         ArrayList<String> errors = new ArrayList<>();
-        ArrayList<String> warnings = new ArrayList<>();
+        ArrayList<String> warnings = new ArrayList<>(), notes = new ArrayList<>();
         if (mesh == null) {
             errors.add("Import a model before slicing");
             return new Report(errors, warnings);
@@ -52,25 +52,37 @@ public final class PreparationValidator {
         if (config.printer == null || config.printer.trim().length() == 0
                 || config.filament == null || config.filament.trim().length() == 0)
             errors.add("Printer and material names are required");
+        HeatReview.add(config, profile, errors, warnings);
         try {
             Slicer.validate(mesh, config);
         } catch (IllegalArgumentException error) {
             if (error.getMessage() != null && !errors.contains(error.getMessage())) errors.add(error.getMessage());
         }
 
+        if (errors.isEmpty() && !BuildConfig.NATIVE_ENGINE_ENABLED) {
+            String refusal = Slicer.refusal(mesh, config);
+            if (refusal != null) errors.add(refusal);
+        }
         if (mesh.vertices.length > 0 && mesh.triangles.length > 0) {
             MeshModel.GeometryReport geometry = mesh.geometryReport();
-            if (!geometry.isWatertight()) warnings.add("Mesh health: " + geometry.summary());
+            if (geometry.hasFaults()) warnings.add("The surface of the model has " + geometry.summary() + ".");
+            if (!geometry.topologyChecked) notes.add(MeshModel.GeometryReport.NOT_CHECKED);
             addPartCollisionWarnings(mesh, warnings);
+            int floating = addFloatingPartWarnings(mesh, config.supports, warnings);
+            if (errors.isEmpty() && !BuildConfig.NATIVE_ENGINE_ENABLED) warnings.addAll(Slicer.review(mesh, config, floating));
         }
         if (profile == null) warnings.add("No packaged profile was loaded; conservative recipe defaults are active");
         else if (!profile.verified) warnings.add("The selected profile is not approved for physical printing");
+        if (!BuildConfig.NATIVE_ENGINE_ENABLED) {
+            String missing = OfflineLimits.warning(config);
+            if (missing != null) warnings.add(missing);
+        }
         if (config.supports) {
             String supportWarning = SupportEngineStatus.preparationWarning(config);
             if (supportWarning.length() > 0) warnings.add(supportWarning);
         }
         if (config.layerHeight > config.nozzle) warnings.add("Layer height is larger than the nozzle diameter");
-        return new Report(errors, warnings);
+        return new Report(errors, warnings, notes);
     }
 
     /**
@@ -81,11 +93,17 @@ public final class PreparationValidator {
      */
     private static void addPartCollisionWarnings(MeshModel mesh, ArrayList<String> warnings) {
         if (mesh.parts == null || mesh.parts.length < 2) return;
+        MeshModel.PartBounds[] bounds = new MeshModel.PartBounds[mesh.parts.length];
+        for (int part = 0; part < bounds.length; part++) bounds[part] = mesh.partBounds(part);
+        ShellNesting nesting = null;
+        int[] bodies = PartBodies.of(mesh);
         int added = 0;
         for (int left = 0; left < mesh.parts.length; left++) {
-            MeshModel.PartBounds leftBounds = mesh.partBounds(left);
             for (int right = left + 1; right < mesh.parts.length; right++) {
-                if (!leftBounds.intersects(mesh.partBounds(right), COLLISION_CLEARANCE_MM)) continue;
+                if (bodies[left] == bodies[right] || !bounds[left].intersects(bounds[right], COLLISION_CLEARANCE_MM)) continue;
+                if (nesting == null) nesting = nesting(mesh);
+                // The hollow in a part is not another part that is in its way.
+                if (nesting.isVoid(left) && nesting.around(left) == right || nesting.isVoid(right) && nesting.around(right) == left) continue;
                 warnings.add("Potential part collision: " + mesh.parts[left].name + " ↔ "
                         + mesh.parts[right].name + " · inspect placement or auto-arrange");
                 if (++added >= MAX_COLLISION_WARNINGS) {
@@ -97,6 +115,29 @@ public final class PreparationValidator {
         }
     }
 
+    private static int addFloatingPartWarnings(MeshModel mesh, boolean supports, ArrayList<String> warnings) {
+        if (mesh.parts == null || mesh.parts.length < 2) return 0;
+        float[] heights = PartPlacement.heightsInTheAir(mesh);
+        int floating = 0;
+        for (int part = 0; part < heights.length; part++) {
+            if (heights[part] == 0f || ++floating > MAX_COLLISION_WARNINGS) continue;
+            warnings.add(String.format(Locale.US, supports ? "%s starts %.1f mm above the bed, on support alone. If it should stand on the bed, auto-arrange the parts."
+                            : "%s starts %.1f mm above the bed with nothing under it, so it would be printed in the air. Auto-arrange the parts, or turn supports on.",
+                    mesh.parts[part].name, heights[part]));
+        }
+        if (floating > MAX_COLLISION_WARNINGS) warnings.add((floating - MAX_COLLISION_WARNINGS) + " more parts have nothing under them");
+        return floating;
+    }
+
+    private static ShellNesting nesting(MeshModel mesh) {
+        int[][] shells = new int[mesh.parts.length][];
+        for (int part = 0; part < shells.length; part++) {
+            shells[part] = new int[mesh.parts[part].triangleCount];
+            for (int index = 0; index < shells[part].length; index++) shells[part][index] = mesh.parts[part].triangleStart + index;
+        }
+        return new ShellNesting(mesh.vertices, mesh.triangles, shells);
+    }
+
     private static boolean finite(float value) {
         return !Float.isNaN(value) && !Float.isInfinite(value);
     }
@@ -105,9 +146,15 @@ public final class PreparationValidator {
         public final ArrayList<String> errors;
         public final ArrayList<String> warnings;
 
-        Report(ArrayList<String> errors, ArrayList<String> warnings) {
+        /** Good to know, and nothing to decide. */
+        public final ArrayList<String> notes;
+
+        Report(ArrayList<String> errors, ArrayList<String> warnings) { this(errors, warnings, new ArrayList<>()); }
+
+        Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes) {
             this.errors = errors;
             this.warnings = warnings;
+            this.notes = notes;
         }
 
         public boolean isReady() { return errors.isEmpty(); }
@@ -122,6 +169,10 @@ public final class PreparationValidator {
                 if (output.length() > 0) output.append('\n');
                 output.append("REVIEW\n");
                 for (String warning : warnings) output.append("• ").append(warning).append('\n');
+            }
+            if (!notes.isEmpty()) {
+                output.append(output.length() == 0 ? "NOTE\n" : "\nNOTE\n");
+                for (String note : notes) output.append("• ").append(note).append('\n');
             }
             return output.length() == 0 ? "Setup passed preflight" : output.toString().trim();
         }

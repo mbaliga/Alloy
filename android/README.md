@@ -9,18 +9,18 @@ The exact owner-only immersive build command and asset policy are in
 
 The repository now contains a runnable Android application. It can:
 
-- import ASCII/binary STL, named-part OBJ, and multi-object 3MF files through the Android file picker or share sheet, including bounded ZIP bundles containing multiple mesh files and selecting multiple separate models into one lightly packed project;
+- import ASCII/binary STL, named-part OBJ, and multi-object 3MF files through the Android file picker or share sheet, including bounded ZIP bundles containing multiple mesh files and choosing or sharing several separate models at once into one lightly packed project;
 - open bundled box, box-and-lid assembly, and mounting-block examples immediately from the model library;
 - show a touch-rotatable, pinch-zoomable perspective model scene with an A1 Mini build-volume presentation envelope, named 3MF parts and disconnected STL solids available in a visual Parts focus view;
 - inspect mesh health and run a conservative, reversible repair pass that removes degenerate/duplicate facets, welds near-duplicate vertices and normalizes closed-component winding;
 - materialize imported model sources into a bounded, SHA-256-addressed app-private cache so saved plates reopen offline when a browser/cloud document grant disappears, and keep a newest-first **Recent on this phone** shelf in Model Atlas for one-tap offline reopen;
-- auto-arrange multi-part assemblies with deterministic, clearance-aware 0/90° XY packing, use bounded axis-aligned auto-orientation for tall or awkward parts, then fine-tune individual parts with persisted placement and orientation;
+- auto-arrange multi-part assemblies with deterministic, clearance-aware 0/90° XY packing, use bounded axis-aligned auto-orientation for tall or awkward parts, then fine-tune individual parts with persisted placement and orientation; parts that are only pieces of one solid, as models with several materials have them, stay together;
 - duplicate current models into bounded arrays or mirror them across the X/Y footprint centreline as validated, undoable geometry edits;
 - prepare assemblies with persisted global scale/X/Y tilt/Z-rotation plus per-part scale, tilt, Z-rotation and X/Y placement on the bed;
-- calibrate unitless STL/OBJ imports with a known physical dimension, using a bounded 10%–10,000% plate scale and the same fit gate used before slicing;
+- calibrate unitless STL/OBJ imports with a known physical dimension, using a bounded 0.1%–1,000,000% plate scale and the same fit gate used before slicing;
 - undo and redo printable primitive, sketch, boolean, transform, arrange and repair edits with bounded per-plate history that survives process reload and portable project export/import;
 - select source-backed 0.4 mm planning profiles for A1 Mini, A1 and P1S, including material recipes (A1 Mini PLA/PETG/TPU/PVA, A1 PETG Basic, P1S PETG HF), then edit typed process values on the phone;
-- slice offline on-device into deterministic perimeter and clipped scanline-infill G-code;
+- slice offline on-device into deterministic G-code with the chosen number of perimeters, placed inside the model outline, and clipped scanline infill;
 - inspect the generated toolpath one layer at a time; and
 - export an inspectable `.gcode.3mf` package for the active plate through Android Storage Access Framework;
 - slice every populated plate in sequence and export the independently validated artifacts as one portable `.alloy-batch.zip`;
@@ -33,14 +33,16 @@ The repository now contains a runnable Android application. It can:
   persisted quantities, reorder thresholds, notes and service intervals,
   including 14-day service-soon and overdue states;
 - keep up to eight bounded plate snapshots, each with its own model sources, selection and transforms, so a box, lid and parts can be prepared as one phone project;
-- save and reopen a portable `.alloy.zip` project archive containing source models, plate transforms, the typed recipe, workshop inventory state and bounded modeling history, so a project is not tied to one cloud-document URI;
+- save and reopen a portable `.alloy.zip` project archive containing source models, plate transforms, the printer profile and recipe, workshop inventory state and bounded modeling history, so a project is not tied to one cloud-document URI; an archive over its size limit leaves out the oldest undo steps and says how many;
+- bring back the previous project after starting or opening another one; the workshop inventory on the phone is replaced only when asked for;
 - stage complete gcode.3mf artifacts in durable app-private storage with bounded retention, size/SHA-256 verification, and checkpoint recovery for controlled phone-to-printer upload;
 - run upload, start, telemetry monitoring and cancellation in an Android foreground printer-job service so ordinary Activity recreation does not tear down a live LAN session;
 - pause and resume an active print through the same foreground session, with telemetry confirmation before the durable job state changes;
 - require an explicit SHA-256 leaf-certificate pin before physical upload/start is exposed, while keeping read-only LAN probing available during pairing;
 - persist the discovered Bambu model code and refuse the A1 Mini profile at the physical-send boundary unless model `N1` (A1 Mini) is confirmed;
 - discover Bambu printers through a bounded read-only local SSDP scan, with manual host entry retained for VLANs and networks that block discovery;
-- import one or more user-owned Bambu machine/process/filament JSON presets from the phone, or a resolved Bambu `project_settings.config` export, resolve selected inheritance chains, persist the normalized profile privately, and project only bounded allowlisted scalar settings into the native slicer;
+- forget a paired printer, or a saved key for generated pictures, and ask for the key again when the service address changes to another scheme, host or port;
+- import one or more user-owned Bambu machine/process/filament JSON presets from the phone, or a resolved Bambu `project_settings.config` export, or a profile Alloy exported itself; recognise a preset its user saved, which carries no type, by its settings ID, resolve selected inheritance chains, persist the normalized profile privately, and project only bounded allowlisted scalar settings into the native slicer;
 - review the active profile, export the normalized Alloy profile JSON for backup or handoff, or reset an imported override to the bundled A1 Mini profile without touching projects, models, plates, or inventory;
 - remember the selected model and recipe locally so a phone-only session can be resumed; and
 - recover a missing or invalid saved document into the local inspectable showcase without deleting the saved project checkpoint;
@@ -53,11 +55,48 @@ The repository now contains a runnable Android application. It can:
 Model intake is bounded and fail-closed across STL, OBJ, 3MF and STEP: named OBJ
 parts, negative face references, 3MF units/components and optional package-root
 relationships are covered by regression tests, while oversized ASCII STL lines
-are rejected before coordinate parsing.
+are rejected before coordinate parsing. 3MF files may keep their models in separate
+package parts and carry other files besides. STEP needs the build with the native
+engine; the default build says so and asks for STL or 3MF. How many triangles open
+depends on the memory of the phone (up to two million), and a larger file is
+refused with that number. Files may be up to 100 MB, and a plate or a ZIP may hold up to 64
+models, each with a place of its own, beside any pictures and documents in the ZIP. What opens can be sliced, stored and exported again;
+a slice that needs more memory than the phone has stops with a message that says so.
+
+A model is printed in the middle of the plate, wherever its own file has it, and the
+paths of a slice are drawn on it there. The layer line shows the height each layer is
+printed at. A file with more than a million lines is shown up to the last layer that
+fits, and the line says which one; the file itself is complete. **Back** first leaves the
+view from above, then puts the slice away; **Show last slice** brings it back.
+The working files of older slices are deleted when a new one starts.
+
+The setup review stops a nozzle below 150 °C, a bed hotter than the printer's record
+allows (80 °C for the A1 mini, 100 °C for the A1 and P1S) and a part so tall that the
+nozzle cannot lift off its top. It warns about temperatures that are unusual for the material.
+The limits follow the printer a profile was made for, whatever the profile is called. A filament
+or process preset on its own changes nothing about the printer.
+
+A preset that builds on one of the maker's gets the rest from the presets that come with the
+app. When the one it builds on is in neither place, the import stops and names it. Whatever
+had to be taken from the recipe in use is said after the import.
+
+A recipe that asks for a brim, a raft or vase mode is pointed out before slicing with the
+offline engine, which prints none of them. Its other limits are listed with the recipe.
+
+A 3MF from Bambu Studio or OrcaSlicer opens without what is not printed as a
+solid: negative parts, modifiers, support blockers and enforcers, and items
+marked not to print. The app names what it left out. When the file has a printer
+and recipe of its own, the app asks whether to use them or keep the current ones.
+
+Bodies that overlap in one mesh print as one solid, and closed hollows inside a
+body stay hollow. A body that was saved inside out is turned the right way round for the
+slice. **Lay flat** rests a model on the widest flat side it can stand on.
+
+On a phone held sideways the rows of the main screen move beside the 3D view and scroll.
 
 This is a personal-use v1 foundation, not yet a production replacement for Bambu Studio. The optional Android-native path now embeds the pinned Orca `libslic3r` engine with Arachne and TreeSupport3D support generation; the default offline path remains a conservative grid-support fallback. Automatic hole filling, full multi-object arrangement, modifiers, multi-material, advanced cooling/seam logic, exact Bambu metadata, and printer-specific parity are still incomplete. Exported jobs must be opened and checked before any physical print. The app intentionally does not expose a one-tap Print action until engine/profile, support parity, LAN transport, and real-printer gates are proven.
 
-Support settings are passed to the optional native engine; the offline fallback emits a bounded conservative grid and clearly marks it unverified. The previous Stage 1 research and parity tooling remains in `docs/`, `parity/`, `ci/`, and `tools/`. The integrated Orca-Mobile source and pinned commit are recorded in `THIRD_PARTY_NOTICES.md`; it remains an experimental engine dependency and is not represented as Bambu support parity.
+Support settings are passed to the optional native engine; the offline fallback emits a bounded conservative grid that stays clear of the model, with lines of their own under overhangs too narrow for the grid, names, before slicing and in the result, the places that start in the air, reach out more than 2.5 mm over nothing or bridge more than 10 mm, each kind with the height where it is worst or begins, and clearly marks it unverified. It also says when a flat place below the top stays open, because only the top and bottom layers are solid. Walls that are too thin for whole lines get fewer or slightly wider and narrower ones that fill them once from side to side. **Print plan** and the toolpath inspection list the recipe settings that the fallback does not follow. The previous Stage 1 research and parity tooling remains in `docs/`, `parity/`, `ci/`, and `tools/`. The integrated Orca-Mobile source and pinned commit are recorded in `THIRD_PARTY_NOTICES.md`; it remains an experimental engine dependency and is not represented as Bambu support parity.
 
 The product experience direction, including the premium editorial workspace and skeuomorphic workshop inventory, is recorded in `docs/PLATFORM_AND_EXPERIENCE.md`.
 Project recovery and engine-boundary decisions are documented in `docs/ARCHITECTURE.md`.
@@ -191,6 +230,16 @@ python3 tools/alloy_linux_gui.py --help
 ```
 
 The Android build is verified in CI because this workspace does not include an Android SDK or JDK. See `docs/STAGE_1_IA.md` for the product contract, `docs/V1_IMPLEMENTATION.md` for the v1 safety boundary, and `docs/ARCHITECTURE.md` for the longer-term native engine boundary.
+
+The app's file handling, stores and offline engine also run on a desktop JDK 17 or later, without an Android SDK:
+
+```sh
+python3 -m unittest -v parity/test_app_files.py parity/test_offline_slice.py parity/test_screens.py
+```
+
+`test_screens.py` lays out every page of the app on small, large and sideways screens and with large letters, on stand-ins for the Android
+classes in `parity/screens`, and names what is cut off, covered or too small to tap. Archives are also read with a stand-in for the `ZipFile`
+of Android 8 to 13 (`parity/android8`), which looks for names in another way than newer versions.
 
 The Android workflow also runs `AndroidPipelineTest` on an API-35 emulator. It
 covers the bundled multi-part model, offline slice, staged-package validator,

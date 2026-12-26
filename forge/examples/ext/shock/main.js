@@ -614,7 +614,7 @@ function runSyncGen(gen) { let s = gen.next(); while (!s.done) s = gen.next(); r
 /**
  * Do the constraints remove every rigid-body motion of every connected piece? `constrained(dof)` says whether a dof is held. For each
  * connected piece (elements that share nodes) the six rigid motions are tested against the held dofs: the 6 x 6 Gram matrix of the
- * constraint rows must be non-singular. Returns [{ piece, nodes, free: number of unrestrained motions }] for the pieces that are not
+ * constraint rows must be non-singular. Returns [{ piece, nodes, free: number of unrestrained motions, list: its nodes, center }] for the pieces that are not
  * fully supported (empty when all are). Positions are lattice coordinates times h.
  */
 function unsupportedPieces(struct, constrained, h) {
@@ -637,7 +637,7 @@ function unsupportedPieces(struct, constrained, h) {
     }
     const ev = jacobiEigenvalues(M, 6), mx = Math.max(...ev);
     const freeCount = mx > 0 ? ev.filter((v) => v < 1e-7 * mx).length : 6;
-    if (freeCount > 0) bad.push({ piece: idx, nodes: p.nodes.length, free: freeCount });
+    if (freeCount > 0) bad.push({ piece: idx, nodes: p.nodes.length, free: freeCount, list: p.nodes, center: c });
   }
   return bad;
 }
@@ -1054,27 +1054,27 @@ const SF_BIG = 1000;    // the summary row when nothing is stressed
 const VOXEL_FILL = { hybrid: 'thin', conservative: true, centre: false };
 
 const DEFAULT_SETTINGS = {
-  quality: 'auto', backend: 'auto', print_axis: 'z', self_weight: 'off', preset: 'none', preset_g: 1000, drop_m: 1, drop_stop_mm: 2, preset_dir: '-z',
+  quality: 'auto', backend: 'auto', print_axis: 'auto', self_weight: 'off', preset: 'none', preset_g: 1000, drop_m: 1, drop_stop_mm: 2, preset_dir: '-z',
   voxelizer: 'hybrid', stress_recovery: 'surface', h_mm: 0, smooth_voxels: 2, knockdown: 'on', tol: 0, preloads: [],
 };
 
 /** Validate the stored settings. Unknown or invalid entries fall back to defaults and say so. */
 function parseSettings(raw) {
-  const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], unused = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const en = (k, opts) => { if (r[k] === undefined) return; if (opts.includes(r[k])) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} is not one of ${opts.join(', ')}; ${s[k]} is used.`); };
   const nu = (k, lo, hi) => { if (r[k] === undefined) return; if (typeof r[k] === 'number' && Number.isFinite(r[k]) && r[k] >= lo && r[k] <= hi) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} must be a number from ${lo} to ${hi}; ${s[k]} is used.`); };
-  en('quality', ['auto', ...QUALITIES_3D]); en('backend', ['auto', 'gpu', 'cpu']); en('print_axis', ['x', 'y', 'z']); en('self_weight', ['off', 'on']); en('preset', ['none', 'drop', 'recoil']); en('preset_dir', FACE_LIST);
+  en('quality', ['auto', ...QUALITIES_3D]); en('backend', ['auto', 'gpu', 'cpu']); en('print_axis', ['auto', 'x', 'y', 'z']); en('self_weight', ['off', 'on']); en('preset', ['none', 'drop', 'recoil']); en('preset_dir', FACE_LIST);
   en('voxelizer', ['hybrid', 'conservative', 'centre']); en('stress_recovery', ['surface', 'nodal']); en('knockdown', ['on', 'off']);
   nu('preset_g', 0, 100000); nu('drop_m', 0.01, 100); nu('drop_stop_mm', 0.05, 1000); nu('h_mm', 0, 200); nu('smooth_voxels', 0, 4); nu('tol', 0, 1e-2);
   if (r.preloads !== undefined) {
     const out = [];
     for (const p of Array.isArray(r.preloads) ? r.preloads : []) {
       if (p && ['x', 'y', 'z'].includes(p.axis) && Array.isArray(p.center) && p.center.length === 3 && p.center.every(Number.isFinite) && Number.isFinite(p.radius_mm) && p.radius_mm > 0 && Number.isFinite(p.force_N) && Math.abs(p.force_N) <= 1e6) out.push({ axis: p.axis, center: p.center.slice(), radius_mm: p.radius_mm, force_N: p.force_N, body: p.body || null });
-      else warnings.push(`A bolt preload was ignored (needs axis, center [x,y,z] mm, radius_mm > 0 and force_N): ${JSON.stringify(p).slice(0, 80)}.`);
+      else warnings.push(`A bolt preload was ignored (needs axis, center [x,y,z] mm, radius_mm > 0 and force_N): ${JSON.stringify(p).slice(0, 80)}.`), unused.push({ kind: 'preload', id: 'bolt preload', why: 'its entry is not complete' });
     }
     s.preloads = out;
   }
-  return { settings: s, warnings };
+  return { settings: s, warnings, unused };
 }
 
 /** The equivalent quasi-static acceleration (m/s^2) of the drop or recoil preset, or null. */
@@ -1125,7 +1125,7 @@ function fitSolidModel({ meshes, bbox, h, budget, conservative, maxActive, planE
  * input: the analysis input; settings: parsed settings; ctx: { backendKind: 'cpu'|'gpu', device: 'laptop'|'phone' }.
  */
 function buildModel(input, settings, ctx) {
-  const S = input.setup, cond = S.conditions, warnings = [], bodies = input.bodies;
+  const S = input.setup, cond = S.conditions, warnings = [], unused = [], bodies = input.bodies;
   if (!bodies.length) throw new Error('there is no built body to analyse');
   const owners = [null], bodyOwner = new Map();
   for (const b of bodies) {
@@ -1136,7 +1136,7 @@ function buildModel(input, settings, ctx) {
     if (!(strength > 0)) { strength = p.tensile_strength; strengthKind = 'tensile strength'; if (strength > 0) warnings.push(`Body "${b.name}": ${sb.material.name} has no yield strength; the tensile strength is used for the safety factor.`); }
     if (!(strength > 0)) { strength = 0; warnings.push(`Body "${b.name}": ${sb.material.name} has no yield or tensile strength; no safety factor is computed for it.`); }
     const f = p.interlayer_factor > 0 && p.interlayer_factor <= 1 ? p.interlayer_factor : 1;
-    owners.push({ id: owners.length, name: b.name, E: p.E / 1e6, nu: p.nu, rho: p.rho || 0, strength: strength / 1e6, strengthKind, interlayer: f, material: sb.material.name, assumed: sb.assumed });
+    owners.push({ id: owners.length, name: b.name, E: p.E / 1e6, nu: p.nu, rho: p.rho || 0, strength: strength / 1e6, strengthKind, interlayer: f, print: sb.print || null, material: sb.material.name, assumed: sb.assumed });
     bodyOwner.set(b.name, owners.length - 1);
     if (owners.length > MAX_OWNERS) throw new Error('too many bodies for one grid');
   }
@@ -1199,7 +1199,7 @@ function buildModel(input, settings, ctx) {
   for (const m of ctx.freeFree ? [] : cond.mounts || []) {
     if (m.kind !== 'fixed' && m.kind !== 'slider') continue;
     const es = faceSet(m.body, m.face, m.box || null);
-    if (!es.length) { warnings.push(`Mount "${m.id}" (${m.kind}, ${m.body} ${m.face}${m.box ? ' within the given box' : ''}) matches no exposed faces at this voxel size; it holds nothing.`); continue; }
+    if (!es.length) { warnings.push(`Mount "${m.id}" (${m.kind}, ${m.body} ${m.face}${m.box ? ' within the given box' : ''}) matches no exposed faces at this voxel size; it holds nothing.`); unused.push({ kind: 'mount', id: m.id, why: `it touches no outer face of ${m.body}` }); continue; }
     const f = FACE_LIST.indexOf(m.face), ax = f >> 1, nodes = new Set();
     for (const e of es) for (const nd2 of faceNodes(e, f)) nodes.add(nd2);
     for (const nd2 of nodes) { if (m.kind === 'fixed') { for (let c = 0; c < 3; c++) held[3 * nd2 + c] = 1; } else held[3 * nd2 + ax] = 1; }
@@ -1294,17 +1294,17 @@ function buildModel(input, settings, ctx) {
   for (const l of cond.loads || []) {
     if (l.kind === 'force') {
       const es = faceSet(l.body, l.face, l.box || null), f = FACE_LIST.indexOf(l.face);
-      if (!es.length) { warnings.push(`Load "${l.id}" (force on ${l.body} ${l.face}) matches no exposed faces at this voxel size; it is ignored.`); continue; }
+      if (!es.length) { warnings.push(`Load "${l.id}" (force on ${l.body} ${l.face}) matches no exposed faces at this voxel size; it is ignored.`); unused.push({ kind: 'load', id: l.id, why: `it touches no outer face of ${l.body}` }); continue; }
       for (const e of es) addFaceForce(e, f, l.vector_N[0] / es.length, l.vector_N[1] / es.length, l.vector_N[2] / es.length);
       loads.push({ label: l.id, kind: 'force', total_N: l.vector_N.slice(), faces: es.length });
     } else if (l.kind === 'pressure') {
       const es = faceSet(l.body, l.face, l.box || null), f = FACE_LIST.indexOf(l.face), n = FACE_N[f], pMPa = l.pressure_Pa * 1e-6;
-      if (!es.length) { warnings.push(`Load "${l.id}" (pressure on ${l.body} ${l.face}) matches no exposed faces at this voxel size; it is ignored.`); continue; }
+      if (!es.length) { warnings.push(`Load "${l.id}" (pressure on ${l.body} ${l.face}) matches no exposed faces at this voxel size; it is ignored.`); unused.push({ kind: 'load', id: l.id, why: `it touches no outer face of ${l.body}` }); continue; }
       const fa = pMPa * h * h; for (const e of es) addFaceForce(e, f, -fa * n[0], -fa * n[1], -fa * n[2]);
       loads.push({ label: l.id, kind: 'pressure', total_N: [-fa * n[0] * es.length, -fa * n[1] * es.length, -fa * n[2] * es.length], faces: es.length, area_mm2: es.length * h * h });
     } else if (l.kind === 'acceleration') {
       const n = FACE_N[FACE_LIST.indexOf(l.direction)];
-      if (!owners.some((o) => o && o.rho > 0)) { warnings.push('An acceleration load needs a material density; none of the bodies has one.'); continue; }
+      if (!owners.some((o) => o && o.rho > 0)) { warnings.push('An acceleration load needs a material density; none of the bodies has one.'); unused.push({ kind: 'load', id: l.id, why: 'no material here has a density' }); continue; }
       addBody(n.map((c) => c * l.accel_ms2), `${l.id}: ${+(l.accel_ms2 / G_STD).toFixed(3)} g toward ${l.direction}`);
     }
   }
@@ -1324,7 +1324,7 @@ function buildModel(input, settings, ctx) {
       return cand.filter(([, pos]) => Math.abs(pos - ext) < 0.51 * h).map(([e]) => e);
     };
     const A = pick(plusF), B = pick(minusF);
-    if (!A.length || !B.length) { warnings.push(`Bolt preload at ${p.center.join(', ')} (${p.axis}, radius ${p.radius_mm} mm) found no faces on ${!A.length ? 'the + side' : 'the - side'}; it is ignored.`); continue; }
+    if (!A.length || !B.length) { warnings.push(`Bolt preload at ${p.center.join(', ')} (${p.axis}, radius ${p.radius_mm} mm) found no faces on ${!A.length ? 'the + side' : 'the - side'}; it is ignored.`); unused.push({ kind: 'preload', id: `bolt preload ${p.force_N} N`, why: 'it finds no faces to press on' }); continue; }
     const e3 = [0, 0, 0]; e3[ax] = 1;
     const addPre = (e, f, fx, fy, fz) => { addFaceForce(e, f, fx, fy, fz); for (const nd2 of faceNodes(e, f)) { Fpre[3 * nd2] += fx / 4; Fpre[3 * nd2 + 1] += fy / 4; Fpre[3 * nd2 + 2] += fz / 4; } };
     for (const e of A) addPre(e, plusF, -p.force_N * e3[0] / A.length, -p.force_N * e3[1] / A.length, -p.force_N * e3[2] / A.length);
@@ -1341,8 +1341,7 @@ function buildModel(input, settings, ctx) {
   if (!nHeld && !ctx.freeFree) throw new Error('nothing holds the model: add a fixed mount (Analyze > Conditions > Mounts, kind fixed) on a body face, or a slider mount for a symmetry plane');
   const bad = ctx.freeFree ? [] : unsupportedPieces(st, (q) => held[q] === 1, h);
   if (bad.length) {
-    const names = bad.map((b) => `piece ${b.piece} (${b.nodes.toLocaleString('en')} nodes, ${b.free} of 6 rigid motions free)`);
-    throw new Error(`the supports do not hold every body: ${names.join('; ')}. A fixed mount holds all motion; sliders alone leave sliding or rotation free. Add a fixed mount, or a slider on a second plane.`);
+    throw new Error(looseText(bad, { nameOf: (q) => owners[own[st.nodeElem[8 * q] >> 3]].name, nn, lo }));
   }
   // owner of each node (the body of its first element: bodies that touch share the nodes where they touch) and the nodes on an exposed face
   const nodeOwner = new Uint8Array(nn), onSurface = new Uint8Array(nn);
@@ -1351,7 +1350,19 @@ function buildModel(input, settings, ctx) {
   const diag = elasticDiagonal({ ne, nn, elemNodes: st.elemNodes, scale, mIdx, Ks }), inv = new Float64Array(nd);
   for (let q = 0; q < nd; q++) inv[q] = held[q] ? 0 : 1 / diag[q];
   let volVox = 0; for (let e = 0; e < ne; e++) volVox += h ** 3; const volMesh = bodies.reduce((a, b) => a + b.volume_mm3, 0);
-  return { owners, bodyOwner, grid, mat, st, ne, nn, nd, h, hM, bearing, faceNodes, massParts, compBox, own, Ks, nuKeys, mIdx, scale, Eel, ei, ej, ek, exposed, nodeOwner, onSurface, held, F, Fpre, lumpedParts, Fall, Ftot, inv, loads, supports, warnings, budget, budgetClass: cls, volVox, volMesh, bodies, bb, dens, solid, preset, boardLoad, boardNote, stats: vm.stats, nFixedNodes, nSliderNodes };
+  return { owners, bodyOwner, grid, mat, st, ne, nn, nd, h, hM, bearing, faceNodes, massParts, compBox, own, Ks, nuKeys, mIdx, scale, Eel, ei, ej, ek, exposed, nodeOwner, onSurface, held, F, Fpre, lumpedParts, Fall, Ftot, inv, loads, supports, warnings, unused, budget, budgetClass: cls, volVox, volMesh, bodies, bb, dens, solid, preset, boardLoad, boardNote, stats: vm.stats, nFixedNodes, nSliderNodes };
+}
+
+/** Which bodies the supports leave loose, by name, and what to do about each kind: one that nothing holds, and one that a slider lets slide or turn. */
+function looseText(bad, { nameOf, nn, lo }) {
+  const loose = new Set(); for (const b of bad) for (const q of b.list) loose.add(q);
+  const kept = new Set(); if (loose.size < nn) for (let q = 0; q < nn; q++) if (!loose.has(q)) kept.add(nameOf(q));
+  const all = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : l[0]), uniq = (l) => [...new Set(l)];
+  const called = (b) => { const of = uniq(b.list.map(nameOf)); return of.every((n) => kept.has(n)) ? `a separate piece of ${all(of)} near ${b.center.map((v, k) => Math.round(v + lo[k])).join(', ')} mm` : all(of); };
+  const free = uniq(bad.filter((b) => b.free === 6).map(called)), half = uniq(bad.filter((b) => b.free < 6).map(called)), out = [];
+  if (free.length) out.push(`${all(free)} ${free.length > 1 || / and /.test(free[0]) ? 'are' : 'is'} loose, nothing holds ${free.length > 1 || / and /.test(free[0]) ? 'them' : 'it'}. Join ${free.length > 1 ? 'each' : 'it'} to a body that is held, or add a fixed mount on ${free.length > 1 ? 'each' : 'it'} (Analyze > Conditions > Mounts).`);
+  if (half.length) out.push(`${all(half)} can still slide or turn on ${half.length > 1 ? 'their' : 'its'} slider mounts. Add a fixed mount, or a slider on a second plane.`);
+  return `the supports do not hold every body: ${out.join(' ')}`;
 }
 
 // ───────────────────────── solve and recovery ─────────────────────────
@@ -1519,12 +1530,20 @@ function closestOnTriangle(px, py, pz, T, o, out) {
   const den = 1 / (va + vb + vc); return set(vb * den, vc * den);
 }
 
+/** The direction the layers of a body stack in: the axis that was set, else the way the body stands on the print bed (setup.bodies[].print), else z. */
+function layersOf(o, settings) {
+  const i = 'xyz'.indexOf(settings.print_axis); if (i >= 0 && settings.print_axis.length === 1) return [0, 1, 2].map((k) => (k === i ? 1 : 0));
+  const u = o && o.print && o.print.up, l = u && Math.hypot(...u); return l > 0 ? u.map((v) => v / l) : [0, 0, 1];
+}
+const dirWord = (n) => { const k = n.findIndex((v) => Math.abs(v) > 0.999); return k >= 0 ? 'xyz'[k] : `(${n.map((v) => +v.toFixed(2)).join(', ')})`; };
+/** The stress across layers that stack along n: n . s . n (order xx yy zz xy yz zx). */
+const acrossLayers = (s, n, at = 0) => s[at] * n[0] * n[0] + s[at + 1] * n[1] * n[1] + s[at + 2] * n[2] * n[2] + 2 * (s[at + 3] * n[0] * n[1] + s[at + 4] * n[1] * n[2] + s[at + 5] * n[2] * n[0]);
 /** Per node: von Mises of the recovered stress, the effective stress with the inter-layer knock-down, and the safety factor. */
 function utilisation(model, sigN, settings) {
-  const { nn, nodeOwner, owners } = model, ax = 'xyz'.indexOf(settings.print_axis), vm = new Float32Array(nn), eff = new Float32Array(nn), sf = new Float32Array(nn), s = new Float64Array(6);
+  const { nn, nodeOwner, owners } = model, dirs = owners.map((o) => o && layersOf(o, settings)), vm = new Float32Array(nn), eff = new Float32Array(nn), sf = new Float32Array(nn), s = new Float64Array(6);
   for (let q = 0; q < nn; q++) {
     for (let t = 0; t < 6; t++) s[t] = sigN[6 * q + t];
-    const v = vonMises(s), o = owners[nodeOwner[q]], f = settings.knockdown === 'on' ? o.interlayer : 1, tn = Math.max(0, s[ax]); // tension across the layers
+    const v = vonMises(s), o = owners[nodeOwner[q]], f = settings.knockdown === 'on' ? o.interlayer : 1, tn = Math.max(0, acrossLayers(s, dirs[nodeOwner[q]])); // tension across the layers
     const ef = Math.max(v, f < 1 ? tn / f : 0);
     vm[q] = v; eff[q] = ef; sf[q] = o.strength > 0 ? (ef > 1e-9 ? o.strength / ef : SF_BIG) : SF_BIG;
   }
@@ -1913,13 +1932,32 @@ async function solveModes(input, ctx, settings, warnings) {
 }
 
 /** The wall feature of a body (an enclosure or shell box) the proposals can thicken, or undefined. */
-function wallFeatureOf(input, body) { return (input.project.features || []).find((f) => (f.type === 'enclosure' || f.type === 'shell_box') && (f.type === 'enclosure' ? (f.body || 'Shell') === body || (f.capBody || 'Cap') === body : f.body === body) && Number.isFinite(parseFloat(f.wall))); }
+function wallFeatureOf(input, body) { return (input.project.features || []).find((f) => (f.type === 'enclosure' || f.type === 'shell_box') && (f.type === 'enclosure' ? (f.body || 'Shell') === body || (f.capBody || 'Cap') === body : f.body === body) && f.wall); }
 /** Typed-op proposals that stiffen a body: a thicker wall (the enclosure feature, +0.8 mm) and a rib block at a point `at` (mm). */
 function stiffenProposals(input, body, at, where = 'the point of largest modal stress') {
   const out = [], enc = wallFeatureOf(input, body);
-  if (enc) { const w = parseFloat(enc.wall), nw = +(w + 0.8).toFixed(2); out.push({ id: 'wall', label: `Thicker wall: ${w} to ${nw} mm on "${enc.name || enc.type}" (more stiffness, so every mode moves up; the enclosure is regenerated)`, ops: [{ op: 'update_feature', id: enc.id, set: { wall: String(nw) } }] }); }
+  const tw = enc && thickerWall(enc); if (tw) { out.push({ id: 'wall', label: `Thicker wall: ${enc.wall} to ${tw.to} mm on "${enc.name || enc.type}" (more stiffness, so every mode moves up; the enclosure is regenerated)`, ops: tw.ops }); }
   out.push({ id: 'rib', label: `Add a 10 x 6 x 1.6 mm rib block to "${body}" at ${where} (a union; check the fit and place it with Move)`, ops: [{ op: 'add_feature', feature: { type: 'box', body, name: 'Rib at mode peak', size: [10, 6, 1.6], anchor: 'center', pos: at.map((v) => +v.toFixed(2)) } }] });
   return out;
+}
+
+// ───────── shared source: names.js ─────────
+// Shared by the durability packages (bundled in by tools/bundle-ext.mjs): names a part or a body gives to a result, and the thicker wall they all propose.
+/** A piece of a metric name for a part or a body: letters, digits, _ . and - only, at most `max` long, and its own even when two names come to the same letters. `used` is a Set kept by the caller. */
+function ownName(used, name, max = 36) {
+  const base = String(name == null ? '' : name).replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, max) || 'part';
+  let s = base; for (let i = 2; used.has(s); i++) s = `${base.slice(0, max - 4)}_${i}`; used.add(s); return s;
+}
+/** Two flags never share an id: a second one gets a number. Mutates and returns the list. */
+function ownFlagIds(flags) {
+  const seen = new Set(); for (const f of flags) { const id = f.id; for (let i = 2; seen.has(f.id); i++) f.id = `${id.slice(0, 75)}_${i}`; seen.add(f.id); } return flags;
+}
+/** The ops for a wall 0.8 mm thicker, and its new size in words. A case that was made round a board is fitted again, so its outside, its closings and its vents follow the wall; on any other step the number is changed. */
+function thickerWall(enc) {
+  const made = enc.type === 'enclosure' && enc.spec && enc.spec.compact, w = Number(enc.wall), now = Number.isFinite(w) ? w : made ? Number(enc.spec.compact.wall) : NaN;
+  if (made && now >= 6) return null; // the thickest wall a design takes
+  if (made) { const to = Math.min(6, +(now + 0.8).toFixed(2)); return { to: String(to), ops: [{ op: 'design_enclosure', wall: to }] }; }
+  const to = Number.isFinite(w) ? String(+(w + 0.8).toFixed(2)) : `(${enc.wall}) + 0.8`; return { to, ops: [{ op: 'update_feature', id: enc.id, set: { wall: to } }] };
 }
 
 // ───────── package: package-main.js ─────────
@@ -2058,7 +2096,7 @@ const clampS = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const SHOCK_MARGIN_CAP = 1000;
 const capMarginS = (m) => (Number.isFinite(m) ? clampS(m, -SHOCK_MARGIN_CAP, SHOCK_MARGIN_CAP) : SHOCK_MARGIN_CAP);
 const listOf = (arr, n = 5) => (arr.length <= n ? arr.join(', ') : `${arr.slice(0, n).join(', ')} and ${arr.length - n} more`);
-const cleanIdS = (s) => { const c = String(s).replace(/[^\w.:-]/g, '_'); if (c.length <= 80) return c; let h = 2166136261; for (let i = 0; i < c.length; i++) { h ^= c.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return c.slice(0, 71) + '~' + h.toString(36).slice(0, 8); }; // a long id keeps its head and gets a hash of the whole, so two long part names never collide
+const cleanIdS = (s) => { const c = String(s).replace(/[^\w.:-]/g, '_'); if (c.length <= 80) return c; let h = 2166136261; for (let i = 0; i < c.length; i++) { h ^= c.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return c.slice(0, 71) + '_' + h.toString(36).slice(0, 8); }; // a long id keeps its head and gets a hash of the whole, so two long part names never collide
 const DAF_CAPTURE_FLOOR = 1e-3;           // below this share of the mass along an axis nothing responds there: the stress and its ratio are numerical noise, so no amplification is stated
 const fmtG = (g) => (g >= 100 ? g.toFixed(0) : g.toFixed(1));
 const fmtMs = (ms) => (+ms.toPrecision(3)).toString();
@@ -2181,7 +2219,7 @@ async function runShock(input, ctx) {
     R(`shock_${p.id}_stress_peak`, +S.peak.toPrecision(5), 'MPa', at); R(`shock_${p.id}_stress_history`, +hist.toPrecision(5), 'MPa', at); R(`shock_${p.id}_stress_static`, +Sstat.peak.toPrecision(5), 'MPa'); if (responds) R(`dynamic_amplification_${p.id}`, +daf.toPrecision(5), ''); // withheld where the axis carries no mass: a ratio of two noise values is not an amplification
     if (margin !== null) R(`shock_${p.id}_safety_factor`, +capMarginS(margin).toPrecision(4), '', at);
     R(`shock_${p.id}_dominant_mode`, +freqs[dom].toPrecision(6), 'Hz'); R(`shock_${p.id}_srss_over_history`, hist > 0 ? +(S.peak / hist).toPrecision(4) : 0, ''); R(`shock_${p.id}_mass_capture`, +capture[axis].toPrecision(4), ''); R(`shock_${p.id}_converged`, Math.max(...eig.residuals.slice(0, nm)) <= STRESS_RESIDUAL_LIMIT ? 1 : 0, '');
-    for (const r of partRows) R(`part_accel_${p.id}.${r.name}`, r.accel_g, 'g', r.where);
+    const slugs = new Set(); for (const r of partRows) R(`part_accel_${p.id}`.slice(0, 28) + `.${ownName(slugs, r.name, 30)}`, r.accel_g, 'g', r.where);
     results.push({ p, pi, axis, responds, S, Sstat, daf, hist, bq, o, at, strength, margin, stressUsed, edge, dom, capture, partRows, amps, fLo, fHi });
   }
   // ── the comparison with Structural's constant-g result, when it has been run with the recoil preset on this design
@@ -2259,7 +2297,7 @@ async function runShock(input, ctx) {
   for (const f of flags) f.why = String(f.why).slice(0, 400);
   const outFields = fields.slice(0, 16); if (fields.length > 16) warnings.push(`There are more shock stress fields than the limit of 16: ${fields.length - 16} were left out.`);
   ctx.progress(1);
-  return { summary: rows, fields: outFields, warnings, flags, pulses: pulsesOut, series, validity: 'estimate' };
+  return { summary: rows, fields: outFields, warnings, flags: ownFlagIds(flags), pulses: pulsesOut, series, validity: 'estimate', unused: model.unused };
 }
 /** The node of the largest displacement of a mode vector (the node dofs come first). */
 function peakNodeOf(phi, model) { let best = -1, bq = 0; for (let q = 0; q < model.nn; q++) { const m = Math.hypot(phi[3 * q], phi[3 * q + 1], phi[3 * q + 2]); if (m > best) { best = m; bq = q; } } return bq; }

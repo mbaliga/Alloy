@@ -151,7 +151,7 @@ async function deliver(tools, dir, label) {
 /** For tests: the shared kernel (so a test can wrap the client). */
 export const __kernelForTest = () => getKernel();
 
-export async function runRun(o, { env = process.env, log = console.log, callModel = null, runVariants = null, kernelOverride = null, now = () => 0, previousBoard = null, previousSummary = null } = {}) {
+export async function runRun(o, { env = process.env, log = console.log, callModel = null, runVariants = null, kernelOverride = null, now = Date.now, previousBoard = null, previousSummary = null } = {}) {
   const board = resolve(o.board), out = resolve(o.out);
   const bytes = readFileChecked(board, MAX_BOARD, 'the board', /\.(step|stp|emn)$/i);
   const brief = o.brief ? readFileChecked(resolve(o.brief), MAX_BRIEF, 'the brief').toString('utf8') : '';

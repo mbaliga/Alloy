@@ -18,6 +18,17 @@ Page {
         }
         BusyIndicator { running: backend.busy; visible: backend.busy; Layout.alignment: Qt.AlignHCenter }
         Label {
+            objectName: "gcodeReadError"
+            visible: backend.gcodeReadError.length > 0
+            Layout.fillWidth: true
+            Layout.leftMargin: 8; Layout.rightMargin: 8
+            wrapMode: Text.WordWrap
+            // Colour never carries meaning alone: the text itself says it is an error.
+            text: qsTr("The file could not be read: ") + backend.gcodeReadError
+            font.bold: true
+            Accessible.role: Accessible.AlertMessage
+        }
+        Label {
             objectName: "gcodeVerdict"
             visible: backend.gcodeChecked
             Layout.fillWidth: true

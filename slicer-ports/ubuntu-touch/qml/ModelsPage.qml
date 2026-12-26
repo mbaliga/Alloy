@@ -45,7 +45,7 @@ Page {
                 contentItem: RowLayout {
                     ColumnLayout {
                         Layout.fillWidth: true
-                        Label { text: modelData.name; font.bold: true; elide: Text.ElideMiddle; Layout.fillWidth: true }
+                        Label { text: modelData.title; font.bold: true; elide: Text.ElideMiddle; Layout.fillWidth: true }
                         Label {
                             text: qsTr("%1 x %2 x %3 mm, %4 triangles")
                                 .arg(modelData.width.toFixed(1)).arg(modelData.depth.toFixed(1))

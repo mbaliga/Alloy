@@ -204,7 +204,7 @@ const byId = (res, id) => res.checks.find((c) => c.id === id);
 test('checks: the default wizard enclosure passes everything', () => {
   const res = check(P0());
   assert.equal(res.passed, true, JSON.stringify(res.checks.filter((c) => !c.pass)));
-  assert.deepEqual(res.checks.map((c) => c.id), ['features', 'bodies', 'interference', 'min_wall', 'print_volume']);
+  assert.deepEqual(res.checks.map((c) => c.id), ['features', 'bodies', 'interference', 'closed', 'min_wall', 'print_volume']);
 });
 
 test('checks: minimum wall estimate tracks the wall parameter', () => {

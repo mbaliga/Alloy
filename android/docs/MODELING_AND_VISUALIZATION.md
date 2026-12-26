@@ -33,7 +33,7 @@ the first mobile release is a full desktop CAD package.
   boxes, fixtures and other community models.
 - Unitless STL/OBJ imports can be calibrated from one known width, depth or
   height in **Prepare → Scale to known dimension**. The uniform plate scale is
-  bounded to 10%–10,000% and remains subject to the A1 Mini fit preflight.
+  bounded to 0.1%–1,000,000% and remains subject to the A1 Mini fit preflight.
 - Multi-part **Arrange** uses a deterministic, clearance-aware best-fit shelf
   packer. It may rotate a part by 0° or 90° in XY and returns placements in
   source-part order, while preserving the user's scale and tilt settings.

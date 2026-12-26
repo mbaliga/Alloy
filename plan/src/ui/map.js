@@ -1,10 +1,10 @@
 // The map: Leaflet does pan, zoom and pinch; Plan draws everything itself from the area's own data, so it needs no map-tile provider.
 // Two canvases: the still map, redrawn when the view or the plan changes, and the live layer (drivers, lights, selection, drawing).
 import L from 'leaflet';
-import { place, bez, lightsAt } from '../network.js';
+import { place, bez, lightsAt, spanOf } from '../network.js';
 import { TYPES } from '../sim.js';
 import { needsWidth } from '../checks.js';
-import { nearest, inRing, hyp, bounds, cumLength, along } from '../geo.js';
+import { nearest, inRing, hyp, bounds, cumLength, along, areaRings } from '../geo.js';
 
 const R = 6378137;
 export class PlanMap {
@@ -22,6 +22,8 @@ export class PlanMap {
   toWorld(x, y) { const t = this.tr(); return [(x - t.x) / t.k, -(y - t.y) / t.k]; }
   latlng(p) { const o = this.data.view.origin, m = (R * Math.PI) / 180; return [o[0] + p[1] / m, o[1] + p[0] / (m * Math.cos((o[0] * Math.PI) / 180))]; }
   fit(b = this.data.view.box, pad = this.pad?.() || [40, 90, 40, 130]) { const [l, t, r, d] = pad; this.map.fitBounds([this.latlng([b[0], b[1]]), this.latlng([b[2], b[3]])], { paddingTopLeft: [l, t], paddingBottomRight: [r, d], animate: false }); if (this.w < 700 && this.h > this.w) this.map.setZoom(this.map.getZoom() + 0.85, { animate: false }); this.dirty = true; }
+  /** Brings a spot into the middle, when it is not well in view. */
+  look(p) { const s = this.toScreen(p), [l, t, r, d] = this.pad?.() || [40, 90, 40, 130]; if (s[0] < l + 30 || s[1] < t + 30 || s[0] > this.w - r - 30 || s[1] > this.h - d - 30) this.map.panBy([s[0] - (l + this.w - r) / 2, s[1] - (t + this.h - d) / 2], { animate: false }); this.dirty = true; }
   /** Keeps a spot clear of what covers the bottom of the screen. */
   clear(p, y) { const s = this.toScreen(p); if (s[1] > y - 40) this.map.panBy([0, s[1] - (y + 110) / 2], { animate: false }); }
   tiles(url, credit) { if (this.tl) { this.tl.remove(); this.tl = null; } if (url) this.tl = L.tileLayer(url, { attribution: credit, maxZoom: 22, maxNativeZoom: 19 }).addTo(this.map); this.dirty = true; }
@@ -30,7 +32,7 @@ export class PlanMap {
     this.data = data; const v = data.view, P = {};
     const poly = (rings) => { const p = new Path2D(); for (const r of rings) { r.forEach((q, i) => (i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1]))); p.closePath(); } return p; };
     const lines = (ls) => { const p = new Path2D(); for (const l of ls) l.forEach((q, i) => (i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1]))); return p; };
-    P.green = poly(v.areas.filter((a) => a.kind === 'green').map((a) => a.ring)); P.water = poly(v.areas.filter((a) => a.kind === 'water').map((a) => a.ring)); P.stream = lines(v.areas.filter((a) => a.line).map((a) => a.line));
+    P.green = poly(v.areas.filter((a) => a.kind === 'green').flatMap(areaRings)); P.water = poly(v.areas.filter((a) => a.kind === 'water').flatMap(areaRings)); P.stream = lines(v.areas.filter((a) => a.line).map((a) => a.line));
     P.build = poly(v.buildings.filter((b) => b.levels < 5).map((b) => b.ring)); P.tall = poly(v.buildings.filter((b) => b.levels >= 5).map((b) => b.ring)); P.walks = lines(v.walks.map((w) => w.pts)); P.rails = lines(v.rails.map((w) => w.pts));
     P.roads = []; const by = new Map(); for (const r of v.roads) { const w = (r.f + r.b) * r.laneW, side = r.foot ?? (r.cls === 'service' || r.cls === 'motorway' ? 0 : 1.5), key = `${w}|${side + (r.cycle || 0) + (r.park || 0)}|${r.closed ? 1 : 0}|${r.bridge ? 1 : 0}`; const e = by.get(key); if (e) e.push(r.pts); else by.set(key, [r.pts]); }
     for (const [k, l] of by) { const [w, e, closed, br] = k.split('|').map(Number); P.roads.push({ w, e, closed, br, p: lines(l) }); } P.roads.sort((a, b) => a.br - b.br || a.w - b.w);
@@ -64,7 +66,16 @@ export class PlanMap {
       x.strokeStyle = C.ink; x.lineWidth = 1.4 * px; x.stroke(path);
     }
     if (!this.o.walk && v.touched.size) { x.strokeStyle = C.acc; x.lineWidth = 2 * px; x.globalAlpha = 0.9; x.setLineDash([7 * px, 5 * px]); x.stroke(P.changed); x.setLineDash([]); x.globalAlpha = 1; }
-    x.setTransform(d, 0, 0, d, 0, 0); this.labels(x, t); this.places(x, t);
+    x.setTransform(d, 0, 0, d, 0, 0); if (!this.o.walk) this.arrows(x, t); this.labels(x, t); this.places(x, t);
+  }
+  /** Which way a one-way street goes: an arrow in the middle of it, and more along a long one. */
+  arrows(x, t) {
+    if (t.k < 0.5) return; const C = this.c, step = 110; x.strokeStyle = C.ink; x.lineWidth = 1.5; x.globalAlpha = 0.6; x.lineCap = x.lineJoin = 'round'; x.beginPath();
+    for (const r of this.data.view.roads) {
+      if (r.closed || !!r.f === !!r.b) continue; const c = r._c || (r._c = cumLength(r.pts)), L = c[c.length - 1], n = Math.floor((L * t.k) / step); if (L * t.k < 26) continue; const k = r.f ? 1 : -1, z = Math.max(3.5, Math.min(7, r.laneW * t.k * 0.7)), at = n < 2 ? [L * 0.35] : Array.from({ length: n }, (_, i) => (L * (i + 0.5)) / n);
+      for (const s of at) { const p = along(r.pts, c, s), X = t.x + p.x * t.k, Y = t.y - p.y * t.k; if (X < -9 || Y < -9 || X > this.w + 9 || Y > this.h + 9) continue; const u = p.ux * k, v = -p.uy * k; x.moveTo(X - u * z, Y - v * z); x.lineTo(X + u * z, Y + v * z); x.moveTo(X + u * z - (u - v) * z * 0.7, Y + v * z - (v + u) * z * 0.7); x.lineTo(X + u * z, Y + v * z); x.lineTo(X + u * z - (u + v) * z * 0.7, Y + v * z - (v - u) * z * 0.7); }
+    }
+    x.stroke(); x.globalAlpha = 1;
   }
   offset(x, l, y) { const n = Math.max(1, Math.ceil(l.len / 12)); x.beginPath(); for (let i = 0; i <= n; i++) { const p = place(l, (l.len * i) / n, y, this.data.net.side); i ? x.lineTo(p.x, p.y) : x.moveTo(p.x, p.y); } x.stroke(); }
   walkLayer(x, px) {
@@ -140,7 +151,7 @@ export class PlanMap {
     const { view: v, net } = this.data; for (const p of v.places) if (p.added && !p.ring && Math.hypot(p.x - wx, p.y - wy) < r) return { kind: 'place', ids: [p.id] };
     for (const p of [...v.plots].reverse()) if (inRing([wx, wy], p.ring)) return { kind: 'plot', ids: [p.id] };
     let bj = null; for (const j of net.junctions) { if (j.gate) { const d = Math.hypot(j.x - wx, j.y - wy); if (d < r * 1.3 && (!bj || d < bj.d)) bj = { d, j, gate: true }; continue; } if (j.ways < 3) continue; const d = Math.hypot(j.x - wx, j.y - wy); if (d < Math.max(r * 0.9, 7) && (!bj || d < bj.d)) bj = { d, j }; }
-    if (bj) return { kind: bj.gate ? 'gate' : 'junction', at: bj.j.key, x: bj.j.x, y: bj.j.y, r: 13 };
+    if (bj) return { kind: bj.gate ? 'gate' : 'junction', at: bj.j.key, ...(bj.gate ? { x: bj.j.x, y: bj.j.y, r: 13 } : spanOf(bj.j)) };
     let br = null; for (const q of v.source) { const d = nearest(q.pts, wx, wy).d - ((q.f + q.b) * q.laneW) / 2; if (d < r * 0.8 && (!br || d < br.d)) br = { d, q }; } if (br) return { kind: 'street', ids: [br.q.id], name: br.q.name };
     for (const j of v.rounds || []) if (Math.hypot(j.x - wx, j.y - wy) < j.r + 2) return { kind: 'junction', at: j.at, x: j.x, y: j.y, r: j.r + 6 };
     for (const b of v.buildings) if (inRing([wx, wy], b.ring)) return { kind: 'building', ids: [b.id] }; return null;

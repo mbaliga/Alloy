@@ -15,12 +15,14 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 import math
+import posixpath
 from pathlib import Path, PurePosixPath
 import re
 import shutil
 import struct
 import subprocess
 import tempfile
+from urllib.parse import unquote
 from typing import Iterable
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
@@ -42,9 +44,10 @@ PROJECT_MANIFEST = "alloy/project.json"
 PROJECT_THUMBNAIL = "alloy/thumbnail.png"
 BATCH_MANIFEST = "alloy-batch.json"
 MAX_PROJECT_PLATES = 8
-MAX_PROJECT_MODELS_PER_PLATE = 32
-PROJECT_MODEL_PATH = re.compile(r"models/[0-9]{4}\.(?:stl|obj|3mf)\Z")
-BATCH_ARTIFACT_PATH = re.compile(r"plates/plate-[0-9]{2}\.gcode\.3mf\Z")
+MAX_PROJECT_MODELS_PER_PLATE = 64
+MAX_PROJECT_MODEL_BYTES = 100 * 1024 * 1024
+PROJECT_MODEL_PATH = re.compile(r"models/[0-9]{4}\.(?:stl|obj|3mf|step)\Z")
+BATCH_ARTIFACT_PATH = re.compile(r"plates/plate-[0-9]{2}(?: NOT FOR PRINTING)?\.gcode\.3mf\Z")
 MAX_BATCH_BYTES = 512 * 1024 * 1024
 MAX_BATCH_ENTRY_BYTES = 256 * 1024 * 1024
 
@@ -81,6 +84,8 @@ class ModelStats:
     non_manifold_edges: int
     degenerate_facets: int
     parts: tuple[PartStats, ...]
+    # What a 3MF also holds but does not print, such as a support blocker.
+    left_out: tuple[str, ...] = ()
 
 
 def _finite_vertex(values: Iterable[str], source: str) -> Vertex:
@@ -99,9 +104,41 @@ def _bounds(triangles: list[Triangle]) -> tuple[tuple[float, float, float], tupl
     return minimum, maximum
 
 
-def _size(minimum: tuple[float, float, float], maximum: tuple[float, float, float]) -> tuple[float, float, float]:
+def _empty(triangle: Triangle) -> bool:
+    """Whether a facet has no area."""
+    a, b, c = triangle
+    u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+    normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+    longest = max(sum(x * x for x in side) for side in (u, v, [v[i] - u[i] for i in range(3)]))
+    return sum(x * x for x in normal) <= longest * longest * 1e-12
+
+
+def _stray_facets(triangles: list[Triangle]) -> list[bool]:
+    """Which facets have no area and lie outside everything that has. The app leaves them out too: some programs leave one behind at the
+    origin, and it would count as the lowest point of the model although nothing is printed there."""
+    flat = [_empty(triangle) for triangle in triangles]
+    if all(flat) or not any(flat):
+        return [False] * len(triangles)
+    minimum, maximum = _bounds([triangle for triangle, none in zip(triangles, flat) if not none])
+    return [none and not all(minimum[axis] <= corner[axis] <= maximum[axis] for corner in triangle for axis in range(3))
+            for triangle, none in zip(triangles, flat)]
+
+
+def _printed(triangles: list[Triangle], named: Iterable[tuple[str, int, int]] = ()) -> tuple[list[Triangle], list[PartStats]]:
+    """The triangles without stray facets, and the parts among them, each given by its name, its first triangle and its end."""
+    stray = _stray_facets(triangles)
+    parts = []
+    for name, start, end in named:
+        own = [triangle for triangle, out in zip(triangles[start:end], stray[start:end]) if not out]
+        if not all(_empty(triangle) for triangle in own):
+            parts.append(_part_stats(name, own))
+    return [triangle for triangle, out in zip(triangles, stray) if not out], parts
+
+
+def _size(minimum: tuple[float, float, float], maximum: tuple[float, float, float], part: bool = False) -> tuple[float, float, float]:
+    """How large a model is. One of its parts may be a flat sheet, the whole may not."""
     result = tuple(maximum[index] - minimum[index] for index in range(3))
-    if any(not math.isfinite(value) or value <= 0 for value in result):
+    if any(not math.isfinite(value) or value < 0 or value == 0 and not part for value in result):
         raise AlloyError("model has a zero-sized or non-finite axis")
     return tuple(round(value, 5) for value in result)
 
@@ -138,7 +175,8 @@ def _connected_groups(triangles: list[Triangle]) -> list[list[int]]:
     groups: dict[int, list[int]] = {}
     for index in range(len(triangles)):
         groups.setdefault(find(index), []).append(index)
-    return list(groups.values())
+    # A facet without area that touches nothing is no solid.
+    return [group for group in groups.values() if not all(_empty(triangles[index]) for index in group)]
 
 
 def _geometry_report(triangles: list[Triangle]) -> tuple[int, int, int, int]:
@@ -166,7 +204,7 @@ def _geometry_report(triangles: list[Triangle]) -> tuple[int, int, int, int]:
     return solids, boundary, non_manifold, degenerate
 
 
-def _stats(path: Path, model_format: str, triangles: list[Triangle], parts: list[PartStats] | None = None) -> ModelStats:
+def _stats(path: Path, model_format: str, triangles: list[Triangle], parts: list[PartStats] | None = None, left_out: Iterable[str] = ()) -> ModelStats:
     if not triangles or len(triangles) > MAX_TRIANGLES:
         raise AlloyError(f"{path}: expected 1..{MAX_TRIANGLES} triangles")
     minimum, maximum = _bounds(triangles)
@@ -186,7 +224,7 @@ def _stats(path: Path, model_format: str, triangles: list[Triangle], parts: list
                     label = ("Box", "Lid")[index]
                 else:
                     label = f"Solid {index + 1}"
-                parts.append(PartStats(label, len(group), _size(group_minimum, group_maximum)))
+                parts.append(PartStats(label, len(group), _size(group_minimum, group_maximum, True)))
     return ModelStats(
         path=str(path),
         format=model_format,
@@ -200,6 +238,7 @@ def _stats(path: Path, model_format: str, triangles: list[Triangle], parts: list
         non_manifold_edges=non_manifold,
         degenerate_facets=degenerate,
         parts=tuple(parts),
+        left_out=tuple(left_out),
     )
 
 
@@ -229,7 +268,7 @@ def _read_stl(path: Path, data: bytes) -> list[Triangle]:
                     values = struct.unpack_from("<fff", data, start)
                     vertices.append(_finite_vertex((str(value) for value in values), str(path)))
                 triangles.append((vertices[0], vertices[1], vertices[2]))
-            return triangles
+            return _printed(triangles)[0]
 
     vertices: list[Vertex] = []
     for line_number, line in enumerate(_iter_stl_lines(path, data), 1):
@@ -240,14 +279,18 @@ def _read_stl(path: Path, data: bytes) -> list[Triangle]:
                 raise AlloyError(f"{path}: exceeds the supported triangle count")
     if len(vertices) < 3 or len(vertices) % 3:
         raise AlloyError(f"{path}: ASCII STL has no complete triangles")
-    return [tuple(vertices[index:index + 3]) for index in range(0, len(vertices), 3)]  # type: ignore[misc]
+    return _printed([tuple(vertices[index:index + 3]) for index in range(0, len(vertices), 3)])[0]  # type: ignore[misc]
 
 
 def _iter_stl_lines(path: Path, data: bytes) -> Iterable[str]:
     """Yield UTF-8 STL lines without slicing a hostile oversized line first."""
     start = 0
     while True:
+        # Lines end with \n, \r\n or, from an old Mac, \r alone.
         end = data.find(b"\n", start)
+        old = data.find(b"\r", start, len(data) if end < 0 else end)
+        if old >= 0 and old + 1 != end:
+            end = old
         terminal = end < 0
         if terminal:
             end = len(data)
@@ -290,7 +333,7 @@ def _obj_part_name(arguments: list[str], fallback: str, ordinal: int) -> str:
 
 def _part_stats(name: str, triangles: list[Triangle]) -> PartStats:
     minimum, maximum = _bounds(triangles)
-    return PartStats(name, len(triangles), _size(minimum, maximum))
+    return PartStats(name, len(triangles), _size(minimum, maximum, True))
 
 
 def _read_obj(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats] | None]:
@@ -300,14 +343,25 @@ def _read_obj(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats] 
         raise AlloyError(f"{path}: OBJ is not valid UTF-8") from exc
     vertices: list[Vertex] = []
     triangles: list[Triangle] = []
-    parts: list[PartStats] = []
+    parts: list[tuple[str, int, int]] = []
     part_name = path.name
     part_start = 0
     has_named_parts = False
-    for line_number, raw_line in enumerate(text.splitlines(), 1):
+    pending = ""
+    lines = text.splitlines()
+    for line_number, raw_line in enumerate(lines, 1):
         if len(raw_line) > MAX_OBJ_LINE_CHARS:
             raise AlloyError(f"{path}: OBJ line {line_number} exceeds the 1 MB limit")
-        line = raw_line.split("#", 1)[0].strip()
+        line = pending + raw_line.split("#", 1)[0].strip()
+        pending = ""
+        # The numbers of a vertex or a face may go on in the next line after a backslash.
+        if line.startswith(("v", "f")) and line.endswith("\\"):
+            pending = line[:-1] + " "
+            if len(pending) > MAX_OBJ_LINE_CHARS:
+                raise AlloyError(f"{path}: OBJ line {line_number} exceeds the 1 MB limit")
+            if line_number < len(lines):
+                continue
+            line = line[:-1].strip()
         if not line:
             continue
         fields = line.split()
@@ -320,7 +374,7 @@ def _read_obj(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats] 
             vertices.append(_finite_vertex(arguments[:3], f"{path}: OBJ line {line_number}"))
         elif directive in ("o", "g"):
             if len(triangles) > part_start:
-                parts.append(_part_stats(part_name, triangles[part_start:]))
+                parts.append((part_name, part_start, len(triangles)))
             part_name = _obj_part_name(arguments, path.name, len(parts) + 1)
             part_start = len(triangles)
             has_named_parts = True
@@ -337,8 +391,9 @@ def _read_obj(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats] 
     if not triangles:
         raise AlloyError(f"{path}: OBJ contains no complete faces")
     if len(triangles) > part_start:
-        parts.append(_part_stats(part_name, triangles[part_start:]))
-    return triangles, parts if has_named_parts else None
+        parts.append((part_name, part_start, len(triangles)))
+    printed, stats = _printed(triangles, parts)
+    return printed, stats if has_named_parts else None
 
 
 def _likely_obj(data: bytes) -> bool:
@@ -415,7 +470,8 @@ UNIT_SCALE = {"micron": 0.001, "millimeter": 1.0, "centimeter": 10.0, "meter": 1
 class _Object:
     name: str
     triangles: list[Triangle]
-    components: list[tuple[str, tuple[float, ...]]]
+    components: list[tuple[tuple[str, str], tuple[float, ...]]]
+    printed: bool = True
 
 
 def _safe_zip_names(zf: ZipFile) -> list[str]:
@@ -438,29 +494,191 @@ def _safe_zip_names(zf: ZipFile) -> list[str]:
     return names
 
 
-def _read_zip_text(zf: ZipFile, name: str) -> str:
+def _read_zip_part(zf: ZipFile, name: str) -> bytes:
     try:
         data = zf.read(name)
     except KeyError as exc:
         raise AlloyError(f"3MF is missing {name}") from exc
     if len(data) > MAX_3MF_ENTRY_BYTES:
         raise AlloyError(f"3MF entry exceeds the size limit: {name}")
-    return data.decode("utf-8")
+    # The first bytes tell UTF-8 from UTF-16, whatever a file says of itself: programs keep a text one way and save it another.
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text = data.decode("utf-16")
+    elif data[:2] in (b"<\0", b"\0<"):
+        text = data.decode("utf-16-le" if data[:1] == b"<" else "utf-16-be")
+    else:
+        text = data.decode("utf-8-sig")
+    return re.sub(r"^\s*<\?xml.*?\?>", "", text, count=1, flags=re.S).encode("utf-8")
+
+
+def _package_path(value: str, base: str, names: list[str]) -> str:
+    """The ZIP entry a package address names: from the root, or beside the part that holds it. Capitals do not count, and a space may be
+    written as %20."""
+    path = value[1:] if value.startswith("/") else posixpath.normpath(posixpath.join(posixpath.dirname(base), value))
+    if path in names:
+        return path
+    return next((name for name in names if unquote(name).lower() == unquote(path).lower()), path)
 
 
 def _model_root(names: list[str], zf: ZipFile) -> str:
     conventional = "3D/3dmodel.model"
+    relations = _package_path("/_rels/.rels", "", names)
+    conventional = _package_path("/" + conventional, "", names)
+    if relations in names:
+        try:
+            relationships = ElementTree.fromstring(_read_zip_part(zf, relations))
+        except ElementTree.ParseError as exc:
+            raise AlloyError("3MF root relationships are malformed") from exc
+        for relationship in relationships:
+            if relationship.attrib.get("Type", "").endswith("/3dmodel"):
+                target = _package_path(relationship.attrib.get("Target", ""), "", names)
+                if target not in names:
+                    raise AlloyError(f"3MF is missing {target}")
+                return target
     if conventional not in names:
         raise AlloyError("3MF is missing 3D/3dmodel.model")
-    if "_rels/.rels" not in names:
-        return conventional
-    root = _read_zip_text(zf, "_rels/.rels")
-    if "3dmodel" not in root or "/3D/3dmodel.model" not in root:
-        raise AlloyError("3MF root relationships do not target 3D/3dmodel.model")
     return conventional
 
 
-def _read_3mf(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats]]:
+def _read_model_part(path: Path, zf: ZipFile, part: str) -> tuple[dict[tuple[str, str], _Object], ElementTree.Element, float]:
+    """The objects of one model file of a package, in millimetres. Object numbers count within their own file."""
+    try:
+        root = ElementTree.fromstring(_read_zip_part(zf, part))
+    except ElementTree.ParseError as exc:
+        raise AlloyError(f"{path}: invalid 3MF model XML") from exc
+    unit = UNIT_SCALE.get(root.attrib.get("unit", "millimeter").lower(), 1.0)
+    objects: dict[tuple[str, str], _Object] = {}
+    resources = next((child for child in root if _local_name(child.tag) == "resources"), None)
+    if resources is None:
+        raise AlloyError(f"{path}: 3MF is missing resources")
+    for element in resources.iter():
+        if _local_name(element.tag) != "object":
+            continue
+        object_id = element.attrib.get("id")
+        if not object_id or (part, object_id) in objects:
+            raise AlloyError(f"{path}: duplicate or missing 3MF object id")
+        name = element.attrib.get("name") or f"Object {object_id}"
+        mesh = next((child for child in element if _local_name(child.tag) == "mesh"), None)
+        triangles: list[Triangle] = []
+        if mesh is not None:
+            vertices_element = next((child for child in mesh if _local_name(child.tag) == "vertices"), None)
+            triangles_element = next((child for child in mesh if _local_name(child.tag) == "triangles"), None)
+            if vertices_element is None or triangles_element is None:
+                raise AlloyError(f"{path}: object {object_id} has an incomplete mesh")
+            vertices = [tuple(_attr_float(vertex, axis, str(path)) * unit for axis in "xyz") for vertex in _children(vertices_element, "vertex")]
+            for triangle in _children(triangles_element, "triangle"):
+                indices = [int(triangle.attrib.get(key, "-1")) for key in ("v1", "v2", "v3")]
+                if any(index < 0 or index >= len(vertices) for index in indices):
+                    raise AlloyError(f"{path}: object {object_id} contains an invalid triangle index")
+                triangles.append(tuple(vertices[index] for index in indices))  # type: ignore[arg-type]
+        components_element = next((child for child in element if _local_name(child.tag) == "components"), None)
+        components: list[tuple[tuple[str, str], tuple[float, ...]]] = []
+        if components_element is not None:
+            for component in _children(components_element, "component"):
+                component_id = component.attrib.get("objectid")
+                if not component_id:
+                    raise AlloyError(f"{path}: 3MF component is missing objectid")
+                components.append(((_named_part(component, part, zf.namelist()), component_id), _placement(component, unit, path)))
+        if not triangles and not components:
+            raise AlloyError(f"{path}: 3MF object {object_id} is empty")
+        # What cuts a hole or keeps support away is in the file too, but it is not printed.
+        printed = element.attrib.get("type", "model") not in ("other", "support", "surface")
+        objects[(part, object_id)] = _Object(name, triangles, components, printed)
+    return objects, root, unit
+
+
+def _named_part(element: ElementTree.Element, part: str, names: list[str]) -> str:
+    """Slicers that write each object to a file of its own say in p:path which one."""
+    for key, value in element.attrib.items():
+        if key.startswith("{") and _local_name(key) == "path":
+            return _package_path(value, part, names)
+    return part
+
+
+def _placement(element: ElementTree.Element, unit: float, path: Path) -> tuple[float, ...]:
+    matrix = _transform(element.attrib.get("transform"), str(path))
+    return tuple(value * unit if index % 4 == 3 else value for index, value in enumerate(matrix))
+
+
+HELPER_KINDS = {
+    "negative_part": "a part that cuts a hole", "negativevolume": "a part that cuts a hole",
+    "modifier_part": "a settings modifier", "parametermodifier": "a settings modifier",
+    "support_blocker": "a support blocker", "supportblocker": "a support blocker",
+    "support_enforcer": "a support enforcer", "supportenforcer": "a support enforcer",
+}
+PRUSA_CONFIG = "Metadata/Slic3r_PE_model.config"
+BAMBU_CONFIG = "Metadata/model_settings.config"
+
+
+def _helper_kind(value: str | None) -> str | None:
+    """What to call a part that steers a slicer instead of being printed; None for one that is printed."""
+    return HELPER_KINDS.get((value or "").strip().lower())
+
+
+def _config_objects(path: Path, zf: ZipFile, name: str) -> list[tuple[str, ElementTree.Element]]:
+    if name not in zf.namelist():
+        return []
+    try:
+        root = ElementTree.fromstring(_read_zip_part(zf, name))
+    except ElementTree.ParseError as exc:
+        raise AlloyError(f"{path}: {name} is malformed") from exc
+    return [(element.attrib.get("id", ""), element) for element in _children(root, "object")]
+
+
+def _noted(element: ElementTree.Element, key: str) -> str:
+    return next((note.attrib.get("value", "").strip() for note in _children(element, "metadata") if note.attrib.get("key") == key), "")
+
+
+def _volumes(path: Path, zf: ZipFile) -> dict[str, list[tuple[int, int, str | None]]]:
+    """PrusaSlicer keeps all parts of an object in one mesh and notes beside it which triangles are whose: first, last and, for a part
+    that is not printed, what it is."""
+    result: dict[str, list[tuple[int, int, str | None]]] = {}
+    for object_id, element in _config_objects(path, zf, PRUSA_CONFIG):
+        volumes = []
+        for index, volume in enumerate(_children(element, "volume"), 1):
+            try:
+                first, last = int(volume.attrib["firstid"]), int(volume.attrib["lastid"])
+            except (KeyError, ValueError) as exc:
+                raise AlloyError(f"{path}: 3MF model config contains an invalid volume range") from exc
+            # Older files only say whether a volume is a modifier.
+            kind = _helper_kind(_noted(volume, "volume_type")) if _noted(volume, "volume_type") \
+                else HELPER_KINDS["parametermodifier"] if _noted(volume, "modifier") == "1" else None
+            volumes.append((first, last, None if kind is None else f"{_noted(volume, 'name') or f'part-{index}'} ({kind})"))
+        result[object_id] = volumes
+    return result
+
+
+def _helpers(path: Path, zf: ZipFile) -> dict[tuple[str, str], str]:
+    """Bambu Studio and OrcaSlicer list the parts of each object, with what each is for."""
+    result = {}
+    for object_id, element in _config_objects(path, zf, BAMBU_CONFIG):
+        for part in _children(element, "part"):
+            kind = _helper_kind(part.attrib.get("subtype"))
+            if kind is not None:
+                name = _noted(part, "name")
+                result[(object_id, part.attrib.get("id", ""))] = f"{name} ({kind})" if name else kind
+    return result
+
+
+def _printed_volumes(path: Path, object_id: str, triangles: list[Triangle], volumes: list[tuple[int, int, str | None]],
+                     left_out: list[str]) -> list[Triangle]:
+    result: list[Triangle] = []
+    after = 0
+    for first, last, helper in volumes:
+        if first < after or last < first or last >= len(triangles):
+            raise AlloyError(f"{path}: 3MF model config volume range does not match object {object_id}")
+        # Triangles that no volume claims are still part of the object.
+        result.extend(triangles[after:first])
+        if helper is None:
+            result.extend(triangles[first:last + 1])
+        else:
+            left_out.append(helper)
+        after = last + 1
+    return result + triangles[after:]
+
+
+def _read_3mf(path: Path, data: bytes, left_out: list[str] | None = None) -> tuple[list[Triangle], list[PartStats]]:
+    """What a 3MF prints. The names of what it holds beside that go into `left_out`, each once."""
     # ZipFile accepts file-like objects; keeping the bounded bytes avoids a
     # second filesystem race between validation and parsing.
     from io import BytesIO
@@ -471,80 +689,77 @@ def _read_3mf(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats]]
     with zf:
         names = _safe_zip_names(zf)
         model_name = _model_root(names, zf)
-        try:
-            root = ElementTree.fromstring(_read_zip_text(zf, model_name))
-        except ElementTree.ParseError as exc:
-            raise AlloyError(f"{path}: invalid 3MF model XML") from exc
-        unit = UNIT_SCALE.get(root.attrib.get("unit", "millimeter").lower(), 1.0)
-        objects: dict[str, _Object] = {}
-        resources = next((child for child in root if _local_name(child.tag) == "resources"), None)
-        if resources is None:
-            raise AlloyError(f"{path}: 3MF is missing resources")
-        for element in resources.iter():
-            if _local_name(element.tag) != "object":
-                continue
-            object_id = element.attrib.get("id")
-            if not object_id or object_id in objects:
-                raise AlloyError(f"{path}: duplicate or missing 3MF object id")
-            name = element.attrib.get("name") or f"Object {object_id}"
-            mesh = next((child for child in element if _local_name(child.tag) == "mesh"), None)
-            triangles: list[Triangle] = []
-            if mesh is not None:
-                vertices_element = next((child for child in mesh if _local_name(child.tag) == "vertices"), None)
-                triangles_element = next((child for child in mesh if _local_name(child.tag) == "triangles"), None)
-                if vertices_element is None or triangles_element is None:
-                    raise AlloyError(f"{path}: object {object_id} has an incomplete mesh")
-                vertices = [(_attr_float(vertex, "x", str(path)), _attr_float(vertex, "y", str(path)), _attr_float(vertex, "z", str(path))) for vertex in _children(vertices_element, "vertex")]
-                for triangle in _children(triangles_element, "triangle"):
-                    indices = [int(triangle.attrib.get(key, "-1")) for key in ("v1", "v2", "v3")]
-                    if any(index < 0 or index >= len(vertices) for index in indices):
-                        raise AlloyError(f"{path}: object {object_id} contains an invalid triangle index")
-                    triangles.append(tuple(vertices[index] for index in indices))  # type: ignore[arg-type]
-            components_element = next((child for child in element if _local_name(child.tag) == "components"), None)
-            components: list[tuple[str, tuple[float, ...]]] = []
-            if components_element is not None:
-                for component in _children(components_element, "component"):
-                    component_id = component.attrib.get("objectid")
-                    if not component_id:
-                        raise AlloyError(f"{path}: 3MF component is missing objectid")
-                    components.append((component_id, _transform(component.attrib.get("transform"), str(path))))
-            if not triangles and not components:
-                raise AlloyError(f"{path}: 3MF object {object_id} is empty")
-            objects[object_id] = _Object(name, triangles, components)
+        objects, root, unit = _read_model_part(path, zf, model_name)
+        loaded = {model_name}
+        volumes, helpers = _volumes(path, zf), _helpers(path, zf)
+        skipped: list[str] = []
+
+        def find(key: tuple[str, str]) -> _Object:
+            if key[0] not in loaded:
+                loaded.add(key[0])
+                objects.update(_read_model_part(path, zf, key[0])[0])
+            if key not in objects:
+                raise AlloyError(f"{path}: 3MF references unknown object {key[1]}")
+            return objects[key]
 
         build = next((child for child in root if _local_name(child.tag) == "build"), None)
         items = _children(build, "item") if build is not None else []
         if not items:
+            # Without a build list, take what the root file holds, but not twice: a part of an assembly comes with the assembly.
+            used = {child for current in objects.values() for child, _transform_of in current.components}
+            items = [ElementTree.Element("item", {"objectid": key[1]}) for key in objects if key not in used]
+        if not items:
             raise AlloyError(f"{path}: 3MF build has no items")
         all_triangles: list[Triangle] = []
-        parts: list[PartStats] = []
+        parts: list[tuple[str, int, int]] = []
 
-        def expand(object_id: str, transform: tuple[float, ...], stack: tuple[str, ...]) -> list[Triangle]:
-            if object_id in stack:
+        def expand(key: tuple[str, str], transform: tuple[float, ...], stack: tuple[tuple[str, str], ...]) -> list[Triangle]:
+            if key in stack:
                 raise AlloyError(f"{path}: 3MF component graph contains a cycle")
-            if object_id not in objects:
-                raise AlloyError(f"{path}: 3MF references unknown object {object_id}")
-            current = objects[object_id]
-            output = [_apply(transform, vertex, unit) for triangle in current.triangles for vertex in triangle]
+            current = find(key)
+            if not current.printed:
+                skipped.append(f"{current.name} (not a printable part)")
+                return []
+            noted = volumes.get(key[1]) if key[0] == model_name else None
+            own = _printed_volumes(path, key[1], current.triangles, noted, skipped) if noted and current.triangles else current.triangles
+            output = [_apply(transform, vertex, 1.0) for triangle in own for vertex in triangle]
             result = [tuple(output[index:index + 3]) for index in range(0, len(output), 3)]  # type: ignore[misc]
-            for child_id, child_transform in current.components:
-                result.extend(expand(child_id, _multiply(transform, child_transform), (*stack, object_id)))
+            for child, child_transform in current.components:
+                helper = helpers.get((key[1], child[1])) if key[0] == model_name else None
+                if helper is not None:
+                    skipped.append(helper)
+                    continue
+                result.extend(expand(child, _multiply(transform, child_transform), (*stack, key)))
+                if len(all_triangles) + len(result) > MAX_TRIANGLES:
+                    raise AlloyError(f"{path}: exceeds the supported triangle count")
             return result
 
         for index, item in enumerate(items):
             object_id = item.attrib.get("objectid")
             if not object_id:
                 raise AlloyError(f"{path}: 3MF build item is missing objectid")
-            item_triangles = expand(object_id, _transform(item.attrib.get("transform"), str(path)), ())
+            key = (_named_part(item, model_name, names), object_id)
+            if item.attrib.get("printable", "1").lower() in ("0", "false"):
+                skipped.append(f"{find(key).name} (marked not to print)")
+                continue
+            item_triangles = expand(key, _placement(item, unit, path), ())
             if not item_triangles:
-                raise AlloyError(f"{path}: 3MF build item {object_id} is empty")
+                continue
             if len(all_triangles) + len(item_triangles) > MAX_TRIANGLES:
                 raise AlloyError(f"{path}: exceeds the supported triangle count")
             all_triangles.extend(item_triangles)
-            minimum, maximum = _bounds(item_triangles)
-            label = item.attrib.get("name") or objects[object_id].name or f"Part {index + 1}"
-            parts.append(PartStats(label, len(item_triangles), _size(minimum, maximum)))
-        return all_triangles, parts
+            named = find(key)
+            label = item.attrib.get("name") or named.name or f"Part {index + 1}"
+            # A wrapper without a name of its own goes by the one object in it.
+            if label == f"Object {object_id}" and len(named.components) == 1:
+                label = find(named.components[0][0]).name
+            parts.append((label, len(all_triangles) - len(item_triangles), len(all_triangles)))
+        skipped = list(dict.fromkeys(skipped))
+        if left_out is not None:
+            left_out.extend(skipped)
+        if not parts:
+            raise AlloyError(f"{path}: nothing in this 3MF is meant to be printed" + (f"; it holds {', '.join(skipped[:6])}" if skipped else ""))
+        return _printed(all_triangles, parts)
 
 
 def inspect_model(path: Path) -> ModelStats:
@@ -554,14 +769,16 @@ def inspect_model(path: Path) -> ModelStats:
     # content signatures, then use the suffix to choose the strict parser for
     # malformed files that should fail closed instead of being reinterpreted.
     if data[:4] == b"PK\x03\x04" or data[:4] == b"PK\x05\x06" or data[:4] == b"PK\x07\x08":
-        triangles, parts = _read_3mf(path, data)
-        return _stats(path, "3mf", triangles, parts)
+        left_out: list[str] = []
+        triangles, parts = _read_3mf(path, data, left_out)
+        return _stats(path, "3mf", triangles, parts, left_out)
     if _likely_obj(data):
         triangles, parts = _read_obj(path, data)
         return _stats(path, "obj", triangles, parts)
     if suffix.endswith(".3mf"):
-        triangles, parts = _read_3mf(path, data)
-        return _stats(path, "3mf", triangles, parts)
+        left_out: list[str] = []
+        triangles, parts = _read_3mf(path, data, left_out)
+        return _stats(path, "3mf", triangles, parts, left_out)
     if suffix.endswith(".obj"):
         triangles, parts = _read_obj(path, data)
         return _stats(path, "obj", triangles, parts)
@@ -624,7 +841,7 @@ def _project_manifest(zf: ZipFile, entries: dict[str, object]) -> tuple[dict[str
         raise AlloyError("Alloy project manifest is not valid UTF-8 JSON") from exc
     if not isinstance(value, dict) or value.get("format") != "alloy-project":
         raise AlloyError("Alloy project manifest format is invalid")
-    version = _project_int(value.get("version"), "version", 1, 2)
+    version = _project_int(value.get("version"), "version", 1, 3)
     return value, version
 
 
@@ -632,8 +849,8 @@ def _copy_project_model(zf: ZipFile, info: object, destination: Path) -> tuple[i
     if not hasattr(info, "file_size"):
         raise AlloyError("Alloy project model entry is invalid")
     expected_size = info.file_size  # type: ignore[union-attr]
-    if expected_size <= 0 or expected_size > 64 * 1024 * 1024:
-        raise AlloyError("Alloy project model exceeds the 64 MB limit")
+    if expected_size <= 0 or expected_size > MAX_PROJECT_MODEL_BYTES:
+        raise AlloyError("Alloy project model exceeds the 100 MB limit")
     digest = hashlib.sha256()
     copied = 0
     # The caller has already validated the ZIP name and destination directory.
@@ -643,13 +860,59 @@ def _copy_project_model(zf: ZipFile, info: object, destination: Path) -> tuple[i
             if not chunk:
                 break
             copied += len(chunk)
-            if copied > expected_size or copied > 64 * 1024 * 1024:
+            if copied > expected_size or copied > MAX_PROJECT_MODEL_BYTES:
                 raise AlloyError("Alloy project model decompression exceeded its limit")
             digest.update(chunk)
             output.write(chunk)
     if copied != expected_size:
         raise AlloyError("Alloy project model size does not match its ZIP record")
     return copied, digest.hexdigest()
+
+
+def _project_models(encoded: dict[str, object], version: int, entries: dict[str, object],
+                    references: dict[str, dict[str, object]]) -> list[dict[str, object]]:
+    """The models of one plate, or of one step in its history. The same file may be there more than once."""
+    encoded_models = encoded.get("models")
+    if not isinstance(encoded_models, list) or len(encoded_models) > MAX_PROJECT_MODELS_PER_PLATE:
+        raise AlloyError("Alloy project model list is invalid")
+    models: list[dict[str, object]] = []
+    for encoded_model in encoded_models:
+        if not isinstance(encoded_model, dict):
+            raise AlloyError("Alloy project model record is invalid")
+        model_path = encoded_model.get("path")
+        if not isinstance(model_path, str) or not PROJECT_MODEL_PATH.fullmatch(model_path):
+            raise AlloyError(f"Alloy project model path is invalid: {model_path!r}")
+        if model_path not in entries:
+            raise AlloyError(f"Alloy project model entry is missing: {model_path}")
+        record = {"path": model_path, "name": _project_name(encoded_model.get("name"), "model.stl")}
+        if version >= 2:
+            record["declared_bytes"] = _project_int(encoded_model.get("bytes"), "model bytes", 1, MAX_PROJECT_MODEL_BYTES)
+            digest = encoded_model.get("sha256")
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+                raise AlloyError(f"Alloy project model digest is invalid: {model_path}")
+            record["declared_sha256"] = digest.lower()
+        known = references.setdefault(model_path, record)
+        if any(known.get(key) != record.get(key) for key in ("declared_bytes", "declared_sha256")):
+            raise AlloyError(f"Alloy project names two different files for {model_path}")
+        models.append(record)
+    return models
+
+
+def _project_history(manifest: dict[str, object], plates: set[int]) -> list[dict[str, object]]:
+    """The plate as it was at each step that Undo can go back to. Their models are in the file too."""
+    timelines = manifest.get("history", [])
+    if not isinstance(timelines, list) or len(timelines) > MAX_PROJECT_PLATES:
+        raise AlloyError("Alloy project history is invalid")
+    snapshots: list[dict[str, object]] = []
+    for timeline in timelines:
+        entries = timeline.get("entries") if isinstance(timeline, dict) else None
+        if not isinstance(entries, list) or not 0 < len(entries) <= 32 or timeline.get("plate") not in plates:
+            raise AlloyError("Alloy project history timeline is invalid")
+        for entry in entries:
+            if not isinstance(entry, dict) or not isinstance(entry.get("snapshot"), dict):
+                raise AlloyError("Alloy project history entry is invalid")
+            snapshots.append(entry["snapshot"])
+    return snapshots
 
 
 def inspect_project(path: Path) -> dict[str, object]:
@@ -677,36 +940,18 @@ def inspect_project(path: Path) -> dict[str, object]:
                 if index in seen_indices:
                     raise AlloyError("Alloy project contains duplicate plate indices")
                 seen_indices.add(index)
-                encoded_models = encoded.get("models")
-                if not isinstance(encoded_models, list) or len(encoded_models) > MAX_PROJECT_MODELS_PER_PLATE:
-                    raise AlloyError("Alloy project model list is invalid")
-                plate_paths: set[str] = set()
-                models: list[dict[str, object]] = []
-                for encoded_model in encoded_models:
-                    if not isinstance(encoded_model, dict):
-                        raise AlloyError("Alloy project model record is invalid")
-                    model_path = encoded_model.get("path")
-                    if not isinstance(model_path, str) or not PROJECT_MODEL_PATH.fullmatch(model_path):
-                        raise AlloyError(f"Alloy project model path is invalid: {model_path!r}")
-                    if model_path in plate_paths:
-                        raise AlloyError(f"Alloy project model is duplicated on plate {index + 1}: {model_path}")
-                    if model_path not in entries:
-                        raise AlloyError(f"Alloy project model entry is missing: {model_path}")
-                    plate_paths.add(model_path)
-                    record = {"path": model_path, "name": _project_name(encoded_model.get("name"), "model.stl")}
-                    if version >= 2:
-                        record["declared_bytes"] = _project_int(encoded_model.get("bytes"), "model bytes", 1, 64 * 1024 * 1024)
-                        digest = encoded_model.get("sha256")
-                        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
-                            raise AlloyError(f"Alloy project model digest is invalid: {model_path}")
-                        record["declared_sha256"] = digest.lower()
-                    references.setdefault(model_path, record)
-                    models.append(record)
+                models = _project_models(encoded, version, entries, references)
                 plates.append({
                     "index": index,
                     "name": _project_name(encoded.get("name"), f"Plate {ordinal}"),
                     "models": models,
                 })
+
+            plate_models = set(references)
+            steps = 0
+            for snapshot in _project_history(manifest, seen_indices):
+                _project_models(snapshot, version, entries, references)
+                steps += 1
 
             model_entries = {name for name in entries if PROJECT_MODEL_PATH.fullmatch(name)}
             unexpected_entries = set(entries) - model_entries - {PROJECT_MANIFEST, PROJECT_THUMBNAIL}
@@ -726,8 +971,10 @@ def inspect_project(path: Path) -> dict[str, object]:
                     actual_bytes, actual_digest = _copy_project_model(zf, info, local)
                     if version >= 2 and (actual_bytes != record["declared_bytes"] or actual_digest != record["declared_sha256"]):
                         raise AlloyError(f"Alloy project model integrity check failed: {model_path}")
-                    model_stats = asdict(inspect_model(local))
-                    model_stats["path"] = model_path
+                    # Only the native engine reads STEP, so its file is checked against the manifest and no further.
+                    model_stats = None if model_path.endswith(".step") else asdict(inspect_model(local))
+                    if model_stats is not None:
+                        model_stats["path"] = model_path
                     inspected[model_path] = {
                         "path": model_path,
                         "name": record["name"],
@@ -759,7 +1006,8 @@ def inspect_project(path: Path) -> dict[str, object]:
                 "bytes": path.stat().st_size,
                 "active_plate": active_declared,
                 "plates": plates,
-                "model_count": len(references),
+                "model_count": len(plate_models),
+                "history_steps": steps,
                 "total_model_bytes": sum(model["bytes"] for model in inspected.values()),
                 "thumbnail": thumbnail,
                 "validated": True,
@@ -789,7 +1037,18 @@ def _artifact_names(zf: ZipFile) -> list[str]:
     return names
 
 
+ALLOY_PLATE_FIELDS = ("engine_verified", "printer", "material", "layer_height_mm", "first_layer_height_mm", "infill_percent", "perimeters",
+                      "top_layers", "bottom_layers", "supports", "support_threshold_degrees", "nozzle_temperature_c",
+                      "first_layer_nozzle_temperature_c", "bed_temperature_c", "first_layer_bed_temperature_c", "extrusion_multiplier",
+                      "max_volumetric_speed_mm3_s")
+PLATE_GCODE = re.compile(r"Metadata/plate_([1-9][0-9]?)\.gcode\Z")
+
+
 def validate_gcode_package(path: Path) -> dict[str, object]:
+    """
+    Check a sliced file of Alloy, OrcaSlicer or Bambu Studio. All three share the layout; Alloy also promises its recipe in the
+    plate's JSON and the mesh, while the others may hold several plates and usually leave the mesh out.
+    """
     if not path.is_file() or path.stat().st_size <= 0:
         raise AlloyError(f"missing or empty G-code package: {path}")
     if path.stat().st_size > MAX_INPUT_BYTES:
@@ -797,85 +1056,138 @@ def validate_gcode_package(path: Path) -> dict[str, object]:
     try:
         with ZipFile(path) as zf:
             names = _artifact_names(zf)
-            required = {
-                "[Content_Types].xml",
-                "_rels/.rels",
-                "3D/3dmodel.model",
-                "3D/_rels/3dmodel.model.rels",
-                "Metadata/plate_1.gcode",
-                "Metadata/plate_1.json",
-                "Metadata/slice_info.config",
-            }
+            plates = sorted(int(found[1]) for found in map(PLATE_GCODE.fullmatch, names) if found)
+            required = {"[Content_Types].xml", "_rels/.rels", "3D/3dmodel.model", "Metadata/slice_info.config"}
+            if not plates:
+                required.add("Metadata/plate_1.gcode")
             missing = sorted(required - set(names))
             if missing:
                 raise AlloyError(f"G-code package is missing: {', '.join(missing)}")
             for name in names:
-                if name.lower().endswith(".png"):
+                # Pictures elsewhere in the file are the designer's own.
+                if name.startswith("Metadata/") and name.lower().endswith(".png"):
                     info = zf.getinfo(name)
                     if info.file_size > MAX_THUMBNAIL_BYTES:
                         raise AlloyError(f"G-code package thumbnail exceeds the 1 MB limit: {name}")
                     with zf.open(info) as thumbnail:
                         if thumbnail.read(8) != PNG_SIGNATURE:
                             raise AlloyError(f"G-code package thumbnail is not a PNG: {name}")
-            content_types = _read_validation_text(zf, "[Content_Types].xml")
-            root_relationships = _read_validation_text(zf, "_rels/.rels")
-            model_relationships = _read_validation_text(zf, "3D/_rels/3dmodel.model.rels")
-            model = _read_validation_text(zf, "3D/3dmodel.model")
-            metadata = _read_validation_text(zf, "Metadata/plate_1.json")
-            config = _read_validation_text(zf, "Metadata/slice_info.config")
-            gcode_md5 = None
-            if "Metadata/plate_1.gcode.md5" in names:
-                gcode_md5 = _read_validation_text(zf, "Metadata/plate_1.gcode.md5").strip()
-            optional_model_settings = None
-            if "Metadata/model_settings.config" in names:
-                optional_model_settings = _read_validation_text(zf, "Metadata/model_settings.config")
-            optional_project_settings = None
-            if "Metadata/project_settings.config" in names:
-                optional_project_settings = _read_validation_text(zf, "Metadata/project_settings.config")
-            optional_print_profile = None
-            if "Metadata/print_profile.config" in names:
-                optional_print_profile = _read_validation_text(zf, "Metadata/print_profile.config")
-            actual_gcode_md5 = hashlib.md5()
-            with zf.open("Metadata/plate_1.gcode") as gcode_stream:
-                for chunk in iter(lambda: gcode_stream.read(32 * 1024), b""):
-                    actual_gcode_md5.update(chunk)
+            text = {name: _read_validation_text(zf, name) for name in
+                    ("[Content_Types].xml", "_rels/.rels", "3D/_rels/3dmodel.model.rels", "Metadata/slice_info.config",
+                     "Metadata/model_settings.config", "Metadata/project_settings.config", "Metadata/print_profile.config") if name in names}
+            metadata = {plate: _plate_metadata(zf, names, plate) for plate in plates}
+            alloy = any("engine_verified" in values for values in metadata.values()) or "generated by Alloy" in text.get("Metadata/print_profile.config", "")
+            _check_package_text(text, metadata, alloy)
+            mesh = _check_package_model(zf, names, alloy)
+            for plate in plates:
+                _check_toolpath(zf, names, plate)
     except (BadZipFile, UnicodeDecodeError) as exc:
         raise AlloyError(f"invalid G-code package: {path}") from exc
+    return {"path": str(path), "bytes": path.stat().st_size, "gcode_entry": f"Metadata/plate_{plates[0]}.gcode", "plates": plates,
+            "made_by": "alloy" if alloy else "orca-or-bambu", "mesh": mesh, "validated": True}
+
+
+def _plate_metadata(zf: ZipFile, names: list[str], plate: int) -> dict[str, object]:
+    name = f"Metadata/plate_{plate}.json"
+    if name not in names:
+        return {}
+    try:
+        value = json.loads(_read_validation_text(zf, name))
+    except json.JSONDecodeError as exc:
+        raise AlloyError(f"G-code package metadata is not valid JSON: {name}") from exc
+    if not isinstance(value, dict):
+        raise AlloyError(f"G-code package metadata is malformed: {name}")
+    return value
+
+
+def _check_package_text(text: dict[str, str], metadata: dict[int, dict[str, object]], alloy: bool) -> None:
+    content_types, root_relationships = text["[Content_Types].xml"], text["_rels/.rels"]
     model_type = "3dmodel.model" in content_types or 'Extension="model"' in content_types
-    gcode_type = "Metadata/plate_1.gcode" in content_types or 'Extension="gcode"' in content_types
+    gcode_type = "Metadata/plate_" in content_types or 'Extension="gcode"' in content_types
     if not model_type or not gcode_type or "application/vnd.ms-package.3dmanufacturing-3dmodel+xml" not in content_types:
         raise AlloyError("G-code package content types do not describe its model and toolpath")
     if "3dmodel" not in root_relationships or "/3D/3dmodel.model" not in root_relationships:
         raise AlloyError("G-code package root relationship does not target the 3D model")
-    if "Relationships" not in model_relationships:
-        raise AlloyError("G-code package model relationships are malformed")
-    for marker in ("<model", "<resources", "<object", "<mesh", "<vertices", "<triangles", "<build", "<item"):
-        if marker not in model:
-            raise AlloyError(f"G-code package model is missing {marker}")
-    for marker in ("\"engine_verified\":", "\"printer\":", "\"material\":", "\"layer_height_mm\":", "\"first_layer_height_mm\":", "\"infill_percent\":", "\"perimeters\":", "\"top_layers\":", "\"bottom_layers\":", "\"supports\":", "\"support_threshold_degrees\":", "\"nozzle_temperature_c\":", "\"first_layer_nozzle_temperature_c\":", "\"bed_temperature_c\":", "\"first_layer_bed_temperature_c\":", "\"extrusion_multiplier\":", "\"max_volumetric_speed_mm3_s\":"):
-        if marker not in metadata:
-            raise AlloyError(f"G-code package metadata is missing {marker}")
-    canonical_slice_info = ("<config" in config and "<plate" in config
-                            and 'key="index"' in config and 'key="gcode_file"' in config
-                            and "Metadata/plate_1.gcode" in config)
-    if not canonical_slice_info:
-        for marker in ("[print]", "engine_verified=", "layer_height_mm=", "first_layer_height_mm=", "infill_percent=", "perimeters=", "top_layers=", "bottom_layers=", "supports=", "support_threshold_degrees=", "nozzle_temperature_c=", "first_layer_nozzle_temperature_c=", "bed_temperature_c=", "first_layer_bed_temperature_c=", "extrusion_multiplier=", "max_volumetric_speed_mm3_s="):
+    for plate, values in metadata.items():
+        if alloy:
+            for field in ALLOY_PLATE_FIELDS:
+                if field not in values:
+                    raise AlloyError(f"G-code package metadata is missing {field}")
+        elif values and not isinstance(values.get("bbox_all"), list):
+            raise AlloyError(f"G-code package metadata does not say where plate {plate} is printed")
+    config = text["Metadata/slice_info.config"]
+    if "<config" in config:
+        listed = _slice_info_plates(config)
+        if not set(metadata) <= listed:
+            raise AlloyError("G-code package slice info does not list its plate")
+        if alloy and not ('key="gcode_file"' in config and "Metadata/plate_1.gcode" in config):
+            raise AlloyError("G-code package slice info does not name its toolpath")
+    else:
+        # The form Alloy wrote before it took over the common one.
+        for marker in ("[print]", *(f"{field}=" for field in ALLOY_PLATE_FIELDS if field not in ("printer", "material"))):
             if marker not in config:
                 raise AlloyError(f"G-code package config is missing canonical slice-info XML or {marker}")
-    if optional_model_settings is not None and not ("<config" in optional_model_settings and "<object" in optional_model_settings and "<part" in optional_model_settings):
+    model_settings = text.get("Metadata/model_settings.config")
+    if model_settings is not None and not ("<config" in model_settings and ("<object" in model_settings and "<part" in model_settings
+                                                                             or not alloy and "<plate" in model_settings)):
         raise AlloyError("G-code package model settings are malformed")
-    if optional_project_settings is not None and not ('"type":"project"' in optional_project_settings and '"printer_model":' in optional_project_settings):
-        raise AlloyError("G-code package project settings are malformed")
-    if optional_print_profile is not None and not all(marker in optional_print_profile for marker in ("layer_height", "nozzle_diameter", "filament_diameter")):
+    if "Metadata/project_settings.config" in text:
+        try:
+            settings = json.loads(text["Metadata/project_settings.config"])
+        except json.JSONDecodeError as exc:
+            raise AlloyError("G-code package project settings are malformed") from exc
+        if not isinstance(settings, dict) or not settings.get("printer_model") or alloy and settings.get("type") != "project":
+            raise AlloyError("G-code package project settings are malformed")
+    print_profile = text.get("Metadata/print_profile.config")
+    if print_profile is not None and not all(marker in print_profile for marker in ("layer_height", "nozzle_diameter", "filament_diameter")):
         raise AlloyError("G-code package print profile is incomplete")
-    if gcode_md5 is not None and (not re.fullmatch(r"[0-9a-fA-F]{32}", gcode_md5) or gcode_md5.lower() != actual_gcode_md5.hexdigest()):
-        raise AlloyError("G-code package MD5 does not match its toolpath")
+
+
+def _slice_info_plates(config: str) -> set[int]:
+    try:
+        root = ElementTree.fromstring(config)
+    except ElementTree.ParseError as exc:
+        raise AlloyError("G-code package slice info is malformed") from exc
+    return {int(item.attrib["value"]) for plate in _children(root, "plate") for item in _children(plate, "metadata")
+            if item.attrib.get("key") == "index" and item.attrib.get("value", "").isdigit()}
+
+
+def _check_package_model(zf: ZipFile, names: list[str], alloy: bool) -> bool:
+    """Whether the mesh is in the package, in the model itself or in the files it points to."""
+    if not _entry_contains(zf, "3D/3dmodel.model", "<model"):
+        raise AlloyError("G-code package model is missing <model")
+    holders = ["3D/3dmodel.model"]
+    if _entry_contains(zf, "3D/3dmodel.model", "path="):
+        relationships = "3D/_rels/3dmodel.model.rels"
+        if relationships not in names or "Relationships" not in _read_validation_text(zf, relationships):
+            raise AlloyError("G-code package model relationships are malformed")
+        holders += [name for name in names if name.startswith("3D/Objects/") and name.endswith(".model")]
+    for holder in holders:
+        if all(_entry_contains(zf, holder, marker) for marker in ("<object", "<mesh", "<vertices", "<triangles")):
+            if not _entry_contains(zf, "3D/3dmodel.model", "<item"):
+                raise AlloyError("G-code package model is missing <item")
+            return True
+    if alloy:
+        raise AlloyError("G-code package model is missing its mesh")
+    return False
+
+
+def _check_toolpath(zf: ZipFile, names: list[str], plate: int) -> None:
+    gcode = f"Metadata/plate_{plate}.gcode"
     for marker in ("G90", "M104 S0"):
-        if not _gcode_contains(path, marker):
-            raise AlloyError(f"G-code package toolpath is missing {marker}")
-    if not (_gcode_contains(path, "M82") or _gcode_contains(path, "M83")):
-        raise AlloyError("G-code package toolpath is missing M82 or M83")
-    return {"path": str(path), "bytes": path.stat().st_size, "gcode_entry": "Metadata/plate_1.gcode", "validated": True}
+        if not _entry_contains(zf, gcode, marker):
+            raise AlloyError(f"G-code package toolpath is missing {marker}: {gcode}")
+    if not (_entry_contains(zf, gcode, "M82") or _entry_contains(zf, gcode, "M83")):
+        raise AlloyError(f"G-code package toolpath is missing M82 or M83: {gcode}")
+    if f"{gcode}.md5" not in names:
+        return
+    declared = _read_validation_text(zf, f"{gcode}.md5").strip().lower()
+    digest = hashlib.md5()
+    with zf.open(gcode) as stream:
+        for chunk in iter(lambda: stream.read(32 * 1024), b""):
+            digest.update(chunk)
+    if declared != digest.hexdigest():
+        raise AlloyError(f"G-code package MD5 does not match its toolpath: {gcode}")
 
 
 def validate_batch_archive(path: Path) -> dict[str, object]:
@@ -949,8 +1261,10 @@ def validate_batch_archive(path: Path) -> dict[str, object]:
         entry = plate.get("entry")
         if not 0 <= index < MAX_PROJECT_PLATES or index in seen_indices or not isinstance(entry, str):
             raise AlloyError("Alloy batch manifest plate index is invalid")
-        expected = f"plates/plate-{index + 1:02d}.gcode.3mf"
-        if entry != expected or entry in referenced or entry not in actual:
+        plain = f"plates/plate-{index + 1:02d}"
+        # The app says so in the name when the engine is not verified for printing; earlier versions did not.
+        expected = {f"{plain}.gcode.3mf"} | (set() if plate.get("engine_verified") is True else {f"{plain} NOT FOR PRINTING.gcode.3mf"})
+        if entry not in expected or entry in referenced or entry not in actual:
             raise AlloyError("Alloy batch manifest artifact reference is invalid")
         seen_indices.add(index)
         referenced.add(entry)
@@ -995,10 +1309,10 @@ def _read_validation_text(zf: ZipFile, name: str) -> str:
         raise AlloyError(f"G-code package text entry is not UTF-8: {name}") from exc
 
 
-def _gcode_contains(path: Path, marker: str) -> bool:
-    with ZipFile(path) as zf, zf.open("Metadata/plate_1.gcode") as stream:
-        needle = marker.encode("ascii")
-        carry = b""
+def _entry_contains(zf: ZipFile, name: str, marker: str) -> bool:
+    needle = marker.encode("ascii")
+    carry = b""
+    with zf.open(name) as stream:
         while True:
             chunk = stream.read(32 * 1024)
             if not chunk:
@@ -1027,7 +1341,7 @@ def build_engine_command(
     executable: Path,
     model: Path,
     workdir: Path,
-    output: Path,
+    output_name: str,
     machine: Path | None = None,
     process: Path | None = None,
     filament: Path | None = None,
@@ -1036,10 +1350,11 @@ def build_engine_command(
     if machine or process:
         if not machine or not process:
             raise AlloyError("--machine and --process must be supplied together")
-        command.extend(["--load-settings", f"{machine};{process}"])
+        command.extend(["--load-settings", f"{machine.resolve()};{process.resolve()}"])
     if filament:
-        command.extend(["--load-filaments", str(filament)])
-    command.extend(["--allow-newer-file", "--outputdir", str(workdir), "--export-3mf", str(output), str(model)])
+        command.extend(["--load-filaments", str(filament.resolve())])
+    # The slicer puts the name behind the folder by itself, so a whole path would be taken for a folder in the folder.
+    command.extend(["--allow-newer-file", "--outputdir", str(workdir), "--export-3mf", output_name, str(model)])
     return command
 
 
@@ -1059,7 +1374,7 @@ def slice_model(args: argparse.Namespace) -> dict[str, object]:
     with tempfile.TemporaryDirectory(prefix=".alloy-slice-", dir=str(destination.parent)) as temporary:
         workdir = Path(temporary)
         staged = workdir / destination.name
-        command = build_engine_command(executable, model, workdir, staged, args.machine, args.process, args.filament)
+        command = build_engine_command(executable, model, workdir, destination.name, args.machine, args.process, args.filament)
         try:
             completed = subprocess.run(command, check=False, shell=False, text=True, capture_output=True, timeout=args.timeout)
         except subprocess.TimeoutExpired as exc:

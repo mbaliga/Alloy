@@ -49,9 +49,9 @@ public final class BatchArtifactArchive {
                 if (source == null || PrinterTransport.isSymbolicLink(source) || !source.isFile()
                         || source.length() != artifact.sizeBytes
                         || !ArtifactStore.sha256(source).equalsIgnoreCase(artifact.sha256))
-                    throw new IOException("Batch artifact identity could not be verified");
+                    throw new IOException("The sliced file of " + result.plate.name + " is no longer on this phone. Slice all plates again, then export.");
                 GcodePackageValidator.validate(source);
-                String path = entryPath(result.plate.index);
+                String path = entryPath(result.plate.index, result.slice != null && result.slice.engineVerified);
                 zip.putNextEntry(new ZipEntry(path));
                 try (InputStream input = new FileInputStream(source)) {
                     long bytes = 0L;
@@ -74,7 +74,7 @@ public final class BatchArtifactArchive {
                             .put("entry", path)
                             .put("bytes", artifact.sizeBytes)
                             .put("sha256", artifact.sha256)
-                            .put("layers", result.slice == null || result.slice.layers == null ? 0 : result.slice.layers.size())
+                            .put("layers", result.layers)
                             .put("filament_mm", result.slice == null ? -1f : result.slice.filamentMm)
                             .put("print_time_seconds", result.slice == null ? -1f : result.slice.printTimeSeconds)
                             .put("print_time_source", result.slice == null ? Slicer.Result.PRINT_TIME_SOURCE_UNREPORTED
@@ -126,7 +126,7 @@ public final class BatchArtifactArchive {
                 if (!entries.add(path)) throw new IOException("Batch archive contains a duplicate entry");
                 if (MANIFEST.equals(path)) {
                     manifest = readBounded(zip, MAX_MANIFEST_BYTES);
-                } else if (path.matches("plates/plate-[0-9]{2}\\.gcode\\.3mf")) {
+                } else if (path.matches("plates/plate-[0-9]{2}( NOT FOR PRINTING)?\\.gcode\\.3mf")) {
                     File temporary = File.createTempFile("alloy-batch-", ".gcode.3mf", temporaryRoot);
                     try {
                         long bytes = copyBounded(zip, temporary, MAX_ENTRY_BYTES);
@@ -163,7 +163,9 @@ public final class BatchArtifactArchive {
                 int plateIndex = plate.optInt("index", -1);
                 String entry = safePath(plate.optString("entry", ""));
                 if (plateIndex < 0 || plateIndex >= MAX_PLATES || !indexes.add(plateIndex)
-                        || !entry.equals(entryPath(plateIndex)) || !referenced.add(entry))
+                        || !(entry.equals(entryPath(plateIndex, plate.optBoolean("engine_verified", false)))
+                        || entry.equals(entryPath(plateIndex, true))) // archives made before the mark was in the name
+                        || !referenced.add(entry))
                     throw new IOException("Batch manifest plate identity is invalid");
                 ActualEntry actualEntry = actual.get(entry);
                 if (actualEntry == null) throw new IOException("Batch manifest references a missing artifact");
@@ -181,7 +183,9 @@ public final class BatchArtifactArchive {
         }
     }
 
-    private static String entryPath(int index) { return String.format(Locale.US, "plates/plate-%02d.gcode.3mf", index + 1); }
+    private static String entryPath(int index, boolean printable) {
+        return PrintMark.fileName(String.format(Locale.US, "plates/plate-%02d", index + 1), ".gcode.3mf", printable);
+    }
 
     private static byte[] readBounded(InputStream input, int max) throws IOException {
         java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();

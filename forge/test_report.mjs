@@ -13,7 +13,7 @@ const base = () => ({
   card: { passed: false, failed: ['wall'], checks: [{ label: 'No part collides with the case', pass: true, detail: '0 mm³' }, { label: 'Wall around parts', pass: false, detail: 'min 0.9 mm < 1.2 mm' }, { label: 'Hottest part within limit', pass: true, detail: '60.1 °C <= 85 °C', validity: 'estimate', severity: 'hard' }] },
   size: { envelope_mm: [40, 30, 20], plastic_mm3: 9000, density: 1.24, mass_g: 11.16, original: { envelope_mm: [70, 46, 26], plastic_mm3: 22000 }, bodies: [{ name: 'Shell', size_mm: [40, 30, 20], volume_mm3: 8000, mass_g: 9.9 }, { name: 'Cap', size_mm: [30, 10, 2], volume_mm3: 1000, mass_g: 1.2 }] },
   heat: [{ target: 'board part BOARD', power_W: 1, assumed: true }],
-  analyses: [{ id: 'xyz.heat/thermal-estimate', label: 'Heat', validity: 'estimate', fresh: true, verdict: 'The hottest part reaches about 60 °C (limit 85 °C): looks fine. Assuming 1.0 W of board heat.', level: 'ok', summary: [{ label: 'Hottest part', value: '60.1 °C' }, { label: 'Part temperature (USB)', value: '48.2 °C' }], assumptions: [{ text: '1 W of heat in the board part BOARD (assumed)', assumed: true }, { text: 'Ambient 25 °C, still air' }], warnings: ['Vents were sized from the assumed power.'] }],
+  analyses: [{ id: 'xyz.heat/thermal-estimate', label: 'Heat', validity: 'estimate', verdict: 'The hottest part reaches about 60 °C (limit 85 °C): looks fine. Assuming 1.0 W of board heat.', level: 'ok', summary: [{ label: 'Hottest part', value: '60.1 °C' }, { label: 'Part temperature (USB)', value: '48.2 °C' }], assumptions: [{ text: '1 W of heat in the board part BOARD (assumed)', assumed: true }, { text: 'Ambient 25 °C, still air' }], warnings: ['Vents were sized from the assumed power.'] }],
   warnings: ['Cap is not a valid solid'],
 });
 
@@ -61,7 +61,7 @@ test('report: honest when there is nothing: no checks, no analyses, no images, n
   assert.match(html, /no original case/); assert.doesNotMatch(html, /<img /);
 });
 
-test('gathering: size facts against the original, analysis sections only for results that exist, stale results marked', async () => {
+test('gathering: size facts against the original, analysis sections only for results of this very design', async () => {
   const bodies = [{ name: 'Shell', volume: 8000, bbox: { min: [0, 0, 0], max: [40, 30, 20] } }, { name: 'Cap', volume: 1000, bbox: { min: [40, 5, 5], max: [42, 25, 15] } }, { name: 'ghost', ghost: true, volume: 0, bbox: { min: [0, 0, 0], max: [1, 1, 1] } }];
   const asm = { kind: 'assembly', orient: [1, 0, 0, 0, 1, 0, 0, 0, 1], parts: [{ name: 'CASE', tag: 'case', bbox: { min: [0, 0, 0], max: [70, 46, 26] }, vol: 22000 }] };
   const S = { project: { name: 'p', settings: { density: 1.24 }, assets: { a: asm }, bodies: {}, features: [], pcb: { components: [] }, analysis: { materials: [], conditions: { ambient: { temperature_K: 298.15, airspeed_ms: 0, gravity: 'down' }, heat: [{ id: 'board', target: { pcb: 'BOARD' }, power_W: 1, assumed: true }], mounts: [], loads: [], limits: {} } }, ext: {} }, result: { bodies } };
@@ -69,14 +69,14 @@ test('gathering: size facts against the original, analysis sections only for res
   assert.deepEqual(f.envelope_mm, [42, 30, 20]); assert.equal(f.plastic_mm3, 9000); assert.equal(f.bodies.length, 2); assert.ok(f.original && f.original.plastic_mm3 === 22000);
   assert.ok(Math.abs(f.mass_g - 11.16) < 1e-9);
   const res = { id: 'xyz.heat/thermal-estimate', validity: 'estimate', summary: [{ metric: 'max_component_temp', value: 60.14, unit: '°C' }, { metric: 'total_heat', value: 1, unit: 'W' }], warnings: ['w1'], fields: [] };
-  const mk = (fresh) => ({ declared: () => [{ ext: 'xyz.heat', item: { id: 'thermal-estimate', label: 'Heat', checks: [] } }, { ext: 'xyz.heat', item: { id: 'thermal-3d', label: 'Heat 3D', checks: [] } }], lastResult: (e, i) => (i === 'thermal-estimate' ? res : null), summaries: async () => (fresh ? [{ id: res.id }] : [{ id: 'other' }]) });
+  const mk = (fresh) => ({ declared: () => [{ ext: 'xyz.heat', item: { id: 'thermal-estimate', label: 'Heat', checks: [] } }, { ext: 'xyz.heat', item: { id: 'thermal-3d', label: 'Heat 3D', checks: [] } }], currentAll: async () => new Map(fresh ? [[res.id, res]] : []) });
   S.result.bodies = bodies.filter((b) => !b.ghost);
   const a = await analysisSections(S, mk(true));
-  assert.equal(a.length, 1); assert.equal(a[0].label, 'Heat'); assert.equal(a[0].validity, 'estimate'); assert.equal(a[0].fresh, true);
+  assert.equal(a.length, 1); assert.equal(a[0].label, 'Heat'); assert.equal(a[0].validity, 'estimate');
   assert.ok(a[0].summary.some((s) => /60\.1/.test(s.value)), JSON.stringify(a[0].summary));
   assert.ok(a[0].assumptions.some((t) => t.assumed && /assumed/.test(t.text)), 'the guessed power is flagged');
   assert.ok(a[0].assumptions.some((t) => /Ambient 25 °C, still air/.test(t.text)));
-  assert.equal((await analysisSections(S, mk(false)))[0].fresh, false);
+  assert.deepEqual(await analysisSections(S, mk(false)), [], 'nothing of an earlier version is in the report');
   S.project.analysis.conditions.heat = [{ id: 'board', target: { pcb: 'BOARD' }, power_W: 2, assumed: undefined }];
   const as = (await analysisSections(S, mk(true)))[0].assumptions; assert.ok(as.filter((t) => /of heat/.test(t.text)).every((t) => !t.assumed && /set by you/.test(t.text)), 'a number the user set is not marked assumed'); assert.ok(as.some((t) => t.assumed && /material chosen/.test(t.text)), 'a body with no material says PLA is assumed');
 });

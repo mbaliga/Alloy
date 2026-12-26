@@ -39,6 +39,10 @@ public:
     ImportResult importModel(const std::string& name, const std::vector<std::uint8_t>& data);
     void remove(int id);
     const std::vector<ImportedModel>& models() const { return models_; }
+    /// What the model is called on the plate drawing: its number in the list, and whether it was turned.
+    static std::string plateLabel(int sourceIndex, bool turned);
+    /// The model in the list, with the same number before its name.
+    std::string listTitle(int sourceIndex) const;
     /// Footprint check against the plate. Never changes tilt/upright orientation.
     PlateReview review() const;
 private:

@@ -7,6 +7,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -14,7 +15,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Slices each non-empty project plate in sequence and stages every result.
+ * Slices each non-empty project plate in sequence and stages every result, holding one plate's paths at a time.
  *
  * A batch is deliberately a sequence of ordinary Alloy artifacts rather than
  * one printer transaction: Bambu LAN upload/start remains a one-plate,
@@ -40,13 +41,30 @@ public final class BatchSliceJobController {
         public final MeshModel model;
         public final Slicer.Result slice;
         public final PrinterTransport.Artifact artifact;
+        public final int layers;
 
         PlateResult(PlateStore.Plate plate, MeshModel model, Slicer.Result slice,
                     PrinterTransport.Artifact artifact) {
+            this(plate, model, slice, artifact, slice == null || slice.layers == null ? 0 : slice.layers.size());
+        }
+
+        private PlateResult(PlateStore.Plate plate, MeshModel model, Slicer.Result slice,
+                            PrinterTransport.Artifact artifact, int layers) {
             this.plate = plate;
             this.model = model;
             this.slice = slice;
             this.artifact = artifact;
+            this.layers = layers;
+        }
+
+        /**
+         * The numbers without the model, the G-code and the paths. Eight plates of those do not fit in a phone's memory together, so
+         * only this much is kept of each; {@link BatchSliceResultStore#readPlate} brings the rest back for the plate on screen.
+         */
+        PlateResult numbers() {
+            return new PlateResult(plate, null, new Slicer.Result("", new ArrayList<>(), slice.filamentMm, slice.warnings, slice.engineId,
+                    slice.engineVerified, slice.printTimeSeconds, slice.printTimeSource, slice.travelMm, slice.supportFilamentMm,
+                    slice.startupFilamentMm, slice.previewLayers), artifact, layers);
         }
     }
 
@@ -59,7 +77,7 @@ public final class BatchSliceJobController {
 
         public int totalLayers() {
             int total = 0;
-            for (PlateResult result : plates) total += result.slice.layers == null ? 0 : result.slice.layers.size();
+            for (PlateResult result : plates) total += result.layers;
             return total;
         }
 
@@ -110,8 +128,8 @@ public final class BatchSliceJobController {
                         engine, null,
                         (percent, phase) -> postIfActive(jobId, () -> callback.onProgress(jobId, percent, phase)));
                 postIfActive(jobId, () -> callback.onComplete(jobId, result));
-            } catch (Exception error) {
-                postIfActive(jobId, () -> callback.onFailure(jobId, error));
+            } catch (Exception | OutOfMemoryError error) {
+                postIfActive(jobId, () -> callback.onFailure(jobId, JobFailure.asException(error)));
             }
         });
         return jobId;
@@ -146,13 +164,14 @@ public final class BatchSliceJobController {
         if (nonEmpty.isEmpty()) throw new IllegalArgumentException("Add a model to at least one plate before batch slicing");
 
         ArrayList<PlateResult> results = new ArrayList<>();
+        HashSet<String> staged = new HashSet<>();
         for (int index = 0; index < nonEmpty.size(); index++) {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException("Batch slice cancelled");
             PlateStore.Plate plate = nonEmpty.get(index);
             final int plateNumber = index;
             notify(listener, index * 100 / nonEmpty.size(), "Preparing " + plate.name);
             Slicer.Config plateConfig = config.copy();
-            MeshModel model = loadPlate(resolver, filesDir, plate, plateConfig);
+            MeshModel model = PlateModel.forEngine(loadPlate(resolver, filesDir, plate, plateConfig));
             Slicer.validate(model, plateConfig);
             Slicer.Result slice = engine.slice(model, plateConfig,
                     (percent, phase) -> notify(listener,
@@ -160,10 +179,11 @@ public final class BatchSliceJobController {
                             plate.name + "  ·  " + (phase == null ? "Slicing" : phase)));
             if (Thread.currentThread().isInterrupted()) throw new CancellationException("Batch slice cancelled");
             PrinterTransport.Artifact artifact = ArtifactStore.stage(filesDir, model, slice, plateConfig,
-                    plate.name + "-plate-" + (plate.index + 1));
+                    plate.name + "-plate-" + (plate.index + 1), null, staged);
+            staged.add(artifact.displayName);
             PlateResult result = new PlateResult(plate, model, slice, artifact);
-            results.add(result);
             if (plateCallback != null) plateCallback.onPlate(result, index + 1, nonEmpty.size());
+            results.add(result.numbers());
             notify(listener, (index + 1) * 100 / nonEmpty.size(), "Ready  ·  " + plate.name);
         }
         return new BatchResult(results);
@@ -177,33 +197,18 @@ public final class BatchSliceJobController {
     static MeshModel loadPlate(ContentResolver resolver, File filesDir,
                                PlateStore.Plate plate, Slicer.Config config) throws Exception {
         ArrayList<MeshModel> loaded = new ArrayList<>();
+        ArrayList<String> names = new ArrayList<>();
         for (int index = 0; index < plate.uris.size(); index++) {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException("Batch import cancelled");
             Uri source = plate.uris.get(index);
             String name = index < plate.names.size() ? plate.names.get(index) : "model.stl";
-            ModelStore.Materialized materialized = ModelStore.materialize(filesDir, resolver, source, name);
-            try (InputStream input = resolver.openInputStream(materialized.uri)) {
-                if (input == null) throw new IOException("Could not open " + name);
-                loaded.add(MeshModel.read(ModelStore.parserName(name, materialized.extension), input));
-            }
+            names.add(name);
+            loaded.add(PlateModel.read(resolver, ModelStore.materialize(filesDir, resolver, source, name), name));
         }
         String name = plate.name == null ? "Plate " + (plate.index + 1) : plate.name;
-        float packingWidth = config == null ? 180f : config.bedX;
-        MeshModel source = loaded.size() == 1 ? loaded.get(0)
-                : MeshModel.combine(name, loaded, null, packingWidth);
-        MeshModel transformed = source.transformed(name, plate.scale, plate.rotationDegrees,
-                plate.tiltXDegrees, plate.tiltYDegrees);
-        int count = Math.min(plate.partTransforms.size(), transformed.parts.length);
-        for (int index = 0; index < count; index++) {
-            MeshModel.PartTransform transform = plate.partTransforms.get(index);
-            if (transform == null) continue;
-            if (transform.scale == 1f && transform.rotationDegrees == 0f
-                    && transform.tiltXDegrees == 0f && transform.tiltYDegrees == 0f
-                    && transform.offsetX == 0f && transform.offsetY == 0f) continue;
-            transformed = transformed.transformedPart(name, index, transform.scale, transform.rotationDegrees,
-                    transform.tiltXDegrees, transform.tiltYDegrees, transform.offsetX, transform.offsetY);
-        }
-        return transformed.leveledOnBed(name);
+        float packingWidth = plate.packingWidth > 0f ? plate.packingWidth : PlateStore.packingWidth(config);
+        MeshModel source = PlateModel.together(name, loaded, names, plate.geometryRepairEnabled, packingWidth);
+        return PartPlacement.place(source, name, plate.scale, plate.rotationDegrees, plate.tiltXDegrees, plate.tiltYDegrees, plate.partTransforms);
     }
 
     private void postIfActive(long jobId, Runnable callback) {

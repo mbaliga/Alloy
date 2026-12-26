@@ -32,7 +32,8 @@ import java.util.UUID;
  */
 public final class ModelStore {
     public static final int MAX_MODELS = 32;
-    public static final long MAX_MODEL_BYTES = 64L * 1024L * 1024L;
+    /** Two million triangles of binary STL, the most a mesh may have, are 100 million bytes. */
+    public static final long MAX_MODEL_BYTES = 100L * 1024L * 1024L;
     public static final long MAX_TOTAL_BYTES = 256L * 1024L * 1024L;
     private static final long MAX_RECENT_PROTECTED_BYTES = MAX_TOTAL_BYTES / 4L;
     private static final String DIRECTORY = "models";
@@ -72,7 +73,7 @@ public final class ModelStore {
             }
         }
 
-        try (InputStream input = sourceFile == null ? resolver.openInputStream(source) : new FileInputStream(sourceFile)) {
+        try (InputStream input = sourceFile == null ? OtherApps.open(resolver, source) : new FileInputStream(sourceFile)) {
             return materializeStream(root, input, extensionHint(displayName));
         }
     }
@@ -126,10 +127,14 @@ public final class ModelStore {
         return root;
     }
 
-    private static synchronized Materialized materializeStream(File root, InputStream input,
+    /** The files being written now. A model is copied without a lock, because a slow one would hold up everything else that needs the cache. */
+    private static final java.util.Set<String> WRITING = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private static Materialized materializeStream(File root, InputStream input,
                                                   String extensionHint) throws IOException {
         if (root == null || input == null) throw new IOException("Model source could not be opened");
         File temporary = new File(root, "." + UUID.randomUUID() + ".part");
+        WRITING.add(temporary.getName());
         long bytes = 0L;
         String digest;
         try {
@@ -142,7 +147,7 @@ public final class ModelStore {
                         throw new java.util.concurrent.CancellationException("Model import cancelled");
                     if (read == 0) continue;
                     bytes += read;
-                    if (bytes > MAX_MODEL_BYTES) throw new IOException("Model exceeds the 64 MB offline cache limit");
+                    if (bytes > MAX_MODEL_BYTES) throw new IOException("This file is too large. Alloy opens model files up to 100 MB.");
                     hash.update(buffer, 0, read);
                     output.write(buffer, 0, read);
                 }
@@ -156,15 +161,20 @@ public final class ModelStore {
             // provider can omit the extension entirely. Detect the bytes so
             // the cached suffix also drives the correct parser later.
             String extension = detectExtension(temporary, extensionHint);
-            File target = new File(root, digest + extension);
-            if (PrinterTransport.isSymbolicLink(target))
-                throw new IOException("Model cache target must not be a symbolic link");
-            if (target.exists()) {
-                if (!target.isFile() || target.length() != bytes || !digest.equals(sha256(target)))
-                    throw new IOException("Model cache contains a corrupted content-addressed file");
-                temporary.delete();
-                return new Materialized(target, bytes, digest, extension, false);
-            }
+            return keep(root, temporary, bytes, digest, extension);
+        } finally {
+            WRITING.remove(temporary.getName());
+            if (temporary.exists()) temporary.delete();
+        }
+    }
+
+    /** Gives a finished copy its name in the cache, or finds that it is there already. */
+    private static synchronized Materialized keep(File root, File temporary, long bytes, String digest, String extension) throws IOException {
+        File target = new File(root, digest + extension);
+        if (PrinterTransport.isSymbolicLink(target))
+            throw new IOException("Model cache target must not be a symbolic link");
+        boolean created = !target.exists();
+        if (created) {
             try {
                 Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException | FileAlreadyExistsException unsupported) {
@@ -172,10 +182,34 @@ public final class ModelStore {
             }
             if (PrinterTransport.isSymbolicLink(target) || !target.isFile() || target.length() != bytes)
                 throw new IOException("Model cache write could not be verified");
-            return new Materialized(target, bytes, digest, extension, true);
-        } finally {
-            if (temporary.exists()) temporary.delete();
-        }
+        } else if (!target.isFile() || target.length() != bytes || !digest.equals(sha256(target)))
+            throw new IOException("Model cache contains a corrupted content-addressed file");
+        else target.setLastModified(System.currentTimeMillis());
+        if (created) TAKEN.put(target.getAbsolutePath(), 1);
+        else TAKEN.computeIfPresent(target.getAbsolutePath(), (path, times) -> times + 1);
+        return new Materialized(target, bytes, digest, extension);
+    }
+
+    /** The place in the cache for a file with these contents. */
+    static File address(File appFilesDir, File data, String digest) throws IOException {
+        return new File(new File(appFilesDir, DIRECTORY), digest + detectExtension(data, extensionHint(data.getName()))).getAbsoluteFile();
+    }
+
+    /** Moves a file whose size and contents are known already to its place in the cache. */
+    static Materialized keepAt(File address, File data, long bytes, String digest) throws IOException {
+        return keep(cacheRoot(address.getParentFile().getParentFile()), data, bytes, digest, address.getName().substring(digest.length()));
+    }
+
+    /** How often each file made since the app started was handed out. One from before belongs to something that is saved. */
+    private static final java.util.Map<String, Integer> TAKEN = new java.util.HashMap<>();
+
+    /** Takes back a file that an import does not need after all. It goes when nothing else has come to use it since. */
+    static synchronized void takeBack(Materialized model) {
+        if (model == null) return;
+        Integer left = TAKEN.computeIfPresent(model.file.getAbsolutePath(), (path, times) -> times - 1);
+        if (left == null || left > 0) return;
+        TAKEN.remove(model.file.getAbsolutePath());
+        model.file.delete();
     }
 
     /** Keep the cache bounded while preserving every model referenced by saved plates. */
@@ -197,7 +231,7 @@ public final class ModelStore {
         File root = new File(appFilesDir, DIRECTORY);
         if (PrinterTransport.isSymbolicLink(root) || !root.isDirectory()) return;
         File[] temporaryFiles = root.listFiles(file -> file != null && !PrinterTransport.isSymbolicLink(file)
-                && file.isFile() && file.getName().startsWith(".") && file.getName().endsWith(".part"));
+                && file.isFile() && file.getName().startsWith(".") && file.getName().endsWith(".part") && !WRITING.contains(file.getName()));
         if (temporaryFiles != null) for (File file : temporaryFiles) file.delete();
         HashSet<String> protectedPaths = new HashSet<>();
         addProtectedPaths(root, protectedPaths, protectedPlates);
@@ -207,12 +241,18 @@ public final class ModelStore {
         File[] files = root.listFiles(file -> file != null && !PrinterTransport.isSymbolicLink(file)
                 && file.isFile() && file.getName().matches(SAFE_NAME));
         if (files == null || files.length == 0) return;
-        Arrays.sort(files, (left, right) -> Long.compare(left.lastModified(), right.lastModified()));
+        // Room is kept for what something still uses first, then for the newest, which may be on its way to the plate.
+        HashSet<File> used = new HashSet<>();
+        for (File file : files) if (protectedPaths.contains(canonical(file))) used.add(file);
+        final java.util.HashMap<File, Long> written = new java.util.HashMap<>();
+        for (File file : files) written.put(file, file.lastModified());
+        Arrays.sort(files, (left, right) -> used.contains(left) != used.contains(right) ? used.contains(left) ? -1 : 1
+                : Long.compare(written.get(right), written.get(left)));
         long total = 0L;
         int retained = 0;
         for (File file : files) {
             long size = Math.max(0L, file.length());
-            boolean protectedFile = protectedPaths.contains(canonical(file));
+            boolean protectedFile = used.contains(file);
             boolean overBudget = size > MAX_TOTAL_BYTES || retained >= MAX_MODELS
                     || total > MAX_TOTAL_BYTES - Math.min(size, MAX_TOTAL_BYTES);
             if (!protectedFile && overBudget) {
@@ -309,6 +349,8 @@ public final class ModelStore {
             }
         }
         if (length >= 4 && sample[0] == 'P' && sample[1] == 'K') return ".3mf";
+        // Coordinates are any bytes at all, so in millions of them some spell the start of an OBJ line.
+        if (isBinaryStl(sample, length, data.length(), ".stl".equals(hintedExtension))) return ".stl";
         String text = new String(sample, 0, length, StandardCharsets.UTF_8);
         // STEP Part 21 files are text-based and frequently arrive without a
         // useful provider extension. Require the two structural sections so a
@@ -324,6 +366,17 @@ public final class ModelStore {
         if (containsObjDirectives(data)) return ".obj";
         if (hintedExtension != null) return hintedExtension;
         return ".stl";
+    }
+
+    /** A binary STL says how many triangles it has, and is that long; with more after them only when its name or its bytes say it is one. */
+    static boolean isBinaryStl(byte[] start, int read, long length, boolean named) {
+        if (read < 84) return false;
+        long triangles = (start[80] & 0xffL) | (start[81] & 0xffL) << 8 | (start[82] & 0xffL) << 16 | (start[83] & 0xffL) << 24;
+        long end = 84L + triangles * 50L;
+        if (triangles == 0 || end > length) return false;
+        if (end == length || named) return true;
+        for (int index = 0; index < read; index++) if (start[index] == 0) return true;
+        return false;
     }
 
     private static boolean containsObjDirectives(File data) throws IOException {
@@ -383,24 +436,16 @@ public final class ModelStore {
         public final String sha256;
         /** The content-detected parser suffix, independent of provider metadata. */
         public final String extension;
-        /** True only when this operation created a new content-addressed cache entry. */
-        final boolean cacheEntryCreated;
 
         private Materialized(File file, long sizeBytes, String sha256) {
-            this(file, sizeBytes, sha256, null, false);
+            this(file, sizeBytes, sha256, null);
         }
 
         private Materialized(File file, long sizeBytes, String sha256, String detectedExtension) {
-            this(file, sizeBytes, sha256, detectedExtension, false);
-        }
-
-        private Materialized(File file, long sizeBytes, String sha256,
-                             String detectedExtension, boolean cacheEntryCreated) {
             this.file = file.getAbsoluteFile();
             this.uri = Uri.fromFile(this.file);
             this.sizeBytes = sizeBytes;
             this.sha256 = sha256;
-            this.cacheEntryCreated = cacheEntryCreated;
             String name = detectedExtension == null ? this.file.getName().toLowerCase(Locale.US) : detectedExtension;
             this.extension = name.endsWith(".3mf") ? ".3mf"
                     : name.endsWith(".obj") ? ".obj"

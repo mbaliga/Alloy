@@ -1051,7 +1051,7 @@ const DEFAULT_SETTINGS = {
 /** A flow in m3/s as litres per second, or millilitres per second below 0.01 L/s, so a note reads like the headline. */
 const flowText = (m3s) => { const L = m3s * 1000; return Math.abs(L) < 0.01 ? `${+(L * 1000).toPrecision(2)} mL/s` : `${+L.toPrecision(2)} L/s`; };
 function parseSettings(raw) {
-  const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], unused = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const en = (k, opts) => { if (r[k] === undefined) return; if (opts.includes(r[k])) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} is not one of ${opts.join(', ')}; ${s[k]} is used.`); };
   const nu = (k, lo, hi) => { if (r[k] === undefined) return; if (typeof r[k] === 'number' && Number.isFinite(r[k]) && r[k] >= lo && r[k] <= hi) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} must be a number from ${lo} to ${hi}; ${s[k]} is used.`); };
   en('quality', ['auto', 'draft', 'normal', 'fine']); en('detail', ['fast', 'more']); en('backend', ['auto', 'gpu', 'cpu']); en('mode', ['forced', 'natural']); en('flow_dir', FACE_LIST); en('voxelizer', ['conservative', 'centre']);
@@ -1061,11 +1061,11 @@ function parseSettings(raw) {
     for (const f of Array.isArray(r.fans) ? r.fans : []) {
       if (f && Array.isArray(f.center) && f.center.length === 3 && f.center.every(Number.isFinite) && FACE_LIST.includes(f.dir) && Number.isFinite(f.radius_mm) && f.radius_mm > 0 && Number.isFinite(f.dp_Pa) && f.dp_Pa > 0 && f.dp_Pa <= 5000 && (f.q_m3s == null || (Number.isFinite(f.q_m3s) && f.q_m3s > 0)))
         out.push({ center: f.center.slice(), dir: f.dir, radius_mm: f.radius_mm, thickness_mm: Number.isFinite(f.thickness_mm) && f.thickness_mm > 0 ? f.thickness_mm : 0, dp_Pa: f.dp_Pa, q_m3s: f.q_m3s == null ? 0 : f.q_m3s });
-      else warnings.push(`A fan was ignored (needs center [x,y,z] mm, dir +x..-z, radius_mm > 0, dp_Pa in (0, 5000] and optionally thickness_mm and q_m3s): ${JSON.stringify(f).slice(0, 90)}.`);
+      else warnings.push(`A fan was ignored (needs center [x,y,z] mm, dir +x..-z, radius_mm > 0, dp_Pa in (0, 5000] and optionally thickness_mm and q_m3s): ${JSON.stringify(f).slice(0, 90)}.`), unused.push({ kind: 'fan', id: 'fan', why: 'its entry is not complete' });
     }
     s.fans = out;
   }
-  return { settings: s, warnings };
+  return { settings: s, warnings, unused };
 }
 
 /** Air at ambient temperature T (K), 1 atm: density, kinematic viscosity (Sutherland), conductivity, cp, Prandtl, expansion coefficient (ideal gas). */
@@ -1171,6 +1171,8 @@ function ventFloorPlan(input, settings, { gpu, device }) {
 }
 
 // ───────────────────────── the model ─────────────────────────
+/** The box the vents and the air inside belong to: the case's own (setup.case) when a foot, a stand or another body is in the design too. The grid holds every body. */
+const caseOf = (input) => { const c = input.setup && input.setup.case; return c ? { lo: c.lo.slice(), hi: c.hi.slice() } : bboxOfBodies(input.bodies); };
 function bboxOfBodies(bodies) {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (const b of bodies) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], b.bbox.min[k]); hi[k] = Math.max(hi[k], b.bbox.max[k]); }
@@ -1186,7 +1188,7 @@ function bboxOfBodies(bodies) {
 function buildDomain(input, settings, ctx) {
   const S = input.setup, bodies = input.bodies, warnings = [];
   if (!bodies.length) throw new Error('there is no built body to analyse');
-  const bb = bboxOfBodies(bodies), size = [0, 1, 2].map((k) => bb.hi[k] - bb.lo[k]), maxDim = Math.max(...size);
+  const all = bboxOfBodies(bodies), bb = caseOf(input), size = [0, 1, 2].map((k) => all.hi[k] - all.lo[k]), maxDim = Math.max(...size);
   const owners = [null], bodyOwner = new Map();
   for (const b of bodies) {
     const sb = S.bodies.find((x) => x.name === b.name), p = sb.material.props;
@@ -1204,7 +1206,7 @@ function buildDomain(input, settings, ctx) {
   }
   const free = settings.freeSpeed > 0, ax = FACE_LIST.indexOf(settings.flow_dir) >> 1, sgn = settings.flow_dir[0] === '+' ? 1 : -1;
   const m = settings.margin_mm > 0 ? settings.margin_mm : Math.max(10, (free ? 0.35 : 0.2) * maxDim);
-  const lo = bb.lo.map((v) => v - m), hi = bb.hi.map((v) => v + m);
+  const lo = all.lo.map((v) => v - m), hi = all.hi.map((v) => v + m);
   if (free) { if (sgn > 0) hi[ax] += 1.5 * m; else lo[ax] -= 1.5 * m; }
   const box = { lo, hi }, vol = (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]);
   const { budget, cls } = lbmBudget({ quality: settings.quality === 'auto' ? 'normal' : settings.quality, device: ctx.device, backend: ctx.backendKind });
@@ -1312,7 +1314,7 @@ function probeOpenings({ bb, meshes, hProbe, hGrid }) {
  * null when there is no opening.
  */
 function narrowestOpening(input, hGrid) {
-  const bb = bboxOfBodies(input.bodies), meshes = input.bodies.map((b, i) => ({ positions: b.positions, indices: b.indices, id: i + 1 }));
+  const bb = caseOf(input), meshes = input.bodies.map((b, i) => ({ positions: b.positions, indices: b.indices, id: i + 1 }));
   const list = probeOpenings({ bb, meshes, hProbe: hGrid / 8, hGrid }).openings.sort((x, y) => y.area - x.area), total = list.reduce((t, o) => t + o.area, 0);
   let got = 0, w = Infinity; for (const o of list) { if (got >= 0.9 * total) break; w = Math.min(w, o.width); got += o.area; }
   return Number.isFinite(w) ? w : null;
@@ -1381,7 +1383,7 @@ function markBoundaries(D, uVel) {
 // ───────────────────────── fans ─────────────────────────
 /** Fans as a body force on a disc. Returns [{ cells, mid, dir, dp0, qmax, area, thick_m, dp }] and fills `force` (3 floats per cell, lattice units). */
 function buildFans(D, settings, sc, air, force) {
-  const out = [], warnings = [], { grid, flags, h } = D, [nx, ny] = grid.dims, hM = h * 1e-3;
+  const out = [], warnings = [], unused = [], { grid, flags, h } = D, [nx, ny] = grid.dims, hM = h * 1e-3;
   for (const f of settings.fans) {
     const a = FACE_LIST.indexOf(f.dir) >> 1, u = FACE_VEC[f.dir], o = [0, 1, 2].filter((q) => q !== a), t = Math.max(f.thickness_mm || 0, 2 * h), cells = [], mid = [];
     const lo = [0, 1, 2].map((q) => Math.max(0, Math.floor((f.center[q] - (q === a ? t / 2 : f.radius_mm) - grid.origin[q]) / h))), hi = [0, 1, 2].map((q) => Math.min(grid.dims[q] - 1, Math.ceil((f.center[q] + (q === a ? t / 2 : f.radius_mm) - grid.origin[q]) / h)));
@@ -1391,7 +1393,7 @@ function buildFans(D, settings, sc, air, force) {
       if (Math.hypot(p[o[0]] - f.center[o[0]], p[o[1]] - f.center[o[1]]) > f.radius_mm || Math.abs(p[a] - f.center[a]) > t / 2) continue;
       cells.push(c); if (Math.abs(p[a] - f.center[a]) <= h / 2 + 1e-9) mid.push(c);
     }
-    if (!cells.length || !mid.length) { warnings.push(`A fan at ${f.center.join(', ')} mm has no free voxels at this resolution (${h.toFixed(2)} mm); it is ignored.`); continue; }
+    if (!cells.length || !mid.length) { warnings.push(`A fan at ${f.center.join(', ')} mm has no free voxels at this resolution (${h.toFixed(2)} mm); it is ignored.`); unused.push({ kind: 'fan', id: 'fan', why: 'there is no free air where it sits' }); continue; }
     const thick_m = (cells.length / mid.length) * hM;
     out.push({ cells: Int32Array.from(cells), mid: Int32Array.from(mid), dir: u, dp0: f.dp_Pa, qmax: f.q_m3s, area: mid.length * hM * hM, thick_m, dp: f.dp_Pa, radius: f.radius_mm, center: f.center });
   }
@@ -1400,7 +1402,7 @@ function buildFans(D, settings, sc, air, force) {
     for (const f of out) { const a = f.dp / (air.rho * f.thick_m) * sc.accelToLat; for (const c of f.cells) { force[3 * c] += a * f.dir[0]; force[3 * c + 1] += a * f.dir[1]; force[3 * c + 2] += a * f.dir[2]; } }
   };
   setForce();
-  return { fans: out, setForce, warnings };
+  return { fans: out, setForce, warnings, unused };
 }
 
 /** Flow through each fan (m3/s) from the macroscopic velocity and the relaxed new pressure rise by the fan curve; returns true if a force changed. */
@@ -1586,7 +1588,7 @@ const AF_ASSUMPTIONS = [
 
 /** The analysis run: forced airflow, or natural convection with conjugate conduction (experimental). */
 async function runAirflow(input, ctx) {
-  const t0 = Date.now(), clock = typeof ctx.now === 'function' ? ctx.now : Date.now, wall = { now: clock, t0: clock(), limit: 0 }, { settings: s0, warnings: sw } = settingsOf(input), warnings = [...sw], settings = { ...s0 };
+  const t0 = Date.now(), clock = typeof ctx.now === 'function' ? ctx.now : Date.now, wall = { now: clock, t0: clock(), limit: 0 }, { settings: s0, warnings: sw, unused: su } = settingsOf(input), warnings = [...sw], settings = { ...s0 };
   const S = input.setup, cond = S.conditions; let natural = settings.mode === 'natural', assumedNatural = !!(((input.project && input.project.ext && input.project.ext[AF_ID]) || {}).settings || {}).assumed_mode; // natural convection that nobody asked for
   ctx.progress(0.01);
   const Tamb = cond.ambient.temperature_K, air = airProps(Tamb);
@@ -1628,7 +1630,7 @@ async function runAirflow(input, ctx) {
     const fanSpeed = settings.fans.length ? Math.sqrt(2 * Math.max(...settings.fans.map((f) => f.dp_Pa)) / air.rho) : 0;
     const uRef = Math.max(0.05, natural ? Math.sqrt(g * air.beta * dT * D.maxDim * 1e-3) : settings.freeSpeed > 0 ? Math.max(settings.freeSpeed, fanSpeed * 0.5) : fanSpeed);
     const uLat = uLatFor(natural, settings.freeSpeed > 0), sc = lbmScaling({ h_m: hM, uRef, uLat, nu: air.nu, tauFloor: settings.min_tau });
-    const force = new Float32Array(3 * D.N), fans = buildFans(D, settings, sc, air, force); w.push(...fans.warnings);
+    const force = new Float32Array(3 * D.N), fans = buildFans(D, settings, sc, air, force); w.push(...fans.warnings); const un = [...fans.unused];
     const uIn = FACE_VEC[settings.flow_dir].map((v) => v * (settings.freeSpeed > 0 ? settings.freeSpeed * sc.velFromSI : 0)), bnd = markBoundaries(D, uIn);
     const spec = { dims: D.dims, flags: D.flags, nu: sc.nuLat, cs: settings.smagorinsky, periodic: [false, false, false], uVel: bnd.uVel, uWall: [0, 0, 0], force: fans.fans.length ? force : null, hasForce: fans.fans.length > 0, u0: bnd.uVel };
     let thSpec = null, qInfo = null;
@@ -1640,7 +1642,7 @@ async function runAirflow(input, ctx) {
       for (const hs of cond.heat || []) {
         let ids = []; if (hs.target.pcb != null) ids = D.partOwners.filter((id) => D.owners[id].name === hs.target.pcb); else if (D.bodyOwner.has(hs.target.body)) ids = [D.bodyOwner.get(hs.target.body)];
         const cells = ids.flatMap(cellsOf);
-        if (!cells.length) { w.push(`Heat source "${hs.id}" (${hs.power_W} W) has no voxels to go into at this resolution; it is ignored.`); continue; }
+        if (!cells.length) { w.push(`Heat source "${hs.id}" (${hs.power_W} W) has no voxels to go into at this resolution; it is ignored.`); un.push({ kind: 'heat', id: hs.id, why: 'it has no material to go into' }); continue; }
         const per = hs.power_W * sc.dt / (air.rho * air.cp * hM ** 3) / cells.length; for (const c of cells) q[c] += per; Qin += hs.power_W;
       }
       qInfo = { Qin, capped: [...capped], alphaAir };
@@ -1648,7 +1650,7 @@ async function runAirflow(input, ctx) {
       if (capped.size) w.push(`Conduction in ${[...capped].join(', ')} is capped at a lattice diffusivity of ${cap} (conductivity about ${(cap / alphaAir * air.k).toFixed(0)} W/(m K)); that body is a little less conductive than its material says, so its peak is overstated.`);
     }
     const plan = { uRef, uLat, force, earlyFrac: settings.fast ? 0.25 : 0.4, windowed: !!settings.fast || (!natural && settings.freeSpeed > 0), windowTol: settings.fast ? 3e-2 : 1e-2, steps: Math.round(settings.flow_throughs * Math.max(...D.dims) / (uLat * (natural ? 0.5 : settings.freeSpeed > 0 ? 1 : 0.7))) };
-    return { D, sc, fans, bnd, spec, thSpec, qInfo, plan, dT, uRef, w };
+    return { D, sc, fans, bnd, spec, thSpec, qInfo, plan, dT, uRef, w, un };
   };
   // BGK at a relaxation time near 1/2 is unstable around sharp features: on blow-up the run is repeated with a higher viscosity floor and says so
   const taus = [settings.min_tau, ...[0.53, 0.56, 0.62].filter((t) => t > settings.min_tau)]; let P, run, attempt = 0;
@@ -1670,7 +1672,7 @@ async function runAirflow(input, ctx) {
     catch (e) { dev.destroy(); if (e.unstable && attempt >= taus.length) return unstableResult(settings, natural, warnings); if (!e.unstable) throw e; warnings.push(`The flow became unstable with a relaxation time floor of ${tau}; the run was repeated with ${taus[attempt]} (a higher viscosity: the simulated Reynolds number is lower). The repeat shares the time limit, so the total stays within it.`); }
   }
   warnings.push(...P.w);
-  return await postprocess({ input, D: P.D, run, sc: P.sc, air, settings, fans: P.fans, bnd: P.bnd, uRef: P.uRef, natural, qInfo: P.qInfo, gpu: !!gpu, warnings, ctx, t0, dT: P.dT, cond, Tamb, device });
+  return { ...await postprocess({ input, D: P.D, run, sc: P.sc, air, settings, fans: P.fans, bnd: P.bnd, uRef: P.uRef, natural, qInfo: P.qInfo, gpu: !!gpu, warnings, ctx, t0, dT: P.dT, cond, Tamb, device }), unused: [...su, ...P.un] };
 }
 
 /** Everything after the run: fields, vents, dead zones, streamlines, summary rows, honest statements. */

@@ -72,3 +72,22 @@ test('ai.js re-exports the model connection unchanged and adds Forge\'s prompt o
   assert.equal(calls[1].body.system, 'OWN');
   assert.equal(calls[0].url, 'https://api.anthropic.com/v1/messages');
 });
+
+test('OpenAI: the filled-in name is one that stays, a saved retired name moves on, and nobody else\'s setting is touched', () => {
+  const next = M.PROVIDERS.openai.model;
+  assert.equal(next, 'gpt-6-luna');
+  assert.equal(M.acceptsImages({ provider: 'openai', model: next }), true, 'it still gets the pictures');
+  assert.deepEqual(M.currentModel({ provider: 'openai', key: 'k', model: 'gpt-4.1', base: '' }), { provider: 'openai', key: 'k', model: next, base: '' });
+  assert.equal(M.currentModel({ provider: 'openai', model: 'gpt-4.1', base: 'https://api.openai.com/v1/' }).model, next);
+  for (const c of [{ provider: 'openai', model: 'gpt-4.1', base: 'https://my-gateway.test/v1' }, { provider: 'openai', model: 'gpt-5', base: '' }, { provider: 'local', model: 'gpt-4.1' }, { provider: 'rules' }]) assert.equal(M.currentModel(c), c);
+});
+
+test('OpenAI: a bounded call leaves room to think, other servers get the plain limit, and an answer spent on thinking says so', async () => {
+  const ask = (cfg, reply) => withFetch(reply, () => M.callModel(cfg, [{ role: 'user', content: 'q' }], undefined, 'S', { maxTokens: 1200 }));
+  const ok = { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] };
+  const a = (await ask({ provider: 'openai', key: 'k', model: 'gpt-6-luna' }, ok)).calls[0].body;
+  assert.equal(a.max_tokens, undefined); assert.equal(a.max_completion_tokens, 25000);
+  const b = (await ask({ provider: 'openai', key: 'k', model: 'x', base: 'https://my-gateway.test/v1' }, ok)).calls[0].body;
+  assert.equal(b.max_tokens, 1200); assert.equal(b.max_completion_tokens, undefined);
+  await assert.rejects(ask({ provider: 'openai', key: 'k', model: 'gpt-6-luna' }, { choices: [{ message: { content: '' }, finish_reason: 'length' }] }), /wrote nothing/);
+});

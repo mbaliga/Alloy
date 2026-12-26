@@ -13,8 +13,10 @@ import java.util.HashSet;
 /** Bounded local snapshots for independent print plates in one phone project. */
 public final class PlateStore {
     public static final int MAX_PLATES = 8;
-    private static final int MAX_MODELS = 32;
-    private static final int MAX_TRANSFORMS = 32;
+    /** Models on one plate. Everything that opens, combines, keeps or passes on a plate has this limit. */
+    public static final int MAX_MODELS = 64;
+    /** Parts that can be placed one by one. Every store of a plate has this limit, so ask before changing anything. */
+    public static final int MAX_PART_TRANSFORMS = MAX_MODELS;
     private static final int MAX_URI_LENGTH = 4096;
     private static final int MAX_NAME_LENGTH = 64;
     private static final String PLATES = "plates";
@@ -105,6 +107,42 @@ public final class PlateStore {
         preferences.edit().putString(PLATES, encoded.toString()).apply();
     }
 
+    /** Plates from before the width was kept were laid out for the printer that is chosen now; call this before that changes. */
+    public void fillPackingWidth(float width) {
+        ArrayList<Plate> values = plates();
+        for (Plate plate : values) if (plate.lacksPackingWidth()) save(plate.packedFor(width));
+    }
+
+    /** Which files are kept at another address than the one a plate had for them. Empty unless each has exactly one. */
+    static java.util.Map<String, Uri> moved(ArrayList<Uri> had, ArrayList<Uri> have) {
+        java.util.HashMap<String, Uri> result = new java.util.HashMap<>();
+        if (had == null || have == null || had.size() != have.size()) return result;
+        for (int index = 0; index < had.size(); index++) {
+            if (had.get(index) == null || have.get(index) == null) return new java.util.HashMap<>();
+            Uri earlier = result.put(had.get(index).toString(), have.get(index));
+            if (earlier != null && !earlier.equals(have.get(index))) return new java.util.HashMap<>();
+        }
+        for (Uri uri : had) if (uri.equals(result.get(uri.toString()))) result.remove(uri.toString());
+        return result;
+    }
+
+    /** Files that were moved are the same files, so every plate with one of them follows. */
+    public void readdress(java.util.Map<String, Uri> moved) {
+        for (Plate plate : plates()) {
+            Plate followed = plate.readdressed(moved);
+            if (followed != plate) save(followed);
+        }
+    }
+
+    /** The width several files are laid out in on a printer with this recipe. */
+    static float packingWidth(Slicer.Config config) {
+        float width = config == null ? 180f : config.bedX;
+        return finite(width) ? Math.max(1f, Math.min(ModelWorkbench.MAX_SUPPORTED_MM, width)) : 180f;
+    }
+
+    /** What it was for plates without a width of their own: then no printer counted as wider than 256 mm. */
+    static float packingWidthBefore(Slicer.Config config) { return Math.min(256f, packingWidth(config)); }
+
     public void clear() {
         preferences.edit().remove(PLATES).remove(ACTIVE).apply();
     }
@@ -127,6 +165,7 @@ public final class PlateStore {
         value.put("tilt_y", plate.tiltYDegrees);
         value.put("selected_part", plate.selectedPart);
         value.put("geometry_repair", plate.geometryRepairEnabled);
+        if (plate.packingWidth > 0f) value.put("packing_width", plate.packingWidth);
         JSONArray transforms = new JSONArray();
         for (MeshModel.PartTransform transform : plate.partTransforms) {
             transforms.put(new JSONObject()
@@ -188,7 +227,7 @@ public final class PlateStore {
         ArrayList<MeshModel.PartTransform> transforms = new ArrayList<>();
         JSONArray transformValues = value.optJSONArray("part_transforms");
         if (transformValues != null) {
-            if (transformValues.length() > MAX_TRANSFORMS) return null;
+            if (transformValues.length() > MAX_PART_TRANSFORMS) return null;
             for (int item = 0; item < transformValues.length(); item++) {
                 JSONObject transform = transformValues.optJSONObject(item);
                 if (transform == null) return null;
@@ -201,20 +240,23 @@ public final class PlateStore {
                         boundedFloat(transform, "offset_y", 0f, -1_000f, 1_000f)));
             }
         }
-        return new Plate(index, name, uris, names, scale, rotation, tiltX, tiltY, selected, transforms, geometryRepair);
+        return new Plate(index, name, uris, names, scale, rotation, tiltX, tiltY, selected, transforms, geometryRepair,
+                boundedFloat(value, "packing_width", 0f, 1f, 5_000f));
     }
 
     private static void validate(Plate plate) {
         if (plate == null || plate.index < 0 || plate.index >= MAX_PLATES
                 || plate.uris == null || plate.names == null || plate.uris.size() != plate.names.size()
                 || plate.uris.size() > MAX_MODELS || plate.partTransforms == null
-                || plate.partTransforms.size() > MAX_TRANSFORMS)
+                || plate.partTransforms.size() > MAX_PART_TRANSFORMS)
             throw new IllegalArgumentException("plate snapshot is invalid");
         if (!finite(plate.scale) || plate.scale < MeshModel.MIN_MODEL_SCALE || plate.scale > MeshModel.MAX_MODEL_SCALE || !finite(plate.rotationDegrees)
                 || plate.rotationDegrees < -360f || plate.rotationDegrees > 360f
                 || !finite(plate.tiltXDegrees) || plate.tiltXDegrees < -360f || plate.tiltXDegrees > 360f
                 || !finite(plate.tiltYDegrees) || plate.tiltYDegrees < -360f || plate.tiltYDegrees > 360f)
             throw new IllegalArgumentException("plate transform is invalid");
+        if (!finite(plate.packingWidth) || plate.packingWidth != 0f && (plate.packingWidth < 1f || plate.packingWidth > 5_000f))
+            throw new IllegalArgumentException("plate packing width is invalid");
         for (int index = 0; index < plate.uris.size(); index++) {
             if (plate.uris.get(index) == null || !validUri(plate.uris.get(index).toString()))
                 throw new IllegalArgumentException("plate source URI is invalid");
@@ -244,9 +286,9 @@ public final class PlateStore {
     }
 
     private static String normalizeName(String value) {
-        if (value == null || value.trim().length() == 0) return "model.stl";
-        String normalized = value.trim();
-        return normalized.length() > MAX_NAME_LENGTH ? normalized.substring(0, MAX_NAME_LENGTH) : normalized;
+        String normalized = value == null ? "" : value.replaceAll("[\\x00-\\x1f\\x7f-\\x9f]+", " ").trim();
+        if (normalized.length() == 0) return "model.stl";
+        return FileNames.shortened(normalized, MAX_NAME_LENGTH);
     }
 
     private static boolean finite(float value) {
@@ -265,6 +307,8 @@ public final class PlateStore {
         public final int selectedPart;
         public final ArrayList<MeshModel.PartTransform> partTransforms;
         public final boolean geometryRepairEnabled;
+        /** The width several files were laid out in; the parts' places count from there. 0 for a single file, and when an earlier version did not say. */
+        public final float packingWidth;
 
         public Plate(int index, String name, ArrayList<Uri> uris, ArrayList<String> names,
                      float scale, float rotationDegrees, int selectedPart,
@@ -283,10 +327,20 @@ public final class PlateStore {
                      float scale, float rotationDegrees, float tiltXDegrees, float tiltYDegrees,
                      int selectedPart, ArrayList<MeshModel.PartTransform> partTransforms,
                      boolean geometryRepairEnabled) {
+            this(index, name, uris, names, scale, rotationDegrees, tiltXDegrees, tiltYDegrees, selectedPart, partTransforms,
+                    geometryRepairEnabled, 0f);
+        }
+
+        public Plate(int index, String name, ArrayList<Uri> uris, ArrayList<String> names,
+                     float scale, float rotationDegrees, float tiltXDegrees, float tiltYDegrees,
+                     int selectedPart, ArrayList<MeshModel.PartTransform> partTransforms,
+                     boolean geometryRepairEnabled, float packingWidth) {
             this.index = index;
             this.name = normalizeName(name == null ? "Plate " + (index + 1) : name);
             this.uris = uris == null ? new ArrayList<>() : new ArrayList<>(uris);
-            this.names = names == null ? new ArrayList<>() : new ArrayList<>(names);
+            // As they come back from the phone's store, so that a plate that was saved is the same as the one on screen.
+            this.names = new ArrayList<>();
+            if (names != null) for (String item : names) this.names.add(normalizeName(item));
             this.scale = scale;
             this.rotationDegrees = rotationDegrees;
             this.tiltXDegrees = tiltXDegrees;
@@ -294,6 +348,24 @@ public final class PlateStore {
             this.selectedPart = selectedPart;
             this.partTransforms = partTransforms == null ? new ArrayList<>() : new ArrayList<>(partTransforms);
             this.geometryRepairEnabled = geometryRepairEnabled;
+            this.packingWidth = this.uris.size() > 1 ? packingWidth : 0f;
+        }
+
+        boolean lacksPackingWidth() { return uris.size() > 1 && packingWidth == 0f; }
+
+        /** This plate, with a width where it has none. */
+        Plate packedFor(float width) {
+            if (!lacksPackingWidth()) return this;
+            return new Plate(index, name, uris, names, scale, rotationDegrees, tiltXDegrees, tiltYDegrees, selectedPart, partTransforms,
+                    geometryRepairEnabled, width);
+        }
+
+        /** This plate, with the new addresses of files that were moved. */
+        Plate readdressed(java.util.Map<String, Uri> moved) {
+            ArrayList<Uri> now = new ArrayList<>();
+            for (Uri uri : uris) now.add(moved.containsKey(uri.toString()) ? moved.get(uri.toString()) : uri);
+            return now.equals(uris) ? this : new Plate(index, name, now, names, scale, rotationDegrees, tiltXDegrees, tiltYDegrees, selectedPart,
+                    partTransforms, geometryRepairEnabled, packingWidth);
         }
 
         public static Plate empty(int index) {

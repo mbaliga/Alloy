@@ -5,10 +5,12 @@ import { PLOT_DEFAULTS } from './zoning.js';
 import { tripsOf } from './demand.js';
 
 const OTHER = { school: 40, civic: 40, industry: 60 }; // m² of floor for each job where the use is not homes, offices or shops
+/** Buildings that hold nobody: outbuildings, car parks, and what is being built or falling down. */
+export const EMPTY = new Set(['minor', 'parking', 'empty']);
 /** What one building holds. A building the map gives no use for is taken as homes: most of them are. A shop building has its shops on the ground floor and homes above. */
 export function living(b) {
   const gfa = Math.abs(area(b.ring)) * Math.max(1, b.levels || 1), P = PLOT_DEFAULTS, r = { gfa, homes: 0, people: 0, jobs: 0, shop: 0 };
-  if (b.use === 'minor' || gfa < 20) return r;
+  if (EMPTY.has(b.use) || gfa < 20) return r;
   if (b.use === 'homes' || b.use === 'unknown' || !b.use) { r.homes = gfa / P.homeSize; r.people = r.homes * P.perHome; } else if (b.use === 'shops') { r.shop = gfa / Math.max(1, b.levels || 1); r.jobs = r.shop / P.shopJob; r.homes = (gfa - r.shop) / P.homeSize; r.people = r.homes * P.perHome; } else if (b.use === 'offices') r.jobs = gfa / P.officeJob; else r.jobs = gfa / (OTHER[b.use] || 40);
   return r;
 }
@@ -16,9 +18,9 @@ export function livingIn(buildings) {
   const t = { homes: 0, people: 0, jobs: 0 }; for (const b of buildings) { const r = living(b); for (const k in t) t[k] += r[k]; } return t;
 }
 
-/** The share of a car town's vehicle trips that is made here. In 72 Indian cities 34 % of trips to work were by two-wheeler, car or auto (2011 census: pmc.ncbi.nlm.nih.gov/articles/PMC7197754). The figure for places that keep right is a middle with no study behind it. */
-export const DRIVE = { left: 0.35, right: 0.6 };
-export const driveOf = (p) => p.traffic.drive ?? (p.base.left ? DRIVE.left : DRIVE.right);
+/** The share of a car town's vehicle trips that is made here. In 72 Indian cities 34 % of trips to work were by two-wheeler, car or auto (2011 census: pmc.ncbi.nlm.nih.gov/articles/PMC7197754). The figure for everywhere else is a middle with no study behind it. */
+export const DRIVE = { mixed: 0.35, lanes: 0.6 };
+export const driveOf = (p) => p.traffic.drive ?? ((p.settings?.like ?? ((p.settings?.left ?? p.base.left) ? 'mixed' : 'lanes')) === 'mixed' ? DRIVE.mixed : DRIVE.lanes);
 
 /**
  * Their trips, gathered into about a hundred blocks. A block keeps its place and its name in every option, worked out from today's

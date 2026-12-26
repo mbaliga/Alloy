@@ -65,27 +65,26 @@ export function holeOcct(f, c) {
 }
 
 // ── Change what a hole is: "make it a slot", "make the rectangular hole 6 by 3". Keeps id, place, depth, body and lock.
-const n = (v, d) => { const x = parseFloat(v); return Number.isFinite(x) ? x : d; };
-const S = (x) => String(+x.toFixed(3));
+const S = (x) => String(+x.toFixed(3)), plain = (e) => /^\s*-?(\d+\.?\d*|\.\d+)\s*$/.test(String(e));
+// a size worked out from another one: a number when that is a number, else an expression of it, so a hole sized by a parameter still follows it
+const times = (e, k, d) => (e === '' || e == null ? S(d * k) : plain(e) ? S(+e * k) : `(${e}) * ${k}`);
+const smaller = (a, b) => (plain(a) && plain(b) ? S(Math.min(+a, +b)) : `min(${a}, ${b})`);
 const NAMES = { hole: /^hole\b/i, rect_hole: /^rect(angular)? hole\b/i, slot_hole: /^slot\b/i };
 export const HOLE_LABEL = { hole: 'Round', rect_hole: 'Rect', slot_hole: 'Slot' }; // the kind switch in the Inspector
 const LABEL = { hole: 'Hole', rect_hole: 'Rect hole', slot_hole: 'Slot' };
-/** Fields of the new kind from the old one. `from` is the feature, `to` the type. Plain numbers only; expressions are kept where they carry across unchanged. */
+/** Fields of the new kind from the old one. `from` is the feature, `to` the type. */
 export function retypeFields(from, to) {
   const keep = { depth: from.depth ?? '0', dir: from.dir ?? '-z', spin: from.spin ?? '0' };
   const d = from.type === 'hole' ? from.d : from.type === 'rect_hole' ? from.w : from.length;
   if (from.type === 'hole') {
-    const dd = n(from.d, 3);
     if (to === 'rect_hole') return { ...keep, w: from.d, h: from.d, rr: '0' };
-    if (to === 'slot_hole') return { ...keep, length: S(dd * 2.5), width: from.d };
+    if (to === 'slot_hole') return { ...keep, length: times(from.d, 2.5, 3), width: from.d };
   } else if (from.type === 'rect_hole') {
-    const w = n(from.w, 6), h = n(from.h, 3);
-    if (to === 'hole') return { ...keep, d: S(Math.min(w, h)) };
+    if (to === 'hole') return { ...keep, d: smaller(from.w, from.h) };
     if (to === 'slot_hole') return { ...keep, length: from.w, width: from.h };
   } else if (from.type === 'slot_hole') {
-    const L = n(from.length, 10), W = n(from.width, 3);
     if (to === 'hole') return { ...keep, d: from.width };
-    if (to === 'rect_hole') return { ...keep, w: from.length, h: from.width, rr: S(W / 2) === S(Math.min(L, W) / 2) ? S(W / 2) : '0' };
+    if (to === 'rect_hole') return { ...keep, w: from.length, h: from.width, rr: plain(from.length) && plain(from.width) && +from.width > +from.length ? '0' : times(from.width, 0.5, 3) };
   }
   void d; return keep;
 }
@@ -105,3 +104,7 @@ export function retypeHole(P, op, { findFeature, guard, normalizeFeatureFields, 
   if (NAMES[oldType].test(f.name || '')) f.name = f.name.replace(NAMES[oldType], LABEL[op.type]);
   return `~ "${f.name}": ${LABEL[oldType]} → ${LABEL[op.type]}`;
 }
+
+/** A screw head's recess leaves plastic for the head to bear on: at most half the wall for a flat bottom, all but 0.3 mm of it for a cone. `wall` in mm; nothing known: as deep as asked. */
+export const headDepth = (wall, want = 3) => (wall > 0 && Number.isFinite(wall) ? Math.min(want, Math.max(0.3, wall / 2)) : want);
+export const headCone = (wall, d, want) => (wall > 0 && Number.isFinite(wall) ? Math.min(want, d + 2 * Math.max(0.1, wall - 0.3)) : want);

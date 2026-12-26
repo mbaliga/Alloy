@@ -38,6 +38,7 @@ QVariantList AlloyBackend::models() const {
         QVariantMap row;
         row["id"] = m.id;
         row["name"] = QString::fromStdString(m.name);
+        row["title"] = QString::fromStdString(session_.listTitle(static_cast<int>(out.size())));
         row["width"] = m.bounds.width();
         row["depth"] = m.bounds.depth();
         row["height"] = m.bounds.height();
@@ -53,7 +54,7 @@ QVariantList AlloyBackend::placements() const {
     for (const auto& p : review_.placements) {
         QVariantMap row;
         row["index"] = p.sourceIndex;
-        row["label"] = QString::number(p.sourceIndex + 1) + (p.rotationDegrees == 90.0f ? QString::fromUtf8(" (90\xC2\xB0)") : QString());
+        row["label"] = QString::fromStdString(alloy::PreparationSession::plateLabel(p.sourceIndex, p.rotationDegrees == 90.0f));
         row["name"] = p.sourceIndex < static_cast<int>(ms.size()) ? QString::fromStdString(ms[p.sourceIndex].name) : QString();
         row["x"] = p.x;
         row["y"] = p.y;
@@ -155,14 +156,13 @@ void AlloyBackend::inspectGcode(const QVariant& url) {
 void AlloyBackend::onGcodeDone() {
     GcodeOutcome o = watcher_.result();
     busy_ = false;
-    if (!o.readError.isEmpty()) {
-        gcodeChecked_ = false;
-        setImportError(o.readError);
-    } else {
-        gcodeChecked_ = true;
-        gcodeName_ = o.name;
-        gcodeValid_ = o.report.isValid();
-        gcodeErrors_.clear();
+    // Whatever the last file came to is not about this one.
+    gcodeReadError_ = o.readError;
+    gcodeChecked_ = o.readError.isEmpty();
+    gcodeName_ = o.name;
+    gcodeValid_ = gcodeChecked_ && o.report.isValid();
+    gcodeErrors_.clear();
+    if (gcodeChecked_) {
         for (const auto& e : o.report.errors) gcodeErrors_ << QString::fromStdString(e);
     }
     emit busyChanged();

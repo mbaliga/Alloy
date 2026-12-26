@@ -59,6 +59,7 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
     private static final long RUN_TIMEOUT_MS = 24L * 60L * 60L * 1000L;
     private static final int MAX_TELEMETRY_RECONNECTS = 3;
     private static final long TELEMETRY_RECONNECT_DELAY_MS = 350L;
+    private static final long PREFLIGHT_TIMEOUT_MS = 4_000L;
     private static final String[] FTPS_PROTOCOLS = new String[]{"TLSv1.2"};
     private static final Pattern PASV = Pattern.compile("\\((\\d+),(\\d+),(\\d+),(\\d+),(\\d+),(\\d+)\\)");
     private static final Pattern FTP_SIZE = Pattern.compile("(?m)^213\\s+(\\d+)\\s*$");
@@ -77,6 +78,8 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
     });
     private volatile MqttSession activeSession;
     private volatile PrinterTransport.PrinterTarget activeTarget;
+    /** The printer that is about to be told to print, until it has been. */
+    private PrinterTransport.PrinterTarget starting;
     private volatile boolean closed;
     private volatile ControlRequest controlRequest = ControlRequest.NONE;
     private volatile long controlRequestedAt;
@@ -163,15 +166,17 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
                 state(callback, State.CONNECTING, "Reading printer telemetry");
                 session = MqttSession.connect(socketFactory, target.host, credentials, mqttPort);
                 session.subscribe(reportTopic(target.serial));
+                session.publish(requestTopic(target.serial), fullReportPayload());
+                String known = "";
                 long deadline = System.currentTimeMillis() + STATUS_TIMEOUT_MS;
                 while (!closed && System.currentTimeMillis() < deadline) {
                     try {
                         session.keepAlive();
                         MqttPacket packet = session.readPacket();
                         if (packet.type != 3) continue;
-                        Telemetry telemetry = Telemetry.parse(packet.publishPayload());
-                        if (telemetry.valid) {
-                            state(callback, State.READY, telemetry.summary());
+                        known = mergedTelemetry(known, packet.publishPayload());
+                        if (telemetryNamesState(known)) {
+                            state(callback, State.READY, telemetrySummary(known));
                             return;
                         }
                     } catch (SocketTimeoutException ignored) {
@@ -179,7 +184,9 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
                         // or leaving the screen can interrupt this snapshot.
                     }
                 }
-                if (!closed) state(callback, State.STATUS_UNCONFIRMED,
+                // Temperatures alone are still worth showing; the state then reads as unknown.
+                if (!closed && known.length() > 0) state(callback, State.READY, telemetrySummary(known));
+                else if (!closed) state(callback, State.STATUS_UNCONFIRMED,
                         "LAN services reachable, but the printer returned no telemetry snapshot; physical state is unconfirmed");
             } catch (Exception error) {
                 if (!closed) state(callback, State.FAILED, safeMessage(error));
@@ -208,6 +215,11 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
 
     @Override
     public void startPrint(PrinterTarget target, String remotePath, PrintOptions options, Callback callback) {
+        // From here on a stop request counts, also while there is no connection to send one over.
+        synchronized (this) {
+            starting = target;
+            cancelRequested = false;
+        }
         execute(() -> {
             MqttSession session = null;
             // A successful write does not prove that the printer accepted the
@@ -227,26 +239,43 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
                 synchronized (this) {
                     activeSession = session;
                     activeTarget = target;
-                    cancelRequested = false;
                     controlRequest = ControlRequest.NONE;
                     controlRequestedAt = 0L;
                 }
-                try {
-                    // A printer may publish its current state immediately
-                    // after SUBSCRIBE. Reject explicit busy states before
-                    // project_file can replace an active job; a missing
-                    // snapshot is tolerated because some firmware revisions
-                    // do not send one until the next report interval.
-                    MqttPacket preflight = session.readPacket();
-                    if (preflight.type == 3 && telemetryBlocksNewStart(preflight.publishPayload()))
-                        throw new IOException("Printer is already busy; review its current job before starting another");
-                } catch (SocketTimeoutException ignored) {
-                    // No immediate snapshot is not proof of a busy printer.
+                // Reject explicit busy states before project_file can replace
+                // an active job. Between full reports a printer names only
+                // what changed, so a whole one is asked for; a missing answer
+                // is tolerated because some firmware revisions stay silent
+                // until the next report interval.
+                session.publish(requestTopic(target.serial), fullReportPayload());
+                String known = "";
+                long deadline = System.currentTimeMillis() + PREFLIGHT_TIMEOUT_MS;
+                while (!closed && !cancelRequested && !telemetryNamesState(known) && System.currentTimeMillis() < deadline) {
+                    try {
+                        MqttPacket preflight = session.readPacket();
+                        if (preflight.type == 3) known = mergedTelemetry(known, preflight.publishPayload());
+                    } catch (SocketTimeoutException ignored) {
+                        // One read waits a second at most, and a busy printer may need longer to say so.
+                        // No answer at all is not proof of a busy printer.
+                    }
                 }
-                startCommandAttempted = true;
-                session.publish(requestTopic(target.serial), projectFilePayload(remoteName, options));
+                if (telemetryBlocksNewStart(known))
+                    throw new IOException("Printer is already busy; review its current job before starting another");
+                // Under the lock of close() and cancel(): whoever stopped this before now has stopped it for good.
+                synchronized (this) {
+                    starting = null;
+                    if (closed) return;
+                    if (!cancelRequested) {
+                        startCommandAttempted = true;
+                        session.publish(requestTopic(target.serial), projectFilePayload(remoteName, options));
+                    }
+                }
+                if (!startCommandAttempted) {
+                    state(callback, State.CANCELLED, "Stopped before the printer was told to start");
+                    return;
+                }
                 state(callback, State.START_REQUESTED, "Start command sent; waiting for printer telemetry");
-                monitorPrint(session, target, remoteName, callback);
+                monitorPrint(session, target, remoteName, known, callback);
             } catch (Exception error) {
                 if (!closed) state(callback,
                         startCommandAttempted ? State.RECOVERY_REQUIRED : State.FAILED,
@@ -260,6 +289,7 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
                     sessionToClose = activeSession;
                     activeSession = null;
                     activeTarget = null;
+                    starting = null;
                     controlRequest = ControlRequest.NONE;
                     controlRequestedAt = 0L;
                 }
@@ -304,6 +334,12 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
             requirePinnedAuthentication();
         } catch (IOException error) {
             state(callback, State.FAILED, safeMessage(error));
+            return;
+        }
+        if (starting != null && sameTarget(starting, target)) {
+            // Nothing has been sent that would have to be stopped at the printer.
+            cancelRequested = true;
+            state(callback, State.CANCEL_REQUESTED, "Stopping before the printer is told to start");
             return;
         }
         MqttSession session = activeSession;
@@ -352,6 +388,10 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
             state(callback, State.FAILED, "No active printer job is connected");
             return;
         }
+        if (starting != null) {
+            state(callback, State.FAILED, "The printer has not been told to start yet");
+            return;
+        }
         if (cancelRequested || controlRequest != ControlRequest.NONE) {
             state(callback, State.FAILED, "Another printer control request is already pending");
             return;
@@ -385,7 +425,7 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
     }
 
     private void monitorPrint(MqttSession session, PrinterTransport.PrinterTarget target,
-                              String remoteName, Callback callback) throws IOException {
+                              String remoteName, String known, Callback callback) throws IOException {
         long acceptedDeadline = System.currentTimeMillis() + ACCEPT_TIMEOUT_MS;
         long terminalDeadline = System.currentTimeMillis() + RUN_TIMEOUT_MS;
         boolean accepted = false;
@@ -417,8 +457,9 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
                         : controlRequest == ControlRequest.RESUME
                         ? PrinterTelemetryReducer.ControlRequest.RESUME
                         : PrinterTelemetryReducer.ControlRequest.NONE;
+                known = mergedTelemetry(known, packet.publishPayload());
                 PrinterTelemetryReducer.Decision decision = PrinterTelemetryReducer.observe(
-                        remoteName, packet.publishPayload(), accepted, running, matchingJobSeen,
+                        remoteName, known, accepted, running, matchingJobSeen,
                         cancelRequested, request);
                 accepted = decision.accepted;
                 running = decision.running;
@@ -443,7 +484,7 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
                         return;
                     case CANCELLED:
                         state(callback, State.CANCELLED, cancelRequested
-                                ? "Printer returned to idle after stop request"
+                                ? "Printer stopped the job after the stop request"
                                 : "Printer cancelled the job");
                         return;
                     case FAILED:
@@ -471,6 +512,8 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
                 try {
                     currentSession = MqttSession.connect(socketFactory, target.host, credentials, mqttPort);
                     currentSession.subscribe(reportTopic(target.serial));
+                    // What changed while the connection was gone is in no later report.
+                    currentSession.publish(requestTopic(target.serial), fullReportPayload());
                     synchronized (this) {
                         if (closed) {
                             closeQuietly(currentSession);
@@ -610,6 +653,35 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
         return new JSONObject().put("print", new JSONObject().put("command", "stop")).toString();
     }
 
+    /** Asks the printer for one report with everything in it. */
+    static String fullReportPayload() throws IOException {
+        try {
+            return new JSONObject().put("pushing", new JSONObject().put("sequence_id", "0").put("command", "pushall")).toString();
+        } catch (org.json.JSONException error) { throw new IOException("Status request could not be written", error); }
+    }
+
+    private static final String[] TELEMETRY_FIELDS = {"gcode_state", "subtask_name", "file", "url", "gcode_file", "mc_percent",
+            "nozzle_temper", "nozzle_temperature", "bed_temper", "bed_temperature", "mc_remaining_time"};
+
+    /** What is known of the printer once a report is in: most reports name only what changed since the last one. */
+    static String mergedTelemetry(String known, String payload) {
+        Telemetry before = Telemetry.parse(known), now = Telemetry.parse(payload);
+        if (!now.valid) return known == null ? "" : known;
+        JSONObject print = new JSONObject();
+        try {
+            for (String field : TELEMETRY_FIELDS) {
+                Object value = now.print.has(field) ? now.print.get(field) : before.valid ? before.print.opt(field) : null;
+                if (value != null) print.put(field, value);
+            }
+            return new JSONObject().put("print", print).toString();
+        } catch (org.json.JSONException error) { return known == null ? "" : known; }
+    }
+
+    private static boolean telemetryNamesState(String known) {
+        Telemetry telemetry = Telemetry.parse(known);
+        return telemetry.valid && telemetry.print.optString("gcode_state", "").trim().length() > 0;
+    }
+
     static String commandPayload(String command) throws Exception {
         if (command == null || !("pause".equals(command) || "resume".equals(command)))
             throw new IllegalArgumentException("Unsupported printer control command");
@@ -644,7 +716,9 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
 
     private static boolean confirmsCancellation(Telemetry telemetry, String remoteName, boolean accepted,
                                                  boolean matchingJobSeen) {
-        return accepted && matchingJobSeen && telemetry.valid && telemetry.hasState("idle");
+        // A stopped print ends as a failed one on current firmware, and as an idle printer on older ones.
+        return accepted && matchingJobSeen && telemetry.valid && (telemetry.hasState("idle")
+                || telemetry.mentionsJob(remoteName) && telemetry.hasState("failed", "cancelled"));
     }
 
     static String telemetrySummary(String payload) {
@@ -718,7 +792,8 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
             if (bed < 0f) bed = decimal(print, "bed_temperature", -1f);
             if (bed >= 0f) result.append(" · bed ").append(String.format(Locale.US, "%.1f°C", bed));
             int remaining = integer(print, "mc_remaining_time", -1, 0, 7 * 24 * 60);
-            if (remaining >= 0) result.append(" · ").append(remaining / 60).append('m');
+            // The printer counts in minutes.
+            if (remaining >= 0) result.append(remaining >= 60 ? String.format(Locale.US, " · %d h %d min left", remaining / 60, remaining % 60) : " · " + remaining + " min left");
             return result.toString();
         }
 
@@ -975,8 +1050,10 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
         /** Package-visible protocol seam used by deterministic Android tests. */
         static MqttPacket readMqttPacket(InputStream input) throws IOException {
             if (input == null) throw new IllegalArgumentException("MQTT input is required");
+            // Only between two messages is silence normal. Once one has begun, giving up on it would leave its rest to be read as the next.
             int header = input.read();
             if (header < 0) throw new IOException("Printer closed the MQTT connection");
+            input = new Patient(input);
             int multiplier = 1;
             long remainingLong = 0L;
             int digit;
@@ -1040,6 +1117,26 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
             byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
             if (bytes.length > 65535) throw new IOException("MQTT string is too long");
             out.write((bytes.length >> 8) & 0xff); out.write(bytes.length & 0xff); out.write(bytes);
+        }
+    }
+
+    /** Waits through the short read timeout, but not for ever. */
+    private static final class Patient extends java.io.FilterInputStream {
+        private final long deadline = System.nanoTime() + CONNECT_TIMEOUT_MS * 1_000_000L;
+        Patient(InputStream input) { super(input); }
+
+        @Override public int read() throws IOException {
+            byte[] one = new byte[1];
+            return read(one, 0, 1) < 0 ? -1 : one[0] & 0xff;
+        }
+
+        @Override public int read(byte[] target, int offset, int length) throws IOException {
+            for (;;) try {
+                return in.read(target, offset, length);
+            } catch (SocketTimeoutException slow) {
+                if (System.nanoTime() - deadline > 0L || Thread.currentThread().isInterrupted())
+                    throw new IOException("The printer stopped in the middle of a message", slow);
+            }
         }
     }
 
@@ -1222,7 +1319,7 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
         // The transport owns the last local-artifact boundary before FTPS or
         // MQTT side effects. Recheck A1 Mini motion, homing and heater-stop
         // invariants here even when the Activity has been recreated.
-        GcodePackageValidator.validateForPhysicalPrint(source, new Slicer.Config());
+        GcodePackageValidator.validateForPhysicalPrint(source, ArtifactStore.sendTarget());
         String digest = ArtifactStore.sha256(source);
         if (!digest.equalsIgnoreCase(artifact.sha256))
             throw new IOException("Artifact digest does not match the staged manifest");

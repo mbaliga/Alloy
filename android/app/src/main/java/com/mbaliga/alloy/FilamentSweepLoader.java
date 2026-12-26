@@ -68,7 +68,7 @@ public final class FilamentSweepLoader extends View {
         float height = getHeight();
         if (width <= 0f || height <= 0f) return;
 
-        float hotheadSize = Math.min(132f * density, width * 0.34f);
+        float hotheadSize = Math.min(132f * density, Math.min(width * 0.34f, height * 0.3f));
         // Keep the entire hothead inside the viewport while placing the rail
         // endpoints directly below its nozzle at 0% and 100% progress.
         float side = Math.max(32f * density, hotheadSize * 0.5f + 12f * density);
@@ -116,6 +116,8 @@ public final class FilamentSweepLoader extends View {
         List<String> copyLines = wrapCopy(waitingCopy(), paint, Math.max(1f, width - 32f * density));
         Paint.FontMetrics metrics = paint.getFontMetrics();
         float lineHeight = (metrics.descent - metrics.ascent) * 1.08f;
+        // On a phone held sideways the words stand higher, clear of the hothead that passes under them.
+        copyCenterY = Math.min(copyCenterY, rail.bottom - hotheadSize - copyLines.size() * lineHeight * 0.5f - 28f * density);
         float firstBaseline = copyCenterY - (copyLines.size() - 1) * lineHeight * 0.5f
                 - (metrics.ascent + metrics.descent) * 0.5f;
         for (int i = 0; i < copyLines.size(); i++) {

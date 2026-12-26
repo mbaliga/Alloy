@@ -17,6 +17,9 @@ export function dxfAsset(text) {
   const guess = Math.max(w, h) < 400 ? 1000 : Math.max(w, h) < 4000 ? 25.4 : 1, scale = d.unit ?? guess, real = Math.max(w, h) * scale; // without a unit, a building is taken to be 4 to 400 m long
   return { asset: { kind: 'dxf', w: r1(w), h: r1(h), layers: d.layers.map((l) => ({ name: l.name, on: l.on, lines: l.lines.map((q) => q.map((p) => [r1(p[0] - o[0]), r1(p[1] - o[1])])) })) }, scale, sure: d.unit != null && real > 1500 && real < 2e6, skipped: d.skipped };
 }
+const PARTS = { text: ['text', 'texts'], hatches: ['hatch', 'hatches'], dimensions: ['dimension', 'dimensions'], mesh: ['mesh', 'meshes'], other: ['other part', 'other parts'] };
+/** What of a DXF did not come along, in words, or '' when all of it did: "Not in it: 3 texts and 2 other parts". */
+export function leftOut(skipped) { const l = Object.entries(PARTS).filter(([k]) => skipped?.[k]).map(([k, [one, many]]) => `${skipped[k]} ${skipped[k] === 1 ? one : many}`); return l.length ? `Not in it: ${l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : l[0]}. Only lines and curves are traced` : ''; }
 /** A picture as an asset, made smaller when it is large. Browser only. */
 export async function imageAsset(file) {
   const url = URL.createObjectURL(file); try {

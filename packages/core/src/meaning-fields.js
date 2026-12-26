@@ -6,7 +6,7 @@ const FACES = ['+y', '-y', '+z', '-z', '+x', '-x'];
 export const MEANING_TYPES = {
   button_cap: {
     label: 'Button cap', icon: '⏺', place: false, noCommon: true, occt: true, noAdd: true, meaning: true,
-    desc: 'A floating button cap over a tactile switch: a stem through a hole in the case\'s top wall, held captive by a flange under the wall, standing proud by the switch\'s travel so it presses the switch fully. A separate printed body. Add it with add_button.',
+    desc: 'A floating button cap over a tactile switch: a stem through a hole in the case\'s top wall, held captive by a flange under the wall, standing proud by the switch\'s travel so it presses the switch fully. A separate printed body.', how: 'Add it with add_button.',
     fields: [
       { k: 'name', kind: 'text', def: '' },
       { k: 'part', kind: 'text', def: '', tip: 'The switch it presses (a part of the pcb block tagged as a switch)' },
@@ -23,7 +23,7 @@ export const MEANING_TYPES = {
   },
   light_pipe: {
     label: 'Light pipe', icon: '◌', place: false, noCommon: true, occt: true, noAdd: true, meaning: true,
-    desc: 'A rod that carries an LED\'s light to the outer face of the wall above it (print it in clear or white), in a hole, with a collar under the wall. A separate printed body. Add it with add_light_pipe.',
+    desc: 'A rod that carries an LED\'s light to the outer face of the wall above it (print it in clear or white), in a hole, with a collar under the wall. A separate printed body.', how: 'Add it with add_light_pipe.',
     fields: [
       { k: 'name', kind: 'text', def: '' },
       { k: 'part', kind: 'text', def: '', tip: 'The LED it carries the light of' },
@@ -38,7 +38,7 @@ export const MEANING_TYPES = {
   },
   text: {
     label: 'Text', icon: '𝐓', place: false, noCommon: true, occt: true, noAdd: true, meaning: true,
-    desc: 'A label engraved into or embossed on a face of a body, in a single-stroke font (A to Z, 0 to 9, - + . / : _). Add it with add_text.',
+    desc: 'A label engraved into or embossed on a face of a body, in a single-stroke font (A to Z, 0 to 9, - + . / : _).', how: 'Add it with add_text.',
     fields: [
       { k: 'name', kind: 'text', def: '' },
       { k: 'text', kind: 'text', def: 'TEXT', tip: 'The label (A to Z, 0 to 9, space and - + . / : _)' },

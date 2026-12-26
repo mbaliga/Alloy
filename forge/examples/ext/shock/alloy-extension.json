@@ -1,7 +1,7 @@
 {
   "id": "xyz.mdhv.shock",
   "name": "Shock (recoil and drop)",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",

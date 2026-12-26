@@ -1,0 +1,36 @@
+package android.app;
+
+import android.view.View;
+
+/** Desktop stand-in: remembers what is open. */
+public class Dialog implements android.content.DialogInterface {
+    /** Everything that was opened, the newest last. */
+    public static final java.util.ArrayList<Dialog> OPENED = new java.util.ArrayList<>();
+
+    private final android.content.Context context;
+    private final android.view.Window window = new android.view.Window(this);
+    private OnDismissListener dismissed;
+    private OnCancelListener cancelled;
+    private OnShowListener shown;
+    protected View content;
+    private boolean showing;
+
+    public Dialog(android.content.Context c) { context = c; }
+    public Dialog(android.content.Context c, int t) { context = c; }
+    public boolean requestWindowFeature(int f) { return true; }
+    public void setCancelable(boolean b) { }
+    public void setCanceledOnTouchOutside(boolean b) { }
+    public void setContentView(View v) { content = v; }
+    public View content() { return content; }
+    public android.view.Window getWindow() { return window; }
+    public void show() { showing = true; OPENED.add(this); if (shown != null) shown.onShow(this); }
+    public void dismiss() { if (!showing) return; showing = false; if (dismissed != null) dismissed.onDismiss(this); }
+    public void cancel() { if (cancelled != null) cancelled.onCancel(this); dismiss(); }
+    public boolean isShowing() { return showing; }
+    public void setOnDismissListener(OnDismissListener l) { dismissed = l; }
+    public void setOnShowListener(OnShowListener l) { shown = l; }
+    public void setOnCancelListener(OnCancelListener l) { cancelled = l; }
+    public void setTitle(CharSequence s) { }
+    public android.content.Context getContext() { return context; }
+    public <T extends View> T findViewById(int i) { return null; }
+}

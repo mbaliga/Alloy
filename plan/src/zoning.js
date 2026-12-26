@@ -1,5 +1,5 @@
 // What a plot can hold: floor space, homes, jobs, parking and the traffic it makes, from the rules set on it.
-import { area, inset, centroid } from './geo.js';
+import { area, inset, centroid, simple } from './geo.js';
 import { tripsOf } from './demand.js';
 
 /** Uses, with a hatch so they read without colour. Floor space per home and per job in m² of gross floor. */
@@ -20,14 +20,15 @@ export function footprintRing(ring, from, want) {
 export function plotFacts(plot, peak = 'pm', drive = 1) {
   const p = { ...PLOT_DEFAULTS, ...plot }, A = Math.abs(area(p.ring)), c = centroid(p.ring);
   if (p.use === 'park') return { area: A, park: A, footprint: 0, floors: 0, height: 0, gfa: 0, homes: 0, people: 0, jobs: 0, spaces: 0, out: 0, in: 0, x: c[0], y: c[1], open: A, far: 0, cover: 0, notes: [] };
-  const inner = inset(p.ring, p.setback), can = inner ? area(inner) : 0, notes = [];
+  const inner = inset(p.ring, p.setback), can = inner ? area(inner) : 0, notes = []; if (!simple(p.ring)) notes.push('Its outline crosses itself, so its area is wrong. Drag a corner back.'); // from an older plan
   if (!inner) notes.push(`A ${p.setback} m setback leaves nothing to build on.`);
   const foot = Math.min(can, p.cover * A); if (inner && can < p.cover * A) notes.push('The setback, not the coverage limit, sets the footprint.');
   const want = p.far * A; let floors = foot > 0 ? Math.max(1, Math.ceil(want / foot - 1e-6)) : 0;
-  const cap = p.maxH > 0 ? Math.max(1, Math.floor(p.maxH / p.floorH)) : Infinity; if (floors > cap) { floors = cap; notes.push(`The ${p.maxH} m height limit stops it at ${cap} floors.`); }
+  const cap = p.maxH > 0 ? Math.max(1, Math.floor(p.maxH / p.floorH + 1e-6)) : Infinity; if (floors > cap) { floors = cap; notes.push(`The ${p.maxH} m height limit stops it at ${cap} floors.`); }
   const gfa = Math.min(want, floors * foot), ring = foot > 0 ? footprintRing(p.ring, p.setback, foot) : null;
   let homesF = 0, officeF = 0, shopF = 0, otherF = 0;
   if (p.use === 'homes') homesF = gfa; else if (p.use === 'mixed') { shopF = Math.min(foot, gfa); homesF = gfa - shopF; } else if (p.use === 'offices') officeF = gfa; else if (p.use === 'shops') shopF = gfa; else otherF = gfa;
   const homes = Math.floor(homesF / p.homeSize), jobs = Math.round(officeF / p.officeJob + shopF / p.shopJob + otherF / 40), spaces = Math.ceil(homes * p.carsPerHome + officeF / 70 + shopF / 50);
+  if (p.use === 'school') notes.push('Staff only: children brought by car, van or bus are not in these trips. Near a school they are most of the traffic at the gate.');
   return { area: A, park: 0, footprint: foot, ring, floors, height: floors * p.floorH, gfa, homes, people: homes * p.perHome, jobs, spaces, parking: spaces * p.slot, ...tripsOf({ homes, jobs, shop: shopF }, peak, drive), x: c[0], y: c[1], open: A - foot, far: A ? gfa / A : 0, cover: A ? foot / A : 0, asked: p.far, notes };
 }

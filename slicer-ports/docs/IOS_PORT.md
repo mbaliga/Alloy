@@ -16,8 +16,8 @@ says so on every screen that could be mistaken for slicing, and its output is ne
 
 | Capability | iOS today | Evidence class |
 |---|---|---|
-| G-code safety preflight (same invariants as Android, incl. bed/Z/arc bounds) | `AlloyCore.GcodeSafetyValidator` | BUILT-HERE (Linux Swift 6.0.3): 1,508-case golden corpus produced by the real Java class matches exactly |
-| Plate arrangement (best-fit shelf, 0/90 deg) | `AlloyCore.PlateArrangementPlanner` | BUILT-HERE: 670-case bit-exact float parity vs Java (356 are error cases; includes epsilon-boundary cases) |
+| G-code safety preflight (same invariants as Android, incl. bed/Z/arc bounds) | `AlloyCore.GcodeSafetyValidator` | BUILT-HERE (Linux Swift 6.0.3): the golden corpus produced by the real Java class matches exactly; it has grown since, and the Swift tests read it in full |
+| Plate arrangement (best-fit shelf, 0/90 deg) | `AlloyCore.PlateArrangementPlanner` | BUILT-HERE: bit-exact float parity vs Java, refused plates and epsilon-boundary cases included |
 | STL import (binary + ASCII), bounds | `AlloyCore.StlReader` | BUILT-HERE (unit tests; not corpus-diffed against Java) |
 | Preparation session logic (import, remove, plate review) | `AlloyCore.PreparationSession` | BUILT-HERE (unit tests) |
 | SwiftUI shell (Models, Plate, G-code, About) | `slicer-ports/ios/AlloyApp` | CODE-ONLY: `swiftc -parse` syntax check only; never type-checked against SwiftUI, never built with Xcode |
@@ -69,6 +69,6 @@ says so on every screen that could be mistaken for slicing, and its output is ne
 ## Re-running the local evidence
 
 ```
-cd slicer-ports/ios/AlloyCore && swift test          # 28 tests (Linux or macOS)
+cd slicer-ports/ios/AlloyCore && swift test          # Linux or macOS
 sh slicer-ports/ios/parity/regen.sh                  # regenerate Java goldens (JDK 17 + python3); must produce no git diff
 ```

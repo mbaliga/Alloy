@@ -207,7 +207,7 @@ const MAT_KEYS = { structural: [['E', 'E_Pa'], ['nu', 'nu'], ['rho', 'rho'], ['y
 
 /** Everything the job carries: what a user is told it contains is exactly this object. */
 function buildRequest(kind, input, settings) {
-  const S = input.setup, cond = S.conditions, warnings = [];
+  const S = input.setup, cond = S.conditions, warnings = [], unused = [];
   const bodies = input.bodies.map((b) => {
     const sb = S.bodies.find((x) => x.name === b.name), mat = {};
     for (const [from, to] of MAT_KEYS[kind]) { const v = sb && sb.material.props[from]; if (typeof v === 'number' && Number.isFinite(v)) mat[to] = v; }
@@ -237,12 +237,12 @@ function buildRequest(kind, input, settings) {
   for (const h of cond.heat) {
     if (h.target && h.target.body != null && names.has(h.target.body)) conditions.heat.push({ id: h.id, body: h.target.body, power_W: h.power_W });
     else if (kind === 'thermal' && h.target && h.target.pcb != null && parts.has(h.target.pcb)) conditions.heat.push({ id: h.id, pcb: h.target.pcb, power_W: h.power_W });
-    else if (kind === 'thermal') warnings.push(`Heat source "${h.id}" is on ${h.target && h.target.pcb != null ? `PCB part "${h.target.pcb}", which is NOT sent` : 'a body that is not in the build'}, so the result leaves out ${h.power_W} W.`);
+    else if (kind === 'thermal') warnings.push(`Heat source "${h.id}" is on ${h.target && h.target.pcb != null ? `PCB part "${h.target.pcb}", which is NOT sent` : 'a body that is not in the build'}, so the result leaves out ${h.power_W} W.`), unused.push({ kind: 'heat', id: h.id, why: 'the runner is not sent it' });
   }
   if (pcb.length && settings.enclosed_air === 'conduction') conditions.enclosed_air = { material: { k_table: AIR_TABLE.map((r) => r.slice()), rho: 1.16, cp: 1007 } };
   if (kind === 'structural' && S.pcb && (S.pcb.components || []).length) warnings.push('Parts on a PCB are not sent (no stiffness or mass is modelled for them).');
   const req = { protocol: PROTOCOL, kind, adapter: settings.adapter, label: `Forge ${kind}`, bodies, ...(pcb.length ? { pcb } : {}), conditions, options: { mesh_size_mm: settings.mesh_size_mm, mesh_study: settings.mesh_study === 'on', keep: settings.keep === 'on' } };
-  return { req, warnings };
+  return { req, warnings, unused };
 }
 
 // ───────────────────────── talking to the runner ─────────────────────────
@@ -353,7 +353,7 @@ async function runRunner(kind, input, ctx) {
   if (!health || health.name !== 'alloy-runner') throw new Error('The address you set does not answer like an Alloy Runner (GET /v1/health).');
   if (!health.authenticated) throw new Error('The runner does not accept the token you entered (Settings > Extensions > Alloy Runner). Nothing was sent.');
   if (health.protocol !== PROTOCOL) throw new Error(`The runner speaks protocol ${health.protocol}; this package speaks ${PROTOCOL}. Update the runner or the package.`);
-  const { req, warnings: rw } = buildRequest(kind, input, settings);
+  const { req, warnings: rw, unused } = buildRequest(kind, input, settings);
   if (ctx.signal.aborted) throw new Error('cancelled');
   ctx.progress(0.03);
   const sub = await rcall('POST', '/v1/jobs', req); // the only call that carries geometry; the host asks the user first
@@ -395,7 +395,7 @@ async function runRunner(kind, input, ctx) {
     'Fields are the solver\'s tetrahedral solution interpolated onto the surface of each body. Stress peaks at sharp corners depend on the mesh; use the mesh study to see how much.'];
   if (res.study) warns.push(`Mesh study at ${res.study.sizes_mm[0]} and ${res.study.sizes_mm[1]} mm: ${res.study.metrics.map((m) => `${m.metric} ${(100 * m.change).toFixed(2)} %`).join(', ')}.`);
   ctx.progress(1);
-  return { summary, fields, warnings: warns, validity };
+  return { summary, fields, warnings: warns, validity, unused };
 }
 
 async function loadSettings() { try { const v = await forge.storage.project.get('settings'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }

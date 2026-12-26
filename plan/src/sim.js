@@ -23,8 +23,8 @@ export const PRESETS = {
   mixed: { label: 'Mixed, Indian city', mix: { car: 0.36, two: 0.46, auto: 0.12, bus: 0.03, truck: 0.03 }, moods: { calm: 0.15, usual: 0.5, pushy: 0.35 }, free: 0.7, informed: 0.35 },
 };
 export const DT = 0.5;
-/** Giving way. look = m/s a driver slows to before the line; the rest = how many times their usual spare time they want to join the near lane, to cross, to join the far lane, to turn off across oncoming traffic, and the same at a signal; after `ease` seconds of waiting they settle for less, down to `floor`. Set against the HCM gap figures by validation/harness.mjs. */
-export const GIVE = { look: 3.6, near: 1.05, cross: 3.3, far: 2.8, turn: 1.8, light: 2.7, ease: 120, floor: 0.5 };
+/** Giving way. look = m/s a driver slows to before the line; the rest = how many times their usual spare time they want to join the near lane, to cross, to join the far lane, to turn off across oncoming traffic, and the same at a signal; after `ease` seconds of waiting they settle for less, down to `floor`. At a roundabout they slow to `slow`, join the ring with `round` of their spare time before the next one coming round, and never fill more than the share `full` of it. Set against the HCM gap figures by validation/harness.mjs. */
+export const GIVE = { look: 3.6, near: 1.05, cross: 3.3, far: 2.8, turn: 1.8, light: 2.7, round: 1.05, slow: 5.5, full: 0.7, ease: 120, floor: 0.5 };
 
 /** Intelligent Driver Model (Treiber, Hennecke, Helbing 2000): the pull of the road and the push of what is ahead. */
 export const idmFree = (v, v0, a) => { const r = v / v0; return r <= 1 ? a * (1 - r * r * r * r) : Math.max(-2, a * (1 - r * r * r * r)); };
@@ -33,7 +33,7 @@ export const idmBlock = (v, gap, vl, a, b, T, s0) => { if (gap < 0.1) gap = 0.1;
 function reach(d, v, vm, a) { if (d <= 0) return 0; if (v >= vm) return d / Math.max(0.5, vm); const da = (vm * vm - v * v) / (2 * a); return d <= da ? (Math.sqrt(v * v + 2 * a * d) - v) / a : (vm - v) / a + (d - da) / vm; }
 
 const hash = (k) => { let h = 2166136261; for (const c of String(k)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
-const pick = (o, r) => { let s = 0; for (const k in o) s += o[k]; r *= s || 1; let last = null; for (const k in o) { if (!o[k]) continue; last = k; r -= o[k]; if (r < 0) return k; } return last; };
+const pick = (o, r) => { let s = 0; for (const k in o) s += o[k]; r *= s || 1; let last = null; for (const k in o) { if (!o[k]) continue; last = k; r -= o[k]; if (r < 0) return k; } return last ?? Object.keys(o)[0]; };
 
 export class Sim {
   /**
@@ -90,7 +90,7 @@ export class Sim {
   }
   /** Each way in has its own dice, so a change on one side of the plan does not reshuffle the drivers on the other. */
   make(o, to) {
-    const type = pick(this.d.mix, o.r()), Y = TYPES[type], M = MOODS[pick(this.d.moods, o.r())], z = 1 + 0.08 * Math.max(-2, Math.min(2, o.r.normal()));
+    const type = pick(this.d.mix, o.r()) ?? 'car', Y = TYPES[type], M = MOODS[pick(this.d.moods, o.r()) ?? 'usual'], z = 1 + 0.08 * Math.max(-2, Math.min(2, o.r.normal()));
     const informed = o.r() < this.d.informed;
     return {
       id: ++this.id, type, len: Y.len, w: Y.w, a: Y.a * M.a * z, b: Y.b, T: M.T * z * (type === 'two' ? 0.75 : 1) * (this.d.pace || 1), s0: type === 'two' ? M.s0 * 0.5 : M.s0, vf: M.v * (2 - z), vmax: Y.vmax, gap: M.gap, polite: M.polite,
@@ -137,16 +137,17 @@ export class Sim {
       v.why = 'lane'; if (v.wait < 6 || dist > 4) return false;
       for (const q of l.conns) if (q !== c && lane >= q.lo && lane <= q.hi && this.tree(v.dest, v.k)[q.to.i] >= 0) { v.nc = q; return false; } // missed the turn: go on and find another way
     }
+    if (j.control === 'allway' && !(v.wait > 0 && dist < 8)) { v.why = 'stop'; return false; } // everyone stops here, whoever is about
     if (j.control === 'signal') {
       if (l.light === 'r') { const k = j.sneak.get(l.i) || 0; if (!(c.rank === 0 && c.kind === 'far' && dist < 2.5 && l.redFor < 1.2 && k < 2 && v.since < this.t - 3)) { v.why = 'red'; return false; } v.sneak = true; }
       else if (l.light === 'y' && dist > (v.v * v.v) / 5.5) { v.why = 'red'; return false; }
       else v.sneak = l.light === 'y' && c.rank === 0;
     }
     // room to leave the junction on the other side
-    const o = c.to, yb = this.landing(v, c); let back = Infinity, vb = 99;
+    const o = c.to, yb = this.landing(v, c), joins = o.round && !l.round && o.ring; if (joins && !this.roomOn(joins, v, c, yb)) { v.why = 'full'; return false; } let back = Infinity, vb = 99;
     for (let k = o.veh.length - 1; k >= 0; k--) { const u = o.veh[k]; if (Math.abs(u.y - yb) < (u.w + v.w) / 2 + 0.2) { back = u.s - u.len; vb = u.v; break; } }
     let due = 0; for (const q of o.from.conns) if (q.to === o) { for (const u of q.veh) if (Math.abs(u.yb - yb) < (u.w + v.w) / 2 + 0.2) due += u.len + u.s0; if (q !== c) for (const u of q.pend) if (u !== v) due += u.len + u.s0; }
-    if (vb < 2.5 && back - due < Math.min(v.len + 1.5, o.len * 0.8) && v.wait < 60) { v.why = 'full'; return false; }
+    if (!(l.round && o.round) && vb < 2.5 && back - due < Math.min(v.len + 1.5, o.len * 0.8) && (v.wait < 60 || o.pocket)) { v.why = 'full'; return false; }
     // the paths that cross this one
     const tl = c.v, patience = Math.max(GIVE.floor, 1 - v.wait / GIVE.ease);
     for (const f of c.conf) {
@@ -158,9 +159,10 @@ export class Sim {
       };
       for (const u of d.veh) if (clash(u, u.s)) { v.why = 'box'; return false; }
       for (const u of d.pend) if (u !== v && clash(u, u.s - d.from.len)) { v.why = 'box'; return false; }
+      if (joins && d.from.round) { const need = v.gap * patience * GIVE.round; for (const [u, du] of this.coming(d)) { if (u.commit || (u.v < 0.5 && u.denied)) continue; if (tin + need > (du + f.it - 1.5) / Math.max(u.v, u.v < 2 ? 3 : 0.1)) { v.why = 'yield'; return false; } } continue; }
       if (v.sneak || d.rank < c.rank || !d.from.veh.length) continue;
       if (j.control === 'signal' && d.from.light !== 'g') continue;
-      const need = v.gap * patience * (j.control === 'signal' ? GIVE.light : Math.floor(d.from.rank) <= Math.floor(l.rank) ? GIVE.turn : !f.merge ? GIVE.cross : c.kind === 'far' ? GIVE.far : GIVE.near); let seen = 0, walls = null;
+      const need = v.gap * patience * (j.control === 'signal' ? GIVE.light : d.from.prio <= l.prio ? GIVE.turn : !f.merge ? GIVE.cross : c.kind === 'far' ? GIVE.far : GIVE.near); let seen = 0, walls = null;
       for (const u of d.from.veh) {
         const du = d.from.len - u.s, sp = Math.max(u.v, 0.1), eta = (du + f.it - 1.5) / Math.max(sp, u.v < 2 ? 3 : 0); if (eta > 14 || ++seen > 6) break;
         if (walls && walls.some((q) => Math.abs(q.y - u.y) < (q.w + u.w) / 2 + 0.2)) continue; // stuck behind someone who is waiting
@@ -174,6 +176,20 @@ export class Sim {
     }
     return true;
   }
+  /** Room on a roundabout for one more: a ring that is full cannot turn, so nobody joins one that nearly is, or while the way they leave by is blocked. */
+  roomOn(ring, v, c, yb) {
+    const size = (u) => (u.len + u.s0) * (u.free ? Math.min(1, (u.w + 0.6) / c.to.laneW) : 1); let used = size(v); for (const p of ring.parts) for (const u of p.veh) used += size(u); for (const p of ring.parts) if (p.conns) for (const q of p.from.conns) if (!q.from.round) for (const u of [...q.veh, ...q.pend]) if (u !== v) used += size(u);
+    if (used > ring.room * GIVE.full) return false;
+    for (const u of [...c.pend, ...c.veh]) if (u !== v && Math.abs(u.y - v.y) > (u.w + v.w) / 2 && Math.abs((c.veh.includes(u) ? u.yb : this.landing(u, c)) - yb) < (u.w + v.w) / 2 + 0.2 && !(u.path === c && u.s - u.len > 2)) return false; // two abreast into one lane: one after the other
+    if (v.wait < 60) { const T = this.tree(v.dest, v.k); let l = c.to; for (let k = 0; k < 40 && l.round && T[l.i] >= 0; k++) l = this.net.conns[T[l.i]].to; const u = l.round ? null : l.veh[l.veh.length - 1]; if (u && u.v < 1 && u.s - u.len < Math.min(v.len + 1.5, l.len * 0.8)) return false; }
+    return true;
+  }
+  /** Who is coming round and will cross the end of d.from into d: [driver, metres to that line], from as far back as matters. */
+  coming(d) {
+    const out = []; let on = d, back = 0; const goes = (u, q) => this.tree(u.dest, u.k)[q.from.i] === q.i; for (const u of d.from.veh) if (u.nc === d) out.push([u, d.from.len - u.s]);
+    const walk = (q, back, deep) => { const l = q.from; for (const p of l.from.conns) if (p.to === l) { const far = back + l.len; for (const u of p.veh) if (goes(u, q) && (q === d || goes(u, d))) out.push([u, far + p.len - u.s]); if (!p.from.round) continue; for (const u of p.from.veh) if (u.nc === p && goes(u, q) && (q === d || goes(u, d))) out.push([u, far + p.len + p.from.len - u.s]); if (deep && far + p.len < 45) walk(p, far + p.len, deep - 1); } }; walk(d, 0, 4);
+    return out;
+  }
   landLane(c, v) { const k = Math.max(c.lo, Math.min(c.hi, Math.floor(v.yt / c.from.laneW))); return c.map[k]; }
   landing(v, c) { const l = c.from, o = c.to, k = Math.max(c.lo, Math.min(c.hi, Math.floor(v.yt / l.laneW))), off = v.yt - (k + 0.5) * l.laneW, y = (c.map[k] + 0.5) * o.laneW + off; return Math.max(v.w / 2 + 0.2, Math.min(o.W - v.w / 2 - 0.2, y)); }
 
@@ -181,7 +197,7 @@ export class Sim {
     const link = p.conns !== undefined, V = p.veh, lim = Math.min((link ? p.speed : p.v) * v.vf, v.vmax);
     let v0 = lim, gapMin = 0; const dist = p.len - v.s; v.vfree = lim;
     const nc = v.nc;
-    if (link && nc) { const vt = nc.yields ? Math.min(nc.v, GIVE.look) : nc.v; if (vt < v0) v0 = Math.min(v0, Math.sqrt(vt * vt + 2 * 1.4 * Math.max(0, dist))); }
+    if (link && nc) { const vt = nc.yields ? Math.min(nc.v, nc.to.round ? GIVE.slow : GIVE.look) : nc.v; if (vt < v0) v0 = Math.min(v0, Math.sqrt(vt * vt + 2 * 1.4 * Math.max(0, dist))); }
     let acc = idmFree(v.v, v0, v.a), front = true; const T = v.T, s0 = v.s0;
     const block = (gap, vl) => { const x = idmFree(v.v, v0, v.a) + idmBlock(v.v, gap, vl, v.a, v.b, T, s0); if (x < acc) acc = x; };
     const lo = Math.min(v.y, v.yt) - v.w / 2 - 0.15, hi = Math.max(v.y, v.yt) + v.w / 2 + 0.15;
@@ -202,7 +218,7 @@ export class Sim {
           if (!v.commit) {
             const c0 = nc, ok = this.allowed(v, nc, dist);
             if (ok && v.nc === c0) { if (dist < (v.v * v.v) / 6 + v.v * this.dt + 1.5) { v.commit = nc; nc.pend.push(v); if (v.sneak) { nc.j.sneak.set(p.i, (nc.j.sneak.get(p.i) || 0) + 1); v.sneak = false; } } }
-            else { v.denied = true; block(dist + 1.2, 0); }
+            else { v.denied = true; block(dist + Math.min(1.2, s0 - 0.2), 0); } // a stopped driver ends up s0 from what is ahead: that has to be short of the line for the closest of them too
           }
         }
         // the ones already through the line, and the start of the next street

@@ -22,6 +22,7 @@ class AlloyBackend : public QObject {
     Q_PROPERTY(bool gcodeChecked READ gcodeChecked NOTIFY gcodeChanged)
     Q_PROPERTY(bool gcodeValid READ gcodeValid NOTIFY gcodeChanged)
     Q_PROPERTY(QString gcodeName READ gcodeName NOTIFY gcodeChanged)
+    Q_PROPERTY(QString gcodeReadError READ gcodeReadError NOTIFY gcodeChanged)
     Q_PROPERTY(QStringList gcodeErrors READ gcodeErrors NOTIFY gcodeChanged)
     Q_PROPERTY(QString notice READ notice CONSTANT)
     Q_PROPERTY(QString privacyText READ privacyText CONSTANT)
@@ -43,6 +44,8 @@ public:
     bool gcodeChecked() const { return gcodeChecked_; }
     bool gcodeValid() const { return gcodeValid_; }
     QString gcodeName() const { return gcodeName_; }
+    /// Why the picked file could not be read; empty once one was. Shown on the G-code tab, where it was picked.
+    QString gcodeReadError() const { return gcodeReadError_; }
     QStringList gcodeErrors() const { return gcodeErrors_; }
     QString notice() const;
     QString privacyText() const;
@@ -80,6 +83,7 @@ private:
     bool busy_ = false;
     bool gcodeChecked_ = false, gcodeValid_ = false;
     QString gcodeName_;
+    QString gcodeReadError_;
     QStringList gcodeErrors_;
     QFutureWatcher<GcodeOutcome> watcher_;
 };

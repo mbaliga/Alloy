@@ -27,6 +27,8 @@ public final class ViewportView extends FrameLayout {
     private final TextView emptyHint;
     private boolean machineStudy;
     private boolean hasModel;
+    private MeshModel shownModel;
+    private Slicer.Result shownResult;
 
     public ViewportView(Context context) {
         super(context);
@@ -35,23 +37,33 @@ public final class ViewportView extends FrameLayout {
         surface = new GlesViewportSurface(context, MAX_DRAW_TRIANGLES);
         addView(surface, new FrameLayout.LayoutParams(-1, -1));
         emptyHint = new TextView(context);
-        emptyHint.setText("Import an STL, OBJ, 3MF or STEP to begin");
+        emptyHint.setText("Import a model to begin  ·  " + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED));
         emptyHint.setTextColor(Color.rgb(88, 82, 73));
         emptyHint.setTextSize(16f);
         emptyHint.setGravity(android.view.Gravity.CENTER);
         emptyHint.setPadding(24, 18, 24, 18);
-        emptyHint.setContentDescription("Import an STL, OBJ, 3MF or STEP to begin");
+        emptyHint.setContentDescription("Import a model to begin  ·  " + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED));
         addView(emptyHint, new FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER));
+        describe();
+    }
+
+    /** The drawing itself says nothing to a screen reader, so its surface carries what is on it in words. */
+    private void describe() {
+        surface.setContentDescription(machineStudy ? "3D view of the printer."
+                : ViewWords.description(shownModel, shownResult, surface.getSelectedLayer(), surface.isToolpathOnly()));
     }
 
     public void setModel(MeshModel model) {
         hasModel = model != null;
+        shownModel = model;
+        shownResult = null;
         surface.setModel(model);
+        describe();
         emptyHint.setVisibility(model == null && !machineStudy ? VISIBLE : GONE);
     }
     public void setBuildVolume(float x, float y, float z) { surface.setBuildVolume(x, y, z); }
-    public void setResult(Slicer.Result result) { surface.setResult(result); }
-    public void setToolpathOnly(boolean value) { surface.setToolpathOnly(value); }
+    public void setResult(Slicer.Result result) { shownResult = result; surface.setResult(result); describe(); }
+    public void setToolpathOnly(boolean value) { surface.setToolpathOnly(value); describe(); }
     public void setPresentationMode(boolean value) { surface.setPresentationMode(value); }
     public void setCleanPresentation(boolean value) { surface.setCleanPresentation(value); }
     public void setExplodedPresentation(boolean value) { surface.setExplodedPresentation(value); }
@@ -65,11 +77,12 @@ public final class ViewportView extends FrameLayout {
     public void setMachineStudy(boolean value) {
         machineStudy = value;
         surface.setMachineStudy(value);
+        describe();
         emptyHint.setVisibility(value || hasModel ? GONE : VISIBLE);
     }
     public boolean isMachineStudy() { return machineStudy; }
     public boolean isToolpathOnly() { return surface.isToolpathOnly(); }
-    public void setSelectedLayer(int layer) { surface.setSelectedLayer(layer); }
+    public void setSelectedLayer(int layer) { surface.setSelectedLayer(layer); describe(); }
     public int getSelectedLayer() { return surface.getSelectedLayer(); }
     public void setSelectedPart(int part) { surface.setSelectedPart(part); }
     public int getSelectedPart() { return surface.getSelectedPart(); }

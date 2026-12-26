@@ -18,16 +18,27 @@ class HandoffSafetyTests(unittest.TestCase):
 
         gate = share_method.index("BambuHandyHandoff.validationBlockReason(")
         blocked_return = share_method.index("if (handoffBlock != null)", gate)
-        staging = share_method.index("ArtifactStore.stage(", blocked_return)
+        staging = share_method.index("withPackage(", blocked_return)
         package_validation = share_method.index("GcodePackageValidator.validateForPhysicalPrint(", staging)
         uri_creation = share_method.index("ArtifactShareProvider.uriFor(", package_validation)
-        branch = share_method.index("if (preferBambuHandy)", uri_creation)
+        branch = share_method.rindex("openShareTarget(")
 
         self.assertLess(gate, blocked_return)
         self.assertLess(blocked_return, staging)
         self.assertLess(staging, package_validation)
         self.assertLess(package_validation, uri_creation)
-        self.assertLess(uri_creation, branch)
+        self.assertLess(package_validation, branch)
+        # Nothing else opens the share sheet, and the file is only passed on when its check raised nothing.
+        self.assertEqual(source.count("openShareTarget("), 2)
+        self.assertEqual((source.count("BambuHandyHandoff.targetedShare("), source.count("BambuHandyHandoff.chooserShare(")), (1, 1))
+        package_start = source.index("private void withPackage(")
+        with_package = source[package_start:source.index("private void cancelPackage()", package_start)]
+        made = with_package.index("PackageFile.ready(")
+        checked = with_package.index("there.run(ready)", made)
+        refused = with_package.index("if (error != null)", checked)
+        passed_on = with_package.index("else here.run(artifact)", refused)
+        self.assertLess(refused, passed_on)
+        self.assertEqual(with_package.count("here.run("), 2)  # "there.run(" and the one above
         self.assertIn("return;", share_method[blocked_return:staging])
         self.assertIn("sharePackage(false)", source)
         self.assertIn("sharePackage(true)", source)

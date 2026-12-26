@@ -16,7 +16,7 @@
         "fields": ["surface_temperature"],
         "checks": [
           { "id": "max-component-temp", "label": "Hottest part ≤ limit", "metric": "max_component_temp", "op": "<=", "limit": 85, "unit": "°C" },
-          { "id": "max-outer-temp", "label": "Outer surface ≤ limit (touch)", "metric": "max_outer_surface_temp", "op": "<=", "limit": 48, "unit": "°C" }
+          { "id": "max-outer-temp", "label": "Outer surface, warmest wall on average ≤ limit", "metric": "max_outer_surface_temp", "op": "<=", "limit": 48, "unit": "°C" }
         ]
       }
     ],

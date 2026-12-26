@@ -190,7 +190,7 @@ function runSyncGen(gen) { let s = gen.next(); while (!s.done) s = gen.next(); r
 /**
  * Do the constraints remove every rigid-body motion of every connected piece? `constrained(dof)` says whether a dof is held. For each
  * connected piece (elements that share nodes) the six rigid motions are tested against the held dofs: the 6 x 6 Gram matrix of the
- * constraint rows must be non-singular. Returns [{ piece, nodes, free: number of unrestrained motions }] for the pieces that are not
+ * constraint rows must be non-singular. Returns [{ piece, nodes, free: number of unrestrained motions, list: its nodes, center }] for the pieces that are not
  * fully supported (empty when all are). Positions are lattice coordinates times h.
  */
 export function unsupportedPieces(struct, constrained, h) {
@@ -213,7 +213,7 @@ export function unsupportedPieces(struct, constrained, h) {
     }
     const ev = jacobiEigenvalues(M, 6), mx = Math.max(...ev);
     const freeCount = mx > 0 ? ev.filter((v) => v < 1e-7 * mx).length : 6;
-    if (freeCount > 0) bad.push({ piece: idx, nodes: p.nodes.length, free: freeCount });
+    if (freeCount > 0) bad.push({ piece: idx, nodes: p.nodes.length, free: freeCount, list: p.nodes, center: c });
   }
   return bad;
 }

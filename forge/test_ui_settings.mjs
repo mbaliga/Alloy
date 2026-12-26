@@ -55,6 +55,19 @@ assert.deepEqual(f.over, [], 'no field runs past the dialog edge');
 assert.ok(f.left >= 0 && f.right <= 390, 'dialog inside the screen');
 assert.ok(f.doneBottom <= f.vh && f.doneH >= 44, `Done is on screen without scrolling (bottom ${f.doneBottom} of ${f.vh}, height ${f.doneH})`);
 
+// ───── 2b. the print volume: the ways people write it are read; one that is not keeps the dialog open and says why
+{
+  const pv = () => page.evaluate(() => window.__af.S.project.settings.printVolume);
+  await page.selectOption('#s-provider', 'rules');
+  await page.fill('#s-pv', '200 wide'); await page.click('#sclose');
+  assert.ok(await page.isVisible('#settings[open]'), 'an unreadable print volume keeps Settings open'); assert.match(await page.textContent('#s-pv-st'), /three sizes in mm/);
+  await page.fill('#s-pv', '200x210x220'); await page.click('#sclose'); await page.waitForSelector('#settings', { state: 'hidden' });
+  assert.deepEqual(await pv(), [200, 210, 220]);
+  if (!(await page.isVisible('#gear'))) await page.click('#sb-more'); await page.click('#gear'); await page.waitForSelector('#settings[open]');
+  assert.equal(await page.inputValue('#s-pv'), '200 × 210 × 220'); assert.ok(await page.isHidden('#s-pv-st'));
+  await page.selectOption('#s-provider', 'anthropic');
+}
+
 // ───── 3. the key: labelled, a hint per provider, a show/hide eye, reachable by keyboard
 assert.equal(await page.getAttribute('label[for=s-key]', 'for'), 's-key');
 assert.match(await page.getAttribute('#s-key', 'aria-label'), /API key/);

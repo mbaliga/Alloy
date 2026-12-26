@@ -67,7 +67,8 @@ public final class LearningCatalog {
             String haystack = (title + " " + summary + " " + kind + " " + safety + " "
                     + scope + " " + keywords + " " + steps + " " + visualNote)
                     .toLowerCase(Locale.US);
-            return haystack.contains(q);
+            for (String word : q.split("[\\s,;]+")) if (!haystack.contains(word)) return false;
+            return true;
         }
     }
 

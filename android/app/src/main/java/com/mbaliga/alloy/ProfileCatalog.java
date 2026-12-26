@@ -39,8 +39,17 @@ public final class ProfileCatalog {
             INITIAL_ASSETS[2], "profiles/p1s-0.4-petg-hf.json", "profiles/p1s-0.4-tpu-95a-hf.json"
     };
     private static final int MAX_PROFILE_BYTES = 256 * 1024;
+    /** The longest name a recipe may hold; SliceRequestStore and BatchSliceRequestStore refuse a longer one. */
+    private static final int MAX_NAME = 150;
 
     private ProfileCatalog() { }
+
+    /** Every bundled profile, those of one printer together. */
+    static List<String> assetNames() {
+        ArrayList<String> names = new ArrayList<>();
+        for (String[] group : new String[][]{A1_MINI_MATERIAL_ASSETS, A1_MATERIAL_ASSETS, P1S_MATERIAL_ASSETS}) Collections.addAll(names, group);
+        return names;
+    }
 
     public static Profile loadDefault(AssetManager assets) throws IOException {
         try (InputStream input = assets.open(DEFAULT_ASSET)) {
@@ -153,16 +162,36 @@ public final class ProfileCatalog {
         return readAll(input);
     }
 
+    /** A recipe from a file, and what of it did not come from there. */
+    static final class Imported {
+        final Profile profile;
+        /** Whole sentences: which bundled preset it builds on, and what was taken from the recipe in use. */
+        final List<String> notes;
+        Imported(Profile profile, List<String> notes) { this.profile = profile; this.notes = Collections.unmodifiableList(notes); }
+    }
+
+    /** As below, for files that hold all they build on. */
+    public static Profile importBambu(Profile baseline, byte[][] documents) throws IOException {
+        return importPresets(baseline, documents, BundledPresets.NONE).profile;
+    }
+
     /**
      * Import one or more Bambu preset JSON documents without importing their
-     * executable G-code templates or arbitrary settings. Presets are layered
-     * over the shipped profile so a machine-only/process-only export remains
-     * usable while the missing inherited values stay explicit and bounded.
+     * executable G-code templates or arbitrary settings. A preset is usually
+     * a small change to another one that it names. That one has to be among
+     * the documents or in the catalogue of this app; without it the import
+     * stops and says which one is missing. What a preset leaves open without
+     * naming another comes from the recipe in use, and the notes say what.
      */
-    public static Profile importBambu(Profile baseline, byte[][] documents) throws IOException {
+    static Imported importPresets(Profile baseline, byte[][] documents, BundledPresets catalogue) throws IOException {
+        return importPresets(baseline, documents, catalogue, documents != null && documents.length == 1 ? "This file" : "One of the files");
+    }
+
+    /** As above; {@code one} is what a message calls a document without a name. */
+    static Imported importPresets(Profile baseline, byte[][] documents, BundledPresets catalogue, String one) throws IOException {
         if (baseline == null) throw new IllegalArgumentException("A baseline profile is required");
         if (documents == null || documents.length == 0 || documents.length > 32)
-            throw new IOException("Select one to thirty-two Bambu JSON presets");
+            throw new IOException("Choose between one and 32 files.");
         LinkedHashMap<String, Object> all = new LinkedHashMap<>();
         LinkedHashMap<String, Object> machine = new LinkedHashMap<>();
         LinkedHashMap<String, Object> process = new LinkedHashMap<>();
@@ -179,48 +208,54 @@ public final class ProfileCatalog {
         int totalBytes = 0;
         for (byte[] document : documents) {
             if (document == null || document.length == 0 || document.length > MAX_PROFILE_BYTES)
-                throw new IOException("A selected profile is empty or exceeds the 256 KB limit");
+                throw new IOException(one + " is empty or larger than 256 KB.");
             totalBytes += document.length;
-            if (totalBytes > 4 * 1024 * 1024) throw new IOException("Imported profiles exceed the size limit");
+            if (totalBytes > 4 * 1024 * 1024) throw new IOException("Together these files are too large. Choose fewer.");
             digest.update(document);
-            try {
-                JSONObject root = new JSONObject(new String(document, StandardCharsets.UTF_8));
-                String type = scalar(root.opt("type")).toLowerCase(Locale.US);
-                String name = scalar(root.opt("name"));
-                // Bambu exports the effective project as Metadata/project_settings.config.
-                // Unlike a preset, it has no type and contains the resolved scalar
-                // values directly. Accept exactly one such document so a user can
-                // share/import a project from the phone without first splitting it
-                // back into machine, process and filament presets.
-                if (type.length() == 0 && isProjectSettings(root)) {
-                    if (projectSettings != null)
-                        throw new IOException("Only one Bambu project settings document may be imported");
-                    projectSettings = root;
-                    continue;
-                }
-                roots.add(root);
-                if (!"machine".equals(type) && !"process".equals(type) && !"filament".equals(type))
-                    throw new IOException("Unsupported Bambu preset type: " + (type.length() == 0 ? "missing" : type));
-                if (name.length() == 0) throw new IOException("Bambu " + type + " preset name is missing");
-                String identity = type + ":" + name;
-                if (presets.containsKey(identity))
-                    throw new IOException("Duplicate Bambu " + type + " preset: " + name);
-                presets.put(identity, root);
-            } catch (Exception error) {
-                throw new IOException("Invalid Bambu JSON preset: " + error.getMessage(), error);
+            JSONObject root = json(document, one);
+            if (isOwn(root)) {
+                if (documents.length > 1) throw new IOException(called(root, one)
+                        + " is a whole Alloy profile, with a printer, print settings and a filament of its own. Open it without other files.");
+                return ownProfile(root, document, catalogue);
             }
+            JSONObject recipe = "project".equals(scalar(root.opt("type"))) ? root.optJSONObject(GcodePackageWriter.RECIPE) : null;
+            if (recipe != null && documents.length == 1) return new Imported(ofPackage(recipe, baseline), new ArrayList<>());
+            String type = presetType(root);
+            // Bambu exports the effective project as Metadata/project_settings.config.
+            // Unlike a preset, it names a printer, a process and filaments and contains the
+            // resolved scalar values directly. Accept exactly one such document so a user can
+            // share/import a project from the phone without first splitting it
+            // back into machine, process and filament presets.
+            if (type.isEmpty() && isProjectSettings(root)) {
+                if (projectSettings != null) throw new IOException("These files hold the settings of two projects. Choose one of them.");
+                projectSettings = root;
+                continue;
+            }
+            if (!WORDS.containsKey(type)) throw new IOException(called(root, one) + " " + NOT_A_RECIPE);
+            String name = scalar(root.opt("name"));
+            if (name.isEmpty()) name = scalar(root.opt(SETTINGS_ID.get(type)));
+            if (name.isEmpty()) throw new IOException(one + " is a " + WORDS.get(type) + " without a name.");
+            try {
+                root.put("type", type);
+                root.put("name", name);
+            } catch (JSONException impossible) {
+                throw new IOException("The preset could not be read", impossible);
+            }
+            roots.add(root);
+            if (presets.put(type + ":" + name, root) != null) throw new IOException("Two of the files are the " + WORDS.get(type) + " “" + boundedText(name, type) + "”. Choose one of them.");
         }
 
-        // Bambu's user-facing presets are intentionally small overlays. When
-        // the matching inherited files are among the selected documents,
-        // resolve them in parent-first order; missing system parents remain
-        // bounded fallbacks instead of being guessed from an arbitrary file.
-        LinkedHashMap<String, Object> resolvedMachine = resolveSelected("machine", roots, presets);
-        LinkedHashMap<String, Object> resolvedProcess = resolveSelected("process", roots, presets);
-        LinkedHashMap<String, Object> resolvedFilament = resolveSelected("filament", roots, presets);
+        // Parents first, each preset over the one it builds on.
+        Map<String, BundledPresets.Preset> bases = new LinkedHashMap<>();
+        ArrayList<String> notes = new ArrayList<>();
+        LinkedHashMap<String, Object> resolvedMachine = resolveSelected("machine", roots, presets, catalogue, bases, notes);
+        LinkedHashMap<String, Object> resolvedProcess = resolveSelected("process", roots, presets, catalogue, bases, notes);
+        LinkedHashMap<String, Object> resolvedFilament = resolveSelected("filament", roots, presets, catalogue, bases, notes);
         machine.putAll(resolvedMachine);
         process.putAll(resolvedProcess);
         filament.putAll(resolvedFilament);
+        // Only a machine preset or a project says which printer this is.
+        for (String key : PRINTER_KEYS) { process.remove(key); filament.remove(key); }
         all.putAll(machine);
         all.putAll(process);
         all.putAll(filament);
@@ -236,62 +271,95 @@ public final class ProfileCatalog {
             }
         }
 
-        String printerName = projectSettings == null
-                ? boundedText(text(machine, all, "name"), baseline.name)
-                : boundedText(text(machine, all, "printer_model"), baseline.name);
-        String printerModel = boundedText(text(machine, all, "printer_model"), printerName);
+        String ownModel = GcodeSafetyValidator.printer(baseline.nativeSettings, baseline.name);
+        String namedModel = boundedText(text(machine, all, "printer_model"), "");
+        BundledPresets.Preset machineBase = bases.get("machine"), processBase = bases.get("process"), filamentBase = bases.get("filament");
+        if (namedModel.length() == 0 && machineBase != null) namedModel = GcodeSafetyValidator.printer(machineBase.profile.nativeSettings, machineBase.profile.name);
+        // A filament or a process on its own is for the printer that is already chosen.
+        boolean ownPrinter = machine.isEmpty() && (projectSettings == null || namedModel.length() == 0);
+        String printerName = ownPrinter ? GcodeSafetyValidator.printerPart(baseline.name)
+                : boundedText(projectSettings == null ? scalar(machine.get("name")) : namedModel, GcodeSafetyValidator.printerPart(baseline.name));
+        String printerModel = ownPrinter ? ownModel : boundedText(namedModel, printerName);
         String filamentName = projectSettings == null
-                ? boundedText(text(filament, all, "name"), baseline.filamentName)
-                : boundedText(text(filament, all, "default_filament_profile", "filament_name", "name"), baseline.filamentName);
-        String material = boundedText(text(filament, all, "filament_type", "material"), baseline.material);
+                ? boundedText(scalar(filament.get("name")), baseline.filamentName)
+                : boundedText(chosenPreset(filament, all, "filament_settings_id", "filament_name", "default_filament_profile"), baseline.filamentName);
         String revision = hex(digest.digest());
-        String profileName = printerName;
         String processName = projectSettings == null
-                ? boundedText(text(process, all, "name"), "")
-                : boundedText(text(process, all, "default_print_profile", "process_name", "name"), "");
-        if (processName.length() > 0 && !processName.equals(printerName)) profileName += " · " + processName;
-        if (filamentName.length() > 0 && !filamentName.equals(printerName)) profileName += " · " + filamentName;
+                ? boundedText(scalar(process.get("name")), "")
+                : boundedText(chosenPreset(process, all, "print_settings_id", "process_name", "default_print_profile"), "");
+        String profileName = joinedName(printerName, processName.equals(printerName) ? "" : processName,
+                filamentName.equals(printerName) ? "" : filamentName);
 
-        double[] bed = printableArea(machine, all, baseline.bedX, baseline.bedY);
-        double nozzle = number(machine, all, baseline.nozzle, "nozzle_diameter", "nozzle_diameter_mm");
-        double buildZ = number(machine, all, baseline.buildZ, "printable_height", "build_z_mm");
-        double layer = number(process, all, baseline.layerHeight, "layer_height", "layer_height_mm");
-        double firstLayer = number(process, all, baseline.firstLayerHeight,
+        boolean samePrinter = ownPrinter || modelKey(printerModel).equals(modelKey(ownModel));
+        // Another printer of the catalogue comes with print settings that suit it; those in use are for the old one.
+        Profile printerFrom = machineBase == null ? baseline : machineBase.profile;
+        Profile processFrom = processBase != null ? processBase.profile : samePrinter ? baseline : printerFrom;
+        Profile filamentFrom = filamentBase == null ? baseline : filamentBase.profile;
+        boolean project = projectSettings != null;
+        Values ofPrinter = new Values(machine, all, project || !machine.isEmpty() && machineBase == null);
+        Values ofProcess = new Values(process, all, project || !process.isEmpty() && processBase == null);
+        Values ofFilament = new Values(filament, all, project || !filament.isEmpty() && filamentBase == null);
+        double[] bed = printableArea(ofPrinter, printerFrom.bedX, printerFrom.bedY);
+        double nozzle = ofPrinter.number("nozzle size", printerFrom.nozzle, "nozzle_diameter", "nozzle_diameter_mm");
+        double buildZ = ofPrinter.number("build height", printerFrom.buildZ, "printable_height", "build_z_mm");
+        double layer = ofProcess.number("layer height", processFrom.layerHeight, "layer_height", "layer_height_mm");
+        double firstLayer = ofProcess.number("first layer height", processFrom.firstLayerHeight,
                 "initial_layer_print_height", "first_layer_height", "initial_layer_height");
-        double infill = percent(process, all, baseline.infill * 100d, "sparse_infill_density", "fill_density", "infill_percent");
-        int perimeters = integer(process, all, baseline.perimeters, "wall_loops", "perimeters");
-        int topLayers = integer(process, all, baseline.topLayers, "top_shell_layers", "top_solid_layers", "top_layers");
-        int bottomLayers = integer(process, all, baseline.bottomLayers, "bottom_shell_layers", "bottom_solid_layers", "bottom_layers");
-        boolean supports = bool(process, all, baseline.supports, "enable_support", "support_material", "supports");
-        double threshold = number(process, all, baseline.supportThresholdDegrees,
+        double infill = ofProcess.percent("infill", processFrom.infill * 100d, "sparse_infill_density", "fill_density", "infill_percent");
+        int perimeters = ofProcess.integer("walls", processFrom.perimeters, "wall_loops", "perimeters");
+        int topLayers = ofProcess.integer("top layers", processFrom.topLayers, "top_shell_layers", "top_solid_layers", "top_layers");
+        int bottomLayers = ofProcess.integer("bottom layers", processFrom.bottomLayers, "bottom_shell_layers", "bottom_solid_layers", "bottom_layers");
+        boolean supports = ofProcess.bool("supports", processFrom.supports, "enable_support", "support_material", "supports");
+        // "Manual" is support where somebody painted it or put an enforcer, and nowhere else. Neither can be read here.
+        if (supports && (text(process, all, "support_type").toLowerCase(Locale.US).endsWith("(manual)") || "0".equals(text(process, all, "support_material_auto")))) {
+            supports = false;
+            notes.add("Its supports are manual: only where they were painted. Alloy cannot read those places, so supports are off. "
+                    + "Turn them on in the recipe to have them placed automatically.");
+        }
+        double threshold = ofProcess.number("support angle", processFrom.supportThresholdDegrees,
                 "support_threshold_angle", "support_material_threshold", "support_threshold_degrees");
-        double travel = number(process, all, baseline.travelSpeed, "travel_speed", "travel_speed_mm_s");
-        double outer = number(process, all, baseline.outerWallSpeed, "outer_wall_speed", "outer_wall_speed_mm_s");
-        double inner = number(process, all, baseline.innerWallSpeed, "inner_wall_speed", "inner_wall_speed_mm_s");
-        double infillSpeed = number(process, all, baseline.infillSpeed, "sparse_infill_speed", "infill_speed", "infill_speed_mm_s");
-        double initialSpeed = number(process, all, baseline.initialLayerSpeed, "initial_layer_speed", "initial_layer_speed_mm_s");
-        double diameter = number(filament, all, baseline.filamentDiameter, "filament_diameter", "diameter_mm");
-        double nozzleTemp = number(filament, all, baseline.nozzleTemperature,
+        // In Bambu Studio, OrcaSlicer and PrusaSlicer 0 is no angle but leaves it to the program.
+        if (threshold == 0d) {
+            threshold = Slicer.Config.AUTOMATIC_SUPPORT_ANGLE;
+            if (ofProcess.has("support_threshold_angle", "support_material_threshold", "support_threshold_degrees"))
+                notes.add(String.format(Locale.US, "Its support angle is automatic. Alloy uses %.0f° for that; the recipe can change it.", threshold));
+        }
+        double travel = ofProcess.speed("speeds", processFrom.travelSpeed, "travel_speed", "travel_speed_mm_s");
+        double outer = ofProcess.speed("speeds", processFrom.outerWallSpeed, "outer_wall_speed", "outer_wall_speed_mm_s");
+        double inner = ofProcess.speed("speeds", processFrom.innerWallSpeed, "inner_wall_speed", "inner_wall_speed_mm_s");
+        double infillSpeed = ofProcess.speed("speeds", processFrom.infillSpeed, "sparse_infill_speed", "infill_speed", "infill_speed_mm_s");
+        double initialSpeed = ofProcess.speed("speeds", processFrom.initialLayerSpeed, "initial_layer_speed", "initial_layer_speed_mm_s");
+        String material = ofFilament.words("material", filamentFrom.material, "filament_type", "material");
+        double diameter = ofFilament.number("filament diameter", filamentFrom.filamentDiameter, "filament_diameter", "diameter_mm");
+        double nozzleTemp = ofFilament.number("nozzle temperature", filamentFrom.nozzleTemperature,
                 "nozzle_temperature", "nozzle_temperature_c");
-        double firstNozzleTemp = number(filament, all, baseline.firstLayerNozzleTemperature,
+        double firstNozzleTemp = ofFilament.number("nozzle temperature", filamentFrom.firstLayerNozzleTemperature,
                 "nozzle_temperature_initial_layer", "first_layer_nozzle_temperature", "first_layer_nozzle_temperature_c");
-        double bedTemp = number(filament, all, baseline.bedTemperature,
-                "hot_plate_temp", "bed_temperature", "bed_temperature_c");
-        double firstBedTemp = number(filament, all, baseline.firstLayerBedTemperature,
-                "hot_plate_temp_initial_layer", "first_layer_bed_temperature", "first_layer_bed_temperature_c");
-        double flow = number(filament, all, baseline.flowRatio, "filament_flow_ratio", "flow_ratio");
-        double maxVolumetric = number(filament, all, baseline.maxVolumetricSpeed,
+        double flow = ofFilament.number("flow", filamentFrom.flowRatio, "filament_flow_ratio", "flow_ratio");
+        double maxVolumetric = ofFilament.number("flow limit", filamentFrom.maxVolumetricSpeed,
                 "filament_max_volumetric_speed", "max_volumetric_speed_mm3_s");
-        double fanMin = number(filament, all, baseline.fanMinPercent, "fan_min_speed", "fan_min_percent");
-        double fanMax = number(filament, all, baseline.fanMaxPercent, "fan_max_speed", "fan_max_percent");
+        double fanMin = ofFilament.number("fan speeds", filamentFrom.fanMinPercent, FAN_MIN);
+        double fanMax = ofFilament.number("fan speeds", filamentFrom.fanMaxPercent, FAN_MAX);
+        // A preset may change one end of a range so far that the other end, which it inherits, has to follow.
+        if (fanMin > fanMax && ofFilament.has(FAN_MIN) && !ofFilament.has(FAN_MAX)) fanMax = fanMin;
+        if (fanMin > fanMax && ofFilament.has(FAN_MAX) && !ofFilament.has(FAN_MIN)) fanMin = fanMax;
 
         LinkedHashMap<String, String> nativeSettings = new LinkedHashMap<>();
-        String printerLower = printerModel.toLowerCase(Locale.US);
-        // The packaged A1 values are useful when a user imports a process or
-        // filament overlay for the A1 Mini, but must not silently become the
+        // The chosen printer's values are the ones a process, a filament or another
+        // preset of that printer builds on, but must not silently become the
         // machine limits of a different printer.
-        if (printerLower.contains("a1 mini") || printerName.toLowerCase(Locale.US).contains("a1 mini"))
-            nativeSettings.putAll(baseline.nativeSettings);
+        for (Map.Entry<String, String> setting : baseline.nativeSettings.entrySet()) {
+            String section = BundledPresets.section(setting.getKey());
+            BundledPresets.Preset base = bases.get(section);
+            if (samePrinter && (base == null || "curr_bed_type".equals(setting.getKey()))) nativeSettings.put(setting.getKey(), setting.getValue());
+        }
+        Map<String, Profile> sections = new LinkedHashMap<>();
+        sections.put(BundledPresets.MACHINE, printerFrom);
+        sections.put(BundledPresets.PROCESS, processFrom);
+        sections.put(BundledPresets.FILAMENT, filamentFrom);
+        for (Map.Entry<String, Profile> from : sections.entrySet()) if (from.getValue() != baseline)
+            for (Map.Entry<String, String> setting : from.getValue().nativeSettings.entrySet())
+                if (from.getKey().equals(BundledPresets.section(setting.getKey()))) nativeSettings.put(setting.getKey(), setting.getValue());
         for (Map.Entry<String, Object> entry : all.entrySet()) {
             String nativeKey = importedNativeKey(entry.getKey(), all);
             if (nativeKey == null || !NativeSettings.isApprovedKey(nativeKey)) continue;
@@ -299,21 +367,190 @@ public final class ProfileCatalog {
             if (value.length() <= 4_096 && value.indexOf('\n') < 0 && value.indexOf('\r') < 0)
                 nativeSettings.put(nativeKey, value);
         }
-        String printerId = "bambu.imported." + slug(printerModel);
+        // -1 stands for as many interface layers under the support as over it.
+        String under = "support_material_bottom_interface_layers", over = nativeSettings.get("support_material_interface_layers");
+        if (FieldValues.first(nativeSettings.get(under), 0f) == -1f) {
+            if (over == null) nativeSettings.remove(under);
+            else nativeSettings.put(under, over);
+        }
+        nativeSettings.put("printer_model", printerModel);
+        // Presets hold a temperature for every plate; the one that counts is that of the plate the recipe is for.
+        String plate = nativeSettings.get("curr_bed_type");
+        double bedTemp = BuildPlate.temperature(nativeSettings, plate, false, (float) ofFilament.number(null, filamentFrom.bedTemperature,
+                "bed_temperature", "bed_temperature_c", "hot_plate_temp"));
+        double firstBedTemp = BuildPlate.temperature(nativeSettings, plate, true, (float) ofFilament.number(null, filamentFrom.firstLayerBedTemperature,
+                "first_layer_bed_temperature", "first_layer_bed_temperature_c", "hot_plate_temp_initial_layer"));
+        boolean bedGiven = ofFilament.has(BuildPlate.key(plate, false)) || ofFilament.has("bed_temperature", "bed_temperature_c", "hot_plate_temp");
+        if (plate != null && BuildPlate.knownKey(plate, false) == null && !plate.trim().toLowerCase(Locale.US).startsWith("default"))
+            notes.add("Alloy does not know the plate “" + boundedText(plate, "curr_bed_type") + "”, so the bed is heated as for the hot plate. Check the bed temperature.");
+        if (ofFilament.asked && !bedGiven) ofFilament.filled.add("bed temperature");
+        String printerId = ownPrinter ? baseline.printerId : "bambu.imported." + slug(printerModel);
         String filamentId = "bambu.imported." + slug(filamentName);
-        return new Profile(
+        java.util.LinkedHashSet<String> filled = new java.util.LinkedHashSet<>(ofPrinter.filled);
+        filled.addAll(ofProcess.filled);
+        filled.addAll(ofFilament.filled);
+        if (!filled.isEmpty()) notes.add("Not in the " + (project || documents.length == 1 ? "file" : "files") + ", so taken from " + baseline.name + ": "
+                + String.join(", ", filled).replaceFirst(", ([^,]*)$", " and $1") + ".");
+        if (!project) {
+            ArrayList<String> kept = new ArrayList<>();
+            if (machine.isEmpty()) kept.add("printer");
+            if (process.isEmpty() && processFrom == baseline) kept.add("print settings");
+            if (filament.isEmpty()) kept.add("filament");
+            if (!kept.isEmpty()) notes.add("Your " + MeshModel.leftOutText(kept) + " stay" + (kept.size() == 1 && !kept.get(0).endsWith("settings") ? "s as it was." : " as they were."));
+            if (process.isEmpty() && processFrom != baseline) notes.add("The print settings are those Alloy has for the " + printerModel + ".");
+            if (!samePrinter && process.isEmpty() && processFrom == baseline) notes.add("Those print settings are for another printer, so check the speeds.");
+        }
+        return new Imported(new Profile(
                 "bambu.imported." + revision.substring(0, 12), profileName, false,
                 "Bambu JSON preset import", revision, printerId, bed[0], bed[1], buildZ, nozzle,
                 layer, firstLayer, infill, perimeters, topLayers, bottomLayers, supports, threshold,
                 travel, outer, inner, infillSpeed, initialSpeed, filamentId, filamentName, material,
                 diameter, nozzleTemp, firstNozzleTemp, bedTemp, firstBedTemp, flow, maxVolumetric,
-                fanMin, fanMax, nativeSettings);
+                fanMin, fanMax, nativeSettings), notes);
+    }
+
+    private static final String[] FAN_MIN = {"fan_min_speed", "fan_min_percent"}, FAN_MAX = {"fan_max_speed", "fan_max_percent"};
+
+    /** The values of one preset with all it builds on, and a list of those it does not have. */
+    private static final class Values {
+        final Map<String, Object> own, all;
+        /** Whether anybody would expect the values here: there is such a preset, and it names no other for the rest. */
+        final boolean asked;
+        final ArrayList<String> filled = new ArrayList<>();
+
+        Values(Map<String, Object> own, Map<String, Object> all, boolean asked) { this.own = own; this.all = all; this.asked = asked; }
+
+        boolean has(String... keys) { return !Double.isNaN(ProfileCatalog.number(own, all, Double.NaN, keys)); }
+
+        private void missing(String what) { if (asked && what != null && !filled.contains(what)) filled.add(what); }
+
+        double number(String what, double fallback, String... keys) {
+            double value = ProfileCatalog.number(own, all, Double.NaN, keys);
+            if (!Double.isNaN(value)) return value;
+            missing(what);
+            return fallback;
+        }
+
+        /** OrcaSlicer can give a speed as a share of what the filament can melt. That is not a number of millimetres per second. */
+        double speed(String what, double fallback, String... keys) {
+            if (!text(own, all, keys).endsWith("%")) return number(what, fallback, keys);
+            missing(what);
+            return fallback;
+        }
+
+        double percent(String what, double fallback, String... keys) {
+            double value = ProfileCatalog.percent(own, all, Double.NaN, keys);
+            if (!Double.isNaN(value)) return value;
+            missing(what);
+            return fallback;
+        }
+
+        int integer(String what, int fallback, String... keys) { return (int) Math.round(number(what, fallback, keys)); }
+
+        boolean bool(String what, boolean fallback, String... keys) {
+            boolean given = ProfileCatalog.bool(own, all, false, keys);
+            if (given == ProfileCatalog.bool(own, all, true, keys)) return given;
+            missing(what);
+            return fallback;
+        }
+
+        String words(String what, String fallback, String... keys) {
+            String value = boundedText(text(own, all, keys), "");
+            if (value.length() > 0) return value;
+            missing(what);
+            return fallback;
+        }
+    }
+
+    private static final String[] PRINTER_KEYS = {"printer_model", "printer_variant", "printer_settings_id", "printable_area", "printable_height",
+            "nozzle_diameter"};
+
+    private static String modelKey(String model) {
+        return model.toLowerCase(Locale.US).replaceFirst("^bambu lab ", "").replaceAll("\\s*\\d+(?:\\.\\d+)?\\s*(?:mm\\s*)?nozzle\\s*$", "").trim();
+    }
+
+    /** All three names, the longest cut first when together they are longer than a recipe may say. */
+    private static String joinedName(String... parts) {
+        while (true) {
+            StringBuilder name = new StringBuilder();
+            int longest = 0;
+            for (int index = 0; index < parts.length; index++) {
+                if (parts[index].length() > parts[longest].length()) longest = index;
+                if (parts[index].length() > 0) name.append(name.length() == 0 ? "" : GcodeSafetyValidator.NAME_SEPARATOR).append(parts[index]);
+            }
+            if (name.length() <= MAX_NAME) return name.toString();
+            parts[longest] = FileNames.shortened(parts[longest], parts[longest].length() - 1).trim();
+        }
+    }
+
+    private static final String NOT_A_RECIPE = "is not a printer, process or filament preset, the settings of a project, or a profile saved by Alloy.";
+
+    private static String called(JSONObject root, String one) {
+        String name = boundedText(scalar(root.opt("name")), "");
+        return name.isEmpty() ? one : "“" + name + "”";
+    }
+
+    private static JSONObject json(byte[] document, String one) throws IOException {
+        if (ModelBundleExtractor.isZip(new java.io.ByteArrayInputStream(document)))
+            throw new IOException(one + " is a package and not a preset. Open a model or a 3MF project with Import model, and unpack a bundle of presets first.");
+        String text = new String(document, StandardCharsets.UTF_8);
+        try {
+            return new JSONObject(text.startsWith("\uFEFF") ? text.substring(1) : text);
+        } catch (JSONException error) {
+            throw new IOException(one + " is not a preset. Those are text in JSON.", error);
+        }
+    }
+
+    /** Where a preset keeps its own name. The desktop programs leave the kind of a preset out of those their users save. */
+    private static final Map<String, String> SETTINGS_ID = new LinkedHashMap<>();
+    static { SETTINGS_ID.put("machine", "printer_settings_id"); SETTINGS_ID.put("process", "print_settings_id"); SETTINGS_ID.put("filament", "filament_settings_id"); }
+
+    /** Which kind of preset this is, or nothing when it is none. A project names one of every kind, a preset only itself. */
+    private static String presetType(JSONObject root) {
+        String given = scalar(root.opt("type")).toLowerCase(Locale.US);
+        if (!given.isEmpty() && !given.equals("project")) return given;
+        String name = scalar(root.opt("name")), found = "";
+        if ("project_settings".equalsIgnoreCase(name)) return "";
+        for (Map.Entry<String, String> id : SETTINGS_ID.entrySet()) if (root.has(id.getValue())) {
+            if (!found.isEmpty()) return "";
+            found = id.getKey();
+        }
+        return name.isEmpty() && isProjectSettings(root) ? "" : found;
+    }
+
+    /** Whether this is what {@link #serialize} wrote. */
+    private static boolean isOwn(JSONObject root) {
+        return root.has("schema_version") && root.optJSONObject("provenance") != null && root.optJSONObject("printer") != null;
+    }
+
+    private static Imported ownProfile(JSONObject root, byte[] document, BundledPresets catalogue) throws IOException {
+        try {
+            Profile saved = decodeForeign(root);
+            ArrayList<String> notes = new ArrayList<>();
+            Profile known = catalogue.whole(saved.id);
+            if (known != null && same(known, saved)) return new Imported(known, notes);
+            if (isImported(saved)) return new Imported(saved, notes);
+            // It has the name of a profile of the app and other values, from another version of the app or by hand. Under its own name those would be lost.
+            String revision = hex(MessageDigest.getInstance("SHA-1").digest(document));
+            JSONObject renamed = encode(saved).put("id", "alloy.project." + revision.substring(0, 12));
+            return new Imported(decodeForeign(renamed), notes);
+        } catch (Exception error) {
+            throw new IOException("This Alloy profile could not be read. " + JobFailure.reason(error), error);
+        }
+    }
+
+    /** Whether two profiles hold the same once they have been saved. */
+    private static boolean same(Profile one, Profile other) throws JSONException {
+        JSONObject first = encode(decodeForeign(encode(one))), second = encode(decodeForeign(encode(other)));
+        first.remove("native_settings");
+        second.remove("native_settings");
+        return one.nativeSettings.equals(other.nativeSettings) && first.toString().equals(second.toString());
     }
 
     private static boolean isProjectSettings(JSONObject root) {
         if (root == null) return false;
         String name = scalar(root.opt("name")).toLowerCase(Locale.US);
-        return "project_settings".equals(name)
+        return "project_settings".equals(name) || "project".equalsIgnoreCase(scalar(root.opt("type"))) && root.has("printer_model")
                 || (root.has("printer_model")
                 && (root.has("default_print_profile") || root.has("default_filament_profile")
                 || root.has("printer_settings_id") || root.has("print_settings_id")
@@ -324,59 +561,128 @@ public final class ProfileCatalog {
     public static byte[] serialize(Profile profile) throws IOException {
         if (profile == null) throw new IllegalArgumentException("Profile is missing");
         try {
-            JSONObject root = new JSONObject();
-            root.put("schema_version", 1);
-            root.put("id", profile.id);
-            root.put("name", profile.name);
-            root.put("verified", profile.verified);
-            JSONObject provenance = new JSONObject();
-            provenance.put("source", profile.provenanceSource);
-            provenance.put("revision", profile.provenanceRevision);
-            root.put("provenance", provenance);
-            JSONObject printer = new JSONObject();
-            printer.put("id", profile.printerId);
-            printer.put("bed_x_mm", profile.bedX);
-            printer.put("bed_y_mm", profile.bedY);
-            printer.put("build_z_mm", profile.buildZ);
-            printer.put("nozzle_mm", profile.nozzle);
-            root.put("printer", printer);
-            JSONObject process = new JSONObject();
-            process.put("layer_height_mm", profile.layerHeight);
-            process.put("first_layer_height_mm", profile.firstLayerHeight);
-            process.put("infill_percent", profile.infill * 100f);
-            process.put("perimeters", profile.perimeters);
-            process.put("top_layers", profile.topLayers);
-            process.put("bottom_layers", profile.bottomLayers);
-            process.put("support_enabled", profile.supports);
-            process.put("support_threshold_degrees", profile.supportThresholdDegrees);
-            process.put("travel_speed_mm_s", profile.travelSpeed);
-            process.put("outer_wall_speed_mm_s", profile.outerWallSpeed);
-            process.put("inner_wall_speed_mm_s", profile.innerWallSpeed);
-            process.put("infill_speed_mm_s", profile.infillSpeed);
-            process.put("initial_layer_speed_mm_s", profile.initialLayerSpeed);
-            root.put("process", process);
-            JSONObject filament = new JSONObject();
-            filament.put("id", profile.filamentId);
-            filament.put("name", profile.filamentName);
-            filament.put("material", profile.material);
-            filament.put("diameter_mm", profile.filamentDiameter);
-            filament.put("nozzle_temperature_c", profile.nozzleTemperature);
-            filament.put("first_layer_nozzle_temperature_c", profile.firstLayerNozzleTemperature);
-            filament.put("bed_temperature_c", profile.bedTemperature);
-            filament.put("first_layer_bed_temperature_c", profile.firstLayerBedTemperature);
-            filament.put("flow_ratio", profile.flowRatio);
-            filament.put("max_volumetric_speed_mm3_s", profile.maxVolumetricSpeed);
-            filament.put("fan_min_percent", profile.fanMinPercent);
-            filament.put("fan_max_percent", profile.fanMaxPercent);
-            root.put("filament", filament);
-            root.put("native_settings", NativeSettings.encode(profile.nativeSettings));
-            return root.toString().getBytes(StandardCharsets.UTF_8);
+            return encode(profile).toString().getBytes(StandardCharsets.UTF_8);
         } catch (Exception error) {
             throw new IOException("Could not serialize profile: " + error.getMessage(), error);
         }
     }
 
-    private static Profile parse(JSONObject root) throws JSONException {
+    /** A profile that came with a file. Whatever it says of itself, it has not been checked here. */
+    static Profile decodeForeign(JSONObject encoded) throws JSONException {
+        return parse(encoded.put("verified", false));
+    }
+
+    /** The profile with this name among those that come with the app, or null. */
+    static Profile bundled(AssetManager assets, String profileId) throws IOException {
+        Profile found = loadPlanningById(assets, profileId);
+        return found.id.equals(profileId) ? found : null;
+    }
+
+    /** Whether a profile came with a file; the others come with the app. */
+    static boolean isImported(Profile profile) {
+        return profile != null && (profile.id.startsWith("bambu.imported.") || profile.id.startsWith("alloy.project."));
+    }
+
+    /** The profile a project belongs to. A project from an earlier version has only its recipe, which names its printer and bed. */
+    static Profile forProject(AssetManager assets, Profile saved, Slicer.Config recipe) throws IOException {
+        Profile known = saved == null ? null : bundled(assets, saved.id);
+        if (known != null) return known;
+        if (saved != null) return saved;
+        for (String[] group : new String[][]{A1_MINI_MATERIAL_ASSETS, A1_MATERIAL_ASSETS, P1S_MATERIAL_ASSETS})
+            for (String asset : group) {
+                Profile profile = loadAsset(assets, asset);
+                if (profile.name.equals(recipe.printer) && profile.bedX == recipe.bedX && profile.bedY == recipe.bedY
+                        && profile.nozzle == recipe.nozzle) return profile;
+            }
+        return fromRecipe(recipe);
+    }
+
+    /** The recipe in a package that Alloy wrote. Where it is for the printer in use, it is known as that printer. */
+    private static Profile ofPackage(JSONObject recipe, Profile current) throws IOException {
+        try {
+            Slicer.Config config = BatchSliceRequestStore.parseConfig(recipe);
+            Profile saved = fromRecipe(config);
+            if (!current.name.equals(config.printer) || current.bedX != config.bedX || current.bedY != config.bedY || current.nozzle != config.nozzle) return saved;
+            JSONObject own = encode(saved);
+            own.getJSONObject("printer").put("id", current.printerId);
+            own.getJSONObject("filament").put("id", current.filamentId).put("name", current.filamentName);
+            return decodeForeign(own);
+        } catch (JSONException | RuntimeException error) {
+            throw new IOException("The recipe in this package is damaged.", error);
+        }
+    }
+
+    private static Profile fromRecipe(Slicer.Config recipe) throws IOException {
+        try {
+            byte[] encoded = BatchSliceRequestStore.encodeConfig(recipe).toString().getBytes(StandardCharsets.UTF_8);
+            String revision = hex(MessageDigest.getInstance("SHA-1").digest(encoded));
+            LinkedHashMap<String, String> nativeSettings = new LinkedHashMap<>(recipe.nativeSettings);
+            // A stored profile has to have some; this one says no more than the recipe did.
+            if (nativeSettings.isEmpty()) nativeSettings.put("curr_bed_type", BuildPlate.DEFAULT);
+            return new Profile("alloy.project." + revision.substring(0, 12), boundedText(recipe.printer, "Printer of this project"), false,
+                    "Alloy project", revision, "alloy.project." + slug(recipe.printer), recipe.bedX, recipe.bedY, recipe.bedZ, recipe.nozzle,
+                    recipe.layerHeight, recipe.firstLayerHeight, recipe.infill * 100d, recipe.perimeters, recipe.topLayers, recipe.bottomLayers,
+                    recipe.supports, recipe.supportThresholdDegrees, recipe.travelSpeed, recipe.outerWallSpeed, recipe.innerWallSpeed,
+                    recipe.infillSpeed, recipe.initialLayerSpeed, "alloy.project." + slug(recipe.filament),
+                    boundedText(recipe.filament, "PLA"), boundedText(recipe.filament, "PLA"), recipe.filamentDiameter, recipe.nozzleTemperature,
+                    recipe.firstLayerNozzleTemperature, recipe.bedTemperature, recipe.firstLayerBedTemperature, recipe.extrusionMultiplier,
+                    recipe.maxVolumetricSpeed, recipe.fanMinPercent, recipe.fanMaxPercent, nativeSettings);
+        } catch (Exception error) {
+            throw new IOException("The printer of this project could not be read: " + error.getMessage(), error);
+        }
+    }
+
+    static JSONObject encode(Profile profile) throws JSONException {
+        JSONObject root = new JSONObject();
+        root.put("schema_version", 1);
+        root.put("id", profile.id);
+        root.put("name", profile.name);
+        root.put("verified", profile.verified);
+        JSONObject provenance = new JSONObject();
+        provenance.put("source", profile.provenanceSource);
+        provenance.put("revision", profile.provenanceRevision);
+        root.put("provenance", provenance);
+        JSONObject printer = new JSONObject();
+        printer.put("id", profile.printerId);
+        printer.put("bed_x_mm", profile.bedX);
+        printer.put("bed_y_mm", profile.bedY);
+        printer.put("build_z_mm", profile.buildZ);
+        printer.put("nozzle_mm", profile.nozzle);
+        root.put("printer", printer);
+        JSONObject process = new JSONObject();
+        process.put("layer_height_mm", profile.layerHeight);
+        process.put("first_layer_height_mm", profile.firstLayerHeight);
+        process.put("infill_percent", profile.infill * 100f);
+        process.put("perimeters", profile.perimeters);
+        process.put("top_layers", profile.topLayers);
+        process.put("bottom_layers", profile.bottomLayers);
+        process.put("support_enabled", profile.supports);
+        process.put("support_threshold_degrees", profile.supportThresholdDegrees);
+        process.put("travel_speed_mm_s", profile.travelSpeed);
+        process.put("outer_wall_speed_mm_s", profile.outerWallSpeed);
+        process.put("inner_wall_speed_mm_s", profile.innerWallSpeed);
+        process.put("infill_speed_mm_s", profile.infillSpeed);
+        process.put("initial_layer_speed_mm_s", profile.initialLayerSpeed);
+        root.put("process", process);
+        JSONObject filament = new JSONObject();
+        filament.put("id", profile.filamentId);
+        filament.put("name", profile.filamentName);
+        filament.put("material", profile.material);
+        filament.put("diameter_mm", profile.filamentDiameter);
+        filament.put("nozzle_temperature_c", profile.nozzleTemperature);
+        filament.put("first_layer_nozzle_temperature_c", profile.firstLayerNozzleTemperature);
+        filament.put("bed_temperature_c", profile.bedTemperature);
+        filament.put("first_layer_bed_temperature_c", profile.firstLayerBedTemperature);
+        filament.put("flow_ratio", profile.flowRatio);
+        filament.put("max_volumetric_speed_mm3_s", profile.maxVolumetricSpeed);
+        filament.put("fan_min_percent", profile.fanMinPercent);
+        filament.put("fan_max_percent", profile.fanMaxPercent);
+        root.put("filament", filament);
+        root.put("native_settings", NativeSettings.encode(profile.nativeSettings));
+        return root;
+    }
+
+    static Profile parse(JSONObject root) throws JSONException {
         JSONObject printer = root.getJSONObject("printer");
         JSONObject process = root.getJSONObject("process");
         JSONObject filament = root.getJSONObject("filament");
@@ -437,6 +743,51 @@ public final class ProfileCatalog {
         return NativeSettings.parse(object, true);
     }
 
+    /** Settings that have another name in Bambu's files than in a recipe here. Those with a rule of their own are in importedNativeKey. */
+    static final Map<String, String> RENAMED = new LinkedHashMap<>();
+    static {
+        for (String[] names : new String[][]{
+            {"support_base_pattern", "support_material_pattern"}, {"support_base_pattern_spacing", "support_material_spacing"},
+            {"support_interface_pattern", "support_material_interface_pattern"},
+            {"support_interface_spacing", "support_material_interface_spacing"},
+            {"support_interface_speed", "support_material_interface_speed"},
+            {"support_interface_top_layers", "support_material_interface_layers"},
+            {"support_interface_bottom_layers", "support_material_bottom_interface_layers"},
+            {"support_top_z_distance", "support_material_contact_distance"},
+            {"support_bottom_z_distance", "support_material_bottom_contact_distance"},
+            {"support_line_width", "support_material_extrusion_width"}, {"support_object_xy_distance", "support_material_xy_spacing"},
+            {"support_on_build_plate_only", "support_material_buildplate_only"}, {"support_speed", "support_material_speed"},
+            {"tree_support_branch_angle", "support_tree_angle"}, {"tree_support_branch_diameter", "support_tree_branch_diameter"},
+            {"tree_support_branch_distance", "support_tree_branch_distance"},
+            {"tree_support_branch_diameter_organic", "support_tree_branch_diameter_organic"},
+            {"tree_support_branch_distance_organic", "support_tree_branch_distance_organic"},
+            {"tree_support_branch_diameter_angle", "support_tree_branch_diameter_angle"},
+            {"tree_support_wall_count", "support_tree_branch_diameter_double_wall"}, {"spiral_mode", "spiral_vase"},
+            {"sparse_infill_pattern", "fill_pattern"}, {"top_surface_pattern", "top_fill_pattern"},
+            {"bottom_surface_pattern", "bottom_fill_pattern"}, {"line_width", "extrusion_width"},
+            {"outer_wall_line_width", "external_perimeter_extrusion_width"}, {"inner_wall_line_width", "perimeter_extrusion_width"},
+            {"sparse_infill_line_width", "infill_extrusion_width"}, {"internal_solid_infill_line_width", "solid_infill_extrusion_width"},
+            {"top_surface_line_width", "top_infill_extrusion_width"}, {"initial_layer_line_width", "first_layer_extrusion_width"},
+            {"internal_solid_infill_speed", "solid_infill_speed"}, {"top_surface_speed", "top_solid_infill_speed"},
+            {"initial_layer_flow_ratio", "first_layer_flow_ratio"}, {"bridge_flow", "bridge_flow_ratio"},
+            {"bridge_no_support", "dont_support_bridges"}, {"gap_infill_speed", "gap_fill_speed"},
+            {"infill_wall_overlap", "infill_overlap"}, {"only_one_wall_top", "top_one_perimeter_type"}, {"ironing_type", "ironing"},
+            {"ironing_flow", "ironing_flowrate"}, {"deretraction_speed", "deretract_speed"},
+            {"minimum_sparse_infill_area", "solid_infill_below_area"}, {"enable_overhang_speed", "enable_dynamic_overhang_speeds"},
+            {"overhang_1_4_speed", "overhang_speed_0"}, {"overhang_2_4_speed", "overhang_speed_1"},
+            {"overhang_3_4_speed", "overhang_speed_2"}, {"overhang_4_4_speed", "overhang_speed_3"},
+            {"fan_cooling_layer_time", "fan_below_layer_time"}, {"slow_down_min_speed", "min_print_speed"},
+            {"retract_when_changing_layer", "retract_layer_change"}, {"reduce_infill_retraction_mode", "reduce_infill_retraction"},
+            {"retraction_length", "retract_length"}, {"retraction_speed", "retract_speed"}, {"z_hop", "retract_lift"},
+            {"skirt_loops", "skirts"}, {"wall_generator", "perimeter_generator"}, {"infill_direction", "fill_angle"},
+            {"sparse_infill_anchor", "infill_anchor"}, {"sparse_infill_anchor_max", "infill_anchor_max"},
+            {"top_shell_thickness", "top_solid_min_thickness"}, {"bottom_shell_thickness", "bottom_solid_min_thickness"},
+            {"detect_thin_wall", "thin_walls"}, {"machine_max_speed_x", "machine_max_feedrate_x"},
+            {"machine_max_speed_y", "machine_max_feedrate_y"}, {"machine_max_speed_z", "machine_max_feedrate_z"},
+            {"machine_max_speed_e", "machine_max_feedrate_e"},
+        }) RENAMED.put(names[0], names[1]);
+    }
+
     /**
      * Translate the current Bambu/Orca vocabulary into the bounded legacy
      * names consumed by Alloy's typed native adapter. The importer must do
@@ -489,71 +840,18 @@ public final class ProfileCatalog {
                     return "support_material_style";
                 return null;
             }
-            case "support_base_pattern": return "support_material_pattern";
-            case "support_base_pattern_spacing": return "support_material_spacing";
-            case "support_interface_pattern": return "support_material_interface_pattern";
-            case "support_interface_spacing": return "support_material_interface_spacing";
-            case "support_interface_speed": return "support_material_interface_speed";
-            case "support_interface_top_layers": return "support_material_interface_layers";
-            case "support_interface_bottom_layers": return "support_material_bottom_interface_layers";
-            case "support_top_z_distance": return "support_material_contact_distance";
-            case "support_bottom_z_distance": return "support_material_bottom_contact_distance";
-            case "support_line_width": return "support_material_extrusion_width";
-            case "support_object_xy_distance": return "support_material_xy_spacing";
-            case "support_on_build_plate_only": return "support_material_buildplate_only";
-            case "support_speed": return "support_material_speed";
-            case "tree_support_branch_angle": return "support_tree_angle";
-            case "tree_support_branch_diameter": return "support_tree_branch_diameter";
-            case "tree_support_branch_distance": return "support_tree_branch_distance";
-            case "tree_support_branch_diameter_organic": return "support_tree_branch_diameter_organic";
-            case "tree_support_branch_distance_organic": return "support_tree_branch_distance_organic";
-            case "tree_support_branch_diameter_angle": return "support_tree_branch_diameter_angle";
-            case "tree_support_wall_count": return "support_tree_branch_diameter_double_wall";
-            case "support_remove_small_overhang": return "support_remove_small_overhang";
-            case "sparse_infill_pattern": return "fill_pattern";
-            case "top_surface_pattern": return "top_fill_pattern";
-            case "bottom_surface_pattern": return "bottom_fill_pattern";
-            case "line_width": return "extrusion_width";
-            case "outer_wall_line_width": return "external_perimeter_extrusion_width";
-            case "inner_wall_line_width": return "perimeter_extrusion_width";
-            case "sparse_infill_line_width": return "infill_extrusion_width";
-            case "internal_solid_infill_line_width": return "solid_infill_extrusion_width";
-            case "top_surface_line_width": return "top_infill_extrusion_width";
-            case "initial_layer_line_width": return "first_layer_extrusion_width";
-            case "internal_solid_infill_speed": return "solid_infill_speed";
-            case "top_surface_speed": return "top_solid_infill_speed";
-            case "initial_layer_flow_ratio": return "first_layer_flow_ratio";
-            case "bridge_flow": return "bridge_flow_ratio";
-            case "bridge_no_support": return "dont_support_bridges";
-            case "gap_infill_speed": return "gap_fill_speed";
-            case "minimum_sparse_infill_area": return "solid_infill_below_area";
-            case "enable_overhang_speed": return "enable_dynamic_overhang_speeds";
-            case "overhang_1_4_speed": return "overhang_speed_0";
-            case "overhang_2_4_speed": return "overhang_speed_1";
-            case "overhang_3_4_speed": return "overhang_speed_2";
-            case "overhang_4_4_speed": return "overhang_speed_3";
-            case "fan_cooling_layer_time": return "fan_below_layer_time";
-            case "slow_down_min_speed": return "min_print_speed";
-            case "retract_when_changing_layer": return "retract_layer_change";
-            case "reduce_infill_retraction_mode": return "reduce_infill_retraction";
-            case "retraction_length": return "retract_length";
-            case "retraction_speed": return "retract_speed";
-            case "z_hop": return "retract_lift";
-            case "wipe_distance": return "wipe_distance";
-            case "skirt_loops": return "skirts";
-            case "wall_generator": return "perimeter_generator";
-            case "infill_direction": return "fill_angle";
-            case "sparse_infill_anchor": return "infill_anchor";
-            case "sparse_infill_anchor_max": return "infill_anchor_max";
-            case "top_shell_thickness": return "top_solid_min_thickness";
-            case "bottom_shell_thickness": return "bottom_solid_min_thickness";
-            case "detect_thin_wall": return "thin_walls";
-            case "machine_max_speed_x": return "machine_max_feedrate_x";
-            case "machine_max_speed_y": return "machine_max_feedrate_y";
-            case "machine_max_speed_z": return "machine_max_feedrate_z";
-            case "machine_max_speed_e": return "machine_max_feedrate_e";
-            default: return null;
+            default: return RENAMED.get(key);
         }
+    }
+
+    /** What a recipe holds as a value of its own, by its name in Bambu's files. */
+    private static final java.util.Set<String> TYPED = new java.util.HashSet<>(java.util.Arrays.asList("layer_height", "initial_layer_print_height", "sparse_infill_density",
+            "wall_loops", "top_shell_layers", "bottom_shell_layers", "enable_support", "support_type", "support_style", "support_threshold_angle", "travel_speed",
+            "outer_wall_speed", "inner_wall_speed", "sparse_infill_speed", "initial_layer_speed", "enable_arc_fitting"));
+
+    /** Whether a print setting of a Bambu or Orca project has a place in a recipe here. */
+    static boolean takes(String key) {
+        return TYPED.contains(key) || NativeSettings.isApprovedKey(key) || NativeSettings.isApprovedKey(RENAMED.get(key));
     }
 
     private static String importedNativeValue(String nativeKey, String sourceKey,
@@ -577,6 +875,8 @@ public final class ProfileCatalog {
             return "auto".equals(normalized) || "always".equals(normalized)
                     || "true".equals(normalized) || "1".equals(normalized) ? "1" : "0";
         }
+        if ("only_one_wall_top".equals(sourceKey)) return "1".equals(value.trim()) || "true".equalsIgnoreCase(value.trim()) ? "top" : "none";
+        if ("ironing_type".equals(sourceKey)) return "no ironing".equalsIgnoreCase(value.trim()) ? "0" : value.trim().toLowerCase(Locale.US);
         if (!"support_material_style".equals(nativeKey)) return value;
         String normalized = value.trim().toLowerCase(Locale.US);
         if ("support_type".equals(sourceKey) || "default".equals(normalized)) {
@@ -588,6 +888,15 @@ public final class ProfileCatalog {
                 || "tree_hybrid".equals(normalized) || "tree".equals(normalized)) return "tree";
         if ("tree_organic".equals(normalized)) return "organic";
         return normalized;
+    }
+
+    /** The preset a project was made with. "project_settings" only says that the project has its own values. */
+    private static String chosenPreset(Map<String, Object> primary, Map<String, Object> fallback, String... keys) {
+        for (String key : keys) {
+            String value = text(primary, fallback, key);
+            if (value.length() > 0 && !"project_settings".equalsIgnoreCase(value)) return value;
+        }
+        return "";
     }
 
     private static String text(Map<String, Object> primary, Map<String, Object> fallback, String... keys) {
@@ -602,7 +911,8 @@ public final class ProfileCatalog {
 
     private static LinkedHashMap<String, Object> resolveSelected(String type,
                                                                    ArrayList<JSONObject> roots,
-                                                                   Map<String, JSONObject> presets) throws IOException {
+                                                                   Map<String, JSONObject> presets, BundledPresets catalogue,
+                                                                   Map<String, BundledPresets.Preset> bases, List<String> notes) throws IOException {
         ArrayList<JSONObject> candidates = new ArrayList<>();
         java.util.HashSet<String> referenced = new java.util.HashSet<>();
         for (JSONObject root : roots) {
@@ -617,12 +927,12 @@ public final class ProfileCatalog {
             if (!referenced.contains(type + ":" + name)) topLevel.add(candidate);
         }
         if (topLevel.size() != 1) {
-            throw new IOException("Select exactly one active " + type + " preset; the import contains "
-                    + topLevel.size() + " unrelated candidates");
+            throw new IOException("There " + (topLevel.isEmpty() ? "is no" : "are " + topLevel.size()) + " " + WORDS.get(type) + (topLevel.isEmpty() ? "" : "s")
+                    + " to use among the files. Choose one, with those it builds on.");
         }
         JSONObject selected = topLevel.get(0);
         LinkedHashMap<String, Object> result = new LinkedHashMap<>();
-        resolveInto(type, selected, presets, new java.util.HashSet<>(), result);
+        resolveInto(type, selected, presets, catalogue, new java.util.HashSet<>(), result, bases, notes);
         return result;
     }
 
@@ -643,24 +953,24 @@ public final class ProfileCatalog {
         }
     }
 
-    private static void resolveInto(String type, JSONObject root, Map<String, JSONObject> presets,
-                                    java.util.Set<String> visiting, LinkedHashMap<String, Object> result) throws IOException {
-        if (root == null) return;
+    private static void resolveInto(String type, JSONObject root, Map<String, JSONObject> presets, BundledPresets catalogue,
+                                    java.util.Set<String> visiting, LinkedHashMap<String, Object> result,
+                                    Map<String, BundledPresets.Preset> bases, List<String> notes) throws IOException {
         String name = scalar(root.opt("name"));
         String identity = type + ":" + name;
         if (!visiting.add(identity)) throw new IOException("Bambu " + type + " preset inheritance cycle at " + name);
-        Object rawParent = root.opt("inherits");
-        if (rawParent instanceof JSONArray) {
-            JSONArray parents = (JSONArray) rawParent;
-            for (int index = 0; index < parents.length(); index++)
-                resolveInto(type, presets.get(type + ":" + scalar(parents.opt(index))), presets, visiting, result);
-        } else {
-            String parent = scalar(rawParent);
-            for (String item : parent.split("[;,]")) {
-                String parentName = item.trim();
-                if (parentName.length() > 0)
-                    resolveInto(type, presets.get(type + ":" + parentName), presets, visiting, result);
-            }
+        java.util.LinkedHashSet<String> parents = new java.util.LinkedHashSet<>();
+        addReferencedParents(type, root.opt("inherits"), parents);
+        for (String parent : parents) {
+            JSONObject selected = presets.get(parent);
+            if (selected != null) { resolveInto(type, selected, presets, catalogue, visiting, result, bases, notes); continue; }
+            String wanted = parent.substring(type.length() + 1);
+            BundledPresets.Preset base = catalogue.named(type, wanted);
+            // The maker's own file builds on parts that only its program has, but the catalogue may have the whole of it.
+            if (base == null) base = catalogue.named(type, name);
+            if (base == null) throw new IOException(String.format(Locale.US, "“%s” builds on “%s”, which is not among the files and does not come with Alloy. "
+                    + "Export that %s as well and choose both files together.", boundedText(name, type), boundedText(wanted, "another preset"), WORDS.get(type)));
+            if (bases.put(type, base) == null) notes.add("“" + boundedText(name, type) + "” builds on “" + base.name + "”, which comes with Alloy.");
         }
         java.util.Iterator<String> keys = root.keys();
         while (keys.hasNext()) {
@@ -669,6 +979,9 @@ public final class ProfileCatalog {
         }
         visiting.remove(identity);
     }
+
+    private static final Map<String, String> WORDS = new LinkedHashMap<>();
+    static { WORDS.put("machine", "printer preset"); WORDS.put("process", "process preset"); WORDS.put("filament", "filament preset"); }
 
     private static double number(Map<String, Object> primary, Map<String, Object> fallback, double defaultValue, String... keys) {
         String value = text(primary, fallback, keys).replace("mm/s", "").replace("mm", "").trim();
@@ -687,10 +1000,6 @@ public final class ProfileCatalog {
         } catch (Exception ignored) { return defaultValue; }
     }
 
-    private static int integer(Map<String, Object> primary, Map<String, Object> fallback, int defaultValue, String... keys) {
-        return (int) Math.round(number(primary, fallback, defaultValue, keys));
-    }
-
     private static boolean bool(Map<String, Object> primary, Map<String, Object> fallback, boolean defaultValue, String... keys) {
         String value = text(primary, fallback, keys).toLowerCase(Locale.US);
         if ("1".equals(value) || "true".equals(value) || "yes".equals(value) || "on".equals(value)) return true;
@@ -698,23 +1007,22 @@ public final class ProfileCatalog {
         return defaultValue;
     }
 
-    private static double[] printableArea(Map<String, Object> primary, Map<String, Object> fallback, double defaultX, double defaultY) {
-        Object raw = primary.get("printable_area");
-        if (raw == null) raw = fallback.get("printable_area");
-        double maxX = 0d, maxY = 0d;
-        if (raw instanceof JSONArray) {
-            JSONArray values = (JSONArray) raw;
-            for (int index = 0; index < values.length(); index++) {
-                double[] point = point(values.opt(index));
-                if (point != null) { maxX = Math.max(maxX, point[0]); maxY = Math.max(maxY, point[1]); }
-            }
-        } else {
-            String[] values = scalar(raw).split(",");
-            for (String value : values) {
-                double[] point = point(value);
-                if (point != null) { maxX = Math.max(maxX, point[0]); maxY = Math.max(maxY, point[1]); }
-            }
+    private static double[] printableArea(Values given, double defaultX, double defaultY) throws IOException {
+        Object raw = given.own.get("printable_area");
+        if (raw == null) raw = given.all.get("printable_area");
+        double minX = 0d, minY = 0d, maxX = 0d, maxY = 0d;
+        for (String value : arrayText(raw).split(",")) {
+            double[] point = point(value);
+            if (point == null) continue;
+            minX = Math.min(minX, point[0]); maxX = Math.max(maxX, point[0]);
+            minY = Math.min(minY, point[1]); maxY = Math.max(maxY, point[1]);
         }
+        // Some beds reach a few millimetres past zero. One that starts far behind it is counted from its middle, and every position
+        // that Alloy writes would be in the wrong place there.
+        if (minX < -0.1d * (maxX - minX) || minY < -0.1d * (maxY - minY))
+            throw new IOException("This printer counts from the middle of its bed, and Alloy counts from the front left corner. "
+                    + "Its prints would come out in the wrong place, so Alloy cannot be used with it.");
+        if (!(maxX > 1d) || !(maxY > 1d)) given.missing("bed size");
         return new double[]{maxX > 1d ? maxX : defaultX, maxY > 1d ? maxY : defaultY};
     }
 
@@ -722,7 +1030,7 @@ public final class ProfileCatalog {
         String text = scalar(value).toLowerCase(Locale.US).trim();
         int split = text.indexOf('x');
         if (split <= 0) return null;
-        try { return new double[]{Math.abs(Double.parseDouble(text.substring(0, split))), Math.abs(Double.parseDouble(text.substring(split + 1)))}; }
+        try { return new double[]{Double.parseDouble(text.substring(0, split)), Double.parseDouble(text.substring(split + 1))}; }
         catch (Exception ignored) { return null; }
     }
 
@@ -755,7 +1063,7 @@ public final class ProfileCatalog {
     private static String boundedText(String value, String fallback) {
         String result = value == null ? "" : value.replaceAll("[\\r\\n\\t]+", " ").trim();
         if (result.length() == 0) result = fallback == null ? "" : fallback;
-        return result.length() > 160 ? result.substring(0, 160) : result;
+        return FileNames.shortened(result, MAX_NAME);
     }
 
     private static String hex(byte[] bytes) {
@@ -864,7 +1172,7 @@ public final class ProfileCatalog {
             if (fanMinPercent > fanMaxPercent)
                 throw new IllegalArgumentException("Profile minimum fan exceeds maximum fan");
             this.id = id;
-            this.name = name;
+            this.name = recipeText(name);
             this.verified = verified;
             this.provenanceSource = provenanceSource;
             this.provenanceRevision = provenanceRevision;
@@ -888,7 +1196,7 @@ public final class ProfileCatalog {
             this.initialLayerSpeed = (float) initialLayerSpeed;
             this.filamentId = filamentId;
             this.filamentName = filamentName;
-            this.material = material;
+            this.material = recipeText(material);
             this.filamentDiameter = (float) filamentDiameter;
             this.nozzleTemperature = (float) nozzleTemperature;
             this.firstLayerNozzleTemperature = (float) firstLayerNozzleTemperature;
@@ -919,8 +1227,12 @@ public final class ProfileCatalog {
             config.initialLayerSpeed = initialLayerSpeed;
             config.nozzleTemperature = nozzleTemperature;
             config.firstLayerNozzleTemperature = firstLayerNozzleTemperature;
-            config.bedTemperature = bedTemperature;
-            config.firstLayerBedTemperature = firstLayerBedTemperature;
+            // Profiles saved by an earlier version hold the hot plate's value here, whatever plate they are for.
+            String plate = nativeSettings.get("curr_bed_type");
+            config.bedTemperature = plate == null ? bedTemperature
+                    : BuildPlate.temperature(nativeSettings, plate, false, bedTemperature);
+            config.firstLayerBedTemperature = plate == null ? firstLayerBedTemperature
+                    : BuildPlate.temperature(nativeSettings, plate, true, firstLayerBedTemperature);
             config.extrusionMultiplier = flowRatio;
             config.maxVolumetricSpeed = maxVolumetricSpeed;
             config.fanMinPercent = fanMinPercent;
@@ -943,6 +1255,12 @@ public final class ProfileCatalog {
         public String shortLabel() {
             return String.format(java.util.Locale.US, "%.1f mm nozzle · %s", nozzle, material);
         }
+    }
+
+    /** Both end up in the recipe, and a recipe with a longer name or a line break in it is refused by everything that keeps one. */
+    private static String recipeText(String value) {
+        String clean = FileNames.shortened(value.replaceAll("[\\x00-\\x1f\\x7f-\\x9f]+", " ").trim(), MAX_NAME).trim();
+        return clean.length() == 0 ? "Unnamed" : clean;
     }
 
     private static void requireText(String label, String value) {

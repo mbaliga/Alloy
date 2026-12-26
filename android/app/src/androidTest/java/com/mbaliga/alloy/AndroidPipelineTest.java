@@ -535,6 +535,50 @@ public final class AndroidPipelineTest {
     }
 
     @Test
+    public void modelImportReads3mfWithModelsInSeparateFiles() throws Exception {
+        String mesh = "<mesh><vertices><vertex x=\"0\" y=\"0\" z=\"0\"/><vertex x=\"10\" y=\"0\" z=\"0\"/>"
+                + "<vertex x=\"0\" y=\"10\" z=\"0\"/><vertex x=\"0\" y=\"0\" z=\"HEIGHT\"/></vertices><triangles>"
+                + "<triangle v1=\"0\" v2=\"2\" v3=\"1\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/>"
+                + "<triangle v1=\"0\" v2=\"3\" v3=\"2\"/><triangle v1=\"1\" v2=\"2\" v3=\"3\"/></triangles></mesh>";
+        String head = "<model unit=\"millimeter\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" "
+                + "xmlns:p=\"http://schemas.microsoft.com/3dmanufacturing/production/2015/06\"><resources>";
+        String[][] entries = {
+                {"_rels/.rels", "<Relationships><Relationship Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\" "
+                        + "Target=\"/3D/assembly.model\"/></Relationships>"},
+                {"Auxiliaries/", ""},
+                {"Auxiliaries/Model Pictures/cover.webp", "x"},
+                {"3D/assembly.model", head
+                        + "<object id=\"1\"><components><component p:path=\"/3D/Objects/a.model\" objectid=\"1\"/></components></object>"
+                        + "<object id=\"2\"><components><component p:path=\"/3D/Objects/b.model\" objectid=\"1\"/></components></object>"
+                        + "</resources><build><item objectid=\"1\"/><item objectid=\"2\" transform=\"1 0 0 0 1 0 0 0 1 20 0 0\"/></build></model>"},
+                {"3D/Objects/a.model", head + "<object id=\"1\">" + mesh.replace("HEIGHT", "10") + "</object></resources><build/></model>"},
+                {"3D/Objects/b.model", head + "<object id=\"1\">" + mesh.replace("HEIGHT", "25") + "</object></resources><build/></model>"}};
+        ByteArrayOutputStream archive = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(archive, StandardCharsets.UTF_8)) {
+            for (String[] entry : entries) {
+                zip.putNextEntry(new ZipEntry(entry[0]));
+                zip.write(entry[1].getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        }
+        MeshModel read = MeshModel.read("assembly.3mf", new ByteArrayInputStream(archive.toByteArray()));
+        Assert.assertEquals(8, read.triangles.length / 3);
+        Assert.assertEquals(30f, read.maxX - read.minX, 0.001f);
+        Assert.assertEquals(25f, read.maxZ - read.minZ, 0.001f);
+    }
+
+    @Test
+    public void sliceRequestReopensModelsWithSharedCorners() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        MeshModel mesh = ModelWorkbench.createShowcase();
+        String jobId = SliceRequestStore.newJobId();
+        String hash = SliceRequestStore.write(context.getFilesDir(), jobId, mesh, new Slicer.Config(), "Showcase");
+        SliceRequestStore.Request request = SliceRequestStore.read(context.getFilesDir(), jobId);
+        Assert.assertEquals(hash, request.modelSha256);
+        Assert.assertEquals(mesh.triangles.length, request.model.triangles.length);
+    }
+
+    @Test
     public void modelImportSplitsSlic3rVolumeRangesIntoInspectableParts() throws Exception {
         StringBuilder vertices = new StringBuilder();
         StringBuilder triangles = new StringBuilder();
@@ -722,7 +766,7 @@ public final class AndroidPipelineTest {
         String summary = BambuLanTransport.telemetrySummary(
                 "{\"print\":{\"gcode_state\":\"RUNNING\",\"mc_percent\":42,"
                         + "\"nozzle_temper\":220.5,\"bed_temper\":60,\"mc_remaining_time\":615}}");
-        Assert.assertEquals("Telemetry · state RUNNING · 42% · nozzle 220.5°C · bed 60.0°C · 10m", summary);
+        Assert.assertEquals("Telemetry · state RUNNING · 42% · nozzle 220.5°C · bed 60.0°C · 10 h 15 min left", summary);
         Assert.assertEquals("", BambuLanTransport.telemetrySummary("not-json"));
         Assert.assertFalse(BambuLanTransport.telemetrySummary(
                 "{\"print\":{\"gcode_state\":\"RUNNING\",\"mc_percent\":999999}}").contains("999999"));
@@ -964,7 +1008,12 @@ public final class AndroidPipelineTest {
         Uri model = Uri.parse("content://com.example.documents/community-bow.obj");
         android.content.Intent share = new android.content.Intent(android.content.Intent.ACTION_SEND)
                 .putExtra(android.content.Intent.EXTRA_STREAM, model);
-        Assert.assertEquals(model, MainActivity.modelUriFromIntent(share));
+        Assert.assertEquals(java.util.Collections.singletonList(model), MainActivity.modelUrisFromIntent(share));
+
+        Uri lid = Uri.parse("content://com.example.documents/lid.stl");
+        android.content.Intent several = new android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE)
+                .putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, new java.util.ArrayList<>(java.util.Arrays.asList(model, lid)));
+        Assert.assertEquals(java.util.Arrays.asList(model, lid), MainActivity.modelUrisFromIntent(several));
     }
 
     @Test
@@ -1206,7 +1255,7 @@ public final class AndroidPipelineTest {
         PrinterTransport.Artifact staged = ArtifactStore.stage(context.getFilesDir(), mesh, result, config, name);
         try {
             PrinterTransport.Artifact recovered = ArtifactStore.recover(context.getFilesDir(), staged.displayName,
-                    staged.sizeBytes, staged.sha256);
+                    staged.sizeBytes, staged.sha256, config);
             Assert.assertEquals(staged.displayName, recovered.displayName);
             Assert.assertEquals(staged.sizeBytes, recovered.sizeBytes);
             Assert.assertEquals(staged.sha256, recovered.sha256);
@@ -1675,9 +1724,19 @@ public final class AndroidPipelineTest {
         Assert.assertTrue(oriented.minZ >= -0.0001f);
         Assert.assertTrue(oriented.maxZ > oriented.minZ);
         Slicer.Config config = new Slicer.Config();
+        // Turned this way it stands on a corner, so without supports nothing would hold it.
+        try {
+            new LegacyOfflineEngine().slice(oriented, config, null);
+            Assert.fail("A model that only touches the plate at a point should not slice without supports");
+        } catch (IllegalArgumentException expected) {
+            Assert.assertEquals(Slicer.NOTHING_ON_THE_PLATE, expected.getMessage());
+        }
+        config.supports = true;
         Slicer.Result result = new LegacyOfflineEngine().slice(oriented, config, null);
         Assert.assertFalse(result.layers.isEmpty());
         Assert.assertTrue(result.gcode.contains("G90"));
+        Assert.assertEquals(config.firstLayerHeight, result.layers.get(0).z, 0.0001f);
+        Assert.assertFalse("the first layer has something to hold it", result.layers.get(0).segments.isEmpty());
     }
 
     @Test
@@ -1801,7 +1860,7 @@ public final class AndroidPipelineTest {
     @Test
     public void gcodeSafetyStrictlyBoundsRawMovesAndRequiresSafeShutdown() {
         Slicer.Config config = new Slicer.Config();
-        String validGcode = "G28\nG90\nM83\nG92 E0\nG1 X10 Y10 E0.4\nM104 S0\nM140 S0\n";
+        String validGcode = "G28\nG90\nM83\nG92 E0\nG1 Z0.2\nG1 X10 Y10 E0.4\nM104 S0\nM140 S0\n";
         GcodeSafetyValidator.Report valid = GcodeSafetyValidator.inspect(validGcode, config);
         Assert.assertTrue(valid.summary(), valid.isValid());
         Assert.assertTrue(valid.hasHoming);
@@ -1821,12 +1880,12 @@ public final class AndroidPipelineTest {
     @Test
     public void gcodeSafetyBoundsArcExtremaAndRejectsUnboundedRadiusArcs() {
         Slicer.Config config = new Slicer.Config();
-        String prefix = "G28\nG90\nM83\nG1 X10 Y90\n";
+        String prefix = "G28\nG90\nM83\nG1 Z0.2\nG1 X10 Y90\n";
         String safe = prefix + "G3 X90 Y90 I40 J0 E0.4\nM104 S0\nM140 S0\n";
         Assert.assertTrue(GcodeSafetyValidator.inspect(safe, config).summary(),
                 GcodeSafetyValidator.inspect(safe, config).isValid());
 
-        String outside = "G28\nG90\nM83\nG1 X10 Y110\n"
+        String outside = "G28\nG90\nM83\nG1 Z0.2\nG1 X10 Y110\n"
                 + "G2 X170 Y110 I80 J0 E0.4\nM104 S0\nM140 S0\n";
         GcodeSafetyValidator.Report outsideReport = GcodeSafetyValidator.inspect(outside, config);
         Assert.assertFalse("arc midpoint outside the plate must be rejected", outsideReport.isValid());
@@ -2168,7 +2227,7 @@ public final class AndroidPipelineTest {
             ProjectArchive.ImportedProject imported = ProjectArchive.read(
                     new ByteArrayInputStream(archive.toByteArray()), destination);
             Assert.assertEquals("bow-parts.obj", imported.plates.get(0).names.get(0));
-            Assert.assertTrue(imported.plates.get(0).uris.get(0).getPath().endsWith("0001.obj"));
+            Assert.assertTrue(imported.plates.get(0).uris.get(0).getPath().matches(".*/models/[0-9a-f]{64}\\.obj"));
         } finally {
             deleteRecursively(destination);
         }
@@ -2196,7 +2255,7 @@ public final class AndroidPipelineTest {
             ProjectArchive.ImportedProject imported = ProjectArchive.read(
                     new ByteArrayInputStream(archive.toByteArray()), destination);
             Assert.assertEquals("chassis.step", imported.plates.get(0).names.get(0));
-            Assert.assertTrue(imported.plates.get(0).uris.get(0).getPath().endsWith("0001.step"));
+            Assert.assertTrue(imported.plates.get(0).uris.get(0).getPath().matches(".*/models/[0-9a-f]{64}\\.step"));
         } finally {
             deleteRecursively(destination);
         }
@@ -2360,6 +2419,24 @@ public final class AndroidPipelineTest {
         } catch (IllegalArgumentException expected) {
             // The access code is later interpolated into PASS, so it is
             // deliberately bounded to a single protocol-safe value.
+        }
+    }
+
+    @Test
+    public void visualizationKeyIsSavedAndReadBack() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        SharedPreferences preferences = context.getSharedPreferences("alloy_visualization_test", Context.MODE_PRIVATE);
+        VisualizationCredentialStore store = new VisualizationCredentialStore(preferences);
+        try {
+            store.save(new VisualizationCredentialStore.Credentials("https://images.example.com/edit", "model-1", "test-key"));
+            VisualizationCredentialStore.Credentials loaded = store.load();
+            Assert.assertEquals("https://images.example.com/edit", loaded.endpoint);
+            Assert.assertEquals("model-1", loaded.model);
+            Assert.assertEquals("test-key", loaded.apiKey);
+            for (Object value : preferences.getAll().values())
+                Assert.assertFalse("the key must not be stored as it is", String.valueOf(value).contains("test-key"));
+        } finally {
+            store.clear();
         }
     }
 
@@ -2657,7 +2734,7 @@ public final class AndroidPipelineTest {
 
     @Test
     public void mirrorPreservesFootprintPartsAndWatertightness() throws Exception {
-        MeshModel source = ModelWorkbench.createShowcaseBoxAssembly();
+        MeshModel source = ModelWorkbench.createShowcase();
         MeshModel mirroredX = ModelWorkbench.mirror("mirror-x", source, true);
         MeshModel mirroredY = ModelWorkbench.mirror("mirror-y", source, false);
         for (MeshModel mirrored : new MeshModel[]{mirroredX, mirroredY}) {
@@ -2673,9 +2750,9 @@ public final class AndroidPipelineTest {
 
     @Test
     public void showcaseAssemblyProvidesInspectablePresentationParts() throws Exception {
-        MeshModel showcase = ModelWorkbench.createShowcaseBoxAssembly();
-        Assert.assertEquals("Alloy showcase box", showcase.displayName);
-        Assert.assertEquals("showcase should expose the authored assembly details", 7, showcase.parts.length);
+        MeshModel showcase = ModelWorkbench.createShowcase();
+        Assert.assertEquals("Alloy showcase", showcase.displayName);
+        Assert.assertEquals("a stand and a clip", 2, showcase.parts.length);
         Assert.assertTrue("showcase should be more than a two-solid placeholder", showcase.triangles.length / 3 > 100);
         Assert.assertTrue("showcase must stay inside the A1 Mini volume", showcase.minX >= -0.001f);
         Assert.assertTrue("showcase must stay inside the A1 Mini volume", showcase.minY >= -0.001f);
@@ -2684,9 +2761,8 @@ public final class AndroidPipelineTest {
         Assert.assertTrue("showcase must stay inside the A1 Mini volume", showcase.maxY <= 180.001f);
         Assert.assertTrue("showcase must stay inside the A1 Mini volume", showcase.maxZ <= 180.001f);
         Assert.assertTrue(showcase.geometryReport().isWatertight());
-        Assert.assertEquals("Showcase body", showcase.parts[0].name);
-        Assert.assertEquals("Showcase lid", showcase.parts[2].name);
-        Assert.assertEquals("Hinge barrels", showcase.parts[3].name);
+        Assert.assertEquals("Phone stand", showcase.parts[0].name);
+        Assert.assertEquals("Cable clip", showcase.parts[1].name);
     }
 
     @Test
