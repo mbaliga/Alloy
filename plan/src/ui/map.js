@@ -63,6 +63,7 @@ export class PlanMap {
       if (f.ring) { const b = new Path2D(); f.ring.forEach((q, i) => (i ? b.lineTo(q[0], q[1]) : b.moveTo(q[0], q[1]))); b.closePath(); x.fillStyle = C.ground; x.fill(b); x.fillStyle = `rgba(${C.accRgb},.38)`; x.fill(b); x.strokeStyle = C.acc; x.lineWidth = 1.2 * px; x.stroke(b); }
       x.strokeStyle = C.ink; x.lineWidth = 1.4 * px; x.stroke(path);
     }
+    if (v.outline) { x.beginPath(); v.outline.forEach((q, i) => (i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1]))); x.closePath(); x.strokeStyle = C.dim; x.lineWidth = 1.4 * px; x.setLineDash([2 * px, 6 * px]); x.stroke(); x.setLineDash([]); } // the region that was drawn
     if (!this.o.walk && v.touched.size) { x.strokeStyle = C.acc; x.lineWidth = 2 * px; x.globalAlpha = 0.9; x.setLineDash([7 * px, 5 * px]); x.stroke(P.changed); x.setLineDash([]); x.globalAlpha = 1; }
     x.setTransform(d, 0, 0, d, 0, 0); this.o.ground?.over(x, t, d); this.labels(x, t); this.o.ground?.numbers(x, t, this.used); this.places(x, t);
   }
