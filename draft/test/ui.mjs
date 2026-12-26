@@ -1,5 +1,6 @@
 // The built app in a real browser engine, on a desktop and a phone: a guide is pulled out of a ruler, typed, locked and undone;
-// units, the grid and the zoom change; the theme switches; the drawing survives a reload; nothing leaves the browser.
+// units, the grid and the zoom change; the theme switches; the drawing survives a reload; frames are drawn, moved with snapping,
+// sized by a handle and by typing, duplicated, grouped, ungrouped from the menu at the cursor and deleted; nothing leaves the browser.
 //   PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome node test/ui.mjs [--shots dir]
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict';
 const page = new URL('../dist/index.html', import.meta.url), shots = process.argv.includes('--shots') ? process.argv.at(-1) : null;
@@ -17,6 +18,7 @@ async function open(o = {}, c0 = null) {
 }
 const ok = async ({ bad, out }) => { assert.deepEqual(bad, []); assert.deepEqual(out, [], 'nothing leaves the browser'); };
 const st = (p, f) => p.evaluate(f);
+const nodes = (p) => st(p, () => window.__draft.page().nodes);
 const guides = (p) => st(p, () => window.__draft.S.doc.pages.find((q) => q.id === window.__draft.S.page).guides);
 async function screenOf(p, axis, pos) { return p.evaluate(([a, v]) => { const { S } = window.__draft, r = document.querySelector('#cv').getBoundingClientRect(); return a === 'x' ? r.left + (v - S.cam.x) * S.cam.z : r.top + (v - S.cam.y) * S.cam.z; }, [axis, pos]); }
 
@@ -58,7 +60,7 @@ const TESTS = {
     const t = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }), { p, shot } = t;
     assert.equal(await st(p, () => document.documentElement.scrollWidth - innerWidth), 0);
     assert.deepEqual(await st(p, () => { const r = document.querySelector('#cv').getBoundingClientRect(); return [Math.round(r.right), Math.round(r.bottom)]; }), [390, 844], 'the canvas fills the phone screen');
-    const small = await st(p, () => [...document.querySelectorAll('#hr button,#bot button,#bot select')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.height < 43.5 || r.width < 39); }).map((e) => e.outerHTML.slice(0, 80)));
+    const small = await st(p, () => [...document.querySelectorAll('#hr button,#bot button,#bot select,#tbar button')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.height < 43.5 || r.width < 39); }).map((e) => e.outerHTML.slice(0, 80)));
     assert.deepEqual(small, []); const bot = await p.locator('#bot').boundingBox(); assert.ok(bot.x >= 0 && bot.x + bot.width <= 390, 'the bottom bar fits');
     await p.waitForTimeout(100); const at = await st(p, () => { const r = document.querySelector('[data-act=addpage]').getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e && e.closest('[data-act]') ? e.closest('[data-act]').dataset.act : e && e.outerHTML.slice(0, 80); });
     assert.equal(at, 'addpage', 'nothing covers Add a page');
@@ -70,6 +72,43 @@ const TESTS = {
     const cdp = await t.c.newCDPSession(p); const tp = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
     await tp('touchStart', cvb.x + 200, cvb.y + 300); for (let i = 1; i <= 6; i++) await tp('touchMove', cvb.x + 200 - i * 15, cvb.y + 300); await tp('touchEnd');
     assert.ok(await st(p, () => window.__draft.S.cam.x) > x0, 'a one-finger drag pans');
+    await ok(t); await t.c.close();
+  },
+  async 'desktop: a frame is drawn, moved with snapping, sized by a handle and by typing, then duplicated, grouped, ungrouped and deleted'() {
+    const t = await open(), { p, shot } = t;
+    if (await p.isVisible('#layers')) await p.click('#layers [data-act=layers]'); // a wide screen opens with the layers panel; start without it
+    await st(p, () => { const d = window.__draft; d.S.cam = { x: -150, y: -10, z: 2 }; });
+    const cvb = await p.locator('#cv').boundingBox(), at = (x, y) => [cvb.x + (x + 150) * 2, cvb.y + (y + 10) * 2];
+    await p.keyboard.press('f'); assert.equal(await st(p, () => window.__draft.S.tool), 'frame');
+    await p.mouse.move(...at(40, 40)); await p.mouse.down(); await p.mouse.move(...at(140, 90), { steps: 6 }); await p.mouse.up();
+    let n = await nodes(p); assert.equal(n.length, 1); assert.deepEqual([n[0].x, n[0].y, n[0].w, n[0].h], [40, 40, 100, 50]);
+    assert.equal(await st(p, () => window.__draft.S.tool), 'select', 'the Frame tool goes back to Select after one frame');
+    assert.deepEqual(await st(p, () => [...window.__draft.S.sel]), [n[0].id], 'the new frame is picked'); await p.waitForSelector('#selrow:not([hidden])'); await shot('frame');
+    await p.mouse.move(...at(90, 65)); await p.mouse.down(); await p.mouse.move(at(110.5, 65)[0], at(0, 65)[1], { steps: 8 }); await p.mouse.up();
+    n = await nodes(p); assert.equal(n[0].x, 60, 'moved 20.5 mm and snapped to the grid'); assert.equal(n[0].y, 40);
+    await p.mouse.move(...at(160, 90)); await p.mouse.down(); await p.mouse.move(...at(180, 100), { steps: 6 }); await p.mouse.up();
+    n = await nodes(p); assert.deepEqual([n[0].x, n[0].w, n[0].h], [60, 120, 60], 'the corner handle sizes it');
+    await p.keyboard.press('Enter'); await p.waitForSelector('#boxcard:not([hidden])'); await p.fill('#bx-w', '5cm'); await p.press('#bx-w', 'Enter');
+    assert.equal((await nodes(p))[0].w, 50, 'a width typed in another unit'); await p.selectOption('#bx-gkind', 'columns'); assert.equal((await nodes(p))[0].grids[0].count, 12); await shot('box');
+    await p.press('#bx-w', 'Escape'); await p.keyboard.press('Control+d'); assert.equal((await nodes(p)).length, 2, 'Ctrl+D duplicates');
+    await p.keyboard.press('Control+a'); assert.equal(await st(p, () => window.__draft.S.sel.size), 2); await p.keyboard.press('Control+g');
+    n = await nodes(p); assert.equal(n.length, 1); assert.equal(n[0].type, 'group'); assert.equal(n[0].children.length, 2);
+    await p.keyboard.press('Alt+Digit1'); await p.waitForSelector('#layers:not([hidden])'); assert.equal(await p.locator('#ltree .lrow').count(), 3, 'the layers panel shows the group and both frames'); await shot('layers');
+    await p.mouse.click(...at(70, 50), { button: 'right' }); await p.waitForSelector('#cmenu'); await shot('menu');
+    await p.click('#cmenu [data-action=ungroup]'); n = await nodes(p); assert.equal(n.length, 2, 'Ungroup from the menu at the cursor'); assert.equal(await p.locator('#cmenu').count(), 0);
+    await p.keyboard.press('?'); await p.waitForSelector('#keys:not([hidden])'); assert.ok(await p.locator('#keylist .krow').count() >= 22, 'every action is in the list of shortcuts'); await p.keyboard.press('Escape');
+    await p.keyboard.press('Delete'); assert.equal((await nodes(p)).length, 0, 'Delete removes both'); await p.keyboard.press('Control+z'); assert.equal((await nodes(p)).length, 2, 'and undo brings them back');
+    await ok(t); await t.c.close();
+  },
+  async 'phone: a tap with the Frame tool places a page-sized frame; the choices beside it stay on the screen'() {
+    const t = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }), { p, shot } = t;
+    const small = await st(p, () => [...document.querySelectorAll('#tbar button')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.height < 43.5 || r.width < 43.5); }).length); assert.equal(small, 0);
+    await p.tap('[data-tool=frame]'); await p.waitForFunction(() => window.__draft.S.tool === 'frame', null, { timeout: 3000 });
+    await st(p, () => { const d = window.__draft; d.S.cam = { x: -20, y: -20, z: 1.2 }; });
+    const cvb = await p.locator('#cv').boundingBox(); await p.touchscreen.tap(cvb.x + 40, cvb.y + 120);
+    await p.waitForFunction(() => window.__draft.page().nodes.length === 1, null, { timeout: 3000 }).catch(() => {});
+    const n = await nodes(p); assert.equal(n.length, 1, 'a tap places a frame'); assert.deepEqual([n[0].w, n[0].h], [210, 297], 'the size last used, or A4');
+    await p.waitForSelector('#selrow:not([hidden])'); const r = await p.locator('#selrow').boundingBox(); assert.ok(r.x >= 0 && r.x + r.width <= 390 && r.y >= 0 && r.y + r.height <= 844, 'the row fits the screen'); await shot('phone-frame');
     await ok(t); await t.c.close();
   },
 };

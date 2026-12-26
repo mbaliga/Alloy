@@ -1,0 +1,91 @@
+// Moving and sizing on the canvas: smart guides (line up edges and middles with what is near, equal gaps), the distances shown
+// while moving, measuring from the selection to what is under the pointer, and resizing by a handle. Boxes are { x0, y0, x1, y1 }
+// in millimetres. `tol` is how close counts, in millimetres (the caller turns its pixel tolerance into millimetres at the zoom).
+
+const mids = (b) => [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+const xs = (b) => [b.x0, (b.x0 + b.x1) / 2, b.x1], ys = (b) => [b.y0, (b.y0 + b.y1) / 2, b.y1];
+export const shift = (b, dx, dy) => ({ x0: b.x0 + dx, y0: b.y0 + dy, x1: b.x1 + dx, y1: b.y1 + dy });
+
+/**
+ * Snap a moving box to the others, to guides and to the grid. Returns { dx, dy, lines, gaps } where dx, dy are the corrections to
+ * add to the move, `lines` the alignment lines to draw ({ axis: 'x' | 'y', at, from, to }: an x line is vertical) and `gaps` the
+ * equal spacings found ({ axis, a: [from, to], b: [from, to], size }). Smart guides win over the grid, guides over both.
+ */
+export function smartSnap(box, others, { tol, guides = [], grid = 0 } = {}) {
+  const best = { x: null, y: null };
+  const offer = (axis, diff, why) => { if (Math.abs(diff) <= tol && (!best[axis] || Math.abs(diff) < Math.abs(best[axis].diff) - 1e-12 || (Math.abs(Math.abs(diff) - Math.abs(best[axis].diff)) <= 1e-12 && why.rank < best[axis].why.rank))) best[axis] = { diff, why }; };
+  for (const g of guides) { const own = g.axis === 'x' ? xs(box) : ys(box); for (const v of own) offer(g.axis, g.pos - v, { rank: 0, kind: 'guide', at: g.pos }); }
+  for (const o of others) {
+    for (const v of xs(box)) for (const t of xs(o)) offer('x', t - v, { rank: 1, kind: 'edge', at: t, other: o });
+    for (const v of ys(box)) for (const t of ys(o)) offer('y', t - v, { rank: 1, kind: 'edge', at: t, other: o });
+  }
+  // equal gaps between the box and its nearest neighbours on each side, when both neighbours overlap it across the gap
+  for (const axis of ['x', 'y']) {
+    const lo = axis === 'x' ? 'x0' : 'y0', hi = axis === 'x' ? 'x1' : 'y1', clo = axis === 'x' ? 'y0' : 'x0', chi = axis === 'x' ? 'y1' : 'x1';
+    const across = others.filter((o) => o[clo] <= box[chi] && o[chi] >= box[clo]);
+    const before = across.filter((o) => o[hi] <= box[lo] + tol).sort((a, b) => b[hi] - a[hi])[0], after = across.filter((o) => o[lo] >= box[hi] - tol).sort((a, b) => a[lo] - b[lo])[0];
+    if (before && after) { const g1 = box[lo] - before[hi], g2 = after[lo] - box[hi]; offer(axis, (g2 - g1) / 2, { rank: 2, kind: 'equal', before, after }); }
+  }
+  if (grid > 0) for (const axis of ['x', 'y']) { const v = axis === 'x' ? box.x0 : box.y0; offer(axis, Math.round(v / grid) * grid - v, { rank: 3, kind: 'grid' }); }
+  const dx = best.x ? best.x.diff : 0, dy = best.y ? best.y.diff : 0, moved = shift(box, dx, dy), lines = [], gaps = [];
+  for (const axis of ['x', 'y']) {
+    const b = best[axis]; if (!b) continue;
+    if (b.why.kind === 'edge' || b.why.kind === 'guide') {
+      const span = b.why.other ? [Math.min(axis === 'x' ? moved.y0 : moved.x0, axis === 'x' ? b.why.other.y0 : b.why.other.x0), Math.max(axis === 'x' ? moved.y1 : moved.x1, axis === 'x' ? b.why.other.y1 : b.why.other.x1)] : null;
+      lines.push({ axis, at: b.why.at, from: span ? span[0] : -Infinity, to: span ? span[1] : Infinity });
+    }
+    if (b.why.kind === 'equal') {
+      const lo = axis === 'x' ? 'x0' : 'y0', hi = axis === 'x' ? 'x1' : 'y1';
+      gaps.push({ axis, a: [b.why.before[hi], moved[lo]], b: [moved[hi], b.why.after[lo]], size: moved[lo] - b.why.before[hi] });
+    }
+  }
+  return { dx, dy, lines, gaps };
+}
+
+/**
+ * The distances to show from box `a` to box `b`: between facing edges when they are apart, or from each side of `a` to the same side
+ * of `b` when `a` sits inside `b`. Each is { axis, from, to, at, size }: a horizontal span (axis 'x') from x=from to x=to drawn at y=at.
+ */
+export function measure(a, b) {
+  const out = [], [mx, my] = mids(a);
+  const ovY = a.y0 <= b.y1 && a.y1 >= b.y0, ovX = a.x0 <= b.x1 && a.x1 >= b.x0;
+  const atY = ovY ? (Math.max(a.y0, b.y0) + Math.min(a.y1, b.y1)) / 2 : my, atX = ovX ? (Math.max(a.x0, b.x0) + Math.min(a.x1, b.x1)) / 2 : mx;
+  const inX = a.x0 >= b.x0 && a.x1 <= b.x1, inY = a.y0 >= b.y0 && a.y1 <= b.y1;
+  if (inX && inY) { // a inside b: the four margins
+    out.push({ axis: 'x', from: b.x0, to: a.x0, at: my, size: a.x0 - b.x0 }, { axis: 'x', from: a.x1, to: b.x1, at: my, size: b.x1 - a.x1 });
+    out.push({ axis: 'y', from: b.y0, to: a.y0, at: mx, size: a.y0 - b.y0 }, { axis: 'y', from: a.y1, to: b.y1, at: mx, size: b.y1 - a.y1 });
+    return out.filter((d) => d.size > 1e-9);
+  }
+  if (a.x1 < b.x0) out.push({ axis: 'x', from: a.x1, to: b.x0, at: atY, size: b.x0 - a.x1 });
+  else if (b.x1 < a.x0) out.push({ axis: 'x', from: b.x1, to: a.x0, at: atY, size: a.x0 - b.x1 });
+  if (a.y1 < b.y0) out.push({ axis: 'y', from: a.y1, to: b.y0, at: atX, size: b.y0 - a.y1 });
+  else if (b.y1 < a.y0) out.push({ axis: 'y', from: b.y1, to: a.y0, at: atX, size: a.y0 - b.y1 });
+  return out;
+}
+
+export const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+/** Where each handle sits on a box. */
+export const handlePoint = (b, h) => [h.includes('w') ? b.x0 : h.includes('e') ? b.x1 : (b.x0 + b.x1) / 2, h.includes('n') ? b.y0 : h.includes('s') ? b.y1 : (b.y0 + b.y1) / 2];
+
+/**
+ * The box after dragging handle `h` of `start` to world point `pt`. `ratio` keeps the proportions (Shift), `centre` resizes about the
+ * middle (Alt). A drag past the opposite side flips round it instead of turning the box inside out. Never smaller than `min`.
+ */
+export function resize(start, h, [px, py], { ratio = false, centre = false, min = 0.01 } = {}) {
+  const [cx, cy] = mids(start), w0 = start.x1 - start.x0, h0 = start.y1 - start.y0;
+  const sx = h.includes('w') ? -1 : h.includes('e') ? 1 : 0, sy = h.includes('n') ? -1 : h.includes('s') ? 1 : 0;
+  const ax = centre ? cx : sx < 0 ? start.x1 : start.x0, ay = centre ? cy : sy < 0 ? start.y1 : start.y0; // the point that stays
+  let w = sx ? (px - ax) * sx * (centre ? 2 : 1) : w0, hh = sy ? (py - ay) * sy * (centre ? 2 : 1) : h0;
+  if (ratio && w0 > 0 && h0 > 0) {
+    const k = sx && sy ? Math.max(Math.abs(w) / w0, Math.abs(hh) / h0) * Math.sign((Math.abs(w) / w0 >= Math.abs(hh) / h0 ? w : hh) || 1) : sx ? w / w0 : hh / h0;
+    w = w0 * k; hh = h0 * k;
+  }
+  const fw = w < 0, fh = hh < 0; w = Math.max(Math.abs(w), min); hh = Math.max(Math.abs(hh), min);
+  let x0, y0;
+  if (centre) { x0 = cx - w / 2; y0 = cy - hh / 2; }
+  else {
+    x0 = sx === 0 ? (ratio ? cx - w / 2 : start.x0) : (sx > 0) !== fw ? ax : ax - w;
+    y0 = sy === 0 ? (ratio ? cy - hh / 2 : start.y0) : (sy > 0) !== fh ? ay : ay - hh;
+  }
+  return { x0, y0, x1: x0 + w, y1: y0 + hh };
+}

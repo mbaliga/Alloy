@@ -1,22 +1,44 @@
-// Alloy Draft in the browser: the canvas, the rulers, guides, the grid, units, pages and the theme (Draft v1, item 1 of
-// docs/DRAFT_SPEC.md). Every change to the drawing is a typed op from src/doc.js, so it is checked, undoable and respects locks.
-import { newDoc, act, fromFile, toFile, LIMIT } from '../doc.js';
+// Alloy Draft in the browser (docs/DRAFT_SPEC.md, v1 items 1 and 2): the canvas, rulers, guides, grids, units, pages and themes;
+// frames with presets, groups, the layers panel, selecting, moving and sizing with smart guides, and measuring. Every change to the
+// drawing is a typed op from src/doc.js, so it is checked, undoable and respects locks.
+//
+// It works the way Alloy Build's tools do (see /mnt/project-files/alloy-review/build-tools.md): one Select tool, other tools go back
+// to Select after making one thing (tap a tool twice to keep it), handles and sizes sit on the picked thing, a row of choices beside
+// it, a menu at the cursor (right-click, or press and hold), a shortcut for every action from one list (src/ui/actions.js), double
+// tap goes inside, two-finger tap undoes and three-finger tap redoes.
+import { newDoc, act, tryAct, fromFile, toFile, LIMIT, TAGS } from '../doc.js';
 import { UNITS, UNIT_NAMES, parseLength, formatLength } from '../units.js';
 import { toScreen, toWorld, pan, zoomAt, zoomTo, fit, rulerTicks, gridLines, showPixelGrid, snapTo, guideAt, zoomPercent, Z_100 } from '../view.js';
+import { find, walk, boxOf, boxesOf, isEmpty, isLocked, isHidden, hitTest, marquee, scopeList, frameAt, ancestors } from '../scene.js';
+import { smartSnap, measure, resize, HANDLES, handlePoint, shift } from '../geom.js';
+import { PRESETS, PRESET } from '../presets.js';
+import { makeActions, keyOf } from './actions.js';
+import { renderLayers } from './layers.js';
 import { createHistory } from '../../../packages/doc/src/index.js';
 import { createKeep } from '../../../packages/pwa/src/keep.js';
 
-const $ = (q) => document.querySelector(q), $$ = (q) => [...document.querySelectorAll(q)];
+const $ = (q) => document.querySelector(q);
 const cv = $('#cv'), rx = $('#rx'), ry = $('#ry'), cx = cv.getContext('2d'), rxc = rx.getContext('2d'), ryc = ry.getContext('2d');
 const store = { get: (k, d) => { try { const v = localStorage.getItem('alloy.draft.' + k); return v === null ? d : JSON.parse(v); } catch (_) { return d; } }, set: (k, v) => { try { localStorage.setItem('alloy.draft.' + k, JSON.stringify(v)); } catch (_) {} } };
 
-const S = { doc: newDoc(), page: null, cam: { x: -20, y: -20, z: Z_100 }, view: { w: 1, h: 1 }, hover: null, cursor: null, sel: null, drag: null, sound: store.get('sound', true) };
+const S = {
+  doc: newDoc(), page: null, cam: { x: -20, y: -20, z: Z_100 }, view: { w: 1, h: 1 }, hover: null, hoverNode: null, cursor: null, guide: null, drag: null,
+  sound: store.get('sound', true), tool: 'select', keepTool: false, sel: new Set(), scope: null, solo: null, layers: store.get('layers', matchMedia('(min-width:900px)').matches),
+  snapLines: [], gaps: [], measuring: false, space: false, recent: store.get('recent', []), preview: null, menuAt: 0,
+};
 S.page = S.doc.pages[0].id;
-const H = createHistory({ cap: 200 }), keep = createKeep({ name: 'alloy-draft' });
-const page = () => S.doc.pages.find((p) => p.id === S.page) || S.doc.pages[0];
+const H = createHistory({ cap: 200 }), keep = createKeep({ name: 'alloy-draft' }), ACTIONS = makeActions();
+// While a drag is on, the canvas shows S.preview: the same ops the drag will make, applied to a copy, so what you see is what you get.
+const shown = () => S.preview || S.doc;
+const page = () => shown().pages.find((p) => p.id === S.page) || shown().pages[0];
+const preview = (ops) => { const r = tryAct(S.doc, ops); S.preview = r.ok ? r.doc : null; };
 const unit = () => S.doc.units;
+const fmt = (mm, u = true) => formatLength(mm, unit(), { withUnit: u });
+const touchTol = (e) => (e && e.pointerType === 'touch' ? 14 : 6);
+const selNodes = () => [...S.sel].map((id) => find(page(), id)).filter(Boolean).map((f) => f.node);
+const selBox = () => boxesOf(selNodes());
 
-// ───────── sound: short square-wave blips, switched off in Settings
+// ───────── sound
 let audio = null;
 function blip(f = 660, d = 0.05) { if (!S.sound) return; try { audio = audio || new AudioContext(); const o = audio.createOscillator(), g = audio.createGain(); o.type = 'square'; o.frequency.value = f; g.gain.value = 0.03; o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + d); } catch (_) {} }
 
@@ -31,23 +53,29 @@ const hideNote = () => { $('#note').hidden = true; };
 function change(ops, { merge = null, quiet = false } = {}) {
   try {
     const r = act(S.doc, ops, 'person');
-    H.record(S.doc, r.log.join('. '), { merge }); S.doc = r.doc; saveSoon();
+    H.record(S.doc, r.log.join('. '), { merge }); S.doc = r.doc; tidy(); saveSoon();
     if (!quiet) note(r.log.join('. ') + '.', true);
     paintChrome(); draw(); return r;
   } catch (e) { note(String(e.message || e)); blip(200, 0.08); return null; }
 }
-function undo() { const e = H.undo(S.doc); if (!e) return; S.doc = e.doc; fixPage(); saveSoon(); note(`Undone: ${e.label}`); paintChrome(); draw(); blip(500); }
-function redo() { const e = H.redo(S.doc); if (!e) return; S.doc = e.doc; fixPage(); saveSoon(); note(`Redone: ${e.label}`); paintChrome(); draw(); blip(700); }
-const fixPage = () => { if (!S.doc.pages.some((p) => p.id === S.page)) S.page = S.doc.pages[0].id; if (S.sel && !page().guides.some((g) => g.id === S.sel)) closeGuide(); };
-
-// ───────── keeping the drawing on this device (no account, no server)
+function undo() { const e = H.undo(S.doc); if (!e) return; S.doc = e.doc; tidy(); saveSoon(); note(`Undone: ${e.label}`); paintChrome(); draw(); blip(500); }
+function redo() { const e = H.redo(S.doc); if (!e) return; S.doc = e.doc; tidy(); saveSoon(); note(`Redone: ${e.label}`); paintChrome(); draw(); blip(700); }
+/** After any change: drop what no longer exists from the selection, the scope and the guide card. */
+function tidy() {
+  if (!S.doc.pages.some((p) => p.id === S.page)) S.page = S.doc.pages[0].id;
+  for (const id of [...S.sel]) if (!find(page(), id)) S.sel.delete(id);
+  if (S.scope && !find(page(), S.scope)) S.scope = null;
+  if (S.solo && !find(page(), S.solo)) S.solo = null;
+  if (S.guide && !page().guides.some((g) => g.id === S.guide)) closeGuide();
+}
 let saveT = 0;
 const saveSoon = () => { clearTimeout(saveT); saveT = setTimeout(() => keep.save(toFile(S.doc)), 400); store.set('view', { page: S.page, cam: S.cam }); };
 
 // ───────── drawing
 const css = (k) => getComputedStyle(document.body).getPropertyValue(k).trim();
 let colours = null;
-const readColours = () => { colours = { ink: css('--ink-rgb'), acc: css('--acc'), accRgb: css('--acc-rgb'), ground: css('--ground'), dim: css('--dim'), faint: css('--faint') }; };
+const readColours = () => { colours = { ink: css('--ink-rgb'), acc: css('--acc'), accRgb: css('--acc-rgb'), ground: css('--ground'), dim: css('--dim'), bad: css('--bad'), badRgb: css('--bad-rgb'), mono: css('--mono'), light: document.body.classList.contains('light') }; };
+const TAG_RGB = { red: '232,92,92', orange: '240,150,60', yellow: '226,196,60', green: '80,190,120', blue: '80,150,240', violet: '150,110,240', grey: '150,156,160' };
 function size(c, ctx) {
   const r = c.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 3), w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
@@ -56,40 +84,86 @@ function size(c, ctx) {
 const crisp = (v) => Math.round(v) + 0.5;
 let frame = 0;
 const draw = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; drawNow(); }); };
+const sbox = (b) => { const [x0, y0] = toScreen(S.cam, [b.x0, b.y0]), [x1, y1] = toScreen(S.cam, [b.x1, b.y1]); return { x0, y0, x1, y1 }; };
+const visibleNode = (n) => !isHidden(page(), n.id) && (!S.solo || n.id === S.solo || ancestors(page(), n.id).some((a) => a.id === S.solo) || [...walk([n])].some(({ node }) => node.id === S.solo));
+let labels = []; // frame name labels on screen, in world boxes, for picking
+
 function drawNow() {
   if (!colours) readColours();
-  S.view = size(cv, cx); const { w, h } = S.view, c = S.cam, g = S.doc.grid;
+  S.view = size(cv, cx); const { w, h } = S.view, c = S.cam, g = S.doc.grid, ink = colours.ink;
   cx.clearRect(0, 0, w, h);
-  if (g.show) {
-    for (const axis of ['x', 'y']) {
-      const gl = gridLines(c, axis, axis === 'x' ? w : h, g.size, { every: g.every });
-      for (const l of gl.lines) { cx.strokeStyle = `rgba(${colours.ink},${l.major ? 0.13 : 0.055})`; cx.lineWidth = 1; cx.beginPath(); if (axis === 'x') { cx.moveTo(crisp(l.at), 0); cx.lineTo(crisp(l.at), h); } else { cx.moveTo(0, crisp(l.at)); cx.lineTo(w, crisp(l.at)); } cx.stroke(); }
-    }
-  }
-  if (showPixelGrid(c, unit())) { // a hairline per pixel at high zoom, for icons drawn in pixels
-    cx.strokeStyle = `rgba(${colours.ink},0.07)`; cx.lineWidth = 1; cx.beginPath();
-    for (const axis of ['x', 'y']) for (const l of gridLines(c, axis, axis === 'x' ? w : h, UNITS.px, { every: 1, minPx: 1 }).lines) { if (axis === 'x') { cx.moveTo(crisp(l.at), 0); cx.lineTo(crisp(l.at), h); } else { cx.moveTo(0, crisp(l.at)); cx.lineTo(w, crisp(l.at)); } }
-    cx.stroke();
-  }
-  const [ox, oy] = toScreen(c, [0, 0]); // the origin: a small cross, not lines across the work
-  cx.strokeStyle = `rgba(${colours.ink},0.35)`; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(crisp(ox) - 6, crisp(oy)); cx.lineTo(crisp(ox) + 6, crisp(oy)); cx.moveTo(crisp(ox), crisp(oy) - 6); cx.lineTo(crisp(ox), crisp(oy) + 6); cx.stroke();
-  for (const gd of page().guides) {
-    const s = gd.axis === 'x' ? (gd.pos - c.x) * c.z : (gd.pos - c.y) * c.z, hot = S.sel === gd.id || S.hover === gd.id || (S.drag && S.drag.id === gd.id);
-    cx.strokeStyle = hot ? colours.acc : `rgba(${colours.accRgb},0.7)`; cx.lineWidth = hot ? 1.5 : 1; cx.setLineDash(gd.locked ? [4, 4] : []);
-    cx.beginPath(); if (gd.axis === 'x') { cx.moveTo(crisp(s), 0); cx.lineTo(crisp(s), h); } else { cx.moveTo(0, crisp(s)); cx.lineTo(w, crisp(s)); } cx.stroke(); cx.setLineDash([]);
-    if (hot) { const t = `${gd.axis === 'x' ? 'X' : 'Y'} ${formatLength(gd.pos, unit(), { withUnit: true })}${gd.locked ? ' · LOCKED' : ''}`; cx.font = '10.5px ' + css('--mono'); const tw = cx.measureText(t).width; const px = gd.axis === 'x' ? s + 6 : 8, py = gd.axis === 'x' ? 18 : s - 8; cx.fillStyle = colours.acc; cx.fillRect(px - 4, py - 12, tw + 8, 16); cx.fillStyle = colours.ground; cx.fillText(t, px, py); }
-  }
-  if (S.drag && S.drag.kind === 'guide' && S.drag.pos != null) { // a guide being pulled out of a ruler
-    const s = S.drag.axis === 'x' ? (S.drag.pos - c.x) * c.z : (S.drag.pos - c.y) * c.z; cx.strokeStyle = colours.acc; cx.lineWidth = 1.5; cx.beginPath();
-    if (S.drag.axis === 'x') { cx.moveTo(crisp(s), 0); cx.lineTo(crisp(s), h); } else { cx.moveTo(0, crisp(s)); cx.lineTo(w, crisp(s)); } cx.stroke();
-  }
+  const line = (axis, at, a = 0, b = axis === 'x' ? h : w) => { cx.beginPath(); if (axis === 'x') { cx.moveTo(crisp(at), a); cx.lineTo(crisp(at), b); } else { cx.moveTo(a, crisp(at)); cx.lineTo(b, crisp(at)); } cx.stroke(); };
+  if (g.show) for (const axis of ['x', 'y']) for (const l of gridLines(c, axis, axis === 'x' ? w : h, g.size, { every: g.every }).lines) { cx.strokeStyle = `rgba(${ink},${l.major ? 0.13 : 0.055})`; cx.lineWidth = 1; line(axis, l.at); }
+  if (showPixelGrid(c, unit())) { cx.strokeStyle = `rgba(${ink},0.07)`; cx.lineWidth = 1; for (const axis of ['x', 'y']) for (const l of gridLines(c, axis, axis === 'x' ? w : h, UNITS.px, { every: 1, minPx: 1 }).lines) line(axis, l.at); }
+  const [ox, oy] = toScreen(c, [0, 0]); cx.strokeStyle = `rgba(${ink},0.35)`; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(crisp(ox) - 6, crisp(oy)); cx.lineTo(crisp(ox) + 6, crisp(oy)); cx.moveTo(crisp(ox), crisp(oy) - 6); cx.lineTo(crisp(ox), crisp(oy) + 6); cx.stroke();
+  // frames, back to front, children inside their parent
+  labels = []; cx.font = '10.5px ' + colours.mono;
+  const drawNode = (n, depth) => {
+    if (!visibleNode(n)) return;
+    if (n.type === 'frame') {
+      const b = sbox(boxOf(n)), ww = b.x1 - b.x0, hh = b.y1 - b.y0;
+      cx.fillStyle = colours.light ? 'rgba(255,255,255,0.92)' : `rgba(${ink},0.045)`; cx.fillRect(b.x0, b.y0, ww, hh);
+      cx.strokeStyle = `rgba(${ink},${depth ? 0.22 : 0.3})`; cx.lineWidth = 1; cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(ww), Math.round(hh));
+      for (const lg of n.grids || []) drawLayoutGrid(n, lg, b);
+      if (depth === 0 || S.scope) { const t = n.name + (n.locked ? ' · locked' : ''); cx.fillStyle = S.sel.has(n.id) ? colours.acc : `rgba(${ink},0.62)`; const tw = Math.min(cx.measureText(t).width, Math.max(ww, 24)); cx.save(); cx.beginPath(); cx.rect(b.x0, b.y0 - 18, Math.max(ww, 24), 16); cx.clip(); cx.fillText(t, b.x0, b.y0 - 6); cx.restore();
+        const [lx0, ly0] = toWorld(c, [b.x0, b.y0 - 18]), [lx1, ly1] = toWorld(c, [b.x0 + tw, b.y0 - 2]); labels.push({ id: n.id, box: { x0: lx0, y0: ly0, x1: lx1, y1: ly1 } }); }
+      if (n.tag) { cx.fillStyle = `rgb(${TAG_RGB[n.tag]})`; cx.fillRect(b.x0, b.y0 - 2, Math.min(ww, 18), 2); }
+      cx.save(); cx.beginPath(); cx.rect(b.x0, b.y0, ww, hh); cx.clip(); for (const k of n.children || []) drawNode(k, depth + 1);
+      for (const gd of page().guides) if (gd.frame === n.id) drawGuide(gd, b); cx.restore();
+    } else for (const k of n.children || []) drawNode(k, depth + 1);
+  };
+  for (const n of page().nodes) drawNode(n, 0);
+  for (const gd of page().guides) if (!gd.frame) drawGuide(gd, null);
+  if (S.drag && S.drag.kind === 'guide' && S.drag.pos != null) { cx.strokeStyle = colours.acc; cx.lineWidth = 1.5; line(S.drag.axis, S.drag.axis === 'x' ? (S.drag.pos - c.x) * c.z : (S.drag.pos - c.y) * c.z); }
+  // hover and selection
+  if (S.hoverNode && !S.sel.has(S.hoverNode) && find(page(), S.hoverNode)) { const b = sbox(boxOf(find(page(), S.hoverNode).node)); cx.strokeStyle = colours.acc; cx.lineWidth = 1; cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(b.x1 - b.x0), Math.round(b.y1 - b.y0)); }
+  if (S.scope && find(page(), S.scope)) { const b = sbox(boxOf(find(page(), S.scope).node)); cx.setLineDash([2, 3]); cx.strokeStyle = `rgba(${colours.accRgb},0.6)`; cx.strokeRect(crisp(b.x0) - 3, crisp(b.y0) - 3, Math.round(b.x1 - b.x0) + 6, Math.round(b.y1 - b.y0) + 6); cx.setLineDash([]); }
+  const nodes = selNodes();
+  if (nodes.length) {
+    for (const n of nodes) { const b = sbox(boxOf(n)); cx.strokeStyle = colours.acc; cx.lineWidth = 1; cx.setLineDash(n.type === 'group' ? [4, 3] : []); cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(b.x1 - b.x0), Math.round(b.y1 - b.y0)); cx.setLineDash([]); }
+    const b = sbox(selBox()), locked = nodes.some((n) => isLocked(page(), n.id));
+    if (nodes.length > 1) { cx.strokeStyle = colours.acc; cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(b.x1 - b.x0), Math.round(b.y1 - b.y0)); }
+    if (!locked && !(S.drag && S.drag.kind === 'move')) for (const hd of HANDLES) { const [x, y] = handlePoint(b, hd); cx.fillStyle = colours.ground; cx.strokeStyle = colours.acc; cx.lineWidth = 1.5; cx.fillRect(x - 4, y - 4, 8, 8); cx.strokeRect(x - 4, y - 4, 8, 8); }
+    const wb = selBox(), t = `${fmt(wb.x1 - wb.x0, false)} × ${fmt(wb.y1 - wb.y0)}`; cx.font = '10.5px ' + colours.mono; const tw = cx.measureText(t).width + 12, lx = (b.x0 + b.x1) / 2 - tw / 2, ly = b.y1 + 10;
+    cx.fillStyle = colours.acc; roundRect(lx, ly, tw, 18, 6); cx.fill(); cx.fillStyle = colours.ground; cx.fillText(t, lx + 6, ly + 13); S.sizeLabel = { x0: lx, y0: ly, x1: lx + tw, y1: ly + 18 };
+  } else S.sizeLabel = null;
+  // smart guides, equal gaps and measurements
+  cx.strokeStyle = colours.bad; cx.fillStyle = colours.bad; cx.lineWidth = 1;
+  for (const l of S.snapLines) { const [a] = toScreen(c, [l.at, 0]), [, b] = toScreen(c, [0, l.at]); if (l.axis === 'x') line('x', a, Number.isFinite(l.from) ? (l.from - c.y) * c.z : 0, Number.isFinite(l.to) ? (l.to - c.y) * c.z : h); else line('y', b, Number.isFinite(l.from) ? (l.from - c.x) * c.z : 0, Number.isFinite(l.to) ? (l.to - c.x) * c.z : w); }
+  for (const gp of S.gaps) for (const span of [gp.a, gp.b]) dim(gp.axis, span[0], span[1], gp.axis === 'x' ? (selBox().y0 + selBox().y1) / 2 : (selBox().x0 + selBox().x1) / 2, gp.size);
+  if (S.measuring && nodes.length && S.hoverNode && !S.sel.has(S.hoverNode) && find(page(), S.hoverNode)) for (const m of measure(selBox(), boxOf(find(page(), S.hoverNode).node))) dim(m.axis, m.from, m.to, m.at, m.size);
+  if (S.drag && S.drag.kind === 'marquee') { const b = sbox(S.drag.box); cx.fillStyle = `rgba(${colours.accRgb},0.08)`; cx.strokeStyle = colours.acc; cx.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(b.x1 - b.x0), Math.round(b.y1 - b.y0)); }
+  if (S.drag && S.drag.kind === 'draw' && S.drag.box) { const b = sbox(S.drag.box); cx.strokeStyle = colours.acc; cx.lineWidth = 1.5; cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(b.x1 - b.x0), Math.round(b.y1 - b.y0)); }
   drawRuler(rx, rxc, 'x'); drawRuler(ry, ryc, 'y');
-  $('#zoomv').textContent = zoomPercent(c);
+  $('#zoomv').textContent = zoomPercent(c); placeRow();
+}
+function roundRect(x, y, w, h, r) { cx.beginPath(); cx.moveTo(x + r, y); cx.arcTo(x + w, y, x + w, y + h, r); cx.arcTo(x + w, y + h, x, y + h, r); cx.arcTo(x, y + h, x, y, r); cx.arcTo(x, y, x + w, y, r); cx.closePath(); }
+/** A red distance with its number: from `a` to `b` along `axis`, drawn at `at` across it (all in mm). */
+function dim(axis, a, b, at, size) {
+  const c = S.cam, p0 = axis === 'x' ? toScreen(c, [a, at]) : toScreen(c, [at, a]), p1 = axis === 'x' ? toScreen(c, [b, at]) : toScreen(c, [at, b]);
+  cx.strokeStyle = colours.bad; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(p0[0], p0[1]); cx.lineTo(p1[0], p1[1]); cx.stroke();
+  const t = fmt(size, false); cx.font = '10px ' + colours.mono; const tw = cx.measureText(t).width + 8, mx = (p0[0] + p1[0]) / 2, my = (p0[1] + p1[1]) / 2;
+  cx.fillStyle = colours.bad; roundRect(mx - tw / 2, my - 8, tw, 16, 4); cx.fill(); cx.fillStyle = '#fff'; cx.fillText(t, mx - tw / 2 + 4, my + 4);
+}
+function drawGuide(gd, clip) {
+  const c = S.cam, s = gd.axis === 'x' ? (gd.pos - c.x) * c.z : (gd.pos - c.y) * c.z, hot = S.guide === gd.id || S.hover === gd.id || (S.drag && S.drag.id === gd.id);
+  cx.strokeStyle = hot ? colours.acc : `rgba(${colours.accRgb},0.7)`; cx.lineWidth = hot ? 1.5 : 1; cx.setLineDash(gd.locked ? [4, 4] : []);
+  const [a, b] = clip ? (gd.axis === 'x' ? [clip.y0, clip.y1] : [clip.x0, clip.x1]) : [0, gd.axis === 'x' ? S.view.h : S.view.w];
+  cx.beginPath(); if (gd.axis === 'x') { cx.moveTo(crisp(s), a); cx.lineTo(crisp(s), b); } else { cx.moveTo(a, crisp(s)); cx.lineTo(b, crisp(s)); } cx.stroke(); cx.setLineDash([]);
+  if (hot) { const t = `${gd.axis === 'x' ? 'X' : 'Y'} ${fmt(gd.pos)}${gd.locked ? ' · LOCKED' : ''}`; cx.font = '10.5px ' + colours.mono; const tw = cx.measureText(t).width; const px = gd.axis === 'x' ? s + 6 : (clip ? clip.x0 : 0) + 8, py = gd.axis === 'x' ? (clip ? clip.y0 : 0) + 18 : s - 8; cx.fillStyle = colours.acc; cx.fillRect(px - 4, py - 12, tw + 8, 16); cx.fillStyle = colours.ground; cx.fillText(t, px, py); }
+}
+function drawLayoutGrid(n, lg, b) {
+  cx.save(); cx.fillStyle = `rgba(${colours.badRgb},0.07)`; cx.strokeStyle = `rgba(${colours.badRgb},0.25)`; cx.lineWidth = 1;
+  if (lg.kind === 'square') { for (const axis of ['x', 'y']) for (const l of gridLines({ x: S.cam.x - n.x, y: S.cam.y - n.y, z: S.cam.z }, axis, axis === 'x' ? S.view.w : S.view.h, lg.size, { every: 1 }).lines) { cx.beginPath(); if (axis === 'x') { cx.moveTo(crisp(l.at), b.y0); cx.lineTo(crisp(l.at), b.y1); } else { cx.moveTo(b.x0, crisp(l.at)); cx.lineTo(b.x1, crisp(l.at)); } cx.stroke(); } }
+  else { const cols = lg.kind === 'columns', len = cols ? n.w : n.h, cell = (len - 2 * lg.margin - (lg.count - 1) * lg.gutter) / lg.count; if (cell > 0) for (let i = 0; i < lg.count; i++) { const s0 = lg.margin + i * (cell + lg.gutter); const r = cols ? sbox({ x0: n.x + s0, y0: n.y, x1: n.x + s0 + cell, y1: n.y + n.h }) : sbox({ x0: n.x, y0: n.y + s0, x1: n.x + n.w, y1: n.y + s0 + cell }); cx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); } }
+  cx.restore();
 }
 function drawRuler(el, ctx, axis) {
   const { w, h } = size(el, ctx), len = axis === 'x' ? w : h, t = rulerTicks(S.cam, axis, len, unit());
   ctx.clearRect(0, 0, w, h); ctx.fillStyle = colours.ground; ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = `rgba(${colours.ink},0.35)`; ctx.fillStyle = `rgba(${colours.ink},0.62)`; ctx.font = '9.5px ' + css('--mono'); ctx.lineWidth = 1; ctx.beginPath();
+  const sb = S.sel.size ? selBox() : null; // the selection's extent, shaded on the ruler as Figma does
+  if (sb && !isEmpty(sb)) { const a = ((axis === 'x' ? sb.x0 : sb.y0) - (axis === 'x' ? S.cam.x : S.cam.y)) * S.cam.z, b = ((axis === 'x' ? sb.x1 : sb.y1) - (axis === 'x' ? S.cam.x : S.cam.y)) * S.cam.z; ctx.fillStyle = `rgba(${colours.accRgb},0.18)`; if (axis === 'x') ctx.fillRect(a, 0, b - a, h); else ctx.fillRect(0, a, w, b - a); }
+  ctx.strokeStyle = `rgba(${colours.ink},0.35)`; ctx.fillStyle = `rgba(${colours.ink},0.62)`; ctx.font = '9.5px ' + colours.mono; ctx.lineWidth = 1; ctx.beginPath();
   for (const m of t.minor) { const p = crisp(m); if (axis === 'x') { ctx.moveTo(p, h); ctx.lineTo(p, h - 4); } else { ctx.moveTo(w, p); ctx.lineTo(w - 4, p); } }
   for (const m of t.major) { const p = crisp(m.at); if (axis === 'x') { ctx.moveTo(p, h); ctx.lineTo(p, h - 9); } else { ctx.moveTo(w, p); ctx.lineTo(w - 9, p); } }
   ctx.stroke();
@@ -98,11 +172,10 @@ function drawRuler(el, ctx, axis) {
   if (S.cursor) { const p = axis === 'x' ? S.cursor[0] : S.cursor[1]; ctx.strokeStyle = colours.acc; ctx.beginPath(); if (axis === 'x') { ctx.moveTo(crisp(p), 0); ctx.lineTo(crisp(p), h); } else { ctx.moveTo(0, crisp(p)); ctx.lineTo(w, crisp(p)); } ctx.stroke(); }
 }
 
-// ───────── chrome (the bars and the sheet follow the document)
+// ───────── chrome
 function paintChrome() {
   $('#dname').textContent = S.doc.name;
-  const ps = $('#page'); ps.textContent = '';
-  for (const p of S.doc.pages) ps.append(new Option(p.name, p.id, false, p.id === S.page));
+  const ps = $('#page'); ps.textContent = ''; for (const p of S.doc.pages) ps.append(new Option(p.name, p.id, false, p.id === S.page));
   for (const sel of ['#units', '#units2']) { const u = $(sel); if (!u.options.length) for (const k of Object.keys(UNITS)) u.append(new Option(k, k)); u.value = unit(); u.title = UNIT_NAMES[unit()]; }
   $('#corner').textContent = unit();
   const g = S.doc.grid;
@@ -111,107 +184,306 @@ function paintChrome() {
   for (const id of ['#gsize', '#gsize2']) if (document.activeElement !== $(id)) { $(id).value = formatLength(g.size, unit()); $(id).classList.remove('bad'); }
   if (document.activeElement !== $('#gevery')) $('#gevery').value = String(g.every);
   $('#undo').disabled = !H.canUndo(); $('#redo').disabled = !H.canRedo();
-  if (S.sel) paintGuide();
+  for (const b of document.querySelectorAll('[data-tool]')) { const on = b.dataset.tool === S.tool; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.classList.toggle('kept', on && S.keepTool); }
+  $('#layersb').classList.toggle('on', S.layers); $('#layersb').setAttribute('aria-pressed', String(S.layers)); $('#layers').hidden = !S.layers;
+  if (S.layers) renderLayers($('#ltree'), { page: page(), sel: S.sel, solo: S.solo, tagRgb: (t) => TAG_RGB[t], on: layerHandlers });
+  $('#scope').hidden = !S.scope; if (S.scope && find(page(), S.scope)) $('#scope-name').textContent = find(page(), S.scope).node.name;
+  if (S.guide) paintGuide(); if (!$('#boxcard').hidden) paintBox();
+  paintRow();
+}
+const layerHandlers = {
+  pick(id, add) { if (add) { if (S.sel.has(id)) S.sel.delete(id); else S.sel.add(id); } else { S.sel = new Set([id]); } const f = find(page(), id); S.scope = f && f.parent ? f.parent.id : null; blip(760); paintChrome(); draw(); },
+  toggle(id, what) {
+    const n = find(page(), id).node;
+    if (what === 'eye') change([{ op: 'show_nodes', page: S.page, ids: [id], hidden: !n.hidden }], { quiet: true });
+    else if (what === 'lock') change([{ op: n.locked ? 'unlock_nodes' : 'lock_nodes', page: S.page, ids: [id] }], { quiet: true });
+    else { S.solo = S.solo === id ? null : id; paintChrome(); draw(); }
+    blip(600);
+  },
+  rename(id, name) { change([{ op: 'rename_node', page: S.page, id, name }], { quiet: true }); },
+  move(id, parent, index) { change([{ op: 'reorder_node', page: S.page, id, parent, index }], { quiet: true }); blip(820); },
+};
+
+// ───────── the row of choices beside the selection, and the menu at the cursor (both read from ACTIONS)
+function ctx() {
+  return {
+    sel: [...S.sel], nodes: selNodes(), locked: (id) => isLocked(page(), id), list: () => scopeList(page(), S.scope),
+    setTool, openBox, duplicate: () => { const r = change([{ op: 'duplicate_nodes', page: S.page, ids: [...S.sel], dx: S.doc.grid.size, dy: S.doc.grid.size }]); if (r) S.sel = new Set(r.steps[0].op.ids.map((id) => r.steps[0].op.map[id])); paintChrome(); draw(); },
+    group: () => { const r = change([{ op: 'group_nodes', page: S.page, ids: [...S.sel] }]); if (r) { S.sel = new Set([r.steps[0].op.id]); paintChrome(); draw(); } },
+    ungroup: () => { const g = selNodes()[0], kids = g.children.map((k) => k.id); if (change([{ op: 'ungroup', page: S.page, id: g.id }])) { S.sel = new Set(kids); paintChrome(); draw(); } },
+    turn: () => { const n = selNodes()[0]; change([{ op: 'set_box', page: S.page, id: n.id, x: n.x, y: n.y, w: n.h, h: n.w }]); },
+    restack: (to) => { const f = find(page(), [...S.sel][0]); change([{ op: 'reorder_node', page: S.page, id: f.node.id, parent: f.parent ? f.parent.id : null, index: to === 'front' ? f.list.length - 1 : 0 }], { quiet: true }); },
+    lock: (on) => change([{ op: on ? 'lock_nodes' : 'unlock_nodes', page: S.page, ids: [...S.sel] }], { quiet: true }),
+    hide: () => { change([{ op: 'show_nodes', page: S.page, ids: [...S.sel], hidden: true }]); S.sel.clear(); paintChrome(); draw(); },
+    selectAll: () => { S.sel = new Set(scopeList(page(), S.scope).filter((n) => !n.hidden && !n.locked).map((n) => n.id)); paintChrome(); draw(); },
+    enter: () => { const n = selNodes()[0]; S.scope = n.id; S.sel.clear(); paintChrome(); draw(); },
+    remove: () => { if (change([{ op: 'remove_nodes', page: S.page, ids: [...S.sel] }])) { S.sel.clear(); paintChrome(); draw(); } },
+    zoomSel: () => { const b = selBox(); if (!isEmpty(b)) { S.cam = fit(b, S.view, 80); viewChanged(); } },
+    zoomFit, zoom100: () => { S.cam = zoomTo(S.cam, S.view); viewChanged(); },
+    toggleLayers: () => { S.layers = !S.layers; store.set('layers', S.layers); paintChrome(); },
+    showKeys,
+  };
+}
+function runAction(id) { const a = ACTIONS.find((x) => x.id === id), c = ctx(); if (a && a.when(c)) { a.run(c); blip(760); return true; } return false; }
+function paintRow() {
+  const row = $('#selrow'), c = ctx(); row.textContent = '';
+  const acts = S.sel.size && !(S.drag && ['move', 'resize'].includes(S.drag.kind)) ? ACTIONS.filter((a) => a.row && a.when(c)) : [];
+  row.hidden = !acts.length; if (!acts.length) return;
+  for (const a of acts) { const b = document.createElement('button'); b.className = 'chip mono' + (a.danger ? ' danger' : ''); b.dataset.action = a.id; b.textContent = a.label; b.title = `${a.label} (${a.key})`; row.append(b); }
+  const more = document.createElement('button'); more.className = 'chip mono'; more.dataset.action = 'more'; more.textContent = '…'; more.setAttribute('aria-label', 'More choices'); row.append(more);
+  placeRow();
+}
+function placeRow() {
+  const row = $('#selrow'); if (row.hidden || !S.sel.size) return; const b = sbox(selBox()), r = cv.getBoundingClientRect(), rr = row.getBoundingClientRect();
+  let x = r.left + (b.x0 + b.x1) / 2 - rr.width / 2, y = r.top + b.y0 - rr.height - 26;
+  if (y < r.top + 60) y = r.top + b.y1 + 34; x = Math.max(8, Math.min(x, innerWidth - rr.width - 8)); y = Math.max(8, Math.min(y, innerHeight - rr.height - 80));
+  row.style.left = x + 'px'; row.style.top = y + 'px';
+}
+function cursorMenu(at) {
+  closeMenus(); const c = ctx(), m = document.createElement('div'); m.className = 'menu glass'; m.id = 'cmenu'; m.setAttribute('role', 'menu');
+  const groups = S.sel.size ? ['Edit', 'Arrange', 'Layer', 'Select', 'View'] : ['Tools', 'Select', 'View'];
+  for (const gname of groups) { const acts = ACTIONS.filter((a) => a.group === gname && a.when(c) && a.id !== 'keys'); if (!acts.length) continue; if (m.childElementCount) { const hr = document.createElement('div'); hr.className = 'msep'; m.append(hr); } for (const a of acts) { const b = document.createElement('button'); b.setAttribute('role', 'menuitem'); b.dataset.action = a.id; b.innerHTML = `<span></span><kbd></kbd>`; b.firstChild.textContent = a.label; b.lastChild.textContent = a.key; if (a.danger) b.classList.add('danger'); m.append(b); } }
+  if (S.sel.size) { const sub = document.createElement('div'); sub.className = 'mtags'; sub.setAttribute('aria-label', 'Colour tag'); for (const t of [null, ...TAGS]) { const b = document.createElement('button'); b.dataset.tag = t || ''; b.title = t ? `Tag ${t}` : 'No tag'; b.setAttribute('aria-label', b.title); b.style.background = t ? `rgb(${TAG_RGB[t]})` : 'transparent'; sub.append(b); } m.append(sub); }
+  document.body.append(m); const r = m.getBoundingClientRect(); m.style.left = Math.max(8, Math.min(at[0], innerWidth - r.width - 8)) + 'px'; m.style.top = Math.max(8, Math.min(at[1], innerHeight - r.height - 8)) + 'px'; m.querySelector('button')?.focus(); S.menuAt = performance.now(); blip(740);
+}
+const closeMenus = () => { for (const id of ['#zmenu', '#cmenu', '#pmenu']) { const z = $(id); if (z) z.remove(); } };
+function showKeys() {
+  const k = $('#keys'), list = $('#keylist'); list.textContent = '';
+  for (const a of ACTIONS) { const r = document.createElement('div'); r.className = 'krow'; r.innerHTML = '<span></span><kbd></kbd>'; r.firstChild.textContent = a.label; r.lastChild.textContent = a.key; list.append(r); }
+  for (const [l, key] of [['Undo', 'Ctrl+Z'], ['Redo', 'Ctrl+Shift+Z'], ['Nudge', 'Arrows (Shift: 10×)'], ['Pan', 'Space+drag, wheel'], ['Zoom', 'Ctrl+wheel, pinch'], ['Measure to what is under the pointer', 'Hold Alt'], ['Leave a group or frame', 'Esc']]) { const r = document.createElement('div'); r.className = 'krow'; r.innerHTML = '<span></span><kbd></kbd>'; r.firstChild.textContent = l; r.lastChild.textContent = key; list.append(r); }
+  k.hidden = false; k.querySelector('button').focus();
 }
 
-// ───────── the guide card: type a position, lock, delete
+// ───────── tools
+function setTool(t, keepIt = false) { S.keepTool = t !== 'select' && (keepIt || (S.tool === t && t !== 'select' && !S.keepTool && S.lastToolTap && performance.now() - S.lastToolTap < 600)); S.tool = t; S.lastToolTap = performance.now(); cv.style.cursor = t === 'hand' ? 'grab' : t === 'frame' ? 'crosshair' : ''; paintChrome(); }
+const toolDone = () => { if (!S.keepTool) setTool('select'); };
+/** The frame size people use most: the last one they made, then A4. It is remembered on this device. */
+const lastSize = () => { const r = S.recent[0]; return r && PRESET[r] ? PRESET[r] : r && r.w ? r : PRESET.a4; };
+function remember(sizeOrPreset) { S.recent = [sizeOrPreset, ...S.recent.filter((x) => JSON.stringify(x) !== JSON.stringify(sizeOrPreset))].slice(0, 4); store.set('recent', S.recent); }
+
+// ───────── the guide card
 function openGuide(id, at) {
-  S.sel = id; const pop = $('#gpop'); pop.hidden = false; paintGuide();
+  S.guide = id; const pop = $('#gpop'); pop.hidden = false; paintGuide();
   const r = pop.getBoundingClientRect(), x = Math.min(Math.max(8, at[0] + 12), innerWidth - r.width - 8), y = Math.min(Math.max(8, at[1] + 12), innerHeight - r.height - 8);
   pop.style.left = x + 'px'; pop.style.top = y + 'px'; $('#gp-pos').focus(); $('#gp-pos').select(); draw();
 }
 function paintGuide() {
-  const g = page().guides.find((q) => q.id === S.sel); if (!g) return closeGuide();
-  $('#gp-t').textContent = `${g.axis === 'x' ? 'Vertical' : 'Horizontal'} guide${g.locked ? ' · locked' : ''}`;
-  if (document.activeElement !== $('#gp-pos')) $('#gp-pos').value = formatLength(g.pos, unit(), { withUnit: true });
+  const g = page().guides.find((q) => q.id === S.guide); if (!g) return closeGuide();
+  $('#gp-t').textContent = `${g.axis === 'x' ? 'Vertical' : 'Horizontal'} guide${g.frame && find(page(), g.frame) ? ' in ' + find(page(), g.frame).node.name : ''}${g.locked ? ' · locked' : ''}`;
+  if (document.activeElement !== $('#gp-pos')) $('#gp-pos').value = fmt(g.pos);
   $('#gp-lock').textContent = g.locked ? 'Unlock' : 'Lock'; $('#gp-del').disabled = !!g.locked; $('#gp-pos').disabled = !!g.locked;
 }
-function closeGuide() { S.sel = null; $('#gpop').hidden = true; $('#gp-err').hidden = true; $('#gp-pos').classList.remove('bad'); draw(); }
+function closeGuide() { S.guide = null; $('#gpop').hidden = true; $('#gp-err').hidden = true; $('#gp-pos').classList.remove('bad'); draw(); }
 function setGuideFromField() {
-  const g = page().guides.find((q) => q.id === S.sel); if (!g) return;
+  const g = page().guides.find((q) => q.id === S.guide); if (!g) return;
   const r = parseLength($('#gp-pos').value, unit());
   if (r.error) { $('#gp-err').textContent = r.error; $('#gp-err').hidden = false; $('#gp-pos').classList.add('bad'); return; }
   $('#gp-err').hidden = true; $('#gp-pos').classList.remove('bad'); if (r.mm !== g.pos) change([{ op: 'move_guide', id: g.id, pos: r.mm }]); blip(880);
 }
 
-// ───────── the zoom menu
+// ───────── the position and size card (and a frame's preset and layout grid)
+function openBox(focus = 'w') {
+  if (S.sel.size !== 1) return; const card = $('#boxcard'); card.hidden = false; paintBox();
+  const b = S.sizeLabel || sbox(selBox()), r = cv.getBoundingClientRect(); card.style.left = Math.max(8, Math.min(r.left + b.x0, innerWidth - card.offsetWidth - 8)) + 'px'; card.style.top = Math.max(8, Math.min(r.top + b.y1 + 8, innerHeight - card.offsetHeight - 8)) + 'px';
+  const f = focus === 'grids' ? $('#bx-gkind') : $('#bx-' + focus); if (f) { f.focus(); if (f.select) f.select(); }
+}
+function paintBox() {
+  const n = selNodes()[0]; if (!n || S.sel.size !== 1) { $('#boxcard').hidden = true; return; }
+  const b = boxOf(n), locked = isLocked(page(), n.id);
+  for (const [k, v] of [['x', b.x0], ['y', b.y0], ['w', b.x1 - b.x0], ['h', b.y1 - b.y0]]) { const f = $('#bx-' + k); if (document.activeElement !== f) { f.value = fmt(v, false); f.classList.remove('bad'); } f.disabled = locked; }
+  $('#bx-t').textContent = n.name + (locked ? ' · locked' : '');
+  const pr = $('#bx-preset'); pr.hidden = n.type !== 'frame'; pr.disabled = locked;
+  if (!pr.options.length) { pr.append(new Option('Custom size', '')); for (const g of PRESETS) { const og = document.createElement('optgroup'); og.label = g.group; for (const p of g.items) og.append(new Option(p.name, p.id)); pr.append(og); } }
+  pr.value = n.type === 'frame' && n.preset && PRESET[n.preset] && Math.abs(PRESET[n.preset].w - n.w) < 1e-6 && Math.abs(PRESET[n.preset].h - n.h) < 1e-6 ? n.preset : '';
+  const lg = (n.grids || [])[0], gk = $('#bx-gkind'); $('#bx-grids').hidden = n.type !== 'frame'; gk.disabled = locked;
+  if (document.activeElement !== gk) gk.value = lg ? lg.kind : '';
+  $('#bx-gnum').hidden = !lg || lg.kind === 'square'; $('#bx-gsq').hidden = !lg || lg.kind !== 'square';
+  if (lg && lg.kind !== 'square') for (const [k, v] of [['count', String(lg.count)], ['gutter', fmt(lg.gutter, false)], ['margin', fmt(lg.margin, false)]]) { const f = $('#bx-g' + k); if (document.activeElement !== f) f.value = v; }
+  if (lg && lg.kind === 'square' && document.activeElement !== $('#bx-gsize')) $('#bx-gsize').value = fmt(lg.size, false);
+}
+function boxField(k) {
+  const n = selNodes()[0]; if (!n) return; const f = $('#bx-' + k), r = parseLength(f.value, unit()), b = boxOf(n);
+  if (r.error || ((k === 'w' || k === 'h') && !(r.mm > 0))) { f.classList.add('bad'); note(r.error || 'A size has to be above zero.'); return; }
+  const v = { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 }; if (Math.abs(v[k] - r.mm) < 1e-12) return; v[k] = r.mm;
+  f.classList.remove('bad'); change([{ op: 'set_box', page: S.page, id: n.id, ...v }], { quiet: true }); blip(880);
+}
+function gridFields() {
+  const n = selNodes()[0]; if (!n) return; const kind = $('#bx-gkind').value;
+  if (!kind) return change([{ op: 'set_layout_grids', page: S.page, id: n.id, grids: [] }], { quiet: true });
+  const cur = (n.grids || [])[0] || {};
+  if (kind === 'square') { const r = cur.kind === 'square' ? parseLength($('#bx-gsize').value, unit()) : { mm: S.doc.grid.size }; if (r.error) return note(r.error); return change([{ op: 'set_layout_grids', page: S.page, id: n.id, grids: [{ kind, size: r.mm }] }], { quiet: true }); }
+  const same = cur.kind === kind || (cur.kind && cur.kind !== 'square'), count = same ? Number($('#bx-gcount').value) : 12, g = same ? parseLength($('#bx-ggutter').value, unit()) : { mm: Math.min(5, n.w / 40) }, m = same ? parseLength($('#bx-gmargin').value, unit()) : { mm: Math.min(10, n.w / 20) };
+  if (g.error || m.error) return note(g.error || m.error);
+  change([{ op: 'set_layout_grids', page: S.page, id: n.id, grids: [{ kind, count, gutter: g.mm, margin: m.mm }] }], { quiet: true });
+}
+
+// ───────── zoom
 function zoomMenu() {
   closeMenus(); const b = $('#zoomv').getBoundingClientRect(), m = document.createElement('div'); m.className = 'menu glass'; m.id = 'zmenu'; m.setAttribute('role', 'menu');
   const item = (t, k, fn) => { const x = document.createElement('button'); x.setAttribute('role', 'menuitem'); x.dataset.zoom = t; x.innerHTML = `<span>${t}</span><kbd>${k}</kbd>`; x.onclick = () => { fn(); closeMenus(); }; m.append(x); };
   item('Zoom in', '+', () => zoomBy(1.5)); item('Zoom out', '−', () => zoomBy(1 / 1.5)); item('Zoom to fit', 'Shift+1', zoomFit); item('Zoom to 100%', 'Shift+0', () => { S.cam = zoomTo(S.cam, S.view); viewChanged(); });
+  if (S.sel.size) item('Zoom to selection', 'Shift+2', () => runAction('zoom-sel'));
   document.body.append(m); const r = m.getBoundingClientRect(); m.style.left = Math.min(b.left, innerWidth - r.width - 8) + 'px'; m.style.top = (b.top - r.height - 8) + 'px'; m.querySelector('button').focus(); blip(740);
 }
-const closeMenus = () => { const z = $('#zmenu'); if (z) z.remove(); };
 const zoomBy = (f) => { S.cam = zoomAt(S.cam, f, [S.view.w / 2, S.view.h / 2]); viewChanged(); };
-/** Fit: everything on the page (its guides and the origin); a page with nothing on it shows 200 mm round the origin. */
+/** Fit: everything on the page (its frames, guides and the origin); a page with nothing on it shows 200 mm round the origin. */
 function zoomFit() {
-  const gs = page().guides, xs = [0, ...gs.filter((g) => g.axis === 'x').map((g) => g.pos)], ys = [0, ...gs.filter((g) => g.axis === 'y').map((g) => g.pos)];
+  const gs = page().guides.filter((g) => !g.frame), xs = [0, ...gs.filter((g) => g.axis === 'x').map((g) => g.pos)], ys = [0, ...gs.filter((g) => g.axis === 'y').map((g) => g.pos)];
   let box = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+  const nb = boxesOf(page().nodes.filter((n) => !n.hidden)); if (!isEmpty(nb)) box = { x0: Math.min(box.x0, nb.x0), y0: Math.min(box.y0, nb.y0), x1: Math.max(box.x1, nb.x1), y1: Math.max(box.y1, nb.y1) };
   if (box.x1 - box.x0 < 1 && box.y1 - box.y0 < 1) box = { x0: 0, y0: 0, x1: 200, y1: 200 };
   S.cam = fit(box, S.view, 64); viewChanged();
 }
 const viewChanged = () => { store.set('view', { page: S.page, cam: S.cam }); draw(); };
 
-// ───────── pointers: pan and zoom on the canvas, guides from the rulers
-const pts = new Map(); let pinch = null;
+// ───────── pointers
+const pts = new Map(); let pinch = null, press = null;
 const local = (el, e) => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 const canvasPt = (e) => local(cv, e);
 const snapPos = (v, e) => (S.doc.grid.snap && !(e && e.altKey) ? snapTo(v, S.doc.grid.size) : v);
 const inRuler = (axis, e) => { const r = (axis === 'x' ? rx : ry).getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
+const tolMm = (e) => touchTol(e) / S.cam.z;
 
 for (const [el, axis] of [[rx, 'y'], [ry, 'x']]) { // the top ruler gives a horizontal guide (y), the left one a vertical guide (x)
   el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); closeGuide(); S.drag = { kind: 'guide', axis, pos: null, from: el, id: null }; });
   el.addEventListener('pointermove', (e) => { if (!S.drag || S.drag.from !== el) return; const w = toWorld(S.cam, canvasPt(e)); S.drag.pos = snapPos(axis === 'x' ? w[0] : w[1], e); S.cursor = canvasPt(e); draw(); });
-  el.addEventListener('pointerup', (e) => { const d = S.drag; S.drag = null; if (!d || d.from !== el) return; const sp = canvasPt(e); if (d.pos != null && sp[0] >= 0 && sp[1] >= 0 && Math.abs(d.pos) <= LIMIT) { change([{ op: 'add_guide', page: S.page, axis, pos: d.pos }], { quiet: true }); blip(880); } draw(); });
+  el.addEventListener('pointerup', (e) => {
+    const d = S.drag; S.drag = null; if (!d || d.from !== el) return; const sp = canvasPt(e);
+    if (d.pos != null && sp[0] >= 0 && sp[1] >= 0 && Math.abs(d.pos) <= LIMIT) {
+      const w = toWorld(S.cam, sp), one = selNodes().length === 1 && selNodes()[0].type === 'frame' ? selNodes()[0] : null; // with one frame picked, a guide dropped on it belongs to it
+      const frame = one && w[0] >= one.x && w[0] <= one.x + one.w && w[1] >= one.y && w[1] <= one.y + one.h ? one.id : undefined;
+      change([{ op: 'add_guide', page: S.page, axis, pos: d.pos, frame }], { quiet: true }); blip(880);
+    }
+    draw();
+  });
   el.addEventListener('pointercancel', () => { S.drag = null; draw(); });
 }
 
+cv.addEventListener('contextmenu', (e) => { e.preventDefault(); const p = canvasPt(e), w = toWorld(S.cam, p), n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e), labels }); if (n && !S.sel.has(n.id)) { S.sel = new Set([n.id]); paintChrome(); draw(); } else if (!n && S.sel.size) { S.sel.clear(); paintChrome(); draw(); } cursorMenu([e.clientX, e.clientY]); });
 cv.addEventListener('pointerdown', (e) => {
-  cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, canvasPt(e)); closeMenus();
-  if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], cam: S.cam }; S.drag = null; return; }
-  if (pts.size > 2) return;
-  const p = canvasPt(e), g = e.button === 0 ? guideAt(S.cam, page().guides, p, e.pointerType === 'touch' ? 14 : 5) : null;
-  if (g && !g.locked && !e.shiftKey) { S.drag = { kind: 'move', id: g.id, axis: g.axis, start: g.pos, pos: g.pos, at: p, moved: false }; return; }
-  if (g && e.pointerType !== 'touch') { S.drag = { kind: 'pick', id: g.id, at: p }; return; }
-  S.drag = { kind: 'pan', last: p, at: p, moved: false, guide: g ? g.id : null };
+  cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { at: canvasPt(e), t: performance.now(), moved: false }); closeMenus();
+  if (pts.size >= 2) { // two fingers pinch and pan; a tap with two or three fingers undoes or redoes
+    S.preview = null; S.drag = null; clearTimeout(press);
+    const [a, b] = [...pts.values()].map((q) => q.at); pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], cam: S.cam, fingers: pts.size, t: performance.now(), moved: false }; return;
+  }
+  if (e.button === 1 || (e.button === 0 && (S.space || S.tool === 'hand'))) { S.drag = { kind: 'pan', last: canvasPt(e), at: canvasPt(e), moved: false }; cv.style.cursor = 'grabbing'; return; }
+  if (e.button !== 0) return;
+  const p = canvasPt(e), w = toWorld(S.cam, p), tol = touchTol(e);
+  if (e.pointerType === 'touch' && S.tool === 'select') press = setTimeout(() => { if (S.drag && !S.drag.moved) { const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e), labels }); if (n && !S.sel.has(n.id)) S.sel = new Set([n.id]); S.preview = null; S.drag = null; paintChrome(); draw(); cursorMenu([e.clientX, e.clientY]); } }, 550); // press and hold: the menu at the finger
+  if (S.tool === 'frame') { const s = [snapPos(w[0], e), snapPos(w[1], e)]; S.drag = { kind: 'draw', start: s, box: null, at: p, moved: false }; return; }
+  // the selection's handles first, then guides, then layers
+  const nodes = selNodes();
+  if (nodes.length && !nodes.some((n) => isLocked(page(), n.id))) {
+    const b = sbox(selBox()); for (const hd of HANDLES) { const [hx, hy] = handlePoint(b, hd); if (Math.abs(hx - p[0]) <= tol && Math.abs(hy - p[1]) <= tol) { S.drag = { kind: 'resize', handle: hd, start: selBox(), at: p, moved: false }; return; } }
+    if (S.sizeLabel && p[0] >= S.sizeLabel.x0 && p[0] <= S.sizeLabel.x1 && p[1] >= S.sizeLabel.y0 && p[1] <= S.sizeLabel.y1 && nodes.length === 1) { S.drag = { kind: 'sizelabel', at: p, moved: false }; return; }
+  }
+  const g = guideAt(S.cam, page().guides.filter((q) => !q.frame || (find(page(), q.frame) && !isHidden(page(), q.frame))), p, e.pointerType === 'touch' ? 10 : 4);
+  if (g && !e.shiftKey) { if (!g.locked) S.drag = { kind: 'gmove', id: g.id, axis: g.axis, start: g.pos, pos: g.pos, at: p, moved: false }; else S.drag = { kind: 'gpick', id: g.id, at: p, moved: false }; return; }
+  const n = hitTest(page(), w, { scope: S.scope, labels });
+  if (n) {
+    if (e.shiftKey) { if (S.sel.has(n.id)) S.sel.delete(n.id); else S.sel.add(n.id); paintChrome(); draw(); S.drag = { kind: 'none', at: p, moved: false }; return; }
+    if (!S.sel.has(n.id)) { S.sel = new Set([n.id]); paintChrome(); }
+    S.drag = { kind: 'move', at: p, w0: w, moved: false, start: selBox(), node: n.id }; draw(); return;
+  }
+  if (e.pointerType === 'touch') { S.drag = { kind: 'pan', last: p, at: p, moved: false, clear: true }; return; } // on a phone an empty drag pans; a tap clears
+  S.drag = { kind: 'marquee', at: p, w0: w, box: { x0: w[0], y0: w[1], x1: w[0], y1: w[1] }, add: e.shiftKey ? new Set(S.sel) : new Set(), moved: false };
 });
 cv.addEventListener('pointermove', (e) => {
-  const p = canvasPt(e); S.cursor = p;
-  if (pts.has(e.pointerId)) pts.set(e.pointerId, p);
-  if (pinch && pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; let c = zoomAt(pinch.cam, d / Math.max(pinch.d, 1), pinch.m); c = pan(c, m[0] - pinch.m[0], m[1] - pinch.m[1]); S.cam = c; viewChanged(); return; }
+  const p = canvasPt(e); S.cursor = p; const rec = pts.get(e.pointerId); if (rec) { rec.at = p; if (Math.hypot(p[0] - (rec.start || (rec.start = p))[0], p[1] - rec.start[1]) > 8) rec.moved = true; }
+  if (pinch && pts.size >= 2) { const [a, b] = [...pts.values()].map((q) => q.at), d = Math.hypot(a[0] - b[0], a[1] - b[1]), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if (Math.abs(d - pinch.d) > 8 || Math.hypot(m[0] - pinch.m[0], m[1] - pinch.m[1]) > 8) pinch.moved = true; let c = zoomAt(pinch.cam, d / Math.max(pinch.d, 1), pinch.m); c = pan(c, m[0] - pinch.m[0], m[1] - pinch.m[1]); S.cam = c; viewChanged(); return; }
   const d = S.drag;
-  if (!d) { const g = guideAt(S.cam, page().guides, p); const id = g ? g.id : null; if (id !== S.hover) { S.hover = id; cv.style.cursor = g ? (g.locked ? 'not-allowed' : g.axis === 'x' ? 'col-resize' : 'row-resize') : ''; } draw(); return; }
-  if (d.kind === 'pan') { if (Math.hypot(p[0] - d.at[0], p[1] - d.at[1]) > 3) d.moved = true; S.cam = pan(S.cam, p[0] - d.last[0], p[1] - d.last[1]); d.last = p; viewChanged(); }
-  else if (d.kind === 'move') { if (Math.hypot(p[0] - d.at[0], p[1] - d.at[1]) > 3) d.moved = true; if (!d.moved) return; const w = toWorld(S.cam, p); d.pos = snapPos(d.axis === 'x' ? w[0] : w[1], e); d.off = inRuler(d.axis === 'x' ? 'y' : 'x', e) || p[d.axis === 'x' ? 0 : 1] < 0; const g = page().guides.find((q) => q.id === d.id); if (g) { g.pos = d.pos; } draw(); }
+  if (!d) { // hover
+    const w = toWorld(S.cam, p), g = guideAt(S.cam, page().guides, p), n = g ? null : hitTest(page(), w, { scope: S.scope, labels });
+    S.hover = g ? g.id : null; S.hoverNode = n ? n.id : null; S.measuring = e.altKey;
+    let cur = S.tool === 'hand' || S.space ? 'grab' : S.tool === 'frame' ? 'crosshair' : g ? (g.locked ? 'not-allowed' : g.axis === 'x' ? 'col-resize' : 'row-resize') : '';
+    if (!cur && S.sel.size && !selNodes().some((q) => isLocked(page(), q.id))) { const b = sbox(selBox()); for (const hd of HANDLES) { const [hx, hy] = handlePoint(b, hd); if (Math.abs(hx - p[0]) <= 6 && Math.abs(hy - p[1]) <= 6) cur = { n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize' }[hd]; } }
+    cv.style.cursor = cur; draw(); return;
+  }
+  if (Math.hypot(p[0] - d.at[0], p[1] - d.at[1]) > (e.pointerType === 'touch' ? 6 : 3)) { if (!d.moved) clearTimeout(press); d.moved = true; }
+  if (!d.moved) return;
+  const w = toWorld(S.cam, p);
+  if (d.kind === 'pan') { S.cam = pan(S.cam, p[0] - d.last[0], p[1] - d.last[1]); d.last = p; viewChanged(); }
+  else if (d.kind === 'gmove') { d.pos = snapPos(d.axis === 'x' ? w[0] : w[1], e); d.off = inRuler(d.axis === 'x' ? 'y' : 'x', e) || p[d.axis === 'x' ? 0 : 1] < 0; preview([{ op: 'move_guide', id: d.id, pos: d.pos }]); draw(); }
+  else if (d.kind === 'move') {
+    let dx = w[0] - d.w0[0], dy = w[1] - d.w0[1]; if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; } // Shift keeps the move straight
+    const sel = new Set([...S.sel].flatMap((id) => [...walk([find(page(), id).node])].map(({ node }) => node.id)));
+    const others = [...walk(scopeList(page(), S.scope))].filter(({ node, depth }) => depth === 0 && !sel.has(node.id) && visibleNode(node)).map(({ node }) => boxOf(node)).filter((b) => !isEmpty(b));
+    const s = e.altKey ? { dx: 0, dy: 0, lines: [], gaps: [] } : smartSnap(shift(d.start, dx, dy), others, { tol: 6 / S.cam.z, guides: page().guides.filter((g) => !g.frame), grid: S.doc.grid.snap ? S.doc.grid.size : 0 });
+    d.dx = dx + s.dx; d.dy = dy + s.dy; S.snapLines = s.lines; S.gaps = s.gaps; preview([{ op: 'move_nodes', page: S.page, ids: [...S.sel], dx: d.dx, dy: d.dy }]); $('#selrow').hidden = true; draw();
+  } else if (d.kind === 'resize') {
+    let nb = resize(d.start, d.handle, w, { ratio: e.shiftKey, centre: e.altKey, min: 1 / S.cam.z });
+    if (S.doc.grid.snap && !e.altKey) { const g = S.doc.grid.size, k = d.handle; if (k.includes('w')) nb.x0 = snapTo(nb.x0, g); if (k.includes('e')) nb.x1 = snapTo(nb.x1, g); if (k.includes('n')) nb.y0 = snapTo(nb.y0, g); if (k.includes('s')) nb.y1 = snapTo(nb.y1, g); if (nb.x1 <= nb.x0 || nb.y1 <= nb.y0) nb = resize(d.start, d.handle, w, { ratio: e.shiftKey, min: 1 / S.cam.z }); }
+    d.box = nb; preview(boxOps(d.start, nb)); $('#selrow').hidden = true; draw();
+  } else if (d.kind === 'marquee') {
+    d.box = { x0: Math.min(d.w0[0], w[0]), y0: Math.min(d.w0[1], w[1]), x1: Math.max(d.w0[0], w[0]), y1: Math.max(d.w0[1], w[1]) };
+    S.sel = new Set([...d.add, ...marquee(page(), d.box, S.scope).map((n) => n.id)]); paintRow(); draw();
+  } else if (d.kind === 'draw') {
+    let a = d.start, b = [snapPos(w[0], e), snapPos(w[1], e)]; if (e.shiftKey) { const s = Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); b = [a[0] + Math.sign(b[0] - a[0] || 1) * s, a[1] + Math.sign(b[1] - a[1] || 1) * s]; }
+    d.box = { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) }; draw();
+  }
 });
+/** The set_box steps that take the selection from box `b` to box `nb`, each layer keeping its place and share of the whole. */
+function boxOps(b, nb) {
+  const sx = (nb.x1 - nb.x0) / Math.max(b.x1 - b.x0, 1e-12), sy = (nb.y1 - nb.y0) / Math.max(b.y1 - b.y0, 1e-12);
+  return [...S.sel].map((id) => find(S.doc.pages.find((p) => p.id === S.page), id)).filter(Boolean).map(({ node }) => { const o = boxOf(node); return { op: 'set_box', page: S.page, id: node.id, x: nb.x0 + (o.x0 - b.x0) * sx, y: nb.y0 + (o.y0 - b.y0) * sy, w: (o.x1 - o.x0) * sx, h: (o.y1 - o.y0) * sy }; });
+}
 let lastTap = { t: 0, id: null };
 function endPointer(e) {
-  pts.delete(e.pointerId); if (pinch) { if (pts.size < 2) pinch = null; return; }
-  const d = S.drag; S.drag = null; if (!d) return;
-  if (d.kind === 'move') {
-    const g = page().guides.find((q) => q.id === d.id); if (g) g.pos = d.start; // the live drag was a preview: the op makes the change
+  const rec = pts.get(e.pointerId); pts.delete(e.pointerId); clearTimeout(press);
+  if (pinch) { if (!pts.size) { if (!pinch.moved && performance.now() - pinch.t < 350) { if (pinch.fingers === 2) undo(); else if (pinch.fingers >= 3) redo(); } pinch = null; } return; }
+  const d = S.drag; S.drag = null; S.snapLines = []; S.gaps = []; if (!d) return;
+  cv.style.cursor = S.tool === 'hand' ? 'grab' : S.tool === 'frame' ? 'crosshair' : '';
+  const p = canvasPt(e), w = toWorld(S.cam, p);
+  if (d.kind === 'gmove') {
+    S.preview = null;
     if (d.moved && d.off) { change([{ op: 'remove_guide', id: d.id }], { quiet: true }); blip(300); note('Guide removed.', true); }
     else if (d.moved && d.pos !== d.start) { change([{ op: 'move_guide', id: d.id, pos: d.pos }], { quiet: true }); blip(820); }
     else tapGuide(d.id, d.at);
-  } else if (d.kind === 'pick') tapGuide(d.id, d.at);
-  else if (d.kind === 'pan' && !d.moved) { if (d.guide) tapGuide(d.guide, d.at); else if (S.sel) closeGuide(); }
-  draw();
+  } else if (d.kind === 'gpick') tapGuide(d.id, d.at);
+  else if (d.kind === 'move') {
+    S.preview = null;
+    if (d.moved && (d.dx || d.dy)) { change([{ op: 'move_nodes', page: S.page, ids: [...S.sel], dx: d.dx, dy: d.dy }], { quiet: true }); blip(820); }
+    else if (!d.moved) tapNode(d.node, d.at, e);
+  } else if (d.kind === 'resize') {
+    S.preview = null;
+    if (d.moved && d.box) { change(boxOps(d.start, d.box), { quiet: true }); blip(820); }
+  } else if (d.kind === 'sizelabel') { if (!d.moved) openBox('w'); }
+  else if (d.kind === 'marquee') { if (!d.moved) { if (S.sel.size || S.scope) { if (!S.sel.size && S.scope) S.scope = null; S.sel.clear(); closeBoxCard(); } } paintChrome(); }
+  else if (d.kind === 'pan') { if (!d.moved && d.clear) { S.sel.clear(); closeBoxCard(); paintChrome(); } }
+  else if (d.kind === 'draw') {
+    let b = d.box; const tapped = !d.moved || !b || b.x1 - b.x0 < 1 / S.cam.z * 4 || b.y1 - b.y0 < 1 / S.cam.z * 4, ls = lastSize();
+    if (tapped) b = { x0: d.start[0], y0: d.start[1], x1: d.start[0] + ls.w, y1: d.start[1] + ls.h };
+    const parent = frameAt(page(), [b.x0, b.y0]);
+    const r = change([{ op: 'add_frame', page: S.page, x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0, preset: tapped && ls.id ? ls.id : undefined, parent: parent && !isLocked(page(), parent.id) ? parent.id : undefined }], { quiet: true });
+    if (r) { const op = r.steps[0].op; remember(op.preset || { w: op.w, h: op.h }); S.sel = new Set([op.id]); blip(900); note(r.log[0] + '.', true); toolDone(); paintChrome(); }
+  }
+  draw(); paintRow();
 }
-function tapGuide(id, at) { const now = performance.now(), r = cv.getBoundingClientRect(), sp = [at[0] + r.left, at[1] + r.top]; if (lastTap.id === id && now - lastTap.t < 400) { openGuide(id, sp); lastTap = { t: 0, id: null }; return; } lastTap = { t: now, id }; S.sel = S.sel === id ? S.sel : null; }
-cv.addEventListener('pointerup', endPointer); cv.addEventListener('pointercancel', endPointer);
-cv.addEventListener('pointerleave', () => { S.cursor = null; S.hover = null; draw(); });
+function tapNode(id, at, e) { // a second tap on the same thing goes inside it
+  const now = performance.now(), n = find(page(), id)?.node;
+  if (lastTap.id === id && now - lastTap.t < 400 && n && (n.children || []).length) { S.scope = id; const w = toWorld(S.cam, at), k = hitTest(page(), w, { scope: id }); S.sel = new Set(k ? [k.id] : []); lastTap = { t: 0, id: null }; paintChrome(); draw(); blip(900); return; }
+  lastTap = { t: now, id }; if (!(e && e.shiftKey)) S.sel = new Set([id]); paintChrome();
+}
+function tapGuide(id, at) { const now = performance.now(), r = cv.getBoundingClientRect(), sp = [at[0] + r.left, at[1] + r.top]; if (lastTap.id === id && now - lastTap.t < 400) { openGuide(id, sp); lastTap = { t: 0, id: null }; return; } lastTap = { t: now, id }; }
+cv.addEventListener('pointerup', endPointer);
+cv.addEventListener('pointercancel', (e) => { pts.delete(e.pointerId); pinch = null; S.preview = null; S.drag = null; S.snapLines = []; S.gaps = []; draw(); });
+cv.addEventListener('pointerleave', () => { S.cursor = null; S.hover = null; S.hoverNode = null; draw(); });
 cv.addEventListener('dblclick', (e) => { const g = guideAt(S.cam, page().guides, canvasPt(e)); if (g) openGuide(g.id, [e.clientX, e.clientY]); });
-cv.addEventListener('wheel', (e) => { // Ctrl or a trackpad pinch zooms about the cursor; otherwise the wheel and two fingers pan
+cv.addEventListener('wheel', (e) => {
   e.preventDefault(); const p = canvasPt(e), k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
   if (e.ctrlKey || e.metaKey) S.cam = zoomAt(S.cam, Math.exp(-e.deltaY * k * 0.0025), p);
   else S.cam = pan(S.cam, -(e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * k, -(e.shiftKey && !e.deltaX ? 0 : e.deltaY) * k);
   viewChanged();
 }, { passive: false });
-for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, (e) => e.preventDefault()); // Safari's own page zoom
+for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, (e) => e.preventDefault());
 
 // ───────── buttons, fields and keys
+const closeBoxCard = () => { if ($('#boxcard').contains(document.activeElement)) document.activeElement.blur(); $('#boxcard').hidden = true; };
 document.addEventListener('click', (e) => {
-  const b = e.target.closest('[data-act]'); if (!b) { if (!e.target.closest('.menu')) closeMenus(); return; }
+  const act = e.target.closest('[data-action]'); if (act) { closeMenus(); if (act.dataset.action === 'more') { const r = act.getBoundingClientRect(); cursorMenu([r.left, r.bottom + 6]); } else runAction(act.dataset.action); return; }
+  const tg = e.target.closest('[data-tag]'); if (tg) { closeMenus(); change([{ op: 'tag_nodes', page: S.page, ids: [...S.sel], tag: tg.dataset.tag || null }], { quiet: true }); return; }
+  const tl = e.target.closest('[data-tool]'); if (tl) { setTool(tl.dataset.tool); blip(700); return; }
+  const b = e.target.closest('[data-act]'); if (!b) { if (!e.target.closest('.menu') && performance.now() - S.menuAt > 400) closeMenus(); return; }
   const a = b.dataset.act;
   if (a === 'undo') undo(); else if (a === 'redo') redo();
   else if (a === 'theme') { const light = !document.body.classList.contains('light'); document.body.classList.toggle('light', light); store.set('theme', light ? 'light' : 'dark'); readColours(); draw(); blip(600); }
@@ -219,16 +491,20 @@ document.addEventListener('click', (e) => {
   else if (a === 'zoommenu') { if ($('#zmenu')) closeMenus(); else zoomMenu(); }
   else if (a === 'grid') change([{ op: 'set_grid', show: !S.doc.grid.show }], { quiet: true });
   else if (a === 'snap') change([{ op: 'set_grid', snap: !S.doc.grid.snap }], { quiet: true });
-  else if (a === 'addpage') { const r = change([{ op: 'add_page', after: S.page }]); if (r) { S.page = r.steps[0].op.id; paintChrome(); zoomFit(); } }
+  else if (a === 'addpage') { const r = change([{ op: 'add_page', after: S.page }]); if (r) { S.page = r.steps[0].op.id; S.sel.clear(); S.scope = null; paintChrome(); zoomFit(); } }
   else if (a === 'clearguides') change([{ op: 'clear_guides', page: S.page }]);
   else if (a === 'sound') { S.sound = !S.sound; store.set('sound', S.sound); paintChrome(); blip(880); }
   else if (a === 'tip') { const t = $('#tip-guides'); t.hidden = !t.hidden; b.setAttribute('aria-expanded', String(!t.hidden)); }
   else if (a === 'gp-set') setGuideFromField();
-  else if (a === 'gp-lock') { const g = page().guides.find((q) => q.id === S.sel); if (g) change([{ op: g.locked ? 'unlock_guide' : 'lock_guide', id: g.id }], { quiet: true }); blip(g && g.locked ? 500 : 300); }
-  else if (a === 'gp-del') { if (S.sel) { change([{ op: 'remove_guide', id: S.sel }]); closeGuide(); } }
+  else if (a === 'gp-lock') { const g = page().guides.find((q) => q.id === S.guide); if (g) change([{ op: g.locked ? 'unlock_guide' : 'lock_guide', id: g.id }], { quiet: true }); blip(g && g.locked ? 500 : 300); }
+  else if (a === 'gp-del') { if (S.guide) { change([{ op: 'remove_guide', id: S.guide }]); closeGuide(); } }
   else if (a === 'gp-close') closeGuide();
+  else if (a === 'layers') runAction('layers');
+  else if (a === 'leave') { S.scope = null; S.sel.clear(); paintChrome(); draw(); }
+  else if (a === 'bx-close') closeBoxCard();
+  else if (a === 'keys-close') $('#keys').hidden = true;
 });
-$('#page').addEventListener('change', (e) => { S.page = e.target.value; closeGuide(); viewChanged(); paintChrome(); });
+$('#page').addEventListener('change', (e) => { S.page = e.target.value; S.sel.clear(); S.scope = null; S.solo = null; closeGuide(); viewChanged(); paintChrome(); });
 for (const id of ['#units', '#units2']) $(id).addEventListener('change', (e) => change([{ op: 'set_units', units: e.target.value }]));
 for (const id of ['#gsize', '#gsize2']) {
   const f = $(id), commit = () => { const r = parseLength(f.value, unit()); if (r.error || !(r.mm > 0)) { f.classList.add('bad'); f.title = r.error || 'The grid size has to be more than zero.'; note(f.title); return; } f.classList.remove('bad'); if (Math.abs(r.mm - S.doc.grid.size) > 1e-12) change([{ op: 'set_grid', size: r.mm }]); else paintChrome(); };
@@ -236,18 +512,33 @@ for (const id of ['#gsize', '#gsize2']) {
 }
 $('#gevery').addEventListener('change', (e) => { const n = Number(e.target.value); if (!Number.isInteger(n)) { note('Type a whole number of cells.'); paintChrome(); return; } change([{ op: 'set_grid', every: n }]); });
 $('#gp-pos').addEventListener('keydown', (e) => { if (e.key === 'Enter') setGuideFromField(); if (e.key === 'Escape') closeGuide(); });
+for (const k of ['x', 'y', 'w', 'h']) { const f = $('#bx-' + k); f.addEventListener('change', () => boxField(k)); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { boxField(k); f.select(); } if (e.key === 'Escape') closeBoxCard(); }); }
+$('#bx-preset').addEventListener('change', (e) => { const n = selNodes()[0], p = PRESET[e.target.value]; if (!n || !p) return; if (change([{ op: 'set_box', page: S.page, id: n.id, x: n.x, y: n.y, w: p.w, h: p.h }], { quiet: true })) remember(p.id); });
+for (const id of ['#bx-gkind', '#bx-gcount', '#bx-ggutter', '#bx-gmargin', '#bx-gsize']) $(id).addEventListener('change', gridFields);
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Alt') { S.measuring = true; draw(); }
   if (e.target.matches('input,select,textarea')) return;
+  if (e.key === ' ' && !e.repeat) { S.space = true; cv.style.cursor = 'grab'; e.preventDefault(); return; }
   const mod = e.ctrlKey || e.metaKey, k = e.key;
-  if (mod && k.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
-  else if (mod && k.toLowerCase() === 'y') { e.preventDefault(); redo(); }
-  else if (e.shiftKey && (k === '!' || e.code === 'Digit1')) { e.preventDefault(); zoomFit(); }
-  else if (e.shiftKey && (k === ')' || e.code === 'Digit0')) { e.preventDefault(); S.cam = zoomTo(S.cam, S.view); viewChanged(); }
-  else if (!mod && (k === '+' || k === '=')) zoomBy(1.5);
-  else if (!mod && (k === '-' || k === '_')) zoomBy(1 / 1.5);
-  else if ((k === 'Delete' || k === 'Backspace') && S.sel) { const g = page().guides.find((q) => q.id === S.sel); if (g && !g.locked) { change([{ op: 'remove_guide', id: g.id }]); closeGuide(); } else if (g) note('That guide is locked. Unlock it first.'); }
-  else if (k === 'Escape') { closeMenus(); closeGuide(); if (!$('#sheet').hidden) $('#sheet').hidden = true; }
+  if (mod && k.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+  if (mod && k.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+  if (k.startsWith('Arrow') && S.sel.size) { // nudge: one step of the drawing unit, ten with Shift
+    e.preventDefault(); const step = { mm: 1, cm: 1, in: 25.4 / 16, pt: UNITS.pt, px: UNITS.px }[unit()] * (e.shiftKey ? 10 : 1), dx = k === 'ArrowLeft' ? -step : k === 'ArrowRight' ? step : 0, dy = k === 'ArrowUp' ? -step : k === 'ArrowDown' ? step : 0;
+    change([{ op: 'move_nodes', page: S.page, ids: [...S.sel], dx, dy }], { quiet: true, merge: 'nudge:' + [...S.sel].join() }); return;
+  }
+  if ((k === 'Delete' || k === 'Backspace') && S.guide && !S.sel.size) { const g = page().guides.find((q) => q.id === S.guide); if (g && !g.locked) { change([{ op: 'remove_guide', id: g.id }]); closeGuide(); } else if (g) note('That guide is locked. Unlock it first.'); return; }
+  if (k === 'Escape') { // the first Esc closes whatever is open on top; the next lets go of the selection, then leaves the group or frame
+    const open = $('#cmenu') || $('#zmenu') || !$('#keys').hidden || !$('#sheet').hidden || !$('#boxcard').hidden || !$('#gpop').hidden;
+    closeMenus(); closeGuide(); closeBoxCard(); $('#keys').hidden = true; $('#sheet').hidden = true;
+    if (open) { paintChrome(); draw(); return; }
+    if (S.sel.size) S.sel.clear(); else if (S.scope) { const f = find(page(), S.scope); S.sel = new Set([S.scope]); S.scope = f && f.parent ? f.parent.id : null; } if (S.tool !== 'select') setTool('select'); paintChrome(); draw(); return; }
+  if (!mod && (k === '+' || k === '=')) { zoomBy(1.5); return; }
+  if (!mod && (k === '-' || k === '_')) { zoomBy(1 / 1.5); return; }
+  const key = keyOf(e), a = ACTIONS.find((x) => x.key === key && x.when(ctx()));
+  if (a) { e.preventDefault(); a.run(ctx()); blip(760); }
 });
+document.addEventListener('keyup', (e) => { if (e.key === 'Alt') { S.measuring = false; draw(); } if (e.key === ' ') { S.space = false; cv.style.cursor = S.tool === 'hand' ? 'grab' : ''; } });
+addEventListener('blur', () => { S.space = false; S.measuring = false; });
 new ResizeObserver(() => draw()).observe(document.body);
 matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => { if (store.get('theme', null) === null) { document.body.classList.toggle('light', matchMedia('(prefers-color-scheme: light)').matches); readColours(); draw(); } });
 
@@ -262,6 +553,6 @@ async function boot() {
   readColours(); S.view = size(cv, cx);
   if (v && v.cam && [v.cam.x, v.cam.y, v.cam.z].every(Number.isFinite) && v.cam.z > 0) S.cam = v.cam; else zoomFit();
   paintChrome(); draw();
-  window.__draft = { S, H, change, undo, redo, zoomFit, toFile: () => toFile(S.doc), ready: true };
+  window.__draft = { S, H, change, undo, redo, zoomFit, runAction, setTool, toFile: () => toFile(S.doc), page, ready: true };
 }
 boot();
