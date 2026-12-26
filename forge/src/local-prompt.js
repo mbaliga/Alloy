@@ -5,14 +5,16 @@ import { readCompact, COMPACT_ANY } from './compact-words.js';
 import { compactState, floorText } from '../../packages/core/src/compact.js';
 import { pcbFromTags } from '../../packages/core/src/pcb-tags.js';
 import { portCutouts, designEnclosure } from '../../packages/core/src/assembly-design.js';
-import { planParts, findPartIn, manyParts } from './part-words.js';
+import { planParts, findPartIn, manyParts, partNames, looseName, askLoose } from './part-words.js';
 import { depthText } from '../../packages/core/src/connector-depth.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { stationsForAI, cornerEdit } from '../../packages/core/src/enclosure-stations.js';
 import { madeBodies } from '../../packages/core/src/bodies.js';
 import { partExtra, PART_CLEARANCE_MAX } from '../../packages/core/src/part-overrides.js';
-import { splitRequests, amountIn, applyChange, flat, clauseAt } from './read-words.js';
-import { readWall, readGap, cornerWords } from './case-words.js';
+import { splitRequests, amountIn, changeIn, applyChange, flat, clauseAt } from './read-words.js';
+import { plainWords, typed } from './plain-words.js'; // limits, sizes and spoken numbers in one form, before anything else reads the sentence
+import { whose } from './whose-words.js'; // a slot that is a part's opening, a size said against the board
+import { readWall, readGap, cornerWords, heldText } from './case-words.js';
 import { planBox } from './box-words.js'; // the wizard's box and lid
 import { planRemove } from './remove-words.js';
 import { planRoles } from './role-words.js';
@@ -79,6 +81,7 @@ function readCorner(t, project) {
   if (!m || /\b(?:vertical|upright)\b/.test(near) || /\b(?:lid|cap|cover)\b/.test(near)) return null;
   const { rest } = m, st = stationsForAI(project); if (!st) return { rest, say: '' };
   const a = amountIn(m.text), { at, less, round } = m, keys = /top|upper/.test(at || '') ? ['radius_top_mm'] : /bottom|lower/.test(at || '') ? ['radius_bottom_mm'] : ['radius_bottom_mm', 'radius_top_mm'], now = Math.max(...st.stations.flatMap((q) => keys.map((k) => q[k])));
+  const lim = a && changeIn(m.text), held = lim && lim.bound && applyChange(lim, now, 0) === now; if (held) return { rest, no: heldText(`The ${keys.length > 1 ? 'corners' : `${/top/.test(keys[0]) ? 'top' : 'bottom'} corners`} are`, now, lim) };
   const want = a ? a.mm : less ? Math.max(0.5, now / 2) : /\b(?:rounder|softer|more)\b/.test(m.text) ? now + 1.5 : Math.max(4, now), where = keys.length > 1 ? 'corners' : `${/top/.test(keys[0]) ? 'top' : 'bottom'} corners`;
   if (Math.abs(want - now) < 0.05 || round && want < now) return { rest, no: `The ${where} of the case are already rounded, ${+now.toFixed(2)} mm. Say "corner radius ${+want.toFixed(2)} mm" to make them exactly that.` }; // "round the edges 1 mm" never makes them sharper
   const op = { op: 'set_enclosure_stations', stations: cornerEdit(st.stations, keys, want) };
@@ -123,11 +126,18 @@ function clamshellNote(project, asm, o) {
 }
 
 /** localPlan(text, project, { bodies }) -> { ops, run, say, understood }. `bodies`: the built ones, for questions about weight and size. `run` is 'thermal' | 'thermal3d' | 'airflow' | 'structural' | null. */
-export function localPlan(text, project, ctx = {}) {
-  const num = sentenceNumbers(text); if (num.ask) return { ops: [], run: null, say: `${num.ask} Nothing changed.${RULED}`, understood: true }; text = num.text.replace(/\bsnap[- ]on(?=[- ](?:lid|cover|cap|top|case|enclosure|housing)\b)/gi, 'snap-fit'); // 2,5 mm is 2.5 mm; a snap-on lid is a snap fit, nothing on a lid
-  const r = planAll(text, project, ctx); if (ctx.nested || !project || !(r.ops || []).some((o) => RESIZES.has(o.op))) return r;
+export function localPlan(text0, project, ctx = {}) {
+  const num = sentenceNumbers(text0); if (num.ask) return { ops: [], run: null, say: `${num.ask} Nothing changed.${RULED}`, understood: true };
+  const text = (ctx.nested ? num.text : plainWords(num.text)).replace(/\bsnap[- ]on(?=[- ](?:lid|cover|cap|top|case|enclosure|housing)\b)/gi, 'snap-fit'); // 2,5 mm is 2.5 mm; a snap-on lid is a snap fit, nothing on a lid
+  const own = ctx.nested ? { text } : whose(text, project, /\b(?:board|pcb|circuit)\b/i.test(text) ? withCase(project) : project); if (own.ask) return { ops: [], run: null, say: `Nothing changed. ${own.ask}${RULED}`, understood: true };
+  let r = planAll(own.text, project, ctx); if (!ctx.nested && r.say) r = { ...r, say: typed(r.say, num.text) };
+  if (ctx.nested || !project || !(r.ops || []).some((o) => RESIZES.has(o.op))) return r;
   const P = designed(project, ...r.ops), note = P ? depthText(project, P) : '';
   return note && !r.say.includes(note) ? { ...r, say: r.say.includes(RULED) ? r.say.replace(RULED, ` ${note}${RULED}`) : `${r.say} ${note}` } : r;
+}
+/** The project with its first case, when an imported board has none yet: only then the size of the board is known. */
+function withCase(P) {
+  if (!P || compactState(P)) return P; const asset = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'); return (asset && designed(P, { op: 'design_enclosure', asset })) || P;
 }
 /** The ops that can move a wall away from the connectors behind it. */
 const RESIZES = new Set(['set_enclosure_stations', 'design_enclosure', 'set_param', 'update_feature', 'set_port', 'set_part_clearance', 'set_pcb_component']);
@@ -192,7 +202,9 @@ const PART_OP = /^(?:delete_part|set_part_role|rename_part|move_part|restore_par
 function basePlan(text, project, ctx = {}) {
   const no = new Map(), away = (c) => { if (!no.has(c)) no.set(c, project ? askedAway(c, project) : null); return no.get(c); };
   const sen = readSentence(text, (c) => !!away(c)), read = sen.dropped.map((c) => [c, away(c.trim())]);
-  const asks = read.map(([, x]) => (x ? x.ask || (sen.text && x.design) : null)).filter(Boolean), hints = read.map(([, x]) => x && x.note).filter(Boolean), dropped = read.filter(([, x]) => !x || !x.ask && !x.note && !(sen.text && x.design)).map(([c]) => c); // "don't use screws" on a case that has them asks for them to go
+  const cs0 = sen.dropped.length && sen.text && project ? compactState(project) : null, hold = cs0 ? [[/\b(?:walls?|thickness)\b/, `${cs0.wall} mm walls`], [/\b(?:clearance|gaps?|spacing)\b/, `${cs0.clearance} mm clearance`], ...(/screw/.test(cs0.feature.cap || '') ? [[/\bscrews?\b/, 'with screws']] : [])].filter(([re]) => COMPACT_ANY.test(sen.text) && !re.test(sen.text) && sen.dropped.some((c) => /\b(?:keep|leave|retain|preserve|maintain|stays?|same)\b/.test(c) && re.test(c))) : [];
+  const asks = read.filter(([c]) => !hold.some(([re]) => re.test(c))).map(([, x]) => (x ? x.ask || (sen.text && x.design) : null)).filter(Boolean), hints = read.map(([, x]) => x && x.note).filter(Boolean), dropped = read.filter(([c]) => !hold.some(([re]) => re.test(c))).filter(([, x]) => !x || !x.ask && !x.note && !(sen.text && x.design)).map(([c]) => c); // "don't use screws" on a case that has them asks for them to go
+  asks.push(...hold.map(([, say]) => say)); // "smaller, but keep the walls": a tighter case thins them, so the number they have is asked for
   if (sen.dropped.length && !sen.text && !asks.length) return { ops: [], run: null, say: `Nothing changed${hints.length ? `. ${hints.join(' ')}` : ', as you asked.'}${RULED}`, understood: true };
   const tail = (dropped.length ? ` Not used: ${quoted(dropped)}: rules only read what to change.` : '') + hints.map((x) => ` ${x}`).join('');
   const body = sen.dropped.length ? [sen.text, ...asks].filter(Boolean).join(', ') : String(text || ''), list = sen.question || !project ? [] : requests(body.replace(/^\s+|[\s.!]+$/g, ''));
@@ -354,7 +366,7 @@ function readPlan(text, project, sen, ctx) {
       if (/^(?:vents?|vent slots?|ventilation|slots|air holes?)$/.test(w)) { o.vents = false; said.push('no vents'); continue; }
       if (/^(?:patterns?|textures?|honeycomb|cells?)$/.test(w)) { o.style = 'monolith'; said.push('plain body, no pattern'); continue; }
       if (/^(?:ports?|connectors?|openings?|cutouts?)$/.test(w)) { notes.push(`I ignored "${m[0].trim()}": every edge connector gets an opening. To close one, point at it, or delete the part.`); continue; }
-      const f = findPartIn(project, w);
+      const f = findPartIn(project, w), loose = looseName(project, w); if (loose) { notes.push(askLoose(w, loose, 'remove')); continue; }
       if (f.i != null && project.assets[f.id].parts[f.i].tag === 'board') notes.push(`I ignored "${m[0].trim()}": the board cannot be left out.`);
       else if (f.i != null) { if (!pre.some((x) => x.part === f.i)) { pre.push({ op: 'delete_part', asset: f.id, part: f.i }); said.push(`without ${nice(f.name)}`); } }
       else if (f.many) notes.push(`I ignored "${m[0].trim()}": ${manyParts(w, f.many)}. Name one of them.`);

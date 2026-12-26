@@ -30,6 +30,14 @@ export function findPartIn(project, phrase) {
 }
 export const manyParts = (phrase, many) => `"${String(phrase).trim()}" fits ${many.length} parts (${many.slice(0, 4).join(', ')}${many.length > 4 ? ', …' : ''})`;
 
+// words that say what goes through a part or where it sits, never which part it is: "the power" is in USB_POWER, and is no name for it
+const LOOSE = /^(?:power|data|signals?|main|input|output|supply|ground|gnd|energy|electricity|current|charge|charging|charger|net|network|system|memory|storage|control|debug|audio|video|sound|picture|display|assumed|size|place|height|left|right|top|bottom|front|back|rear|side|upper|lower|middle|center|centre|new|old|big|small|mini|micro|zero|test|run|tv)$/;
+/** True when a phrase is only loose words and fits a part by one of them, so that part is asked about before it is taken away: "remove the power". */
+export function looseName(project, phrase) {
+  const w = nameWords(phrase), f = w.length && !w.some((x) => kindOnly(x)) ? findPartIn(project, phrase) : { none: true }; return f.i != null && f.how !== 'exact' && w.every((x) => LOOSE.test(x)) ? f : null;
+}
+export const askLoose = (phrase, f, how = 'delete') => `Do you mean the part ${f.name}? "${flat(phrase)}" is only one word of its name, so nothing was removed. Say "${how} ${f.name}" to take it away.`;
+
 /** planParts(text, project, sel) -> { ops, run: null, say, understood } | null. sel = { id, i } of the selected part. */
 export function planParts(text, project, sel = partSelection.cur) {
   const out = plan(text, project, sel); return out === NONE ? null : out;
@@ -79,6 +87,7 @@ function plan(text, project, sel) {
     return reply([{ op: 'move_part', asset: id, part: target, [dir.key]: dir.sign * amount }], `Moving "${a.parts[target].name}" ${amount} mm ${dir.word}.`);
   }
   if (/^(?:the |my )?(?:case|enclosure|housing|shell|box|lid|cap|cover)$/.test(rest) && findNamed(a.parts.map((p) => ({ name: p.name })), rest).how !== 'exact') return NONE; // a body of the case, not a part of the board
+  const loose = verb === 'delete' && !thisWord ? looseName(project, flat(mask.back(rest))) : null; if (loose) return { ops: [], run: null, understood: true, say: `Nothing changed. ${askLoose(mask.back(rest), loose)}${tail}` };
   const r = pick(rest); if (r.say) return r.say; target = r.i;
   const nm = a.parts[target].name;
   if (verb === 'delete') return reply([{ op: 'delete_part', asset: id, part: target }], `Deleting "${nm}" from the assembly (undo brings it back).`);

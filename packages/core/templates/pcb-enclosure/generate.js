@@ -296,6 +296,18 @@ function cradleOffcutsGone(k, shell, cradles) {
   return keep.length === list.length ? shell : keep.length === 1 ? keep[0] : k.fuseAll(keep);
 }
 /**
+ * A part that ends in the wall of a sleeve goes in along a slot. The slot is cut with every other cavity as one shape, and joining dozens of boxes that nearly touch can lose
+ * one of them without an error. So each slot is looked at once the shell is cut, and one that is still filled is cut again by itself.
+ */
+function waysOpen(k, shell, pcb, enc, ref) {
+  for (const c of pcb.components || []) {
+    if (!c.slot || c.insert !== 'rear' || c.kind === 'cylinder') continue;
+    const [x0, , y0, y1, z0, z1] = componentBox(c), cc = enc.clearance * (CLEARANCE_CLASS[c.clearance || 'normal'] ?? 1) + partExtra(pcb, c), left = () => { const x = shell.intersect(k.box(x0, ref.xRear - 0.05, y0, y1, z0, z1)); return x.solids.length ? k.volume(x) : 0; };
+    for (const grow of [cc + 0.02, cc + 0.05]) if (left() > 0.05) shell = shell.cut(k.box(x0 - grow, ref.xRear + REAR_OVERRUN + 1, y0 - grow, y1 + grow, z0 - grow, z1 + grow)); else break;
+  }
+  return shell;
+}
+/**
  * @returns {{ shell, cap, outer, keepouts, xFront, xRear, stations, warnings, timings }}
  */
 export function generateEnclosure(k, pcb, enc, ctx = {}) {
@@ -333,7 +345,7 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
   let bound = null; try { const bb = k.bounds(shell); bound = [bb.min[0], bb.max[0], bb.min[1], bb.max[1], bb.min[2], bb.max[2]]; } catch (_) { bound = null; }
   shell = stage('subtract void', () => shell.cut(voidS));
   const cavity = stage('cavity shapes', () => k.fuseAll(cavityShapes(k, pcb, enc, ref, bound, warn)));
-  shell = stage('subtract cavity', () => shell.cut(cavity));
+  shell = stage('subtract cavity', () => waysOpen(k, shell.cut(cavity), pcb, enc, ref));
 
   let cells = null;
   if (style === 'cell') {

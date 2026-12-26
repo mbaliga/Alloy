@@ -2,7 +2,7 @@
 import { bytesToB64 } from './b64.js';
 import { readAssembly, assemblyFromMeshes, previewCache, STEP_OPTS } from './assembly.js';
 import { NEEDS_FILE, friendly } from './offline-msg.js';
-import { solidsOf } from './shells.js';
+import { solidsOf, sharedMesh } from './shells.js';
 
 export function toSTL(bodies) {
   let n = 0;
@@ -39,9 +39,8 @@ export function toOBJ(bodies) {
   let s = '# Alloy Forge\n', off = 1;
   for (const b of bodies) {
     s += `o ${b.name}\n`;
-    const p = b.mesh.pos;
+    const { pos: p, idx: ix } = sharedMesh(b.mesh.pos, b.mesh.idx); // an edge in this file is two vertex numbers, so the faces have to share them
     for (let i = 0; i < p.length; i += 3) s += `v ${p[i]} ${p[i + 1]} ${p[i + 2]}\n`;
-    const ix = b.mesh.idx;
     for (let i = 0; i < ix.length; i += 3) s += `f ${ix[i] + off} ${ix[i + 1] + off} ${ix[i + 2] + off}\n`;
     off += p.length / 3;
   }

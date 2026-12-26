@@ -51,3 +51,9 @@ export async function syntheticDeviceStep(R, opts) {
   const w = process.stdout.write; process.stdout.write = () => true;
   try { return new Uint8Array(await R.exportSTEP(syntheticDevice(R, opts)).arrayBuffer()); } finally { process.stdout.write = w; }
 }
+/** The same device without the B-rep kernel or a STEP file: the meshes of its boxes from Manifold, read as an assembly. For tests on the stand-in kernel. */
+export function syntheticDeviceAsset({ Manifold }, fromMeshes, opts) {
+  const S = (m) => ({ m, translate: (x, y, z) => S(m.translate([x, y, z])), cut: (b) => S(m.subtract(b.m)), intersect: (b) => S(m.intersect(b.m)), rotate: (deg, c, axis) => S(m.rotate(axis.map((v) => v * deg))) });
+  const R = { makeBaseBox: (x, y, z) => S(Manifold.cube([x, y, z]).translate([-x / 2, -y / 2, 0])) };
+  return fromMeshes(syntheticDevice(R, opts).map(({ name, shape }) => { const g = shape.m.getMesh(); return { name, attributes: { position: { array: g.vertProperties } }, index: { array: g.triVerts } }; }), null, 'device').asset;
+}

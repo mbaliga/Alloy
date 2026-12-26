@@ -97,7 +97,7 @@ const DOWN = /^(?:shorter|narrower|lower|flatter)$/;
 export function sizesIn(text) {
   let t = text; const out = [], take = (m, list) => { t = t.slice(0, m.index) + ' '.repeat(m[0].length) + t.slice(m.index + m[0].length); for (const s of list) out.push({ ...s, text: m[0], index: m.index }); };
   const times = '\\s*(?:x|by|×)\\s*'; let m;
-  if ((m = new RegExp(`${M}${times}${M}(?:${times}${M})?`).exec(t))) take(m, [m[1], m[2], m[3]].map((v, i) => v && { axis: ['length', 'width', 'height'][i], how: 'set', mm: +v, bound: null }).filter(Boolean));
+  if ((m = new RegExp(`${LIM}${M}${times}${M}(?:${times}${M})?`).exec(t))) take(m, [m[2], m[3], m[4]].map((v, i) => v && { axis: ['length', 'width', 'height'][i], how: 'set', mm: +v, bound: bnd(m[1]), row: true }).filter(Boolean));
   const rules = [
     [`\\b(add|take|cut|trim|remove)\\s+(?:another\\s+|an extra\\s+)?${M}\\s+(?:more\\s+)?(?:to|from|off|on)\\s+(?:the\\s+|its\\s+)?(?:overall\\s+|total\\s+)?(${NOUN})\\b`, (q) => ({ axis: axisOf(q[3]), how: 'by', mm: (q[1] === 'add' ? 1 : -1) * q[2] })],
     [`\\b(increase|raise|grow|extend|stretch|decrease|reduce|lower|shrink|cut|shorten|lengthen|widen)\\s+(?:the\\s+|its\\s+)?(?:overall\\s+|total\\s+)?(${NOUN})(?:\\s+of\\s+(?:it|the\\s+\\w+))?\\s*(by|to)?\\s*${M}`, (q) => ({ axis: axisOf(q[2]), how: q[3] === 'to' ? 'set' : 'by', mm: q[3] === 'to' ? +q[4] : (/^(?:de|re|lo|sh|cu)/.test(q[1]) ? -1 : 1) * q[4] })],
@@ -108,8 +108,20 @@ export function sizesIn(text) {
     [`(?:\\b(maximum|max|minimum|min)\\s+)?\\b(${NOUN})\\s*(?:is|to|of|=|:|at|should be|must be)?\\s*${LIM}${M}`, (q) => ({ axis: axisOf(q[2]), how: 'set', mm: +q[4], bound: bnd(q[1] || q[3]) })],
   ];
   for (const [src, make] of rules) for (let k = 0; k < 4 && (m = new RegExp(src).exec(t)); k++) take(m, [{ bound: null, ...make(m) }]);
-  return out.sort((a, b) => a.index - b.index);
+  out.sort((a, b) => a.index - b.index);
+  // "at most 100 mm long, 60 mm wide and 30 mm high": a limit holds for every size of the list it opens
+  for (let i = 1; i < out.length; i++) { const a = out[i - 1], b = out[i]; if (a.bound && !b.bound && b.how === 'set' && !b.row && !a.row && /^\s*(?:,|and|by|x|×|&|\+)*\s*(?:and\s*)?$/.test(text.slice(a.index + a.text.length, b.index))) b.bound = a.bound; }
+  return out;
 }
+
+/** A space that has to hold a thing ("at most 100 x 60 x 30 mm") says no side of it: its largest number is for the longest side, and so on down. The list of sizesIn with the axes given out that way. */
+export function fitRow(list, size) {
+  const row = list.filter((q) => q.row && q.bound === 'most'); if (row.length < 2 || !size) return list;
+  const axes = row.map((q) => q.axis).sort((a, b) => size[b] - size[a]), mm = row.map((q) => q.mm).sort((a, b) => b - a);
+  return list.map((q) => (row.includes(q) ? { ...q, mm: mm[axes.indexOf(q.axis)] } : q));
+}
+/** "at most 90 mm" with no side named: { bound, mm, text } | null. It holds for the longest side. */
+export function limitAlone(t) { const m = new RegExp(`^\\s*(?:(?:it|this|the ${CASE}|all|everything|the whole thing)\\s+)?(at most|at least)\\s+${M}\\s*(?:in (?:any direction|total)|overall|across|big|large)?\\s*$`).exec(t); return m ? { bound: bnd(m[1]), mm: +m[2], text: m[0] } : null; }
 
 /** The sizes said of one feature (a hole, a slot, a boss, a recess), each with what it is: { pair: [a, b], wide, long, tall, thick, deep, dia, any }. `any` is a size with no word. */
 export function dimsIn(text) {

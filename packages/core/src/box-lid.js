@@ -5,7 +5,8 @@ import { makeScope } from './expr.js';
 
 const r2 = (v) => Math.round(v * 100) / 100, r1up = (v) => Math.ceil(v * 10 - 1e-6) / 10;
 export const PORT_DEPTH = 16; // mm: how far behind the wall a connector reaches (a USB-A socket), where the lip must leave room
-const MIN_POST = 0.6, MIN_BRIDGE = 0.8; // mm: the ring of plastic round a screw pilot; the strip of wall over a port
+export const MIN_WALL = 1.2; // mm: the thinnest plastic the scorecard passes (checks.js), so nothing the wizard advises is thinner
+const MIN_POST = MIN_WALL, MIN_BRIDGE = MIN_WALL; // the ring of plastic round a screw pilot; the strip of wall over a port
 const SIDE = { '-y': 'front', '+y': 'back', '-x': 'left', '+x': 'right' };
 
 /** Where a port's top and bottom are, from the floor's underside, with the lip's lower edge and the box's rim: everything in mm. */

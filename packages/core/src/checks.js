@@ -17,13 +17,13 @@
 import { bedDetail, bedState } from './bed.js';
 import { organicRows } from './organic-checks.js'; // ORGANIC
 import { bedSize } from './tokens.js';
-import { closedRow } from './box-lid.js';
+import { closedRow, MIN_WALL } from './box-lid.js';
 
 /** The reference parts something can run into: not a sketch, whose thin plate is only drawn. */
 export const solidRefs = (result) => ((result && result.refs) || []).filter((r) => !r.sketch);
 // The rays meet a mesh: on a rounded corner its flat facets lie a little inside the curve, so a wall of exactly the limit measures a few hundredths thin.
 const WALL_TOL = 0.02;
-export const DEFAULTS = { minWall: 1.2, interferenceTol: 0.05, maxWallSamples: 900, maxRayWork: 4e7 };
+export const DEFAULTS = { minWall: MIN_WALL, interferenceTol: 0.05, maxWallSamples: 900, maxRayWork: 4e7 };
 
 const r2 = (v) => Math.round(v * 100) / 100;
 

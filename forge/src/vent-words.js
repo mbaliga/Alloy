@@ -10,7 +10,9 @@ const SIZE = `${N}\\s*${LEN}\\s*(wide|long)\\b`;
 const COUNT = [new RegExp(`\\b${NUM}\\s+(?:${NEW}\\s+)?(?:(?:of the|cooling)\\s+)?(?:${N}\\s*${LEN}\\s*(?:wide|long)?\\s+)*${NOUN}`), new RegExp(`\\b${NEW}\\s+${NUM}\\s+${NOUN}`), new RegExp(`\\b${NOUN}\\s+(?:to|at)\\s+${NUM}\\b(?!\\s*(?:%|x\\b|${LEN}\\b))`)];
 const r2 = (v) => Math.round(v * 100) / 100, S = (v) => String(r2(v)), list = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}` : a[0]);
 
-const countIn = (t) => { for (const re of COUNT) { const m = re.exec(t); if (m) return { n: WORDS[m[1]] || +m[1], said: m[0] }; } return null; };
+/** "at most" or "at least" right before a number: 'most' | 'least' | null. */
+export const limitBefore = (t, i) => { const m = /\bat (most|least)\s+$/.exec(t.slice(0, i)); return m ? m[1] : null; }, limited = (bound, now, to) => (bound === 'most' ? Math.min(now, to) : bound === 'least' ? Math.max(now, to) : to);
+const countIn = (t) => { for (const re of COUNT) { const m = re.exec(t); if (m) return { n: WORDS[m[1]] || +m[1], said: m[0], bound: limitBefore(t, m.index) }; } return null; };
 /** The count of vents a sentence names, or null. */
 export const ventCount = (t) => (countIn(t) || { n: null }).n;
 
@@ -32,8 +34,8 @@ export function sizesRound(t, i, noun) {
 export function ventSizes(t) {
   const out = { words: [] }, noun = new RegExp(`\\b${NOUN}`).exec(t);
   for (const m of t.matchAll(new RegExp(SIZE, 'g'))) {
-    if (!noun || (m.index < noun.index && !new RegExp(`^(?:\\s*(?:,|and|x)?\\s*${SIZE})*\\s*${NOUN}`).test(t.slice(m.index + m[0].length)))) continue; out[m[3]] = TO_MM(m[1], m[2]); out.words.push(m[0].trim()); }
-  if (out.wide == null) { const m = new RegExp(`${N}\\s*${LEN}\\s+${NOUN}`).exec(t); if (m) { out.wide = TO_MM(m[1], m[2]); out.words.push(`${m[1]} ${m[2]}`); } }
+    if (!noun || (m.index < noun.index && !new RegExp(`^(?:\\s*(?:,|and|x)?\\s*${SIZE})*\\s*${NOUN}`).test(t.slice(m.index + m[0].length)))) continue; out[m[3]] = TO_MM(m[1], m[2]); out[`${m[3]}Bound`] = limitBefore(t, m.index); out.words.push(m[0].trim()); }
+  if (out.wide == null) { const m = new RegExp(`${N}\\s*${LEN}\\s+${NOUN}`).exec(t); if (m) { out.wide = TO_MM(m[1], m[2]); out.words.push(`${m[1]} ${m[2]}`); out.wideBound = limitBefore(t, m.index); } }
   return out;
 }
 
@@ -55,7 +57,7 @@ export function ventEdit(t, P, { rows, focus }) {
   if (count != null) {
     if (count < 1) return null;
     for (const { f } of on) {
-      const n0 = Math.max(1, Math.round(fieldValue(P, f.patN, 1))), want = more ? n0 + count : count, d = want - n0; if (!d) { notes.push(`"${f.name}" has ${n0} slots already.`); continue; }
+      const n0 = Math.max(1, Math.round(fieldValue(P, f.patN, 1))), lim = (countIn(t) || {}).bound, want = more ? n0 + count : limited(lim, n0, count), d = want - n0; if (!d) { notes.push(`"${f.name}" has ${n0} slots${lim && n0 !== count ? `, ${lim === 'most' ? 'within' : 'at least'} the ${count} asked` : ' already'}.`); continue; }
       const r = focus(`add ${Math.abs(d)} ${d > 0 ? 'more' : 'fewer'} vents`, { kind: 'body', name: f.body }, P), op = r && (r.ops || []).find((o) => o.id === f.id), n1 = op ? +op.set.patN : n0;
       if (op) { ops.push(op); said.push(`"${f.name}": ${n0} → ${n1} slots`); }
       if (n1 !== want) full.push({ name: f.name, n0, n1 });
@@ -65,13 +67,14 @@ export function ventEdit(t, P, { rows, focus }) {
   if (more && size.words.length) notes.push(`The slots of a row share one size, so ${list(size.words.map((w) => `"${w}"`))} ${size.words.length > 1 ? 'were' : 'was'} not used. To size every slot, say "make the vents ${size.words[0].replace(/\s*(?:wide|long)$/, '')} ${/long$/.test(size.words[0]) ? 'long' : 'wide'}".`);
   else if (size.wide != null || size.long != null) {
     const most = r2(Math.min(...on.map(({ f }) => Math.abs(fieldValue(P, f.patD[0], 4.6)))) - 0.8), cs = caseSize(P), room = cs ? Math.floor(cs.width - 6) : 60, set = {};
-    if (size.wide != null) { if (size.wide >= 0.4 && size.wide <= most) set.width = S(size.wide); else notes.push(`Vents can be 0.4 to ${S(most)} mm wide at this spacing. Their width stays.`); }
+    const wide0 = Math.max(...on.map(({ f }) => +fieldValue(P, f.width, 2.4))), long0 = Math.max(...on.map(({ f }) => +fieldValue(P, f.length, 16))), stays = (k, now, to, b) => b && limited(b, now, to) === now && !!notes.push(`The vents are ${S(now)} mm ${k}, ${b === 'most' ? 'within' : 'at least'} the ${S(to)} mm asked, so that stays.`);
+    if (size.wide != null && !stays('wide', wide0, size.wide, size.wideBound)) { if (size.wide >= 0.4 && size.wide <= most) set.width = S(size.wide); else notes.push(`Vents can be 0.4 to ${S(most)} mm wide at this spacing. Their width stays.`); }
     const w = Math.max(...on.map(({ f }) => +(set.width ?? fieldValue(P, f.width, 2.4)))), least = Math.max(3, r2(w + 0.5));
-    if (size.long != null) { if (size.long >= least && size.long <= room) set.length = S(size.long); else notes.push(`Vents can be ${S(least)} to ${room} mm long on this case. Their length stays.`); }
+    if (size.long != null && !stays('long', long0, size.long, size.longBound)) { if (size.long >= least && size.long <= room) set.length = S(size.long); else notes.push(`Vents can be ${S(least)} to ${room} mm long on this case. Their length stays.`); }
     if (Object.keys(set).length) { for (const { f } of on) ops.push({ op: 'update_feature', id: f.id, set: { ...set } }); said.push(`vents ${[set.width && `${set.width} mm wide`, set.length && `${set.length} mm long`].filter(Boolean).join(' and ')}`); }
   }
   // what is left of the piece once the count, the sizes, the side and the words for doing it are out: "in 2 rows" is said back as not used
   let rest = t; for (const w of [(countIn(t) || {}).said, ...size.words, side && side[0]]) if (w) rest = rest.replace(w, ' ');
-  rest = rest.replace(/\b(?:on |in |at )?(?:both|each|every)(?: (?:sides?|rows?))?\b|\btop and bottom\b/g, ' ').replace(new RegExp(`\\b(?:add|plus|set|make|give|put|cut|only|just|keep|want|need|have|reduce|increase|change|to|it|the|a|an|of|and|with|please|row|wide|long|${NEW.slice(3, -1)}|vents?|vent|slots?|ventilation|air holes?)\\b`, 'g'), ' ');
+  rest = rest.replace(/\b(?:on |in |at )?(?:both|each|every)(?: (?:sides?|rows?))?\b|\btop and bottom\b/g, ' ').replace(new RegExp(`\\b(?:add|plus|set|make|give|put|cut|only|just|keep|want|need|have|reduce|increase|change|to|it|the|a|an|of|and|with|please|row|wide|long|at|most|least|${NEW.slice(3, -1)}|vents?|vent|slots?|ventilation|air holes?)\\b`, 'g'), ' ');
   return ops.length ? { ops, said, notes, rest } : { why: notes.join(' ') || 'The vents are that way already.' };
 }

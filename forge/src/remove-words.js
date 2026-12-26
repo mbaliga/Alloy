@@ -4,7 +4,7 @@ import { applyOps } from '../../packages/core/src/model.js';
 import { madeBodies } from '../../packages/core/src/bodies.js';
 import { autoRows } from '../../packages/core/src/vent-rows.js';
 import { REMOVE, CASE, findNamed, flat, nameWords, sideOf, sideWord, frameOfProject } from './read-words.js';
-import { findPartIn, manyParts } from './part-words.js';
+import { findPartIn, manyParts, looseName, askLoose } from './part-words.js';
 
 const encOf = (P) => (P.features || []).find((f) => f.type === 'enclosure' && !f.suppressed);
 const plainErr = (e) => String(e.message || e).replace(/ — .*$/, '');
@@ -35,7 +35,7 @@ export function planRemove(text, P, { inCase = [], focus = null } = {}) {
   const pieces = obj.split(/\s*,\s*(?:and\s+)?(?:the\s+)?|\s+and\s+(?:the\s+)?/).filter(Boolean);
   if (pieces.length > 1 && pieces.length < 7) { // "delete the hdmi and the usb data port"
     const rs = pieces.map((x) => planRemove(`remove ${x}`, P, { inCase, focus })), out = { ops: [], said: [], notes: [] };
-    rs.forEach((r, i) => { const f = !r && findPartIn(P, pieces[i]); if (f && f.i != null) { out.ops.push({ op: 'delete_part', asset: f.id, part: f.i }); out.said.push(`deleted ${f.name}`); } else if (f && f.many) out.notes.push(`${manyParts(pieces[i], f.many)}, so none of them was deleted.`); else if (!r || r.rewrite) out.notes.push(`There is no "${pieces[i]}" here.`); else { out.ops.push(...r.ops); out.said.push(...r.said); out.notes.push(...r.notes); } });
+    rs.forEach((r, i) => { const f = !r && findPartIn(P, pieces[i]), loose = f && looseName(P, pieces[i]); if (loose) out.notes.push(askLoose(pieces[i], loose)); else if (f && f.i != null) { out.ops.push({ op: 'delete_part', asset: f.id, part: f.i }); out.said.push(`deleted ${f.name}`); } else if (f && f.many) out.notes.push(`${manyParts(pieces[i], f.many)}, so none of them was deleted.`); else if (!r || r.rewrite) out.notes.push(`There is no "${pieces[i]}" here.`); else { out.ops.push(...r.ops); out.said.push(...r.said); out.notes.push(...r.notes); } });
     if (out.ops.length) out.notes = out.notes.map((n) => n.replace(/, so nothing was removed/, '').replace(/ Nothing was changed\./, ''));
     return out;
   }

@@ -387,7 +387,7 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
  * What stands in the way of parts that move in a straight line: each part is run out from its place along `dir` to `end` and measured against the body. A part
  * whose run lies inside one that is already clear needs no boolean of its own. `ways` = [[body, dir, end], ...]; returns { bad: [{ name, v, at }], unm }.
  */
-function sweptThrough(k, parts, ways) {
+export function sweptThrough(k, parts, ways) {
   const bad = [], inside = (b, q) => [0, 1, 2].every((a) => b[2 * a] >= q[2 * a] - 1e-9 && b[2 * a + 1] <= q[2 * a + 1] + 1e-9);
   try {
     ways.forEach(([body, dir, end], at) => {
@@ -396,7 +396,9 @@ function sweptThrough(k, parts, ways) {
       const run = parts.map((c) => { const b = boxOf(c).slice(); b[2 * a + (up ? 1 : 0)] = up ? Math.max(b[2 * a + 1], end) : Math.min(b[2 * a], end); return { c, b, v: (b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4]) }; }).sort((p, q) => q.v - p.v);
       for (const { c, b } of run) {
         if (clear.some((q) => inside(b, q))) continue;
-        const v = overlapVol(k, sweepOf(k, c, a, b), body);
+        let v = overlapVol(k, sweepOf(k, c, a, b), body);
+        // a run that shares a face with the body can be measured wrong, so something in the way is measured twice more, a hair further in: the middle of the three counts
+        if (v > OVERLAP_TOL) v = [v, ...[0.01, 0.02].map((h) => overlapVol(k, sweepOf(k, c, a, b.map((q, i) => (i % 2 ? q - h : q + h))), body))].sort((p, q) => p - q)[1];
         if (v > OVERLAP_TOL) bad.push({ name: c.name, v, at }); else if (!c.outline && c.kind !== 'cylinder') clear.push(b);
       }
     });

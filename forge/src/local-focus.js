@@ -11,8 +11,9 @@
 // request that would change nothing says "Nothing changed: ...". Pure functions; Node-testable.
 import { an } from '../../packages/core/src/article.js';
 import { sentenceNumbers } from '../../packages/core/src/numbers.js';
+import { plainWords } from './plain-words.js'; // limits, sizes and spoken numbers in one form
 import { splitRequests, asksAt, flat, N, inMm, dimsIn, sizesIn, changeIn, applyChange, amountIn, maskNames } from './read-words.js';
-import { unreadWords } from './direct-words.js';
+import { unreadWords, readSentence, asksToKeep } from './direct-words.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { depthText } from '../../packages/core/src/connector-depth.js';
 import { coveredText, beforeCuts } from '../../packages/core/src/vents.js';
@@ -22,7 +23,7 @@ import { fieldValue } from '../../packages/core/src/expr.js';
 import { localPlan } from './local-prompt.js';
 import { planMeaning } from './meaning-words.js'; // E7
 import { portCutouts } from '../../packages/core/src/assembly-design.js';
-import { readWall } from './case-words.js';
+import { readWall, heldText } from './case-words.js';
 import { headDepth, headCone } from '../../packages/core/src/hole-types.js';
 import { topBody } from '../../packages/core/src/meaning-types.js';
 import { openingsOf, nearestOpening, nearestOpenings, sizeNote, boxSize } from './focus-open.js';
@@ -216,7 +217,7 @@ function spare(left, used, also) {
   const nums = [...left.matchAll(new RegExp(`(?<![\\w.])${N}(?:\\s*mm\\b)?`, 'g'))].filter((q) => !used.some((u) => Math.abs(u - q[1]) < 1e-6)).map((q) => q[0].trim());
   return [...nums, ...unreadWords(left.replace(new RegExp(`(?<![\\w.])${N}(?:\\s*mm\\b)?`, 'g'), ' '), TOLD).filter((w) => !also || !also.test(w))];
 }
-const TOLD_PART = /^(?:openings?|ports?|connectors?|sockets?|plugs?|room|clearance|space|spacing|gap|breathing|roomier|looser|tighter|snug|snugger|fit|bigger|restore|reopen|re-open|bring|back|reset|remove|delete|close|seal|fill|block|get|rid|no|without|move|shift|nudge|slide|push|raise|lower|drop|offset|down|above|hide|unhide|reveal|rename|component|chip|pcb|everything|inside|sturdier|slimmer|lighter|heavier|by|fewer|cool\w*|hot\w*|warm|run|runs|gets|overheat\w*|fix|temperature|heats?|further|away|forward\w*|backward\w*|upward\w*|downward\w*|rear|snugly|undo|open|less|total|default)$/;
+const TOLD_PART = /^(?:at|most|least|openings?|ports?|connectors?|sockets?|plugs?|room|clearance|space|spacing|gap|breathing|roomier|looser|tighter|snug|snugger|fit|bigger|restore|reopen|re-open|bring|back|reset|remove|delete|close|seal|fill|block|get|rid|no|without|move|shift|nudge|slide|push|raise|lower|drop|offset|down|above|hide|unhide|reveal|rename|component|chip|pcb|everything|inside|sturdier|slimmer|lighter|heavier|by|fewer|cool\w*|hot\w*|warm|run|runs|gets|overheat\w*|fix|temperature|heats?|further|away|forward\w*|backward\w*|upward\w*|downward\w*|rear|snugly|undo|open|less|total|default)$/;
 const quoted = (l) => l.map((w) => `"${w}"`).join(', ');
 /** A plan with what it did not use said after it. */
 const withSpare = (r, left) => (left.length && r && r.ops && r.ops.length ? { ...r, say: `${r.say} Not used: ${quoted(left)}.` } : r);
@@ -241,7 +242,7 @@ function resizeNear(t, q, x) {
       if (q.square && c.how === 'set') keys.splice(0, 9, 'w', 'h');
       for (const k of keys) put(k, applyChange(c, now(k), 0.5));
       if (c.mm != null) used.push(Math.abs(c.mm), ...(d.dia != null ? [d.dia / 2] : []));
-      if (d.dia != null && c.how === 'set') { put(F.dia || keys[0], d.dia); used.push(d.dia, d.dia / 2); }
+      if (d.dia != null && c.how === 'set' && !c.bound) { put(F.dia || keys[0], d.dia); used.push(d.dia, d.dia / 2); }
     }
   }
   for (const k of Object.keys(set)) if (+set[k] === num(x[k]) && !to) delete set[k];
@@ -459,8 +460,8 @@ function byName(raw, f, comp, project, ctx) {
 }
 /** The sizes a sentence gives an opening: [{ k: 'w' | 'h', how: 'set' | 'by', mm }]. "14 by 6 mm", "14 mm wide", "2 mm wider", and "wider" alone, which is 1 mm. "Bigger" is every side and is not here. */
 function openingSizes(t, amt) {
-  const d = dimsIn(t); if (d.pair) return [{ k: 'w', how: 'set', mm: d.pair[0] }, { k: 'h', how: 'set', mm: d.pair[1] }];
-  const side = (axis, text) => (axis === 'height' || /\bshort/.test(text) ? 'h' : 'w'), l = sizesIn(t).map((s) => ({ k: side(s.axis, s.text), how: s.how, mm: s.mm })); if (l.length) return l;
+  const d = dimsIn(t), { bound } = sizesIn(t).find((s) => s.row) || {}; if (d.pair) return [{ k: 'w', how: 'set', mm: d.pair[0], bound }, { k: 'h', how: 'set', mm: d.pair[1], bound }];
+  const side = (axis, text) => (axis === 'height' || /\bshort/.test(text) ? 'h' : 'w'), l = sizesIn(t).map((s) => ({ k: side(s.axis, s.text), how: s.how, mm: s.mm, bound: s.bound })); if (l.length) return l;
   const noun = /\bwidth\b/.test(t) !== /\bheight\b/.test(t) && (/\bwidth\b/.test(t) ? 'w' : 'h'); if (noun && (GROW.test(t) || SHRINK.test(t))) return [{ k: noun, how: 'by', mm: (SHRINK.test(t) ? -1 : 1) * (amt ?? 1) }];
   if (/\b(?:bigger|larger|smaller|enlarge\w*|expand|shrink\w*|snugger|tighter|increase|decrease|reduce|grow)\b/.test(t)) return [];
   const one = (k, up, down) => (up.test(t) ? [{ k, how: 'by', mm: amt ?? 1 }] : down.test(t) ? [{ k, how: 'by', mm: -(amt ?? 1) }] : []);
@@ -538,7 +539,8 @@ function planPartOwn(t, f, project, ctx, raw) {
   // room around the part
   if (ROOM.test(t) && !OPENING.test(t.replace(/\bgap\b/, ''))) {
     const c = changeIn(t); if (!(c || GROW.test(t) || SHRINK.test(t) || /\b(give|add|need|want|extra)\b/.test(t))) return help(project, f, ctx, label);
-    const have = clrOf(project) + extra0, less = c && c.how !== 'set' && applyChange(c, have, 0.5) < have || c && c.how === 'set' && c.mm < have; // "1 mm clearance" is what it ends at, "1 mm more room" is added
+    const have = clrOf(project) + extra0; if (c && c.bound && applyChange(c, have, 0) === have) return nothing(heldText(`the room around ${label} is`, have, c));
+    const less = c && c.how !== 'set' && applyChange(c, have, 0.5) < have || c && c.how === 'set' && c.mm < have; // "1 mm clearance" is what it ends at, "1 mm more room" is added
     const next = Math.max(0, Math.min(PART_CLEARANCE_MAX, r2((c ? applyChange(c, have, 0.5) : have + 0.5) - clrOf(project))));
     if (next === extra0) return nothing(less ? `${label} has no extra room to take away (the case already uses its base clearance of ${S2(clrOf(project))} mm).` : `${label} already has the most extra room I allow (${PART_CLEARANCE_MAX} mm).`);
     return plan([{ op: 'set_part_clearance', part: comp.name, mm: next }], `Room around ${label}: ${S2(clrOf(project) + extra0)} -> ${S2(clrOf(project) + next)} mm all round. Case ${S2(clrOf(project))} mm plus ${S2(next)} mm for this part. The shell steps out to keep its wall.`);
@@ -548,7 +550,7 @@ function planPartOwn(t, f, project, ctx, raw) {
   if (sized.length && open && !now.removed && (OPENING.test(t) || OPEN_NOUN.test(t) || /\b(?:it|this)\b/.test(t) || sized.every((q) => q.how === 'by'))) {
     const wide = portWide(open.dir), a = AXI[open.dir[1]], at = { w: wide, h: [0, 1, 2].find((k) => k !== a && k !== wide) }, op = { op: 'set_port', part: comp.name }, said = [], short = [];
     for (const q of sized) {
-      const k = at[q.k], part = r2(comp.box[2 * k + 1] - comp.box[2 * k]), is = r2(now.box[2 * k + 1] - now.box[2 * k]), want = q.how === 'set' ? q.mm : r2(is + q.mm), next = r2(Math.max(0, Math.min(PORT_PAD_MAX, (want - part) / 2))), word = q.k === 'w' ? ['wide', 'wider', 'narrower'] : ['tall', 'taller', 'shorter'];
+      const k = at[q.k], part = r2(comp.box[2 * k + 1] - comp.box[2 * k]), is = r2(now.box[2 * k + 1] - now.box[2 * k]), want = q.bound ? (q.bound === 'least' ? Math.max(is, q.mm) : Math.min(is, q.mm)) : q.how === 'set' ? q.mm : r2(is + q.mm), next = r2(Math.max(0, Math.min(PORT_PAD_MAX, (want - part) / 2))), word = q.k === 'w' ? ['wide', 'wider', 'narrower'] : ['tall', 'taller', 'shorter']; if (q.bound && want === is) { short.push(`the opening for ${label} is ${S2(is)} mm ${word[0]}, ${q.bound === 'most' ? 'within' : 'at least'} the ${S2(q.mm)} mm asked, so it stays`); continue; }
       if (r2(part + 2 * next) < want - 0.02) short.push(`${S2(r2(part + 2 * next))} mm ${word[0]} is the most I allow (${PORT_PAD_MAX} mm past the connector on each side), not ${S2(want)} mm`); else if (part > want + 0.02) short.push(`the connector itself is ${S2(part)} mm ${word[0]}, so its opening cannot be ${S2(want)} mm`);
       const by = r2(part + 2 * next - is); if (Math.abs(by) < 0.02) continue;
       op[q.k === 'w' ? 'pad_w' : 'pad_h'] = next; said.push(`${S2(Math.abs(by))} mm ${by > 0 ? word[1] : word[2]}`);
@@ -721,6 +723,7 @@ function planBody(t, f, project, ctx) {
   }
   if (/\b(room|clearance|space|spacing)\b/.test(t)) {
     const c = changeIn(t); if (!(c || GROW.test(t) || SHRINK.test(t) || /\b(give|add|extra)\b/.test(t))) return help(project, f, ctx, label);
+    if (c && c.bound && applyChange(c, clr0, 0) === clr0) return nothing(heldText('the room around the parts is', clr0, c));
     const goal = r2(c ? applyChange(c, clr0, 0.5) : clr0 + 0.5), next = Math.min(10, Math.max(0, goal)), less = c && next <= clr0 && !(c.how === 'by' && c.mm > 0);
     if (next === r2(clr0)) return nothing(`the room around the parts is already ${S2(clr0)} mm${less ? ', the least I set' : ', the most I set (10 mm)'}.`);
     return plan([{ op: 'design_enclosure', asset: asm, wall: wall0, clearance: next }], `Room around every part ${S2(clr0)} -> ${S2(next)} mm${next !== goal ? ` (${S2(goal)} mm is outside the 0 to 10 mm I set)` : ''}. The enclosure was rebuilt around the board; your openings and extra room are kept.`);
@@ -776,7 +779,9 @@ function coolPlan(f, project, ctx, label) {
  * with ops or with an honest message: never a silent redesign.
  */
 export function planFocus(text, focus, project, ctx = {}) {
-  const num = sentenceNumbers(text); if (num.ask) return plan([], `${num.ask} Nothing changed.`, { nochange: true }); text = num.text; // 2,5 mm is 2.5 mm
+  const num = sentenceNumbers(text); if (num.ask) return plan([], `${num.ask} Nothing changed.`, { nochange: true }); text = ctx.nested ? num.text : plainWords(num.text); // 2,5 mm is 2.5 mm
+  const kept = ctx.nested || !focus ? null : readSentence(text), others = kept && !kept.question && kept.text && kept.dropped.length && kept.dropped.every(asksToKeep); // "smaller but keep the vents": the second half asks for no change
+  if (others) { const r = planFocus(kept.text, focus, project, { ...ctx, nested: true }); return r.handled && r.say ? { ...r, say: `${r.say} Not used: ${kept.dropped.map((x) => `"${x}"`).join(', ')}: rules only read what to change.` } : r; }
   const parts = focus ? splitRequests(String(text || '').replace(/(\b(?:add|put|cut|place)\b[^,;]*?)(?:\s+and|,)\s+(?=(?:an?|some|\d+|two|three|four|five|six)\s+(?:[\w.-]+\s+){0,3}?(?:holes?|vents?|boss(?:es)?|standoffs?|ribs?|windows?|slots?|label|recess)\b)/gi, '$1 and add ')) : [];
   if (parts.length < 2) return overVents(planOne(text, focus, project, ctx), project);
   const rs = parts.map((p) => planOne(p, focus, project, ctx)); if (rs.every((x) => !x.handled)) return { handled: false };

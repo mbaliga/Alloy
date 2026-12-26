@@ -276,7 +276,7 @@
 ["case","clearance 0.5 mm on the usb",[],"","\"the usb\""],
 ["case","don't make it any wider",[],"",""],
 ["case","make it wider but not taller",[],"","Not used: \"not taller\": rules only read what to change."],
-["case","keep the size but use snap fit",[{"op":"design_enclosure","asset":"asm-starter","architecture":"snap"}],"","Not used: \"size\"."],
+["case","keep the size but use snap fit",[{"op":"design_enclosure","asset":"asm-starter","architecture":"snap"}],"","Not used: \"keep the size\""],
 ["case","use a snap fit lid instead of screws",[{"op":"design_enclosure","asset":"asm-starter","architecture":"snap"}],"",""],
 ["case","replace the screws with snaps",[{"op":"design_enclosure","asset":"asm-starter","architecture":"snap"}],"",""],
 ["case","remove the lid",[{"op":"update_feature","id":"PCB enclosure","set":{"cap":"none"}}],"",""],

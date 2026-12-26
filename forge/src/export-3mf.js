@@ -3,6 +3,7 @@
 // _rels/.rels and 3D/3dmodel.model; unit millimetre; triangles wound counter-clockwise seen from outside (positive signed volume).
 import { zipStore } from './zip-store.js';
 import { bedSize, plateSize } from '../../packages/core/src/tokens.js';
+import { sharedMesh } from '../../packages/core/src/shells.js';
 
 export { ORIENT_LABEL, largestFlatFace, resolveOrient, caseOrient } from '../../packages/core/src/print-orient.js';
 import { resolveOrient } from '../../packages/core/src/print-orient.js';
@@ -86,11 +87,11 @@ export function planPlate(bodies, project, { plate = bedSize() } = {}) {
   const warnings = [], list = [];
   for (const b of bodies) {
     if (b.ghost || !b.mesh || !b.mesh.idx.length) continue;
-    const o = resolveOrient(project, b, b.mesh);
-    list.push({ b, o, m: orientMesh(b.mesh, o.down) });
+    const o = resolveOrient(project, b, b.mesh), mesh = sharedMesh(b.mesh.pos, b.mesh.idx); // a 3MF edge is its two vertex numbers, and the B-rep kernel gives each face its own vertices
+    list.push({ b, o, mesh, m: orientMesh(mesh, o.down) });
   }
   const lay = layoutPlate(list.map((it) => ({ name: it.b.name, size: it.m.size })), plate);
-  for (const it of list) if (lay.turned.includes(it.b.name)) it.m = orientMesh(it.b.mesh, it.o.down, true); // a quarter turn, when only that makes room
+  for (const it of list) if (lay.turned.includes(it.b.name)) it.m = orientMesh(it.mesh, it.o.down, true); // a quarter turn, when only that makes room
   const objects = list.map((it) => {
     const at = lay.at[it.b.name], m = it.m, pos = new Float64Array(m.pos.length);
     for (let i = 0; i < pos.length; i += 3) { pos[i] = m.pos[i] - m.min[0] + at[0]; pos[i + 1] = m.pos[i + 1] - m.min[1] + at[1]; pos[i + 2] = m.pos[i + 2] - m.min[2]; }

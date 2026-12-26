@@ -3,7 +3,7 @@
 // when a name fits more than one thing it says so and does nothing. Returns null when the words are not about roles (the other rules then get them).
 import { findFamily, familiesOf, ROLE_LABEL } from '../../packages/core/src/device.js';
 import { flat, nameWords } from './read-words.js';
-import { findPartIn, manyParts } from './part-words.js';
+import { findPartIn, manyParts, looseName } from './part-words.js';
 
 const STOPW = /^(the|a|an|my|all|of|these|those|this|that|please)\s+/;
 const clean = (s) => { let x = String(s || '').trim().replace(/[.!?]+$/, '').trim(); while (STOPW.test(x)) x = x.replace(STOPW, ''); return x.trim(); };
@@ -25,6 +25,7 @@ export function planRoles(text, project) {
   for (const [re, r] of RULES) { const m = t.match(re); if (m) { role = r; phrase = clean(m[1]); break; } }
   if (!role || !phrase || phrase.split(' ').length > 6) return null;
   const id = ids[ids.length - 1], a = project.assets[id], tail = ' (Read by rules: no AI model was used.)';
+  const loose = looseName(project, phrase); if (loose) return { ops: [], run: null, understood: true, say: `Nothing changed. Do you mean the part ${loose.name}? "${phrase}" is only one word of its name. Say it with the whole name.${tail}` };
   let op, what;
   const p = findPartIn(project, phrase), byPart = () => { op = { op: 'set_part_role', asset: id, part: p.i, role }; what = `"${p.name}"`; };
   const ask = (names) => ({ ops: [], run: null, understood: true, say: `Nothing changed: ${manyParts(phrase, names)}. Name one of them.${tail}` });
