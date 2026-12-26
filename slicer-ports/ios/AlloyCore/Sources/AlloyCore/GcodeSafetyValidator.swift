@@ -187,6 +187,12 @@ public enum GcodeSafetyValidator {
         private let fullLine: Double
         /// Plastic for each millimetre of path, in squares of the nozzle: a normal line is about half of one, a purge line many.
         private static let mostInAll = 5.0, mostInOneMove = 20.0
+        /// Filament that may come out while the nozzle stands still over a print, beyond what was pulled back before: a drop, and no more.
+        private static let mostInOneSpotMm = 10.0
+        /// The same while it is held well clear of the print, where some files prime again after a pause.
+        private static let mostInTheAirMm = 100.0, clearOfThePrintMm = 2.0
+        /// Filament that was pulled back and is still to be pushed forward again, and what came out in one spot beyond that.
+        private var pulled = 0.0, blob = 0.0
         /// `lastPrintZ` is the height of the last line on the plate; NaN until there is one. What is laid down beside the plate before that is purged.
         private var printsCold = false, lastPrintZ = Double.nan, dragged = 0.0, airLine = 0
         /// How much higher than the first layer the first line may lie: no more than what rounding makes of it.
@@ -326,16 +332,16 @@ public enum GcodeSafetyValidator {
                 var filament = 0.0
                 // An arc without X and Y is a whole turn.
                 let turns = (code == "G2" || code == "G3") && !GcodeScan.axisMatches(line, letters: Scanner.arcLetters).isEmpty
-                if turns || GcodeScan.hasPrefixedParameter(line, letters: Scanner.xyLetters),
-                   let et = GcodeScan.prefixedParameter(line, letters: Scanner.eLetters),
-                   let ev = Double(et) {
+                let travels = turns || GcodeScan.hasPrefixedParameter(line, letters: Scanner.xyLetters)
+                if let et = GcodeScan.prefixedParameter(line, letters: Scanner.eLetters), let ev = Double(et) {
                     filament = absoluteE ? ev - e : ev
-                    prints = absoluteE ? ev > e : ev > 0
-                    if ev > 0 { hasPrintableMotion = true }
+                    prints = travels && (absoluteE ? ev > e : ev > 0)
+                    if travels && ev > 0 { hasPrintableMotion = true }
                 }
                 let fromX = x, fromY = y
                 if strict != nil {
                     updatePosition(line, reset: false, arc: code == "G2" || code == "G3", ccw: code == "G3", prints: prints)
+                    checkSpot(filament)
                     if prints {
                         if !homedZ && unhomedLine == 0 { unhomedLine = lineNumber }
                         checkHeat()
@@ -407,6 +413,21 @@ public enum GcodeSafetyValidator {
             if floods || filament <= 5 || filament <= moved * fullLine * Scanner.mostInOneMove { return }
             floods = true
             addError("G-code extrudes far more plastic than its line can hold at line \(lineNumber)")
+        }
+
+        /// What comes out while the head stands still. Before the first line and beside the plate it is purged.
+        private func checkSpot(_ given: Double) {
+            guard let cfg = strict else { return }
+            let filament = given * flow
+            if moved > 1 { blob = 0 }
+            if filament < 0 { pulled -= filament; return }
+            let extra = max(0, filament - pulled)
+            pulled = max(0, pulled - filament)
+            if moved > 0.001 || lastPrintZ.isNaN || outsideBed(x, y, 0.5, cfg) { return }
+            blob += extra
+            if floods || blob <= (z > lastPrintZ + Scanner.clearOfThePrintMm ? Scanner.mostInTheAirMm : Scanner.mostInOneSpotMm) { return }
+            floods = true
+            addError("G-code lays a blob of plastic in one spot at line \(lineNumber)")
         }
 
         private func updatePosition(_ line: [UInt16], reset: Bool, arc: Bool, ccw: Bool, prints: Bool) {

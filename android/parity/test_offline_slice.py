@@ -133,7 +133,7 @@ class OfflineSliceTest(unittest.TestCase):
 
     def test_the_package_names_the_chosen_plate_and_the_file_says_what_it_is(self):
         for chosen, name in [("Cool Plate", "cool_plate"), ("Textured PEI Plate", "textured_plate"), ("Engineering Plate", "eng_plate"),
-                             ("Hot Plate", "hot_plate"), ("SuperTack Plate", "supertack_plate")]:
+                             ("Hot Plate", "hot_plate"), ("Textured Cool Plate", "textured_cool_plate"), ("SuperTack Plate", "supertack_plate")]:
             self.assertEqual(json.loads(self.run_check("package", chosen))["bed_type"], name)
         self.assertEqual(json.loads(self.run_check("package"))["bed_type"], "hot_plate")
         self.assertEqual(self.run_check("name"), "cube-plate-1 NOT FOR PRINTING.gcode.3mf")

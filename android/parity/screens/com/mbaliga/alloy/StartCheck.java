@@ -7,7 +7,10 @@ import android.content.Intent;
 import android.content.res.Resources;
 import android.net.Uri;
 import android.os.Handler;
+import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 
 import java.io.File;
 import java.lang.reflect.Field;
@@ -31,6 +34,7 @@ public final class StartCheck {
         try {
             anEmptyPlateStaysEmpty(new File(args[0], "empty"));
             aSharedFileCanTakeANewPlate(new File(args[0], "shared"));
+            aSketchTakesOneMorePoint(new File(args[0], "sketch"));
             aSharedFileWaitsForTheSlice(new File(args[0], "slicing"));
         } catch (Throwable error) {
             error.printStackTrace();
@@ -93,6 +97,31 @@ public final class StartCheck {
         start(new Intent(Intent.ACTION_VIEW, file("cube.stl", 10)));
         press("Use a new plate");
         same("[block.stl][cube.stl]", names(), "a new plate for a shared file");
+    }
+
+    private static void aSketchTakesOneMorePoint(File place) throws Exception {
+        phone(place);
+        start(null);
+        call("createPlate");
+        settle();
+        call("showSketchExtrusion");
+        EditText sketch = fields().get(0);
+        sketch.type("\n-30,0");
+        press("Create");
+        MeshModel made = (MeshModel) get("model");
+        same(50f, made == null ? null : made.maxX - made.minX, "a sketch with a fifth point on a line of its own");
+    }
+
+    /** The fields of the dialog that was opened last. */
+    private static List<EditText> fields() {
+        ArrayList<EditText> found = new ArrayList<>();
+        collect(Dialog.OPENED.get(Dialog.OPENED.size() - 1).content(), found);
+        return found;
+    }
+
+    private static void collect(View view, List<EditText> into) {
+        if (view instanceof EditText) into.add((EditText) view);
+        if (view instanceof ViewGroup) for (int index = 0; index < ((ViewGroup) view).getChildCount(); index++) collect(((ViewGroup) view).getChildAt(index), into);
     }
 
     private static void aSharedFileWaitsForTheSlice(File place) throws Exception {

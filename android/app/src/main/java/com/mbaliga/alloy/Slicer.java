@@ -258,8 +258,8 @@ public final class Slicer {
     }
 
     private static boolean touchesThePlate(MeshModel mesh, Config config) {
-        LayerOutline outline = new Cuts(mesh, new float[]{plane(mesh, 0, config)}).outline(0, 0f, 0f);
-        return outline.closed ? !outline.edge(config.perimeters, config.nozzle).isEmpty() : !outline.isEmpty();
+        LayerOutline outline = new Cuts(mesh, new float[]{plane(mesh, 0, config)}).outline(0, config.bedX / 2f - (mesh.minX + mesh.maxX) / 2f, config.bedY / 2f - (mesh.minY + mesh.maxY) / 2f);
+        return outline.closed ? !outline.walls(config.perimeters, config.nozzle).lines.isEmpty() : !outline.isEmpty();
     }
 
     /** Where a layer is cut: halfway up, but never above the model. */

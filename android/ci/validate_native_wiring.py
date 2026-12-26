@@ -328,6 +328,8 @@ def main() -> None:
         "hot_plate_temp_initial_layer",
         "supertack_plate_temp",
         "supertack_plate_temp_initial_layer",
+        "textured_cool_plate_temp",
+        "textured_cool_plate_temp_initial_layer",
         "textured_plate_temp",
         "textured_plate_temp_initial_layer",
         "wipe_distance",

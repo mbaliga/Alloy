@@ -175,6 +175,34 @@ public final class AppLimitsCheck {
         }
     }
 
+    /** What the review before slicing lets through is sliced, and what it stops would not be: rods that stand on an edge or a corner. */
+    static void theReviewAndTheSliceAgree() throws Exception {
+        int stopped = 0, sliced = 0;
+        for (int sides : new int[]{3, 6, 24}) for (int tilt = 1; tilt < 90; tilt += 4) for (float nozzle : new float[]{0.2f, 0.4f, 0.8f}) for (float radius : new float[]{1.3f, 3.1f}) {
+            ArrayList<Float> vertices = new ArrayList<>();
+            ArrayList<Integer> triangles = new ArrayList<>();
+            double cos = Math.cos(Math.toRadians(tilt)), sin = Math.sin(Math.toRadians(tilt));
+            for (int end = 0; end < 2; end++) for (int side = 0; side <= sides; side++) {
+                double x = side == sides ? 0 : radius * Math.cos(2 * Math.PI * side / sides), y = side == sides ? 0 : radius * Math.sin(2 * Math.PI * side / sides), z = end * 8;
+                java.util.Collections.addAll(vertices, (float) (x * cos + z * sin), (float) y, (float) (z * cos - x * sin));
+            }
+            int up = sides + 1;
+            for (int side = 0; side < sides; side++) {
+                int next = (side + 1) % sides;
+                java.util.Collections.addAll(triangles, sides, next, side, up + sides, up + side, up + next, side, next, up + next, side, up + next, up + side);
+            }
+            MeshModel rod = MeshModel.generated("rod", vertices, triangles, null);
+            Slicer.Config config = new Slicer.Config();
+            config.nozzle = nozzle;
+            config.layerHeight = config.firstLayerHeight = nozzle / 2;
+            String said = Slicer.refusal(rod, config), refused = null;
+            try { new Slicer().slice(rod, config, null); } catch (IllegalArgumentException error) { refused = error.getMessage(); }
+            require(java.util.Objects.equals(said, refused), sides + " sides at " + tilt + "°, nozzle " + nozzle + ": before “" + said + "”, then “" + refused + "”");
+            if (said == null) sliced++; else stopped++;
+        }
+        require(stopped > 20 && sliced > 100, stopped + " stopped, " + sliced + " sliced");
+    }
+
     static void tooMuchIsRefusedInWords() throws Exception {
         Slicer.Config thin = new Slicer.Config();
         thin.bedZ = 5_000f;

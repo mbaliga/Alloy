@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import hashlib
 import json
+import struct
 import sys
 import tempfile
 import unittest
@@ -54,6 +55,43 @@ class AlloyLinuxTests(unittest.TestCase):
         corners = [(x + 20 * (n & 1), y + 30 * (n >> 1 & 1), z + 10 * (n >> 2)) for n in range(8)]
         faces = ((0, 2, 3), (0, 3, 1), (4, 5, 7), (4, 7, 6), (0, 1, 5), (0, 5, 4), (2, 6, 7), (2, 7, 3), (0, 4, 6), (0, 6, 2), (1, 3, 7), (1, 7, 5))
         return [tuple(corners[n] for n in face) for face in faces]
+
+    def test_what_is_not_printed_does_not_stand_in_the_way(self) -> None:
+        def solid(low: float, high: float) -> list[tuple[tuple[float, float, float], ...]]:
+            corners = [(x, y, z) for z in (low, high) for y in (low, high) for x in (low, high)]
+            faces = [(0, 2, 1), (1, 2, 3), (4, 5, 6), (5, 7, 6), (0, 1, 4), (1, 5, 4), (2, 6, 3), (3, 6, 7), (0, 4, 2), (2, 4, 6), (1, 3, 5), (3, 7, 5)]
+            return [tuple(corners[index] for index in face) for face in faces]
+
+        def stl(facets) -> bytes:
+            return b"x".ljust(80) + struct.pack("<I", len(facets)) + b"".join(
+                struct.pack("<12fH", 0, 0, 0, *(value for corner in facet for value in corner), 0) for facet in facets)
+
+        def mesh(facets) -> str:
+            corners = [corner for facet in facets for corner in facet]
+            return ("<mesh><vertices>" + "".join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in corners) + "</vertices><triangles>"
+                    + "".join(f'<triangle v1="{index}" v2="{index + 1}" v3="{index + 2}"/>' for index in range(0, len(corners), 3)) + "</triangles></mesh>")
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "model.stl"
+            # A facet without area in the middle of the model, and a sheet beside it.
+            path.write_bytes(stl(solid(-10, 10) + [((0.0, 0.0, 0.0),) * 3]))
+            stats = inspect_model(path)
+            self.assertEqual((stats.solids, len(stats.parts), stats.size_mm), (1, 1, (20.0, 20.0, 20.0)))
+            path.write_bytes(stl(solid(-10, 10) + [((30.0, 0.0, 0.0), (40.0, 0.0, 0.0), (40.0, 10.0, 0.0))]))
+            self.assertEqual([part.size_mm for part in inspect_model(path).parts], [(20.0, 20.0, 20.0), (10.0, 10.0, 0.0)])
+            path = Path(folder) / "model.3mf"
+            for kind in ("support", "surface", "other"):
+                for items, fits in (((1, 2), True), ((2,), False)):
+                    with ZipFile(path, "w") as archive:
+                        archive.writestr("[Content_Types].xml", "<Types/>")
+                        archive.writestr("3D/3dmodel.model", '<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>'
+                                         f'<object id="1" type="model">{mesh(solid(0, 10))}</object><object id="2" type="{kind}">{mesh(solid(-30, -20))}</object></resources><build>'
+                                         + "".join(f'<item objectid="{item}"/>' for item in items) + "</build></model>")
+                    if fits:
+                        self.assertEqual(inspect_model(path).size_mm, (10.0, 10.0, 10.0))
+                    else:
+                        with self.assertRaisesRegex(AlloyError, "marked not to print"):
+                            inspect_model(path)
 
     def test_3mf_names_and_texts_may_be_written_in_every_way_the_standard_allows(self) -> None:
         corners, faces = [(n & 1, n >> 1 & 1, n >> 2) for n in range(8)], self.box(0, 0, 0)

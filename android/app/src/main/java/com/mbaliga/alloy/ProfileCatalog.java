@@ -381,6 +381,8 @@ public final class ProfileCatalog {
         double firstBedTemp = BuildPlate.temperature(nativeSettings, plate, true, (float) ofFilament.number(null, filamentFrom.firstLayerBedTemperature,
                 "first_layer_bed_temperature", "first_layer_bed_temperature_c", "hot_plate_temp_initial_layer"));
         boolean bedGiven = ofFilament.has(BuildPlate.key(plate, false)) || ofFilament.has("bed_temperature", "bed_temperature_c", "hot_plate_temp");
+        if (plate != null && BuildPlate.knownKey(plate, false) == null && !plate.trim().toLowerCase(Locale.US).startsWith("default"))
+            notes.add("Alloy does not know the plate “" + boundedText(plate, "curr_bed_type") + "”, so the bed is heated as for the hot plate. Check the bed temperature.");
         if (ofFilament.asked && !bedGiven) ofFilament.filled.add("bed temperature");
         String printerId = ownPrinter ? baseline.printerId : "bambu.imported." + slug(printerModel);
         String filamentId = "bambu.imported." + slug(filamentName);

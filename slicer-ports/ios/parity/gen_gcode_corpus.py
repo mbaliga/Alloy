@@ -128,6 +128,16 @@ for k in range(700):
     for n in range(random.randint(1,4)): ls.insert(random.randint(4,len(ls)),random.choice(place))
     ls+=random.choice([["G1 X60 Y90 E1"],["G1 X100 Y60 E2","G1 X60 Y60 E8"]])+["G90","G1 Z40 F600","M104 S0","M140 S0","M84"]
     out.append((random.choice([1,1,1,2,0]),"\n".join(ls)+"\n"))
+# Plastic pushed out while the head stands still: after pulling it back, before the first line, beside the plate, high above it and in the middle of a print.
+still=["G1 E500 F300","G1 E%s"]+["G1 E%s"]*5+["G1 Z0.4 E%s","G1 Z20","G1 Z2.1","G1 Z2.3","G0 X60.5 Y60","G0 X-13 Y60","G0 X190 Y60","G0 X60 Y60","G1 X90 Y60 E1","G1 X90 Y60 E-3","M82","M83","G92 E0","M221 S200","M221 S100"]
+for k in range(500):
+    ls=["M140 S60","M104 S220","M190 S60","M109 S220","G28","G90","M83","G1 Z0.2 F600","G0 X60 Y60 F9000","G1 X90 Y60 E1"]
+    first=random.choice([7,10,10,10,10])
+    for n in range(random.randint(1,7)):
+        l=random.choice(still)
+        ls.insert(random.randint(first,len(ls)),l.replace("%s",random.choice(["-0.8","-2","-12","-60","0.8","2","4","9.9","10","10.1","12","30","60","99","101"])))
+    ls+=["G1 X60 Y60 E1","G1 Z40 F600","M104 S0","M140 S0"]
+    out.append((random.choice([1,1,1,2,0]),"\n".join(ls)+"\n"))
 with open(sys.argv[1],"w") as f:
     for s,g in out: f.write(f"{s}\t{g.encode().hex()}\n")
 print(len(out),"cases")

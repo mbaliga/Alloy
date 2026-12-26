@@ -102,17 +102,19 @@ def _bounds(triangles: list[Triangle]) -> tuple[tuple[float, float, float], tupl
     return minimum, maximum
 
 
+def _empty(triangle: Triangle) -> bool:
+    """Whether a facet has no area."""
+    a, b, c = triangle
+    u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+    normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+    longest = max(sum(x * x for x in side) for side in (u, v, [v[i] - u[i] for i in range(3)]))
+    return sum(x * x for x in normal) <= longest * longest * 1e-12
+
+
 def _stray_facets(triangles: list[Triangle]) -> list[bool]:
     """Which facets have no area and lie outside everything that has. The app leaves them out too: some programs leave one behind at the
     origin, and it would count as the lowest point of the model although nothing is printed there."""
-    def empty(triangle: Triangle) -> bool:
-        a, b, c = triangle
-        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
-        normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
-        longest = max(sum(x * x for x in side) for side in (u, v, [v[i] - u[i] for i in range(3)]))
-        return sum(x * x for x in normal) <= longest * longest * 1e-12
-
-    flat = [empty(triangle) for triangle in triangles]
+    flat = [_empty(triangle) for triangle in triangles]
     if all(flat) or not any(flat):
         return [False] * len(triangles)
     minimum, maximum = _bounds([triangle for triangle, none in zip(triangles, flat) if not none])
@@ -126,14 +128,15 @@ def _printed(triangles: list[Triangle], named: Iterable[tuple[str, int, int]] = 
     parts = []
     for name, start, end in named:
         own = [triangle for triangle, out in zip(triangles[start:end], stray[start:end]) if not out]
-        if own:
+        if not all(_empty(triangle) for triangle in own):
             parts.append(_part_stats(name, own))
     return [triangle for triangle, out in zip(triangles, stray) if not out], parts
 
 
-def _size(minimum: tuple[float, float, float], maximum: tuple[float, float, float]) -> tuple[float, float, float]:
+def _size(minimum: tuple[float, float, float], maximum: tuple[float, float, float], part: bool = False) -> tuple[float, float, float]:
+    """How large a model is. One of its parts may be a flat sheet, the whole may not."""
     result = tuple(maximum[index] - minimum[index] for index in range(3))
-    if any(not math.isfinite(value) or value <= 0 for value in result):
+    if any(not math.isfinite(value) or value < 0 or value == 0 and not part for value in result):
         raise AlloyError("model has a zero-sized or non-finite axis")
     return tuple(round(value, 5) for value in result)
 
@@ -170,7 +173,8 @@ def _connected_groups(triangles: list[Triangle]) -> list[list[int]]:
     groups: dict[int, list[int]] = {}
     for index in range(len(triangles)):
         groups.setdefault(find(index), []).append(index)
-    return list(groups.values())
+    # A facet without area that touches nothing is no solid.
+    return [group for group in groups.values() if not all(_empty(triangles[index]) for index in group)]
 
 
 def _geometry_report(triangles: list[Triangle]) -> tuple[int, int, int, int]:
@@ -218,7 +222,7 @@ def _stats(path: Path, model_format: str, triangles: list[Triangle], parts: list
                     label = ("Box", "Lid")[index]
                 else:
                     label = f"Solid {index + 1}"
-                parts.append(PartStats(label, len(group), _size(group_minimum, group_maximum)))
+                parts.append(PartStats(label, len(group), _size(group_minimum, group_maximum, True)))
     return ModelStats(
         path=str(path),
         format=model_format,
@@ -326,7 +330,7 @@ def _obj_part_name(arguments: list[str], fallback: str, ordinal: int) -> str:
 
 def _part_stats(name: str, triangles: list[Triangle]) -> PartStats:
     minimum, maximum = _bounds(triangles)
-    return PartStats(name, len(triangles), _size(minimum, maximum))
+    return PartStats(name, len(triangles), _size(minimum, maximum, True))
 
 
 def _read_obj(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats] | None]:
@@ -575,7 +579,7 @@ def _read_model_part(path: Path, zf: ZipFile, part: str) -> tuple[dict[tuple[str
         if not triangles and not components:
             raise AlloyError(f"{path}: 3MF object {object_id} is empty")
         # What cuts a hole or keeps support away is in the file too, but it is not printed.
-        printed = element.attrib.get("type", "model") not in ("other", "support")
+        printed = element.attrib.get("type", "model") not in ("other", "support", "surface")
         objects[(part, object_id)] = _Object(name, triangles, components, printed)
     return objects, root, unit
 
@@ -645,7 +649,7 @@ def _read_3mf(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats]]
             key = (_named_part(item, model_name, names), object_id)
             item_triangles = expand(key, _placement(item, unit, path), ())
             if not item_triangles:
-                raise AlloyError(f"{path}: 3MF build item {object_id} is empty")
+                continue
             if len(all_triangles) + len(item_triangles) > MAX_TRIANGLES:
                 raise AlloyError(f"{path}: exceeds the supported triangle count")
             all_triangles.extend(item_triangles)

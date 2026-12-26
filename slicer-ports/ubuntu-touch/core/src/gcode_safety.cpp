@@ -345,6 +345,23 @@ private:
         addError("G-code extrudes far more plastic than its line can hold at line " + std::to_string(lineNumber_));
     }
 
+    /// What comes out while the head stands still. Before the first line and beside the plate it is purged.
+    void checkSpot(double filament) {
+        filament *= flow_;
+        if (moved_ > 1) blob_ = 0;
+        if (filament < 0) {
+            pulled_ -= filament;
+            return;
+        }
+        const double extra = std::max(0.0, filament - pulled_);
+        pulled_ = std::max(0.0, pulled_ - filament);
+        if (moved_ > 0.001 || std::isnan(lastPrintZ_) || outsideBed(x_, y_, 0.5, *strict_)) return;
+        blob_ += extra;
+        if (floods_ || blob_ <= (z_ > lastPrintZ_ + kClearOfThePrintMm ? kMostInTheAirMm : kMostInOneSpotMm)) return;
+        floods_ = true;
+        addError("G-code lays a blob of plastic in one spot at line " + std::to_string(lineNumber_));
+    }
+
     void scanLine(const U16& raw) {
         ++lineNumber_;
         const U16 line = words(raw);
@@ -396,19 +413,18 @@ private:
             bool prints = false;
             double filament = 0;
             // An arc without X and Y is a whole turn.
-            if (prefixedParameter(line, u"XY") || ((code == "G2" || code == "G3") && !axisMatches(line, u"IJR").empty())) {
-                if (auto et = prefixedParameter(line, u"E")) {
-                    auto ev = detail::parseDecimal<double>(*et);
-                    if (ev) {
-                        filament = absoluteE_ ? *ev - e_ : *ev;
-                        prints = absoluteE_ ? *ev > e_ : *ev > 0;
-                        if (*ev > 0) hasPrintable_ = true;
-                    }
+            const bool travels = prefixedParameter(line, u"XY") || ((code == "G2" || code == "G3") && !axisMatches(line, u"IJR").empty());
+            if (auto et = prefixedParameter(line, u"E")) {
+                if (auto ev = detail::parseDecimal<double>(*et)) {
+                    filament = absoluteE_ ? *ev - e_ : *ev;
+                    prints = travels && (absoluteE_ ? *ev > e_ : *ev > 0);
+                    if (travels && *ev > 0) hasPrintable_ = true;
                 }
             }
             const double fromX = x_, fromY = y_;
             if (strict_) {
                 updatePosition(line, false, code == "G2" || code == "G3", code == "G3", prints);
+                checkSpot(filament);
                 if (prints) {
                     if (!homedZ_ && unhomedLine_ == 0) unhomedLine_ = lineNumber_;
                     checkHeat();
@@ -596,6 +612,12 @@ private:
     double fullLine_ = 0;
     /// Plastic for each millimetre of path, in squares of the nozzle: a normal line is about half of one, a purge line many.
     static constexpr double kMostInAll = 5, kMostInOneMove = 20;
+    /// Filament that may come out while the nozzle stands still over a print, beyond what was pulled back before: a drop, and no more.
+    static constexpr double kMostInOneSpotMm = 10;
+    /// The same while it is held well clear of the print, where some files prime again after a pause.
+    static constexpr double kMostInTheAirMm = 100, kClearOfThePrintMm = 2;
+    /// Filament that was pulled back and is still to be pushed forward again, and what came out in one spot beyond that.
+    double pulled_ = 0, blob_ = 0;
     /// The height of the last line on the plate; NaN until there is one. What is laid down beside the plate before that is purged.
     double lastPrintZ_ = std::nan(""), dragged_ = 0;
     /// A wipe at the end of the last line is normal; anything longer at that height is the park move.

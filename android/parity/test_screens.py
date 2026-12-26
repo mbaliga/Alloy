@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # Width and height in dp, and how much larger than usual the letters are.
 SCREENS = [["320,568,1", "360,640,1"], ["360,640,1.3", "411,891,1"], ["320,568,1.3", "411,891,1.3"], ["360,800,2", "411,891,2"],
-           ["568,320,1.3", "640,360,1"], ["740,360,1", "891,411,1"], ["915,412,2", "320,480,1"], ["600,960,1.5", "1280,800,1"]]
+           ["568,320,1.3", "640,360,1"], ["640,360,1.5", "640,360,2"], ["740,360,1", "891,411,1"], ["915,412,2", "320,480,1"], ["600,960,1.5", "1280,800,1"]]
 
 
 @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "needs a Java compiler")

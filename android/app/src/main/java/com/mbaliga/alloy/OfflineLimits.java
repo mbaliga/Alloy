@@ -15,8 +15,8 @@ import java.util.Set;
 final class OfflineLimits {
     /** Settings whose value the engine takes, by way of the recipe's own numbers. */
     static final Set<String> USED = keys("curr_bed_type cool_plate_temp cool_plate_temp_initial_layer eng_plate_temp eng_plate_temp_initial_layer "
-            + "hot_plate_temp hot_plate_temp_initial_layer supertack_plate_temp supertack_plate_temp_initial_layer textured_plate_temp "
-            + "textured_plate_temp_initial_layer filament_max_volumetric_speed printer_model bed_exclude_area");
+            + "hot_plate_temp hot_plate_temp_initial_layer supertack_plate_temp supertack_plate_temp_initial_layer textured_cool_plate_temp "
+            + "textured_cool_plate_temp_initial_layer textured_plate_temp textured_plate_temp_initial_layer filament_max_volumetric_speed printer_model bed_exclude_area");
 
     /** Settings that describe the printer or the material, or matter only to a print with several filaments, which this engine never makes. */
     static final Set<String> NO_PATHS = keys("printer_variant filament_cost filament_density filament_vendor filament_soluble gcode_flavor max_layer_height "

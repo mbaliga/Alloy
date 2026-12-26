@@ -44,6 +44,14 @@ class AppJavaTest(unittest.TestCase):
                                   capture_output=True, text=True, env=env, cwd=ROOT)
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"), done.stderr)
 
+    def test_a_long_text_has_a_field_of_several_lines(self):
+        # A phone gives a field one line unless it is told otherwise: then breaks cannot be typed, and a long text is a slit to look through.
+        screen = (JAVA / "MainActivity.java").read_text(encoding="utf-8")
+        long = [name for name, text in re.findall(r'EditText (\w+) = textField\("((?:[^"\\]|\\.)*)"', screen) if "\\n" in text or len(text) > 60]
+        self.assertEqual(sorted(long), ["prompt", "sketch"])
+        for name in long:
+            self.assertIn(f"severalLines({name});", screen)
+
     def test_archives_are_read_on_android_8_to_13_too(self):
         # Their ZipFile takes names in another way than the one of a desktop, which is also that of Android 14.
         with tempfile.TemporaryDirectory() as old:

@@ -30,7 +30,7 @@ final class PrintMark {
         String chosen = config == null ? null : config.nativeSettings.get("curr_bed_type");
         String plate = chosen == null ? "" : chosen.toLowerCase(Locale.US);
         if (plate.contains("supertack") || plate.contains("super tack")) return "supertack_plate";
-        if (plate.contains("cool")) return "cool_plate";
+        if (plate.contains("cool")) return plate.contains("textured") ? "textured_cool_plate" : "cool_plate";
         if (plate.contains("engineering") || plate.startsWith("eng")) return "eng_plate";
         if (plate.contains("textured")) return "textured_plate";
         return "hot_plate";

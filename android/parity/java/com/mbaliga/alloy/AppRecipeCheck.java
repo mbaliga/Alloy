@@ -135,7 +135,7 @@ public final class AppRecipeCheck {
     }
 
     private static final String[][] PLATES = {{"Cool Plate", "cool_plate_temp"}, {"Engineering Plate", "eng_plate_temp"}, {"High Temp Plate", "hot_plate_temp"},
-            {"Textured PEI Plate", "textured_plate_temp"}, {"Supertack Plate", "supertack_plate_temp"}};
+            {"Textured PEI Plate", "textured_plate_temp"}, {"Supertack Plate", "supertack_plate_temp"}, {"Textured Cool Plate", "textured_cool_plate_temp"}};
 
     static void theBedIsAsWarmAsItsPlateWants() throws Exception {
         ProfileCatalog.Profile base = bundled("a1-mini-0.4-pla-basic.json");
@@ -159,6 +159,19 @@ public final class AppRecipeCheck {
             require(again.bedTemperature == config.bedTemperature && again.firstLayerBedTemperature == config.firstLayerBedTemperature, "a stored profile");
         }
         require("supertack_plate_temp".equals(BuildPlate.key("Cool Plate SuperTack", false)), "SuperTack");
+    }
+
+    /** No plate loses its temperature without a word: a name that nobody here knows is told. */
+    static void aPlateNobodyKnowsIsTold() throws Exception {
+        ProfileCatalog.Profile base = bundled("a1-mini-0.4-pla-basic.json");
+        for (String[] plate : PLATES) require(!notes(base, plate[0]).contains("does not know the plate"), plate[0]);
+        require(!notes(base, "Default Plate").contains("does not know"), "the plate of the printer itself");
+        String said = notes(base, "Epoxy Resin Plate");
+        require(said.contains("does not know the plate “Epoxy Resin Plate”"), said);
+    }
+
+    private static String notes(ProfileCatalog.Profile base, String plate) throws Exception {
+        return "" + ProfileCatalog.importPresets(base, new byte[][]{project("curr_bed_type", plate)}, BundledPresets.NONE).notes;
     }
 
     static void aChosenTemperatureStaysWithItsPlate() throws Exception {

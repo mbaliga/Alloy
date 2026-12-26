@@ -11,6 +11,7 @@ final class BuildPlate {
     static String engineName(String key) {
         if (key.startsWith("supertack")) return "Supertack Plate";
         if (key.startsWith("cool")) return "Cool Plate";
+        if (key.startsWith("textured_cool")) return "Textured Cool Plate";
         if (key.startsWith("eng")) return "Engineering Plate";
         return key.startsWith("textured") ? "Textured PEI Plate" : "High Temp Plate";
     }
@@ -23,7 +24,7 @@ final class BuildPlate {
         String suffix = firstLayer ? "_initial_layer" : "";
         // "Cool Plate SuperTack" is the SuperTack one, so that name is looked for first.
         if (name.contains("supertack") || name.contains("super tack")) return "supertack_plate_temp" + suffix;
-        if (name.contains("cool")) return "cool_plate_temp" + suffix;
+        if (name.contains("cool")) return (name.contains("textured") ? "textured_cool_plate_temp" : "cool_plate_temp") + suffix;
         if (name.startsWith("eng")) return "eng_plate_temp" + suffix;
         if (name.contains("textured")) return "textured_plate_temp" + suffix;
         if (name.contains("hot") || name.contains("high temp")) return "hot_plate_temp" + suffix;

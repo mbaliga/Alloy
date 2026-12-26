@@ -165,7 +165,7 @@ class NativeOptionsTest(unittest.TestCase):
     def test_the_engine_heats_the_plate_that_was_chosen(self):
         for plate, engine, key in (("Hot Plate", "High Temp Plate", "hot"), ("Smooth PEI Plate / High Temp Plate", "High Temp Plate", "hot"), ("Cool Plate", "Cool Plate", "cool"),
                                    ("SuperTack Plate", "Supertack Plate", "supertack"), ("Textured PEI Plate", "Textured PEI Plate", "textured"),
-                                   ("Engineering Plate", "Engineering Plate", "eng")):
+                                   ("Textured Cool Plate", "Textured Cool Plate", "textured_cool"), ("Engineering Plate", "Engineering Plate", "eng")):
             settings = self.written(f"curr_bed_type={plate}", f"{key}_plate_temp=52", f"{key}_plate_temp_initial_layer=57")
             self.assertEqual((settings["curr_bed_type"], settings[f"{key}_plate_temp"], settings[f"{key}_plate_temp_initial_layer"]), (engine, "52", "57"))
             self.assertIn("M190 S57", settings["machine_start_gcode"])

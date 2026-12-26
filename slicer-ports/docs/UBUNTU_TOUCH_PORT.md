@@ -16,12 +16,12 @@ Waydroid would not be a port either (owner ruling OQ-21) and nothing here depend
 
 | Capability | Ubuntu Touch today | Evidence class |
 |---|---|---|
-| G-code safety preflight (same invariants as Android, incl. bed/Z/arc bounds) | `slicer-ports/ubuntu-touch/core` `inspectGcode` + streaming `GcodeStream` | BUILT-HERE (x86_64, gcc 13): the 4,341-case golden corpus produced by the real Java class matches exactly |
-| Plate arrangement (best-fit shelf, 0/90 deg) | `planPlate` | BUILT-HERE: 670-case bit-exact float parity vs Java (356 are error cases; includes 70 boundary cases around the 0.0001 epsilon, and a mutated epsilon is detected) |
+| G-code safety preflight (same invariants as Android, incl. bed/Z/arc bounds) | `slicer-ports/ubuntu-touch/core` `inspectGcode` + streaming `GcodeStream` | BUILT-HERE (x86_64, gcc 13): the golden corpus produced by the real Java class matches exactly (`ctest` prints how many cases) |
+| Plate arrangement (best-fit shelf, 0/90 deg) | `planPlate` | BUILT-HERE: bit-exact float parity vs Java on a corpus with plates that fit, plates that are refused and cases around the 0.0001 epsilon; a mutated epsilon is detected |
 | STL import (binary + ASCII), bounds | `readStl` | BUILT-HERE: unit tests only; not corpus-diffed against Java |
 | Preparation session (import, remove, plate review) | `PreparationSession` | BUILT-HERE: unit tests |
 | Core under AddressSanitizer + UBSan | same tests | BUILT-HERE: clean |
-| Qt 5.15 adapter (`AlloyBackend`) and QML UI (Models, Plate, G-code, About) | `slicer-ports/ubuntu-touch/src`, `slicer-ports/ubuntu-touch/qml` | BUILT-HERE on x86_64 Qt 5.15.13: loaded headless (offscreen, software scene graph) by `tests/ui_smoke.cpp`, driven with synthetic mouse clicks, 10 tests pass, 25 of 25 repeated runs; each tab rendered to pixels |
+| Qt 5.15 adapter (`AlloyBackend`) and QML UI (Models, Plate, G-code, About) | `slicer-ports/ubuntu-touch/src`, `slicer-ports/ubuntu-touch/qml` | BUILT-HERE on x86_64 Qt 5.15.13: loaded headless (offscreen, software scene graph) by `tests/ui_smoke.cpp`, driven with synthetic mouse clicks; each tab rendered to pixels |
 | Click packaging (`manifest.json.in`, AppArmor, `.desktop`, icon, CMake install) | `slicer-ports/ubuntu-touch/` | BUILT-HERE for layout only: `cmake --install` into a staging dir passes `tools/check_click_layout.py` (amd64); no `.click` archive was produced here |
 | `clickable.yaml` | `slicer-ports/ubuntu-touch/clickable.yaml` | BUILT-HERE (schema): Clickable 8.10.0 accepted it, then stopped because there is no Docker daemon here; an unknown key was rejected, so validation is real |
 | Content Hub file picker | `qml/ContentHubImporter.qml` | CODE-ONLY: the `Lomiri.Content` module does not exist here; the file has never been loaded. The UI falls back to a typed path field when the module is missing (tested) |
@@ -78,7 +78,7 @@ Waydroid would not be a port either (owner ruling OQ-21) and nothing here depend
 cmake -S slicer-ports/ubuntu-touch/core -B build/core && cmake --build build/core && ctest --test-dir build/core   # unit and Java parity checks; it prints how many
 sh slicer-ports/ios/parity/regen.sh                                                                                  # regenerate Java goldens; must produce no git diff
 # needs qtbase5-dev qtdeclarative5-dev qml-module-qtquick-controls2 qml-module-qtquick-layouts:
-cmake -S ubuntu-touch -B build/ut -DALLOY_BUILD_UI_TESTS=ON -DCMAKE_INSTALL_PREFIX=/. && cmake --build build/ut
+cmake -S slicer-ports/ubuntu-touch -B build/ut -DALLOY_BUILD_UI_TESTS=ON -DCMAKE_INSTALL_PREFIX=/. && cmake --build build/ut
 ALLOY_SMOKE_OUT=/tmp/shots build/ut/alloy_ui_smoke
 DESTDIR=$PWD/stage cmake --install build/ut && python3 slicer-ports/ubuntu-touch/tools/check_click_layout.py stage --arch amd64
 ```

@@ -1030,8 +1030,8 @@ public final class MainActivity extends Activity {
         final float letters = getResources().getConfiguration().fontScale;
         modelMeta.setMaxLines(letters > 1.5f ? 2 : 3);
         modelMeta.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        FrameLayout.LayoutParams metaLp = new FrameLayout.LayoutParams(
-                dp(Math.min(Math.round(132 * Math.min(1.5f, letters)), getResources().getConfiguration().screenWidthDp - 178)), -2, Gravity.TOP | Gravity.START);
+        int cardWidth = dp(Math.min(Math.round(132 * Math.min(1.5f, letters)), getResources().getConfiguration().screenWidthDp - 178));
+        FrameLayout.LayoutParams metaLp = new FrameLayout.LayoutParams(cardWidth, -2, Gravity.TOP | Gravity.START);
         metaLp.setMargins(dp(16), dp(16), 0, 0);
         modelMeta.setPadding(dp(12), dp(9), dp(12), dp(9));
         modelMeta.setBackground(round(Color.argb(236, 255, 255, 255), Color.rgb(226, 222, 213), 1, 14));
@@ -1050,6 +1050,12 @@ public final class MainActivity extends Activity {
 
         // One above the other, and side by side where the row of pills needs the height.
         workspace.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            // Sideways the stage is only a part of the screen, and the card ends before the buttons there.
+            int card = Math.min(cardWidth, right - left - dp(16 + 8 + TOUCH + 16));
+            if (card > 0 && card != metaLp.width) {
+                metaLp.width = card;
+                view.post(modelMeta::requestLayout);
+            }
             boolean low = bottom - top < dp(130 + Math.max(59, Math.round(26 + 25 * letters)));
             if (low == (orbitLp.topMargin == dp(16))) return;
             orbitLp.setMargins(0, dp(low ? 16 : 70), dp(low ? 70 : 16), 0);
@@ -5167,6 +5173,7 @@ public final class MainActivity extends Activity {
         LinearLayout fields = new LinearLayout(this);
         fields.setOrientation(LinearLayout.VERTICAL); fields.setPadding(dp(24), dp(4), dp(24), 0);
         EditText sketch = textField("-20,-15\n20,-15\n20,15\n-20,15", "One x,y point per line");
+        severalLines(sketch);
         sketch.setMinLines(4); sketch.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
         EditText height = field("25", "Extrusion height (mm)");
         CheckBox addToAssembly = new CheckBox(dialogContext());
@@ -5344,6 +5351,7 @@ public final class MainActivity extends Activity {
         apiKey.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         String dimensions = String.format(Locale.US, "%.1f × %.1f × %.1f mm", model.maxX - model.minX, model.maxY - model.minY, model.maxZ - model.minZ);
         EditText prompt = textField("Show this 3D-printed model painted in a premium workshop environment; preserve its shape and proportions.", "Visualization prompt");
+        severalLines(prompt);
         addField(fields, endpoint); addField(fields, modelName); addField(fields, apiKey); addField(fields, prompt);
         if (visualizationCredentialStore.isSaved()) {
             final Button remove = dialogButton("Remove saved key", null);
@@ -6228,6 +6236,7 @@ public final class MainActivity extends Activity {
         EditText threshold = field(FieldValues.text(config.supportAngle(), 3), "Support overhang threshold (degrees)");
         RadioGroup buildPlateTypes = choiceGroup(new String[][]{
                 {"Cool Plate", "Cool Plate"},
+                {"Textured Cool Plate", "Textured Cool Plate"},
                 {"Engineering Plate", "Engineering Plate"},
                 {"Textured PEI Plate", "Textured PEI Plate"},
                 {"SuperTack Plate", "SuperTack Plate", "Cool Plate SuperTack", "Cool Plate (SuperTack)"},
@@ -7750,6 +7759,11 @@ public final class MainActivity extends Activity {
         field.setHintTextColor(MUTED);
         field.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
         return field;
+    }
+
+    /** Lets a field break its lines and take a new one; every other text field is one line, in which Enter goes on to the next field. */
+    private static void severalLines(EditText field) {
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
     }
 
     private TextView sectionLabel(String text) {

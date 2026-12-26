@@ -28,6 +28,11 @@ public final class GcodeSafetyValidator {
     /** Plastic for each millimetre of path, in squares of the nozzle: a normal line is about half of one, a purge line many. */
     private static final double MOST_IN_ALL = 5d;
     private static final double MOST_IN_ONE_MOVE = 20d;
+    /** Filament that may come out while the nozzle stands still over a print, beyond what was pulled back before: a drop, and no more. */
+    private static final double MOST_IN_ONE_SPOT_MM = 10d;
+    /** The same while it is held well clear of the print, where some files prime again after a pause. */
+    private static final double MOST_IN_THE_AIR_MM = 100d;
+    private static final double CLEAR_OF_THE_PRINT_MM = 2d;
     /** How much higher than the first layer the first line may lie: no more than what rounding makes of it. */
     private static final double FIRST_LINE_SLACK_MM = 0.05d;
     private static final int MAX_LINE_CHARS = 1 * 1024 * 1024;
@@ -259,6 +264,8 @@ public final class GcodeSafetyValidator {
         private double printedLength;
         private double printedFilament;
         private boolean floods;
+        /** Filament that was pulled back and is still to be pushed forward again, and what came out in one spot beyond that. */
+        private double pulled, blob;
         private final double nozzleLimit;
         private final double bedLimit;
         /** Filament for one millimetre of a line one nozzle wide and one nozzle high. */
@@ -421,18 +428,19 @@ public final class GcodeSafetyValidator {
                 double filament = 0d;
                 // An arc without X and Y is a whole turn.
                 boolean travels = xy.find() || ("G2".equals(code) || "G3".equals(code)) && ARC_OFFSET_PARAMETER.matcher(commandLine).find();
-                if (travels && extrusion.find()) {
+                if (extrusion.find()) {
                     try {
                         double amount = Double.parseDouble(extrusion.group(1));
                         filament = absoluteE ? amount - e : amount;
-                        prints = absoluteE ? amount > e : amount > 0d;
-                        if (amount > 0d) hasPrintableMotion = true;
+                        prints = travels && (absoluteE ? amount > e : amount > 0d);
+                        if (travels && amount > 0d) hasPrintableMotion = true;
                     } catch (NumberFormatException ignored) { }
                 }
                 double fromX = x, fromY = y;
                 if (strictConfig != null) {
                     updatePosition(commandLine, false,
                             "G2".equals(code) || "G3".equals(code), "G3".equals(code), prints);
+                    checkSpot(filament);
                     if (prints) {
                         if (!homedZ && unhomedLine == 0) unhomedLine = lineNumber;
                         checkHeat();
@@ -504,6 +512,23 @@ public final class GcodeSafetyValidator {
             if (floods || filament <= 5d || filament <= moved * fullLine * MOST_IN_ONE_MOVE) return;
             floods = true;
             addError("G-code extrudes far more plastic than its line can hold at line " + lineNumber);
+        }
+
+        /** What comes out while the head stands still. Before the first line and beside the plate it is purged. */
+        private void checkSpot(double filament) {
+            filament *= flow;
+            if (moved > 1d) blob = 0d;
+            if (filament < 0d) {
+                pulled -= filament;
+                return;
+            }
+            double extra = Math.max(0d, filament - pulled);
+            pulled = Math.max(0d, pulled - filament);
+            if (moved > 0.001d || Double.isNaN(lastPrintZ) || outsideBed(x, y, 0.5d)) return;
+            blob += extra;
+            if (floods || blob <= (z > lastPrintZ + CLEAR_OF_THE_PRINT_MM ? MOST_IN_THE_AIR_MM : MOST_IN_ONE_SPOT_MM)) return;
+            floods = true;
+            addError("G-code lays a blob of plastic in one spot at line " + lineNumber);
         }
 
         private void updatePosition(String commandLine, boolean reset) {

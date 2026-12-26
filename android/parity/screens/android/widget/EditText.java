@@ -28,6 +28,8 @@ public class EditText extends TextView {
             watcher.afterTextChanged(getText());
         }
     }
+    /** What a person types at the end. In a field of one line Enter goes on to the next field instead of breaking the line. */
+    public void type(String keys) { setText(getText().toString() + (isSingleLine() ? keys.replace("\n", "") : keys)); }
     @Override public void addTextChangedListener(android.text.TextWatcher w) { watchers.add(w); }
     @Override protected boolean scrollsItsText() { return true; }
     public void setSelection(int i) { }

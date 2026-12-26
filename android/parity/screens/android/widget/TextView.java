@@ -5,7 +5,7 @@ public class TextView extends android.view.View {
     private CharSequence text = "", hint = "";
     private float size = 14f, spacing, lineExtra, lineTimes = 1f;
     private boolean single, ends, bold, capitals;
-    private int maxWidth = Integer.MAX_VALUE, maxLines = Integer.MAX_VALUE, minLines = 1, minWidth, minHeight;
+    private int inputType, maxWidth = Integer.MAX_VALUE, maxLines = Integer.MAX_VALUE, minLines = 1, minWidth, minHeight;
     /** After measuring: a word that did not fit in its line, text that is cut off, or null. */
     public String fault;
 
@@ -31,6 +31,14 @@ public class TextView extends android.view.View {
     public void setAllCaps(boolean b) { capitals = b; }
     public void setTypeface(android.graphics.Typeface t) { }
     public void setTypeface(android.graphics.Typeface t, int style) { bold = style == android.graphics.Typeface.BOLD; }
+
+    /** As on a phone, a kind of text that does not say it has several lines has one. */
+    public void setInputType(int type) {
+        inputType = type;
+        single = (type & 15) != android.text.InputType.TYPE_CLASS_TEXT || (type & android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE) == 0;
+    }
+    public int getInputType() { return inputType; }
+    public boolean isSingleLine() { return single; }
 
     /** Room beside the text that belongs to the control, like the box of a check box. */
     protected int beside() { return 0; }
@@ -85,5 +93,5 @@ public class TextView extends android.view.View {
     }
 
     // Without an effect on the layout.
-    public void setTextColor(int c){} public void setTextColor(android.content.res.ColorStateList c){} public void setGravity(int g){} public android.graphics.Typeface getTypeface(){return null;} public void setHintTextColor(int c){} public void setInputType(int t){} public int getInputType(){return 0;} public void setLabelFor(int i){} public void setError(CharSequence s){} public CharSequence getError(){return null;} public void addTextChangedListener(android.text.TextWatcher w){} public void setIncludeFontPadding(boolean b){} public void setCompoundDrawablesWithIntrinsicBounds(int a,int b,int c,int d){} public void setTextIsSelectable(boolean b){} public android.text.TextPaint getPaint(){return null;} public void setImeOptions(int i){} public int getLineCount(){return 1;}public void setFontFeatureSettings(String s){}
+    public void setTextColor(int c){} public void setTextColor(android.content.res.ColorStateList c){} public void setGravity(int g){} public android.graphics.Typeface getTypeface(){return null;} public void setHintTextColor(int c){} public void setLabelFor(int i){} public void setError(CharSequence s){} public CharSequence getError(){return null;} public void addTextChangedListener(android.text.TextWatcher w){} public void setIncludeFontPadding(boolean b){} public void setCompoundDrawablesWithIntrinsicBounds(int a,int b,int c,int d){} public void setTextIsSelectable(boolean b){} public android.text.TextPaint getPaint(){return null;} public void setImeOptions(int i){} public int getLineCount(){return 1;}public void setFontFeatureSettings(String s){}
 }

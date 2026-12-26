@@ -164,6 +164,17 @@ final class GcodeSafetyValidatorTests: XCTestCase {
         }
     }
 
+    func testPlasticStaysOutOfOneSpot() {
+        for line in ["G1 E500 F300", "G1 Z0.21 E500", "G1 E-2\nG1 E13", "G1 E6\nG1 E6", "G1 Z0.4 E4\nG1 E4\nG1 X160 Y90 E4", "G1 Z20\nG1 E101",
+                     "M82\nG92 E0\nG1 E11"] {
+            XCTAssertTrue(after160(line).summary.contains("blob of plastic"), line + ": " + after160(line).summary)
+        }
+        for line in ["G1 E-0.8\nG1 X20 Y90 E1\nG1 E0.8", "G1 E9", "G1 E-60\nG1 E68",
+                     "G1 E8\nG1 X20 Y90 E2\nG1 E8", "G1 Z20\nG1 E50\nG1 E-1", "G1 X150 Y90 E-3\nG1 E12", "M82\nG92 E0\nG1 E-20\nG1 E0\nG1 E9"] {
+            XCTAssertTrue(after160(line).isValid, line + ": " + after160(line).summary)
+        }
+    }
+
     func testEveryWayToWriteAMoveIsRead() {
         for line in ["G1X260Y90E3", "G01 X260 Y90 E3", "g01x260y90e3", "G1 X260Y90 E3", "N7G1X260Y90E3", "G1.0 X260 Y90 E3"] {
             XCTAssertTrue(after160(line).summary.contains("moves outside"), line + ": " + after160(line).summary)

@@ -75,6 +75,9 @@ static void gcodeTests() {
     says({"G1 Z10\nG92\nG1 Z-10.5\nG1 X-60 E2", "G1 Z-0.45\nG1 X100 E2", "G1 Z0\nG1 X100 E2", "G28\nG1 X100 Y90 E2"}, "in the build plate");
     says({"M84\nG1 X100 E2", "M18 X Y Z\nG28 X\nG1 X100 E2"}, "before the G28");
     says({"M221 S900\nG1 X100 E10"}, "far more plastic");
+    // Standing still, the nozzle may push out what it pulled back and a drop, no more.
+    says({"G1 E500 F300", "G1 Z0.21 E500", "G1 E-2\nG1 E13", "G1 E6\nG1 E6", "G1 Z0.4 E4\nG1 E4\nG1 X160 Y90 E4", "G1 Z20\nG1 E101", "M82\nG92 E0\nG1 E11"}, "blob of plastic");
+    says({"G1 E-0.8\nG1 X20 Y90 E1\nG1 E0.8", "G1 E9", "G1 E-60\nG1 E68", "G1 E8\nG1 X20 Y90 E2\nG1 E8", "G1 Z20\nG1 E50\nG1 E-1", "G1 X150 Y90 E-3\nG1 E12", "M82\nG92 E0\nG1 E-20\nG1 E0\nG1 E9"}, "");
     says({"G92 E0\nG1 X100 E2", "G92 X0 Y0\nG1 X-60 Y-30 E2", "G1 Z10\nG92 Z0\nG1 Z-9.8\nG1 X100 E2", "G92 X0\nG28 X\nG1 X100 E2", "M84 S600\nG1 X100 E2", "M84 E\nG1 X100 E2", "M84\nG28\nG1 Z0.2\nG1 X100 Y90 E2", "M221 S95\nG1 X100 E2", "G1 Z0.05\nG1 X100 E2"}, "");
     const std::string whole = "G90\nM83\nG1 Z0.2\nG1 X60 Y90 E1\nG1 X160 Y90 E2\nM104 S0\nM140 S0\n";
     for (const char* home : {"G28 X\n", "G28 X Y\n", "G28 Y0\n"}) CHECK(contains(inspectGcode(S(home + whole), v).summary(), "before the G28"));

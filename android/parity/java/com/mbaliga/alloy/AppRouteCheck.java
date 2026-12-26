@@ -326,6 +326,18 @@ public final class AppRouteCheck {
             require(GcodeSafetyValidator.inspect(file.replace("G28", home), new Slicer.Config()).isValid(), home);
     }
 
+    static void plasticStaysOutOfOneSpot() throws Exception {
+        for (String line : new String[]{"G1 E500 F300", "G1 Z0.21 E500", "G1 E-2\nG1 E13", "G1 E6\nG1 E6", "G1 Z0.4 E4\nG1 E4\nG1 X160 Y90 E4", "G1 Z20\nG1 E101", "M82\nG92 E0\nG1 E11"}) after(line, "blob of plastic");
+        for (String line : new String[]{"G1 E-0.8\nG1 X20 Y90 E1\nG1 E0.8", "G1 E9", "G1 E-60\nG1 E68", "G1 E8\nG1 X20 Y90 E2\nG1 E8", "G1 Z20\nG1 E50\nG1 E-1", "G1 X150 Y90 E-3\nG1 E12", "M82\nG92 E0\nG1 E-20\nG1 E0\nG1 E9"}) after(line, "");
+        // Before the first line the nozzle is primed, and an A1 mini goes on flushing beside its plate between two filaments.
+        String heat = "M140 S60\nM104 S220\nM190 S60\nM109 S220\nG28\nG90\nM83\n", lines = "G1 Z0.2 F600\nG1 X60 Y90 E1\nG1 X160 Y90 E2\n", end = "G1 Z20 F600\nM104 S0\nM140 S0\n";
+        String flush = "G1 Z3\nG0 X-13.5 Y90\nG1 E-18\nG1 E23.7\nG1 E80\nG1 E-2\nG1 E2\nG0 X60 Y90\nG1 Z0.2\nG1 X160 Y90 E2\n";
+        Slicer.Config mini = new Slicer.Config();
+        mini.printer = "Bambu Lab A1 mini";
+        for (String file : new String[]{heat + "G0 X5 Y5\nG1 Z0.3\nG1 E30\nG1 E-1\n" + lines + end, heat + lines + flush + end})
+            require(GcodeSafetyValidator.inspect(file, mini).isValid(), file + GcodeSafetyValidator.inspect(file, mini).summary());
+    }
+
     static void everyWayToWriteAMoveIsRead() throws Exception {
         for (String line : new String[]{"G1X260Y90E3", "G01 X260 Y90 E3", "g01x260y90e3", "G1 X260Y90 E3", "N7G1X260Y90E3", "G1.0 X260 Y90 E3", "G\t1 X260 E3"}) after(line, "moves outside");
         for (String line : new String[]{"G1,X260 Y90 E3", "X260 Y90 E3", "N4 Y260", "G1.5 X260", "G-1 X260", "T0:1", "M104 S1e3", "G1 X90 Y90 E1e1"}) after(line, "cannot be read");

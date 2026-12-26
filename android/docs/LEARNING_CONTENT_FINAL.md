@@ -137,7 +137,7 @@ Each card has one `Why it matters` line, one safe next action, and one visual.
 | `concept.walls` | Walls | The solid outer shells of a print. | Change wall count only through the recipe, then re-slice. | `diagram-walls` |
 | `concept.infill` | Infill | The pattern inside a part. It supports the shell but is not a magic strength setting. | Compare the estimate after changing it. | `diagram-infill` |
 | `concept.orientation` | Orientation | Which side of a part faces the plate. It can change strength, support need, and finish. | Try the suggested orientation, then review the preview. | `diagram-orientation` |
-| `concept.brim` | Brim | Extra first-layer material around a part that can help it stay down. | Preview it before slicing; remove it only after cooling. | `diagram-brim` |
+| `concept.brim` | Brim | Extra first-layer material around a part that can help it stay down. | Alloy's offline engine prints none: lay the part on a wide flat side. Remove a brim only after cooling. | `diagram-brim` |
 | `concept.supports` | Supports | Temporary printed scaffolding under hard-to-print areas. They use material and can mark a surface. | Treat supports as `Review` until the selected engine/profile is qualified. | `diagram-supports` |
 | `concept.toolpath` | Toolpath and G-code | The planned printer motion. G-code is the instruction file that carries it. | Inspect the path before export or send. | `diagram-toolpath` |
 
