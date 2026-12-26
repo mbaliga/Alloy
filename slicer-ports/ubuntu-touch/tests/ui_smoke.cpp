@@ -159,7 +159,7 @@ private slots:
     void gcodeCheckPassesAndFailsThroughTheUi() {
         find("tabs")->setProperty("currentIndex", 2);
         QSignalSpy done(&backend_, &AlloyBackend::gcodeFinished);
-        setText(find("gcodePath"), write("good.gcode", "G28\nG90\nM83\nG92 E0\nG1 X10 Y10 E0.4\nM104 S0\nM140 S0\n"));
+        setText(find("gcodePath"), write("good.gcode", "G28\nG90\nM83\nG92 E0\nG1 Z0.2\nG1 X10 Y10 E0.4\nM104 S0\nM140 S0\n"));
         click(find("gcodeButton"));
         QTRY_VERIFY_WITH_TIMEOUT(done.count() >= 1, 5000);  // signal may fire inside the click itself
         done.clear();
@@ -167,7 +167,7 @@ private slots:
         QCOMPARE(backend_.gcodeName(), QString("good.gcode"));
         snapshot("5-gcode-pass");
 
-        setText(find("gcodePath"), write("bad.gcode", "G28\nG90\nM83\nG1 X180.6 Y10 E0.4\nM104 S0\nM140 S0\n"));
+        setText(find("gcodePath"), write("bad.gcode", "G28\nG90\nM83\nG1 Z0.2\nG1 X180.6 Y10 E0.4\nM104 S0\nM140 S0\n"));
         click(find("gcodeButton"));
         QTRY_VERIFY_WITH_TIMEOUT(done.count() >= 1, 5000);  // signal may fire inside the click itself
         done.clear();
@@ -189,7 +189,7 @@ private slots:
         QVERIFY(!backend_.gcodeChecked() && backend_.gcodeErrors().isEmpty());
         QVERIFY(!find("gcodeVerdict")->isVisible());
 
-        backend_.inspectGcode(write("good.gcode", "G28\nG90\nM83\nG92 E0\nG1 X10 Y10 E0.4\nM104 S0\nM140 S0\n"));
+        backend_.inspectGcode(write("good.gcode", "G28\nG90\nM83\nG92 E0\nG1 Z0.2\nG1 X10 Y10 E0.4\nM104 S0\nM140 S0\n"));
         QTRY_VERIFY_WITH_TIMEOUT(done.count() >= 1, 5000);
         QVERIFY(backend_.gcodeChecked() && backend_.gcodeReadError().isEmpty());
         QVERIFY(!find("gcodeReadError")->isVisible());

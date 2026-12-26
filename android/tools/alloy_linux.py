@@ -22,6 +22,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+from urllib.parse import unquote
 from typing import Iterable
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
@@ -99,6 +100,35 @@ def _bounds(triangles: list[Triangle]) -> tuple[tuple[float, float, float], tupl
     minimum = tuple(min(vertex[axis] for vertex in values) for axis in range(3))
     maximum = tuple(max(vertex[axis] for vertex in values) for axis in range(3))
     return minimum, maximum
+
+
+def _stray_facets(triangles: list[Triangle]) -> list[bool]:
+    """Which facets have no area and lie outside everything that has. The app leaves them out too: some programs leave one behind at the
+    origin, and it would count as the lowest point of the model although nothing is printed there."""
+    def empty(triangle: Triangle) -> bool:
+        a, b, c = triangle
+        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        longest = max(sum(x * x for x in side) for side in (u, v, [v[i] - u[i] for i in range(3)]))
+        return sum(x * x for x in normal) <= longest * longest * 1e-12
+
+    flat = [empty(triangle) for triangle in triangles]
+    if all(flat) or not any(flat):
+        return [False] * len(triangles)
+    minimum, maximum = _bounds([triangle for triangle, none in zip(triangles, flat) if not none])
+    return [none and not all(minimum[axis] <= corner[axis] <= maximum[axis] for corner in triangle for axis in range(3))
+            for triangle, none in zip(triangles, flat)]
+
+
+def _printed(triangles: list[Triangle], named: Iterable[tuple[str, int, int]] = ()) -> tuple[list[Triangle], list[PartStats]]:
+    """The triangles without stray facets, and the parts among them, each given by its name, its first triangle and its end."""
+    stray = _stray_facets(triangles)
+    parts = []
+    for name, start, end in named:
+        own = [triangle for triangle, out in zip(triangles[start:end], stray[start:end]) if not out]
+        if own:
+            parts.append(_part_stats(name, own))
+    return [triangle for triangle, out in zip(triangles, stray) if not out], parts
 
 
 def _size(minimum: tuple[float, float, float], maximum: tuple[float, float, float]) -> tuple[float, float, float]:
@@ -231,7 +261,7 @@ def _read_stl(path: Path, data: bytes) -> list[Triangle]:
                     values = struct.unpack_from("<fff", data, start)
                     vertices.append(_finite_vertex((str(value) for value in values), str(path)))
                 triangles.append((vertices[0], vertices[1], vertices[2]))
-            return triangles
+            return _printed(triangles)[0]
 
     vertices: list[Vertex] = []
     for line_number, line in enumerate(_iter_stl_lines(path, data), 1):
@@ -242,14 +272,18 @@ def _read_stl(path: Path, data: bytes) -> list[Triangle]:
                 raise AlloyError(f"{path}: exceeds the supported triangle count")
     if len(vertices) < 3 or len(vertices) % 3:
         raise AlloyError(f"{path}: ASCII STL has no complete triangles")
-    return [tuple(vertices[index:index + 3]) for index in range(0, len(vertices), 3)]  # type: ignore[misc]
+    return _printed([tuple(vertices[index:index + 3]) for index in range(0, len(vertices), 3)])[0]  # type: ignore[misc]
 
 
 def _iter_stl_lines(path: Path, data: bytes) -> Iterable[str]:
     """Yield UTF-8 STL lines without slicing a hostile oversized line first."""
     start = 0
     while True:
+        # Lines end with \n, \r\n or, from an old Mac, \r alone.
         end = data.find(b"\n", start)
+        old = data.find(b"\r", start, len(data) if end < 0 else end)
+        if old >= 0 and old + 1 != end:
+            end = old
         terminal = end < 0
         if terminal:
             end = len(data)
@@ -302,7 +336,7 @@ def _read_obj(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats] 
         raise AlloyError(f"{path}: OBJ is not valid UTF-8") from exc
     vertices: list[Vertex] = []
     triangles: list[Triangle] = []
-    parts: list[PartStats] = []
+    parts: list[tuple[str, int, int]] = []
     part_name = path.name
     part_start = 0
     has_named_parts = False
@@ -333,7 +367,7 @@ def _read_obj(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats] 
             vertices.append(_finite_vertex(arguments[:3], f"{path}: OBJ line {line_number}"))
         elif directive in ("o", "g"):
             if len(triangles) > part_start:
-                parts.append(_part_stats(part_name, triangles[part_start:]))
+                parts.append((part_name, part_start, len(triangles)))
             part_name = _obj_part_name(arguments, path.name, len(parts) + 1)
             part_start = len(triangles)
             has_named_parts = True
@@ -350,8 +384,9 @@ def _read_obj(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats] 
     if not triangles:
         raise AlloyError(f"{path}: OBJ contains no complete faces")
     if len(triangles) > part_start:
-        parts.append(_part_stats(part_name, triangles[part_start:]))
-    return triangles, parts if has_named_parts else None
+        parts.append((part_name, part_start, len(triangles)))
+    printed, stats = _printed(triangles, parts)
+    return printed, stats if has_named_parts else None
 
 
 def _likely_obj(data: bytes) -> bool:
@@ -452,33 +487,44 @@ def _safe_zip_names(zf: ZipFile) -> list[str]:
     return names
 
 
-def _read_zip_text(zf: ZipFile, name: str) -> str:
+def _read_zip_part(zf: ZipFile, name: str) -> bytes:
     try:
         data = zf.read(name)
     except KeyError as exc:
         raise AlloyError(f"3MF is missing {name}") from exc
     if len(data) > MAX_3MF_ENTRY_BYTES:
         raise AlloyError(f"3MF entry exceeds the size limit: {name}")
-    return data.decode("utf-8")
+    # The first bytes tell UTF-8 from UTF-16, whatever a file says of itself: programs keep a text one way and save it another.
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text = data.decode("utf-16")
+    elif data[:2] in (b"<\0", b"\0<"):
+        text = data.decode("utf-16-le" if data[:1] == b"<" else "utf-16-be")
+    else:
+        text = data.decode("utf-8-sig")
+    return re.sub(r"^\s*<\?xml.*?\?>", "", text, count=1, flags=re.S).encode("utf-8")
 
 
-def _package_path(value: str, base: str) -> str:
-    """The ZIP entry a package address names: from the root, or beside the part that holds it."""
-    if value.startswith("/"):
-        return value[1:]
-    return posixpath.normpath(posixpath.join(posixpath.dirname(base), value))
+def _package_path(value: str, base: str, names: list[str]) -> str:
+    """The ZIP entry a package address names: from the root, or beside the part that holds it. Capitals do not count, and a space may be
+    written as %20."""
+    path = value[1:] if value.startswith("/") else posixpath.normpath(posixpath.join(posixpath.dirname(base), value))
+    if path in names:
+        return path
+    return next((name for name in names if unquote(name).lower() == unquote(path).lower()), path)
 
 
 def _model_root(names: list[str], zf: ZipFile) -> str:
     conventional = "3D/3dmodel.model"
-    if "_rels/.rels" in names:
+    relations = _package_path("/_rels/.rels", "", names)
+    conventional = _package_path("/" + conventional, "", names)
+    if relations in names:
         try:
-            relationships = ElementTree.fromstring(_read_zip_text(zf, "_rels/.rels"))
+            relationships = ElementTree.fromstring(_read_zip_part(zf, relations))
         except ElementTree.ParseError as exc:
             raise AlloyError("3MF root relationships are malformed") from exc
         for relationship in relationships:
             if relationship.attrib.get("Type", "").endswith("/3dmodel"):
-                target = _package_path(relationship.attrib.get("Target", ""), "")
+                target = _package_path(relationship.attrib.get("Target", ""), "", names)
                 if target not in names:
                     raise AlloyError(f"3MF is missing {target}")
                 return target
@@ -490,7 +536,7 @@ def _model_root(names: list[str], zf: ZipFile) -> str:
 def _read_model_part(path: Path, zf: ZipFile, part: str) -> tuple[dict[tuple[str, str], _Object], ElementTree.Element, float]:
     """The objects of one model file of a package, in millimetres. Object numbers count within their own file."""
     try:
-        root = ElementTree.fromstring(_read_zip_text(zf, part))
+        root = ElementTree.fromstring(_read_zip_part(zf, part))
     except ElementTree.ParseError as exc:
         raise AlloyError(f"{path}: invalid 3MF model XML") from exc
     unit = UNIT_SCALE.get(root.attrib.get("unit", "millimeter").lower(), 1.0)
@@ -525,7 +571,7 @@ def _read_model_part(path: Path, zf: ZipFile, part: str) -> tuple[dict[tuple[str
                 component_id = component.attrib.get("objectid")
                 if not component_id:
                     raise AlloyError(f"{path}: 3MF component is missing objectid")
-                components.append(((_named_part(component, part), component_id), _placement(component, unit, path)))
+                components.append(((_named_part(component, part, zf.namelist()), component_id), _placement(component, unit, path)))
         if not triangles and not components:
             raise AlloyError(f"{path}: 3MF object {object_id} is empty")
         # What cuts a hole or keeps support away is in the file too, but it is not printed.
@@ -534,11 +580,11 @@ def _read_model_part(path: Path, zf: ZipFile, part: str) -> tuple[dict[tuple[str
     return objects, root, unit
 
 
-def _named_part(element: ElementTree.Element, part: str) -> str:
+def _named_part(element: ElementTree.Element, part: str, names: list[str]) -> str:
     """Slicers that write each object to a file of its own say in p:path which one."""
     for key, value in element.attrib.items():
         if key.startswith("{") and _local_name(key) == "path":
-            return _package_path(value, part)
+            return _package_path(value, part, names)
     return part
 
 
@@ -574,7 +620,7 @@ def _read_3mf(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats]]
         if not items:
             raise AlloyError(f"{path}: 3MF build has no items")
         all_triangles: list[Triangle] = []
-        parts: list[PartStats] = []
+        parts: list[tuple[str, int, int]] = []
 
         def expand(key: tuple[str, str], transform: tuple[float, ...], stack: tuple[tuple[str, str], ...]) -> list[Triangle]:
             if key in stack:
@@ -596,23 +642,22 @@ def _read_3mf(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats]]
                 raise AlloyError(f"{path}: 3MF build item is missing objectid")
             if item.attrib.get("printable", "1").lower() in ("0", "false"):
                 continue
-            key = (_named_part(item, model_name), object_id)
+            key = (_named_part(item, model_name, names), object_id)
             item_triangles = expand(key, _placement(item, unit, path), ())
             if not item_triangles:
                 raise AlloyError(f"{path}: 3MF build item {object_id} is empty")
             if len(all_triangles) + len(item_triangles) > MAX_TRIANGLES:
                 raise AlloyError(f"{path}: exceeds the supported triangle count")
             all_triangles.extend(item_triangles)
-            minimum, maximum = _bounds(item_triangles)
             named = find(key)
             label = item.attrib.get("name") or named.name or f"Part {index + 1}"
             # A wrapper without a name of its own goes by the one object in it.
             if label == f"Object {object_id}" and len(named.components) == 1:
                 label = find(named.components[0][0]).name
-            parts.append(PartStats(label, len(item_triangles), _size(minimum, maximum)))
+            parts.append((label, len(all_triangles) - len(item_triangles), len(all_triangles)))
         if not parts:
             raise AlloyError(f"{path}: every object in this 3MF is marked not to print")
-        return all_triangles, parts
+        return _printed(all_triangles, parts)
 
 
 def inspect_model(path: Path) -> ModelStats:

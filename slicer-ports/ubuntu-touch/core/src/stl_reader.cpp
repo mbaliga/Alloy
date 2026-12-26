@@ -32,6 +32,45 @@ std::uint32_t le32(const std::uint8_t* p) {
     return std::uint32_t(p[0]) | std::uint32_t(p[1]) << 8 | std::uint32_t(p[2]) << 16 | std::uint32_t(p[3]) << 24;
 }
 
+/// Whether the triangle that starts at `c` has no area to speak of, as MeshModel.zeroArea says it.
+bool zeroArea(const float* c) {
+    const float ux = c[3] - c[0], uy = c[4] - c[1], uz = c[5] - c[2], vx = c[6] - c[0], vy = c[7] - c[1], vz = c[8] - c[2];
+    const float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    if (!std::isfinite(nx) || !std::isfinite(ny) || !std::isfinite(nz)) return true;
+    auto squared = [](double x, double y, double z) { return x * x + y * y + z * z; };
+    const double longest = std::max(squared(ux, uy, uz), std::max(squared(vx, vy, vz), squared(double(ux) - vx, double(uy) - vy, double(uz) - vz)));
+    return squared(nx, ny, nz) <= longest * longest * 1e-12;
+}
+
+/// Without the facets that have no area and lie outside everything that has: some programs leave one behind at the origin, and it would
+/// count as the lowest point of the model although nothing is printed there.
+void dropStrayFacets(std::vector<float>& vs) {
+    const float inf = std::numeric_limits<float>::infinity();
+    float low[3] = {inf, inf, inf}, high[3] = {-inf, -inf, -inf};
+    std::vector<std::size_t> empty;
+    for (std::size_t first = 0; first + 8 < vs.size(); first += 9) {
+        if (zeroArea(&vs[first])) { empty.push_back(first); continue; }
+        for (std::size_t k = 0; k < 9; ++k) {
+            low[k % 3] = std::min(low[k % 3], vs[first + k]);
+            high[k % 3] = std::max(high[k % 3], vs[first + k]);
+        }
+    }
+    if (empty.empty() || low[0] > high[0]) return;
+    std::size_t kept = 0, next = 0;
+    for (std::size_t first = 0; first + 8 < vs.size(); first += 9) {
+        bool stray = false;
+        if (next < empty.size() && empty[next] == first) {
+            ++next;
+            for (std::size_t k = 0; k < 9; ++k) stray |= vs[first + k] < low[k % 3] || vs[first + k] > high[k % 3];
+        }
+        if (stray) continue;
+        if (kept != first) std::copy(vs.begin() + static_cast<std::ptrdiff_t>(first), vs.begin() + static_cast<std::ptrdiff_t>(first + 9),
+                                     vs.begin() + static_cast<std::ptrdiff_t>(kept));
+        kept += 9;
+    }
+    vs.resize(kept);
+}
+
 bool javaSpace(char c) { return c == ' ' || (c >= 0x09 && c <= 0x0D); }  // Java \s
 
 }  // namespace
@@ -63,6 +102,7 @@ StlResult readStl(const std::uint8_t* data, std::size_t size) {
                 }
                 p += 2;
             }
+            dropStrayFacets(r.mesh.vertices);
             r.ok = true;
             return r;
         }
@@ -71,7 +111,8 @@ StlResult readStl(const std::uint8_t* data, std::size_t size) {
     std::size_t lineStart = 0;
     int lineNumber = 0;
     for (std::size_t index = 0; index <= size; ++index) {
-        if (index < size && data[index] != '\n') continue;
+        // Lines end with \n, \r\n or, from an old Mac, \r alone.
+        if (index < size && data[index] != '\n' && (data[index] != '\r' || (index + 1 < size && data[index + 1] == '\n'))) continue;
         std::size_t lineEnd = index;
         if (lineEnd > lineStart && data[lineEnd - 1] == '\r') --lineEnd;
         if (lineEnd - lineStart > kMaxLine) return fail("STL line " + std::to_string(lineNumber + 1) + " exceeds the 1 MB limit");
@@ -111,6 +152,7 @@ StlResult readStl(const std::uint8_t* data, std::size_t size) {
     }
     std::size_t vertexCount = vs.size() / 3;
     if (vertexCount < 3 || vertexCount % 3 != 0) return fail("STL contains no complete triangle");
+    dropStrayFacets(vs);
     StlResult r;
     r.ok = true;
     r.mesh.vertices = std::move(vs);

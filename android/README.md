@@ -17,7 +17,7 @@ The repository now contains a runnable Android application. It can:
 - auto-arrange multi-part assemblies with deterministic, clearance-aware 0/90° XY packing, use bounded axis-aligned auto-orientation for tall or awkward parts, then fine-tune individual parts with persisted placement and orientation; parts that are only pieces of one solid, as models with several materials have them, stay together;
 - duplicate current models into bounded arrays or mirror them across the X/Y footprint centreline as validated, undoable geometry edits;
 - prepare assemblies with persisted global scale/X/Y tilt/Z-rotation plus per-part scale, tilt, Z-rotation and X/Y placement on the bed;
-- calibrate unitless STL/OBJ imports with a known physical dimension, using a bounded 10%–10,000% plate scale and the same fit gate used before slicing;
+- calibrate unitless STL/OBJ imports with a known physical dimension, using a bounded 0.1%–1,000,000% plate scale and the same fit gate used before slicing;
 - undo and redo printable primitive, sketch, boolean, transform, arrange and repair edits with bounded per-plate history that survives process reload and portable project export/import;
 - select source-backed 0.4 mm planning profiles for A1 Mini, A1 and P1S, including material recipes (A1 Mini PLA/PETG/TPU/PVA, A1 PETG Basic, P1S PETG HF), then edit typed process values on the phone;
 - slice offline on-device into deterministic G-code with the chosen number of perimeters, placed inside the model outline, and clipped scanline infill;

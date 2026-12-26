@@ -306,6 +306,26 @@ public final class AppRouteCheck {
         after("G1 Z0.4\nG0 X175 Y90\nG2 Z0.8 I12 J0 P1", "arc leaves");
     }
 
+    /** G92 calls the place where the head is by another number; the head stays where it is. */
+    static void theHeadIsFollowedThroughEveryCommand() throws Exception {
+        after("G92 X0\nG1 X100 E2", "moves outside");
+        after("G92 Y-50\nG1 Y50 E2", "moves outside");
+        after("G1 Z10\nG92 Z100\nG1 Z5", "Z range");
+        after("G1 Z10\nG92\nG1 Z-10.5\nG1 X-60 E2", "in the build plate");
+        after("G1 Z-0.45\nG1 X100 E2", "in the build plate");
+        after("G1 Z0\nG1 X100 E2", "in the build plate");
+        after("G28\nG1 X100 Y90 E2", "in the build plate");
+        after("M84\nG1 X100 E2", "before the G28");
+        after("M18 X Y Z\nG28 X\nG1 X100 E2", "before the G28");
+        after("M221 S900\nG1 X100 E10", "far more plastic");
+        for (String line : new String[]{"G92 E0\nG1 X100 E2", "G92 X0 Y0\nG1 X-60 Y-30 E2", "G1 Z10\nG92 Z0\nG1 Z-9.8\nG1 X100 E2", "G92 X0\nG28 X\nG1 X100 E2", "M84 S600\nG1 X100 E2", "M84 E\nG1 X100 E2", "M84\nG28\nG1 Z0.2\nG1 X100 Y90 E2", "M221 S95\nG1 X100 E2", "G1 Z0.05\nG1 X100 E2"}) after(line, "");
+        String file = "M140 S60\nM104 S220\nM190 S60\nM109 S220\nG28\nG90\nM83\nG1 Z0.2 F600\nG1 X60 Y90 E1\nG1 X160 Y90 E2\nG1 Z20 F600\nM104 S0\nM140 S0\n";
+        for (String home : new String[]{"G28 X", "G28 X Y", "G28 Y0"})
+            require(GcodeSafetyValidator.inspect(file.replace("G28", home), new Slicer.Config()).summary().contains("before the G28"), home + " leaves the height unknown");
+        for (String home : new String[]{"G28", "G28 X\nG28 Z P0 T300", "G28 T145", "G28 W", "G28 X Y Z"})
+            require(GcodeSafetyValidator.inspect(file.replace("G28", home), new Slicer.Config()).isValid(), home);
+    }
+
     static void everyWayToWriteAMoveIsRead() throws Exception {
         for (String line : new String[]{"G1X260Y90E3", "G01 X260 Y90 E3", "g01x260y90e3", "G1 X260Y90 E3", "N7G1X260Y90E3", "G1.0 X260 Y90 E3", "G\t1 X260 E3"}) after(line, "moves outside");
         for (String line : new String[]{"G1,X260 Y90 E3", "X260 Y90 E3", "N4 Y260", "G1.5 X260", "G-1 X260", "T0:1", "M104 S1e3", "G1 X90 Y90 E1e1"}) after(line, "cannot be read");

@@ -30,7 +30,7 @@ static void gcodeTests() {
     CHECK_EQ(inspectGcode(std::nullopt).summary(), std::string("G-code output is empty"));
     CHECK_EQ(inspectGcode(S("  \n\t")).summary(), std::string("G-code output is empty"));
 
-    const std::string strictValid = "G28\nG90\nM83\nG92 E0\nG1 X10 Y10 E0.4\nM104 S0\nM140 S0\n";
+    const std::string strictValid = "G28\nG90\nM83\nG92 E0\nG1 Z0.2\nG1 X10 Y10 E0.4\nM104 S0\nM140 S0\n";
     BuildVolume v;
     auto ok = inspectGcode(S(strictValid), v);
     CHECK_MSG(ok.isValid(), ok.summary());
@@ -43,16 +43,16 @@ static void gcodeTests() {
     CHECK(!missing.isValid() && contains(missing.summary(), "M140 S0"));
     CHECK(inspectGcode(S(replaceAll(strictValid, "X10 Y10", "X180.5 Y10")), v).isValid());  // tolerance edge
 
-    const std::string prefix = "G28\nG90\nM83\nG1 X10 Y90\n";
+    const std::string prefix = "G28\nG90\nM83\nG1 Z0.2\nG1 X10 Y90\n";
     CHECK(inspectGcode(S(prefix + "G3 X90 Y90 I40 J0 E0.4\nM104 S0\nM140 S0\n"), v).isValid());
-    auto arcOut = inspectGcode(S("G28\nG90\nM83\nG1 X10 Y110\nG2 X170 Y110 I80 J0 E0.4\nM104 S0\nM140 S0\n"), v);
+    auto arcOut = inspectGcode(S("G28\nG90\nM83\nG1 Z0.2\nG1 X10 Y110\nG2 X170 Y110 I80 J0 E0.4\nM104 S0\nM140 S0\n"), v);
     CHECK(!arcOut.isValid() && contains(arcOut.summary(), "arc"));
     auto radius = inspectGcode(S(prefix + "G3 X90 Y90 R40 E0.4\nM104 S0\nM140 S0\n"), v);
     CHECK(!radius.isValid() && contains(radius.summary(), "radius arcs"));
 
     // `G1 X160 Y90` and then one more command, on a plate of 180 x 180 mm.
     auto after160 = [&](const std::string& line) {
-        return inspectGcode(S("G28\nG90\nM83\nG1 X160 Y90 E1\n" + line + "\nM104 S0\nM140 S0\n"), v);
+        return inspectGcode(S("G28\nG90\nM83\nG1 Z0.2\nG1 X160 Y90 E1\n" + line + "\nM104 S0\nM140 S0\n"), v);
     };
     auto says = [&](std::initializer_list<const char*> lines, const char* words) {
         for (const char* line : lines) {
@@ -69,6 +69,16 @@ static void gcodeTests() {
     says({"G1,X260 Y90 E3", "X260 Y90 E3", "G1.5 X260", "M104 S1e3"}, "cannot be read");
     says({"G20"}, "inches");
     says({"G1X20Y90E3", "M1002 gcode_claim_action : 2", "G29.1 Z-0.02", "T1000", "M620 S0A", "TIMELAPSE_FRAME", "M117 X260"}, "");
+    // G92 calls the place where the head is by another number; the head stays where it is.
+    says({"G92 X0\nG1 X100 E2", "G92 Y-50\nG1 Y50 E2"}, "moves outside");
+    says({"G1 Z10\nG92 Z100\nG1 Z5"}, "Z range");
+    says({"G1 Z10\nG92\nG1 Z-10.5\nG1 X-60 E2", "G1 Z-0.45\nG1 X100 E2", "G1 Z0\nG1 X100 E2", "G28\nG1 X100 Y90 E2"}, "in the build plate");
+    says({"M84\nG1 X100 E2", "M18 X Y Z\nG28 X\nG1 X100 E2"}, "before the G28");
+    says({"M221 S900\nG1 X100 E10"}, "far more plastic");
+    says({"G92 E0\nG1 X100 E2", "G92 X0 Y0\nG1 X-60 Y-30 E2", "G1 Z10\nG92 Z0\nG1 Z-9.8\nG1 X100 E2", "G92 X0\nG28 X\nG1 X100 E2", "M84 S600\nG1 X100 E2", "M84 E\nG1 X100 E2", "M84\nG28\nG1 Z0.2\nG1 X100 Y90 E2", "M221 S95\nG1 X100 E2", "G1 Z0.05\nG1 X100 E2"}, "");
+    const std::string whole = "G90\nM83\nG1 Z0.2\nG1 X60 Y90 E1\nG1 X160 Y90 E2\nM104 S0\nM140 S0\n";
+    for (const char* home : {"G28 X\n", "G28 X Y\n", "G28 Y0\n"}) CHECK(contains(inspectGcode(S(home + whole), v).summary(), "before the G28"));
+    for (const char* home : {"G28\n", "G28 X\nG28 Z P0 T300\n", "G28 T145\n", "G28 W\n", "G28 X Y Z\n"}) CHECK(inspectGcode(S(home + whole), v).isValid());
 
     const std::string heated = "M140 S60\nM104 S220\nM190 S60\nM109 S220\n" + strictValid;
     CHECK(inspectGcode(S(heated), v).isValid());
@@ -107,7 +117,7 @@ static void gcodeTests() {
     auto hot = inspectGcode(S("G90\nM83\nG1 X1 Y1 E1\nM104 S200\n"));
     CHECK(!hot.hasStopTemperature);
 
-    auto rel = inspectGcode(S("G28\nG90\nM83\nG1 X170 Y10 E0.1\nG91\nG1 X20 E0.1\nG90\nM104 S0\nM140 S0\n"), v);
+    auto rel = inspectGcode(S("G28\nG90\nM83\nG1 Z0.2\nG1 X170 Y10 E0.1\nG91\nG1 X20 E0.1\nG90\nM104 S0\nM140 S0\n"), v);
     CHECK(!rel.isValid() && contains(rel.summary(), "build plate"));
 
     auto z = inspectGcode(S("G28\nG90\nM83\nG1 Z186 E0.1 (X999 comment)\nG1 X5 Y5 E0.1\nM104 S0\nM140 S0\n"), v);
@@ -153,6 +163,16 @@ static void stlTests() {
 
     auto tabs = readStl(bytes("solid t\nvertex\t0\t0\t0\n\tVERTEX \t1 0 0\nvertex 0 1\t0\nvertexes 9 9 9\nendsolid\n"));
     CHECK(tabs.ok && tabs.mesh.vertices == (std::vector<float>{0, 0, 0, 1, 0, 0, 0, 1, 0}));
+    auto mac = readStl(bytes("solid t\rvertex 0 0 0\rvertex 1 0 0\rvertex 0 1 2\rendsolid\r"));
+    CHECK(mac.ok && mac.mesh.triangleCount() == 1 && mac.mesh.bounds().maxZ == 2);
+    // A facet without area at the origin, as some programs leave one, is no part of a model that stands elsewhere. One within the model stays.
+    for (const char* text : {"solid t\nvertex 100 100 50\nvertex 120 100 50\nvertex 100 130 60\nvertex 0 0 0\nvertex 0 0 0\nvertex 0 0 0\n",
+                             "solid t\nvertex 0 0 0\nvertex 1 1 1\nvertex 2 2 2\nvertex 100 100 50\nvertex 120 100 50\nvertex 100 130 60\n"}) {
+        auto stray = readStl(bytes(text));
+        CHECK(stray.ok && stray.mesh.triangleCount() == 1 && stray.mesh.bounds().width() == 20 && stray.mesh.bounds().minZ == 50);
+    }
+    auto strayBinary = readStl(binaryStl({{0, 0, 0, 0, 0, 0, 0, 0, 0}, {100, 100, 50, 120, 100, 50, 100, 130, 60}, {110, 110, 55, 110, 110, 55, 110, 110, 55}}));
+    CHECK(strayBinary.ok && strayBinary.mesh.triangleCount() == 2 && strayBinary.mesh.bounds().minX == 100);
     auto bad = readStl(bytes("solid x\nvertex 0 0 nan\nvertex 1 1 1\nvertex 2 2 2\n"));
     CHECK(!bad.ok && contains(bad.error, "invalid at line 2"));
     CHECK(!readStl(bytes("solid x\nendsolid\n")).ok);

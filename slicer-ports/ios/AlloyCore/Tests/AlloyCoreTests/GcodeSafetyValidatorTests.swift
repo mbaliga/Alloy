@@ -23,7 +23,7 @@ final class GcodeSafetyValidatorTests: XCTestCase {
         XCTAssertEqual(GcodeSafetyValidator.inspect("  \n\t").summary, "G-code output is empty")
     }
 
-    private let strictValid = "G28\nG90\nM83\nG92 E0\nG1 X10 Y10 E0.4\nM104 S0\nM140 S0\n"
+    private let strictValid = "G28\nG90\nM83\nG92 E0\nG1 Z0.2\nG1 X10 Y10 E0.4\nM104 S0\nM140 S0\n"
 
     func testStrictBoundsRawMovesAndRequiresSafeShutdown() {
         let v = BuildVolume()
@@ -92,12 +92,12 @@ final class GcodeSafetyValidatorTests: XCTestCase {
 
     func testArcExtremaAndRadiusArcs() {
         let v = BuildVolume()
-        let prefix = "G28\nG90\nM83\nG1 X10 Y90\n"
+        let prefix = "G28\nG90\nM83\nG1 Z0.2\nG1 X10 Y90\n"
         let safe = prefix + "G3 X90 Y90 I40 J0 E0.4\nM104 S0\nM140 S0\n"
         let safeReport = GcodeSafetyValidator.inspect(safe, volume: v)
         XCTAssertTrue(safeReport.isValid, safeReport.summary)
 
-        let outside = "G28\nG90\nM83\nG1 X10 Y110\nG2 X170 Y110 I80 J0 E0.4\nM104 S0\nM140 S0\n"
+        let outside = "G28\nG90\nM83\nG1 Z0.2\nG1 X10 Y110\nG2 X170 Y110 I80 J0 E0.4\nM104 S0\nM140 S0\n"
         let outsideReport = GcodeSafetyValidator.inspect(outside, volume: v)
         XCTAssertFalse(outsideReport.isValid)
         XCTAssertTrue(outsideReport.summary.contains("arc"), outsideReport.summary)
@@ -119,7 +119,7 @@ final class GcodeSafetyValidatorTests: XCTestCase {
 
     /// `G1 X160 Y90` and then one more command, on a plate of 180 x 180 mm.
     private func after160(_ line: String) -> GcodeSafetyReport {
-        GcodeSafetyValidator.inspect("G28\nG90\nM83\nG1 X160 Y90 E1\n" + line + "\nM104 S0\nM140 S0\n", volume: BuildVolume())
+        GcodeSafetyValidator.inspect("G28\nG90\nM83\nG1 Z0.2\nG1 X160 Y90 E1\n" + line + "\nM104 S0\nM140 S0\n", volume: BuildVolume())
     }
 
     func testAWholeTurnStaysOnThePlate() {
@@ -130,6 +130,38 @@ final class GcodeSafetyValidatorTests: XCTestCase {
         // The turn that lifts the nozzle beside the edge is how Bambu Studio leaves a finished line.
         XCTAssertTrue(after160("G1 Z0.4\nG0 X179.5 Y90\nG2 Z0.8 I1.217 J0 P1 F60000").isValid)
         XCTAssertFalse(after160("G0 X179.5 Y90\nG2 I1.217 J0 E1").isValid)
+    }
+
+    /// G92 calls the place where the head is by another number; the head stays where it is.
+    func testTheHeadIsFollowedThroughEveryCommand() {
+        let refused: [(String, [String])] = [
+            ("moves outside", ["G92 X0\nG1 X100 E2", "G92 Y-50\nG1 Y50 E2"]),
+            ("Z range", ["G1 Z10\nG92 Z100\nG1 Z5"]),
+            ("in the build plate", ["G1 Z10\nG92\nG1 Z-10.5\nG1 X-60 E2", "G1 Z-0.45\nG1 X100 E2", "G1 Z0\nG1 X100 E2", "G28\nG1 X100 Y90 E2"]),
+            ("before the G28", ["M84\nG1 X100 E2", "M18 X Y Z\nG28 X\nG1 X100 E2"]),
+            ("far more plastic", ["M221 S900\nG1 X100 E10"]),
+        ]
+        for (words, lines) in refused {
+            for line in lines { XCTAssertTrue(after160(line).summary.contains(words), line + ": " + after160(line).summary) }
+        }
+        for line in ["G92 E0\nG1 X100 E2",
+                     "G92 X0 Y0\nG1 X-60 Y-30 E2",
+                     "G1 Z10\nG92 Z0\nG1 Z-9.8\nG1 X100 E2",
+                     "G92 X0\nG28 X\nG1 X100 E2",
+                     "M84 S600\nG1 X100 E2",
+                     "M84 E\nG1 X100 E2",
+                     "M84\nG28\nG1 Z0.2\nG1 X100 Y90 E2",
+                     "M221 S95\nG1 X100 E2",
+                     "G1 Z0.05\nG1 X100 E2"] {
+            XCTAssertTrue(after160(line).isValid, line + ": " + after160(line).summary)
+        }
+        let whole = "G90\nM83\nG1 Z0.2\nG1 X60 Y90 E1\nG1 X160 Y90 E2\nM104 S0\nM140 S0\n"
+        for home in ["G28 X\n", "G28 X Y\n", "G28 Y0\n"] {
+            XCTAssertTrue(GcodeSafetyValidator.inspect(home + whole, volume: BuildVolume()).summary.contains("before the G28"), home)
+        }
+        for home in ["G28\n", "G28 X\nG28 Z P0 T300\n", "G28 T145\n", "G28 W\n", "G28 X Y Z\n"] {
+            XCTAssertTrue(GcodeSafetyValidator.inspect(home + whole, volume: BuildVolume()).isValid, home)
+        }
     }
 
     func testEveryWayToWriteAMoveIsRead() {
@@ -210,7 +242,7 @@ final class GcodeSafetyValidatorTests: XCTestCase {
     }
 
     func testRelativePositioningAccumulates() {
-        let g = "G28\nG90\nM83\nG1 X170 Y10 E0.1\nG91\nG1 X20 E0.1\nG90\nM104 S0\nM140 S0\n"
+        let g = "G28\nG90\nM83\nG1 Z0.2\nG1 X170 Y10 E0.1\nG91\nG1 X20 E0.1\nG90\nM104 S0\nM140 S0\n"
         let r = GcodeSafetyValidator.inspect(g, volume: BuildVolume())
         XCTAssertFalse(r.isValid)                  // 170 + 20 = 190 > 180.5
         XCTAssertTrue(r.summary.contains("build plate"))

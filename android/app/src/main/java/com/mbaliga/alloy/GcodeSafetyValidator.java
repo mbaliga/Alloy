@@ -33,6 +33,8 @@ public final class GcodeSafetyValidator {
     private static final int MAX_LINE_CHARS = 1 * 1024 * 1024;
     /** The turn with which Bambu Studio and OrcaSlicer lift the nozzle is this wide at most, from its middle, and may pass the edge of the plate. */
     private static final double MAX_LIFT_TURN_MM = 3d;
+    /** No first layer is this thin: a line at this height or below it is one with the nozzle in the plate. */
+    private static final double LOWEST_LINE_MM = 0.01d;
     /** Printers read G01 and G1.0 as G1. */
     private static final Pattern COMMAND = Pattern.compile(
             "^\\s*(?:N\\s*\\d+\\s+)?([GMT])\\s*0*(\\d+)(?:\\.0*)?(?=\\s|$)", Pattern.CASE_INSENSITIVE);
@@ -136,7 +138,7 @@ public final class GcodeSafetyValidator {
 
     /**
      * Strict artifact preflight. In addition to the format-level checks, a
-     * printable result must home the machine before it prints, lay its first
+     * printable result must home the machine before it prints, keep the nozzle above the plate, lay its first
      * line on the plate and not in the air above it, keep both heaters within the printer's limits, hot through the last extrusion and
      * off after it, lay no more plastic than its lines can hold, and keep
      * every line on the plate, outside the part of it that the printer keeps free, and every other move where the head of the printer can go.
@@ -270,10 +272,17 @@ public final class GcodeSafetyValidator {
         private double dragged;
         private boolean absoluteXYZ = true;
         private boolean absoluteE = true;
+        /** Where the head is on the machine, which G92 does not change; what the file calls that place is less by the offset. */
         private double x;
         private double y;
         private double z;
         private double e;
+        private double offsetX, offsetY, offsetZ;
+        /** Whether the printer has found this end of the axis, and has held its motor since. */
+        private boolean homedX, homedY, homedZ;
+        private boolean inThePlate;
+        /** What M221 makes of every length of filament. */
+        private double flow = 1d;
         private int lineNumber;
         private boolean finished;
 
@@ -386,16 +395,21 @@ public final class GcodeSafetyValidator {
                 else nozzleReached = !(nozzleTarget < COLDEST_PRINT_C);
             } else if ("G28".equals(code)) {
                 hasHoming = true;
-                if (strictConfig != null) {
-                    boolean xAxis = hasAxis(commandLine, 'X');
-                    boolean yAxis = hasAxis(commandLine, 'Y');
-                    boolean zAxis = hasAxis(commandLine, 'Z');
-                    if (!xAxis && !yAxis && !zAxis) x = y = z = 0d;
-                    else {
-                        if (xAxis) x = 0d;
-                        if (yAxis) y = 0d;
-                        if (zAxis) z = 0d;
-                    }
+                boolean xAxis = hasWord(commandLine, 'X'), yAxis = hasWord(commandLine, 'Y'), zAxis = hasWord(commandLine, 'Z');
+                boolean all = !xAxis && !yAxis && !zAxis;
+                if (all || xAxis) { x = offsetX = 0d; homedX = true; }
+                if (all || yAxis) { y = offsetY = 0d; homedY = true; }
+                if (all || zAxis) { z = offsetZ = 0d; homedZ = true; }
+            } else if ("M18".equals(code) || "M84".equals(code)) {
+                // With S this sets how long the motors wait before they let go, and with E alone only the filament goes loose.
+                boolean axis = hasWord(commandLine, 'X') || hasWord(commandLine, 'Y') || hasWord(commandLine, 'Z');
+                if (axis || !hasWord(commandLine, 'S') && !hasWord(commandLine, 'E')) homedX = homedY = homedZ = false;
+            } else if ("M221".equals(code)) {
+                Matcher share = S_PARAMETER.matcher(commandLine);
+                if (share.find()) {
+                    try {
+                        flow = Math.max(0d, Double.parseDouble(share.group(1)) / 100d);
+                    } catch (NumberFormatException ignored) { }
                 }
             } else if ("G92".equals(code)) {
                 if (strictConfig != null) updatePosition(commandLine, true);
@@ -420,11 +434,15 @@ public final class GcodeSafetyValidator {
                     updatePosition(commandLine, false,
                             "G2".equals(code) || "G3".equals(code), "G3".equals(code), prints);
                     if (prints) {
-                        if (!hasHoming && unhomedLine == 0) unhomedLine = lineNumber;
+                        if (!homedZ && unhomedLine == 0) unhomedLine = lineNumber;
                         checkHeat();
                         checkFlow(filament);
                     }
                     if (prints && !purges(fromX, fromY)) {
+                        if (!inThePlate && z <= LOWEST_LINE_MM) {
+                            inThePlate = true;
+                            addError("G-code prints with the nozzle in the build plate at line " + lineNumber);
+                        }
                         if (Double.isNaN(lastPrintZ) && z > strictConfig.firstLayerHeight + FIRST_LINE_SLACK_MM) airLine = lineNumber;
                         lastPrintZ = z;
                         dragged = 0d;
@@ -480,6 +498,7 @@ public final class GcodeSafetyValidator {
         }
 
         private void checkFlow(double filament) {
+            filament *= flow;
             printedLength += moved;
             printedFilament += filament;
             if (floods || filament <= 5d || filament <= moved * fullLine * MOST_IN_ONE_MOVE) return;
@@ -519,6 +538,7 @@ public final class GcodeSafetyValidator {
             }
             boolean centred = arc && !radiusArc;
             double startZ = z;
+            boolean named = false;
             Matcher matcher = AXIS_PARAMETER.matcher(commandLine);
             while (matcher.find()) {
                 char axis = Character.toUpperCase(matcher.group(1).charAt(0));
@@ -533,12 +553,18 @@ public final class GcodeSafetyValidator {
                     addError("G-code contains an unsafe " + axis + " coordinate at line " + lineNumber);
                     continue;
                 }
-                if (axis == 'X') x = reset || absoluteXYZ ? value : x + value;
-                else if (axis == 'Y') y = reset || absoluteXYZ ? value : y + value;
-                else if (axis == 'Z') z = reset || absoluteXYZ ? value : z + value;
-                else if (axis == 'E') e = reset || absoluteE ? value : e + value;
+                named |= axis != 'F';
+                if (reset) rename(axis, value);
+                else if (axis == 'X') x = absoluteXYZ ? value + offsetX : x + value;
+                else if (axis == 'Y') y = absoluteXYZ ? value + offsetY : y + value;
+                else if (axis == 'Z') z = absoluteXYZ ? value + offsetZ : z + value;
+                else if (axis == 'E') e = absoluteE ? value : e + value;
             }
-            if (reset) return;
+            if (reset) {
+                // Alone it calls every axis 0.
+                if (!named) for (char axis : new char[]{'X', 'Y', 'Z', 'E'}) rename(axis, 0d);
+                return;
+            }
             moved = Math.hypot(x - startX, y - startY);
             // From a spot back to the same spot is a whole turn.
             boolean wholeTurn = centred && moved < 0.001d;
@@ -565,6 +591,20 @@ public final class GcodeSafetyValidator {
             boolean low = z < -tolerance && !(reach != null && reach.goesDownTo(z) && beside(startX, startY, x, y));
             if (low || z > strictConfig.bedZ + 5d)
                 addError("G-code moves outside the configured Z range at line " + lineNumber);
+        }
+
+        /** G92 gives the place where the head is another number. Before the printer knows that place, the number is all there is to go by. */
+        private void rename(char axis, double value) {
+            if (axis == 'X') {
+                offsetX = homedX ? x - value : 0d;
+                x = value + offsetX;
+            } else if (axis == 'Y') {
+                offsetY = homedY ? y - value : 0d;
+                y = value + offsetY;
+            } else if (axis == 'Z') {
+                offsetZ = homedZ ? z - value : 0d;
+                z = value + offsetZ;
+            } else if (axis == 'E') e = value;
         }
 
         /** An arc is followed in steps of a millimetre. */
@@ -652,9 +692,12 @@ public final class GcodeSafetyValidator {
             return normalized < 0d ? normalized + Math.PI * 2d : normalized;
         }
 
-        private static boolean hasAxis(String commandLine, char wanted) {
-            Matcher matcher = AXIS_PARAMETER.matcher(commandLine);
-            while (matcher.find()) if (Character.toUpperCase(matcher.group(1).charAt(0)) == wanted) return true;
+        /** Whether a word starts with this letter, with or without a number behind it: G28 X homes one axis. */
+        private static boolean hasWord(String commandLine, char wanted) {
+            for (int at = 0; at < commandLine.length(); at++) {
+                char letter = commandLine.charAt(at);
+                if (letter == wanted || letter == wanted + ('a' - 'A')) return true;
+            }
             return false;
         }
 

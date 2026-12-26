@@ -27,9 +27,10 @@ import java.util.Set;
 
 /** Small, dependency-free STL, OBJ and 3MF mesh reader; STEP is tessellated natively before this boundary. */
 public final class MeshModel {
-    /** Bounds for the uniform plate-level scale applied to unitless STL/OBJ sources. */
-    public static final float MIN_MODEL_SCALE = 0.1f;
-    public static final float MAX_MODEL_SCALE = 100f;
+    /** Bounds for the uniform plate-level scale of STL and OBJ files, which name no unit: metres need 1,000 times, and a statue is made small. */
+    public static final float MIN_MODEL_SCALE = 0.001f;
+    public static final float MAX_MODEL_SCALE = 10_000f;
+    static final String SCALE_RANGE = "0.1% to 1,000,000%";
     private static final long MAX_INPUT_BYTES = 256L * 1024L * 1024L;
     private static final long MAX_3MF_ENTRY_BYTES = 128L * 1024L * 1024L;
     private static final int MAX_VERTICES = 6_000_000;
@@ -248,7 +249,8 @@ public final class MeshModel {
         int lineStart = 0;
         int lineNumber = 0;
         for (int index = 0; index <= data.length; index++) {
-            if (index < data.length && data[index] != '\n') continue;
+            // Lines end with \n, \r\n or, from an old Mac, \r alone.
+            if (index < data.length && data[index] != '\n' && (data[index] != '\r' || index + 1 < data.length && data[index + 1] == '\n')) continue;
             int lineEnd = index;
             if (lineEnd > lineStart && data[lineEnd - 1] == '\r') lineEnd--;
             if (lineEnd - lineStart > MAX_STL_LINE_CHARS)
@@ -593,6 +595,9 @@ public final class MeshModel {
     /** The files of one 3MF package that matter here; everything else in it is left alone. */
     private static final class Package3mf {
         final Map<String, byte[]> files = new HashMap<>();
+        /** The names of those files, as they are and by what counts when a path inside the package is compared. */
+        final Set<String> exact = new HashSet<>();
+        final Map<String, String> entries = new HashMap<>();
         /** Object ids are only unique inside one model file, so each file keeps its own. */
         final Map<String, Map<Integer, RawObject>> models = new HashMap<>();
         final ArrayList<BuildItem> buildItems = new ArrayList<>();
@@ -604,6 +609,24 @@ public final class MeshModel {
         final LinkedHashSet<String> leftOut = new LinkedHashSet<>(), painted = new LinkedHashSet<>();
         String root;
 
+        /** A path inside the package, as its ZIP entry is called. Capitals do not count, and a space may be written as %20. */
+        String entry(String path) throws IOException {
+            String value = path.trim();
+            while (value.startsWith("/")) value = value.substring(1);
+            if (!safeZipEntryName(value)) throw new IOException("3MF names an unsafe path");
+            String found = exact.contains(value) ? null : entries.get(comparable(value));
+            return found == null ? value : found;
+        }
+
+        static String comparable(String path) {
+            if (path.indexOf('%') >= 0) try {
+                path = java.net.URLDecoder.decode(path.replace("+", "%2B"), "UTF-8");
+            } catch (IllegalArgumentException | java.io.UnsupportedEncodingException asItStands) {
+                // A % that is only a % stays one.
+            }
+            return path.toLowerCase(Locale.ROOT);
+        }
+
         /** The objects of one model file, read the first time something in it is asked for. */
         Map<Integer, RawObject> objects(String path) throws IOException {
             Map<Integer, RawObject> known = models.get(path);
@@ -613,7 +636,7 @@ public final class MeshModel {
             if (models.size() >= MAX_3MF_MODEL_ENTRIES) throw new IOException("3MF contains too many model entries");
             Map<Integer, RawObject> objects = new LinkedHashMap<>();
             models.put(path, objects);
-            parseModelEntry(data, path, path.equals(root), objects, buildItems);
+            parseModelEntry(data, path, path.equals(root), objects, this);
             return objects;
         }
     }
@@ -631,7 +654,7 @@ public final class MeshModel {
                 throw new IOException("Could not read 3MF model: 3MF contains an unsafe ZIP entry", e);
             throw new IOException("Could not read 3MF model: " + e.getMessage(), e);
         }
-        contents.root = rootModel(contents.files);
+        contents.root = rootModel(contents);
         byte[] modelConfig = contents.files.get("Metadata/Slic3r_PE_model.config");
         if (modelConfig != null) contents.volumeRanges = readVolumeRanges(modelConfig);
         byte[] partConfig = contents.files.get(BAMBU_MODEL_CONFIG);
@@ -692,7 +715,7 @@ public final class MeshModel {
         XmlPullParser parser = Xml.newPullParser();
         int object = -1, part = -1;
         try {
-            parser.setInput(new java.io.ByteArrayInputStream(data), "UTF-8");
+            give(parser, data);
             int event;
             while ((event = parser.next()) != XmlPullParser.END_DOCUMENT) {
                 String tag = event == XmlPullParser.START_TAG || event == XmlPullParser.END_TAG ? localName(parser) : "";
@@ -752,6 +775,8 @@ public final class MeshModel {
                     try (InputStream entryInput = new CountingInputStream(
                             zip.getInputStream(entry), MAX_3MF_ENTRY_BYTES, totalModelBytes)) {
                         contents.files.put(entryName, readEntryBytes(entryInput, limit));
+                        contents.exact.add(entryName);
+                        contents.entries.putIfAbsent(Package3mf.comparable(entryName), entryName);
                     }
                 }
             }
@@ -762,23 +787,27 @@ public final class MeshModel {
     }
 
     private static boolean needed3mfEntry(String name) {
-        return "_rels/.rels".equals(name) || name.endsWith(".model") || "Metadata/Slic3r_PE_model.config".equals(name)
+        return "_rels/.rels".equalsIgnoreCase(name) || isModelFile(name) || "Metadata/Slic3r_PE_model.config".equals(name)
                 || BAMBU_MODEL_CONFIG.equals(name);
     }
 
+    private static boolean isModelFile(String name) { return name.toLowerCase(Locale.ROOT).endsWith(".model"); }
+
     /** The model file the package names as its own; exporters are free to call it something else than 3D/3dmodel.model. */
-    private static String rootModel(Map<String, byte[]> files) throws IOException {
-        byte[] relationships = files.get("_rels/.rels");
-        String target = relationships == null ? null : rootRelationship(relationships);
+    private static String rootModel(Package3mf contents) throws IOException {
+        Map<String, byte[]> files = contents.files;
+        byte[] relationships = files.get(contents.entry("_rels/.rels"));
+        String target = relationships == null ? null : rootRelationship(relationships, contents);
         if (target != null) {
             if (!files.containsKey(target))
                 throw new IOException("3MF root relationships name a model that is not in the file: " + target);
             return target;
         }
-        if (files.containsKey(DEFAULT_3MF_MODEL)) return DEFAULT_3MF_MODEL;
+        String usual = contents.entry(DEFAULT_3MF_MODEL);
+        if (files.containsKey(usual)) return usual;
         String only = null;
         for (String file : files.keySet()) {
-            if (!file.endsWith(".model")) continue;
+            if (!isModelFile(file)) continue;
             if (only != null) throw new IOException("3MF root relationships do not say which model to open");
             only = file;
         }
@@ -786,18 +815,18 @@ public final class MeshModel {
         return only;
     }
 
-    private static String rootRelationship(byte[] data) throws IOException {
+    private static String rootRelationship(byte[] data, Package3mf contents) throws IOException {
         XmlPullParser parser = Xml.newPullParser();
         try {
-            parser.setInput(new java.io.ByteArrayInputStream(data), "UTF-8");
+            give(parser, data);
             int event;
             while ((event = parser.next()) != XmlPullParser.END_DOCUMENT) {
                 if (event != XmlPullParser.START_TAG || !"Relationship".equals(localName(parser))) continue;
                 String type = parser.getAttributeValue(null, "Type");
                 String target = parser.getAttributeValue(null, "Target");
                 if (target == null || type != null && !type.endsWith("/3dmodel")) continue;
-                if (type == null && !target.endsWith(".model")) continue;
-                return partPath(target);
+                if (type == null && !isModelFile(target)) continue;
+                return contents.entry(target);
             }
         } catch (IOException error) {
             throw error;
@@ -807,34 +836,38 @@ public final class MeshModel {
         return null;
     }
 
-    /** A path inside the package, as its ZIP entry is called. */
-    private static String partPath(String value) throws IOException {
-        String path = value.trim();
-        while (path.startsWith("/")) path = path.substring(1);
-        if (!safeZipEntryName(path)) throw new IOException("3MF names an unsafe path");
-        return path;
-    }
-
     /** The production extension's p:path: the model file an object is in, or null for the same file. */
-    private static String pathAttribute(XmlPullParser parser) throws IOException {
+    private static String pathAttribute(XmlPullParser parser, Package3mf contents) throws IOException {
         for (int index = 0; index < parser.getAttributeCount(); index++) {
             String attribute = parser.getAttributeName(index);
             if (attribute != null && (attribute.equals("path") || attribute.endsWith(":path")))
-                return partPath(parser.getAttributeValue(index));
+                return contents.entry(parser.getAttributeValue(index));
         }
         return null;
+    }
+
+    /**
+     * The package standard allows UTF-8 and UTF-16. Which one it is, the first bytes tell: a file can say UTF-16 of itself in UTF-8, when a
+     * program kept its text one way and saved it another.
+     */
+    private static void give(XmlPullParser parser, byte[] xml) throws Exception {
+        int first = xml.length < 2 ? 0 : (xml[0] & 255) << 8 | xml[1] & 255;
+        boolean mark = xml.length > 2 && first == 0xEFBB && (xml[2] & 255) == 0xBF;
+        int skipped = mark ? 3 : first == 0xFEFF || first == 0xFFFE ? 2 : 0;
+        String encoding = first == 0xFEFF || first == '<' ? "UTF-16BE" : first == 0xFFFE || first == '<' << 8 ? "UTF-16LE" : "UTF-8";
+        parser.setInput(new java.io.ByteArrayInputStream(xml, skipped, xml.length - skipped), encoding);
     }
 
     /** Parse one 3MF model document into its own object table. */
     private static void parseModelEntry(byte[] data, String path, boolean collectBuildItems,
                                         Map<Integer, RawObject> objects,
-                                        ArrayList<BuildItem> buildItems) throws IOException {
+                                        Package3mf contents) throws IOException {
         if (data == null || data.length == 0) throw new IOException("3MF model entry is empty");
         XmlPullParser parser = Xml.newPullParser();
         RawObject current = null;
         float unitScale = 1f;
         try {
-            parser.setInput(new java.io.ByteArrayInputStream(data), "UTF-8");
+            give(parser, data);
             int event;
             while ((event = parser.next()) != XmlPullParser.END_DOCUMENT) {
                 if (event == XmlPullParser.START_TAG) {
@@ -866,14 +899,14 @@ public final class MeshModel {
                         }
                     } else if ("component".equals(tag) && current != null) {
                         int id = integerAttribute(parser, "objectid", "component");
-                        String file = pathAttribute(parser);
+                        String file = pathAttribute(parser, contents);
                         current.components.add(new ComponentRef(file == null ? path : file, id,
                                 transform(parser.getAttributeValue(null, "transform"), unitScale)));
                     } else if (collectBuildItems && "item".equals(tag)) {
                         int id = integerAttribute(parser, "objectid", "build item");
-                        String file = pathAttribute(parser);
+                        String file = pathAttribute(parser, contents);
                         String printable = parser.getAttributeValue(null, "printable");
-                        buildItems.add(new BuildItem(file == null ? path : file, id,
+                        contents.buildItems.add(new BuildItem(file == null ? path : file, id,
                                 transform(parser.getAttributeValue(null, "transform"), unitScale),
                                 !"0".equals(printable) && !"false".equalsIgnoreCase(printable)));
                     }
@@ -900,7 +933,7 @@ public final class MeshModel {
         int currentObject = -1;
         VolumeRange currentVolume = null;
         try {
-            parser.setInput(new java.io.ByteArrayInputStream(data), "UTF-8");
+            give(parser, data);
             int event;
             while ((event = parser.next()) != XmlPullParser.END_DOCUMENT) {
                 if (event == XmlPullParser.START_TAG) {

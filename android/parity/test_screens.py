@@ -3,7 +3,8 @@
 The app's own screens run on stand-ins for the Android classes (parity/screens), whose rows, stages, scrolling pages and text take the room
 the real ones take. ScreensCheck opens each page on small, large and sideways screens and with large letters, and names what is cut off,
 squeezed, covered or too small to tap. It says nothing about colours, the 3D view or a real phone's own letters. ServicesCheck gives the
-services that slice and that watch a print their commands in awkward orders.
+services that slice and that watch a print their commands in awkward orders. StartCheck opens the app again after it was closed, with an
+empty plate and with a slice that still runs.
 """
 import os
 import shutil
@@ -53,6 +54,10 @@ class ScreensTest(unittest.TestCase):
 
     def test_a_service_ends_its_own_job_and_no_other(self):
         done = self.run_check("ServicesCheck")
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"), done.stderr)
+
+    def test_the_app_starts_with_what_was_left(self):
+        done = self.run_check("StartCheck", str(ROOT / "app/src/main/assets"))
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"), done.stderr)
 
 

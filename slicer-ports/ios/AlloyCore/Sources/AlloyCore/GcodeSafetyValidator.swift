@@ -196,7 +196,15 @@ public enum GcodeSafetyValidator {
         /// The turn with which Bambu Studio and OrcaSlicer lift the nozzle is this wide at most, from its middle, and may pass the edge of the plate.
         private static let maxLiftTurnMm = 3.0
         private var absoluteXYZ = true, absoluteE = true
+        /// Where the head is on the machine, which G92 does not change; what the file calls that place is less by the offset.
         private var x = 0.0, y = 0.0, z = 0.0, e = 0.0
+        private var offsetX = 0.0, offsetY = 0.0, offsetZ = 0.0
+        /// Whether the printer has found this end of the axis, and has held its motor since.
+        private var homedX = false, homedY = false, homedZ = false, inThePlate = false
+        /// What M221 makes of every length of filament.
+        private var flow = 1.0
+        /// No first layer is this thin: a line at this height or below it is one with the nozzle in the plate.
+        private static let lowestLineMm = 0.01
         private var lineNumber = 0
         private var finished = false
 
@@ -299,16 +307,17 @@ public enum GcodeSafetyValidator {
                 nozzleReached = !(nozzleTarget < coldest)
             case "G28":
                 hasHoming = true
-                if strict != nil {
-                    let axes = Set(GcodeScan.axisMatches(line, letters: Scanner.axisLetters).map { $0.axis })
-                    let xa = axes.contains(0x58), ya = axes.contains(0x59), za = axes.contains(0x5A)
-                    if !xa && !ya && !za { x = 0; y = 0; z = 0 }
-                    else {
-                        if xa { x = 0 }
-                        if ya { y = 0 }
-                        if za { z = 0 }
-                    }
-                }
+                let xa = Scanner.hasWord(line, 0x58), ya = Scanner.hasWord(line, 0x59), za = Scanner.hasWord(line, 0x5A)
+                let all = !xa && !ya && !za
+                if all || xa { x = 0; offsetX = 0; homedX = true }
+                if all || ya { y = 0; offsetY = 0; homedY = true }
+                if all || za { z = 0; offsetZ = 0; homedZ = true }
+            case "M18", "M84":
+                // With S this sets how long the motors wait before they let go, and with E alone only the filament goes loose.
+                let axis = Scanner.hasWord(line, 0x58) || Scanner.hasWord(line, 0x59) || Scanner.hasWord(line, 0x5A)
+                if axis || !Scanner.hasWord(line, 0x53) && !Scanner.hasWord(line, 0x45) { homedX = false; homedY = false; homedZ = false }
+            case "M221":
+                if let share = temperature(line) { flow = max(0, share / 100) }
             case "G92":
                 if strict != nil { updatePosition(line, reset: true, arc: false, ccw: false, prints: false) }
             case "G0", "G1", "G2", "G3":
@@ -328,11 +337,15 @@ public enum GcodeSafetyValidator {
                 if strict != nil {
                     updatePosition(line, reset: false, arc: code == "G2" || code == "G3", ccw: code == "G3", prints: prints)
                     if prints {
-                        if !hasHoming && unhomedLine == 0 { unhomedLine = lineNumber }
+                        if !homedZ && unhomedLine == 0 { unhomedLine = lineNumber }
                         checkHeat()
                         checkFlow(filament)
                     }
                     if prints && !purges(fromX, fromY) {
+                        if !inThePlate && z <= Scanner.lowestLineMm {
+                            inThePlate = true
+                            addError("G-code prints with the nozzle in the build plate at line \(lineNumber)")
+                        }
                         if lastPrintZ.isNaN, let first = strict?.firstLayerHeight, z > Double(first) + Scanner.firstLineSlackMm {
                             airLine = lineNumber
                         }
@@ -387,7 +400,8 @@ public enum GcodeSafetyValidator {
             }
         }
 
-        private func checkFlow(_ filament: Double) {
+        private func checkFlow(_ given: Double) {
+            let filament = given * flow
             printedLength += moved
             printedFilament += filament
             if floods || filament <= 5 || filament <= moved * fullLine * Scanner.mostInOneMove { return }
@@ -418,6 +432,7 @@ public enum GcodeSafetyValidator {
             }
             let centred = arc && !radiusArc
             let startZ = z
+            var named = false
             for m in GcodeScan.axisMatches(line, letters: Scanner.axisLetters) {
                 let axis = Character(UnicodeScalar(UInt8(m.axis)))
                 guard let value = Double(m.value) else {
@@ -426,15 +441,21 @@ public enum GcodeSafetyValidator {
                 if !value.isFinite || abs(value) > 1_000_000 {
                     addError("G-code contains an unsafe \(axis) coordinate at line \(lineNumber)"); continue
                 }
+                if m.axis != 0x46 { named = true }
+                if reset { rename(m.axis, value); continue }
                 switch m.axis {
-                case 0x58: x = (reset || absoluteXYZ) ? value : x + value
-                case 0x59: y = (reset || absoluteXYZ) ? value : y + value
-                case 0x5A: z = (reset || absoluteXYZ) ? value : z + value
-                case 0x45: e = (reset || absoluteE) ? value : e + value
+                case 0x58: x = absoluteXYZ ? value + offsetX : x + value
+                case 0x59: y = absoluteXYZ ? value + offsetY : y + value
+                case 0x5A: z = absoluteXYZ ? value + offsetZ : z + value
+                case 0x45: e = absoluteE ? value : e + value
                 default: break
                 }
             }
-            if reset { return }
+            if reset {
+                // Alone it calls every axis 0.
+                if !named { for axis: UInt16 in [0x58, 0x59, 0x5A, 0x45] { rename(axis, 0) } }
+                return
+            }
             moved = hypot(x - startX, y - startY)
             // From a spot back to the same spot is a whole turn.
             let wholeTurn = centred && moved < 0.001
@@ -463,6 +484,20 @@ public enum GcodeSafetyValidator {
             let low = z < -tolerance && !((reach?.goesDownTo(z) ?? false) && beside(startX, startY, x, y, cfg))
             if low || z > Double(cfg.bedZ) + 5 {
                 addError("G-code moves outside the configured Z range at line \(lineNumber)")
+            }
+        }
+
+        /// Whether a word starts with this letter, with or without a number behind it: G28 X homes one axis.
+        private static func hasWord(_ line: [UInt16], _ wanted: UInt16) -> Bool { line.contains { $0 == wanted || $0 == wanted + 0x20 } }
+
+        /// G92 gives the place where the head is another number. Before the printer knows that place, the number is all there is to go by.
+        private func rename(_ axis: UInt16, _ value: Double) {
+            switch axis {
+            case 0x58: offsetX = homedX ? x - value : 0; x = value + offsetX
+            case 0x59: offsetY = homedY ? y - value : 0; y = value + offsetY
+            case 0x5A: offsetZ = homedZ ? z - value : 0; z = value + offsetZ
+            case 0x45: e = value
+            default: break
             }
         }
 

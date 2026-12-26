@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <set>
 
 #include "numparse.hpp"
 
@@ -338,6 +337,7 @@ private:
     }
 
     void checkFlow(double filament) {
+        filament *= flow_;
         printedLength_ += moved_;
         printedFilament_ += filament;
         if (floods_ || filament <= 5 || filament <= moved_ * fullLine_ * kMostInOneMove) return;
@@ -377,13 +377,18 @@ private:
         }
         else if (code == "G28") {
             hasHoming_ = true;
-            if (strict_) {
-                std::set<char16_t> axes;
-                for (auto& m : axisMatches(line, u"XYZEF")) axes.insert(m.axis);
-                bool xa = axes.count('X'), ya = axes.count('Y'), za = axes.count('Z');
-                if (!xa && !ya && !za) { x_ = y_ = z_ = 0; }
-                else { if (xa) x_ = 0; if (ya) y_ = 0; if (za) z_ = 0; }
-            }
+            const bool xa = hasWord(line, 'X'), ya = hasWord(line, 'Y'), za = hasWord(line, 'Z'), all = !xa && !ya && !za;
+            if (all || xa) { x_ = offsetX_ = 0; homedX_ = true; }
+            if (all || ya) { y_ = offsetY_ = 0; homedY_ = true; }
+            if (all || za) { z_ = offsetZ_ = 0; homedZ_ = true; }
+        }
+        else if (code == "M18" || code == "M84") {
+            // With S this sets how long the motors wait before they let go, and with E alone only the filament goes loose.
+            const bool axis = hasWord(line, 'X') || hasWord(line, 'Y') || hasWord(line, 'Z');
+            if (axis || (!hasWord(line, 'S') && !hasWord(line, 'E'))) homedX_ = homedY_ = homedZ_ = false;
+        }
+        else if (code == "M221") {
+            if (auto share = temperature(line, u"S")) flow_ = std::max(0.0, *share / 100);
         }
         else if (code == "G92") { if (strict_) updatePosition(line, true, false, false, false); }
         else if (moves) {
@@ -405,11 +410,15 @@ private:
             if (strict_) {
                 updatePosition(line, false, code == "G2" || code == "G3", code == "G3", prints);
                 if (prints) {
-                    if (!hasHoming_ && unhomedLine_ == 0) unhomedLine_ = lineNumber_;
+                    if (!homedZ_ && unhomedLine_ == 0) unhomedLine_ = lineNumber_;
                     checkHeat();
                     checkFlow(filament);
                 }
                 if (prints && !purges(fromX, fromY)) {
+                    if (!inThePlate_ && z_ <= kLowestLineMm) {
+                        inThePlate_ = true;
+                        addError("G-code prints with the nozzle in the build plate at line " + std::to_string(lineNumber_));
+                    }
                     if (std::isnan(lastPrintZ_) && z_ > double(strict_->firstLayerHeight) + kFirstLineSlackMm) airLine_ = lineNumber_;
                     lastPrintZ_ = z_;
                     dragged_ = 0;
@@ -418,6 +427,19 @@ private:
                 }
             }
         }
+    }
+
+    /// Whether a word starts with this letter, with or without a number behind it: G28 X homes one axis.
+    static bool hasWord(U16View line, char16_t wanted) {
+        return std::any_of(line.begin(), line.end(), [&](char16_t c) { return upper(c) == wanted; });
+    }
+
+    /// G92 gives the place where the head is another number. Before the printer knows that place, the number is all there is to go by.
+    void rename(char16_t axis, double value) {
+        if (axis == 'X') { offsetX_ = homedX_ ? x_ - value : 0; x_ = value + offsetX_; }
+        else if (axis == 'Y') { offsetY_ = homedY_ ? y_ - value : 0; y_ = value + offsetY_; }
+        else if (axis == 'Z') { offsetZ_ = homedZ_ ? z_ - value : 0; z_ = value + offsetZ_; }
+        else if (axis == 'E') e_ = value;
     }
 
     void addError(const std::string& m) { if (errors_.size() < 64) errors_.push_back(m); }
@@ -486,6 +508,7 @@ private:
         }
         const bool centred = arc && !radiusArc;
         const double startZ = z_;
+        bool named = false;
         for (auto& m : axisMatches(line, u"XYZEF")) {
             std::string axisName(1, static_cast<char>(m.axis));
             auto value = detail::parseDecimal<double>(m.value);
@@ -494,15 +517,21 @@ private:
                 addError("G-code contains an unsafe " + axisName + " coordinate at line " + ln);
                 continue;
             }
+            named |= m.axis != 'F';
+            if (reset) { rename(m.axis, *value); continue; }
             switch (m.axis) {
-                case 'X': x_ = (reset || absoluteXYZ_) ? *value : x_ + *value; break;
-                case 'Y': y_ = (reset || absoluteXYZ_) ? *value : y_ + *value; break;
-                case 'Z': z_ = (reset || absoluteXYZ_) ? *value : z_ + *value; break;
-                case 'E': e_ = (reset || absoluteE_) ? *value : e_ + *value; break;
+                case 'X': x_ = absoluteXYZ_ ? *value + offsetX_ : x_ + *value; break;
+                case 'Y': y_ = absoluteXYZ_ ? *value + offsetY_ : y_ + *value; break;
+                case 'Z': z_ = absoluteXYZ_ ? *value + offsetZ_ : z_ + *value; break;
+                case 'E': e_ = absoluteE_ ? *value : e_ + *value; break;
                 default: break;
             }
         }
-        if (reset) return;
+        if (reset) {
+            // Alone it calls every axis 0.
+            if (!named) for (char16_t axis : {u'X', u'Y', u'Z', u'E'}) rename(axis, 0);
+            return;
+        }
         moved_ = std::hypot(x_ - startX, y_ - startY);
         // From a spot back to the same spot is a whole turn.
         const bool wholeTurn = centred && moved_ < 0.001;
@@ -575,7 +604,15 @@ private:
     static constexpr double kMaxLiftTurnMm = 3;
     bool hasAbs_ = false, hasExt_ = false, hasStopTemp_ = false, hasStopBed_ = false, hasHoming_ = false;
     bool hasMotion_ = false, hasPrintable_ = false, absoluteXYZ_ = true, absoluteE_ = true;
+    /// Where the head is on the machine, which G92 does not change; what the file calls that place is less by the offset.
     double x_ = 0, y_ = 0, z_ = 0, e_ = 0;
+    double offsetX_ = 0, offsetY_ = 0, offsetZ_ = 0;
+    /// Whether the printer has found this end of the axis, and has held its motor since.
+    bool homedX_ = false, homedY_ = false, homedZ_ = false, inThePlate_ = false;
+    /// What M221 makes of every length of filament.
+    double flow_ = 1;
+    /// No first layer is this thin: a line at this height or below it is one with the nozzle in the plate.
+    static constexpr double kLowestLineMm = 0.01;
     int lineNumber_ = 0;
     bool finished_ = false;
 };

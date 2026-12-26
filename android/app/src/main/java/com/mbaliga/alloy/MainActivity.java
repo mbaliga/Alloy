@@ -357,7 +357,11 @@ public final class MainActivity extends Activity {
         }
         boolean restoring = restoreSavedPlate();
         if (!incoming.isEmpty()) openIncoming(incoming);
-        else if (!restoring) openFirstModel();
+        else if (!restoring) {
+            // Someone who left an empty plate open finds it empty; the first model is for an app that holds none yet.
+            if (anyPlateHoldsAModel()) sayPlateIsEmpty();
+            else openFirstModel();
+        }
         if (incoming.isEmpty()) scheduleFirstRunOnboarding();
     }
 
@@ -382,6 +386,11 @@ public final class MainActivity extends Activity {
                 projectStore.savedSelectedPart(), projectStore.savedPartTransforms(PlateStore.MAX_PART_TRANSFORMS), projectStore.savedGeometryRepair()));
         loadUris(saved.uris, saved.names, true);
         return true;
+    }
+
+    private boolean anyPlateHoldsAModel() {
+        for (PlateStore.Plate plate : plateStore.plates()) if (!plate.uris.isEmpty()) return true;
+        return false;
     }
 
     private void openIncoming(ArrayList<Uri> sources) {
@@ -493,11 +502,15 @@ public final class MainActivity extends Activity {
         ArrayList<Uri> incoming = modelUrisFromIntent(intent);
         if (incoming.isEmpty()) return;
         for (Uri file : incoming) rememberUriPermission(file, intent.getFlags());
-        if (printerBusy || slicing || batchSlicing || projectTransferring || batchTransferring) {
-            Toast.makeText(this, "Finish the current operation before opening another model", Toast.LENGTH_SHORT).show();
-            return;
-        }
         openIncoming(incoming);
+    }
+
+    /** While a job runs its plate stays as it is, wherever a new model comes from; this says so. A job can outlive the screen that started it. */
+    private boolean openingWaits() {
+        if (!printerBusy && !slicing && !batchSlicing && !projectTransferring && !batchTransferring) return false;
+        incomingModels = null;
+        Toast.makeText(this, "Finish the current operation before opening another model", Toast.LENGTH_SHORT).show();
+        return true;
     }
 
     /** Accept both normal file opens and Android share-sheet handoffs of one or several files. */
@@ -3731,7 +3744,7 @@ public final class MainActivity extends Activity {
 
     /** Takes files the person chose onto the plate, and asks first when something of theirs is on it. */
     private void importUris(ArrayList<Uri> uris, ArrayList<String> names, String pilotFixtureAssetPath) {
-        if (uris == null || uris.isEmpty()) return;
+        if (uris == null || uris.isEmpty() || openingWaits()) return;
         saveCurrentPlate();
         PlateStore.Plate current = plateStore.plateAt(activePlateIndex);
         if (!PreviousProject.isWork(current, modelHistoryStore)) {
@@ -3746,11 +3759,13 @@ public final class MainActivity extends Activity {
                 .setMessage(arriving + " takes the place of " + leaving + ". Undo brings it back.")
                 .setNegativeButton("Cancel", (dialog, which) -> incomingModels = null)
                 .setOnCancelListener(dialog -> incomingModels = null)
-                .setPositiveButton("Replace", (dialog, which) -> loadUris(uris, names, false, pilotFixtureAssetPath));
+                .setPositiveButton("Replace", (dialog, which) -> { if (!openingWaits()) loadUris(uris, names, false, pilotFixtureAssetPath); });
         if (plateStore.plates().size() < PlateStore.MAX_PLATES)
             question.setNeutralButton("Use a new plate", (dialog, which) -> {
-                createPlate();
-                loadUris(uris, names, false, pilotFixtureAssetPath);
+                if (openingWaits()) return;
+                // Without a new plate the model would land on the one it was meant to leave alone.
+                if (createPlate()) loadUris(uris, names, false, pilotFixtureAssetPath);
+                else incomingModels = null;
             });
         question.show();
     }
@@ -5747,16 +5762,16 @@ public final class MainActivity extends Activity {
             axis.addView(button, new RadioGroup.LayoutParams(-1, -2));
         }
         ((RadioButton) axis.getChildAt(0)).setChecked(true);
-        EditText target = field(String.format(Locale.US, "%.1f", model.maxX - model.minX),
+        EditText target = field(FieldValues.size(model.maxX - model.minX),
                 "Target dimension (mm)");
         LinearLayout fields = new LinearLayout(this);
         fields.setOrientation(LinearLayout.VERTICAL);
         fields.setPadding(dp(24), dp(4), dp(24), 0);
         fields.addView(axis);
         addField(fields, target);
-        String current = String.format(Locale.US, "Current size: %.1f × %.1f × %.1f mm",
-                model.maxX - model.minX, model.maxY - model.minY, model.maxZ - model.minZ);
-        TextView note = label(current + "\nEverything on the plate grows or shrinks together, and parts keep their places.\nAllowed scale: 10%–10,000%.", 12, MUTED);
+        String current = "Current size: " + FieldValues.size(model.maxX - model.minX) + " × " + FieldValues.size(model.maxY - model.minY)
+                + " × " + FieldValues.size(model.maxZ - model.minZ) + " mm";
+        TextView note = label(current + "\nEverything on the plate grows or shrinks together, and parts keep their places.\nAllowed scale: " + MeshModel.SCALE_RANGE + ".", 12, MUTED);
         note.setPadding(0, 12, 0, 0);
         fields.addView(note);
         showForm(new AlertDialog.Builder(this)
@@ -5771,7 +5786,7 @@ public final class MainActivity extends Activity {
             if (!finite(currentMm) || currentMm <= 0f) throw new IOException("the model has no size in this direction");
             float nextScale = modelScale * targetMm / currentMm;
             if (!finite(nextScale) || nextScale < MeshModel.MIN_MODEL_SCALE || nextScale > MeshModel.MAX_MODEL_SCALE)
-                throw new FormMistake(target, "That would be a scale outside 10% to 10,000%");
+                throw new FormMistake(target, "That would be a scale outside " + MeshModel.SCALE_RANGE);
             if (scaleField != null) scaleField.setText(FieldValues.text(nextScale * 100f, 4));
             else transformModel(nextScale, modelRotationDegrees, modelTiltXDegrees, modelTiltYDegrees,
                     "Scale to known dimension", "model scaled to known dimension");
@@ -6804,17 +6819,20 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void createPlate() {
+    /** Opens a new empty plate; false when there is none. */
+    private boolean createPlate() {
         if (printerBusy || importing || slicing || batchSlicing || batchTransferring) {
             Toast.makeText(this, "Finish the current import, slice, or printer job first", Toast.LENGTH_SHORT).show();
-            return;
+            return false;
         }
         try {
             saveCurrentPlate();
             PlateStore.Plate created = plateStore.createNext();
             switchPlate(created.index);
+            return activePlateIndex == created.index;
         } catch (Exception error) {
             Toast.makeText(this, "New plate could not be created: " + error.getMessage(), Toast.LENGTH_LONG).show();
+            return false;
         }
     }
 
@@ -7056,6 +7074,10 @@ public final class MainActivity extends Activity {
             viewport.setModel(null);
             viewport.setResult(null);
         }
+        sayPlateIsEmpty();
+    }
+
+    private void sayPlateIsEmpty() {
         modelMeta.setText("NEW PLATE\n" + profileShortLabel());
         status.setText(currentPlateLabel() + "  ·  Import a model to begin");
         details.setText(emptyPlateDetails());

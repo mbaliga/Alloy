@@ -38,6 +38,40 @@ class AlloyLinuxTests(unittest.TestCase):
         self.assertEqual(stats.size_mm, (30.0, 24.0, 27.0))
         self.assertEqual(stats.boundary_edges, 0)
 
+    def test_a_facet_left_behind_at_the_origin_does_not_count(self) -> None:
+        stl = "solid b\n" + "".join("vertex %d %d %d\n" % corner for face in self.box(100, 100, 50) + [((0, 0, 0),) * 3] for corner in face) + "endsolid\n"
+        obj = "o block\n" + "".join("v %d %d %d\n" % corner for face in self.box(100, 100, 50) for corner in face)
+        obj += "".join("f %d %d %d\n" % (at, at + 1, at + 2) for at in range(1, 37, 3)) + "v 0 0 0\no dot\nf 37 37 37\n"
+        with tempfile.TemporaryDirectory() as directory:
+            for name, text in (("a.stl", stl), ("a.obj", obj), ("mac.stl", stl.replace("\n", "\r")), ("dos.stl", stl.replace("\n", "\r\n"))):
+                path = Path(directory) / name
+                path.write_bytes(text.encode())
+                stats = inspect_model(path)
+                self.assertEqual((stats.triangles, stats.size_mm, stats.min_mm, len(stats.parts)), (12, (20.0, 30.0, 10.0), (100, 100, 50), 1), name)
+
+    @staticmethod
+    def box(x: int, y: int, z: int) -> list:
+        corners = [(x + 20 * (n & 1), y + 30 * (n >> 1 & 1), z + 10 * (n >> 2)) for n in range(8)]
+        faces = ((0, 2, 3), (0, 3, 1), (4, 5, 7), (4, 7, 6), (0, 1, 5), (0, 5, 4), (2, 6, 7), (2, 7, 3), (0, 4, 6), (0, 6, 2), (1, 3, 7), (1, 7, 5))
+        return [tuple(corners[n] for n in face) for face in faces]
+
+    def test_3mf_names_and_texts_may_be_written_in_every_way_the_standard_allows(self) -> None:
+        corners, faces = [(n & 1, n >> 1 & 1, n >> 2) for n in range(8)], self.box(0, 0, 0)
+        mesh = "".join('<vertex x="%d" y="%d" z="%d"/>' % (20 * a, 30 * b, 10 * c) for a, b, c in corners)
+        sides = "".join('<triangle v1="%d" v2="%d" v3="%d"/>' % tuple(corners.index((a // 20, b // 30, c // 10)) for a, b, c in face) for face in faces)
+        model = '<?xml version="1.0" encoding="utf-8"?><model unit="millimeter"><resources><object id="1"><mesh><vertices>' + mesh + "</vertices><triangles>" \
+            + sides + '</triangles></mesh></object></resources><build><item objectid="1"/></build></model>'
+        relations = '<Relationships><Relationship Target="%s" Type="x/3dmodel"/></Relationships>'
+        with tempfile.TemporaryDirectory() as directory:
+            for target, entry, coding in (("/3D/my%20part.model", "3D/my part.model", "utf-8"), ("/3D/My%20Part.model", "3D/my%20part.MODEL", "utf-8"),
+                                          ("/3d/3DModel.model", "3D/3dmodel.model", "utf-8-sig"), ("/3D/3dmodel.model", "3D/3dmodel.model", "utf-16"),
+                                          ("/3D/3dmodel.model", "3D/3dmodel.model", "utf-16-be")):
+                path = Path(directory) / "a.3mf"
+                with ZipFile(path, "w") as archive:
+                    archive.writestr("_rels/.rels", (relations % target).encode(coding))
+                    archive.writestr(entry, model.replace("utf-8", "utf-16" if "16" in coding else "utf-8").encode(coding))
+                self.assertEqual(inspect_model(path).size_mm, (20.0, 30.0, 10.0), (target, entry, coding))
+
     def test_rejects_unsupported_model_extension(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "model.ply"

@@ -1860,7 +1860,7 @@ public final class AndroidPipelineTest {
     @Test
     public void gcodeSafetyStrictlyBoundsRawMovesAndRequiresSafeShutdown() {
         Slicer.Config config = new Slicer.Config();
-        String validGcode = "G28\nG90\nM83\nG92 E0\nG1 X10 Y10 E0.4\nM104 S0\nM140 S0\n";
+        String validGcode = "G28\nG90\nM83\nG92 E0\nG1 Z0.2\nG1 X10 Y10 E0.4\nM104 S0\nM140 S0\n";
         GcodeSafetyValidator.Report valid = GcodeSafetyValidator.inspect(validGcode, config);
         Assert.assertTrue(valid.summary(), valid.isValid());
         Assert.assertTrue(valid.hasHoming);
@@ -1880,12 +1880,12 @@ public final class AndroidPipelineTest {
     @Test
     public void gcodeSafetyBoundsArcExtremaAndRejectsUnboundedRadiusArcs() {
         Slicer.Config config = new Slicer.Config();
-        String prefix = "G28\nG90\nM83\nG1 X10 Y90\n";
+        String prefix = "G28\nG90\nM83\nG1 Z0.2\nG1 X10 Y90\n";
         String safe = prefix + "G3 X90 Y90 I40 J0 E0.4\nM104 S0\nM140 S0\n";
         Assert.assertTrue(GcodeSafetyValidator.inspect(safe, config).summary(),
                 GcodeSafetyValidator.inspect(safe, config).isValid());
 
-        String outside = "G28\nG90\nM83\nG1 X10 Y110\n"
+        String outside = "G28\nG90\nM83\nG1 Z0.2\nG1 X10 Y110\n"
                 + "G2 X170 Y110 I80 J0 E0.4\nM104 S0\nM140 S0\n";
         GcodeSafetyValidator.Report outsideReport = GcodeSafetyValidator.inspect(outside, config);
         Assert.assertFalse("arc midpoint outside the plate must be rejected", outsideReport.isValid());

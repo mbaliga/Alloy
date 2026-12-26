@@ -123,7 +123,7 @@ class OfflineSliceTest(unittest.TestCase):
         for name, changed in {
             "machine start code that moves first": "G91\nG1 Z5 F1200\nG90\nG1 X90 Y90 F9000\n" + self.gcode,
             "waiting while it cools": self.gcode.replace("M109 S", "M109 R"),
-            "a purge line": self.gcode.replace(";LAYER:0", "G1 X10 Y5 F9000\nG1 X70 Y5 E22 F600\n;LAYER:0"),
+            "a purge line": self.gcode.replace(";LAYER:0", "G1 X10 Y5 Z0.2 F9000\nG1 X70 Y5 E22 F600\n;LAYER:0"),
             "a warm nozzle to wipe": self.gcode.replace("G28\n", "M109 S140\nG28\n").replace(";LAYER:0", "M109 S220\n;LAYER:0"),
             "a wipe temperature at the end": self.gcode.replace("M104 S0\n", "M104 S140\nM104 S0\n"),
         }.items():

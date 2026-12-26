@@ -17,7 +17,7 @@ out=[]
 for k in range(1500):
     n=random.randint(1,14)
     ls=[line() for _ in range(n)]
-    if random.random()<0.6: ls=["G28","G90","M83"]+ls
+    if random.random()<0.6: ls=["G28","G90","M83","G1 Z0.2"]+ls
     if random.random()<0.6: ls+=["M104 S0","M140 S0"]
     sep=random.choice(["\n","\n","\r\n"])
     g=sep.join(ls)+random.choice(["","\n"])
@@ -85,8 +85,8 @@ for k in range(12):
     else: ls.insert(random.randrange(len(ls)),ls.pop(random.randrange(len(ls))))
     out.append((1,"\n".join(ls)+"\n"))
 for strict in (0,1):
-    out.append((strict,"G28\nG90\nM83\nG1 X10 Y90\nG3 X90 Y90 I40 J0 E0.4\nM104 S0\nM140 S0\n"))
-    out.append((strict,"G28\nG90\nM83\nG1 X10 Y110\nG2 X170 Y110 I80 J0 E0.4\nM104 S0\nM140 S0\n"))
+    out.append((strict,"G28\nG90\nM83\nG1 Z0.2\nG1 X10 Y90\nG3 X90 Y90 I40 J0 E0.4\nM104 S0\nM140 S0\n"))
+    out.append((strict,"G28\nG90\nM83\nG1 Z0.2\nG1 X10 Y110\nG2 X170 Y110 I80 J0 E0.4\nM104 S0\nM140 S0\n"))
     out.append((strict,"N1 G90*11\nM83\nG1 X1 Y1 E0.25\nM104 S0\n"))
     out.append((strict,"\n\n  \n"))
 # Lines and arcs in, along and around the front left corner of a P1S, which it keeps free; on an A1 mini they are ordinary.
@@ -116,6 +116,17 @@ for k in range(700):
         for n in range(random.randint(1,4)): ls.insert(random.randint(7,len(ls)),random.choice(odd))
     ls+=["G1 X60 Y60.5 E1","G1 Z40 F600","M104 S0","M140 S0"]
     if random.random()<0.3: ls=[random.choice([compact,zeros,lambda l:compact(zeros(l)),str.lower])(l) for l in ls]
+    out.append((random.choice([1,1,1,2,0]),"\n".join(ls)+"\n"))
+# Where the head is: places given another number, one axis homed at a time, motors let go, lines in the plate and more or less flow.
+place=["G92 X0","G92 Y0","G92 X0 Y0","G92 Z0","G92 Z100","G92 Z0.2","G92 X90 Y90 Z5 E3","G92","G92 E0","G92 F3","G92 X-20","G28","G28 X","G28 Y","G28 Z","G28 X Y","G28 X0 Y0","G28 Z P0 T300","G28 T145","G28 W",
+ "M18","M84","M84 S0","M84 S600","M84 E","M84 X Y E","M18 X Y Z","M221 S900","M221 S95","M221 S0","M221 S100","M221 Z0","M221 S","G91","G90","G380 S3 Z-5 F1200",
+ "G1 Z0","G1 Z-0.45","G1 Z0.01","G1 Z0.011","G1 Z0.05","G1 Z5","G1 X20","G1 X170 Y50","G1 X100 Y100 E2","G1 X40 Y50 E2","G1 X60 Y60 Z0.2 E1","G1 X60 Y60 Z0 E1"]
+for k in range(700):
+    home=random.choice([["G28"],["G28"],["G28"],["G28 X"],["G28 X","G28 Z P0 T300"],["G28 X Y","G28 Z"],[]])
+    ls=["M140 S60","M104 S220","M190 S60","M109 S220"]+home+["G90","M83"]+random.choice([["G1 Z0.2 F600"],["G1 Z0.2 F600"],[],["G92 X0 Y0"]])
+    ls+=["G1 X60 Y60 F9000","G1 X90 Y60 E1"]
+    for n in range(random.randint(1,4)): ls.insert(random.randint(4,len(ls)),random.choice(place))
+    ls+=random.choice([["G1 X60 Y90 E1"],["G1 X100 Y60 E2","G1 X60 Y60 E8"]])+["G90","G1 Z40 F600","M104 S0","M140 S0","M84"]
     out.append((random.choice([1,1,1,2,0]),"\n".join(ls)+"\n"))
 with open(sys.argv[1],"w") as f:
     for s,g in out: f.write(f"{s}\t{g.encode().hex()}\n")

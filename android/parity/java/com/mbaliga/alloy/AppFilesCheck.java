@@ -101,6 +101,63 @@ public final class AppFilesCheck {
                 model(box(1, 30, 20, 10), "<item objectid=\"1\"/>")), 30, 20, 10);
     }
 
+    /** The standard compares names without their capitals, lets a space be written as %20, and allows UTF-16. */
+    static void namesAndTextsInAPackageMayBeWrittenInEveryWayTheStandardAllows() throws Exception {
+        String box = model(box(1, 30, 20, 10), "<item objectid=\"1\"/>");
+        String[][] names = {{"/3D/my%20part.model", "3D/my part.model"}, {"/3D/my part.model", "3D/my%20part.model"}, {"/3D/3DModel.Model", "3D/3dmodel.model"},
+                {"/3D/a.model", "3D/A.MODEL"}, {"/3D/gr%C3%BCn.model", "3D/grün.model"}, {"/3D/100%.model", "3D/100%.model"}, {"/3D/a+b%20c.model", "3D/a+b c.model"}};
+        for (String[] name : names) size(read3mf("_rels/.rels", relationships(name[0]), name[1], box), 30, 20, 10);
+        size(read3mf("_rels/.RELS", relationships("/3D/one.model"), "3D/one.model", box, "3D/two.model", box), 30, 20, 10);
+        size(read3mf("3D/3DMODEL.model", box, "3D/other.model", box), 30, 20, 10);
+        String assembly = model("<object id=\"1\" type=\"model\"><components><component p:path=\"/3D/objects/My%20Box.model\" objectid=\"1\"/></components></object>",
+                "<item objectid=\"1\"/>");
+        size(read3mf("_rels/.rels", relationships("/3D/3dmodel.model"), "3D/3dmodel.model", assembly, "3D/Objects/my box.model", model(box(1, 30, 20, 10), "")), 30, 20, 10);
+        // Two names that differ in their capitals alone are kept apart when the file asks for one of them exactly.
+        size(read3mf("_rels/.rels", relationships("/3D/a.model"), "3D/A.model", model(box(1, 5, 5, 5), "<item objectid=\"1\"/>"), "3D/a.model", box), 30, 20, 10);
+        for (String coding : new String[]{"UTF-8", "UTF-16", "UTF-16LE", "UTF-16BE"}) for (String mark : new String[]{"", "\uFEFF"}) {
+            if (coding.equals("UTF-16") && !mark.isEmpty()) continue; // It writes its own.
+            String said = coding.startsWith("UTF-16") ? "UTF-16" : "UTF-8";
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+                for (String[] file : new String[][]{{"_rels/.rels", relationships("/3D/3dmodel.model")}, {"3D/3dmodel.model", box}}) {
+                    zip.putNextEntry(new ZipEntry(file[0]));
+                    zip.write((mark + file[1].replace("version=\"1.0\"", "version=\"1.0\" encoding=\"" + said + "\"")).getBytes(coding));
+                    zip.closeEntry();
+                }
+            }
+            size(MeshModel.read("model.3mf", new ByteArrayInputStream(bytes.toByteArray())), 30, 20, 10);
+        }
+    }
+
+    static void linesMayEndAsTheyDidOnAnOldMac() throws Exception {
+        String text = "solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 2\nendloop\nendfacet\nendsolid t\n";
+        for (String end : new String[]{"\n", "\r\n", "\r"})
+            size(MeshModel.read("t.stl", new ByteArrayInputStream(text.replace("\n", end).getBytes(StandardCharsets.UTF_8))), 1, 1, 2);
+        try {
+            MeshModel.read("t.stl", new ByteArrayInputStream(text.replace("0 1 2", "0 1 x").replace("\n", "\r\n").getBytes(StandardCharsets.UTF_8)));
+            throw new AssertionError("x is no number");
+        } catch (IOException expected) { require(expected.getMessage().contains("line 6"), expected.getMessage()); }
+    }
+
+    /** STL and OBJ name no unit: a model saved in metres needs 1,000 times, and a statue is printed at a twelfth. */
+    static void aModelCanBeScaledFromMetresAndFromAStatue() throws Exception {
+        String metres = "v 0 0 0\nv 0.05 0 0\nv 0 0.05 0\nv 0 0 0.03\nf 1 3 2\nf 1 2 4\nf 2 3 4\nf 1 4 3\n";
+        MeshModel small = MeshModel.read("m.obj", new ByteArrayInputStream(metres.getBytes(StandardCharsets.UTF_8)));
+        size(small.transformed("m", 30f / (small.maxZ - small.minZ), 0f), 50, 50, 30);
+        String statue = metres.replace("0.05", "600").replace("0.03", "1800");
+        MeshModel tall = MeshModel.read("s.obj", new ByteArrayInputStream(statue.getBytes(StandardCharsets.UTF_8)));
+        size(tall.transformed("s", 150f / 1800f, 0f), 50, 50, 150);
+        for (float scale : new float[]{MeshModel.MIN_MODEL_SCALE, MeshModel.MAX_MODEL_SCALE}) small.transformed("m", scale, 0f);
+        for (float scale : new float[]{0f, -1f, MeshModel.MIN_MODEL_SCALE / 2f, MeshModel.MAX_MODEL_SCALE * 2f, Float.NaN})
+            try {
+                small.transformed("m", scale, 0f);
+                throw new AssertionError("scale " + scale);
+            } catch (IOException expected) { require(expected.getMessage().contains("scale"), expected.getMessage()); }
+        require(MeshModel.SCALE_RANGE.equals(FieldValues.text(MeshModel.MIN_MODEL_SCALE * 100f, 3) + "% to " + String.format(java.util.Locale.US, "%,.0f", MeshModel.MAX_MODEL_SCALE * 100f) + "%"),
+                "the range in words: " + MeshModel.SCALE_RANGE);
+        require(FieldValues.size(0.05f).equals("0.05") && FieldValues.size(37.4f).equals("37.4") && FieldValues.size(20f).equals("20.0"), "sizes in words");
+    }
+
     static void objectNumbersMayRepeatInOtherFiles() throws Exception {
         String root = model("<object id=\"1\" type=\"model\"><components><component p:path=\"/3D/Objects/a.model\" objectid=\"1\"/></components></object>"
                         + "<object id=\"2\" type=\"model\"><components><component p:path=\"/3D/Objects/b.model\" objectid=\"1\"/></components></object>",
