@@ -9,7 +9,7 @@
     "pretest": "node tools/link-packages.mjs",
     "prebuild": "node tools/link-packages.mjs",
     "build": "node build.mjs",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test test/*.test.mjs ../packages/sky/test/*.test.mjs",
     "test:ui": "node test/ui.mjs",
     "serve": "cd dist && python3 -m http.server 8766"
   },

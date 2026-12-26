@@ -91,6 +91,8 @@ export function emptyDoc(name = 'Untitled') {
     elements: [], rooms: [], builds: [], underlays: [], land: null, targets: { habitable: 9.5, kitchen: 5, glazing: 0.1 },
   };
 }
+/** The night sky a site has until somebody sets it: a usual haze for Hyderabad, between its clear and its hazy season (Kaskaoutis et al. 2009: 0.46 and 0.65), and the sky of a city. Not a reading. */
+export const SKY_START = { haze: 0.45, mag: 18.5 };
 /** Any saved file brought up to this version, or a plain error. Never changes its input. */
 export function migrate(d) {
   if (!d || typeof d !== 'object' || d.app !== APP) fail('This is not an Alloy Build file');
@@ -463,6 +465,11 @@ export function applyOps(doc, ops, { actor = 'ai' } = {}) {
       case 'set_param': { if (!/^[A-Za-z_]\w*$/.test(op.name || '')) fail('A parameter name is letters, digits and _'); const expr = String(op.expr); checkSyntax(expr); const p = d.params.find((x) => x.name === op.name); if (p) p.expr = expr; else d.params.push({ name: op.name, expr }); makeScope(d.params).get(op.name); for (const e of d.elements) normal(d, e, true); say(`${op.name} = ${expr}`); break; }
       case 'remove_param': { d.params = d.params.filter((p) => p.name !== op.name); try { for (const e of d.elements) normal(d, e, true); makeScope(d.params).values(); } catch (x) { fail(`${op.name} is still used`); } say(`Removed ${op.name}`); break; }
       case 'set_site': { const s = d.site; for (const [k, lo, hi] of [['lat', -90, 90], ['lon', -180, 180], ['tz', -12, 14], ['north', -360, 360], ['ground', -1e6, 1e6]]) if (op[k] != null) { const x = mm(op[k], k); if (x < lo || x > hi) fail(`${k} must be ${lo} to ${hi}`); s[k] = x; } if (op.place != null) s.place = String(op.place).slice(0, 80); say('Changed the site'); break; }
+      case 'set_sky': { // the air over the site, and the lamps round it: a reading of the sky overhead, or a city nearby
+        const s = d.site, take = (k, to, lo, hi, what) => { if (op[k] == null) return false; const x = Number(op[k]); if (!Number.isFinite(x) || x < lo || x > hi) fail(`${what} must be ${lo} to ${hi}`); s[to] = x; return true; };
+        take('haze', 'haze', 0, 2, 'Haze'); if (take('mag', 'skyMag', 14, 22, 'The sky overhead')) { s.skyMagAt = s.haze ?? SKY_START.haze; for (const k of ['town', 'townKm', 'townDir']) delete s[k]; }
+        if (take('people', 'town', 100, 5e7, 'The people of the city')) { s.townKm = s.townKm ?? 0; s.townDir = s.townDir ?? 0; } if (op.km != null || op.dir != null) { if (!s.town) fail('Say how many people the city has first'); take('km', 'townKm', 0, 200, 'The way to the city, in km,'); take('dir', 'townDir', -360, 360, 'The direction of the city'); } say('Changed the air and city light'); break;
+      }
       case 'set_targets': { for (const k of ['habitable', 'kitchen', 'glazing']) if (op[k] != null) { const x = mm(op[k], k); if (x < 0) fail(`${k} must be 0 or more`); d.targets[k] = x; } say('Changed the room targets'); break; }
       case 'set_project': { if (op.name != null) d.name = String(op.name).slice(0, 80) || 'Untitled'; if (op.units != null) { if (!['m', 'mm', 'ft'].includes(op.units)) fail('units is m, mm or ft'); d.units = op.units; } say('Changed the project'); break; }
       default: if (LAND_OPS.includes(op.op)) { say(landOp(d, op, { P, mm, fail, actor })); break; } fail(`Unknown op "${op.op}"`);

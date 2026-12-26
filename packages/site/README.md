@@ -8,6 +8,10 @@ One site for Alloy Plan and Alloy Build: where it is on the map, the ground, the
 | --- | --- |
 | `src/map.js` | WGS 84 / UTM grids (EPSG 326zz and 327zz), there and back, and a sheet turned from map north |
 | `src/terrain.js` | A surface from survey points and breaklines: heights, slope, contours, cut and fill |
+| `src/ground.js` | A grid of heights: contours, hollows, a survey laid into free heights, a grid as text for a file |
+| `src/relief.js` | How height looks in every app: one scale that reads without its colours, the light on slopes, numbers on lines |
+| `src/tiff.js` | A small GeoTIFF reader that fetches only the pieces it needs |
+| `net/heights.js` | The only file that uses the network, and only when an app calls it: free heights for a place |
 | `src/site.js` | The format, its checks, setbacks, the use of a plot against its limits, and the two messages |
 
 ## The format, version 1
