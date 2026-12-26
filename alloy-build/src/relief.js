@@ -73,7 +73,7 @@ export function createRelief(app) {
   function meet(x, y) { if (!R) return null; const { o, d } = view.ray(x, y); let p = null; for (let t = 0; t < 900; t += 1) { const q = [o.x + d.x * t, o.y + d.y * t, o.z + d.z * t], z = R.heightAt(q[0], q[1]); if (z != null && q[2] <= z) { let lo = p ?? t, hi = t; for (let i = 0; i < 20; i++) { const k = (lo + hi) / 2, g = R.heightAt(o.x + d.x * k, o.y + d.y * k); if (g != null && o.z + d.z * k <= g) hi = k; else lo = k; } return [o.x + d.x * hi, o.y + d.y * hi]; } p = t; } return null; }
   let due = 0; view.el.addEventListener('pointermove', (e) => { if (!R || !on() || e.pointerType === 'touch' || e.buttons || e.timeStamp < due) return; due = e.timeStamp + 60; read(e.clientX, e.clientY); }); view.el.addEventListener('pointerup', (e) => { if (R && on() && e.pointerType === 'touch') read(e.clientX, e.clientY); });
   function read(x, y) { const p = meet(x, y); if (!p) return; G.at = p; const b = document.getElementById('gz'); if (!b) return; const [q, w] = reading(); b.textContent = q; document.getElementById('gw').textContent = w; pin(); }
-  /** For the list of things to show (src/viewlist.js), once it is there. */
+  /** For the list of things to show (src/viewlist.js). */
   const switches = [{ id: 'contours', label: 'Contour lines', group: 'Ground', on: () => G.lines, set: (v) => set('lines', v) }, { id: 'heights', label: 'Ground shading', group: 'Ground', on: () => G.shade, set: (v) => set('shade', v) }];
   return { draw, card, set, switches, get state() { return { lines: G.lines, shade: G.shade, step, count, own: R?.own, ready: !!R, fault: G.fault, at: G.at, range: R?.range, sea: R?.sea }; } };
 }

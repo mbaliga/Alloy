@@ -28,7 +28,7 @@ Two switches in both apps, alone or together: **Contours** (lines of equal heigh
 
 - With a survey, the lines and the shading are the survey's own. The site plan always draws its contours, as before.
 - Without one, the switches show the **surroundings**: free heights 150 m each way, drawn level under the building. They never move a floor, a plinth, a drawing or a figure, because 30 m heights cannot say how one plot slopes.
-- `alloy-build/src/relief.js` gives its two switches as `switches`, in the shape `src/viewlist.js` takes, so they can move into the View list when that is merged.
+- `alloy-build/src/relief.js` gives its two switches as `switches`; they stand on the canvas and in the **View** list (`src/viewlist.js`).
 
 ## For rain
 

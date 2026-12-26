@@ -8,6 +8,14 @@ on:
   pull_request:
     paths: ['alloy-build/**', 'packages/**', '.github/workflows/alloy-build.yml']
   workflow_dispatch:
+    inputs:
+      base:
+        description: 'A commit to compare the everyday jobs with'
+        default: ''
+      shots:
+        description: 'Print small pictures of the page in the log'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -41,10 +49,22 @@ jobs:
           tools_dir="$RUNNER_TEMP/playwright"
           npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
           printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
-      - run: mkdir -p "$RUNNER_TEMP/shots" && npm run test:ui -- --shots "$RUNNER_TEMP/shots"
+      - run: mkdir -p "$RUNNER_TEMP/shots" && npm run test:ui -- --shots "$RUNNER_TEMP/shots" ${{ inputs.shots && '--log-shots' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: alloy-build-page
           retention-days: 5
           path: ${{ runner.temp }}/shots
+      - name: Everyday jobs, counted (and the same on another commit, when one is given)
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+        env:
+          BASE: ${{ inputs.base }}
+          SHOTS: ${{ inputs.shots && '--log-shots' || '' }}
+        run: |
+          node test/jobs.mjs --dist dist $SHOTS
+          if [ -n "$BASE" ]; then
+            git fetch --depth=1 origin "$BASE" && git worktree add --detach "$RUNNER_TEMP/base" FETCH_HEAD
+            (cd "$RUNNER_TEMP/base/alloy-build" && npm ci && npm run build)
+            node test/jobs.mjs --dist "$RUNNER_TEMP/base/alloy-build/dist" $SHOTS
+          fi
