@@ -1,0 +1,19 @@
+{
+  "name": "alloy-draft",
+  "version": "0.1.0",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "description": "Alloy Draft: precision 2D drafting in the browser, with rulers, guides, grids and real units",
+  "type": "module",
+  "author": "Madhav Baliga",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:ui": "node test/ui.mjs",
+    "serve": "cd dist && python3 -m http.server 8767"
+  },
+  "engines": { "node": ">=20" },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

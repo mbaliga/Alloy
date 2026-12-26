@@ -11,4 +11,6 @@ Alloy Build is covered by the [Alloy Paid Commercial Licence](LICENSE). It bundl
 | Alloy mark (`brand/`), icons (`src/icons.js`) | Same as this repository, own work | Logo, favicon and tool icons |
 | [esbuild](https://github.com/evanw/esbuild) | MIT | Build tool only, not shipped |
 
+Ground heights round a site without a survey come from the [Terrain Tiles](https://registry.opendata.aws/terrain-tiles) on AWS when the person switches them on (over India: SRTM, public domain, courtesy of the U.S. Geological Survey), or from heights packed into the page. Sources, credits and terms are the ones in [`plan/THIRD_PARTY.md`](../plan/THIRD_PARTY.md). They are shown, not used for the building.
+
 The sun position follows the equations of the NOAA solar calculator; the test checks it against the worked example in Reda and Andreas (NREL, 2004). The IFC, DXF and PDF writers are own work, written from the published formats.
