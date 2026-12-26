@@ -1,7 +1,9 @@
 // File I/O: STL/OBJ/STEP export, STEP/STL import.
+import { trianglesOf } from './polygon.js';
 import { bytesToB64 } from './b64.js';
 import { readAssembly, assemblyFromMeshes, previewCache, STEP_OPTS } from './assembly.js';
 import { NEEDS_FILE, friendly } from './offline-msg.js';
+import { solidsOf, sharedMesh } from './shells.js';
 
 export function toSTL(bodies) {
   let n = 0;
@@ -38,9 +40,8 @@ export function toOBJ(bodies) {
   let s = '# Alloy Forge\n', off = 1;
   for (const b of bodies) {
     s += `o ${b.name}\n`;
-    const p = b.mesh.pos;
+    const { pos: p, idx: ix } = sharedMesh(b.mesh.pos, b.mesh.idx); // an edge in this file is two vertex numbers, so the faces have to share them
     for (let i = 0; i < p.length; i += 3) s += `v ${p[i]} ${p[i + 1]} ${p[i + 2]}\n`;
-    const ix = b.mesh.idx;
     for (let i = 0; i < ix.length; i += 3) s += `f ${ix[i] + off} ${ix[i + 1] + off} ${ix[i + 2] + off}\n`;
     off += p.length / 3;
   }
@@ -53,7 +54,7 @@ const f = (x) => {
   return s.includes('.') ? s : s + '.';
 };
 
-/** Merge coplanar neighbouring triangles into planar faces with loops. Returns [{n, loops:[[v..]], outer:int[]|null, tris:[]}] */
+/** Merge coplanar neighbouring triangles into planar faces with loops. Returns [{ n, loops: [[v..]], outer: the outer loop's index, tri: one of its triangles }] */
 function planarFaces(pos, idx) {
   const T = idx.length / 3, V = pos.length / 3;
   const nrm = new Float64Array(T * 3), off = new Float64Array(T);
@@ -85,7 +86,7 @@ function planarFaces(pos, idx) {
     groups.push(tris);
   }
   const faces = [];
-  const single = (t) => faces.push({ n: [nrm[t * 3], nrm[t * 3 + 1], nrm[t * 3 + 2]], loops: [[idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]]], outer: 0 });
+  const single = (t) => faces.push({ n: [nrm[t * 3], nrm[t * 3 + 1], nrm[t * 3 + 2]], loops: [[idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]]], outer: 0, tri: t });
   groups.forEach((tris, g) => {
     if (tris.length === 1) { single(tris[0]); return; }
     const out = new Map();
@@ -118,17 +119,23 @@ function planarFaces(pos, idx) {
       if (ar > 0) { nOuter++; outerIdx = i; }
     });
     if (!ok || nOuter !== 1) { tris.forEach(single); return; }
-    faces.push({ n, loops, outer: outerIdx });
+    faces.push({ n, loops, outer: outerIdx, tri: tris[0] });
   });
   return faces;
 }
 
-/** STEP AP203 B-rep with planar faces (coplanar triangles merged). Curved surfaces stay faceted. Opens in Creo, Fusion, FreeCAD, SolidWorks. */
+/** A text as a STEP file holds it (ISO 10303-21): an apostrophe and a backslash are doubled, and letters outside plain ASCII are written by their code. */
+export const stepText = (s) => String(s).replace(/['\\]/g, '$&$&').replace(/[^\x20-\x7e]+/gu, (t) => { let out = '', on = ''; for (const c of t) { const n = c.codePointAt(0), k = n > 0xffff ? 'X4' : 'X2'; if (k !== on) { out += (on ? '\\X0\\' : '') + `\\${k}\\`; on = k; } out += n.toString(16).toUpperCase().padStart(k === 'X4' ? 8 : 4, '0'); } return out + '\\X0\\'; });
+
+/**
+ * STEP AP203 B-rep with planar faces (coplanar triangles merged). Every piece of a body is its own solid; a hollow one is a BREP_WITH_VOIDS whose inner
+ * shells face into the void. Curved surfaces stay faceted. Opens in Creo, Fusion, FreeCAD, SolidWorks.
+ */
 export function toSTEP(bodies, name = 'Alloy Forge') {
   const L = [];
   let id = 0;
   const E = (s) => { id++; L.push(`#${id}=${s};`); return id; };
-  const safe = (s) => String(s).replace(/'/g, '');
+  const safe = stepText;
   const app = E("APPLICATION_CONTEXT('configuration controlled 3D designs of mechanical parts and assemblies')");
   E(`APPLICATION_PROTOCOL_DEFINITION('international standard','config_control_design',1994,#${app})`);
   const mech = E(`MECHANICAL_CONTEXT('none',#${app},'mechanical')`);
@@ -143,8 +150,8 @@ export function toSTEP(bodies, name = 'Alloy Forge') {
   const axis = E(`AXIS2_PLACEMENT_3D('',#${origin},#${dz},#${dx})`);
   const solids = [];
   for (const b of bodies) {
-    const p = b.mesh.pos, V = p.length / 3;
-    const faces = planarFaces(p, b.mesh.idx);
+    const { pos: p, idx: ix, of, solids: pieces, flip } = solidsOf(b.mesh.pos, b.mesh.idx), V = p.length / 3;
+    const faces = planarFaces(p, ix);
     const vtx = new Int32Array(V).fill(0), pts = new Int32Array(V).fill(0);
     const vertex = (v) => {
       if (!vtx[v]) { pts[v] = E(`CARTESIAN_POINT('',(${f(p[v * 3])},${f(p[v * 3 + 1])},${f(p[v * 3 + 2])}))`); vtx[v] = E(`VERTEX_POINT('',#${pts[v]})`); }
@@ -164,8 +171,11 @@ export function toSTEP(bodies, name = 'Alloy Forge') {
       }
       return e;
     };
-    const faceIds = [];
+    const shellFaces = new Map(); // shell -> its face ids
+    const used = new Set(pieces.flatMap((q) => [q.outer, ...q.voids])); // a shell with no volume is left out
     for (const fc of faces) {
+      if (!used.has(of[fc.tri])) continue;
+      if (flip.has(of[fc.tri])) { fc.n = fc.n.map((v) => -v); fc.loops.forEach((lp) => lp.reverse()); }
       const bounds = fc.loops.map((lp, i) => {
         const oes = lp.map((a, k) => { const c = lp[(k + 1) % lp.length]; return '#' + E(`ORIENTED_EDGE('',*,*,#${edge(a, c)},${a < c ? '.T.' : '.F.'})`); });
         const el = E(`EDGE_LOOP('',(${oes.join(',')}))`);
@@ -178,10 +188,14 @@ export function toSTEP(bodies, name = 'Alloy Forge') {
       const rd = E(`DIRECTION('',(${f(rx / rl)},${f(ry / rl)},${f(rz / rl)}))`);
       const ax = E(`AXIS2_PLACEMENT_3D('',#${pt},#${nd},#${rd})`);
       const pl = E(`PLANE('',#${ax})`);
-      faceIds.push(E(`ADVANCED_FACE('',(${bounds.map((x) => '#' + x).join(',')}),#${pl},.T.)`));
+      const s = of[fc.tri]; if (!shellFaces.has(s)) shellFaces.set(s, []);
+      shellFaces.get(s).push(E(`ADVANCED_FACE('',(${bounds.map((x) => '#' + x).join(',')}),#${pl},.T.)`));
     }
-    const sh = E(`CLOSED_SHELL('',(${faceIds.map((x) => '#' + x).join(',')}))`);
-    solids.push(E(`MANIFOLD_SOLID_BREP('${safe(b.name)}',#${sh})`));
+    const shell = (s) => E(`CLOSED_SHELL('',(${shellFaces.get(s).map((x) => '#' + x).join(',')}))`);
+    pieces.forEach((q, i) => {
+      const nm = safe(b.name) + (pieces.length > 1 ? ` ${i + 1}` : ''), out = shell(q.outer), voids = q.voids.map((v) => E(`ORIENTED_CLOSED_SHELL('',*,#${shell(v)},.T.)`));
+      solids.push(E(voids.length ? `BREP_WITH_VOIDS('${nm}',#${out},(${voids.map((x) => '#' + x).join(',')}))` : `MANIFOLD_SOLID_BREP('${nm}',#${out})`));
+    });
   }
   const prod = E(`PRODUCT('${safe(name)}','${safe(name)}','',(#${mech}))`);
   E(`PRODUCT_RELATED_PRODUCT_CATEGORY('part','',(#${prod}))`);
@@ -214,9 +228,9 @@ function packAsset(name, pos, idx) {
 }
 
 function parseSTL(buf) {
-  const dv = new DataView(buf);
-  const n = dv.getUint32(80, true);
-  if (84 + n * 50 === buf.byteLength) {
+  const dv = new DataView(buf), n = buf.byteLength >= 84 ? dv.getUint32(80, true) : 0;
+  const ascii = /^\s*solid\b/.test(new TextDecoder('latin1').decode(new Uint8Array(buf, 0, Math.min(80, buf.byteLength)))), size = 84 + n * 50;
+  if (n > 0 && (size === buf.byteLength || (size < buf.byteLength && !ascii))) { // some programs add a few bytes of their own at the end
     const pos = new Float32Array(n * 9), idx = new Uint32Array(n * 3);
     for (let t = 0; t < n; t++) {
       const o = 84 + t * 50 + 12;
@@ -227,6 +241,7 @@ function parseSTL(buf) {
   }
   const txt = new TextDecoder().decode(buf);
   const v = [...txt.matchAll(/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g)];
+  if (v.length < 3) throw new Error(n > 0 && size > buf.byteLength ? 'the STL file is cut short' : 'no triangles in this STL file');
   const pos = new Float32Array(v.length * 3), idx = new Uint32Array(v.length);
   v.forEach((m, i) => { pos[i * 3] = +m[1]; pos[i * 3 + 1] = +m[2]; pos[i * 3 + 2] = +m[3]; idx[i] = i; });
   return { pos, idx };
@@ -269,17 +284,17 @@ export async function importAssembly(file, base = '', id = null, { onStage } = {
 }
 export { loadOcct };
 
-// Wavefront OBJ: vertices and faces only (polygons are fanned into triangles; negative indices are relative). Units are taken as mm.
+// Wavefront OBJ: vertices and faces only (a polygon is cut into triangles, src/polygon.js; negative indices are relative). Units are taken as mm.
 export function parseOBJ(text) {
   const pos = [], idx = [];
-  for (const line of String(text).split(/\r?\n/)) {
-    const t = line.trim();
+  for (const line of String(text).replace(/\\\r?\n/g, ' ').split(/\r\n?|\n/)) { // a long face may run on over several lines
+    const t = line.replace(/#.*/, '').trim().replace(/^([vf])\t/, '$1 ');
     if (t.startsWith('v ')) { const p = t.slice(2).trim().split(/\s+/).map(Number); if (p.length >= 3 && p.slice(0, 3).every(Number.isFinite)) pos.push(p[0], p[1], p[2]); }
     else if (t.startsWith('f ')) {
       const n = pos.length / 3;
       const f = t.slice(2).trim().split(/\s+/).map((w) => { const i = parseInt(w.split('/')[0], 10); return i < 0 ? n + i : i - 1; });
       if (f.length < 3 || f.some((i) => !(i >= 0 && i < n))) throw new Error('OBJ face refers to a missing vertex');
-      for (let k = 1; k < f.length - 1; k++) idx.push(f[0], f[k], f[k + 1]);
+      for (const i of trianglesOf(f, pos)) idx.push(i);
     }
   }
   if (!idx.length) throw new Error('OBJ has no faces');

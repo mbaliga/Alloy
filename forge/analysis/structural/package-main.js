@@ -20,27 +20,27 @@ const SF_BIG = 1000;    // the summary row when nothing is stressed
 const VOXEL_FILL = { hybrid: 'thin', conservative: true, centre: false };
 
 const DEFAULT_SETTINGS = {
-  quality: 'auto', backend: 'auto', print_axis: 'z', self_weight: 'off', preset: 'none', preset_g: 1000, drop_m: 1, drop_stop_mm: 2, preset_dir: '-z',
+  quality: 'auto', backend: 'auto', print_axis: 'auto', self_weight: 'off', preset: 'none', preset_g: 1000, drop_m: 1, drop_stop_mm: 2, preset_dir: '-z',
   voxelizer: 'hybrid', stress_recovery: 'surface', h_mm: 0, smooth_voxels: 2, knockdown: 'on', tol: 0, preloads: [],
 };
 
 /** Validate the stored settings. Unknown or invalid entries fall back to defaults and say so. */
 function parseSettings(raw) {
-  const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], unused = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const en = (k, opts) => { if (r[k] === undefined) return; if (opts.includes(r[k])) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} is not one of ${opts.join(', ')}; ${s[k]} is used.`); };
   const nu = (k, lo, hi) => { if (r[k] === undefined) return; if (typeof r[k] === 'number' && Number.isFinite(r[k]) && r[k] >= lo && r[k] <= hi) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} must be a number from ${lo} to ${hi}; ${s[k]} is used.`); };
-  en('quality', ['auto', ...QUALITIES_3D]); en('backend', ['auto', 'gpu', 'cpu']); en('print_axis', ['x', 'y', 'z']); en('self_weight', ['off', 'on']); en('preset', ['none', 'drop', 'recoil']); en('preset_dir', FACE_LIST);
+  en('quality', ['auto', ...QUALITIES_3D]); en('backend', ['auto', 'gpu', 'cpu']); en('print_axis', ['auto', 'x', 'y', 'z']); en('self_weight', ['off', 'on']); en('preset', ['none', 'drop', 'recoil']); en('preset_dir', FACE_LIST);
   en('voxelizer', ['hybrid', 'conservative', 'centre']); en('stress_recovery', ['surface', 'nodal']); en('knockdown', ['on', 'off']);
   nu('preset_g', 0, 100000); nu('drop_m', 0.01, 100); nu('drop_stop_mm', 0.05, 1000); nu('h_mm', 0, 200); nu('smooth_voxels', 0, 4); nu('tol', 0, 1e-2);
   if (r.preloads !== undefined) {
     const out = [];
     for (const p of Array.isArray(r.preloads) ? r.preloads : []) {
       if (p && ['x', 'y', 'z'].includes(p.axis) && Array.isArray(p.center) && p.center.length === 3 && p.center.every(Number.isFinite) && Number.isFinite(p.radius_mm) && p.radius_mm > 0 && Number.isFinite(p.force_N) && Math.abs(p.force_N) <= 1e6) out.push({ axis: p.axis, center: p.center.slice(), radius_mm: p.radius_mm, force_N: p.force_N, body: p.body || null });
-      else warnings.push(`A bolt preload was ignored (needs axis, center [x,y,z] mm, radius_mm > 0 and force_N): ${JSON.stringify(p).slice(0, 80)}.`);
+      else warnings.push(`A bolt preload was ignored (needs axis, center [x,y,z] mm, radius_mm > 0 and force_N): ${JSON.stringify(p).slice(0, 80)}.`), unused.push({ kind: 'preload', id: 'bolt preload', why: 'its entry is not complete' });
     }
     s.preloads = out;
   }
-  return { settings: s, warnings };
+  return { settings: s, warnings, unused };
 }
 
 /** The equivalent quasi-static acceleration (m/s^2) of the drop or recoil preset, or null. */
@@ -91,7 +91,7 @@ function fitSolidModel({ meshes, bbox, h, budget, conservative, maxActive, planE
  * input: the analysis input; settings: parsed settings; ctx: { backendKind: 'cpu'|'gpu', device: 'laptop'|'phone' }.
  */
 function buildModel(input, settings, ctx) {
-  const S = input.setup, cond = S.conditions, warnings = [], bodies = input.bodies;
+  const S = input.setup, cond = S.conditions, warnings = [], unused = [], bodies = input.bodies;
   if (!bodies.length) throw new Error('there is no built body to analyse');
   const owners = [null], bodyOwner = new Map();
   for (const b of bodies) {
@@ -102,7 +102,7 @@ function buildModel(input, settings, ctx) {
     if (!(strength > 0)) { strength = p.tensile_strength; strengthKind = 'tensile strength'; if (strength > 0) warnings.push(`Body "${b.name}": ${sb.material.name} has no yield strength; the tensile strength is used for the safety factor.`); }
     if (!(strength > 0)) { strength = 0; warnings.push(`Body "${b.name}": ${sb.material.name} has no yield or tensile strength; no safety factor is computed for it.`); }
     const f = p.interlayer_factor > 0 && p.interlayer_factor <= 1 ? p.interlayer_factor : 1;
-    owners.push({ id: owners.length, name: b.name, E: p.E / 1e6, nu: p.nu, rho: p.rho || 0, strength: strength / 1e6, strengthKind, interlayer: f, material: sb.material.name, assumed: sb.assumed });
+    owners.push({ id: owners.length, name: b.name, E: p.E / 1e6, nu: p.nu, rho: p.rho || 0, strength: strength / 1e6, strengthKind, interlayer: f, print: sb.print || null, material: sb.material.name, assumed: sb.assumed });
     bodyOwner.set(b.name, owners.length - 1);
     if (owners.length > MAX_OWNERS) throw new Error('too many bodies for one grid');
   }
@@ -165,7 +165,7 @@ function buildModel(input, settings, ctx) {
   for (const m of ctx.freeFree ? [] : cond.mounts || []) {
     if (m.kind !== 'fixed' && m.kind !== 'slider') continue;
     const es = faceSet(m.body, m.face, m.box || null);
-    if (!es.length) { warnings.push(`Mount "${m.id}" (${m.kind}, ${m.body} ${m.face}${m.box ? ' within the given box' : ''}) matches no exposed faces at this voxel size; it holds nothing.`); continue; }
+    if (!es.length) { warnings.push(`Mount "${m.id}" (${m.kind}, ${m.body} ${m.face}${m.box ? ' within the given box' : ''}) matches no exposed faces at this voxel size; it holds nothing.`); unused.push({ kind: 'mount', id: m.id, why: `it touches no outer face of ${m.body}` }); continue; }
     const f = FACE_LIST.indexOf(m.face), ax = f >> 1, nodes = new Set();
     for (const e of es) for (const nd2 of faceNodes(e, f)) nodes.add(nd2);
     for (const nd2 of nodes) { if (m.kind === 'fixed') { for (let c = 0; c < 3; c++) held[3 * nd2 + c] = 1; } else held[3 * nd2 + ax] = 1; }
@@ -260,17 +260,17 @@ function buildModel(input, settings, ctx) {
   for (const l of cond.loads || []) {
     if (l.kind === 'force') {
       const es = faceSet(l.body, l.face, l.box || null), f = FACE_LIST.indexOf(l.face);
-      if (!es.length) { warnings.push(`Load "${l.id}" (force on ${l.body} ${l.face}) matches no exposed faces at this voxel size; it is ignored.`); continue; }
+      if (!es.length) { warnings.push(`Load "${l.id}" (force on ${l.body} ${l.face}) matches no exposed faces at this voxel size; it is ignored.`); unused.push({ kind: 'load', id: l.id, why: `it touches no outer face of ${l.body}` }); continue; }
       for (const e of es) addFaceForce(e, f, l.vector_N[0] / es.length, l.vector_N[1] / es.length, l.vector_N[2] / es.length);
       loads.push({ label: l.id, kind: 'force', total_N: l.vector_N.slice(), faces: es.length });
     } else if (l.kind === 'pressure') {
       const es = faceSet(l.body, l.face, l.box || null), f = FACE_LIST.indexOf(l.face), n = FACE_N[f], pMPa = l.pressure_Pa * 1e-6;
-      if (!es.length) { warnings.push(`Load "${l.id}" (pressure on ${l.body} ${l.face}) matches no exposed faces at this voxel size; it is ignored.`); continue; }
+      if (!es.length) { warnings.push(`Load "${l.id}" (pressure on ${l.body} ${l.face}) matches no exposed faces at this voxel size; it is ignored.`); unused.push({ kind: 'load', id: l.id, why: `it touches no outer face of ${l.body}` }); continue; }
       const fa = pMPa * h * h; for (const e of es) addFaceForce(e, f, -fa * n[0], -fa * n[1], -fa * n[2]);
       loads.push({ label: l.id, kind: 'pressure', total_N: [-fa * n[0] * es.length, -fa * n[1] * es.length, -fa * n[2] * es.length], faces: es.length, area_mm2: es.length * h * h });
     } else if (l.kind === 'acceleration') {
       const n = FACE_N[FACE_LIST.indexOf(l.direction)];
-      if (!owners.some((o) => o && o.rho > 0)) { warnings.push('An acceleration load needs a material density; none of the bodies has one.'); continue; }
+      if (!owners.some((o) => o && o.rho > 0)) { warnings.push('An acceleration load needs a material density; none of the bodies has one.'); unused.push({ kind: 'load', id: l.id, why: 'no material here has a density' }); continue; }
       addBody(n.map((c) => c * l.accel_ms2), `${l.id}: ${+(l.accel_ms2 / G_STD).toFixed(3)} g toward ${l.direction}`);
     }
   }
@@ -290,7 +290,7 @@ function buildModel(input, settings, ctx) {
       return cand.filter(([, pos]) => Math.abs(pos - ext) < 0.51 * h).map(([e]) => e);
     };
     const A = pick(plusF), B = pick(minusF);
-    if (!A.length || !B.length) { warnings.push(`Bolt preload at ${p.center.join(', ')} (${p.axis}, radius ${p.radius_mm} mm) found no faces on ${!A.length ? 'the + side' : 'the - side'}; it is ignored.`); continue; }
+    if (!A.length || !B.length) { warnings.push(`Bolt preload at ${p.center.join(', ')} (${p.axis}, radius ${p.radius_mm} mm) found no faces on ${!A.length ? 'the + side' : 'the - side'}; it is ignored.`); unused.push({ kind: 'preload', id: `bolt preload ${p.force_N} N`, why: 'it finds no faces to press on' }); continue; }
     const e3 = [0, 0, 0]; e3[ax] = 1;
     const addPre = (e, f, fx, fy, fz) => { addFaceForce(e, f, fx, fy, fz); for (const nd2 of faceNodes(e, f)) { Fpre[3 * nd2] += fx / 4; Fpre[3 * nd2 + 1] += fy / 4; Fpre[3 * nd2 + 2] += fz / 4; } };
     for (const e of A) addPre(e, plusF, -p.force_N * e3[0] / A.length, -p.force_N * e3[1] / A.length, -p.force_N * e3[2] / A.length);
@@ -307,8 +307,7 @@ function buildModel(input, settings, ctx) {
   if (!nHeld && !ctx.freeFree) throw new Error('nothing holds the model: add a fixed mount (Analyze > Conditions > Mounts, kind fixed) on a body face, or a slider mount for a symmetry plane');
   const bad = ctx.freeFree ? [] : unsupportedPieces(st, (q) => held[q] === 1, h);
   if (bad.length) {
-    const names = bad.map((b) => `piece ${b.piece} (${b.nodes.toLocaleString('en')} nodes, ${b.free} of 6 rigid motions free)`);
-    throw new Error(`the supports do not hold every body: ${names.join('; ')}. A fixed mount holds all motion; sliders alone leave sliding or rotation free. Add a fixed mount, or a slider on a second plane.`);
+    throw new Error(looseText(bad, { nameOf: (q) => owners[own[st.nodeElem[8 * q] >> 3]].name, nn, lo }));
   }
   // owner of each node (the body of its first element: bodies that touch share the nodes where they touch) and the nodes on an exposed face
   const nodeOwner = new Uint8Array(nn), onSurface = new Uint8Array(nn);
@@ -317,7 +316,19 @@ function buildModel(input, settings, ctx) {
   const diag = elasticDiagonal({ ne, nn, elemNodes: st.elemNodes, scale, mIdx, Ks }), inv = new Float64Array(nd);
   for (let q = 0; q < nd; q++) inv[q] = held[q] ? 0 : 1 / diag[q];
   let volVox = 0; for (let e = 0; e < ne; e++) volVox += h ** 3; const volMesh = bodies.reduce((a, b) => a + b.volume_mm3, 0);
-  return { owners, bodyOwner, grid, mat, st, ne, nn, nd, h, hM, bearing, faceNodes, massParts, compBox, own, Ks, nuKeys, mIdx, scale, Eel, ei, ej, ek, exposed, nodeOwner, onSurface, held, F, Fpre, lumpedParts, Fall, Ftot, inv, loads, supports, warnings, budget, budgetClass: cls, volVox, volMesh, bodies, bb, dens, solid, preset, boardLoad, boardNote, stats: vm.stats, nFixedNodes, nSliderNodes };
+  return { owners, bodyOwner, grid, mat, st, ne, nn, nd, h, hM, bearing, faceNodes, massParts, compBox, own, Ks, nuKeys, mIdx, scale, Eel, ei, ej, ek, exposed, nodeOwner, onSurface, held, F, Fpre, lumpedParts, Fall, Ftot, inv, loads, supports, warnings, unused, budget, budgetClass: cls, volVox, volMesh, bodies, bb, dens, solid, preset, boardLoad, boardNote, stats: vm.stats, nFixedNodes, nSliderNodes };
+}
+
+/** Which bodies the supports leave loose, by name, and what to do about each kind: one that nothing holds, and one that a slider lets slide or turn. */
+function looseText(bad, { nameOf, nn, lo }) {
+  const loose = new Set(); for (const b of bad) for (const q of b.list) loose.add(q);
+  const kept = new Set(); if (loose.size < nn) for (let q = 0; q < nn; q++) if (!loose.has(q)) kept.add(nameOf(q));
+  const all = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : l[0]), uniq = (l) => [...new Set(l)];
+  const called = (b) => { const of = uniq(b.list.map(nameOf)); return of.every((n) => kept.has(n)) ? `a separate piece of ${all(of)} near ${b.center.map((v, k) => Math.round(v + lo[k])).join(', ')} mm` : all(of); };
+  const free = uniq(bad.filter((b) => b.free === 6).map(called)), half = uniq(bad.filter((b) => b.free < 6).map(called)), out = [];
+  if (free.length) out.push(`${all(free)} ${free.length > 1 || / and /.test(free[0]) ? 'are' : 'is'} loose, nothing holds ${free.length > 1 || / and /.test(free[0]) ? 'them' : 'it'}. Join ${free.length > 1 ? 'each' : 'it'} to a body that is held, or add a fixed mount on ${free.length > 1 ? 'each' : 'it'} (Analyze > Conditions > Mounts).`);
+  if (half.length) out.push(`${all(half)} can still slide or turn on ${half.length > 1 ? 'their' : 'its'} slider mounts. Add a fixed mount, or a slider on a second plane.`);
+  return `the supports do not hold every body: ${out.join(' ')}`;
 }
 
 // ───────────────────────── solve and recovery ─────────────────────────
@@ -485,12 +496,20 @@ function closestOnTriangle(px, py, pz, T, o, out) {
   const den = 1 / (va + vb + vc); return set(vb * den, vc * den);
 }
 
+/** The direction the layers of a body stack in: the axis that was set, else the way the body stands on the print bed (setup.bodies[].print), else z. */
+function layersOf(o, settings) {
+  const i = 'xyz'.indexOf(settings.print_axis); if (i >= 0 && settings.print_axis.length === 1) return [0, 1, 2].map((k) => (k === i ? 1 : 0));
+  const u = o && o.print && o.print.up, l = u && Math.hypot(...u); return l > 0 ? u.map((v) => v / l) : [0, 0, 1];
+}
+const dirWord = (n) => { const k = n.findIndex((v) => Math.abs(v) > 0.999); return k >= 0 ? 'xyz'[k] : `(${n.map((v) => +v.toFixed(2)).join(', ')})`; };
+/** The stress across layers that stack along n: n . s . n (order xx yy zz xy yz zx). */
+const acrossLayers = (s, n, at = 0) => s[at] * n[0] * n[0] + s[at + 1] * n[1] * n[1] + s[at + 2] * n[2] * n[2] + 2 * (s[at + 3] * n[0] * n[1] + s[at + 4] * n[1] * n[2] + s[at + 5] * n[2] * n[0]);
 /** Per node: von Mises of the recovered stress, the effective stress with the inter-layer knock-down, and the safety factor. */
 function utilisation(model, sigN, settings) {
-  const { nn, nodeOwner, owners } = model, ax = 'xyz'.indexOf(settings.print_axis), vm = new Float32Array(nn), eff = new Float32Array(nn), sf = new Float32Array(nn), s = new Float64Array(6);
+  const { nn, nodeOwner, owners } = model, dirs = owners.map((o) => o && layersOf(o, settings)), vm = new Float32Array(nn), eff = new Float32Array(nn), sf = new Float32Array(nn), s = new Float64Array(6);
   for (let q = 0; q < nn; q++) {
     for (let t = 0; t < 6; t++) s[t] = sigN[6 * q + t];
-    const v = vonMises(s), o = owners[nodeOwner[q]], f = settings.knockdown === 'on' ? o.interlayer : 1, tn = Math.max(0, s[ax]); // tension across the layers
+    const v = vonMises(s), o = owners[nodeOwner[q]], f = settings.knockdown === 'on' ? o.interlayer : 1, tn = Math.max(0, acrossLayers(s, dirs[nodeOwner[q]])); // tension across the layers
     const ef = Math.max(v, f < 1 ? tn / f : 0);
     vm[q] = v; eff[q] = ef; sf[q] = o.strength > 0 ? (ef > 1e-9 ? o.strength / ef : SF_BIG) : SF_BIG;
   }
@@ -635,14 +654,14 @@ const ASSUMPTIONS = [
   'Stress is computed at the centre of each element. With the default stress_recovery (surface) and a volume-preserving voxelizer, each surface node takes a linear least-squares fit of the stress tensor over the elements of its body that lie wholly inside the mesh within 2.5 voxels, evaluated at the nearest point of the true surface, so the stair-steps do not set the value; otherwise (nodal, or the conservative voxelizer) the fit is over the elements within 2 voxels and read at the node. A sharp feature smaller than a few voxels is still under-resolved and a re-entrant corner has no finite stress; a peak on a surface node is flagged as an edge artefact likely.',
   'Supports: a fixed mount holds all three displacements at the nodes of the selected faces; a slider mount holds only the displacement normal to the face (symmetry plane or frictionless support). Faces are picked by direction on a body\'s bounding-box face, or inside a box, not in the viewport.',
   'Acceleration loads (including drop and recoil presets and self weight) are quasi-static body forces rho a toward the stated direction, as for gravity: the part is held while loaded as if accelerating. Impact, vibration and stress waves are not modelled. The parts on the board carry no stiffness; which of them carry a mass is stated with the loads.',
-  'The safety factor is the yield strength (the tensile strength if there is no yield) over the von Mises stress, with an FDM knock-down: tension across the printed layers (along the print axis, default z) is divided by the material\'s inter-layer factor before it is compared. Stiffness is taken isotropic; real printed parts are weaker and softer across the layers.',
+  'The safety factor is the yield strength (the tensile strength if there is no yield) over the von Mises stress, with an FDM knock-down: tension across the printed layers (along the way each body stands on the print bed, or the print axis that is set) is divided by the material\'s inter-layer factor before it is compared. Stiffness is taken isotropic; real printed parts are weaker and softer across the layers.',
   'A bolt preload is two equal and opposite compressive discs on the outermost faces around a point, a simplification of a bolt and washer (no thread, no contact).',
 ];
 
 
 /** The analysis run (in the Worker). */
 async function runStructural(input, ctx) {
-  const t0 = Date.now(), { settings, warnings: sw } = settingsOf(input), warnings = [...sw];
+  const t0 = Date.now(), { settings, warnings: sw, unused: su } = settingsOf(input), warnings = [...sw];
   ctx.progress(0.02);
   let backend = cpuElasticBackend, gpuNote = null, gpu = null;
   if (settings.backend !== 'cpu') { gpu = await gpuElasticBackend(); if (!gpu) gpuNote = `WebGPU is not available${gpuElasticBackend.lastError ? ` (${gpuElasticBackend.lastError})` : ''}; the CPU solver is used with a smaller grid.`; }
@@ -680,13 +699,15 @@ async function runStructural(input, ctx) {
   const sim = recover(model, settings, r.x, { iters: r.iters, rel: r.rel, converged: r.converged, seconds: tSolve, backend: backend.label });
   const simRest = rRest ? recover(model, settings, rRest.x, { iters: rRest.iters, rel: rRest.rel, converged: rRest.converged, seconds: 0, backend: backend.label }) : null;
   const { grid, owners, h } = model;
-  const pa = presetAccel(settings), axPrint = 'xyz'.indexOf(settings.print_axis);
-  const printStress = (sg) => { const a = new Float32Array(model.nn); for (let q = 0; q < model.nn; q++) a[q] = sg.sigN[6 * q + axPrint]; return a; }, spPeak = printStress(sim), spRest = simRest ? printStress(simRest) : null;
+  const pa = presetAccel(settings), layerDirs = owners.map((o) => o && layersOf(o, settings));
+  const printStress = (sg) => { const a = new Float32Array(model.nn); for (let q = 0; q < model.nn; q++) a[q] = acrossLayers(sg.sigN, layerDirs[model.nodeOwner[q]], 6 * q); return a; }, spPeak = printStress(sim), spRest = simRest ? printStress(simRest) : null;
+  // a body whose material has no strength cannot pass: the lowest factor of the others is given only when it already is a failure
+  const noStrength = owners.slice(1).filter((o) => !(o.strength > 0)).map((o) => o.name), judged = !noStrength.length || sim.sfMin < 1;
   const rows = [
     { metric: 'max_displacement', value: sim.maxU, unit: 'mm', where: sim.nodePos(Math.max(0, sim.maxNode)) },
     { metric: 'max_von_mises', value: sim.vmMax, unit: 'MPa', where: sim.nodePos(sim.nVm) },
     { metric: 'max_von_mises_unsmoothed', value: sim.rawMax, unit: 'MPa', where: sim.pos(sim.eRaw) },
-    { metric: 'min_safety_factor', value: Math.min(sim.sfMin, SF_BIG), unit: '', ...(sim.nSf >= 0 ? { where: sim.nodePos(sim.nSf) } : {}) },
+    ...(judged ? [{ metric: 'min_safety_factor', value: Math.min(sim.sfMin, SF_BIG), unit: '', ...(sim.nSf >= 0 ? { where: sim.nodePos(sim.nSf) } : {}) }] : []),
     { metric: 'peak_on_boundary', value: sim.boundaryNode(sim.nVm) ? 1 : 0, unit: '' },
   ];
   if (pa) rows.push({ metric: 'preset_acceleration_g', value: pa.a / G_STD, unit: 'g' });
@@ -735,10 +756,10 @@ async function runStructural(input, ctx) {
   for (const l of model.loads) if (l.kind === 'body') warnings.push(`Body force ${l.label}: total ${Math.hypot(...l.total_N).toFixed(3)} N on ${(l.mass_kg * 1000).toFixed(2)} g of voxelised mass (density scaled so each body's mass equals its mesh volume times rho).`);
   for (const s of model.supports) warnings.push(`Support ${s.id} (${s.kind}) on ${s.body} ${s.face}: ${s.faces} faces, ${s.nodes} nodes held.`);
   const fm = owners.slice(1).filter((o) => o.interlayer < 1 && settings.knockdown === 'on');
-  if (fm.length) warnings.push(`FDM knock-down: tension along ${settings.print_axis} (the print axis; the document has no print orientation, so this is the setting) is divided by the inter-layer factor (${fm.map((o) => `${o.name} ${o.interlayer}`).join(', ')}) before the safety factor. Stiffness is not reduced.`);
+  if (fm.length) warnings.push(`FDM knock-down: tension along ${[...new Set(fm.map((o) => dirWord(layersOf(o, settings))))].length === 1 ? dirWord(layersOf(fm[0], settings)) : fm.map((o) => `${dirWord(layersOf(o, settings))} in ${o.name}`).join(' and ')} (${settings.print_axis !== 'auto' ? 'the print axis that was set' : fm.some((o) => o.print) ? `the way it is printed: ${fm.filter((o) => o.print).map((o) => `${o.name}, ${o.print.label}`).join('; ')}` : 'no print orientation is known, so z'}) is divided by the inter-layer factor (${fm.map((o) => `${o.name} ${o.interlayer}`).join(', ')}) before the safety factor. Stiffness is not reduced.`);
   warnings.push('Validity "estimate": the beam, bar, pressure, symmetry and body-force cases pass (analysis-validation/cases/structural.json) but the bracket against an Elmer reference from the Alloy Runner does not exist yet (skipped, not a pass), so neither displacement nor stress is claimed as validated.');
   warnings.push(...ASSUMPTIONS.map((a) => 'Assumption: ' + a));
-  return { summary: rows, fields, warnings, validity: 'estimate' };
+  return { summary: rows, fields, warnings, validity: 'estimate', unused: [...su, ...model.unused], ...(noStrength.length ? { noStrength } : {}) };
 }
 
 async function loadSettings() { try { const v = await forge.storage.project.get('settings'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }
@@ -753,4 +774,4 @@ if (typeof forge !== 'undefined') {
     return { saved: next, effective: settings };
   });
 }
-if (typeof __core !== 'undefined') Object.assign(__core, { parseSettings, presetAccel, buildModel, solveSync, recover, reactions, elementStresses, recoverNodal, utilisation, sampleDisp, sampleNodal, sampleElems, settingsOf, probeOf, probeU, probeVm, probeSigma, sectionForce, sectionForceNodal, runStructural, specOf, hexMatrices, makeElasticOp, pcgElastic, runSync, cpuElasticBackend, elasticWgsl, ELASTIC_KERNELS, gridBudget, buildElastic, unsupportedPieces, elasticDiagonal, elementStress, vonMises, GRID_BUDGETS });
+if (typeof __core !== 'undefined') Object.assign(__core, { looseText, layersOf, acrossLayers, parseSettings, presetAccel, buildModel, solveSync, recover, reactions, elementStresses, recoverNodal, utilisation, sampleDisp, sampleNodal, sampleElems, settingsOf, probeOf, probeU, probeVm, probeSigma, sectionForce, sectionForceNodal, runStructural, specOf, hexMatrices, makeElasticOp, pcgElastic, runSync, cpuElasticBackend, elasticWgsl, ELASTIC_KERNELS, gridBudget, buildElastic, unsupportedPieces, elasticDiagonal, elementStress, vonMises, GRID_BUDGETS });

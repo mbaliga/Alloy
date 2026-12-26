@@ -4,8 +4,9 @@
 //   buildReportHtml({ name, when, kernel, images:[{id,label,src}], ghost, card, size, heat, conditions, analyses, warnings, space?, subject? }) -> string
 //   space: a space report (src/space-report.js) adds Summary, Space and clearances, and Assumptions
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+import { SIDE_AXES } from '../../packages/core/src/sides.js';
 import { fmtLen, LEN } from './units.js';
-import { checkLabel, detailLabel } from '../../packages/core/src/labels.js';
+import { checkLabel, detailLabel, cardRows, fmtWatts } from '../../packages/core/src/labels.js';
 let UNIT = { len: 'mm', dec: 1 }; // set per report from the project's units; geometry is always mm
 const nl = (v) => (Number.isFinite(+v) ? fmtLen(+v, { unit: UNIT.len, dec: UNIT.dec, bare: true }) : '–');
 const n1 = (v) => (Number.isFinite(+v) ? (Math.round(+v * 10) / 10).toFixed(1) : '–');
@@ -61,7 +62,7 @@ const table = (head, rows, cls = []) => `<table><thead><tr>${head.map((t, i) => 
 const tr = (cells, cls = '') => `<tr${cls ? ` class="${cls}"` : ''}>${cells.join('')}</tr>`;
 const td = (v, cls = '') => `<td${cls ? ` class="${cls}"` : ''}>${v}</td>`;
 
-const SIDE_NAME = { '-x': 'front -x', '+x': 'rear +x', '-y': 'floor -y', '+y': 'top +y', '-z': 'side -z', '+z': 'side +z', between: 'between the parts' };
+const SIDE_NAME = { ...Object.fromEntries(Object.entries(SIDE_AXES.case).map(([w, d]) => [d, `${w} ${d}`])), between: 'between the parts' };
 const mtag = (m) => (m ? ` <span class="m ${esc(m)}">${esc(m)}</span>` : '');
 const mm3 = (v) => (Number.isFinite(+v) ? `${Math.round(+v).toLocaleString('en')} mm³` : '–');
 const mmv = (v) => (Number.isFinite(+v) ? `${(Math.round(+v * 100) / 100).toFixed(2)} mm` : '–');
@@ -109,7 +110,7 @@ export function spaceHtml(sp, { subject = '' } = {}) {
 }
 /** The method notes and the assumptions of a space report, as list items (plain text). */
 export function spaceAssumptions(sp) {
-  const a = [`Density ${sp.enclosure.density} g/cm³ (project setting): the mass is an estimate.`,
+  const a = [`Density ${sp.enclosure.density_text || `${sp.enclosure.density} g/cm³ (project setting)`}: the mass is an estimate.`,
     'exact: measured on the B-rep solids.', 'sampled: on meshes and a voxel grid; thinner features can be missed.', 'estimate: from an assumed value.',
     `The void is ${sp.cavity.volume_mm3.how || sp.cavity.note}.`,
     'Clearance: shortest distance from a part to the enclosure, toward its nearest wall.',
@@ -121,9 +122,9 @@ export function spaceAssumptions(sp) {
 export function buildReportHtml(d) {
   UNIT = { len: d.units && LEN[d.units.len] ? d.units.len : 'mm', dec: d.units && d.units.dec != null ? Math.max(0, Math.min(4, d.units.dec)) : 1 };
   const out = [], name = d.name || 'Untitled', when = d.when ? new Date(d.when).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '';
-  const card = d.card, notRun = card ? card.checks.filter((c) => !c.pass && NOT_RUN.test(c.detail || '')) : [], fails = card ? card.checks.filter((c) => !c.pass && !NOT_RUN.test(c.detail || '')) : [];
+  const card = d.card, { notRun, fails, look } = cardRows(card ? card.checks : []);
   const sizeNow = d.size || {};
-  const verdictPill = !card ? '<span class="pill warn">checks not run</span>' : fails.length ? `<span class="pill bad">${fails.length} check${fails.length === 1 ? '' : 's'} failing</span>${notRun.length ? ` <span class="pill warn">${notRun.length} not run yet</span>` : ''}` : notRun.length ? `<span class="pill warn">incomplete: ${notRun.length} not run yet</span>` : '<span class="pill ok">all checks pass</span>';
+  const verdictPill = !card ? '<span class="pill warn">checks not run</span>' : fails.length ? `<span class="pill bad">${fails.length} check${fails.length === 1 ? '' : 's'} failing</span>${notRun.length ? ` <span class="pill warn">${notRun.length} not run yet</span>` : ''}` : notRun.length ? `<span class="pill warn">incomplete: ${notRun.length} not run yet</span>` : `<span class="pill ok">all checks pass</span>${look.length ? ` <span class="pill warn">${look.length} to look at</span>` : ''}`;
   out.push(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(name)} (Alloy Forge report)</title><style>${CSS}</style></head><body><main>`);
   // d.edition: the licence edition written into every export of a marked edition (Student, Personal; src/licence.js editionMark)
   out.push(`<header><div class="mono dim sub">ALLOY FORGE · REPORT${d.edition ? ` · <span id="r-edition">${esc(String(d.edition).replace(/^Alloy Forge\s+/i, '').toUpperCase())}</span>` : ''}</div><h1 id="r-name">${esc(name)}</h1><div class="dim sub">${esc(when)} ${verdictPill}</div></header>`);
@@ -133,14 +134,14 @@ export function buildReportHtml(d) {
   out.push('<section id="r-views"><h2>Views</h2>');
   if ((d.images || []).length) {
     out.push(`<div class="views">${d.images.map((im) => `<figure><img alt="${esc(im.label)} view of ${esc(name)}" src="${esc(im.src)}"><figcaption>${esc(im.label)}</figcaption></figure>`).join('')}</div>`);
-    out.push(`<p class="dim sub">Rendered in your browser from the same model as the editor.${d.ghost ? ' The faint outline is the original case the board came in, for comparison.' : ''}</p>`);
+    out.push(`<p class="dim sub">${d.away ? 'Drawn from the built model.' : 'Rendered in your browser from the same model as the editor.'}${d.ghost ? ' The faint outline is the original case the board came in, for comparison.' : ''}</p>`);
   } else out.push('<p class="dim">No renders were available (the 3D view could not be drawn).</p>');
   out.push('</section>');
 
   // 2 scorecard
   out.push(`<section id="r-score"><h2>Scorecard</h2><p class="dim sub">${esc(d.kernel === 'occt' ? 'Exact B-rep checks.' : 'Mesh checks: estimates, not exact.')}</p>`);
   const labels = card && card.checks.length ? scoreLabels(card.checks) : [];
-  if (card && card.checks.length) out.push(table(['', 'Check', 'Detail'], card.checks.map((c, i) => { const nr = !c.pass && NOT_RUN.test(c.detail || ''); return tr([td(nr ? '<span class="mark n">NOT RUN</span>' : `<span class="mark ${c.pass ? 'p' : 'f'}">${c.pass ? 'PASS' : 'FAIL'}</span>`), td(esc(labels[i]) + (c.severity === 'advisory' ? ' <span class="tag">advisory</span>' : '') + (c.validity && c.validity !== 'validated' ? ` <span class="tag">${esc(c.validity)}</span>` : '')), td(nr ? 'Not run yet. One tap to run it: Analyze, then Run, then export again.' : esc(detailLabel(c.detail || '')))], c.pass ? '' : nr ? 'notrun' : 'fail'); })));
+  if (card && card.checks.length) out.push(table(['', 'Check', 'Detail'], card.checks.map((c, i) => { const nr = !c.pass && NOT_RUN.test(c.detail || ''); const look1 = look.includes(c); return tr([td(nr ? '<span class="mark n">NOT RUN</span>' : look1 ? '<span class="mark n">LOOK</span>' : `<span class="mark ${c.pass ? 'p' : 'f'}">${c.pass ? 'PASS' : 'FAIL'}</span>`), td(esc(labels[i]) + (c.severity === 'advisory' ? ' <span class="tag">advisory</span>' : '') + (c.validity && c.validity !== 'validated' ? ` <span class="tag">${esc(c.validity)}</span>` : '')), td(nr ? 'Not run yet. One tap to run it: Analyze, then Run, then export again.' : esc(detailLabel(c.detail || '')))], c.pass ? '' : nr ? 'notrun' : look1 ? 'look' : 'fail'); })));
   else out.push('<p class="dim">The checks have not been run for this design. Open the Check pane and press run checks, then export again.</p>');
   out.push('</section>');
 
@@ -149,23 +150,24 @@ export function buildReportHtml(d) {
   const o = sizeNow.original;
   if (sizeNow.envelope_mm) {
     const vol = (e) => e.reduce((a, b) => a * b, 1);
-    const rows = [tr([td(`Envelope (${UNIT.len})`), td(esc(o ? o.envelope_mm.map(nl).join(' × ') : 'no original case'), 'num'), td(esc(sizeNow.envelope_mm.map(nl).join(' × ')), 'num'), td(o ? esc(pct(vol(sizeNow.envelope_mm), vol(o.envelope_mm)) + ' volume') : '', 'num')])];
+    const rows = [tr([td(`Envelope${sizeNow.shut ? ', lid on' : ''} (${UNIT.len})`), td(esc(o ? o.envelope_mm.map(nl).join(' × ') : 'no original case'), 'num'), td(esc(sizeNow.envelope_mm.map(nl).join(' × ')), 'num'), td(o ? esc(pct(vol(sizeNow.envelope_mm), vol(o.envelope_mm)) + ' volume') : '', 'num')])];
     if (o && o.plastic_mm3) rows.push(tr([td('Plastic (cm³, estimate)'), td(n1(o.plastic_mm3 / 1000), 'num'), td(n1(sizeNow.plastic_mm3 / 1000), 'num'), td(esc(pct(sizeNow.plastic_mm3, o.plastic_mm3)), 'num')]));
     else rows.push(tr([td('Plastic (cm³, estimate)'), td('–', 'num'), td(n1((sizeNow.plastic_mm3 || 0) / 1000), 'num'), td('', 'num')]));
     rows.push(tr([td(`Mass (g, estimate) at ${esc(sizeNow.density)} g/cm³`), td(o && o.plastic_mm3 ? n1(o.plastic_mm3 / 1000 * sizeNow.density) : '–', 'num'), td(n1(sizeNow.mass_g), 'num'), td(o && o.plastic_mm3 ? esc(pct(sizeNow.plastic_mm3, o.plastic_mm3)) : '', 'num')]));
     out.push(table(['', o ? 'Original case' : 'Original', 'This design', 'Change'], rows, ['', 'num', 'num', 'num']));
-    out.push(`<p class="dim sub">Mass is the printed plastic only (volume × the density in the project settings, ${esc(sizeNow.density)} g/cm³: an estimate, it ignores infill and walls the slicer will choose).${o ? ' Original-case plastic is measured from the imported case solids.' : ''}</p>`);
+    out.push(`<p class="dim sub">Mass is the printed plastic only (volume × density: ${esc(sizeNow.density_text || `${sizeNow.density} g/cm³, the project setting`)}). It is an estimate and ignores infill and walls the slicer will choose.${o ? ' Original-case plastic is measured from the imported case solids.' : ''}</p>`);
   }
   if ((sizeNow.bodies || []).length) out.push(table(['Body', `Size (${UNIT.len})`, 'Volume (cm³)', 'Mass (g)'], sizeNow.bodies.map((b) => tr([td(esc(b.name)), td(esc(b.size_mm.map(nl).join(' × ')), 'num'), td(n1(b.volume_mm3 / 1000), 'num'), td(n1(b.mass_g), 'num')])), ['', 'num', 'num', 'num']));
+  if (d.frame) out.push(`<p class="dim sub" id="r-frame">${esc(d.frame)}</p>`);
   out.push('</section>');
 
   // 4 analyses
   out.push('<section id="r-analyses"><h2>Analyses</h2>');
   const heat = d.heat || [];
-  if (heat.length) out.push(`<p class="sub"><b>Heat sources:</b> ${heat.map((h) => `${esc(h.target)} ${n1(h.power_W)} W${h.use ? ' while on' : ''} <span class="tag${h.assumed ? ' assumed' : ''}">${h.assumed ? 'assumed' : 'set by you'}</span>${h.use ? `, ${esc(h.use)} <span class="tag${h.useAssumed ? ' assumed' : ''}">${h.useAssumed ? 'assumed' : 'set by you'}</span>` : ''}`).join('; ')}</p>`);
+  if (heat.length) out.push(`<p class="sub"><b>Heat sources:</b> ${heat.map((h) => `${esc(h.target)} ${fmtWatts(h.power_W)} W${h.use ? ' while on' : ''} <span class="tag${h.assumed ? ' assumed' : ''}">${h.assumed ? 'assumed' : 'set by you'}</span>${h.use ? `, ${esc(h.use)} <span class="tag${h.useAssumed ? ' assumed' : ''}">${h.useAssumed ? 'assumed' : 'set by you'}</span>` : ''}`).join('; ')}</p>`);
   if ((d.analyses || []).length) {
     for (const a of d.analyses) {
-      out.push(`<div class="an" data-analysis="${esc(a.id)}"><h3>${esc(a.label)} <span class="tag">${esc(a.validity)}</span>${a.fresh === false ? ' <span class="tag assumed">older than the design: run again</span>' : ''}</h3>`);
+      out.push(`<div class="an" data-analysis="${esc(a.id)}"><h3>${esc(a.label)} <span class="tag">${esc(a.validity)}</span></h3>`);
       if (a.verdict) out.push(`<div class="verdict ${esc(a.level || '')}">${esc(a.verdict)}</div>`);
       out.push(`<p class="dim sub">${esc(VALIDITY_SHORT[a.validity] || a.validity)}</p>`);
       if (a.summary.length) out.push(table(['Result', 'Value'], a.summary.map((s) => tr([td(esc(s.label)), td(esc(s.value), 'num')])), ['', 'num']));
@@ -173,7 +175,8 @@ export function buildReportHtml(d) {
       if (a.warnings.length) out.push(`<div class="sub"><b>Warnings</b></div><ul>${a.warnings.map((t) => `<li>${esc(plainText(t))}</li>`).join('')}</ul>`);
       out.push('</div>');
     }
-  } else out.push('<p class="dim">No analysis has been run on this design yet (Analyze, then Run). Nothing is estimated here without a run.</p>');
+  } else if (d.away) out.push('<p class="dim" id="r-not-run">Not run: heat, airflow, strength, shock and the other analyses run in the Alloy Forge app, not here. Open the design there, run them under Analyze and export its report.</p>');
+  else out.push('<p class="dim">No analysis has been run on this design as it is now (Analyze, then Run). A result of an earlier version is left out, and nothing is estimated here without a run.</p>');
   out.push('</section>');
 
   // 5 assumptions (the space report's methods, every assumed input of the analyses)
@@ -184,11 +187,12 @@ export function buildReportHtml(d) {
   }
   // 6 warnings
   const warns = [...(d.warnings || [])];
-  for (const c of notRun) warns.push(`Not run yet: ${c.label}. Run it under Analyze, then export again.`);
+  for (const c of notRun) warns.push(`Not run yet: ${c.label}. Run it under Analyze${d.away ? ' in the Alloy Forge app' : ''}, then export again.`);
   for (const c of fails) warns.push(`Check failing: ${checkLabel(c.label, c.pass)}${c.detail ? ' (' + detailLabel(c.detail) + ')' : ''}`);
+  for (const c of look) warns.push(`Worth a look: ${checkLabel(c.label, c.pass)}${c.detail ? ' (' + detailLabel(c.detail) + ')' : ''}`);
   out.push('<section id="r-warnings"><h2>Warnings</h2>');
   out.push(warns.length ? `<ul>${warns.map((w) => `<li>${esc(plainText(w))}</li>`).join('')}</ul>` : '<p class="dim">None.</p>');
   out.push('</section>');
-  out.push('<footer>Generated by Alloy Forge in your browser: nothing in this file was sent anywhere and the page loads nothing. Results labelled estimate are simplified models; use them to compare designs, not as a sign-off. Print or save as PDF from the browser.</footer></main></body></html>');
+  out.push(`<footer>Generated by Alloy Forge ${d.away ? 'on this computer' : 'in your browser'}: nothing in this file was sent anywhere and the page loads nothing. Results labelled estimate are simplified models; use them to compare designs, not as a sign-off. Print or save as PDF from the browser.</footer></main></body></html>`);
   return out.join('\n');
 }

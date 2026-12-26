@@ -1,7 +1,9 @@
 // Compare saved IDF measurements in Forge coordinates, independent of export record order.
 import { buildIdfProject } from './idf.js';
 import { clone } from '../../../packages/core/src/model.js';
+import { readAgain } from '../../../packages/core/src/assembly-design.js';
 import { pcbFromTags } from '../../../packages/core/src/pcb-tags.js';
+import { carryAssembly, renumber } from '../../../packages/core/src/yours.js'; // what a person set on the board and its parts goes over
 
 const encode = JSON.stringify;
 const same = (a, b) => encode(a) === encode(b);
@@ -81,9 +83,8 @@ export async function reimportIdf(previous, assetId, data, wasm) {
   if (!hasIdfChanges(diff)) return { project: previous, diff };
 
   const updated = clone(previous);
-  const asset = next.asset;
-  asset.orient = oldAsset.orient?.slice() || asset.orient;
-  updated.assets[assetId] = asset;
+  const { asset, map } = carryAssembly(oldAsset, next.asset);
+  updated.assets[assetId] = asset; renumber(updated.pcb, assetId, map);
   updated.pcb.board = next.project.pcb.board;
   updated.pcb.name = asset.name;
   const { project } = pcbFromTags(updated, assetId, { addFeature: false });
@@ -96,4 +97,28 @@ export async function reimportIdf(previous, assetId, data, wasm) {
     };
   }
   return { ...next, project, asset: project.assets[assetId], diff };
+}
+
+/**
+ * An IDF pair in the place of the board `id` of the design, whatever file that board came from: { project, asset, preview, said }. What a person set on the board, its parts,
+ * the openings and the case stays; the drill table, the placements and the keep-outs are the new file's. `said`: what changed, in a sentence or two.
+ */
+export async function replaceWithIdf(previous, id, data, wasm) {
+  const cased = previous.features.some(({ type, suppressed }) => type === 'enclosure' && !suppressed), after = cased ? ' Press redesign to fit the case to it.' : '';
+  if (previous.pcb?.board?.placements) {
+    const r = await reimportIdf(previous, id, data, wasm);
+    if (!hasIdfChanges(r.diff)) { // the same board: only the file's own data and its preview are put back
+      const next = await buildIdfProject(data, wasm, id), project = clone(previous), { asset } = carryAssembly(previous.assets[id], next.asset); project.assets[id] = asset;
+      return { project, asset, preview: next.preview, said: `Read ${asset.name} again. Nothing on the board changed.` };
+    }
+    const { moved, modified, added, removed, board } = r.diff, some = (l, word) => (l.length ? `${l.slice(0, 5).join(', ')}${l.length > 5 ? ` and ${l.length - 5} more` : ''} ${word}` : '');
+    const what = [some(moved.map((m) => m.refdes), 'moved'), some(modified, 'changed'), some(added, 'added'), some(removed, 'removed'), some(board.map((b) => b.toLowerCase()), 'changed')].filter(Boolean).join('; ');
+    return { project: r.project, asset: r.asset, preview: r.preview, said: `${r.asset.name} is replaced: ${what}. What you set on its parts, the openings and the case is kept.${after}` };
+  }
+  const next = await buildIdfProject(data, wasm, id), r = readAgain(previous, id, next.asset), P = clone(r.project), a = P.assets[id];
+  const known = new Map(next.asset.parts.map((p) => [p.key ?? p.name, p])); // the file says which solid is the board and which is clear space
+  for (const p of a.parts) { const f = known.get(p.key ?? p.name); if (f && !p.roleSet && (f.tag === 'board' || f.tag === 'keepout' || !p.tag)) p.tag = f.tag; }
+  P.pcb.board = next.project.pcb.board;
+  const { project } = pcbFromTags(P, id, { addFeature: false }); if (cased) project.pcb.stale = { ...(r.project.pcb.stale || { parts: [], why: 'the IDF board changed' }), board: true };
+  return { project, asset: project.assets[id], preview: next.preview, said: r.said };
 }

@@ -6,8 +6,9 @@
 //   openingPickBoxes(project)           -> [{ name, box }]                                               what a click in the 3D view is tested against
 //   sizeNote(project, ops, name)        -> 'Opening size: 8.4 x 5.2 -> 8.9 x 5.7 mm.' | ''              before and after a set_port op
 //   openingFacts(project, name)         -> numbers for the model
+import { fieldValue } from '../../packages/core/src/expr.js';
 import { portCutouts } from '../../packages/core/src/assembly-design.js';
-import { PORT_PAD, portOverride } from '../../packages/core/src/part-overrides.js';
+import { portPads, portOverride } from '../../packages/core/src/part-overrides.js';
 import { applyOps } from '../../packages/core/src/model.js';
 
 const AXI = { x: 0, y: 1, z: 2 };
@@ -15,8 +16,8 @@ const r2 = (v) => Math.round(v * 100) / 100;
 export const NEAR_OPENING_MM = 8; // a spot on the shell this close to an opening box is "about that opening"
 
 const enc = (P) => (P.features || []).find((f) => f.type === 'enclosure');
-const wallOf = (P) => { const f = enc(P); return f && Number.isFinite(+f.wall) ? +f.wall : 1.6; };
-const clrOf = (P) => { const f = enc(P); return f && Number.isFinite(+f.clearance) ? +f.clearance : 0.3; };
+const wallOf = (P) => { const f = enc(P); return f ? fieldValue(P, f.wall, 1.6) : 1.6; };
+const clrOf = (P) => { const f = enc(P); return f ? fieldValue(P, f.clearance, 0.3) : 0.3; };
 
 /** The two sizes of an opening box across its direction: [w, h] in mm. */
 export function boxSize(box, dir) {
@@ -33,7 +34,7 @@ export function openingsOf(project) {
   try { b = portCutouts(bare, w, c); n = portCutouts(project.pcb, w, c); } catch (_) { return []; }
   return b.names.map((name, i) => {
     const removed = n.removed.includes(name), j = n.names.indexOf(name), box = j >= 0 ? n.cutouts[j].box : b.cutouts[i].box, ov = portOverride(project.pcb, name) || {};
-    return { name, dir: b.dirs[name], box, bare: b.cutouts[i].box, removed, size: boxSize(box, b.dirs[name]), pad: Number.isFinite(+ov.pad) ? +ov.pad : PORT_PAD, shift: Array.isArray(ov.shift) ? ov.shift.map(Number) : [0, 0, 0] };
+    return { name, dir: b.dirs[name], box, bare: b.cutouts[i].box, removed, size: boxSize(box, b.dirs[name]), pad: Math.max(...Object.values(portPads(ov))), pads: portPads(ov), shift: Array.isArray(ov.shift) ? ov.shift.map(Number) : [0, 0, 0] };
   });
 }
 
@@ -93,5 +94,5 @@ export function sizeNote(project, ops, name) {
 
 /** Numbers about an opening for the model: where it is and how big, never a mesh. */
 export function openingFacts(o) {
-  return { part: o.name, dir: o.dir, box: o.box.map(r2), size_mm: o.size, pad_mm: r2(o.pad), shift_mm: o.shift.map(r2), removed: o.removed };
+  return { part: o.name, dir: o.dir, box: o.box.map(r2), size_mm: o.size, pad_mm: r2(o.pad), ...(o.pads.w !== o.pads.h ? { pad_w_mm: r2(o.pads.w), pad_h_mm: r2(o.pads.h) } : {}), shift_mm: o.shift.map(r2), removed: o.removed };
 }

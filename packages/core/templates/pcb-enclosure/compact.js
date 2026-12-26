@@ -30,6 +30,7 @@ export const LEVEL_NAMES = ['normal', 'compact', 'tightest'];
 export const WALL_FLOOR = 1.2;          // thinnest nominal wall that prints reliably; the exact check itself accepts 1.0 mm
 export const CHECK_WALL = 1.0;          // the exact check's own minimum wall around a part
 export const EPS = 0.05;                // margin kept over the check's limit
+const ROUND = 0.02;                     // room for the rounding of the station table
 const PILOT_R = { M2: 0.8, 'M2.5': 1.0, M3: 1.25 };
 const r2 = (v) => Math.round(v * 100) / 100;
 const floor2 = (v) => Math.floor(v * 100 + 1e-6) / 100;
@@ -121,7 +122,7 @@ export function compactPlan(pcb, { wall = 1.2, clearance = 0.2, level = 2, screw
   const zmax = Math.max(...parts.map((p) => Math.max(Math.abs(p.box[4]), Math.abs(p.box[5]))));
   const xF = Math.min(...parts.map((p) => p.box[0])) - g;
   const rear = (pcb.components || []).filter((x) => x.insert === 'rear').map((x) => componentBox(x)[1]);
-  const xR = (rear.length ? Math.max(...rear) : 0) + g;
+  const xR = Math.max(...(rear.length ? rear : parts.map((p) => p.box[1]))) + g;
   const pilotR = PILOT_R[fastener] || 0.8;
   // with screws the floor under the board must hold the pilot: its diameter plus 0.6 mm of plastic each side
   let mz = N, mb = screws ? Math.max(N, c + 2 * pilotR + 1.2) : N, mt = N, rb = 2.6, rt = 2.6, fi = 0, ri = 0;
@@ -135,6 +136,7 @@ export function compactPlan(pcb, { wall = 1.2, clearance = 0.2, level = 2, screw
     const s = sec(), d = p.through, a = 'xyz'.indexOf(d[1]), hi = d[0] === '+', n = c + p.extra, b = p.box.slice();
     const face = a === 0 ? (hi ? xR : xF) : a === 1 ? (hi ? s.yT : s.yB) : (hi ? s.hw : -s.hw);
     if (hi) b[2 * a + 1] = Math.max(b[2 * a + 1], face - n); else b[2 * a] = Math.min(b[2 * a], face + n);
+    for (const q of [1, 2]) if (q !== a) { b[2 * q] -= ROUND; b[2 * q + 1] += ROUND; } // the table is rounded to 0.01 mm: a corner the aperture ends in keeps a little more than n
     return { ...p, box: b, n, pts: undefined }; // measured as the exact check measures it: its box, run out to the aperture
   };
   const thruOk = (list, test) => list.every((p) => test(reach(p)) >= p.extra + c - 1e-6);
@@ -196,4 +198,21 @@ export function limitingParts(pcb) {
   // the width is the span across z: the part at each side sets it (the one farthest from the middle alone does not measure it)
   const side0 = by(parts, (p) => p.box[4], (a, b) => a < b), side1 = by(parts, (p) => p.box[5], (a, b) => a > b);
   return { front: first, rear: last, width: wide, side0, side1, tall, low };
+}
+
+/**
+ * The front and rear chamfers of the stock table (level 0): 1.2 and 0.8 mm, less where a part that goes through its opening ends too near one of them
+ * for the wall the exact check asks for. `sec` = { hw, yB, yT, rb, rt, fl, xF, xR, zc }. Returns { fi, ri }.
+ */
+export function stockChamfers(pcb, { clearance }, { hw, yB, yT, rb, rt, fl, xF, xR, zc }) {
+  const thru = partBoxes(pcb).parts.filter((p) => p.through); let fi = 1.2, ri = 0.8;
+  const list = thru.map((p) => {
+    const d = p.through, a = 'xyz'.indexOf(d[1]), hi = d[0] === '+', n = clearance + p.extra, b = p.box.slice(); b[4] -= zc; b[5] -= zc;
+    const face = a === 0 ? (hi ? xR : xF) : a === 1 ? (hi ? yT : yB) : (hi ? hw : -hw);
+    if (hi) b[2 * a + 1] = Math.max(b[2 * a + 1], face - n); else b[2 * a] = Math.min(b[2 * a], face + n);
+    return { n, p: { ...p, box: b, pts: undefined } };
+  });
+  const ok = (t) => list.every(({ n, p }) => minSkin([p], t) >= n - 1e-6), at = (f, r) => monolithTable({ hw, yB, yT, rb, rt, fi: f, fl, ri: r }, xF, xR);
+  if (list.length && !ok(at(fi, ri))) { for (fi of [1.2, 1.0, 0.8, 0.6, 0.4, 0.2, 0]) if (ok(at(fi, 0))) break; for (ri of [0.8, 0.6, 0.4, 0.2, 0]) if (ok(at(fi, ri))) break; }
+  return { fi, ri };
 }

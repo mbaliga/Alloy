@@ -2,8 +2,10 @@
 //   interference: a sample point on a part (its vertices and triangle centres) is inside the enclosure's material when a +x ray from it crosses the
 //                 enclosure's triangles an odd number of times. A part with any sample inside fails.
 //   gap:          the smallest distance from a part's samples to the enclosure's surface (searched out to `reach` mm).
+// Resting on something is no fault: a board lies on its supports, so a point within TOUCH of a surface counts as touching, never as inside.
 // These are SAMPLES: a thin spike between two samples can be missed, so the rows are labelled "sampled" and are advisory next to the exact B-rep rows.
 const GRID = 2; // mm
+const TOUCH = 0.05; // mm: print tolerance is far above this, and meshes of two touching solids differ by less
 
 function triGrid(pos, idx, cell, dims3) {
   const g = new Map(), T = idx.length / 3;
@@ -78,28 +80,32 @@ export function samplePoints(pos, idx, max = 4000) {
 
 /**
  * shell: [{ pos, idx }] the enclosure's bodies (shell and cap). parts: [{ name, pos, idx }] part meshes already in the enclosure frame.
- * Returns [{ name, samples, inside, insideShare, minGap }] (minGap null when nothing is within `reach` mm).
+ * Returns [{ name, samples, inside, touching, insideShare, minGap }] (minGap null when nothing is within `reach` mm).
  */
 export function sampleParts(shell, parts, { reach = 6, max = 4000 } = {}) {
   const rays = shell.map((m) => triGrid(m.pos, m.idx, GRID, false)), cell = Math.max(reach, 1), near = shell.map((m) => triGrid(m.pos, m.idx, cell, true));
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (const m of shell) for (let i = 0; i < m.pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], m.pos[i]); hi[i % 3] = Math.max(hi[i % 3], m.pos[i]); }
+  /** The distance from p to the surface, at most r (null when nothing is that near). */
+  const nearest = (p, r) => {
+    let best = null; const ci = p.map((v) => Math.floor(v / cell)), seen = new Set();
+    shell.forEach((m, mi) => {
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let l = -1; l <= 1; l++) for (const t of near[mi].get(`${ci[0] + i},${ci[1] + j},${ci[2] + l}`) || []) {
+        const key = mi * 1e9 + t; if (seen.has(key)) continue; seen.add(key);
+        const a = m.idx[t * 3] * 3, b = m.idx[t * 3 + 1] * 3, c = m.idx[t * 3 + 2] * 3;
+        const d = distPointTri(p, [m.pos[a], m.pos[a + 1], m.pos[a + 2]], [m.pos[b], m.pos[b + 1], m.pos[b + 2]], [m.pos[c], m.pos[c + 1], m.pos[c + 2]]);
+        if (d <= r && (best === null || d < best)) best = d;
+      }
+    });
+    return best;
+  };
   return parts.map((part) => {
-    const pts = samplePoints(part.pos, part.idx, max); let inside = 0, minGap = null;
+    const pts = samplePoints(part.pos, part.idx, max); let inside = 0, touching = 0, minGap = null;
     for (const p of pts) {
-      const out = p[0] < lo[0] || p[0] > hi[0] || p[1] < lo[1] || p[1] > hi[1] || p[2] < lo[2] || p[2] > hi[2];
-      if (!out) { let odd = false; shell.forEach((m, i) => { if (crossings(m.pos, m.idx, rays[i], p) % 2) odd = !odd; }); if (odd) { inside++; minGap = 0; continue; } }
-      const ci = [Math.floor(p[0] / cell), Math.floor(p[1] / cell), Math.floor(p[2] / cell)], seen = new Set();
-      shell.forEach((m, mi) => {
-        for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let l = -1; l <= 1; l++) for (const t of near[mi].get(`${ci[0] + i},${ci[1] + j},${ci[2] + l}`) || []) {
-          const key = mi * 1e9 + t; if (seen.has(key)) continue; seen.add(key);
-          const a = m.idx[t * 3] * 3, b = m.idx[t * 3 + 1] * 3, c = m.idx[t * 3 + 2] * 3;
-          const d = distPointTri(p, [m.pos[a], m.pos[a + 1], m.pos[a + 2]], [m.pos[b], m.pos[b + 1], m.pos[b + 2]], [m.pos[c], m.pos[c + 1], m.pos[c + 2]]);
-          if (d <= reach && (minGap === null || d < minGap)) minGap = d;
-        }
-      });
+      const out = p[0] < lo[0] || p[0] > hi[0] || p[1] < lo[1] || p[1] > hi[1] || p[2] < lo[2] || p[2] > hi[2], odd = !out && shell.reduce((n, m, i) => n + crossings(m.pos, m.idx, rays[i], p) % 2, 0) % 2 === 1, d = nearest(p, reach);
+      if (d !== null && d <= TOUCH) { touching++; minGap = 0; } else if (odd) { inside++; minGap = 0; } else if (d !== null && (minGap === null || d < minGap)) minGap = d;
     }
-    return { name: part.name, samples: pts.length, inside, insideShare: pts.length ? inside / pts.length : 0, minGap };
+    return { name: part.name, samples: pts.length, inside, touching, insideShare: pts.length ? inside / pts.length : 0, minGap };
   });
 }
 
@@ -110,7 +116,7 @@ export function sampledRows(results, { clearance = null, tolInside = 0 } = {}) {
   const tight = gaps.length ? gaps.reduce((a, b) => (b.minGap < a.minGap ? b : a)) : null;
   const rows = [{ id: 'sampled_interference', label: 'Parts clear of the enclosure (sampled on the real part meshes)', severity: 'advisory', validity: 'estimate', pass: !bad.length,
     detail: bad.length ? bad.map((r) => `${r.name}: ${r.inside} of ${r.samples} sample points inside the material`).join('; ') : `${results.reduce((a, r) => a + r.samples, 0).toLocaleString('en')} sample points on ${results.length} parts, none inside the material (a sample can miss a thin spike)` }];
-  if (tight) rows.push({ id: 'sampled_gap', label: 'Gap from the real parts to the wall (sampled)', severity: 'advisory', validity: 'estimate', pass: tight.minGap > 1e-6,
-    detail: `smallest ${tight.minGap.toFixed(2)} mm at ${tight.name}${clearance != null ? ` (clearance asked for: ${clearance} mm; connectors sit in their openings, so a smaller gap there is expected)` : ''}` });
+  if (tight) rows.push({ id: 'sampled_gap', label: 'Gap from the real parts to the wall (sampled)', severity: 'advisory', validity: 'estimate', pass: tight.minGap > 0 || !tight.inside,
+    detail: `${tight.minGap > 0 || tight.inside ? `smallest ${tight.minGap.toFixed(2)} mm at ${tight.name}` : `${gaps.filter((r) => !(r.minGap > 0)).map((r) => r.name).join(', ')} ${gaps.filter((r) => !(r.minGap > 0)).length > 1 ? 'touch' : 'touches'} the case, as a board does on its supports`}${clearance != null ? ` (clearance asked for: ${clearance} mm; connectors sit in their openings, so a smaller gap there is expected)` : ''}` });
   return rows;
 }

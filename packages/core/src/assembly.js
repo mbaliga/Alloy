@@ -7,6 +7,7 @@
 //   preview = { pos: Float32Array, idx: Uint32Array, parts: [{ t0, tn, v0, vn, box:{min,max} }], tris, verts }
 //     one merged buffer; part i owns triangles [t0, t0+tn) of idx and vertices [v0, v0+vn) of pos, in the STEP's own frame
 //   asset.orient = 9 integers, a row-major rotation matrix made of 90° turns (absent = identity), applied about the origin
+import { plateHoles } from './board-holes.js';
 import { bytesToB64 } from './b64.js';
 import { ui } from './tokens.js';
 import { applySplits } from './part-ops.js';
@@ -121,6 +122,7 @@ export function readAssembly(occt, bytes, name) {
 export function assemblyFromMeshes(meshes, bytes, name) {
   const preview = mergeMeshes(meshes);
   const parts = meshes.map((m, i) => ({ i, name: m.name || `part ${i + 1}`, tris: preview.parts[i].tn, bbox: preview.parts[i].box, vol: Math.round(meshVolume(m.attributes.position.array, m.index.array)), tag: '' }));
+  meshes.forEach((m, i) => { const h = plateHoles(m.attributes.position.array, m.index.array); if (h.length) parts[i].holes = h; }); // the screw holes of a plate, should it be the board
   partKeys(parts).forEach((k, i) => { parts[i].key = k; }); // E5: name#ordinal, what a re-import and the B-rep binding go by
   const mn = [0, 1, 2].map((k) => Math.min(...parts.map((p) => p.bbox.min[k]))), mx = [0, 1, 2].map((k) => Math.max(...parts.map((p) => p.bbox.max[k])));
   const stepB64 = bytes ? bytesToB64(bytes) : '';

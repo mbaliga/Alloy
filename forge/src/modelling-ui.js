@@ -1,5 +1,6 @@
 // Inspector and Add-menu helpers for the F8 modelling tools (kept out of main.js): defaults for a new feature, body / sketch pickers
 // and the point table of a sketch.
+import { isPlain, unitWord, showValue, readValue } from './fields.js';
 import { GROUPS } from '../../packages/core/src/modelling-types.js';
 
 const FALLBACK_GROUP = { transform: 'Modify', split: 'Modify' };
@@ -51,9 +52,11 @@ export function pickList(fd, f, P, result) {
 export function pointTable(h, f, locked, write, current = () => f.pts) {
   const pts = Array.isArray(f.pts) ? f.pts : [];
   const now = () => { const c = current(); return Array.isArray(c) ? c : pts; };
-  const cell = (i, c, ph) => h('input', { value: pts[i][c] ?? '', placeholder: ph, spellcheck: 'false', disabled: locked, 'data-pt': `${i}.${c}`, onchange: (e) => { const n = now().map((p) => [...p]); if (!n[i]) return; n[i][c] = e.target.value; if (c === 2 && (e.target.value === '' || e.target.value === '0')) n[i] = n[i].slice(0, 2); write(n); } });
+  const unit = (c) => (c < 2 ? 'mm' : ''), un = unitWord('mm'); // the third column is a bulge, a plain number
+  const cell = (i, c, ph) => h('input', { value: showValue(pts[i][c], unit(c)), placeholder: ph, title: c < 2 ? `${ph}, ${un}` : ph, spellcheck: 'false', disabled: locked, 'data-pt': `${i}.${c}`, onchange: (e) => { const n = now().map((p) => [...p]); if (!n[i]) return; n[i][c] = readValue(e.target.value, unit(c)); if (c === 2 && (e.target.value === '' || e.target.value === '0')) n[i] = n[i].slice(0, 2); write(n); } });
   const rows = pts.map((p, i) => h('div', { class: 'ptrow' }, h('span', { class: 'pn' }, String(i + 1)), cell(i, 0, 'u'), cell(i, 1, 'v'), cell(i, 2, 'bulge'),
     h('button', { class: 'i', type: 'button', title: 'Remove point', 'aria-label': 'Remove point', disabled: locked || pts.length <= 2, 'data-pt-del': String(i), onclick: () => { const n = now(); if (n.length > 2 && i < n.length) write(n.filter((_, j) => j !== i)); } }, '×')));
-  const add = h('button', { class: 'chip', type: 'button', disabled: locked || pts.length >= 500, 'data-pt-add': '1', onclick: () => { const n = now(); if (n.length >= 500) return; const l = n[n.length - 1] || ['0', '0']; write([...n, [String((parseFloat(l[0]) || 0) + 10), String(parseFloat(l[1]) || 0)]]); } }, 'Add point');
+  const add = h('button', { class: 'chip', type: 'button', disabled: locked || pts.length >= 500, 'data-pt-add': '1', onclick: () => { const n = now(); if (n.length >= 500) return; const l = n[n.length - 1] || ['0', '0']; write([...n, [isPlain(l[0]) ? String(+l[0] + 10) : `(${l[0]}) + 10`, String(l[1] === '' ? 0 : l[1])]]); // 10 mm on from the last point, which may be an expression
+  } }, 'Add point');
   return h('div', { class: 'pttable' }, ...rows, add);
 }

@@ -10,6 +10,7 @@
 // Everything is derived from names and boxes; nothing is hidden state. Every decision is a normal edit of the document (a role on a part).
 import { baseName, orientBox, orientOf } from './assembly.js';
 import { effAsset, live } from './part-ops.js';
+import { portPads, portWide } from './part-overrides.js';
 
 export const ROLES = ['inside', 'sticks', 'case', 'out'];
 export const ROLE_LABEL = { inside: 'Inside', sticks: 'Sticks out', case: 'Old case', out: 'Leave out', board: 'Board' };
@@ -30,45 +31,97 @@ const sorted = (b) => dimsOf(b).sort((x, y) => x - y);
 const volOf = (b) => dimsOf(b).reduce((a, v) => a * Math.max(v, 0.01), 1);
 
 // ── names
-/** Words of a name for matching: lower case, separators as spaces, digits split off ("PIN1" -> "pin 1", "M3_NUT" -> "m 3 nut"). */
-export const words = (n) => ' ' + String(n || '').toLowerCase().replace(/[_\-.:()]+/g, ' ').replace(/(\d+)/g, ' $1 ').replace(/\s+/g, ' ').trim() + ' ';
+/** Words of a name for matching: lower case, separators as spaces, digits split off ("PIN1" -> "pin 1", "M3_NUT" -> "m 3 nut", "BarrelJack" -> "barrel jack"). */
+export const words = (n) => ' ' + String(n || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z]{2,})/g, '$1 $2').toLowerCase().replace(/[_\-.:()]+/g, ' ').replace(/(\d+)/g, ' $1 ').replace(/\s+/g, ' ').trim() + ' ';
 const stemOf = (n) => baseName(n).toLowerCase().replace(/[_\-.:]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/(?<=[a-z]{2})\d+$/, ''); // "PIN1" and "PIN" are one family
 const GENERIC = /^(open cascade\b.*|body|part|solid|shape|product|unnamed|noname|extruded|object|prt\d*|component|item|\d[\d ]*)$/;
 /** A name that says nothing ("BODY-12", "part 3", a translator's name, a bare part number). */
 export const isGeneric = (n) => { const s = stemOf(n); return !s || GENERIC.test(s) || !/[a-z]{3}/.test(s); };
 
+// a board file often names a solid by its place on the board alone (J1, U3) and says elsewhere what it is: p.what (idf.js)
+const saysOf = (p) => (p.what && isGeneric(p.name) ? p.what : p.name);
 const KINDS = [
+  ['connector', /\b(screw terminals?|terminal blocks?|barrel|(?:micro|mini) sd|jst|molex|phoenix)\b/],
   ['battery', /\b(batter\w*|lipo|li ion|cell|accu\w*)\b/], ['magnet', /\bmagnets?\b/],
   ['hardware', /\b(bolt|nut|screw|washer|standoff|spacer|rivet|allen|thread\w*|insert)\b|\bm\s?\d\b/],
-  ['switch', /\b(switch|button|lever)\b/], ['pin', /\b(pogo|spring pin|pin)\b/], ['usb', /\b(usb|jack|socket|receptacle|plug)\b/],
-  ['led', /\bled\b/], ['connector', /\b(connector|conn)\b/],
+  ['switch', /\b(switch|button|lever|sw|tact|tactile|push ?button)\b/], ['pin', /\b(pogo|spring pin|pin)\b/], ['usb', /\b(usb|jack|socket|receptacle|plug)\b/],
+  ['led', /\bled\b/], ['connector', /\b(connector|conn|hdmi|display ?port|dvi|vga|rj ?\d+|ethernet|eth|sma|bnc|trr?s|d ?sub|db ?(?:9|15|25)|xt ?(?:30|60|90)|sd|(?:card|sim|sd) ?(?:slot|holder|reader|socket)|headphones?|coax\w*)\b/],
 ];
+const REFDES = /^(?:j|cn|con)\s?\d+$/; // J1, CN2: a connector by the letter it carries, and nothing more is said
+const SILICON = /\b(ic|phy|esd|tvs|hub|controller|transceiver|choke|filter|mux|driver|fuse)\b/; // the chip behind a plug is not the plug
+const BURIED = /\b(ic|esp|soc|cpu|gpu|mcu|fpga|phy|ram|flash|emmc|wroom|wrover|module|antenna|chip|regulator|crystal|osc\w*|inductor|transformer|relay|resistor|heat ?sinks?|cap(?:acitor)?s?|electrolytic)\b/;
 const CASEWORD = /\b(case|casing|housing|enclosure|shell|cover|lid)\b/;
 const BOARDWORD = /\b(pcb|board|flex|fpc|pwb|pcba)\b/;
 export const looksLikeCase = (name) => CASEWORD.test(words(name));
-export const looksLikeBoard = (name) => BOARDWORD.test(words(name));
+export const looksLikeBoard = (name) => BOARDWORD.test(words(name)) && !LAYERWORD.test(words(name));
+
+const LAYERWORD = /\b(?:copper|cu|solder ?(?:mask|resist|paste)|mask|silk(?: ?screen)?|paste ?mask|stencil|court ?yard|overlay|legend|tracks?|traces?|vias?|zones?|fills?|(?:top|bottom|inner|mid|signal|power|ground|gnd)(?: \d+)? (?:layer|plane)|(?:f|b|in \d) (?:cu|mask|silks?|paste|fab|crtyd|courtyard|adhes?))\b/;
+/** A name a board file gives to a layer of the board ("proj_copper", "F.Mask", "Top Layer"). */
+export const looksLikeLayer = (name) => LAYERWORD.test(words(name));
+const LAYER_NAMED = 0.3, LAYER_MUTE = 0.12, LAYER_SHARE = 0.25; // mm over a face of the board: a sheet called copper or mask, and one whose name says nothing; the share of the board an unknown thin sheet covers: anything smaller is a small part
+/**
+ * Copper, solder mask, silkscreen and paste come out of a board file as solids of their own: sheets on the faces of the board, or tracks and barrels in its thickness. They are the board,
+ * not parts on it: nothing is wrapped, kept clear or heated for them. True when `p` is one. Both boxes stand as the case does (y up).
+ */
+export function isBoardLayer(p, board) {
+  if (!board || !p || !p.bbox) return false; const b = arr(p.bbox), e = arr(board), named = looksLikeLayer(p.name) || looksLikeLayer(p.what || ''), over = Math.max(b[3] - e[3], e[2] - b[2]);
+  if (over > (named ? LAYER_NAMED : LAYER_MUTE) + 1e-6 || b[0] < e[0] - 0.5 || b[1] > e[1] + 0.5 || b[4] < e[4] - 0.5 || b[5] > e[5] + 0.5) return false;
+  if (named) return true; const kind = kindOfPart(p); if (kind !== 'part' && kind !== 'small' || /\b(?:pads?|contacts?|test ?points?|antenna|keys?|sensor|fingers?)\b/.test(words(p.name))) return false; // pads and contacts are reached by a finger or a pin
+  return (b[1] - b[0]) * (b[5] - b[4]) >= LAYER_SHARE * (e[1] - e[0]) * (e[5] - e[4]);
+}
 
 /** What a solid is, from its name and size: 'battery' | 'magnet' | 'hardware' | 'switch' | 'pin' | 'usb' | 'led' | 'connector' | 'small' | 'part'. */
 export function kindOfPart(p) {
-  const w = words(p.name), s = sorted(p.bbox);
-  if (!isGeneric(p.name)) for (const [k, re] of KINDS) if (re.test(w)) return k;
+  const s = sorted(p.bbox);
+  for (const n of [p.name, p.what]) { if (!n || (isGeneric(n) && !/\b(?:sw|sd|rj|led|usb|jst|sma|bnc|dvi|vga|eth)\b/.test(words(n)))) continue; const w = words(n); for (const [k, re] of KINDS) if (re.test(w) && !(SILICON.test(w) && /^(?:usb|connector|switch)$/.test(k))) return k; }
   return s[2] <= SMALL_MM ? 'small' : 'part';
 }
 const STICK_KINDS = new Set(['switch', 'pin', 'usb', 'led', 'connector']);
-/** The role a solid gets when nobody has said otherwise: named pins, switches, connectors, buttons, LEDs stick out; everything else is inside. */
-export function autoRoleOf(p) { return STICK_KINDS.has(kindOfPart(p)) ? 'sticks' : 'inside'; }
+export const EDGE_NEAR = 6; // mm: a named connector set back this far from the board's edge is still reached from that side
+const EDGE_FLUSH = 1, OVERHANG = 0.5;
+const SIDES = ['-x', '+x', '-z', '+z'];
+const arr = (b) => (Array.isArray(b) ? b : [b.min[0], b.max[0], b.min[1], b.max[1], b.min[2], b.max[2]]);
+const across = (b, d) => { const o = d[1] === 'x' ? 2 : 0; return b[2 * o + 1] - b[2 * o]; };
+/**
+ * The side of the board a part is nearest to, and how far its end is from that edge (negative = it hangs over): { d, g }. Both boxes stand as the case does (y up).
+ * A connector in a corner is at two edges: it faces the one it hangs over more, else the one its mouth is on: the narrow end of a jack, the wide side of anything else.
+ */
+export function boardSide(box, board, narrow = false) {
+  const b = arr(box), e = arr(board), all = SIDES.map((d) => ({ d, g: gapTo(b, e, d) })).sort((x, y) => x.g - y.g);
+  const near = all.filter((x) => x.g - all[0].g < 0.3); if (near.length > 1) near.sort((x, y) => (narrow ? 1 : -1) * (across(b, x.d) - across(b, y.d)));
+  return near[0];
+}
+const NARROW = /\b(barrel|jack|rj|eth|ethernet|sma|bnc|usb a)\b/;
+/**
+ * What the place and the name say about a solid with no role of its own: { sticks, mouth }. mouth ('wide' | 'narrow') marks a connector at the board's edge: it is reached
+ * from that side, never through the lid. Pins, switches, LEDs and named plugs stick out; so does a part without a telling name that hangs over the edge, or ends at it.
+ */
+export function reachOf(p, board) {
+  const kind = kindOfPart(p), said = words(`${p.name} ${p.what || ''}`), named = kind === 'usb' || kind === 'connector', mouth = NARROW.test(said) ? 'narrow' : 'wide';
+  if (kind === 'switch' || kind === 'pin' || kind === 'led') return { sticks: true };
+  if (!board) return { sticks: STICK_KINDS.has(kind) };
+  const { d, g } = boardSide(p.bbox, board, mouth === 'narrow'), slim = across(arr(p.bbox), d) < 0.75 * across(arr(board), d);
+  if (named) return g <= EDGE_NEAR ? { sticks: true, mouth } : { sticks: kind === 'usb' };
+  const id = String(p.name || '').toLowerCase().trim(), port = REFDES.test(id), mute = isGeneric(p.name) && !p.what && !/^[a-z]{1,2} ?\d+$/.test(id);
+  if ((NO_AUTO_OPENING.has(kind) && !port) || !slim || BURIED.test(said) || SILICON.test(said) || /^u ?\d+$/.test(id)) return { sticks: false };
+  const tall = dimsOf(p.bbox)[1]; return (g <= -OVERHANG && tall >= 0.5) || (g <= EDGE_FLUSH && tall >= 1 && (port || mute)) ? { sticks: true, mouth } : { sticks: false };
+}
+/** The role a solid gets when nobody has said otherwise. */
+export const autoRoleOf = (p, board = null) => (reachOf(p, board).sticks ? 'sticks' : 'inside');
 
 // ── families
 const sig = (p) => { const s = sorted(p.bbox).map((v) => Math.round(v * 10)); return s.join('x') + ':' + Math.round(Math.log2(Math.max(p.vol || 1, 1)) * 3); };
 /** The family key of a solid: its name stem when the name says something, else its size class ("small parts") or its exact geometry. Independent of tags and roles. */
 export function familyKey(p) {
-  if (!isGeneric(p.name)) return 'n:' + stemOf(p.name);
+  const n = saysOf(p); if (!isGeneric(n)) return 'n:' + stemOf(n);
   return kindOfPart(p) === 'small' ? 'g:small' : 'g:' + sig(p);
 }
-/** The role a solid has now: 'board' | 'case' | 'sticks' | 'inside' | 'out' | '' (not kept, not said). */
+/** True for a solid that is a layer of the board (isBoardLayer), unless someone gave it a tag of its own. */
+export const isLayer = (p) => !!p && !p.tag && p.role === 'layer';
+/** The role a solid has now: 'board' | 'case' | 'sticks' | 'inside' | 'out' | '' (not kept, not said). A layer of the board is the board. */
 export function roleOf(p) {
   if (!p || p.deleted) return '';
-  if (p.tag === 'board') return 'board';
+  if (p.tag === 'board' || isLayer(p)) return 'board';
   if (p.tag === 'case') return 'case';
   if (p.role === 'out') return 'out';
   if (p.tag === 'component' || p.tag === 'keepout' || p.tag === 'keep') return p.role === 'sticks' ? 'sticks' : 'inside';
@@ -98,12 +151,12 @@ export function familiesOf(asset) {
     const big = ps.reduce((m, p) => (volOf(p.bbox) > volOf(m.bbox) ? p : m), ps[0]);
     let label;
     if (f.key === 'g:small') label = 'small part';
-    else if (hasBoard && f.idx.length === 1) label = /\b(flex|fpc)\b/.test(words(big.name)) ? 'flex board' : 'board';
+    else if (hasBoard && f.idx.length === 1 && !isLayer(big)) label = /\b(flex|fpc)\b/.test(words(big.name)) ? 'flex board' : 'board';
     else if (f.key.startsWith('n:')) label = f.key.slice(2).replace(/\s+\d+$/, '').trim() || 'part';
     else label = kind === 'part' ? 'part' : kind;
     if (!hasBoard && /^g:[^s]/.test(f.key)) label = f.idx.length === 1 && String(big.name).length <= 18 && !/^open cascade/i.test(big.name) ? String(big.name).toLowerCase() : `part ${near(sorted(big.bbox)[2])} mm`;
     const caseish = ps.every((p) => p.tag === 'case');
-    out.push({ key: f.key, label, kind: hasBoard && f.idx.length === 1 ? 'board' : kind, count: f.idx.length, idx: f.idx, role, roles, size_mm: sorted(big.bbox).reverse().map((v) => Math.round(v * 10) / 10), auto: !ps.some((p) => p.roleSet), caseish });
+    out.push({ key: f.key, label, kind: hasBoard && f.idx.length === 1 && !isLayer(big) ? 'board' : kind, count: f.idx.length, idx: f.idx, role, roles, size_mm: sorted(big.bbox).reverse().map((v) => Math.round(v * 10) / 10), auto: !ps.some((p) => p.roleSet), caseish });
   }
   out.sort((x, y) => (PRIORITY[x.kind] ?? 8) - (PRIORITY[y.kind] ?? 8) || y.count - x.count || (x.key < y.key ? -1 : 1));
   return out;
@@ -181,52 +234,63 @@ const gapTo = (box, env, dir) => { const a = AXIS[dir[1]], hi = dir[0] === '+'; 
 const connectorLike = (c) => { const [x0, x1, y0, y1, z0, z1] = c.box; return (x1 - x0) * (y1 - y0) * (z1 - z0) >= 20 || y1 - y0 >= 1.5; };
 /**
  * The opening direction of each kept part that must be reachable from outside: { name: dir }.
- *   - a part marked "sticks out" (comp.stick) gets one on the envelope face it is nearest to (an automatic role only when within `auto` mm of it);
- *   - a part marked "inside" (comp.noOpen) never does;
- *   - any other part that is not small and reaches within `edge` mm of a face, with a cross-section under SPAN of that face, gets one.
+ *   - a part that sticks out (comp.stick) gets one: on the side that was said, a connector at the board's edge (comp.mouth) on that edge, any other on the envelope face it is
+ *     nearest to (an automatic role only when within `auto` mm of it);
+ *   - a part kept inside, clear space and the board never do;
+ *   - a part of a block made by hand (no solid behind it, so no role) that is not small and reaches within `edge` mm of a side, with a cross-section under SPAN of it, gets one.
  * `avoid` lists faces an automatic choice may not take (a side that was said is kept).
  * Pure over the pcb block; used by the design (cut-outs) and by the exact check (what must be open).
  */
 export function openingDirs(pcb, { edge = 1.0, auto = 2.0, span = 0.75, avoid = [] } = {}) {
-  const env = envelopeBox(pcb), out = {};
+  const env = envelopeBox(pcb), out = {}, board = ((pcb && pcb.components) || []).find((c) => c.role === 'board' && c.box);
   if (!env) return out;
   for (const c of pcb.components || []) {
-    if (!c.box || c.role === 'board' || c.noOpen || c.members) continue;
+    if (!c.box || c.role === 'board' || c.role === 'keepout' || c.noOpen || c.members || (!c.stick && c.source)) continue;
     const cross = (a) => { const o = [0, 1, 2].filter((k) => k !== a); return o.every((k) => (c.box[2 * k + 1] - c.box[2 * k]) < (env[2 * k + 1] - env[2 * k]) * span + 1e-9); };
+    if (c.stick && !c.openDir && c.mouth && board) { const s = boardSide(c.box, board.box, c.mouth === 'narrow'); if (!avoid.includes(s.d)) { out[c.name] = s.d; continue; } }
     let best = null;
+    // the way out of a part that stands on the board is never through the board
+    const on = board && [0, 2].every((k) => c.box[2 * k] < board.box[2 * k + 1] - 0.5 && c.box[2 * k + 1] > board.box[2 * k] + 0.5), shut = !on || c.openDir ? '' : c.box[2] >= board.box[3] - 0.2 ? '-y' : c.box[3] <= board.box[2] + 0.2 ? '+y' : '';
     for (const d of FACES) {
+      if (d === shut) continue;
       const g = gapTo(c.box, env, d), a = AXIS[d[1]];
       if (avoid.includes(d) && !(c.stick && c.openDir)) continue; // a face the caller rules out for an automatic choice (a sliding lid)
       if (c.stick && c.openDir) { if (d === c.openDir) best = { d, g }; } // the side was said (set_part_role face): it opens there
       else if (c.stick) { if (g <= (c.stickAuto ? Math.max(auto, 0.4 * (env[2 * a + 1] - env[2 * a])) : 1e9) && (!best || g < best.g)) best = { d, g }; } // a named pin or switch reaches for the nearest face, up to 40 % of the way across
-      else if (g <= edge && connectorLike(c) && cross(a) && (!best || g < best.g)) best = { d, g };
+      else if (a !== 1 && g <= edge && connectorLike(c) && cross(a) && (!best || g < best.g)) best = { d, g }; // never through the top or the bottom unless it is said to stick out
     }
     if (best) out[c.name] = best.d;
   }
   return out;
 }
+/** The connectors at the board's edge that no opening reaches: [{ name, side, why }]. why is '' when nobody chose that. */
+export function sealedConnectors(pcb) {
+  const cs = (pcb && pcb.components) || [], board = cs.find((c) => c.role === 'board' && c.box); if (!board) return [];
+  return cs.filter((c) => c.mouth && c.box && !c.opening && boardSide(c.box, board.box, c.mouth === 'narrow').g <= EDGE_FLUSH)
+    .map((c) => ({ name: c.name, side: boardSide(c.box, board.box, c.mouth === 'narrow').d, why: c.noOpen ? 'kept inside' : '' }));
+}
 /**
  * Sticks-out parts protrude through their openings: the body is sized from the Inside parts, and a Sticks-out part counts on the side its
  * opening faces only up to `inset[dir]` mm inside the innermost tip on that side (where the outer face is to sit), never with its full length.
- * Its extent across that axis and in the other two axes still counts.
+ * Its extent across that axis and in the other two axes still counts. On a side in `past` (a wall the parts have to pass on their way in) the outermost tip counts.
  * Returns { pcb (a copy with those boxes clipped; the original is not changed), tips: { dir: innermost tip }, parts: { dir: [component] } }.
  */
-export function bodyPcb(pcb, dirs, inset = {}) {
+export function bodyPcb(pcb, dirs, inset = {}, past = new Set()) {
   const tips = {}, parts = {};
   for (const c of pcb.components || []) {
     const d = c.stick && dirs[c.name]; if (!d || !Array.isArray(c.box) || c.kind === 'cylinder') continue;
     const a = AXIS[d[1]], hi = d[0] === '+', t = c.box[2 * a + (hi ? 1 : 0)];
-    tips[d] = tips[d] == null ? t : hi ? Math.min(tips[d], t) : Math.max(tips[d], t); (parts[d] = parts[d] || []).push(c);
+    tips[d] = tips[d] == null ? t : hi !== past.has(d) ? Math.min(tips[d], t) : Math.max(tips[d], t); (parts[d] = parts[d] || []).push(c);
   }
   if (!Object.keys(tips).length) return { pcb, tips, parts };
   const clipped = new Map();
   for (const [d, list] of Object.entries(parts)) {
     const a = AXIS[d[1]], hi = d[0] === '+', v = hi ? tips[d] - (inset[d] || 0) : tips[d] + (inset[d] || 0);
-    for (const c of list) { const b = c.box.slice(); if (hi) { b[2 * a + 1] = v; b[2 * a] = Math.min(b[2 * a], v); } else { b[2 * a] = v; b[2 * a + 1] = Math.max(b[2 * a + 1], v); } clipped.set(c, b); }
+    for (const c of list) { const b = c.box.slice(); if (past.has(d) && (hi ? b[2 * a + 1] <= v : b[2 * a] >= v)) continue; if (hi) { b[2 * a + 1] = v; b[2 * a] = Math.min(b[2 * a], v); } else { b[2 * a] = v; b[2 * a + 1] = Math.max(b[2 * a + 1], v); } clipped.set(c, b); }
   }
   // `through` (the side its opening faces) and `reach` (where its tip really is) let the planners keep the wall around the opening (CR-1 8a:
   // templates/pcb-enclosure/compact.js, organicStations)
-  return { pcb: { ...pcb, components: pcb.components.map((c) => (clipped.has(c) ? { ...c, box: clipped.get(c), through: dirs[c.name], reach: c.box[2 * AXIS[dirs[c.name][1]] + (dirs[c.name][0] === '+' ? 1 : 0)] } : c)) }, tips, parts };
+  return { pcb: { ...pcb, components: pcb.components.map((c) => (clipped.has(c) ? { ...c, box: clipped.get(c), ...(past.has(dirs[c.name]) ? {} : { through: dirs[c.name], reach: c.box[2 * AXIS[dirs[c.name][1]] + (dirs[c.name][0] === '+' ? 1 : 0)] }) } : c)) }, tips, parts };
 }
 /**
  * Cut-out boxes for the parts that reach out (see openingDirs): the part's own cross-section plus `pad`, from `deep` mm inside its end to
@@ -237,15 +301,18 @@ export function openingCutouts(pcb, wall, clearance, { pad: pad0 = 0.4, deep = 2
   const env = envelopeBox(pcb), dirs = openingDirs(pcb), cutouts = [], names = [], removed = [];
   if (!env) return { cutouts, names, removed, dirs: {} };
   const reach = clearance + wall + out + extra;
+  // the wall on a side stands at the innermost tip of the parts that go through it, so a part that reaches further out is cut free from there too, not from its own tip alone
+  const wallAt = {}; for (const c of pcb.components || []) { const d = dirs[c.name]; if (!d || !c.box || gapTo(c.box, env, d) > EDGE_NEAR) continue; const a = AXIS[d[1]], t = c.box[2 * a + (d[0] === '+' ? 1 : 0)]; wallAt[d] = wallAt[d] == null ? t : d[0] === '+' ? Math.min(wallAt[d], t) : Math.max(wallAt[d], t); }
   for (const c of pcb.components || []) {
     const dir = dirs[c.name]; if (!dir) continue;
     if (skip(pcb, c)) { delete dirs[c.name]; continue; } // a part that must stay inside (E7: a connector with external false) gets no opening
-    const ov = over(pcb, c.name) || {}, pad = Number.isFinite(+ov.pad) ? +ov.pad : pad0, sh = Array.isArray(ov.shift) ? ov.shift.map(Number) : [0, 0, 0];
+    const ov = over(pcb, c.name) || {}, pads = portPads(ov, pad0), wide = portWide(dir), sh = Array.isArray(ov.shift) ? ov.shift.map(Number) : [0, 0, 0];
     if (ov.remove) { removed.push(c.name); continue; }
     const b = c.box, a = AXIS[dir[1]], hi = dir[0] === '+';
     let box = b.slice();
-    for (const k of [0, 1, 2]) if (k !== a) { box[2 * k] = near(b[2 * k] - pad); box[2 * k + 1] = near(b[2 * k + 1] + pad); }
-    if (hi) { box[2 * a] = near(b[2 * a + 1] - deep); box[2 * a + 1] = near(env[2 * a + 1] + reach + (a === 0 ? 1 : 0)); } else { box[2 * a] = near(env[2 * a] - reach - (a === 0 ? 12 : 0)); box[2 * a + 1] = near(b[2 * a] + deep); } // the front also clears the tapered snout (up to 12 mm of body in front of the parts)
+    for (const k of [0, 1, 2]) if (k !== a) { const pad = k === wide ? pads.w : pads.h; box[2 * k] = near(b[2 * k] - pad); box[2 * k + 1] = near(b[2 * k + 1] + pad); }
+    if (hi) { box[2 * a] = near(Math.min(b[2 * a + 1], wallAt[dir] ?? Infinity) - deep); box[2 * a + 1] = near(env[2 * a + 1] + reach + (a === 0 ? 1 : 0)); } else { box[2 * a] = near(env[2 * a] - reach - (a === 0 ? 12 : 0)); box[2 * a + 1] = near(Math.max(b[2 * a], wallAt[dir] ?? -Infinity) + deep); } // the front also clears the tapered snout (up to 12 mm of body in front of the parts)
+    if (c.slot) box[1] = near(Math.max(box[1], env[1] + reach)); // a contact in the wall of a sleeve slides in along it: open from there to past the rear
     if (grow) box = grow(pcb, c, dir, box); // E7: a tagged connector's opening passes its plug
     const moved = sh.some((v) => v) ? box.map((v, i) => near(v + (sh[i >> 1] || 0))) : box;
     cutouts.push({ name: 'port: ' + c.name, shape: 'box', box: moved, ...(dir === '+x' ? { cap: true } : {}) });
@@ -257,7 +324,7 @@ export function openingCutouts(pcb, wall, clearance, { pad: pad0 = 0.4, deep = 2
 // ── organic: a station table that follows the parts
 /**
  * Stations of a smooth outer body around the boxes of the kept parts. At each station along x the envelope of the parts there (their boxes
- * overlapping a window of two station spacings either side, so the ruled loft between stations never cuts a part), plus clearance and wall, with the
+ * from the front up to two station spacings behind it, so the ruled loft between stations never cuts a part or stands in its way), plus clearance and wall, with the
  * corner radius as large as the section allows (capped so the extra room it needs, 0.29 of the inner radius, stays small). The values are
  * smoothed by a three-tap average of values that are already the maximum over a wider window, so smoothing only ever adds room.
  * Returns { rows: [[x, hb, ht, yb, yt, rb, rt, zc]], xFront, xRear, yBottom, envelope_mm: [L, H, W], stations: n }.
@@ -268,8 +335,9 @@ export function organicStations(pcb, { wall = 1.6, clearance = 0.3, kappa = 0.8,
   const A = unionBox(boxes), xa = A[0], xb = A[1], c = clearance, w = wall, L = Math.max(xb - xa, 1);
   const n = Math.max(9, Math.min(17, Math.round(L / 3) + 1)), xs = Array.from({ length: n }, (_, j) => xa + (L * j) / (n - 1));
   // the cover of a window: every box that overlaps it
-  const win = (lo, hi) => { const l = boxes.filter((b) => b[1] >= lo - 1e-6 && b[0] <= hi + 1e-6); return l.length ? unionBox(l) : A; };
-  const env = xs.map((_, j) => win(xs[Math.max(0, j - 2)], xs[Math.min(n - 1, j + 2)]));
+  // and every box ahead of it: the parts go in from the rear, so the body is never smaller behind a part than the part needs to pass
+  const win = (hi) => { const l = boxes.filter((b) => b[0] <= hi + 1e-6); return l.length ? unionBox(l) : A; };
+  const env = xs.map((_, j) => win(xs[Math.min(n - 1, j + 2)]));
   const mean3 = (k, j) => (env[Math.max(0, j - 1)][k] + env[j][k] + env[Math.min(n - 1, j + 1)][k]) / 3;
   const rcap = w + eMax / 0.293, kk = Math.min(kappa, 0.95);
   // CR-1 (8a): a part that goes through its opening on a y or z side (bodyPcb's `through`, `reach` = its real tip) is measured up to its aperture,
@@ -309,11 +377,11 @@ export function organicStations(pcb, { wall = 1.6, clearance = 0.3, kappa = 0.8,
     if (!moved) break;
   }
   const rows = base.map((B) => { const S = sec(B); return { x: B.x, H: S.H, yb: S.yb, yt: S.yt, r: S.r, zc: S.zc }; });
-  const xF = xa - c - w, xR = xb + c + w, ri = 0.8, r2 = (v) => Math.round(v * 100) / 100;
-  const row = (x, s, d = 0) => { const q = r2(Math.max(0.4, s.r - (d ? 0.4 : 0))); return [x, r2(s.H - d), r2(s.H - d), r2(s.yb + d), r2(s.yt - d), q, q, r2(s.zc)]; };
-  const table = [row(r2(xF), rows[0]), ...rows.map((s) => row(r2(s.x), s)), row('rear-1.2', rows[n - 1]), row('rear', rows[n - 1], ri)];
+  const xF = xa - c - w, xR = xb + c + w, r2 = (v) => Math.round(v * 100) / 100;
+  const row = (x, s) => { const q = r2(Math.max(0.4, s.r)); return [x, r2(s.H), r2(s.H), r2(s.yb), r2(s.yt), q, q, r2(s.zc)]; };
+  const table = [row(r2(xF), rows[0]), ...rows.map((s) => row(r2(s.x), s)), row('rear-1.2', rows[n - 1]), row('rear', rows[n - 1])];
   const yBot = Math.min(...rows.map((s) => s.yb)), yTop = Math.max(...rows.map((s) => s.yt)), Wmax = Math.max(...rows.map((s) => 2 * s.H));
-  return { rows: table, xFront: r2(xF), xRear: r2(xR), yBottom: r2(yBot), envelope_mm: [xR - xF, yTop - yBot, Wmax].map((v) => Math.round(v * 10) / 10), stations: n };
+  return { rows: table, xFront: r2(xF), xRear: Math.ceil(xR * 100 - 1e-6) / 100 /* outwards: the cap stands right behind the board */, yBottom: r2(yBot), envelope_mm: [xR - xF, yTop - yBot, Wmax].map((v) => Math.round(v * 10) / 10), stations: n };
 }
 
 /** A solid's box in the oriented frame, moved by its offset (what the keep-outs use). */
@@ -339,7 +407,7 @@ const pl = (l, n) => (n === 1 ? l : /s$/.test(l) ? l : l + 's');
 export const the = (label) => (/^(part \d|\d)/i.test(String(label)) ? String(label) : 'the ' + label);
 /**
  * One sentence after a design, from the document and the measured envelope: what was wrapped, what sticks out, how big it is against the old case, and what to
- * say next. "Wrapped 191 parts, 4 pin tips and the switch stick out; 31.2 x 12.4 x 44.0 mm against the old case 55.7 x 34.7 x 40.0; say organic or less tight to change".
+ * say next. "Wrapped 191 parts, 4 pin tips and part 60 mm stick out; 31.2 x 12.4 x 44.0 mm against the old case 55.7 x 34.7 x 40.0; say organic or less tight to change".
  * `env` is the measured envelope [x, y, z] in mm. Returns null when the document has no assembly.
  */
 export function wrapSentence(P, env) {
@@ -352,7 +420,7 @@ export function wrapSentence(P, env) {
   for (const c of comps) {
     const k = familyKey(a.parts[c.part]);
     if (!c.stick) ports.set(k, (ports.get(k) || 0) + 1);
-    else if (c.tipRecess > 0.5) { const g = deep.get(k) || { n: 0, r: 0, by: c.recessBy, gap: c.recessGap, many: c.recessN > 1 }; g.n++; g.r = Math.max(g.r, c.tipRecess); deep.set(k, g); } else groups.set(k, (groups.get(k) || 0) + 1);
+    else if (c.tipRecess > 0.5) { const g = deep.get(k) || { n: 0, r: 0, by: c.recessBy, gap: c.recessGap, past: c.recessPast, many: c.recessN > 1 }; g.n++; g.r = Math.max(g.r, c.tipRecess); deep.set(k, g); } else groups.set(k, (groups.get(k) || 0) + 1);
   }
   const name = (f, n) => (f.kind === 'pin' ? `${n} ${f.label} tip${n === 1 ? '' : 's'}` : n === 1 ? the(f.label) : `${n} ${pl(f.label, n)}`);
   const items = [...groups.entries()].sort((x, y) => y[1] - x[1]).map(([k, n]) => { const f = fams.get(k); return !f ? null : name(f, n); }).filter(Boolean);
@@ -362,7 +430,7 @@ export function wrapSentence(P, env) {
   if (pi.length) clauses.push(`${pi.length > 1 ? pi.slice(0, -1).join(', ') + ' and ' + pi[pi.length - 1] : pi[0]} reachable through ${nPort === 1 ? 'an opening' : 'openings'}`);
   for (const [k, g] of [...deep.entries()].sort((x, y) => y[1].n - x[1].n)) {
     const f = fams.get(k); if (!f) continue;
-    const why = g.gap != null ? `${g.by || 'a part inside'} ${g.many ? 'end' : 'ends'} ${(+g.gap).toFixed(1)} mm short of the face` : `${g.by || 'a part inside'} ${g.many ? 'reach' : 'reaches'} as far`;
+    const why = g.past ? `the board ${g.past} behind the wall` : g.gap != null ? `${g.by || 'a part inside'} ${g.many ? 'end' : 'ends'} ${(+g.gap).toFixed(1)} mm short of the face` : `${g.by || 'a part inside'} ${g.many ? 'reach' : 'reaches'} as far`;
     clauses.push(`${name(f, g.n)} reachable through ${g.n === 1 ? 'an opening' : 'openings'}, ${(Math.round(g.r * 10) / 10).toFixed(1)} mm below the surface (${why})`);
   }
   const stick = clauses.length ? ', ' + clauses.join('; ') : '';
@@ -381,9 +449,9 @@ export function recessText(P) {
   const id = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'); if (!id) return '';
   const a = P.assets[id], fams = new Map(familiesOf(a).map((f) => [f.key, f]));
   const rc = ((P.pcb && P.pcb.components) || []).filter((c) => c.opening && c.source === id && typeof c.part === 'number' && a.parts[c.part] && c.tipRecess > 0.5), groups = new Map();
-  for (const c of rc) { const k = familyKey(a.parts[c.part]), f = fams.get(k); const g = groups.get(k) || { f, n: 0, r: 0, by: c.recessBy, gap: c.recessGap, many: c.recessN > 1 }; g.n++; g.r = Math.max(g.r, c.tipRecess); groups.set(k, g); }
+  for (const c of rc) { const k = familyKey(a.parts[c.part]), f = fams.get(k); const g = groups.get(k) || { f, n: 0, r: 0, by: c.recessBy, gap: c.recessGap, past: c.recessPast, many: c.recessN > 1 }; g.n++; g.r = Math.max(g.r, c.tipRecess); groups.set(k, g); }
   if (!groups.size) return '';
-  const why = (g) => (g.gap != null ? `${g.by || 'a part inside'} ${g.many ? 'end' : 'ends'} ${(+g.gap).toFixed(1)} mm short of the face: ${g.many ? 'their' : 'its'} space and the wall` : `${g.by || 'a part inside'} ${g.many ? 'reach' : 'reaches'} as far`);
+  const why = (g) => (g.past ? `the board ${g.past} behind the wall` : g.gap != null ? `${g.by || 'a part inside'} ${g.many ? 'end' : 'ends'} ${(+g.gap).toFixed(1)} mm short of the face: ${g.many ? 'their' : 'its'} space and the wall` : `${g.by || 'a part inside'} ${g.many ? 'reach' : 'reaches'} as far`);
   const txt = [...groups.values()].map((g) => `${!g.f ? 'a tip' : g.f.kind === 'pin' ? `the ${g.f.label} tip${g.n === 1 ? '' : 's'}` : g.n === 1 ? the(g.f.label) : `the ${pl(g.f.label, g.n)}`} ${(Math.round(g.r * 10) / 10).toFixed(1)} mm in (${why(g)})`);
   return `Inside the outer face: ${txt.join('; ')}; the opening${rc.length === 1 ? ' stays' : 's stay'} open.`;
 }

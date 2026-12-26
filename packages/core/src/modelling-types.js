@@ -11,7 +11,7 @@ const isShape = (...s) => (f) => s.includes(f.shape);
 export const MODELLING_TYPES = {
   sketch: {
     group: 'Sketch', label: 'Sketch', icon: '✎', place: false, noCommon: true, defOp: 'ref',
-    desc: 'A 2D profile on a work plane. Shapes: rect, rounded_rect, circle, ellipse, polygon, slot, points (lines and arcs) or spline. Extrude, revolve, sweep and loft use it by name. Drawn as a thin ghost plate.',
+    desc: 'A 2D profile on a work plane. Shapes: rectangle, rounded rectangle, circle, ellipse, polygon, slot, points (lines and arcs) or spline. Extrude, revolve, sweep and loft use it by name. Drawn as a thin ghost plate.',
     fields: [
       NAME, { k: 'body', kind: 'text', def: 'Sketches', tip: 'The group this sketch is listed under in Layers (it draws no solid)' },
       { k: 'plane', kind: 'enum', opts: ['xy', 'xz', 'yz'], def: 'xy', tip: 'Work plane. Normals: xy +z, xz -y, yz +x' },
@@ -32,7 +32,7 @@ export const MODELLING_TYPES = {
   },
   extrude: {
     group: 'Solids', label: 'Extrude', icon: '⬆', place: false,
-    desc: 'Push a closed sketch along its normal. Blind, symmetric or through everything (for cuts). Taper is a draft angle, exact for circles, rectangles and regular polygons.',
+    desc: 'Push a closed sketch along its normal. Blind, symmetric or through everything (for cuts). Taper is a draft angle, exact for circles, rectangles and regular polygons, close for other shapes.',
     fields: [
       SK(), { k: 'mode', kind: 'enum', opts: ['blind', 'symmetric', 'through'], def: 'blind', tip: 'blind = distance along the normal (negative goes the other way); symmetric = half each side; through = 1000 mm each side, for cuts' },
       { k: 'dist', kind: 'num', def: '10', show: (f) => f.mode !== 'through', tip: 'Distance (mm); with symmetric this is the total' },
@@ -67,6 +67,7 @@ export const MODELLING_TYPES = {
     fields: [
       NAME, BODY('Body whose edges are treated'),
       { k: 'edges', kind: 'enum', opts: ['all', 'vertical', 'top', 'bottom', 'face', 'point'], def: 'all', tip: 'Which edges' },
+      { k: 'up', kind: 'enum', opts: ['z', 'y', 'x'], def: 'z', show: (f) => ['vertical', 'top', 'bottom'].includes(f.edges), tip: 'Which way is up for these edges: y for a case made round a board' },
       { k: 'face', kind: 'enum', opts: DIRS6, def: '+z', show: (f) => f.edges === 'face', tip: 'Edges of the outer face on this side' },
       { k: 'at', kind: 'vec3', def: V3(0, 0, 0), show: (f) => f.edges === 'point', tip: 'The edges within reach of this point (mm): the nearest straight or curved edge' },
       { k: 'radius', kind: 'num', def: '1', tip: 'Radius, or the chamfer distance (mm)' },
@@ -147,6 +148,7 @@ export const GROUPS = ['Sketch', 'Solids', 'Modify', 'Combine', 'Pattern'];
 export function extraBodies(f) {
   if ((f.type === 'button_cap' || f.type === 'light_pipe') && f.wall) return [f.wall]; // E7: the case wall its hole goes through
   if (f.type === 'combine') return [...(f.keepTool === 'yes' ? [] : [f.tool]), f.result].filter(Boolean);
+  if (f.type === 'split') return f.other ? [f.other] : [];
   if (f.type === 'mirror_body') return f.into ? [f.into] : [];
   return [];
 }

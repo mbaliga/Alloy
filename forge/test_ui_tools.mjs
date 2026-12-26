@@ -122,6 +122,16 @@ const ghosts = (page) => page.evaluate(() => window.__af.view.ghostCount());
   assert.equal((await state(page)).n, cnt + 1); assert.equal(await page.evaluate(() => window.__tools.armed && window.__tools.armed.id), 'hole', 'still armed');
   await page.keyboard.press('Escape');
 
+  // no pointer: the menu, then Enter, places at the centre of the selected body; Draw with nothing selected starts at the origin; two sketches get two names
+  const steps = () => page.evaluate(() => window.__af.S.project.features.map((f) => ({ type: f.type, name: f.name, body: f.body, pos: f.pos })));
+  await page.evaluate(() => { const { S } = window.__af; S.sel = null; S.selBody = 'Lid'; S.pick = null; });
+  await page.focus('#t-feature'); await page.keyboard.press('Enter'); await page.focus('#pop-feature [data-tool-item=hole]'); await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'tool-centre', 'the next Enter places it'); let had = (await steps()).length; await page.keyboard.press('Enter'); await built(page);
+  assert.equal((await steps()).length, had + 1); assert.equal((await steps()).at(-1).type, 'hole'); assert.equal((await steps()).at(-1).body, 'Lid');
+  for (let i = 0; i < 2; i++) { await page.focus('#t-draw'); await page.keyboard.press('Enter'); await page.focus('#pop-draw [data-tool-item=sketch]'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await built(page); }
+  const drawn = (await steps()).filter((f) => f.type === 'sketch').map((f) => f.name); assert.equal(new Set(drawn).size, drawn.length, 'each sketch has a name of its own: ' + drawn);
+  for (let i = 0; i < 3; i++) { await page.keyboard.press('Control+z'); await built(page); } assert.equal((await steps()).length, had, 'the rest of this test has what it had');
+
   // a locked body refuses with a reason
   await page.evaluate(() => { const A = window.__af, P = JSON.parse(JSON.stringify(A.S.project)); P.bodies = { ...(P.bodies || {}), Lid: { ...((P.bodies || {}).Lid || {}), locked: true } }; A.commit(P); });
   await built(page);

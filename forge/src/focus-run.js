@@ -1,17 +1,35 @@
 // Runs a request about the focus (src/local-focus.js) end to end: plan, apply the typed ops (validated, lock-checked, undoable), rebuild,
 // then run the exact scorecard and say plainly if the edit broke a row. Never a false success: an edit that changes nothing says so.
+import { stepMark, undoLink } from './undo-link.js';
 import { applyOps } from '../../packages/core/src/model.js';
+import { advises } from '../../packages/core/src/labels.js';
 import { planFocus, plainLabel } from './local-focus.js';
 
 /** The failing rows of the exact scorecard, or null when it cannot run (mesh kernel, or the check threw). */
-async function failingRows(env, rebuild) {
+export async function failingRows(env, rebuild) {
   try {
     if (rebuild) await env.rebuildDone(); const R = env.S.result; // before the edit the build in hand is the current one: no rebuild for it
     if (!R || R.kernel !== 'occt' || typeof R.check !== 'function') return null;
     const res = await R.check({});
-    return res.checks.filter((c) => !c.pass).map((c) => ({ key: c.label, text: plainRow(c) }));
+    return res.checks.filter((c) => !c.pass && !advises(c)).map((c) => ({ key: c.label, text: plainRow(c) }));
   } catch (_) { return null; }
 }
+/**
+ * The change to commit after a wait. `made` = applyOps(base, ops) from before it; when the project was edited meanwhile, the same ops go onto the project as it is now, so
+ * the edit stays. Throws in plain words when they no longer apply.
+ */
+export function landed(now, base, made, ops, actor = 'user') {
+  if (now === base) return made;
+  try { return applyOps(now, ops, { actor }); } catch (e) { throw new Error(`The design was changed while this was being checked, and it no longer fits: ${String(e.message || e)}`); }
+}
+/** The rows an edit broke, in one sentence, or '' when it broke none (rows that failed before it are not its doing). */
+export function brokenBy(before, after) {
+  const was = new Set((before || []).map((x) => x.key)), fresh = (after || []).filter((x) => !was.has(x.key));
+  return fresh.length ? `Fit check: ${fresh.map((x) => x.text).join('; ')}. Undo, or ask for less.` : '';
+}
+/** The ops that change the shape of a case without designing it again: no design guard runs after them, so the fit is checked and a broken row is said. */
+const RESHAPES = new Set(['set_enclosure_stations', 'add_feature', 'update_feature', 'retype_feature', 'apply_template', 'keep_from', 'set_port', 'set_part_clearance', 'set_part_type', 'add_button', 'add_light_pipe', 'add_text', 'set_param']);
+export const reshapes = (P, ops) => ((P && P.features) || []).some((f) => f.type === 'enclosure' && !f.suppressed) && !(ops || []).some((o) => o.op === 'design_enclosure') && (ops || []).some((o) => RESHAPES.has(o.op));
 /** One failing row in plain words. */
 export function plainRow(c) {
   const m = /^no interference: (.+)$/.exec(c.label || '');
@@ -28,7 +46,8 @@ export function plainRow(c) {
  */
 export async function runFocusPrompt(env, prompt) {
   const { S, commit, say, undo, blip, h } = env;
-  const plan = planFocus(prompt, S.focus, S.project, { bodies: ((S.result && S.result.bodies) || []).map((b) => ({ name: b.name, bbox: b.bbox })) });
+  const read = () => planFocus(prompt, S.focus, S.project, { bodies: ((S.result && S.result.bodies) || []).map((b) => ({ name: b.name, bbox: b.bbox })) });
+  let plan = read();
   if (!plan.handled) return false;
   const who = plainLabel(S.project, S.focus), used = (txt) => (txt && who && !txt.includes(who) ? `${txt} (About: ${who}.)` : txt); // the reply always says which thing it used
   if (plan.undo) { // "undo that": the same undo as the button
@@ -48,18 +67,19 @@ export async function runFocusPrompt(env, prompt) {
   }
   S.busy = true;
   try {
-    const before = await failingRows(env);
+    const seen = S.project, before = await failingRows(env);
+    if (S.project !== seen) { const again = read(); if (!again.handled || !again.ops.length) { say(used(again.say || 'The design was changed while this was being checked. Point at it and ask again.')); blip(200, 0.08); return 'said'; } plan = again; } // edited during the wait: read against the design as it is now
     let r;
     try { r = applyOps(S.project, plan.ops, { actor: 'user' }); } catch (e) { say('✕ ' + String(e.message || e)); blip(150, 0.15); return 'said'; }
     if (!r.log.length) { say('Nothing changed: ' + 'what you asked for is already how it is.'); return 'said'; }
-    commit(r.project); blip(980);
-    const note = (extra) => say(used(plan.say) + (plan.warn ? ' ' + plan.warn : '') + (extra ? ' ' + extra : ''), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo')));
+    commit(r.project); blip(980); const step = stepMark(S);
+    const note = (extra) => say(used(plan.say) + (plan.warn ? ' ' + plan.warn : '') + (extra ? ' ' + extra : ''), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink({ h, S, undo, say }, step)));
     note('Checking the fit…');
     const after = await failingRows(env, true);
     if (after == null) note('(The exact fit check runs on the B-rep kernel only.)');
     else {
-      const was = new Set((before || []).map((x) => x.key)), fresh = after.filter((x) => !was.has(x.key));
-      if (fresh.length) note(`Fit check: ${fresh.map((x) => x.text).join('; ')}. Undo, or ask for less.`);
+      const broke = brokenBy(before, after);
+      if (broke) note(broke);
       else if (after.length) note(`Fit check: still failing from before this change: ${after.map((x) => x.text).join('; ')}.`);
       else note('Fit check passes.');
     }

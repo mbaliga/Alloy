@@ -6,7 +6,8 @@ import { iconSvg } from './icons.js';
 const skipped = new Set();
 export const confirmState = { skipped, open: 0 };
 /**
- * @param {{title:string, lose:(string|string[]), confirmLabel?:string, dontAsk?:string, note?:string, danger?:boolean}} o
+ * @param {{title:string, lose:(string|string[]), head?:string, confirmLabel?:string, dontAsk?:string, note?:string, danger?:boolean}} o
+ *   head: the line above the list, when nothing is lost by it.
  *   lose: the things that go away, one line each. dontAsk: a category key ('delete'); omit it for New, Clear and Replace, which always ask.
  * @returns {Promise<boolean>}
  */
@@ -18,7 +19,7 @@ export function confirmDialog(o) {
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
     const head = el('h2'); head.id = id + 't'; head.insertAdjacentHTML('afterbegin', iconSvg('triangle-alert', 16)); head.append(' ' + o.title);
     const body = el('div', 'cfbody'); body.id = id + 'd';
-    body.append(el('div', 'cfk', 'This will remove'));
+    body.append(el('div', 'cfk', o.head || 'This will remove'));
     const ul = el('ul'); for (const l of [].concat(o.lose)) ul.append(el('li', '', l)); body.append(ul);
     if (o.note) body.append(el('p', 'note', o.note));
     let ask = null;

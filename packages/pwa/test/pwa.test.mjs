@@ -11,6 +11,7 @@ import { detectPlatform, openFilePickers } from '../src/platform.js';
 import { createInstall, installSteps } from '../src/install.js';
 import { saveFile, needsShareSheet } from '../src/save-file.js';
 import { createKeep, createStartGuard } from '../src/keep.js';
+import { createTabs } from '../src/tabs.js';
 import { createBack } from '../src/back.js';
 import { createOffline } from '../src/offline.js';
 import { describeWork, describeOffline, describePersist } from '../src/offline-words.js';
@@ -95,6 +96,12 @@ test('keep: a store that never answers does not hold the start', async () => { c
 test('keep: a project put aside is not replaced by later saves', async () => {
   const k = createKeep({ name: 't', idb: fakeIdb() }); await k.save('heavy'); await k.setAside('heavy'); await k.save('new'); assert.equal(await k.aside(), 'heavy'); assert.equal((await k.load()).text, 'new'); await k.dropAside(); assert.equal(await k.aside(), null);
 });
+test('keep: the shelf holds every project that made room for another, the same one once, and says when there is no room', async () => {
+  const idb = fakeIdb(); let t = 100; const k = createKeep({ name: 't', idb, now: () => ++t }); assert.deepEqual(await k.shelf.list(), []);
+  const a = await k.shelf.put({ name: 'Lamp', info: '3 steps' }, 'one'), b = await k.shelf.put({ name: 'Clock' }, 'two'); assert.equal((await k.shelf.put({ name: 'Lamp' }, 'one')).id, a.id); await k.save('open now');
+  const again = createKeep({ name: 't', idb }); assert.deepEqual((await again.shelf.list()).map((e) => [e.name, e.info, e.bytes]), [['Clock', '', 3], ['Lamp', '3 steps', 3]]); assert.equal(await again.shelf.text(a.id), 'one'); assert.equal((await again.load()).text, 'open now');
+  await again.shelf.drop(a.id); assert.deepEqual((await k.shelf.list()).map((e) => e.id), [b.id]); assert.equal(await k.shelf.text(a.id), null); idb.fail = 'quota'; assert.equal(await k.shelf.put({ name: 'Big' }, 'x'), null); idb.fail = null; assert.equal((await k.shelf.list()).length, 1);
+});
 test('start guard: two starts that never finished trip it; a finished start or a normal close clears it', () => {
   const m = new Map(), g = createStartGuard({ get: (k) => m.get(k) ?? null, set: (k, v) => m.set(k, v) });
   assert.equal(g.begin(), false); assert.equal(g.begin(), false); assert.equal(g.begin(), true); g.done(); assert.equal(g.begin(), false); g.done(); assert.equal(g.begin(), false);
@@ -175,4 +182,15 @@ test('build check: a complete app passes; each missing piece is named', () => {
   assert.deepEqual(checkApp(make(), { app: 'alloy-draft' }), []);
   assert.match(checkApp(make({ manifest: { id: 'x' } }))[0], /must never change/); assert.match(checkApp(make({ maskAlpha: true }))[0], /opaque/); assert.match(checkApp(make(), { app: 'alloy-plan' })[0], /belongs to alloy-draft/);
   assert.ok(checkApp(make({ html: '<p>' })).length >= 4); const d = make(); put(d, 'late.js', 'x'); fs.rmSync(path.join(d, 'i192.png')); assert.ok(checkApp(d).some((x) => /i192/.test(x))); assert.deepEqual(checkApp(tmp()), ['index.html is missing', 'manifest.webmanifest is missing', 'sw.js is missing']);
+});
+
+test('two tabs: the older one is told before it saves over the newer one, and may take over', () => {
+  const disk = new Map(), store = { get: (k) => disk.get(k) ?? null, set: (k, v) => { disk.set(k, v); return true; } };
+  const a = createTabs(store), b = createTabs(store); a.start(); b.start();
+  assert.ok(a.clear() && b.clear());
+  a.wrote(); assert.ok(a.clear(), 'its own save is no surprise'); assert.equal(b.clear(), false);
+  const on = {}, win = { addEventListener: (e, f) => { on[e] = f; }, removeEventListener: (e) => { delete on[e]; } }; let asked = 0;
+  const off = b.watch(win, () => { asked++; }); on.storage(); assert.equal(asked, 1);
+  b.start(); b.wrote(); on.focus(); assert.equal(asked, 1, 'settled'); assert.equal(a.clear(), false, 'now the other one is behind'); off(); assert.deepEqual(on, {});
+  const blocked = createTabs({ get() { throw new Error('no'); }, set() { throw new Error('no'); } }); blocked.start(); blocked.wrote(); assert.equal(blocked.clear(), true);
 });

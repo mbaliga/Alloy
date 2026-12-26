@@ -12,7 +12,7 @@
 //   enc  numeric enclosure parameters: { style, wall, clearance, yBottom, xFront, xRear?, stations:{monolith,bullet},
 //        cap:{...}, fastener, texture:{...}, ... }
 //   ctx  { sources: { id: Shape }, warn(msg) }
-import { cellLayout } from './voronoi.js';
+import { cutCells } from './cells.js';
 import { partExtra } from '../../src/part-overrides.js';
 import { plainMsg } from '../../src/plain.js';
 import { offsetPoly, clipRect } from '../../src/part-shapes.js'; // E5: keep-outs that follow the part's outline
@@ -43,13 +43,16 @@ export function componentBox(c) {
   return c.box;
 }
 
-/** Derived frame numbers: xRear, xFront. */
+/**
+ * Derived frame numbers: xRear, xFront. The ends are read from the parts wherever the board file put them: a board at page coordinates can lie wholly at negative or
+ * positive x, so 0 is only the answer when there is no part to read. Every reader of the case's ends asks here.
+ */
 export function frameOf(pcb, enc) {
-  const c = enc.clearance, w = enc.wall;
-  const comps = pcb.components || [];
-  const rear = comps.filter((x) => x.insert === 'rear').map((x) => componentBox(x)[1]);
-  const xRear = enc.xRear != null ? enc.xRear : (rear.length ? Math.max(...rear) : 0) + c + w;
-  const xFront = enc.xFront != null ? enc.xFront : Math.min(...comps.map((x) => componentBox(x)[0]), 0) - c - w;
+  const c = enc.clearance, w = enc.wall, end = (l, pick) => (l.length ? pick(...l) : 0);
+  const boxes = ((pcb && pcb.components) || []).filter((x) => x.kind === 'cylinder' || x.box).map((x) => [x.insert, componentBox(x)]);
+  const rear = boxes.filter(([i]) => i === 'rear'), has = (v) => v != null && Number.isFinite(+v);
+  const xRear = has(enc.xRear) ? +enc.xRear : end((rear.length ? rear : boxes).map(([, b]) => b[1]), Math.max) + c + w;
+  const xFront = has(enc.xFront) ? +enc.xFront : end(boxes.map(([, b]) => b[0]), Math.min) - c - w;
   return { xRear, xFront };
 }
 
@@ -141,7 +144,8 @@ function cavityShapes(k, pcb, enc, ref, bound, warn) {
   return out;
 }
 
-function cradleShapes(k, pcb, enc, ref) {
+/** The cradle sleeves and support blocks as boxes [x0,x1,y0,y1,z0,z1]; `n` is how many of them are cradles (they come first). */
+function cradleBoxes(pcb, enc, ref) {
   const c = enc.clearance, xr = ref.xRear + REAR_OVERRUN;
   const out = [];
   for (const comp of pcb.components || []) {
@@ -149,11 +153,39 @@ function cradleShapes(k, pcb, enc, ref) {
     const cc = c * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1) + partExtra(pcb, comp), t = cr.t ?? 1.2;
     const [x0, x1, y0, y1, z0, z1] = componentBox(comp);
     const ze = cr.zExtra || 0;
-    out.push(k.box(x0 - cc - t, cr.rear ? xr : x1 + cc + t,
+    out.push([x0 - cc - t, cr.rear ? xr : x1 + cc + t,
       cr.downTo != null ? cr.downTo : y0 - cc - t, cr.upTo != null ? cr.upTo : y1 + cc + t,
-      z0 - cc - t - ze, z1 + cc + t + ze));
+      z0 - cc - t - ze, z1 + cc + t + ze]);
   }
-  for (const s of pcb.supports || []) out.push(k.box(...s.box.map((v) => coord(v, ref))));
+  const n = out.length;
+  for (const s of pcb.supports || []) out.push(s.box.map((v) => coord(v, ref)));
+  return { boxes: out, n };
+}
+
+const HELD = 0.3; // of its length a cradle must run along the floor, the top or a side wall to count as held there
+/**
+ * Ribs for cradles that no longer reach the wall. A design puts the wall against the cradles; a case made larger afterwards moves the wall away, and a cradle
+ * that touches nothing is a loose piece inside the shell. Cradles that overlap hold each other, so each group is looked at once: when none of them runs along the
+ * floor, the top or a side wall, its largest one gets two ribs down to the floor and one out to each side. They run the length of the cradle, so on a sleeve that is
+ * printed standing on its rear they are plain upright walls. `inner`: the stations of the inner surface. Returns boxes; none for a case that is fitted.
+ */
+export function cradleRibs(boxes, n, inner, wall, xEnd) {
+  const at = (x) => { let i = 1; while (i < inner.length - 1 && x > inner[i].x) i++; const a = inner[i - 1], b = inner[i], t = Math.max(0, Math.min(1, (x - a.x) / Math.max(b.x - a.x, 1e-9))), L = (q) => a[q] + (b[q] - a[q]) * t; return { hb: L('hb'), ht: L('ht'), yb: L('yb'), yt: L('yt'), zc: L('zc') }; };
+  const half = (s, y) => s.hb + (s.ht - s.hb) * Math.max(0, Math.min(1, (y - s.yb) / Math.max(s.yt - s.yb, 1e-9)));
+  const span = (b) => { const x0 = Math.max(b[0], inner[0].x), x1 = Math.min(b[1], xEnd); return Array.from({ length: 21 }, (_, i) => at(x0 + ((x1 - x0) * i) / 20)); };
+  const held = (b) => { const s = span(b), e = 1e-3, on = (f) => s.filter(f).length >= HELD * s.length; return on((q) => b[2] <= q.yb + e) || on((q) => b[3] >= q.yt - e) || [1, -1].some((d) => on((q) => { const h = Math.max(half(q, b[2]), half(q, b[3])); return d > 0 ? b[5] >= q.zc + h - e : b[4] <= q.zc - h + e; })); };
+  const meet = (a, b) => [0, 1, 2].every((q) => Math.min(a[2 * q + 1], b[2 * q + 1]) - Math.max(a[2 * q], b[2 * q]) > 0.05);
+  const group = boxes.map((_, i) => i), find = (i) => (group[i] === i ? i : (group[i] = find(group[i])));
+  boxes.forEach((a, i) => boxes.forEach((b, j) => { if (j > i && meet(a, b)) group[find(j)] = find(i); }));
+  const out = [], T = Math.max(wall, 1.2), size = (b) => (b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4]);
+  for (const g of new Set(boxes.map((_, i) => find(i)))) {
+    const own = boxes.filter((_, i) => find(i) === g), cradles = boxes.filter((_, i) => i < n && find(i) === g);
+    if (!cradles.length || own.some(held)) continue; // a support block on its own is where the design put it
+    const b = cradles.slice().sort((p, q) => size(q) - size(p))[0], s = span(b), low = Math.min(...s.map((q) => q.yb)) - wall / 2, out1 = Math.max(...s.map((q) => q.zc + Math.max(q.hb, q.ht))) + wall / 2, out0 = Math.min(...s.map((q) => q.zc - Math.max(q.hb, q.ht))) - wall / 2;
+    const w = b[5] - b[4], zm = (b[4] + b[5]) / 2, ym = (b[2] + b[3]) / 2, bite = Math.min(T, w / 4, (b[3] - b[2]) / 4);
+    for (const z of w > 4 * T ? [zm - 0.35 * w, zm + 0.35 * w] : [zm]) out.push([b[0], b[1], low, b[2] + bite, z - T / 2, z + T / 2]);
+    out.push([b[0], b[1], ym - T / 2, ym + T / 2, out0, b[4] + bite], [b[0], b[1], ym - T / 2, ym + T / 2, b[5] - bite, out1]);
+  }
   return out;
 }
 
@@ -246,9 +278,35 @@ function buildCap(k, pcb, enc, ref, st, warn, bound) {
   }
   // rear connectors: an opening flagged cap goes through the cap too, the part's cross-section plus the pad (the shell side is cut by cavityShapes)
   for (const co of pcb.cutouts || []) if (co.cap && co.shape !== 'cylinder' && co.box) tools.push(k.box(...throughBox(co, pcb, bound, co.box.map((v) => coord(v, ref)))));
-  return k.cutMany(body, tools);
+  return offcutsGone(k, k.cutMany(body, tools));
+}
+/** An opening that runs out past the plate's rim can leave a crumb behind it (0.15 mm of plastic joined to nothing). A crumb (under 2 % of the piece and under 10 mm³) is left out; anything bigger stays and the check names it. */
+export function offcutsGone(k, s) {
+  const list = (s && s.solids) || []; if (list.length < 2) return s;
+  const vol = list.map((x) => k.volume(x)), top = Math.max(...vol); if (list.some((_, i) => vol[i] !== top && (vol[i] > 10 || vol[i] > 0.02 * top))) return s;
+  return list[vol.indexOf(top)];
 }
 
+/** A piece of a cradle that another part's way in cut off from the wall would rattle inside the case, and holds nothing: it is left out. Any other loose piece stays, and the check names it. */
+function cradleOffcutsGone(k, shell, cradles) {
+  const list = (shell && shell.solids) || []; if (list.length < 2) return shell;
+  const vol = list.map((x) => k.volume(x)), top = vol.indexOf(Math.max(...vol)), e = 1e-3;
+  const loose = (x) => { const b = k.bounds(x); return cradles.some((q) => [0, 1, 2].every((a) => b.min[a] >= q[2 * a] - e && b.max[a] <= q[2 * a + 1] + e)); };
+  const keep = list.filter((x, i) => i === top || !loose(x));
+  return keep.length === list.length ? shell : keep.length === 1 ? keep[0] : k.fuseAll(keep);
+}
+/**
+ * A part that ends in the wall of a sleeve goes in along a slot. The slot is cut with every other cavity as one shape, and joining dozens of boxes that nearly touch can lose
+ * one of them without an error. So each slot is looked at once the shell is cut, and one that is still filled is cut again by itself.
+ */
+function waysOpen(k, shell, pcb, enc, ref) {
+  for (const c of pcb.components || []) {
+    if (!c.slot || c.insert !== 'rear' || c.kind === 'cylinder') continue;
+    const [x0, , y0, y1, z0, z1] = componentBox(c), cc = enc.clearance * (CLEARANCE_CLASS[c.clearance || 'normal'] ?? 1) + partExtra(pcb, c), left = () => { const x = shell.intersect(k.box(x0, ref.xRear - 0.05, y0, y1, z0, z1)); return x.solids.length ? k.volume(x) : 0; };
+    for (const grow of [cc + 0.02, cc + 0.05]) if (left() > 0.05) shell = shell.cut(k.box(x0 - grow, ref.xRear + REAR_OVERRUN + 1, y0 - grow, y1 + grow, z0 - grow, z1 + grow)); else break;
+  }
+  return shell;
+}
 /**
  * @returns {{ shell, cap, outer, keepouts, xFront, xRear, stations, warnings, timings }}
  */
@@ -265,7 +323,8 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
   const st = stationsFor(enc, ref, style);
   const outer = stage('outer body', () => k.loftStations(st));
   const stInset = insetStations(st, wall, ref);
-  const cradleU = stage('cradles', () => k.fuseAll(cradleShapes(k, pcb, enc, ref))); // null when nothing has a cradle (the organic body)
+  const { boxes: cb, n: nCradles } = cradleBoxes(pcb, enc, ref), ribs = nCradles ? cradleRibs(cb, nCradles, stInset, wall, ref.xRear - capDepth(enc) - 0.2) : [];
+  const cradleU = stage('cradles', () => k.fuseAll([...cb, ...ribs].map((b) => k.box(...b)))); // null when nothing has a cradle (the organic body)
   let voidS = stage('inner void', () => (cradleU ? k.loftStations(stInset).cut(cradleU) : k.loftStations(stInset)));
   // the cap's seat: over the cap's depth the opening is exactly the cap pocket. The rear station is chamfered inward (0.8 mm in the starter tables) and
   // the void runs out past it, so without this the opening there was the wider station before the chamfer and the cap sat in a 1 mm slot on three sides.
@@ -286,29 +345,12 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
   let bound = null; try { const bb = k.bounds(shell); bound = [bb.min[0], bb.max[0], bb.min[1], bb.max[1], bb.min[2], bb.max[2]]; } catch (_) { bound = null; }
   shell = stage('subtract void', () => shell.cut(voidS));
   const cavity = stage('cavity shapes', () => k.fuseAll(cavityShapes(k, pcb, enc, ref, bound, warn)));
-  shell = stage('subtract cavity', () => shell.cut(cavity));
+  shell = stage('subtract cavity', () => waysOpen(k, shell.cut(cavity), pcb, enc, ref));
 
+  let cells = null;
   if (style === 'cell') {
-    const tx = enc.texture || {};
-    const win = tx.window || [ref.xFront + 3.6, ref.xRear - 11.6, enc.yBottom + 2.4, enc.yBottom + 19.4];
-    const depth = tx.depth ?? 0.7;
-    const { cells } = cellLayout({ window: win, nx: tx.nx ?? 10, ny: tx.ny ?? 3, jitter: tx.jitter ?? 0.28, gap: tx.gap ?? 1.1, round: tx.round ?? 0.6, minArea: tx.minArea ?? 4, seed: tx.seed ?? 11, density: tx.density ?? 1 });
-    const prisms = [];
-    const zc = (st[0] && st[0].zc) || 0; // the pattern follows the centre line of the shell
-    for (const cell of cells) { try { prisms.push(zc ? cellPrism(k, cell, 40).translate(0, 0, zc) : cellPrism(k, cell, 40)); } catch (e) { warn('a texture cell was skipped: ' + plainMsg(e)); } }
-    lap('cellPrisms');
-    if (prisms.length) {
-      const keepClear = tx.keepClearHalfWidth ?? 10.2;
-      const [x0, x1, y0, y1] = win;
-      const band = k.box(x0, x1, y0, y1, zc - 40, zc + 40).cut(k.box(x0, x1, y0, y1, zc - keepClear, zc + keepClear));
-      let rec = band.intersect(k.R.makeCompound(prisms)); // cells are separated by the gap, so the compound is a valid disjoint tool
-      lap('texture:bandCells');
-      const innerEnv = k.loftStations(insetStations(stationsFor(enc, ref, 'monolith'), depth, ref));
-      rec = rec.cut(innerEnv); lap('texture:cutEnv');
-      rec = rec.intersect(outer); lap('texture:clipOuter');
-      shell = shell.cut(rec);
-    }
-    lap('texture');
+    const made = cutCells(k, shell, { enc, ref, st, outer, inner: (d) => k.loftStations(insetStations(stationsFor(enc, ref, 'monolith'), d, ref)), prism: (c, h) => cellPrism(k, c, h), warn, lap });
+    shell = made.body; cells = made.cells; lap('texture');
   }
 
   // the cap's pocket: nothing of the shell (a cradle sleeve or support block that runs to the rear face) stands where the cap sits, so the cap is one clean plate
@@ -322,11 +364,12 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
     shell = stage('screw pilots', () => k.cutMany(shell, f.positions.map(([y, z]) => k.cyl('x', f.pilotR, ref.xRear - f.pilotLen, ref.xRear, y, z))));
   }
   lap('pilots');
+  if (nCradles) shell = cradleOffcutsGone(k, shell, cb);
   let cap = stage('rear cap', () => buildCap(k, pcb, enc, ref, st, warn, bound));
   if ((enc.cap || {}).type !== 'none' && (!cap || !cap.solids || !cap.solids.length)) throw new Error('rear cap: the kernel returned no solid for it'); // a missing cap is a failure, not an enclosure that happens to have none
   // whatever of the shell still reaches into the cap's space (a cradle block that runs to the rear face) is taken out of the cap: the two never overlap
   if (cap) { // the pocket above should leave the two apart; say so if anything of the shell still reaches into the cap
     try { const x = cap.intersect(shell); if (x.solids.length && k.volume(x) > 0.5) { warn('cap: the shell reaches into the cap by ' + k.volume(x).toFixed(1) + ' mm3'); } } catch (_) { /* disjoint */ }
   }
-  return { shell, cap, outer, keepouts: keepoutShapes(k, pcb, warn), xFront: ref.xFront, xRear: ref.xRear, stations: st, bound, warnings, timings };
+  return { shell, cap, outer, keepouts: keepoutShapes(k, pcb, warn), xFront: ref.xFront, xRear: ref.xRear, stations: st, bound, warnings, timings, ...(cells ? { cells } : {}) };
 }

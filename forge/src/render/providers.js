@@ -5,7 +5,8 @@
 //
 // Request formats were checked against each provider's public docs on 2026-12-08. What could NOT be confirmed there is marked UNVERIFIED below and in docs/FORGE_ROADMAP.md.
 //  - OpenAI: POST {base}/images/edits, multipart, image[] + mask + prompt + model + size, response data[0].b64_json (developers.openai.com image guide).
-//    gpt-image-1 was shut down on 2026-10-23 (same docs); the default model is gpt-image-2. UNVERIFIED: which pixels of the mask are edited (the current docs do not
+//    gpt-image-1 was shut down on 2026-10-23 and gpt-image-2 ends on 2027-02-10 (deprecations page, read 2026-12-25); the default is
+//    gpt-image-2.6-sunburst, which that page names for detailed work. UNVERIFIED: which pixels of the mask are edited (the current docs do not
 //    say; the long-standing rule "fully transparent = edit" is used). Faithful never depends on it: the object's pixels are put back by the composite.
 //  - Google: the docs now show the Interactions API, POST {base}/interactions with x-goog-api-key and Api-Revision, input [{type:text},{type:image,mime_type,data}],
 //    response_format {type:image, aspect_ratio}. UNVERIFIED: the full response JSON (the docs show SDK reads of steps[].content[] image data); the reader also takes
@@ -24,12 +25,14 @@ import { renderEnabled } from './flag.js';
 
 export const IMAGE_PROVIDERS = {
   none: { label: 'None', base: '', model: '', key: false },
-  openai: { label: 'OpenAI Images', base: 'https://api.openai.com/v1', model: 'gpt-image-2', key: true, browser: true },
+  openai: { label: 'OpenAI Images', base: 'https://api.openai.com/v1', model: 'gpt-image-2.6-sunburst', key: true, browser: true },
   gemini: { label: 'Google Gemini image', base: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-nano-banana-2.1', key: true, browser: true },
   fal: { label: 'fal.ai Flux Kontext', base: 'https://fal.run', model: 'fal-ai/flux-pro/kontext', fill: 'fal-ai/flux-pro/v1/fill', key: true, browser: 'maybe' },
   replicate: { label: 'Replicate Flux Kontext', base: 'https://api.replicate.com/v1', model: 'black-forest-labs/flux-kontext-pro', fill: 'black-forest-labs/flux-fill-pro', key: true, browser: false },
   comfyui: { label: 'Local ComfyUI', base: 'http://127.0.0.1:8188', model: 'sd_xl_base_1.0.safetensors', controlnet: 'controlnet-depth-sdxl-1.0.safetensors', key: false, local: true },
 };
+/** Saved settings with an image model that OpenAI has ended, or is about to, moved to its successor. Only at OpenAI's own address. */
+export const currentImageModel = (c) => (c.provider === 'openai' && ['gpt-image-1', 'gpt-image-2'].includes(c.model) && (!c.base || /^https:\/\/api\.openai\.com(\/|$)/.test(c.base)) ? { ...c, model: IMAGE_PROVIDERS.openai.model } : c);
 export const GEMINI_REVISION = '2026-05-20';
 /** Set = a provider the person picked with their own key (a local server without a key: its address typed in). Nothing is ever sent otherwise. */
 export const imageSet = (c) => { const P = c && c.provider && c.provider !== 'none' && Object.hasOwn(IMAGE_PROVIDERS, c.provider) ? IMAGE_PROVIDERS[c.provider] : null; return !!(P && (P.key ? String(c.key || '').trim() : String(c.base || '').trim())); };

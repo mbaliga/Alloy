@@ -4,6 +4,7 @@
 import { VALIDITY_TEXT } from './result.js';
 import { ACCEL_ASSUMPTION, units, useWords, useOfHeat, normUse } from '../../../packages/core/src/analysis/conditions.js';
 import { fieldRange } from '../../../packages/core/src/ext/overlay.js';
+import { frameOfProject } from '../../../packages/core/src/sides.js';
 import { verdictFor } from './verdict.js';
 
 const f = (v) => (typeof v === 'number' ? +v.toPrecision(5) : v);
@@ -13,7 +14,7 @@ export function buildReport({ result, setup, project, analysis, rows = [], meta 
   const lines = [];
   lines.push(`# ${analysis.label}`, '');
   lines.push(`Project: **${project.name || 'Untitled'}** · ${new Date(meta.when || Date.now()).toISOString().slice(0, 16).replace('T', ' ')} UTC · package ${result.id.split('/')[0]} v${result.version}${result.cached ? ' · from cache' : ''}`);
-  const vd = verdictFor({ id: analysis.id, result, setup, settings: (((project.ext || {})[result.id.split('/')[0]]) || {}).settings || {} });
+  const vd = verdictFor({ id: analysis.id, result, setup, settings: (((project.ext || {})[result.id.split('/')[0]]) || {}).settings || {}, frame: frameOfProject(project) });
   if (vd) lines.push('', `> ${result.invalid ? '**NOT A VALID RESULT.** ' : ''}${vd.text}`);
   lines.push('', `**Validity: ${result.validity}.** ${VALIDITY_TEXT[result.validity]}`, '');
   if (result.warnings.length) lines.push('## Warnings and assumptions', '', ...result.warnings.map((w) => `- ${w}`), '');

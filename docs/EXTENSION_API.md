@@ -151,7 +151,7 @@ forge.checks.register('rib-thickness', async () => {
 
 ## Panes
 
-A pane is an HTML file from your package (`contributes.panes[].file`), shown in a sandboxed iframe: `sandbox="allow-scripts"`, an opaque origin, and a CSP of `default-src 'none'` (inline script and style only; `<script src>` and `<link rel=stylesheet>` that point at files in your package are inlined for you). It has no network and cannot touch Forge. It talks to your Worker only:
+A pane is an HTML file from your package (`contributes.panes[].file`), shown in a sandboxed iframe: `sandbox="allow-scripts"`, an opaque origin, and a CSP of `default-src 'none'` (inline script and style only; `<script src>` and `<link rel=stylesheet>` that point at files in your package are inlined for you). Attach events from your script with `addEventListener`: an `onclick=` written in the HTML does not run. It has no network and cannot touch Forge. It talks to your Worker only:
 
 ```js
 // in the pane
@@ -247,14 +247,14 @@ The same `input` an analysis receives in `run` (bodies as meshes in mm, `setup` 
 ### `forge.checks.register`
 
 ```ts
-forge.checks.register(id: string, fn: (input: { project, bodies }, ctx) => CheckRow | Promise<CheckRow>) → void
+forge.checks.register(id: string, fn: (input: { project, bodies, frame, values }, ctx) => CheckRow | Promise<CheckRow>) → void
 ```
 
 - Permission: `checks`
 - Must be declared in `contributes.checks`
 - Registration: the function stays in your Worker; the host calls it when needed
 
-Add a check. `id` must be declared in `contributes.checks`. `fn(input, ctx)` receives `input = { project, bodies, frame }`: the design being checked (in the design loop that is the candidate, which may differ from the open document, so use `input.project` rather than `forge.doc.get()`), a summary of its build (`name, ref, bbox, volume_mm3, tris`, and `solids` where the kernel counts them) and the enclosure frame (see Templates; null without an enclosure). It returns `{ pass, detail, items?, validity? }`. A row with `validity: "experimental"` is shown but never gates a pass/fail verdict.
+Add a check. `id` must be declared in `contributes.checks`. `fn(input, ctx)` receives `input = { project, bodies, frame, values }`: the design being checked (in the design loop that is the candidate, which may differ from the open document, so use `input.project` rather than `forge.doc.get()`), a summary of its build (`name, ref, bbox, volume_mm3, tris`, and `solids` where the kernel counts them) the enclosure frame (see Templates; null without an enclosure) and `values`: by feature id, the evaluated fields of every package feature, the same numbers `expand` received (null when a field cannot be worked out). A field in `input.project` is the text that was typed (`gap*2`), so judge `input.values[feature.id]` instead. It returns `{ pass, detail, items?, validity? }`. A row with `validity: "experimental"` is shown but never gates a pass/fail verdict.
 
 ### `forge.analysis.register`
 
@@ -558,7 +558,7 @@ What is a hard boundary, and what is not:
 - **A Worker has no DOM and no access to the page.** Everything privileged is a message to the host, and the host checks your manifest on **every** call: the permission, then that what you register is declared in `contributes`. There is no other way to read the design, change it, or reach the viewport.
 - **Geometry changes are typed ops.** `doc.applyOps` runs the same `applyOps` as the AI: validated, lock-checked, one undoable step, all or nothing. A package can neither install or enable extensions nor write another package's storage. Feature types return feature specs, never meshes.
 - **Network is the host's job.** Packages have no `fetch`. `net.fetch` reaches only hosts named in `network:<host>` (https, or http on localhost; redirects are refused so a response cannot send you elsewhere). `compute.remote.fetch` reaches only the runner URL the user entered, and the host adds the runner token: a package never sees it. A package cannot read the AI provider key.
-- **Best effort, not a boundary:** before your code runs, the Worker bootstrap deletes network and storage globals (`fetch`, `XMLHttpRequest`, `WebSocket`, `importScripts`, `indexedDB`, nested `Worker`, `navigator.gpu` unless granted) and Forge's page sets a Content-Security-Policy whose `script-src` allows only its own origin and blob: URLs, so a package cannot load code from another origin (`import()`, external workers). The policy still allows `eval` because the STEP reader needs it, and it does not restrict `connect-src` because you choose the AI endpoint. A Worker started from a blob shares the page's origin, so this is defence in depth; a determined malicious package may find a way round it. Install packages you trust, as with any extension. Hardening (running Workers from an opaque-origin iframe) is on the roadmap.
+- **Best effort, not a boundary:** the Worker bootstrap deletes network and storage globals (`fetch`, `XMLHttpRequest`, `WebSocket`, `FontFace`, `importScripts`, `indexedDB`, nested `Worker`, `navigator.gpu` unless granted) before it reads your code. Your `main.js` is read on its own, as the body of one function in strict mode, so a file that closes that function to run something outside it does not start. Forge's page sets a Content-Security-Policy whose `script-src` allows only its own origin and blob: URLs, so a package cannot load code from another origin (`import()`, external workers). The policy still allows `eval` because the STEP reader and the package Worker need it, and it does not restrict `connect-src` because you choose the AI endpoint. A Worker started from a blob shares the page's origin, so this is defence in depth; a determined malicious package may find a way round it. Install packages you trust, as with any extension. Hardening (running Workers from an opaque-origin iframe) is on the roadmap.
 - **Integrity is not authenticity** (see Integrity above). There is no signing or marketplace yet.
 - **No telemetry**: nothing in the host reports anything anywhere.
 

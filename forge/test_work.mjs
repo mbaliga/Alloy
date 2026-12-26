@@ -41,3 +41,22 @@ test('hiding an unchanged page does not write its project over newer work from a
 test('a save that did not fit is tried again when the page is hidden', async () => {
   const m = mk({ disk: false }), p = project('big', 6e6); await m.work.save(p); const n = m.idb.log.length; await m.work.saveChanged(p); assert.equal(m.idb.log.length, n + 1);
 });
+
+// two tabs share the disk; each has its own guard
+const { createTabs } = await import('../packages/pwa/src/tabs.js');
+const pair = () => { const m = mk(), told = []; const tab = (n) => createWork({ store: m.store, keep: m.work && { ...keepOf(m) }, reduce: (p) => JSON.stringify(p), tabs: createTabs(m.store), onBehind: () => told.push(n) }); return { m, told, tab }; };
+const keepOf = (m) => ({ save: async (t) => { m.idb.text = t; return true; }, load: async () => (m.idb.text == null ? null : { text: m.idb.text, at: 1 }), exported: async () => {} });
+test('two tabs: the older one asks instead of saving over the newer one, and either copy can be kept', async () => {
+  const { m, told, tab } = pair(), a = tab('a'); await a.load(); a.save(project('start'));
+  const b = tab('b'); const same = await b.load(); b.save(same); assert.deepEqual(told, []); a.save(project('start 2')); assert.deepEqual(told, [], 'opening a second tab changes nothing for the first');
+  assert.equal(await b.save(project('old tab')), false); assert.deepEqual(told, ['b']); assert.equal((await mkLoad(m)).name, 'start 2', 'the newer work is still there');
+  let kept = null; assert.equal(await b.takeOver(async (p) => { kept = p.name; return true; }), true); assert.equal(kept, 'start 2'); b.save(project('old tab')); assert.equal((await mkLoad(m)).name, 'old tab');
+  assert.equal(await a.save(project('x')), false); assert.deepEqual(told, ['b', 'a']);
+  assert.equal(await a.takeOver(async () => false), false, 'no room for both: nothing is replaced'); 
+});
+const mkLoad = (m) => m.make().load();
+test('a large project the browser cannot read just now is not saved over', async () => {
+  const m = mk(); await m.work.save(project('big', 6e6)); const text = m.idb.text, keep = { ...keepOf(m), state: { unread: true }, load: async () => null };
+  const w = createWork({ store: m.store, keep, reduce: (p) => JSON.stringify(p) }); assert.equal(await w.load(), null); assert.equal(w.unread, true);
+  assert.equal(await w.save(project('Untitled'), true), false); assert.equal(m.idb.text, text); assert.equal(m.ls.get('projectIn'), 'idb'); assert.equal((await m.make().load()).name, 'big');
+});

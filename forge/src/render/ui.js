@@ -3,9 +3,12 @@
 // only the scene around it; the composite puts every object pixel back, so the object is exact. Creative: the render, depth and edge maps go to the model,
 // which redraws the object (its shape may drift). Nothing is sent before the user presses Generate, and the first send to a provider asks first.
 // The gallery lives in this browser (src/render/gallery.js), never in the project. Looks and tab settings are a per-browser convenience (af.render).
+import { fileName } from '../../../packages/core/src/file-name.js';
 import { outSize, frameRect, alphaOf, withAlpha, providerMask, flatten, depthMap, edgeMap, resampleCover, composite, coverage, bytesToB64, b64ToBytes } from './pixels.js';
 import { modelContext, buildImagePrompt, rewriteMessages, parseRewrite, REWRITE_SYSTEM, FINISHES, MOODS, MODES } from './prompt.js';
-import { IMAGE_PROVIDERS, imageSet, providerName, generateImage, explainImageError } from './providers.js';
+import { createOwnKeys } from '../own-keys.js';
+import { IMAGE_PROVIDERS, currentImageModel, imageSet, providerName, generateImage, explainImageError } from './providers.js';
+import { confirmDialog } from '../confirm.js';
 import { openGallery } from './gallery.js';
 import { VIEWPORT, pal } from '../../../packages/core/src/tokens.js';
 
@@ -103,8 +106,9 @@ async function decode(bytes, mime, w, hh) {
 
 /** Settings > Image model: the block's fields, read and written here so main.js only calls fill() and save(). Keys follow the text model's rule: kept for the visit, remembered only when asked. */
 export function imageSettings({ $, store }) {
-  let cfg = { provider: 'none', base: '', model: '', key: '', controlnet: '' };
-  try { const c = JSON.parse(store.get('imgcfg') || 'null'); if (c && Object.hasOwn(IMAGE_PROVIDERS, c.provider || '')) cfg = { ...cfg, ...c }; } catch (_) { /* nothing stored (a provider this build no longer has reads as none) */ }
+  let cfg = { provider: 'none', base: '', model: '', key: '', controlnet: '' }, shown = 'none';
+  const own = createOwnKeys((p) => !!(Object.hasOwn(IMAGE_PROVIDERS, p) && IMAGE_PROVIDERS[p].key)), form = () => ({ base: $('#s-img-base').value.trim(), model: $('#s-img-model').value.trim(), key: $('#s-img-key').value.trim() });
+  try { const c = JSON.parse(store.get('imgcfg') || 'null'); if (c && Object.hasOwn(IMAGE_PROVIDERS, c.provider || '')) { cfg = currentImageModel({ ...cfg, ...c }); delete cfg.own; own.load({ ...c, ...cfg }); if (!IMAGE_PROVIDERS[cfg.provider].key) cfg.key = ''; } } catch (_) { /* nothing stored (a provider this build no longer has reads as none) */ }
   const NOTE = {
     none: 'No image model: renders only. Nothing is sent.',
     openai: 'The render goes to OpenAI with your key.',
@@ -120,21 +124,22 @@ export function imageSettings({ $, store }) {
     $('#s-img-model').placeholder = P.model || 'server default'; $('#s-img-base').placeholder = P.local ? P.base + ' (type it)' : P.base || 'default';
   };
   const wire = () => {
-    $('#s-img-provider').addEventListener('change', sync);
+    $('#s-img-provider').addEventListener('change', () => { const to = $('#s-img-provider').value, v = own.swap(shown, form(), to); shown = to; $('#s-img-base').value = v.base; $('#s-img-model').value = v.model; $('#s-img-key').value = v.key; sync(); });
     $('#s-img-eye').onclick = () => { const k = $('#s-img-key'), show = k.type === 'password'; k.type = show ? 'text' : 'password'; $('#s-img-eye').textContent = show ? 'Hide' : 'Show'; $('#s-img-eye').setAttribute('aria-pressed', String(show)); $('#s-img-eye').setAttribute('aria-label', show ? 'Hide image key' : 'Show image key'); };
   };
   return {
     get: () => cfg,
     wire,
     fill() {
-      $('#s-img-provider').value = cfg.provider; $('#s-img-base').value = cfg.base || ''; $('#s-img-model').value = cfg.model || ''; $('#s-img-key').value = cfg.key || ''; $('#s-img-cn').value = cfg.controlnet || '';
+      shown = cfg.provider; $('#s-img-provider').value = cfg.provider; $('#s-img-base').value = cfg.base || ''; $('#s-img-model').value = cfg.model || ''; $('#s-img-key').value = cfg.key || ''; $('#s-img-cn').value = cfg.controlnet || '';
       try { $('#s-img-remember').checked = !!JSON.parse(store.get('imgcfg') || '{}').key; } catch (_) { /* none */ }
       const k = $('#s-img-key'); k.type = 'password'; $('#s-img-eye').textContent = 'Show'; sync();
     },
     save() {
       const p = $('#s-img-provider').value;
       cfg = { provider: Object.hasOwn(IMAGE_PROVIDERS, p) ? p : 'none', base: $('#s-img-base').value.trim(), model: $('#s-img-model').value.trim(), key: $('#s-img-key').value.trim(), controlnet: $('#s-img-cn').value.trim() };
-      store.set('imgcfg', JSON.stringify({ ...cfg, key: $('#s-img-remember').checked ? cfg.key : '' }));
+      const remember = $('#s-img-remember').checked; own.put(cfg.provider, cfg); if (!IMAGE_PROVIDERS[cfg.provider].key) cfg.key = '';
+      store.set('imgcfg', JSON.stringify({ ...cfg, key: remember ? cfg.key : '', own: own.stored(remember) }));
       return cfg;
     },
   };
@@ -287,7 +292,7 @@ export function mountRender(deps) {
   const sbsB = h('button', { type: 'button', class: 'chip', id: 'rv-sbs', 'aria-pressed': 'false', onclick: () => { const on = !viewer.classList.contains('sbs'); viewer.classList.toggle('sbs', on); figP.hidden = !on; sbsB.setAttribute('aria-pressed', String(on)); } }, 'Side by side');
   const dlB = h('button', { type: 'button', class: 'chip', id: 'rv-dl', onclick: () => downloadCur() }, 'Download PNG');
   const regenB = h('button', { type: 'button', class: 'chip', id: 'rv-regen', onclick: () => { const it = cur; closeViewer(); if (it && it.prompt) finalBox.value = it.prompt; generate(); } }, 'Regenerate');
-  const delB = h('button', { type: 'button', class: 'chip', id: 'rv-del', onclick: async () => { if (!cur || !cur.id) return; try { await gallery.remove(cur.id); } catch (_) { /* gone */ } closeViewer(); await drawGallery(); } }, 'Delete');
+  const delB = h('button', { type: 'button', class: 'chip', id: 'rv-del', onclick: async () => { if (!cur || !cur.id || !await confirmDialog({ title: 'Delete picture', lose: ['This picture from the gallery on this device'], note: 'There is no undo. Download it first to keep a copy.' })) return; try { await gallery.remove(cur.id); } catch (_) { /* gone */ } closeViewer(); await drawGallery(); } }, 'Delete');
   const closeB = h('button', { type: 'button', class: 'chip', id: 'rv-close', 'aria-label': 'Close the result', onclick: () => closeViewer() }, '×');
   const viewer = h('section', { id: 'rview', class: 'glass', role: 'dialog', 'aria-label': 'Result', hidden: true }, h('div', { class: 'rv-bar' }, sbsB, regenB, dlB, delB, h('span', { class: 'gap' }), closeB), h('div', { class: 'rv-imgs' }, figP, figA), pText);
   document.body.append(viewer);
@@ -308,7 +313,7 @@ export function mountRender(deps) {
     const bm = await createImageBitmap(cur.image), ai = cur.kind !== 'plain', band = ai ? Math.max(28, Math.round(bm.height * 0.045)) : 0;
     const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height + band; const x = c.getContext('2d'); x.drawImage(bm, 0, 0);
     if (ai) { x.fillStyle = pal('night'); x.fillRect(0, bm.height, c.width, band); x.fillStyle = pal('amber'); x.font = `${Math.round(band * 0.42)}px ui-monospace,monospace`; x.textBaseline = 'middle'; x.fillText(CAPTION.toUpperCase(), Math.round(band * 0.5), bm.height + band / 2); } // the caption travels with the file
-    c.toBlob((b) => { if (b) download(b, `${(S.project.name || 'forge').replace(/[^\w.-]+/g, '_')}-${ai ? 'visualization' : 'render'}.png`); }, 'image/png');
+    c.toBlob((b) => { if (b) download(b, `${fileName(S.project.name, 'forge')}-${ai ? 'visualization' : 'render'}.png`); }, 'image/png');
   }
 
   // ---- gallery
