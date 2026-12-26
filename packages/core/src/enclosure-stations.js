@@ -123,7 +123,7 @@ export function reachPorts(P, f = encOf(P)) {
 /** Apply set_enclosure_stations to the project P (already a clone). Returns the log lines. Throws a plain sentence on a bad edit. */
 export function setStations(P, op, locked = () => false, { again = false } = {}) { // again: a design is putting back what was asked; it moves the steps on the faces itself, once
   const facesBefore = again ? null : caseFaces(P);
-  const f = encOf(P); if (!f) throw new Error('set_enclosure_stations needs an enclosure with a station table (run design_enclosure first)');
+  const f = encOf(P); if (!f) throw new Error('set_enclosure_stations needs an enclosure: design one first');
   if (f.locked) throw new Error(`"${f.name}" is locked by the user — cannot change its stations. Tell the user it needs unlocking.`);
   const style = tableKey(op.style || f.style);
   const tab = f.spec.stations[style]; if (!tab) throw new Error(`the enclosure has no station table for style ${style}`);

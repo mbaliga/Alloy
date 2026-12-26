@@ -12,9 +12,9 @@ export function systemPrompt() {
   const types = Object.entries(TYPES).map(([t, T]) => {
     const fs = fieldsFor(t).filter((f) => !['name'].includes(f.k)).map((f) => {
       const d = f.kind === 'enum' ? f.opts.map((o) => `"${o}"`).join('|') : f.kind === 'vec3' ? '[e,e,e]' : f.kind === 'num' ? 'expr' : f.kind === 'json' ? 'object' : 'text';
-      return `${f.k}:${d}${f.tip ? ` — ${f.tip}` : ''}`;
+      return `${f.k}:${d}${f.tip ? ` — ${f.tip}${f.how ? `. ${f.how}` : ''}` : ''}`;
     });
-    return `• ${t}: ${T.desc}\n    ${fs.join('\n    ')}`;
+    return `• ${t}: ${T.desc}${T.how ? ` ${T.how}` : ''}\n    ${fs.join('\n    ')}`;
   }).join('\n');
   return /* copy-audit:keep model prompt */ `You are the design copilot inside Alloy Forge, a lightweight parametric CAD editor for electronics enclosures and small products. You edit the user's project by returning structured operations.
 

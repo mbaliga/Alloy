@@ -73,7 +73,7 @@ import { openFilePickers } from '../../packages/pwa/src/platform.js';
 import { createBack } from '../../packages/pwa/src/back.js';
 import { NEEDS_FILE, isFetchFailure, kernelNote } from '../../packages/core/src/offline-msg.js';
 import { localPlan } from './local-prompt.js';
-import { settle, stepText, compactState, reportParts, levelLabel } from '../../packages/core/src/compact.js';
+import { settle, stepsOnly, stepText, compactState, reportParts, levelLabel } from '../../packages/core/src/compact.js';
 import { withoutTallest, assumedTallText, chipLabel, nice } from './compact-lever.js';
 import { starterProject, ensureStarterPreview, STARTER } from './starter.js';
 import { mountStartCard, startEmpty, isEmptyProject, uploadKind, START_ACCEPT, START_COPY } from './start-card.js';
@@ -116,6 +116,8 @@ import { createResultCache, idbStore as idbResultStore, memoryStore as memResult
 import { toolGap } from '../../packages/core/src/kernel-tools.js';
 import { stepMark, undoLink } from './undo-link.js';
 import { forget, otherDocument } from './new-document.js';
+import { markOn, spokenName } from './spoken.js';
+import { plainReply } from './plain-reply.js';
 import { readProjectSettings } from './project-settings.js';
 import { CONNECTOR_DEPTH, depthText } from '../../packages/core/src/connector-depth.js';
 import { assumedText, densityText, massOf, weightOf } from '../../packages/core/src/weight.js';
@@ -127,6 +129,7 @@ const h = (tag, attrs = {}, ...kids) => {
     if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else if (v === true) e.setAttribute(k, ''); else if (v !== false && v != null) e.setAttribute(k, v);
   }
+  const said = spokenName(tag, attrs, kids); if (said) e.setAttribute('aria-label', said);
   for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(k));
   return e;
 };
@@ -348,8 +351,14 @@ function renderTop() {
 }
 
 let pageTabs = null, loopsPage = null, popout = null, renderUi = null, imgSettings = null, reportsUi = null;
+// The panel strips: one tab is on, the Inspector's own while its sheet is open on a phone.
+function markPanels() {
+  const insp = matchMedia('(max-width:899px)').matches && $('#inspsec').classList.contains('show');
+  document.querySelectorAll('[data-pane]').forEach((b) => markOn(b, !insp && b.dataset.pane === S.pane));
+  document.querySelectorAll('.ptabs [data-sec]').forEach((b) => markOn(b, insp && b.dataset.sec === 'insp'));
+}
 function renderPanes() {
-  document.querySelectorAll('[data-pane]').forEach((b) => b.classList.toggle('on', b.dataset.pane === S.pane));
+  markPanels();
   document.querySelectorAll('.pane').forEach((p) => { p.hidden = p.id !== 'p-' + S.pane && !(popout && ((p.id === 'p-analyze' && popout.isOut('analysis')) || (p.id === 'p-loop' && popout.isOut('loops')) || (p.id === 'p-render' && popout.isOut('render')) || (p.id === 'p-reports' && popout.isOut('reports')))); }); // a popped-out tab keeps its pane shown, in its window
   keepEditing($('#left'), () => { layersPanel.render(); renderParams(); renderCheck(); }); // a redraw after a build keeps the field being typed in (src/keep-edit.js)
   if (loopPane) loopPane.refresh();
@@ -586,7 +595,7 @@ function ibtn(cls, ic, tip, keyId, onclick, extra = {}) {
 }
 function tipToggle(text) {
   const tip = h('div', { class: 'tip', hidden: true }, text);
-  const btn = h('button', { class: 'i', type: 'button', title: text, onclick: (e) => { e.preventDefault(); e.stopPropagation(); tip.hidden = !tip.hidden; } }, 'i');
+  const btn = h('button', { class: 'i', type: 'button', title: text, 'aria-label': 'More about this', 'aria-expanded': 'false', onclick: (e) => { e.preventDefault(); e.stopPropagation(); tip.hidden = !tip.hidden; btn.setAttribute('aria-expanded', String(!tip.hidden)); } }, 'i');
   return [btn, tip];
 }
 
@@ -808,7 +817,7 @@ function gizmoPlan(f) {
 }
 function updateGizmo() {
   const f = selFeature();
-  document.querySelectorAll('[data-gz]').forEach((b) => { if (b.dataset.gz === 'snap') b.checked = S.snap; else b.classList.toggle('on', b.dataset.gz === S.gizmo); });
+  document.querySelectorAll('[data-gz]').forEach((b) => { if (b.dataset.gz === 'snap') b.checked = S.snap; else markOn(b, b.dataset.gz === S.gizmo); });
   // The gizmo works in every mode: Pick and Measure still take clicks, the gizmo takes drags.
   if (S.gizmo === 'off') { view.detachGizmo(); return gzHint(null); }
   const r = gizmoPlan(f);
@@ -995,7 +1004,7 @@ function selectAsmPart(id, i) {
 }
 function setMode(m) {
   S.mode = m; S.measure = []; S.pick = null; tapInfo = null; tapProbe = null; view.setMarks([]); view.setHighlight(null); { const hc = $('#hovercard'); if (hc) hc.hidden = true; }
-  document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
+  document.querySelectorAll('[data-mode]').forEach((b) => markOn(b, b.dataset.mode === m));
   renderPick(); updateGizmo(); refreshBar(); blip(560);
 }
 
@@ -1013,7 +1022,7 @@ function showSheet(name) {
     $('#inspsec').classList.toggle('show', name === 'insp');
   }
   const lf = $('#left'); view.setInset(mobile && showLeft && lf && pageOf(S.pane) === 'design' ? innerHeight * 0.5 : 0); // the sheet is at most half the screen
-  document.querySelectorAll('.ptabs [data-sec]').forEach((b) => b.classList.toggle('on', mobile && b.dataset.sec === name));
+  markPanels();
 }
 
 // The Android back button closes the open sheet or menu before it leaves the installed app (packages/pwa/src/back.js).
@@ -1408,8 +1417,8 @@ function starterHint() {
   say('Describe the enclosure you want, or tap one', chips, { passive: true });
 }
 /** Add a line (and an `i` tip with the longer explanation) to the reply without replacing it, so Undo and the next steps stay. */
-function addNote(text, tip, rid) { if (replyCard) replyCard.note(text, tip ? tipToggle(tip) : null, rid); } // behind "details", on the reply it was made for (a replaced reply drops it)
-function say(text, extra, opts) { if (replyCard) replyCard.show(text, extra, opts); } // src/reply-card.js: a compact card, details behind a toggle, honest NEXT chips
+function addNote(text, tip, rid) { if (replyCard) replyCard.note(plainReply(text), tip ? tipToggle(tip) : null, rid); } // behind "details", on the reply it was made for (a replaced reply drops it)
+function say(text, extra, opts) { if (replyCard) replyCard.show(plainReply(text), extra, opts); } // src/reply-card.js: a compact card, details behind a toggle, honest NEXT chips
 /**
  * After an enclosure is designed, the exact scorecard (B-rep: interference with the board and parts, wall around them) must pass. If it does
  * not, the design steps DOWN the ladder (src/compact.js): super compact -> compact -> normal -> a straight body, each time with the same walls
@@ -1433,9 +1442,10 @@ async function designGuard({ before, lead = '' } = {}) {
     const check = async () => { if (left) return { passed: true, checks: [] }; await rebuildDone(); R = S.result; return R && typeof R.check === 'function' ? gate(await R.check({})) : { passed: true, checks: [] }; };
     const read = () => { const st = compactState(S.project); return { level: st ? st.level : 0, style: st ? st.style : '' }; };
     const redesign = async (o) => { const enc = S.project.features.find((f) => f.type === 'enclosure'); if (caseNow() !== mine) { left = true; return; } if (!enc || !asm) return; const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, ...o }], { actor: 'user' }); S.project = r.project; mine = caseNow(); scheduleRebuild(); renderTop(); };
-    const out = await settle({ check, read, redesign }); if (left) return true;
+    const asked = S.project, restore = async () => { if (left || caseNow() !== mine) return false; S.project = keepUnits(asked); mine = caseNow(); scheduleRebuild(); renderTop(); await rebuildDone(); R = S.result; return true; }; // no rung passed: the case that was asked for stands, with its own look
+    const out = await settle({ check, read, redesign, restore }); if (left) return true;
     if (out.steps.length) addNote(out.steps.map(stepText).join(' '), null, rid);
-    if (!out.passed) { if (replyCard && replyCard.id() !== rid) return false; /* a newer reply (the person went on to Heat) is not overwritten by a late verdict on the earlier request: the ops stay undoable */ say(L('This design fails the exact check: ' + bad(out.res).join('; ') + '. Undo, or ask for more room around the board.')); return false; }
+    if (!out.passed) { if (replyCard && replyCard.id() !== rid) return false; /* a newer reply (the person went on to Heat) is not overwritten by a late verdict on the earlier request: the ops stay undoable */ say(L('This design fails the exact check: ' + bad(out.res).join('; ') + (stepsOnly(out.res) ? '. The case itself is fine: change or remove that step, or undo.' : '. Undo, or ask for more room around the board.'))); return false; }
     const st = compactState(S.project), env = out.res.metrics && out.res.metrics.envelope_mm;
     if (st && st.meta && env) {
       const rp = reportParts(st.meta, env, S.project.pcb), now = env[0] * env[1] * env[2] / 1000;

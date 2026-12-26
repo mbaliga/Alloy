@@ -197,7 +197,7 @@ export function renderSelBar(box, actions, label, h, onClose) {
   if (!actions.length) { box.hidden = true; return; }
   box.hidden = false;
   if (label) box.append(h('span', { class: 'slabel' }, label));
-  for (const a of actions.filter((x) => !x.menuOnly)) box.append(h('button', { class: 'sb' + (a.on ? ' on' : '') + (a.danger ? ' danger' : ''), disabled: !!a.disabled, title: (a.title || a.label) + (a.key ? ` (${a.key})` : ''), 'data-act': a.id, onclick: (e) => { e.stopPropagation(); a.run(); } }, a.label));
+  for (const a of actions.filter((x) => !x.menuOnly)) box.append(h('button', { class: 'sb' + (a.on ? ' on' : '') + (a.danger ? ' danger' : ''), disabled: !!a.disabled, title: (a.title || a.label) + (a.key ? ` (${a.key})` : ''), 'aria-pressed': a.on === undefined || a.id === 'lock' ? null : String(!!a.on), 'data-act': a.id, onclick: (e) => { e.stopPropagation(); a.run(); } }, a.label));
   box.append(h('button', { class: 'sb x', title: 'Deselect (Esc)', onclick: (e) => { e.stopPropagation(); onClose(); } }, '✕'));
 }
 

@@ -58,8 +58,8 @@ export function openRecipes(ctx) {
   let dlg = document.getElementById('orgdlg');
   if (dlg) dlg.remove();
   const pick = (id) => { dlg.close(); organicAdd('org:r:' + id, ctx); };
-  dlg = h('dialog', { id: 'orgdlg', class: 'sheet kdlg' },
-    h('h2', {}, 'Recipes'),
+  dlg = h('dialog', { id: 'orgdlg', class: 'sheet kdlg', 'aria-labelledby': 'org-title' },
+    h('h2', { id: 'org-title' }, 'Recipes'),
     h('div', { class: 'orgrec' }, RECIPE_IDS.map((id) => h('button', { type: 'button', class: 'opt', 'data-recipe': id, onclick: () => pick(id) },
       h('span', { class: 'kt' }, RECIPES[id].label), h('span', { class: 'ks' }, `${RECIPES[id].kind} · ${RECIPES[id].size.join('×')} mm`), h('span', { class: 'orgd' }, RECIPES[id].desc)))),
     h('div', { class: 'dact' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close')));

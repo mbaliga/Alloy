@@ -9,6 +9,7 @@
 // ctx = { bodies: [{ name, bbox: { min, max } }] } (the built result), so a row of vents can stay inside the face it was put on.
 // It never invents geometry it cannot name: a request it cannot do with rules says what it CAN do for that kind of focus, and a
 // request that would change nothing says "Nothing changed: ...". Pure functions; Node-testable.
+import { plainPlan } from './plain-reply.js';
 import { an } from '../../packages/core/src/article.js';
 import { sentenceNumbers } from '../../packages/core/src/numbers.js';
 import { plainWords } from './plain-words.js'; // limits, sizes and spoken numbers in one form
@@ -778,7 +779,8 @@ function coolPlan(f, project, ctx, label) {
  * heat analysis" that is not about the thing pointed at, and that the global planner understands). Everything else is handled here,
  * with ops or with an honest message: never a silent redesign.
  */
-export function planFocus(text, focus, project, ctx = {}) {
+export function planFocus(text, focus, project, ctx = {}) { return ctx.nested ? planWords(text, focus, project, ctx) : plainPlan(planWords(text, focus, project, ctx)); } // src/plain-reply.js
+function planWords(text, focus, project, ctx) {
   const num = sentenceNumbers(text); if (num.ask) return plan([], `${num.ask} Nothing changed.`, { nochange: true }); text = ctx.nested ? num.text : plainWords(num.text); // 2,5 mm is 2.5 mm
   const kept = ctx.nested || !focus ? null : readSentence(text), others = kept && !kept.question && kept.text && kept.dropped.length && kept.dropped.every(asksToKeep); // "smaller but keep the vents": the second half asks for no change
   if (others) { const r = planFocus(kept.text, focus, project, { ...ctx, nested: true }); return r.handled && r.say ? { ...r, say: `${r.say} Not used: ${kept.dropped.map((x) => `"${x}"`).join(', ')}: rules only read what to change.` } : r; }

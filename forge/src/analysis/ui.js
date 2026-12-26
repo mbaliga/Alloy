@@ -417,7 +417,7 @@ export function mountAnalyze(env) {
         wrap.append(h('div', { class: 'row frow' + (on ? ' sel' : ''), 'data-frow': f.name }, // the name keeps its room; the grid line wraps under it (r15: a long grid line squeezed the name to nothing)
           h('span', { class: 'ico' }, f.kind === 'surface' ? '▦' : f.kind === 'voxel' ? '▤' : '➚'), h('span', { class: 'nm', title: f.name }, fieldLabel(f.name)),
           h('span', { class: 'tag' }, f.kind === 'voxel' ? gridText(f.grid) : f.kind === 'surface' ? `${f.data.length} vertices${f.grid ? ' · ' + gridText(f.grid) : ''}` : 'vectors, drawn as arrows'),
-          h('button', { class: 'g' + (on ? ' on' : ''), disabled: !drawable, title: on ? 'Hide in viewport' : 'Show in viewport', 'data-field': f.name, onclick: () => { on ? st.shown.delete(f.name) : st.shown.add(f.name); refreshOverlays(); render(); blip(on ? 360 : 700); } }, on ? '●' : '○')));
+          h('button', { class: 'g' + (on ? ' on' : ''), disabled: !drawable, title: on ? 'Hide in viewport' : 'Show in viewport', 'aria-label': `${on ? 'Hide' : 'Show'} ${fieldLabel(f.name)} in viewport`, 'data-field': f.name, onclick: () => { on ? st.shown.delete(f.name) : st.shown.add(f.name); refreshOverlays(); render(); blip(on ? 360 : 700); } }, on ? '●' : '○')));
       }
     }
     wrap.append(h('div', { class: 'chips' }, h('button', { class: 'chip', id: 'an-report', onclick: exportReport }, 'export report')));

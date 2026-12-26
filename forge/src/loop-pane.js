@@ -90,7 +90,7 @@ export function mountLoopPane(host) {
   const selDef = () => (lib && lib.get(selId)) || LOOP_DEFINITION;
   const profileOpts = () => ({ models: !host.noModel(host.getCfg()) });
 
-  const tipBtn = (text) => { const tip = h('div', { class: 'tip', hidden: true }, text); return [h('button', { class: 'i', type: 'button', title: text, onclick: (e) => { e.preventDefault(); tip.hidden = !tip.hidden; } }, 'i'), tip]; };
+  const tipBtn = (text) => { const tip = h('div', { class: 'tip', hidden: true }, text); const btn = h('button', { class: 'i', type: 'button', title: text, 'aria-label': 'More about this', 'aria-expanded': 'false', onclick: (e) => { e.preventDefault(); tip.hidden = !tip.hidden; btn.setAttribute('aria-expanded', String(!tip.hidden)); } }, 'i'); return [btn, tip]; };
   const num = (k, label, opt = {}) => h('label', { class: 'lf' }, h('span', {}, label), h('input', { type: 'number', min: opt.min ?? 0, step: opt.step ?? 'any', value: st.form[k], placeholder: opt.ph || '', oninput: (e) => { const v = e.target.value; st.form[k] = v === '' ? '' : Number(v); } }));
 
   // ---- static form

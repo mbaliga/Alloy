@@ -77,16 +77,16 @@ export function planMeaning(text, project, { part = null } = {}) {
   const pointed = part ? partNamed(project, part) : null;
 
   // what a part is
-  let m = t.match(/^\s*(?:please\s+)?(?:tag|mark|treat)\s+(?:part\s+)?(this|it|the part|[a-z][\w.-]*)\s+as\s+(?:an?\s+|the\s+)?(.+?)\s*[.!]?$/);
-  const isA = !m && t.match(/^\s*(this|it|[a-z]+\d+[\w-]*)\s+is\s+an?\s+(.+?)\s*[.!]?$/);
-  if (isA) { const c = /^(this|it)$/.test(isA[1]) ? pointed : partNamed(project, isA[1]), e = c && typeFromWords(isA[2]); if (c && e && !e.many) m = isA; } // "J1 is a USB-C" only when both words mean something
+  let m = t.match(/^\s*(?:please\s+)?(?:tag|mark|treat)\s+(?:part\s+)?(this|it|the part|(?:the\s+)?[a-z][\w. -]{0,40}?)\s+as\s+(?:an?\s+|the\s+)?(.+?)\s*[.!]?$/);
+  const isA = !m && t.match(/^\s*(?:the\s+)?(this|it|[a-z][\w. -]{0,40}?)\s+(?:is\s+an?|are(?:\s+an?)?)\s+(?!not\b)(.+?)\s*[.!]?$/);
+  if (isA) { const c = /^(this|it)$/.test(isA[1]) ? pointed : partNamed(project, isA[1]), e = c && typeFromWords(isA[2]); if (c && e) m = [isA[0], c.name, isA[2]]; } // "J1 is a USB-C", "the run pads are a tactile switch": only when both halves mean something
   if (m && !/\b(button|light ?pipe|label|text)\b/.test(m[2])) {
-    const c = /^(this|it|the part)$/.test(m[1]) ? pointed : partNamed(project, m[1]);
+    const c = /^(this|it|the part)$/.test(m[1]) ? pointed : partNamed(project, m[1].replace(/^the\s+/, ''));
     if (!c) return { ops: [], run: null, say: `Nothing changed: no part is called "${m[1]}"${comps(project).length ? ` (parts: ${comps(project).map((x) => x.name).join(', ')})` : ''}.${RULES}`, understood: true };
     if (!libraryEntries().length) return { ops: [], run: null, say: `Nothing changed: no component library is installed. Add the Component library package (Settings > Extensions) to tag parts by type.${RULES}`, understood: true };
     const e = typeFromWords(m[2]);
     if (!e) return { ops: [], run: null, say: `Nothing changed: "${m[2]}" is not a part type I know. Types: ${libraryEntries().map((x) => x.label).join(', ')}.${RULES}`, understood: true };
-    if (e.many) return { ops: [], run: null, say: `Nothing changed: "${m[2]}" fits ${e.many.map((x) => x.label).join(' and ')}. Say which.${RULES}`, understood: true };
+    if (e.many) return { ops: [], run: null, say: `Nothing changed: "${m[2]}" fits ${e.many.map((x) => x.label).join(' and ')}. Say which, like "${c.name} is ${an(e.many[0].label)}", or pick it under the part in Layers.${RULES}`, understood: true };
     const ops = [{ op: 'set_part_type', part: c.name, type: e.id }];
     const asm = Object.keys(project.assets || {}).find((k) => project.assets[k] && project.assets[k].kind === 'assembly');
     const probe = { ...project, pcb: { ...project.pcb, partTypes: { ...(project.pcb.partTypes || {}), [c.name]: { kind: e.kind, req: e.req } } } };
@@ -118,7 +118,7 @@ export function planMeaning(text, project, { part = null } = {}) {
 
   // "label the top HELLO"
   const top = /^\s*(?:please\s+)?label\s+the\s+(top|lid|bottom|base|front|rear|back|left|right)(?:\s+(?:side|face|wall|end))?\s+(?:as\s+|with\s+)?(\S.*?)\s*[.!]?$/i.exec(raw);
-  if (top && enclosureHere(project)) return planMeaning(`engrave ${QUOTED.test(top[2]) ? top[2] : `"${top[2]}"`} on the ${top[1]}`, project, { part });
+  if (top) return planMeaning(`engrave ${QUOTED.test(top[2]) ? top[2] : `"${top[2]}"`} on the ${top[1]}`, project, { part });
   // a label beside a port
   m = raw.match(/^\s*(?:please\s+)?label\s+(?:(this|that|the|it)\s+)?(?:(port|connector|socket|jack|opening|plug)\s+)?(?:([A-Za-z]+\d+[\w-]*)\s+)?(?:as\s+|with\s+)?(.+?)\s*[.!]?$/i);
   if (m) {
@@ -146,7 +146,7 @@ export function planMeaning(text, project, { part = null } = {}) {
 
   // engrave or emboss a label on a face
   const says = /^\s*(?:please\s+)?(?:add|put|make)\s+(?:a |the )?(?:label|text|sign)\s+(?:that\s+)?(?:says?|saying|reads?|reading)\s+(.+?)(?:\s+(?:on|in|onto)\s+(?:the\s+)?(top|lid|bottom|base|front|rear|back|left|right)(?:\s+(?:side|face|wall|end))?)?\s*[.!]?$/i.exec(raw);
-  if (says && enclosureHere(project)) return planMeaning(`engrave ${QUOTED.test(says[1]) ? says[1] : `"${says[1]}"`} on the ${says[2] || 'top'}`, project, { part });
+  if (says) return planMeaning(`engrave ${QUOTED.test(says[1]) ? says[1] : `"${says[1]}"`} on the ${says[2] || 'top'}`, project, { part });
   const L = /^\s*(?:please\s+)?(?:engrave|emboss|write|print|put|add)\b/i.test(raw) ? letterSize(raw) : { rest: raw }, letters = { ...(L.size ? { size: L.size } : {}), ...(L.depth ? { depth: L.depth } : {}) }; // their size is not the case's
   m = L.rest.match(/^\s*(?:please\s+)?(engrave|emboss|write|print|put|add)\s+(?:the\s+)?(?:(?:text|label|word|words|name)\s+)?(.+?)\s+(?:on|into|onto|in)\s+(?:the\s+)?(top|lid|bottom|base|underside|front|rear|back|left|right|it|case|enclosure|housing|box)(?:\s+(?:side|face|wall|end))?\s*[.!]?$/i);
   if (m && (/^(engrave|emboss|write)$/i.test(m[1]) || QUOTED.test(m[2]) || /\b(text|label|word|name)\b/i.test(raw))) {

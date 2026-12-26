@@ -144,18 +144,27 @@ const failWhy = (res) => { const c = (res.checks || []).find((x) => !x.pass && x
  * The ladder, run after a design. `check()` runs the exact scorecard on what is built now ({ passed, checks, metrics }), `read()` returns the
  * enclosure now ({ level, style }), `redesign(o)` applies a new design_enclosure with the fields o and rebuilds. On a failure it steps
  * down: level 2 -> 1 -> 0, then a straight body, each with the reason. Returns { passed, res, steps: [{ kind, from, to, why }] }.
+ * Another size or look of the case only helps a case that does not fit: when all that fails is a step made on it (stepsOnly), nothing is stepped down. When no rung
+ * passes, `restore()` puts the case that was asked for back, so its look is not lost for nothing.
  */
-export async function settle({ check, read, redesign }) {
+export async function settle({ check, read, redesign, restore }) {
   const steps = [];
-  let res = await check();
-  for (let i = 0; i < 6 && !res.passed; i++) {
+  const first = await check(); let res = first;
+  for (let i = 0; i < 6 && !res.passed && !stepsOnly(res); i++) {
     const cur = read(), why = failWhy(res);
     if (cur.level > 0) { steps.push({ kind: 'level', from: cur.level, to: cur.level - 1, why }); await redesign({ compact: cur.level - 1, limit: { level: cur.level, why } }); }
     else if (cur.style && cur.style !== 'monolith') { steps.push({ kind: 'straight', from: cur.style, to: 'monolith', why }); await redesign({ style: 'monolith', compact: 0 }); }
     else break;
     res = await check();
   }
+  if (steps.length && !res.passed && restore && await restore()) return { passed: false, res: first, steps: [] };
   return { passed: res.passed, res, steps };
+}
+const isSteps = (c) => c.id === 'features' || /^(?:No failing features|Some features did not build)$/.test(c.label || '');
+/** True when nothing but steps other than the case itself failed: the case is fine, and only the step can be mended. */
+export function stepsOnly(res) {
+  const bad = (res.checks || []).filter((c) => !c.pass && c.severity !== 'advisory');
+  return bad.length > 0 && bad.every((c) => isSteps(c) && (c.items || []).length > 0 && c.items.every((x) => x.type && x.type !== 'enclosure'));
 }
 
 /** The sentence for a step down. */

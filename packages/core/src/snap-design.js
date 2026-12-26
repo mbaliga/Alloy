@@ -25,7 +25,7 @@ export function snapMaterialText(lim, body = 'Shell') {
 export function sizeSnap(project, spec, pcb, { wall, clearance, style = 'monolith', body = 'Shell' }) {
   const log = [];
   const lim = snapStrainOf(project, body);
-  if (lim.value == null) throw new Error(`snap-fit: the ${body} body is ${lim.material.name}, which has no allowable snap strain in the material data; set a printable plastic on it (set_body_material, for example pla or petg) or choose another architecture`);
+  if (lim.value == null) throw new Error(`snap-fit: the ${body} body is ${lim.material.name}, which has no allowable snap strain in the material data; set a printable plastic on it (for example PLA or PETG) or choose another architecture`);
   spec.clamshell = snapClamshell({});
   spec.snap = { limit: lim.value, material: lim.material.id, quality: lim.quality };
   spec.print = { ...(spec.print || {}), up: [0, 1, 0] }; // each half prints on its flat face

@@ -171,7 +171,7 @@ function faceSpot(P, face, w, h, want) {
 const nextName = (P, base) => { const taken = new Set(P.features.map((f) => f.name)); if (!taken.has(base)) return base; for (let i = 2; ; i++) if (!taken.has(`${base} ${i}`)) return `${base} ${i}`; };
 function needEnclosure(P, h) {
   const f = enclosureOf(P);
-  if (!f) throw new Error('there is no enclosure yet: design one first (design_enclosure)');
+  if (!f) throw new Error('there is no enclosure yet, so import a board and design one round it first');
   if (h.featureLocked(P, f)) throw new Error(`the enclosure "${f.name}" is locked by the user — cannot change it. Tell the user it needs unlocking.`);
   return f;
 }
@@ -190,9 +190,9 @@ function ensureKind(P, comp, kind, op, actor) {
   else if (!pt || pt.kind !== kind) {
     const g = guessType(comp, { kind });
     if (!g) {
-      const have = libraryEntries().filter((e) => e.kind === kind).map((e) => e.id);
+      const have = libraryEntries().filter((e) => e.kind === kind).map((e) => e.label);
       if (!have.length) throw new Error(`no component library with ${an(kind)} type is installed: add the Component library package (Settings > Extensions)`);
-      throw new Error(`"${comp.name}" is not tagged as ${an(kind)}: tag it first (set_part_type, types: ${have.join(', ')}) or give the type`);
+      throw new Error(`"${comp.name}" has no type that says it is ${an(kind === 'led' ? 'LED' : kind)}. If it is one, say "${comp.name} is ${an(have[0])}", or pick its type under the part in Layers (${have.join(', ')})`);
     }
     log.push(...setPartType(P, { part: comp.name, type: g.id }, actor), `~ "${comp.name}": guessed it is ${an(g.label)} from its name and size`);
     pt = partTypeOf(P.pcb, comp.name);
@@ -215,7 +215,7 @@ export function meaningOp(P, op, h) {
   if (op.op === 'add_button' || op.op === 'add_light_pipe') {
     const f = needEnclosure(P, h), comp = partOf(P, op.part), btn = op.op === 'add_button';
     const type = btn ? 'button_cap' : 'light_pipe';
-    if (P.features.some((x) => x.type === type && x.part === comp.name)) throw new Error(`"${comp.name}" already has a ${btn ? 'button cap' : 'light pipe'}: change it with update_feature or remove it first`);
+    if (P.features.some((x) => x.type === type && x.part === comp.name)) throw new Error(`"${comp.name}" already has a ${btn ? 'button cap' : 'light pipe'}: change that one, or remove it first`);
     const { pt, log } = ensureKind(P, comp, btn ? 'switch' : 'led', op, actor);
     const wall = topBody(f), body = nextName(P, `${btn ? 'Button' : 'Light pipe'} ${comp.name}`);
     h.guardBody(P, wall, 'cut'); h.guardBody(P, body, 'add');

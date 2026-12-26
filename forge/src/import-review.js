@@ -275,7 +275,7 @@ export function modelToAssembly(P, f, asm, newId) {
   const np = JSON.parse(JSON.stringify(P));
   const i = np.features.findIndex((x) => x.id === f.id); if (i < 0) throw new Error('the model import is gone');
   const g = np.features[i];
-  if (g.locked) throw new Error(`"${g.name}" is locked by the user — unlock it to read it as an assembly`);
+  if (g.locked) throw new Error(`"${g.name}" is locked: unlock it to read it as an assembly`);
   np.features.splice(i, 1);
   if (!np.features.some((x) => x.asset === f.asset)) delete np.assets[f.asset];
   np.assets[newId] = asm;

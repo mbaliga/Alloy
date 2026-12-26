@@ -475,7 +475,7 @@ export function createSession(k, { log = () => {} } = {}) {
     const P = rec.project, checks = [], metrics = {};
     const add = (c) => checks.push({ severity: 'hard', ...c });
     const nameOf = (fid) => P.features.find((x) => x.id === fid)?.name || fid;
-    const failing = Object.entries(rec.status || {}).filter(([, v]) => v.ok === false).map(([fid, v]) => ({ feature: nameOf(fid), id: fid, error: v.error }));
+    const failing = Object.entries(rec.status || {}).filter(([, v]) => v.ok === false).map(([fid, v]) => ({ feature: nameOf(fid), id: fid, type: P.features.find((x) => x.id === fid)?.type, error: v.error }));
     add({ id: 'features', label: 'No failing features', pass: failing.length === 0, detail: failing.length ? failing.map((f) => `"${f.feature}": ${f.error}`).join('; ') : `${P.features.length} features built`, items: failing });
     const invalid = [...rec.bodies].filter(([, sh]) => k.isValid(sh) === false).map(([n]) => n);
     add({ id: 'bodies', label: 'Produces a valid solid body', pass: rec.bodies.size > 0 && invalid.length === 0, detail: invalid.length ? `invalid solid${invalid.length > 1 ? 's' : ''}: ${invalid.join(', ')}` : rec.bodies.size ? [...rec.bodies.keys()].join(', ') + ' (valid)' : 'the build produced no solid bodies', items: invalid.map((body) => ({ body })) });

@@ -242,7 +242,7 @@ function fillList(list, host, id, a) {
 // The tray under the chosen row: actions, and the move or rename form.
 function tray(host, id, a, i) {
   const { h, S } = host, p = a.parts[i], lk = !!p.locked, ui = S.partUi, off = offOf(p), moved = off.some((x) => x);
-  const act = (label, title, fn, o = {}) => h('button', { class: 'chip' + (o.on ? ' on' : ''), type: 'button', title, 'data-tact': o.id || label.toLowerCase(), disabled: !!o.disabled, onclick: fn }, label);
+  const act = (label, title, fn, o = {}) => h('button', { class: 'chip' + (o.on ? ' on' : ''), type: 'button', title, 'aria-pressed': o.on === undefined || o.id === 'lock' ? null : String(!!o.on), 'data-tact': o.id || label.toLowerCase(), disabled: !!o.disabled, onclick: fn }, label);
   const T = h('div', { class: 'ptray', 'data-tray': i });
   T.append(h('div', { class: 'pacts' },
     act('Move', lk ? 'This part is locked' : 'Type millimetres or nudge it', () => { S.partUi = { ...ui, mode: ui.mode === 'move' ? null : 'move' }; host.renderPanes(); }, { id: 'move', disabled: lk, on: ui.mode === 'move' }),

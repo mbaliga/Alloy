@@ -1,12 +1,32 @@
 // "don't use screws", "I don't want vents", "stop using screws", "don't leave the microSD open": a sentence that says no to something the case has now asks for it to go.
 // "don't move the ports" says no to a change, and changes nothing. Pure functions over the project; local-prompt.js reads the answer as the request it stands for.
 import { COMPACT_ANY } from './compact-words.js';
-import { CASE } from './read-words.js';
+import { CASE, sideWord, frameOfProject } from './read-words.js';
+import { sideOfFeature } from './remove-words.js';
 
 const encOf = (P) => ((P && P.features) || []).find((f) => f.type === 'enclosure' && !f.suppressed);
 const NO = "(?:do not|don'?t|dont|never|please don'?t)", WHO = "(?:i|we)\\s+(?:really\\s+)?(?:do not|don'?t|dont)\\s+(?:want|need|like)|(?:i|we)(?:'d| would) rather (?:not have|have no)|(?:stop|quit|avoid)\\s+(?:using|having|putting|leaving|with)";
 const HAVE = `(?:${WHO}|${NO}\\s+(?:use|have|want|need|put|leave|keep|open|cut|make|give (?:it|me)|include))`, ADD = `(?:${NO}|avoid|stop)\\s+(?:add(?:ing)?|includ(?:e|ing))`;
 const SAID = new RegExp(`^(?:please\\s+)?(?:(${HAVE})|(${ADD}))\\s+(.+)$`), CHANGE = /\b(?:to|be|bigger|smaller|wider|narrower|longer|shorter|taller|thicker|thinner|deeper|different|change[sd]?|moved?|hotter|too|than|so)\b/;
+
+const V = '(?:(?:air |cooling )?vents?|vent (?:slots?|rows?|holes?)|ventilation|air ?holes?)', SIDE = '(top|bottom|underside|sides?|front|back|rear|left|right|lid|cover|base|cap)', AT = `(?:on|in|at|through|from)\\s+(?:the\\s+|its\\s+)?${SIDE}(?:\\s+(?:side|face|half|part|end))?`;
+const LEAD = "(?:(?:please|make|put|have|keep|leave|with|the|some|all|i (?:want|need|would like)|i'd like)\\s+)*", BE = '(?:\\s+(?:should be|must be|are|to be|go|belong))?';
+const NONE = [new RegExp(`^(?:with\\s+)?(?:no|without|leave out|skip|omit|close|block|shut|cover)\\s+(?:up\\s+)?(?:any\\s+|the\\s+|all\\s+)*${V}\\s+${AT}$`), new RegExp(`^(?:with\\s+)?(?:no|without|leave out|skip|omit|close|block|shut|cover)\\s+(?:up\\s+)?(?:any\\s+|the\\s+|all\\s+)*${SIDE}\\s+${V}$`)];
+const ONLY = [new RegExp(`^${LEAD}(?:only|just)\\s+(?:the\\s+)?${V}\\s+${AT}$`), new RegExp(`^${LEAD}(?:only|just)\\s+(?:the\\s+)?${SIDE}\\s+${V}$`), new RegExp(`^${LEAD}${V}${BE}\\s+(?:only|just)\\s+${AT}$`), new RegExp(`^${LEAD}${V}${BE}\\s+${AT}\\s+only$`)];
+const hit = (list, t) => { for (const re of list) { const m = re.exec(t); if (m) return m[1]; } return null; };
+export const FIRST_VENTS = 'The first design puts vents in the top and the bottom. Once it is there, say "remove the vents from the bottom" or "from the top".';
+/** "no vents at the bottom", "vents only on the lid": the rows that go, as the requests that take them away; or what to say when words cannot do it. null when the clause says neither. */
+export function ventSides(t, P) {
+  const none = hit(NONE, t), only = none ? null : hit(ONLY, t), word = none || only; if (!word) return null;
+  const e = encOf(P); if (!e) return { note: FIRST_VENTS };
+  const two = !!e.architecture && e.architecture !== 'sleeve', side = /^(?:top|lid|cover)$/.test(word) || word === 'cap' && two ? 'top' : /^(?:bottom|underside|base)$/.test(word) ? 'bottom' : word === 'cap' ? 'rear' : word === 'back' ? 'rear' : word;
+  const frame = frameOfProject(P), of = P.features.filter((f) => f.type === 'slot' && f.op === 'cut' && !f.suppressed && /vent/i.test(f.name || '')).map((f) => { const w = sideWord(sideOfFeature(P, f), frame); return w === 'back' ? 'rear' : w; });
+  const on = (s) => s === side || /^sides?$/.test(side) && /^(?:left|right)$/.test(s), here = of.filter(on), away = [...new Set(none ? here : of.filter((s) => !on(s)))];
+  if (!of.length) return { note: 'The case has no vents now.' };
+  if (none && !here.length) return { note: `There are no vents on the ${word}.` };
+  if (only && !here.length) return { note: `There are no vents on the ${word}, and words can only take rows away. Tap the case there and say "add vents here". Then say "remove the vents from the ${of[0]}".` };
+  return away.length ? { ask: away.map((s) => `remove the vents from the ${s}`).join(', ') } : { note: `The vents are only on the ${word} already.` };
+}
 
 /** Has the case screws of its own now? */
 export function hasScrews(P) {
@@ -15,6 +35,7 @@ export function hasScrews(P) {
 }
 /** One clause (lower case) that starts with a no: { ask: the request it stands for } | { design: words for the case that is being asked for in the same sentence } | { note: what to say, nothing is changed } | null (a no to a change, or not read here). */
 export function askedAway(clause, P) {
+  const vents = ventSides(String(clause || '').trim().replace(/[.!?\s]+$/, '').replace(/,?\s+(?:please|thanks|thank you)$/, ''), P); if (vents) return vents;
   const m = SAID.exec(String(clause || '').trim().replace(/[.!?\s]+$/, '').replace(/,?\s+(?:please|thanks|thank you)$/, '')); if (!m) return null;
   const add = !!m[2], what = m[3].replace(/^(?:any|the|a|an|my|some|more|those|these)\s+/, '').replace(/\s+(?:any ?more|any longer|at all|please|now|anywhere)$/, '').trim(), e = encOf(P), opens = /\bopen$/.test(m[1] || ''); // "don't open the lid" is about opening, not about having one
   const gone = (ask, now, word) => (!now || opens ? null : add ? { note: `The case has ${word} now. Say "${ask}" to take ${/s$/.test(word) ? 'them' : 'it'} off.` } : { ask });

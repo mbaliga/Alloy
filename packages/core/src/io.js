@@ -1,4 +1,5 @@
 // File I/O: STL/OBJ/STEP export, STEP/STL import.
+import { trianglesOf } from './polygon.js';
 import { bytesToB64 } from './b64.js';
 import { readAssembly, assemblyFromMeshes, previewCache, STEP_OPTS } from './assembly.js';
 import { NEEDS_FILE, friendly } from './offline-msg.js';
@@ -283,17 +284,17 @@ export async function importAssembly(file, base = '', id = null, { onStage } = {
 }
 export { loadOcct };
 
-// Wavefront OBJ: vertices and faces only (polygons are fanned into triangles; negative indices are relative). Units are taken as mm.
+// Wavefront OBJ: vertices and faces only (a polygon is cut into triangles, src/polygon.js; negative indices are relative). Units are taken as mm.
 export function parseOBJ(text) {
   const pos = [], idx = [];
-  for (const line of String(text).split(/\r?\n/)) {
-    const t = line.trim();
+  for (const line of String(text).replace(/\\\r?\n/g, ' ').split(/\r\n?|\n/)) { // a long face may run on over several lines
+    const t = line.replace(/#.*/, '').trim().replace(/^([vf])\t/, '$1 ');
     if (t.startsWith('v ')) { const p = t.slice(2).trim().split(/\s+/).map(Number); if (p.length >= 3 && p.slice(0, 3).every(Number.isFinite)) pos.push(p[0], p[1], p[2]); }
     else if (t.startsWith('f ')) {
       const n = pos.length / 3;
       const f = t.slice(2).trim().split(/\s+/).map((w) => { const i = parseInt(w.split('/')[0], 10); return i < 0 ? n + i : i - 1; });
       if (f.length < 3 || f.some((i) => !(i >= 0 && i < n))) throw new Error('OBJ face refers to a missing vertex');
-      for (let k = 1; k < f.length - 1; k++) idx.push(f[0], f[k], f[k + 1]);
+      for (const i of trianglesOf(f, pos)) idx.push(i);
     }
   }
   if (!idx.length) throw new Error('OBJ has no faces');

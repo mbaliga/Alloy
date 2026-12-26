@@ -2,6 +2,7 @@
 import { checkSyntax, fieldValue, paramNameTrouble, makeScope } from './expr.js';
 import { allMaterials, validateMaterial, isBuiltin } from './analysis/materials.js';
 import { defaultConditions, validateConditions } from './analysis/conditions.js';
+import { giveWay } from './analysis/defaults.js';
 import { validateDuty, validateJoint, jointBodies } from './analysis/durability.js';
 import { wizardProblems, needsNotch, notchFields } from './box-lid.js';
 // How deep a wizard port is cut, centred on the outer face: past the thickest place of the wall, which is where a rounded corner starts.
@@ -139,7 +140,7 @@ export const TYPES = {
       { k: 'body', kind: 'text', def: 'Shell', tip: 'Body name of the enclosure shell' },
       { k: 'capBody', kind: 'text', def: 'Cap', tip: 'Body name of the rear cap (blank = no separate cap body)' },
       { k: 'style', kind: 'enum', opts: ['monolith', 'bullet', 'cell', 'organic'], def: 'monolith', tip: 'monolith = straight body; bullet = tapered snout; cell = monolith with a Voronoi cell texture; organic = smooth body that follows the parts' },
-      { k: 'architecture', kind: 'enum', opts: ['sleeve', 'clamshell', 'snap', 'slide'], def: 'sleeve', tip: 'sleeve = one-piece shell, the board slides in from the rear under a cap; clamshell = two halves split at the board\'s top face with a lip, screwed through the board\'s mounting holes (edge clamps when it has none); snap = the same halves held by cantilever snaps sized from the material, no screws; slide = an open-top box with a lid that slides in along rails from the rear. Change it with design_enclosure so the case is sized for it' },
+      { k: 'architecture', kind: 'enum', opts: ['sleeve', 'clamshell', 'snap', 'slide'], def: 'sleeve', tip: 'sleeve = one-piece shell, the board slides in from the rear under a cap; clamshell = two halves split at the board\'s top face with a lip, screwed through the board\'s mounting holes (edge clamps when it has none); snap = the same halves held by cantilever snaps sized from the material, no screws; slide = an open-top box with a lid that slides in along rails from the rear', how: 'Change it with design_enclosure so the case is sized for it' },
       { k: 'wall', kind: 'num', def: '1.6', tip: 'Minimum wall (mm)' },
       { k: 'clearance', kind: 'num', def: '0.3', tip: 'Printed-fit clearance around every internal part (mm)' },
       { k: 'cap', kind: 'enum', opts: ['plug-screws', 'push-fit', 'none'], def: 'plug-screws', tip: 'Rear cap with a plug and screws, a push-fit plug with no screws, or an open rear' },
@@ -153,7 +154,7 @@ export const TYPES = {
   },
   keep_from: {
     label: 'Keep from original case', icon: '▣', place: false, noCommon: true, occt: true, noAdd: true, defOp: 'add',
-    desc: 'Keeps a region of a solid of the imported original case (a mounting clamp, bosses, a rail interface): the solid is intersected with the box (min..max, enclosure frame: x length, y up, z width) and unioned into the body, after the enclosure is built, so nothing cuts it away; the part keep-outs still subtract from it. Locked by default. Add it with the keep_from op.',
+    desc: 'Keeps a region of a solid of the imported original case (a mounting clamp, bosses, a rail interface): the solid is intersected with the box (min..max, enclosure frame: x length, y up, z width) and unioned into the body, after the enclosure is built, so nothing cuts it away; the part keep-outs still subtract from it. Locked by default.', how: 'Add it with the keep_from op.',
     fields: [
       { k: 'name', kind: 'text', def: '' },
       { k: 'asset', kind: 'text', def: '', tip: 'Id of the imported assembly' },
@@ -676,13 +677,13 @@ export function applyOps(project, ops, opts = {}) {
       case 'set_ambient': case 'set_condition': case 'remove_condition': case 'set_limit': {
         P.analysis = P.analysis || emptyAnalysis();
         const c = P.analysis.conditions = JSON.parse(JSON.stringify(P.analysis.conditions || defaultConditions()));
-        if (op.op === 'set_ambient') { c.ambient = { ...c.ambient, ...(op.ambient || {}) }; if (op.ambient && op.ambient.temperature_K != null) c.ambient.temperature_set = true; log.push('~ ambient conditions'); } // a temperature someone set is no longer the assumed room (src/analysis/defaults.js assumedOf)
+        if (op.op === 'set_ambient') { c.ambient = { ...c.ambient, ...(op.ambient || {}) }; const a = op.ambient || {}; if (a.temperature_K != null) c.ambient.temperature_set = true; log.push('~ ambient conditions'); if (a.gravity != null && !op.assumed) { c.ambient.gravity_set = true; log.push(...giveWay(P, 'gravity')); } if (a.airspeed_ms > 0) log.push(...giveWay(P, 'airspeed')); } // a temperature or a direction someone set is no longer the assumed one (src/analysis/defaults.js)
         else if (op.op === 'set_limit') { if (op.value === null || op.value === undefined) delete c.limits[op.key]; else c.limits[op.key] = op.value; log.push(`~ limit ${op.key}`); }
         else {
           if (!['heat', 'mounts', 'loads'].includes(op.list)) throw new Error('list must be heat, mounts or loads');
           c[op.list] = c[op.list] || [];
           if (op.op === 'remove_condition') { const i = c[op.list].findIndex((x) => x.id === op.id); if (i < 0) throw new Error(`no ${op.list} entry "${op.id}"`); c[op.list].splice(i, 1); log.push(`− ${op.list} ${op.id}`); }
-          else { const item = op.item || {}; const i = c[op.list].findIndex((x) => x.id === item.id); if (i >= 0) c[op.list][i] = item; else c[op.list].push(item); log.push(`${i >= 0 ? '~' : '+'} ${op.list} ${item.id}`); if (op.list === 'heat' && !item.assumed) for (const g of c.heat.filter((x) => x.assumed)) { c.heat.splice(c.heat.indexOf(g), 1); log.push(`− heat ${g.id} (an assumed ${g.power_W} W: it stood in while nothing was set)`); } }
+          else { const item = op.item || {}; const i = c[op.list].findIndex((x) => x.id === item.id); if (i >= 0) c[op.list][i] = item; else c[op.list].push(item); log.push(`${i >= 0 ? '~' : '+'} ${op.list} ${item.id}`); if (op.list === 'heat' && !item.assumed) for (const g of c.heat.filter((x) => x.assumed)) { c.heat.splice(c.heat.indexOf(g), 1); log.push(`− heat ${g.id} (an assumed ${g.power_W} W: it stood in while nothing was set)`); } if (!item.assumed && (op.list === 'loads' || op.list === 'mounts' && item.kind !== 'contact')) log.push(...giveWay(P, op.list)); }
         }
         validateConditions(c, P, { only: op.op === 'set_condition' ? `${op.list}:${(op.item || {}).id}` : '' }); break; // an entry whose body or part has gone must not block the others
       }

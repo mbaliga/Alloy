@@ -74,12 +74,36 @@ function headsIn(P, f, wall) {
   if (v('cskD') > d && (v('cskD') - d) / 2 > wall - 0.3) out.cskD = String(r2(headCone(wall, d, v('cskD'))));
   return Object.keys(out).length ? out : null;
 }
+const topOf = (C) => C.bodies[C.arch === 'sleeve' ? 0 : 1], SAYS = { heat: 'heat source', mounts: 'mount', loads: 'load', preloads: 'preload', fixed: 'fixed temperature' };
+/** A button cap or a light pipe goes through the top of the case, and which body has the top depends on how the case is closed. */
+function followTop(P, was, now, locked, moved, lost) {
+  const top = topOf(now);
+  for (const f of P.features) {
+    if ((f.type !== 'button_cap' && f.type !== 'light_pipe') || !was.bodies.includes(f.wall || was.bodies[0]) || f.wall === top) continue;
+    if (locked(f)) lost.push({ name: f.name, why: `it is locked, so it still goes through ${f.wall}, which has no top now` }); else { f.wall = top; moved.push(f.name); }
+  }
+}
+/** A mount, a load or a held temperature on a side of the case stays on that side: the body that has the side now takes it. Changes only with the way the case is closed. */
+function followConditions(P, was, now, moved, lost) {
+  if (was.arch === now.arch && now.bodyOf('+x', [0, 0, 0]) != null) return;
+  const A = P.analysis && P.analysis.conditions, ext = P.ext || {}, seam = was.seamOn('+z') ?? now.seamOn('+z') ?? 0;
+  const at = (k, l) => (Array.isArray(l) ? l : []).forEach((x, i) => {
+    if (!x || !was.bodies.includes(x.body) || !/^[+-][xyz]$/.test(x.face || '')) return;
+    const b = Array.isArray(x.box) && x.box.length === 6 && x.box.every(Number.isFinite) ? x.box : null, p = b ? [(b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2] : [0, seam + (x.body === was.bodies[1] ? 1 : -1), 0];
+    if (was.bodyOf(x.face, p) !== x.body) return; const to = now.bodyOf(x.face, p), name = `${SAYS[k]} ${x.id || i + 1}`;
+    if (!to) lost.push({ name, why: 'it was on the lid, which is left out now' }); else if (to !== x.body) { l[i] = { ...x, body: to }; moved.push(name); }
+  });
+  if (A) { at('mounts', A.mounts); at('loads', A.loads); }
+  for (const [id, k] of [['xyz.mdhv.structural', 'preloads'], ['xyz.mdhv.thermal-3d', 'fixed']]) at(k, ((ext[id] || {}).settings || {})[k]);
+  if (was.arch !== now.arch) for (const j of P.joints || []) if ([...(j.clamps || []), j.anchor].some((x) => x && was.bodies.includes(x.body))) lost.push({ name: j.name || j.id, why: 'this joint was set for the way the case closed before' });
+}
 /**
  * Move every hand-made step of P with the face it is on, from the case `was` (caseFaces of the design before) to the case P has now. Changes P.
  * locked(f): it may not be touched. Returns { moved: [names], lost: [{ name, why }] }.
  */
 export function followFaces(P, was, locked = () => false) {
   const now = caseFaces(P), moved = [], lost = []; if (!was || !now) return { moved, lost };
+  followTop(P, was, now, locked, moved, lost); followConditions(P, was, now, moved, lost);
   const dw = now.wall - was.wall, shift = (e, d) => (Math.abs(d) < 0.005 ? String(e) : Number.isFinite(Number(e)) ? String(r2(Number(e) + d)) : `(${e}) + ${r2(d)}`);
   const old = { features: P.features.filter((x) => x.type !== 'enclosure'), params: P.params };
   for (const f of P.features) {

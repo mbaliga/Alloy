@@ -11,7 +11,7 @@ const isShape = (...s) => (f) => s.includes(f.shape);
 export const MODELLING_TYPES = {
   sketch: {
     group: 'Sketch', label: 'Sketch', icon: '✎', place: false, noCommon: true, defOp: 'ref',
-    desc: 'A 2D profile on a work plane. Shapes: rect, rounded_rect, circle, ellipse, polygon, slot, points (lines and arcs) or spline. Extrude, revolve, sweep and loft use it by name. Drawn as a thin ghost plate.',
+    desc: 'A 2D profile on a work plane. Shapes: rectangle, rounded rectangle, circle, ellipse, polygon, slot, points (lines and arcs) or spline. Extrude, revolve, sweep and loft use it by name. Drawn as a thin ghost plate.',
     fields: [
       NAME, { k: 'body', kind: 'text', def: 'Sketches', tip: 'The group this sketch is listed under in Layers (it draws no solid)' },
       { k: 'plane', kind: 'enum', opts: ['xy', 'xz', 'yz'], def: 'xy', tip: 'Work plane. Normals: xy +z, xz -y, yz +x' },

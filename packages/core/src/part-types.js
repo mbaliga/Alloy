@@ -222,7 +222,7 @@ export function setPartType(P, op, actor = 'ai') {
   }
   const e = libraryEntry(String(op.type));
   if (!e) {
-    const have = libraryEntries().map((x) => x.id);
+    const have = libraryEntries().map((x) => x.label);
     throw new Error(have.length ? `no part type "${op.type}" in the installed component libraries (types: ${have.join(', ')})` : 'no component library is installed: add the Component library package (Settings > Extensions) to tag parts by type');
   }
   if (e.kind === 'connector' && !comp.box) throw new Error(`"${comp.name}" has no box to place a plug against`);
@@ -233,7 +233,7 @@ export function setPartType(P, op, actor = 'ai') {
   const out = [`~ "${comp.name}" is ${an(e.label)} (${e.quality} values): needs ${requirementText(comp, pt, P.pcb)}`];
   if (staysInside(P.pcb, comp)) out.push(`~ "${comp.name}" stays inside the case: it gets no opening`);
   if (e.kind === 'connector' && e.req.external && !edgeDir(comp.box, (boardOf(P.pcb) || {}).box || comp.box)) out.push(`~ "${comp.name}" does not reach an edge of the board, so it has no opening: its plug cannot reach it from outside`);
-  if (roomBox(P.pcb, comp) && f) out.push(`~ the cavity round it makes the room it needs; design the enclosure again (design_enclosure) so the outside grows with it`);
+  if (roomBox(P.pcb, comp) && f) out.push(`~ the cavity round it makes the room it needs; design the enclosure again so the outside grows with it`);
   return out;
 }
 

@@ -45,7 +45,7 @@ export function resolveSetup(P, build, { analysis = null } = {}) {
         quality: Object.fromEntries(PROPS.map((p) => [p.k, material.properties[p.k].quality])), durability: material.durability ? clone(material.durability) : null },
     });
   }
-  const conditions = clone((P.analysis && P.analysis.conditions) || defaultConditions());
+  const conditions = clone((P.analysis && P.analysis.conditions) || defaultConditions()); if (conditions.ambient) delete conditions.ambient.gravity_set; // who set it is not an input of a run
   try { validateConditions(conditions, P, { only: '' }); } catch (e) { warnings.push(`Conditions are not valid: ${e.message}`); }
   const unused = unusedConditions(P, conditions, bodies.map((b) => b.name), analysis);
   for (const u of unused) warnings.push(`${UNUSED_NAME[u.kind]} "${u.id}" is left out: ${u.why}.`);
