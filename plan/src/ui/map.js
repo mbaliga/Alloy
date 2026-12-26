@@ -47,15 +47,15 @@ export class PlanMap {
   still() {
     const x = this.back.getContext('2d'), d = this.dpr, C = this.c, v = this.data.view, t = this.tr(), P = this.P, k = t.k, px = 1 / k; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, this.back.width, this.back.height);
     if (!this.tl) { x.fillStyle = C.ground; x.fillRect(0, 0, this.back.width, this.back.height); }
-    const world = () => x.setTransform(k * d, 0, 0, -k * d, t.x * d, t.y * d); world(); x.lineJoin = x.lineCap = 'round';
-    x.fillStyle = C.green; x.fill(P.green); x.fillStyle = C.water; x.fill(P.water); x.strokeStyle = C.water; x.lineWidth = Math.max(3, 1.5 * px); x.stroke(P.stream);
+    const world = () => x.setTransform(k * d, 0, 0, -k * d, t.x * d, t.y * d); this.o.ground?.under(x, t, d); const veil = this.o.ground?.shade ? 0.45 : 1; world(); this.used = []; x.lineJoin = x.lineCap = 'round';
+    x.globalAlpha = veil; x.fillStyle = C.green; x.fill(P.green); x.fillStyle = C.water; x.fill(P.water); x.strokeStyle = C.water; x.lineWidth = Math.max(3, 1.5 * px); x.stroke(P.stream); x.globalAlpha = 1;
     if (k > 0.35) { x.strokeStyle = C.walk; x.lineWidth = Math.max(1.2, 0.8 * px); x.setLineDash([2.5, 2.5]); x.stroke(P.walks); x.setLineDash([]); }
     x.strokeStyle = C.dim; x.globalAlpha = 0.5; x.lineWidth = Math.max(1, px); x.setLineDash([6, 4]); x.stroke(P.rails); x.setLineDash([]); x.globalAlpha = 1;
     for (const r of P.roads) { x.strokeStyle = C.edge; x.lineWidth = Math.max(r.w + 2 * r.e, 2.2 * px); x.stroke(r.p); }
     for (const r of P.roads) { if (r.closed) continue; x.strokeStyle = C.road; x.lineWidth = Math.max(r.w, 1.3 * px); x.stroke(r.p); }
     for (const q of v.rounds || []) { x.beginPath(); x.arc(q.x, q.y, q.r - 2.5, 0, 7); x.fillStyle = C.ground; x.fill(); x.fillStyle = C.green; x.fill(); x.strokeStyle = C.edge; x.lineWidth = 1; x.stroke(); }
     x.lineCap = 'butt'; for (const r of P.roads) if (r.closed) { x.strokeStyle = C.dim; x.lineWidth = Math.max(r.w * 0.5, 1.5 * px); x.setLineDash([Math.max(0.6, px), Math.max(3.2, 5 * px)]); x.stroke(r.p); x.setLineDash([]); } x.lineCap = 'round';
-    if (!this.o.walk) { x.fillStyle = C.build; x.fill(P.build); x.fillStyle = C.tall; x.fill(P.tall); } else this.walkLayer(x, px);
+    if (!this.o.walk) { x.globalAlpha = veil; x.fillStyle = C.build; x.fill(P.build); x.fillStyle = C.tall; x.fill(P.tall); x.globalAlpha = 1; } else this.walkLayer(x, px);
     // lanes and stop lines, once they are big enough to see
     if (k > 2.2) for (const l of this.data.net.links) { x.strokeStyle = C.ink; x.globalAlpha = 0.28; x.lineWidth = 0.13; x.setLineDash([2, 3]); for (let n = 1; n < l.lanes; n++) this.offset(x, l, n * l.laneW); x.setLineDash([]); if (l.twin >= 0 && l.twin > l.i) this.offset(x, l, l.W); x.globalAlpha = 1; }
     for (const [p, f] of this.data.facts) {
@@ -65,7 +65,7 @@ export class PlanMap {
     }
     if (v.outline) { x.beginPath(); v.outline.forEach((q, i) => (i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1]))); x.closePath(); x.strokeStyle = C.dim; x.lineWidth = 1.4 * px; x.setLineDash([2 * px, 6 * px]); x.stroke(); x.setLineDash([]); } // the region that was drawn
     if (!this.o.walk && v.touched.size) { x.strokeStyle = C.acc; x.lineWidth = 2 * px; x.globalAlpha = 0.9; x.setLineDash([7 * px, 5 * px]); x.stroke(P.changed); x.setLineDash([]); x.globalAlpha = 1; }
-    x.setTransform(d, 0, 0, d, 0, 0); this.labels(x, t); this.places(x, t);
+    x.setTransform(d, 0, 0, d, 0, 0); this.o.ground?.over(x, t, d); this.labels(x, t); this.o.ground?.numbers(x, t, this.used); this.places(x, t);
   }
   offset(x, l, y) { const n = Math.max(1, Math.ceil(l.len / 12)); x.beginPath(); for (let i = 0; i <= n; i++) { const p = place(l, (l.len * i) / n, y, this.data.net.side); i ? x.lineTo(p.x, p.y) : x.moveTo(p.x, p.y); } x.stroke(); }
   walkLayer(x, px) {
@@ -76,7 +76,7 @@ export class PlanMap {
     [[far, 1, [1, 4], 0.35], [bands[2], 1.4, [3, 4], 0.7], [bands[1], 2.2, [9, 4], 0.85], [bands[0], 3.6, [], 1]].forEach(([p, wd, dash, al]) => { x.strokeStyle = C.acc; x.globalAlpha = al; x.lineWidth = wd * px; x.setLineDash(dash.map((q) => q * px)); x.stroke(p); }); x.setLineDash([]); x.globalAlpha = 1;
   }
   labels(x, t) {
-    if (t.k < 0.45) return; const C = this.c, used = [], seen = new Map(); x.font = `500 ${this.w < 700 ? 10.5 : 11}px ${getComputedStyle(document.body).fontFamily}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
+    if (t.k < 0.45) return; const C = this.c, used = this.used, seen = new Map(); x.font = `500 ${this.w < 700 ? 10.5 : 11}px ${getComputedStyle(document.body).fontFamily}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
     for (const r of [...this.data.view.source].sort((a, b) => b.pts.length - a.pts.length || 0).sort((a, b) => (b.f + b.b) * b.laneW - (a.f + a.b) * a.laneW)) {
       if (!r.name || r.ring) continue; const c = r._c || (r._c = cumLength(r.pts)), Lm = c[c.length - 1], w = x.measureText(r.name).width; if (Lm * t.k < w + 12) continue; const p = along(r.pts, c, Lm / 2), sx = t.x + p.x * t.k, sy = t.y - p.y * t.k; if (sx < 0 || sy < 0 || sx > this.w || sy > this.h) continue;
       const last = seen.get(r.name); if (last && last.some((q) => Math.hypot(q[0] - sx, q[1] - sy) < 420)) continue; if (used.some((u) => Math.abs(u[0] - sx) < (u[2] + w) / 2 + 6 && Math.abs(u[1] - sy) < 16)) continue; (last || seen.set(r.name, []).get(r.name)).push([sx, sy]); used.push([sx, sy, w]);
@@ -97,7 +97,7 @@ export class PlanMap {
       if (k > 0.8) for (const j of net.junctions) if (j.plan) { const st = lightsAt(j, sim.t); for (const l of j.ins) { const s = st.get(l.i)?.st; if (!s) continue; const a = place(l, l.len, 0.2, side), b = place(l, l.len, l.W - 0.2, side); x.beginPath(); if (s === 'r') { x.strokeStyle = C.bad; x.lineWidth = Math.max(0.9, 3 * px); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); } else { x.strokeStyle = s === 'g' ? C.acc : C.warn; x.lineWidth = Math.max(0.4, 1.6 * px); if (s === 'y') x.setLineDash([1, 1]); const e = place(l, Math.max(0, l.len - 5), l.W / 2, side), f = place(l, l.len, l.W / 2, side); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); if (s === 'g') { x.moveTo(e.x, e.y); x.lineTo(f.x, f.y); } } x.stroke(); x.setLineDash([]); } }
       this.drivers(x, sim, k, px, side, ahead);
     }
-    x.setTransform(d, 0, 0, d, 0, 0); this.drawing(x, t);
+    x.setTransform(d, 0, 0, d, 0, 0); this.drawing(x, t); this.o.ground?.marks(x, t);
   }
   /** Streets that gain traffic get a whole band, those that lose it a broken one; the width is how much. */
   shifts(x, px) {

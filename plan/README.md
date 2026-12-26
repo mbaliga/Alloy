@@ -34,6 +34,7 @@ npm run validate     # drivers against published figures, about 20 seconds
 | `src/count.js`, `src/tune.js` | A count made at a junction, and tuning the drivers and trips to it |
 | `src/footprints.js` | Adds missing buildings from a Google, Microsoft or Overture file |
 | `src/people.js` | Who lives and works in the buildings that stand today, and their trips |
+| `src/ground.js`, `src/ui/ground.js`, `src/ui/ground3d.js` | The ground: heights, contours, a survey over free heights, and how they are drawn ([notes](../docs/PLAN_GROUND.md)) |
 | `src/land.js` | What a plot or a new street stands on: water, parks, other plots |
 | `src/study.js` | Runs options with the same drivers and says whether the difference is real, street by street too |
 | `src/zoning.js`, `src/checks.js`, `src/access.js` | What a plot holds, the scorecard, walking times |
@@ -45,7 +46,7 @@ npm run validate     # drivers against published figures, about 20 seconds
 
 ## What leaves the browser
 
-Nothing, until you ask. Opening a place asks the map server in Settings for its streets. A prompt goes to the model provider you set, with your key. Plans are kept in the browser and saved as files.
+Nothing, until you ask. Opening a place asks the map server in Settings for its streets. Switching contours or heights on, or opening 3D, asks the height store for the area's heights once; they are then kept on the device. A prompt goes to the model provider you set, with your key. Plans are kept in the browser and saved as files.
 
 The first page is the one exception: it asks [OpenFreeMap](https://openfreemap.org) for the map of the part of the city you look at. Typing in the city search sends nothing. Opening a region, or asking for the wards, sends the region's box to the street server.
 

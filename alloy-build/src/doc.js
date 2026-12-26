@@ -3,6 +3,8 @@
 import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
 import { ccw, tidy, area, dist, len, sub, add, unit, left, along, dot, cross, meet, onSegment, mul, rot } from './geom.js';
 import { pathOf } from './path.js';
+import { landOp, LAND_OPS } from './land.js';
+import { readSite } from '../../packages/site/src/index.js';
 
 export const APP = 'alloy-build', VERSION = 3;
 export const clone = (d) => JSON.parse(JSON.stringify(d));
@@ -85,7 +87,7 @@ export function emptyDoc(name = 'Untitled') {
     app: APP, v: VERSION, uid: newUid(), name, units: 'm', params: [],
     site: { place: 'Hyderabad', lat: 17.385, lon: 78.487, tz: 5.5, north: 0, ground: 0 }, // ground: height of the ground outside, against level 0
     levels: [{ id: 'L0', name: 'Ground', elev: 0, height: 3000 }],
-    elements: [], rooms: [], builds: [], underlays: [], targets: { habitable: 9.5, kitchen: 5, glazing: 0.1 },
+    elements: [], rooms: [], builds: [], underlays: [], land: null, targets: { habitable: 9.5, kitchen: 5, glazing: 0.1 },
   };
 }
 /** Any saved file brought up to this version, or a plain error. Never changes its input. */
@@ -93,6 +95,7 @@ export function migrate(d) {
   if (!d || typeof d !== 'object' || d.app !== APP) fail('This is not an Alloy Build file');
   if (!(d.v <= VERSION)) fail('This file was made by a newer Alloy Build');
   const e = emptyDoc(), out = { ...e, ...clone(d) };
+  if (d.land) try { out.land = readSite(d.land); } catch (e) { fail(e.message); }
   out.uid = String(d.uid || d.name || 'Untitled'); // a file from before had only its name: what was exported under it keeps its ids
   out.site = { ...e.site, ...(d.site || {}) }; out.targets = { ...e.targets, ...(d.targets || {}) };
   if (!Array.isArray(out.levels) || !out.levels.length) out.levels = e.levels;
@@ -325,7 +328,7 @@ export function wallHeight(d, e, sc = scopeOf(d)) {
  * actor 'user' may lock and unlock; anyone else ('ai') may not.
  */
 export function applyOps(doc, ops, { actor = 'ai' } = {}) {
-  const d = clone(doc), log = [], ids = [];
+  const d = clone({ ...doc, land: null }), log = [], ids = []; d.land = doc.land ?? null; // the site is only ever replaced whole, so a survey of thousands of points is worked out once and not at every step
   if (!Array.isArray(ops)) fail('ops must be a list');
   const touch = (e) => { if (e.locked) fail(`${e.name || e.id} is locked. Unlock it first`); };
   const need = (id) => byId(d, id) || d.elements.find((e) => e.name && e.name === id) || fail(`There is no element "${id}"`);
@@ -443,7 +446,7 @@ export function applyOps(doc, ops, { actor = 'ai' } = {}) {
       case 'set_site': { const s = d.site; for (const [k, lo, hi] of [['lat', -90, 90], ['lon', -180, 180], ['tz', -12, 14], ['north', -360, 360], ['ground', -1e6, 1e6]]) if (op[k] != null) { const x = mm(op[k], k); if (x < lo || x > hi) fail(`${k} must be ${lo} to ${hi}`); s[k] = x; } if (op.place != null) s.place = String(op.place).slice(0, 80); say('Changed the site'); break; }
       case 'set_targets': { for (const k of ['habitable', 'kitchen', 'glazing']) if (op[k] != null) { const x = mm(op[k], k); if (x < 0) fail(`${k} must be 0 or more`); d.targets[k] = x; } say('Changed the room targets'); break; }
       case 'set_project': { if (op.name != null) d.name = String(op.name).slice(0, 80) || 'Untitled'; if (op.units != null) { if (!['m', 'mm', 'ft'].includes(op.units)) fail('units is m, mm or ft'); d.units = op.units; } say('Changed the project'); break; }
-      default: fail(`Unknown op "${op.op}"`);
+      default: if (LAND_OPS.includes(op.op)) { say(landOp(d, op, { P, mm, fail, actor })); break; } fail(`Unknown op "${op.op}"`);
     }
   }
   const sc = scopeOf(d); for (const e of d.elements) if (TYPES[e.type].host) checkHosted(d, e, sc);

@@ -4,9 +4,9 @@ name: Alloy Plan (urban planning)
 on:
   push:
     branches: [main]
-    paths: ['plan/**', 'packages/core/**', 'packages/tokens/**', 'forge/brand/**', '.github/workflows/alloy-plan.yml']
+    paths: ['plan/**', 'packages/core/**', 'packages/tokens/**', 'packages/site/**', 'forge/brand/**', '.github/workflows/alloy-plan.yml']
   pull_request:
-    paths: ['plan/**', 'packages/core/**', 'packages/tokens/**', 'forge/brand/**', '.github/workflows/alloy-plan.yml']
+    paths: ['plan/**', 'packages/core/**', 'packages/tokens/**', 'packages/site/**', 'forge/brand/**', '.github/workflows/alloy-plan.yml']
   workflow_dispatch:
     inputs:
       only:
@@ -29,7 +29,7 @@ jobs:
     if: ${{ !inputs.only }}
     name: Map, plan, drivers and browser checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,6 +39,7 @@ jobs:
           cache-dependency-path: plan/package-lock.json
       - run: npm ci
       - run: npm test
+      - run: node --test ../packages/site/test/*.test.mjs
       - name: Drivers against published figures
         run: npm run validate
       - run: npm run build

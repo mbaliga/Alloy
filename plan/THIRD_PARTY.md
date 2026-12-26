@@ -12,6 +12,22 @@ Alloy Plan itself is under the [Alloy Paid Commercial Licence](LICENSE). It incl
 | [esbuild](https://github.com/evanw/esbuild) | MIT | Build tool only, not shipped |
 | [SUMO](https://eclipse.dev/sumo/) | EPL-2.0 | A yardstick for `validation/sumo/`, installed separately by whoever runs that check. Not included, linked or shipped |
 
+| `packages/site` | [Alloy Paid Commercial Licence](../packages/site/LICENSE) | Heights, contours and the shared site format; own code, no third-party parts; bundled into the page |
+
+## Ground heights
+
+Plan ships no heights. When the person switches contours or heights on, or opens 3D, the page asks for the area's heights from one of these. The card names the source in use, its `i` holds the full notice, and pictures carry it.
+
+| Source | Terms | How it is used |
+|---|---|---|
+| [Terrain Tiles](https://registry.opendata.aws/terrain-tiles) in Amazon's open data programme (Mapzen, tilezen/joerd) | No licence of its own; each source below asks for a credit ([list](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)) | The source Plan reaches by itself. Over India it holds SRTM. No key and no service level: Amazon hosts it for free and could stop |
+| SRTM, GMTED2010, 3DEP (USGS, NASA) | Public domain, credit asked | Inside the Terrain Tiles |
+| [Copernicus GLO-30](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | "Copernicus DEM GLO-30-F, full, free and open": reproduction, distribution and adaptation, free of charge, worldwide and without limit in time. The notice below has to be shown, the no-liability line passed on, and no endorsement implied | Only through a server address in Settings, or packed into an area file by `tools/heights.mjs` |
+
+The Copernicus notice, for heights that have been cut out and laid on a grid: *produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.*
+
+The licence text has no clause about commercial use as such. It lists what anyone may do, without excluding it. A lawyer should confirm that reading before Plan is sold with these heights.
+
 ## Methods
 
 The driver model is own code written from published descriptions: the Intelligent Driver Model (Treiber, Hennecke and Helbing 2000), MOBIL lane changing (Kesting, Treiber and Helbing 2007), Webster's signal timing (1958), gap acceptance and passenger car units. No code was taken from SUMO, A/B Street or any other simulator.

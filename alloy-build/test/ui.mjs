@@ -1,6 +1,6 @@
 // The app in a real browser engine: draws, types sizes, pushes, asks a model (its replies are canned), exports, and does the same by touch.
 //   PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome node test/ui.mjs [--shots dir]
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict';
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict'; import { reliefTests } from './ui.relief.mjs';
 const dist = new URL('../dist/', import.meta.url).pathname, shots = process.argv.includes('--shots') ? process.argv.at(-1) : null;
 let chromium; try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch (e) { console.error('Playwright is not installed. Set PLAYWRIGHT to its index.mjs'); process.exit(process.env.CI ? 1 : 0); }
 const srv = http.createServer((q, r) => { const f = path.join(dist, q.url === '/' ? 'index.html' : path.normalize(q.url.split('?')[0])); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': { '.html': 'text/html', '.js': 'text/javascript' }[path.extname(f)] || 'image/png' }); r.end(fs.readFileSync(f)); });
@@ -16,6 +16,7 @@ async function open(o = {}, cfg) {
 }
 
 const TESTS = {
+  ...reliefTests({ open }),
   async 'desktop: a room, a wall, openings, a push and undo, with typed sizes'() {
     const { p, mv, click, els, bad, out, shot, c } = await open(); await p.click('button:has-text("Draw a room")'); await mv(0, 0); await click(); await mv(3000, 2000); await p.keyboard.type('6x4'); await p.keyboard.press('Enter'); assert.deepEqual((await els()).map((e) => e.b), [[6115, -115], [6115, 4115], [-115, 4115], [-115, -115]], 'the walls stand round a clear 6 x 4 m'); assert.equal(await p.evaluate(() => window.__build.S.model.levels[0].rooms[0].area), 24);
     await p.keyboard.press('d'); await mv(3000, -100); await click(); await p.keyboard.press('n'); await p.keyboard.type('2'); await p.keyboard.press('Enter'); await mv(-115, 2000); await click(); let e = await els(); assert.deepEqual(e.slice(4).map((x) => [x.type, x.wall, x.at, x.w ?? null]), [['door', 'w1', 3115, null], ['window', 'w4', 2115, 2000]].map((x, i) => (i ? x : [x[0], x[1], x[2], e[4].w])));
@@ -32,6 +33,11 @@ const TESTS = {
   async 'a name in another script comes out in the PDF, with the browser\'s own letters'() {
     const { p, load, bad, c } = await open({}, { sound: false }); await load('studio'); await p.evaluate(() => { window.__build.commit([{ op: 'set_project', name: 'రావు గృహం' }]); }); const [d] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => { window.__build.EXPORT.pdf('A3'); })]); const s = fs.readFileSync(await d.path(), 'latin1'), head = /ImageMask true \/Width (\d+) \/Height (\d+)[^>]*\/Length (\d+) >>/.exec(s);
     assert.ok(s.startsWith('%PDF') && s.includes('/ActualText <FEFF0C30')); assert.ok(Number(head[1]) > 400 && Number(head[3]) > 1000, 'the picture has writing in it: ' + head[0]); assert.deepEqual(bad, []); await c.close();
+  },
+  async 'the site: a plot by its size, setbacks, a survey file, a neighbour, and the site plan'() {
+    const { p, bad, c, mv, click, shot } = await open({}, { sound: false }); await p.click('#top button[aria-label="File"]'); await p.click('.menu button:has-text("Site and plot")'); await p.click('#dlg button:has-text("Draw the plot")'); await p.keyboard.type('12x18'); await p.keyboard.press('Enter'); await p.waitForSelector('#dlg[open]'); await p.locator('#dlg input').first().fill('3'); await p.keyboard.press('Tab'); assert.deepEqual(await p.evaluate(() => window.__build.S.doc.land.plot.limits.setbacks), [3, 0, 0, 0]);
+    let t = 'P,N,E,Z\n', k = 1; for (let x = -10; x <= 30; x += 5) for (let y = -10; y <= 30; y += 5) t += `${k++},${y},${x},${(0.05 * y).toFixed(3)}\n`; const [f] = await Promise.all([p.waitForEvent('filechooser'), p.click('#dlg button:has-text("Open a survey")')]); await f.setFiles({ name: 'plot.csv', mimeType: 'text/csv', buffer: Buffer.from(t) }); await p.waitForFunction(() => window.__build.S.model.land?.surface); await p.click('#dlg button:text-is("Done")'); await shot('site-3d');
+    await p.evaluate(() => { const b = window.__build; b.commit([{ op: 'add_walls', closed: true, pts: [[1600, 3200], [10400, 3200], [10400, 15000], [1600, 15000]] }, { op: 'add', type: 'volume', pts: [[-9000, 0], [-1000, 0], [-1000, 9000], [-9000, 9000]], h: 9000 }]); b.select(['v1']); }); await p.click('#side button:has-text("Neighbour")'); assert.equal(await p.evaluate(() => window.__build.S.doc.land.neighbours.length), 1); await p.click('[data-p=draw]'); await p.click('#dnames button:text-is("Site plan")'); assert.ok((await p.locator('#sheet svg').innerHTML()).includes('Neighbour')); await shot('site-plan'); await p.click('[data-p=list]'); assert.match(await p.innerText('#p-list'), /Ground covered/); assert.deepEqual(bad, []); await c.close();
   },
   async 'your own key: the request goes to the provider only, a refused change is retried, undo is one step'() {
     const { p, load, els, out, shot, c } = await open({}, { provider: 'anthropic', key: 'sk-test', model: 'm', sound: false }); await load('studio'); const n0 = (await els()).length, seen = [];
