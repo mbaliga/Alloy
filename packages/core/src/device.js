@@ -53,7 +53,22 @@ const BURIED = /\b(ic|esp|soc|cpu|gpu|mcu|fpga|phy|ram|flash|emmc|wroom|wrover|m
 const CASEWORD = /\b(case|casing|housing|enclosure|shell|cover|lid)\b/;
 const BOARDWORD = /\b(pcb|board|flex|fpc|pwb|pcba)\b/;
 export const looksLikeCase = (name) => CASEWORD.test(words(name));
-export const looksLikeBoard = (name) => BOARDWORD.test(words(name));
+export const looksLikeBoard = (name) => BOARDWORD.test(words(name)) && !LAYERWORD.test(words(name));
+
+const LAYERWORD = /\b(?:copper|cu|solder ?(?:mask|resist|paste)|mask|silk(?: ?screen)?|paste ?mask|stencil|court ?yard|overlay|legend|tracks?|traces?|vias?|zones?|fills?|(?:top|bottom|inner|mid|signal|power|ground|gnd)(?: \d+)? (?:layer|plane)|(?:f|b|in \d) (?:cu|mask|silks?|paste|fab|crtyd|courtyard|adhes?))\b/;
+/** A name a board file gives to a layer of the board ("proj_copper", "F.Mask", "Top Layer"). */
+export const looksLikeLayer = (name) => LAYERWORD.test(words(name));
+const LAYER_NAMED = 0.3, LAYER_MUTE = 0.12, LAYER_SHARE = 0.25; // mm over a face of the board: a sheet called copper or mask, and one whose name says nothing; the share of the board an unknown thin sheet covers
+/**
+ * Copper, solder mask, silkscreen and paste come out of a board file as solids of their own: sheets on the faces of the board, or tracks and barrels in its thickness. They are the board,
+ * not parts on it: nothing is wrapped, kept clear or heated for them. True when `p` is one. Both boxes stand as the case does (y up).
+ */
+export function isBoardLayer(p, board) {
+  if (!board || !p || !p.bbox) return false; const b = arr(p.bbox), e = arr(board), named = looksLikeLayer(p.name) || looksLikeLayer(p.what || ''), over = Math.max(b[3] - e[3], e[2] - b[2]);
+  if (over > (named ? LAYER_NAMED : LAYER_MUTE) + 1e-6 || b[0] < e[0] - 0.5 || b[1] > e[1] + 0.5 || b[4] < e[4] - 0.5 || b[5] > e[5] + 0.5) return false;
+  if (named) return true; const kind = kindOfPart(p); if (kind !== 'part' && kind !== 'small' || /\b(?:pads?|contacts?|test ?points?|antenna|keys?|sensor|fingers?)\b/.test(words(p.name))) return false; // pads and contacts are reached by a finger or a pin
+  return isGeneric(p.name) && !p.what || (b[1] - b[0]) * (b[5] - b[4]) >= LAYER_SHARE * (e[1] - e[0]) * (e[5] - e[4]);
+}
 
 /** What a solid is, from its name and size: 'battery' | 'magnet' | 'hardware' | 'switch' | 'pin' | 'usb' | 'led' | 'connector' | 'small' | 'part'. */
 export function kindOfPart(p) {
@@ -101,10 +116,12 @@ export function familyKey(p) {
   const n = saysOf(p); if (!isGeneric(n)) return 'n:' + stemOf(n);
   return kindOfPart(p) === 'small' ? 'g:small' : 'g:' + sig(p);
 }
-/** The role a solid has now: 'board' | 'case' | 'sticks' | 'inside' | 'out' | '' (not kept, not said). */
+/** True for a solid that is a layer of the board (isBoardLayer), unless someone gave it a tag of its own. */
+export const isLayer = (p) => !!p && !p.tag && p.role === 'layer';
+/** The role a solid has now: 'board' | 'case' | 'sticks' | 'inside' | 'out' | '' (not kept, not said). A layer of the board is the board. */
 export function roleOf(p) {
   if (!p || p.deleted) return '';
-  if (p.tag === 'board') return 'board';
+  if (p.tag === 'board' || isLayer(p)) return 'board';
   if (p.tag === 'case') return 'case';
   if (p.role === 'out') return 'out';
   if (p.tag === 'component' || p.tag === 'keepout' || p.tag === 'keep') return p.role === 'sticks' ? 'sticks' : 'inside';
@@ -134,12 +151,12 @@ export function familiesOf(asset) {
     const big = ps.reduce((m, p) => (volOf(p.bbox) > volOf(m.bbox) ? p : m), ps[0]);
     let label;
     if (f.key === 'g:small') label = 'small part';
-    else if (hasBoard && f.idx.length === 1) label = /\b(flex|fpc)\b/.test(words(big.name)) ? 'flex board' : 'board';
+    else if (hasBoard && f.idx.length === 1 && !isLayer(big)) label = /\b(flex|fpc)\b/.test(words(big.name)) ? 'flex board' : 'board';
     else if (f.key.startsWith('n:')) label = f.key.slice(2).replace(/\s+\d+$/, '').trim() || 'part';
     else label = kind === 'part' ? 'part' : kind;
     if (!hasBoard && /^g:[^s]/.test(f.key)) label = f.idx.length === 1 && String(big.name).length <= 18 && !/^open cascade/i.test(big.name) ? String(big.name).toLowerCase() : `part ${near(sorted(big.bbox)[2])} mm`;
     const caseish = ps.every((p) => p.tag === 'case');
-    out.push({ key: f.key, label, kind: hasBoard && f.idx.length === 1 ? 'board' : kind, count: f.idx.length, idx: f.idx, role, roles, size_mm: sorted(big.bbox).reverse().map((v) => Math.round(v * 10) / 10), auto: !ps.some((p) => p.roleSet), caseish });
+    out.push({ key: f.key, label, kind: hasBoard && f.idx.length === 1 && !isLayer(big) ? 'board' : kind, count: f.idx.length, idx: f.idx, role, roles, size_mm: sorted(big.bbox).reverse().map((v) => Math.round(v * 10) / 10), auto: !ps.some((p) => p.roleSet), caseish });
   }
   out.sort((x, y) => (PRIORITY[x.kind] ?? 8) - (PRIORITY[y.kind] ?? 8) || y.count - x.count || (x.key < y.key ? -1 : 1));
   return out;

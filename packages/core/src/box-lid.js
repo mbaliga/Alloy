@@ -43,9 +43,17 @@ export function wizardProblems(w, len = (v) => `${r2(v)} mm`) {
     const key = `port${i}`, name = p.name || `Port ${i + 1}`, horiz = /x$/.test(p.side || '-y'), half = (horiz ? inW : inL) / 2, q = H.port(p);
     if (!(+p.w > 0 && +p.h > 0) || !Number.isFinite(+p.along) || !Number.isFinite(+p.z)) return bad(key, `${name}: give the opening a width and a height.`);
     if (Math.abs(+p.along) + p.w / 2 > half + 1e-6) bad(key, `${name} runs past the end of the ${SIDE[p.side || '-y']} wall. The wall is ${len(2 * half)} long inside.`);
+    else if (ri > 0 && Math.abs(+p.along) + p.w / 2 > half - ri + 1e-6) { // an opening that ends inside a rounded corner leaves a thin upright edge there
+      const over = Math.ceil((Math.abs(+p.along) + p.w / 2 - half + ri) * 10 - 1e-6) / 10, r = Math.floor((w.wall + half - Math.abs(+p.along) - p.w / 2) * 10 + 1e-6) / 10;
+      bad(key, `${name} runs into the rounded corner of the ${SIDE[p.side || '-y']} wall, which would leave a thin strip there. Move it ${len(over)} towards the middle, or use a corner radius of ${len(r)} or less.`);
+    }
     if (q.lo < w.floor - 1e-6) bad(key, `${name} cuts into the floor. Lift it by ${len(r1up(w.floor - q.lo))}.`);
     if (q.hi > H.rim + 1e-6) bad(key, `${name} is taller than the box. Height above floor must be ${len(r1up(q.hi - w.floor))} or more.`);
     else if (H.rim - q.hi > 1e-6 && H.rim - q.hi < MIN_BRIDGE - 1e-6) bad(key, `${name} leaves only ${len(H.rim - q.hi)} of wall above it. Height above floor must be ${len(r1up(q.hi - w.floor + MIN_BRIDGE))} or more.`);
+    (w.ports || []).slice(0, i).forEach((o, k) => { // two openings side by side, or one over the other: the strip between them
+      if ((o.side || '-y') !== (p.side || '-y')) return; const e = H.port(o), across = Math.abs(p.along - o.along) - (+p.w + +o.w) / 2, up = Math.max(q.lo, e.lo) - Math.min(q.hi, e.hi), gap = up < 0 ? across : across < 0 ? up : 0;
+      if (gap > 1e-6 && gap < MIN_BRIDGE - 1e-6) bad(key, `${name} leaves only ${len(gap)} of wall between it and ${o.name || `Port ${k + 1}`}. Move them ${len(r1up(MIN_BRIDGE - gap))} further apart, or let them meet.`);
+    });
   });
   return out;
 }

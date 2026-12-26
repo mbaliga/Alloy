@@ -230,6 +230,26 @@ export function lipSlack(st, wall, gap) {
   return st.map((_, i) => Math.max(seg[i - 1] || 0, seg[i] || 0));
 }
 
+/**
+ * Where the wall leans outwards over the parting plane (the underside of a tapered nose), a lip that follows it stands under the lid's wall, and the lid could not come straight
+ * down. There the lip keeps to what it covers at the parting plane, so it rises straight; where that would leave less than LIP_MIN of it, it is left off and the faces meet plain.
+ * st: the lip's outer stations; inner: the void's; x from xa to xb. Returns [{ x0, x1, pts: the outline kept, [x, z], or null }]: the stretches of the length that need it.
+ */
+const LIP_MIN = 0.4, LEAN = 0.05;
+export function straightLip(st, inner, xa, xb, yp, h) {
+  const KEYS = ['hb', 'ht', 'yb', 'yt', 'rb', 'rt', 'zc'], sec = (l, x) => Object.fromEntries(KEYS.map((k) => [k, stationAt(l, x, k) || 0]));
+  const half = (s, y) => { if (!inSection(s, y, 0, 0)) return 0; let a = 0, b = Math.max(s.hb, s.ht); for (let i = 0; i < 22; i++) { const m = (a + b) / 2; if (inSection(s, y, m, 0)) a = m; else b = m; } return a; };
+  const at = (x) => { const o = sec(st, x), n = sec(inner, x), low = half(o, yp + 1e-3), high = Math.max(...[0.25, 0.5, 0.75, 1].map((q) => half(o, yp + h * q))), left = low - half(n, yp + h); return { x, zc: o.zc, low, lean: high - low > LEAN, keep: low > 0 && (left >= LIP_MIN) }; };
+  const n = Math.max(2, Math.ceil((xb - xa) / 0.5)), row = Array.from({ length: n + 1 }, (_, i) => at(xa + ((xb - xa) * i) / n)), out = [];
+  for (let i = 0; i <= n; i++) {
+    if (!row[i].lean) continue; let j = i; while (j < n && row[j + 1].lean) j++;
+    const x0 = i ? row[i - 1].x : xa - 1, x1 = j < n ? row[j + 1].x : xb + 1, kept = row.slice(i, j + 1).filter((q) => q.keep), few = kept.filter((_, q) => q % 2 === 0 || q === kept.length - 1);
+    if (few.length) { const f = few[0], l = few[few.length - 1]; if (f === row[i]) few.unshift({ ...f, x: x0 - 1 }); if (l === row[j]) few.push({ ...l, x: x1 + 1 }); }
+    out.push({ x0, x1, pts: few.length > 1 ? [...few.map((q) => [q.x, q.zc + q.low - 0.02]), ...few.slice().reverse().map((q) => [q.x, q.zc - q.low + 0.02])] : null }); i = j;
+  }
+  return out;
+}
+
 /** `top`: the space over a part ends there (the underside of a lid that slides). Cavities as the sleeve's, but closed: nothing runs out of the rear, and the board's cavity has no clearance in y (it rests on the supports). */
 export function clamCavities(k, pcb, enc, ref, top = Infinity) {
   const c = enc.clearance, yB = enc.yBottom, out = [];
@@ -328,6 +348,8 @@ export function generateClamshell(k, pcb, enc, ctx = {}) {
   const slab = (y0, y1) => k.box(X0, X1, y0, y1, Z0, Z1);
   const slack = lipSlack(st, w, lip.g);
   let lipRing = stage('lip', () => closed(w / 2 + lip.g / 2, slack).cut(voidS).intersect(slab(yp, yp + lip.h)).cut(cavity));
+  const reach = w / 2 + lip.g / 2, straight = straightLip(st.map((s, i) => shrink(s, reach + slack[i])), st.map((s) => shrink(s, w)), body.xa + reach, body.xb - reach, yp, lip.h);
+  for (const q of straight) lipRing = stage('straight lip', () => { const slabHere = k.box(q.x0, q.x1, yp - 0.5, yp + lip.h + 1, Z0, Z1); return lipRing.cut(q.pts ? slabHere.cut(k.prism('y', q.pts, yp - 1, yp + lip.h + 2)) : slabHere); });
   if (lidKeep.length) lipRing = stage('lip clear of the lid supports', () => lipRing.cut(k.fuseAll(lidKeep)));
   base = stage('join lip', () => base.fuse(lipRing));
   // screw holes: a counterbore from below and a clearance hole in the base, a pilot in the lid
@@ -351,5 +373,5 @@ export function generateClamshell(k, pcb, enc, ctx = {}) {
   if (!made || !sound(made)) { const again = grooved(ring.cut(voidS)); if (!made || sound(again)) made = again; }
   lid = made;
   base = offcutsGone(k, base);
-  return { shell: base, cap: lid, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, warnings, timings, plan, cells: body.cells, architecture: 'clamshell', cavity }; // cavity: for the snap-fit (E4), which builds on these halves
+  return { shell: base, cap: lid, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, warnings, timings, plan, cells: body.cells, architecture: 'clamshell', cavity, leans: straight.length > 0 }; // cavity: for the snap-fit (E4), which builds on these halves
 }

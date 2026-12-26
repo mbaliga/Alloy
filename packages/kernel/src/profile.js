@@ -17,7 +17,7 @@ const AX = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 const neg = (a) => a.map((v) => -v);
 // (u, v) for a plane; n = u x v. xz looks from the front, so its normal is -y.
 const PLANE_UV = { xy: [AX.x, AX.y], xz: [AX.x, AX.z], yz: [AX.y, AX.z] };
-const FACE_UV = { '+z': [AX.x, AX.y], '-z': [AX.x, neg(AX.y)], '+x': [AX.y, AX.z], '-x': [AX.y, neg(AX.z)], '+y': [AX.z, AX.x], '-y': [AX.x, AX.z] };
+export const FACE_UV = { '+z': [AX.x, AX.y], '-z': [AX.x, neg(AX.y)], '+x': [AX.y, AX.z], '-x': [AX.y, neg(AX.z)], '+y': [AX.z, AX.x], '-y': [AX.x, AX.z] };
 
 /** The work plane of a sketch feature: { o, u, v, n } in world mm. `bounds(bodyName)` gives { min, max } of a built body (for a plane on a body's face). */
 export function sketchPlane(f, num, bounds) {

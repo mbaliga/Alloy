@@ -9,6 +9,7 @@ import { applyOps } from '../../packages/core/src/model.js';
 import { TAGS, setTag, setTagMany } from '../../packages/core/src/pcb-tags.js';
 import { ASM_WORDS, roleLabel } from '../../packages/core/src/labels.js';
 import { baseName, groupsOf, assemblyFromMeshes, previewCache, orientOf, orientBox } from '../../packages/core/src/assembly.js';
+import { isLayer } from '../../packages/core/src/device.js';
 import { live, offOf, rotOf, partBox, splitCheck } from '../../packages/core/src/part-ops.js';
 import { partSelection } from './part-words.js';
 import { icon } from './icons.js';
@@ -198,13 +199,13 @@ function fillList(list, host, id, a) {
   a.parts.forEach((p, i) => {
     if (p.deleted) return;
     if (q && !`${p.name} ${p.what || ''}`.toLowerCase().includes(q)) return;
-    if (v.onlyUntagged && p.tag) return;
+    if (v.onlyUntagged && (p.tag || isLayer(p))) return;
     shown++;
     if (shown > LIMIT) { hidden++; return; }
     const base = baseName(p.name), grp = (groups.get(base) || [i]).filter((k) => live(a.parts[k]));
     const sel = h('select', { 'aria-label': `Tag for ${p.name}`, title: 'Role in the enclosure', 'data-part': i, class: p.tag ? '' : 'untagged',
       onchange: (e) => { commit(setTag(S.project, id, i, e.target.value)); blip(700); } },
-      TAGS.map(([val, t]) => h('option', { value: val, selected: (p.tag || '') === val }, val ? roleLabel(val, t) : ASM_WORDS.noRole[0])));
+      TAGS.map(([val, t]) => h('option', { value: val, selected: (p.tag || '') === val }, val ? roleLabel(val, t) : isLayer(p) ? 'part of the board' : ASM_WORDS.noRole[0])));
     const isSel = S.asmSel && S.asmSel.id === id && S.asmSel.i === i;
     const moved = offOf(p).some((x) => x);
     const pb = (cls, ic, label, fn, extra = {}) => h('button', { class: 'pbtn ' + cls + (extra.on ? ' on' : ''), type: 'button', title: label, 'aria-label': `${label}: ${p.name}`, ...extra.attrs, disabled: !!extra.disabled, onclick: (e) => { e.stopPropagation(); fn(); } }, icon(ic, 18));

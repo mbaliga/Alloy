@@ -232,7 +232,7 @@
 ["case","hide the gpio header",[{"op":"set_part_visible","asset":"asm-starter","part":7,"visible":false}],"",""],
 ["case","delete the gpio",[{"op":"delete_part","asset":"asm-starter","part":7}],"",""],
 ["case","remove the header",[{"op":"delete_part","asset":"asm-starter","part":7}],"",""],
-["case","delete the micro sd card slot",[{"op":"delete_part","asset":"asm-starter","part":5}],"",""],
+["case","delete the micro sd card slot",[{"op":"set_port","part":"MICRO_SD_SOCKET","remove":true}],"","solid there now"],
 ["case","delete the sd card",[{"op":"delete_part","asset":"asm-starter","part":5}],"",""],
 ["case","remove the usb data port",[],"",""],
 ["case","remove the hdmi port",[],"",""],

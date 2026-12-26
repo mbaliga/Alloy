@@ -84,7 +84,8 @@ function plan(text, project, sel) {
     name = rest.replace(mm.text, ' ').replace(/\b(?:by|to the|towards?|a (?:bit|little))\b/g, ' ');
     for (const r2 of MOVE_WORDS) name = name.replace(new RegExp(r2.source, 'g'), ' ');
     const r = pickFrom(name, thisWord || !nameWords(name).length); if (r.say) return r.say; target = r.i;
-    return reply([{ op: 'move_part', asset: id, part: target, [dir.key]: dir.sign * amount }], `Moving "${a.parts[target].name}" ${amount} mm ${dir.word}.`);
+    const hole = ((project.pcb || {}).components || []).some((c) => c.opening && c.source === id && c.part === target); // the hole in the wall follows its part: said, with the words for the hole alone
+    return reply([{ op: 'move_part', asset: id, part: target, [dir.key]: dir.sign * amount }], `Moving "${a.parts[target].name}" ${amount} mm ${dir.word}.${hole ? ` That is the part on the board, and its opening goes with it. For the hole in the wall alone, say "move the ${flat(a.parts[target].name)} opening ${amount} mm ${dir.word}".` : ''}`);
   }
   if (/^(?:the |my )?(?:case|enclosure|housing|shell|box|lid|cap|cover)$/.test(rest) && findNamed(a.parts.map((p) => ({ name: p.name })), rest).how !== 'exact') return NONE; // a body of the case, not a part of the board
   const loose = verb === 'delete' && !thisWord ? looseName(project, flat(mask.back(rest))) : null; if (loose) return { ops: [], run: null, understood: true, say: `Nothing changed. ${askLoose(mask.back(rest), loose)}${tail}` };

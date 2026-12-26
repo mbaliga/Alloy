@@ -7,6 +7,7 @@
 //   pcb.board.holes  the IDF drill table (src/ecad/idf.js): { center: [x, z], diameter, mounting, panel } on the board plane; mounting holes only
 //   part.holes       what the board's own solid shows (board-holes.js): every STEP board
 // All are turned into the enclosure frame with the asset's orientation (and a moved board's offset), the same transform as the keep-outs.
+import { makeScope } from './expr.js';
 import { orientOf, orientBox, apply3, previewCache } from './assembly.js';
 import { plateHoles } from './board-holes.js';
 import { effAsset, live } from './part-ops.js';
@@ -162,4 +163,14 @@ export function fitClamshellVents(top, low, plan, { capBody = 'Cap', yTop, yBott
   return null; // no row fits between the screws
 }
 
+/** The screws that close a case made round a board: [{ size, long, count }] (long: mm, null where the drawing does not say), or [] for one that closes without them. */
+export function caseScrews(P) {
+  const f = ((P && P.features) || []).find((x) => x.type === 'enclosure' && !x.suppressed), spec = (f && f.spec) || {}, size = (f && f.fastener) || 'M2'; if (!f || /^(?:snap|slide)$/.test(f.architecture || '')) return [];
+  if (f.architecture !== 'clamshell') { const n = /^(?:none|push-fit)$/.test(f.cap || '') ? 0 : ((spec.cap || {}).screwPositions || []).length; return n ? [{ size, long: null, count: n }] : []; }
+  try {
+    const v = makeScope(P.params || []), e = { wall: v.ev(f.wall), clearance: v.ev(f.clearance), fastener: size, style: f.style, stations: spec.stations, xFront: spec.xFront, xRear: spec.xRear ?? null, yBottom: spec.yBottom, clamshell: spec.clamshell }, ref = frameOf(P.pcb, e), out = [];
+    for (const b of clamshellPlan(P.pcb, e, stationsFor(e, ref, f.style), ref).bolts || []) { const was = out.find((o) => o.size === (b.fastener || size) && o.long === (b.L ?? null)); if (was) was.count++; else out.push({ size: b.fastener || size, long: b.L ?? null, count: 1 }); }
+    return out;
+  } catch (_) { return [{ size, long: null, count: ((spec.clamshell || {}).holes || []).length }]; }
+}
 export { CLAM, fastenerForHole };

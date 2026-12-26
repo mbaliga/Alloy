@@ -40,7 +40,7 @@ test('a count that is worked out anew is said, with the watts it is for', () => 
 });
 
 // ───────── the plain box and lid
-const built = (o) => { const P = wizardProject(o), b = build(P, wasm); return { P, b, failed: Object.values(b.status).filter((s) => s.ok === false).map((s) => s.error), card: runChecks(P, b).checks }; };
+const built = (o, move = (P) => P) => { const P = move(wizardProject(o)), b = build(P, wasm); return { P, b, failed: Object.values(b.status).filter((s) => s.ok === false).map((s) => s.error), card: runChecks(P, b).checks }; };
 test('a lip or standoffs of 0 mm: the box is made without them, and nothing fails', () => {
   for (const o of [{ lipH: 0 }, { standoffH: 0 }, { lipH: 0, standoffH: 0 }]) {
     assert.deepEqual(wizardProblems({ ...WIZARD_DEFAULTS, ...o }), []); const { P, b, failed, card } = built(o); assert.deepEqual(failed, []); assert.deepEqual(card.filter((c) => !c.pass).map((c) => c.label), []);
@@ -57,8 +57,9 @@ test('a wall of exactly the least passes the wall row, and a thinner one does no
 test('an opening beside a well-rounded corner goes right through the wall', () => {
   const M = (m) => { const q = new wasm.Mesh({ numProp: 3, vertProperties: Float32Array.from(m.pos), triVerts: Uint32Array.from(m.idx) }); q.merge(); return wasm.Manifold.ofMesh(q); };
   for (const [cornerR, clr, wall] of [[0, 0.5, 2], [3, 0.5, 2], [7.5, 3.5, 1.2], [11, 3.9, 1.4]]) for (const side of ['-y', '+y', '-x', '+x']) for (const at of [-1, 0, 1]) {
-    const o = { ...WIZARD_DEFAULTS, cornerR, clr, wall, ports: [] }, horiz = /x/.test(side), s = side[0] === '-' ? -1 : 1, inner = (horiz ? o.pcbW : o.pcbL) / 2 + clr, w = 9, along = at * (inner - w / 2 - 1); o.ports = [{ name: 'P', side, along, z: 0, w, h: 3 }];
-    const { P, b, failed } = built(o), base = M(b.bodies.find((x) => x.name === 'Base').mesh), z = o.floor + o.standoffH + o.pcbT, lo = (horiz ? o.pcbL : o.pcbW) / 2, hi = lo + o.clr + o.wall + 1, A = [w - 0.1, hi - lo, 2.9], c = [along, s * (lo + hi) / 2, z + 1.5];
+    const o = { ...WIZARD_DEFAULTS, cornerR, clr, wall, ports: [] }, horiz = /x/.test(side), s = side[0] === '-' ? -1 : 1, inner = (horiz ? o.pcbW : o.pcbL) / 2 + clr, w = 9, along = at * (inner - w / 2 - 1); o.ports = [{ name: 'P', side, along: 0, z: 0, w, h: 3 }];
+    const { P, b, failed } = built(o, (Q) => { const f = Q.features.find((x) => x.name === 'P'); return apply(Q, { op: 'update_feature', id: f.id, set: { pos: f.pos.map((v, i) => (i === (horiz ? 1 : 0) ? String(along) : v)) } }); }), // the wizard keeps an opening off the curve of a corner; one moved by hand may reach it
+      base = M(b.bodies.find((x) => x.name === 'Base').mesh), z = o.floor + o.standoffH + o.pcbT, lo = (horiz ? o.pcbL : o.pcbW) / 2, hi = lo + o.clr + o.wall + 1, A = [w - 0.1, hi - lo, 2.9], c = [along, s * (lo + hi) / 2, z + 1.5];
     const v = wasm.Manifold.cube(horiz ? [A[1], A[0], A[2]] : A, true).translate(horiz ? [c[1], c[0], c[2]] : c).intersect(base).volume(); assert.deepEqual(failed, []); assert.ok(v < 0.01, `corner ${cornerR}, ${side} at ${along}: ${v.toFixed(2)} mm³ left`);
     assert.match(P.features.find((f) => f.name === 'P').size[horiz ? 0 : 1], /wall/, 'the words of the box know an opening by it (box-words.js)');
   }

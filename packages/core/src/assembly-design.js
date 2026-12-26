@@ -12,7 +12,7 @@ import { portOverride, withPartClearance, PORT_PAD } from './part-overrides.js';
 import { effAsset, live } from './part-ops.js';
 import { partLabel } from './labels.js';
 import { ASSUMED_POWER_W, seedOps, applySeed, boardPart } from './analysis/defaults.js';
-import { kindOfPart, autoRoleOf, looksLikeCase, looksLikeBoard, openingCutouts, openingDirs, bodyPcb, organicStations, envelopeBox, familyKey, familiesOf, the } from './device.js';
+import { kindOfPart, autoRoleOf, isBoardLayer, looksLikeCase, looksLikeBoard, openingCutouts, openingDirs, bodyPcb, organicStations, envelopeBox, familyKey, familiesOf, the } from './device.js';
 import { staysInside } from './port-edges.js';
 import { partTypeOf, growOpening, withTypeRoom } from './part-types.js'; // E7: parts with meaning
 import { syncVents, TE_ID } from './vents.js';
@@ -45,6 +45,8 @@ const encloses = (a, b, tol = 0.5) => [0, 1, 2].every((k) => a.min[k] <= b.min[k
 const hollow = (p) => typeof p.vol === 'number' && p.vol > 0 && p.vol < 0.4 * vol(p.bbox);
 const overlapShare = (a, b) => { let v = 1; for (let k = 0; k < 3; k++) { const o = Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]); if (o <= 0) return 0; v *= o; } return v / Math.max(Math.min(vol(a), vol(b)), 1e-9); };
 const union = (list) => ({ min: [0, 1, 2].map((k) => Math.min(...list.map((b) => b.min[k]))), max: [0, 1, 2].map((k) => Math.max(...list.map((b) => b.max[k]))) });
+
+const near = (a, b) => [0, 1, 2].every((k) => a.min[k] <= b.max[k] + 0.3 && b.min[k] <= a.max[k] + 0.3);
 
 /**
  * Parts that are the case the board came in. With a board: bigger than the board, covering its footprint, and either wrapping it or hollow
@@ -85,6 +87,8 @@ export function boardInfo(parts) {
     cands.push({ i, area: s[1] * s[2], long: s[2], named: looksLikeBoard(p.name) });
   });
   if (cands.some((c) => c.long >= 5)) cands = cands.filter((c) => c.long >= 5); // never a speck when a real plate exists
+  // a sheet of copper or solder mask covers as much as the board and is no board when something thicker lies under it
+  const thin = (i) => Math.min(...size(parts[i].bbox)); cands = cands.filter((c) => thin(c.i) >= 0.15 || !cands.some((d) => d !== c && thin(d.i) >= 3 * thin(c.i) && d.area >= 0.7 * c.area && near(parts[d.i].bbox, parts[c.i].bbox)));
   if (!cands.length) return { index: -1, device: true, why: 'no thin plate that could be a board' };
   const named = cands.filter((c) => c.named), pool = named.length ? named : cands;
   pool.sort((x, y) => y.area - x.area);
@@ -142,12 +146,13 @@ export function guessTags(asset) {
   if (bi >= 0) { tags[bi] = 'board'; roles[bi] = 'board'; }
   const caseIdx = findCase(parts, bi); for (const i of caseIdx) { tags[i] = 'case'; roles[i] = 'case'; }
   let n = 0;
-  parts.forEach((p, i) => { if (tags[i]) return; tags[i] = 'component'; roles[i] = autoRoleOf(p, bi >= 0 ? parts[bi].bbox : null); n++; });
+  const layer = (p) => bi >= 0 && isBoardLayer(p, parts[bi].bbox); // the copper, mask and print of a board file belong to the board
+  parts.forEach((p, i) => { if (tags[i]) return; if (layer(p)) { roles[i] = 'layer'; return; } tags[i] = 'component'; roles[i] = autoRoleOf(p, bi >= 0 ? parts[bi].bbox : null); n++; });
   return back({ tags, roles, board: bi, components: n, cases: caseIdx.length, ignored: 0, device: bi < 0, why: bi0.why });
 }
 /** Write a guess onto the assembly's parts (tags, roles) and say what it decided in `asset.guess`. */
 export function applyGuess(asset, g) {
-  asset.parts.forEach((p, i) => { p.tag = g.tags[i] || ''; if (g.roles[i] === 'sticks' || g.roles[i] === 'inside') p.role = g.roles[i]; else delete p.role; delete p.roleSet; });
+  asset.parts.forEach((p, i) => { p.tag = g.tags[i] || ''; if (['sticks', 'inside', 'layer'].includes(g.roles[i])) p.role = g.roles[i]; else delete p.role; delete p.roleSet; });
   asset.guess = { board: g.board >= 0, device: !!g.device, components: g.components, cases: g.cases, why: g.why };
   return asset;
 }
@@ -166,7 +171,7 @@ export function readAgain(project, id, fresh) {
   const old = new Set(c.map.values()), before = project.assets[id].parts, off = (p, q) => ['min', 'max'].some((k) => p.bbox[k].some((v, i) => Math.abs(v - q.bbox[k][i]) > 0.05));
   const moved = [...c.map].filter(([i, n2]) => off(before[i], c.asset.parts[n2])).map(([, n2]) => c.asset.parts[n2].name);
   if (c.same && !moved.length && !other) return { project: P, said: `Read ${c.asset.name} again. What you set on it is as it was.` };
-  if (c.kept && !c.same) { const g = guessTags(c.asset), hasBoard = c.asset.parts.some((p, i) => old.has(i) && p.tag === 'board' && !p.deleted); c.asset.parts.forEach((p, i) => { if (old.has(i)) return; p.tag = g.tags[i] === 'board' && hasBoard ? 'component' : g.tags[i] || ''; if (g.roles[i] === 'sticks' || g.roles[i] === 'inside') p.role = g.roles[i]; }); }
+  if (c.kept && !c.same) { const g = guessTags(c.asset), hasBoard = c.asset.parts.some((p, i) => old.has(i) && p.tag === 'board' && !p.deleted); c.asset.parts.forEach((p, i) => { if (old.has(i)) return; p.tag = g.tags[i] === 'board' && hasBoard ? 'component' : g.tags[i] || ''; if (['sticks', 'inside', 'layer'].includes(g.roles[i])) p.role = g.roles[i]; }); }
   const pcb = P.pcb || {}, used = (pcb.components || []).some((x) => x.source === id), cased = used && P.features.some((f) => f.type === 'enclosure'); renumber(pcb, id, c.map);
   const Q = used ? pcbFromTags(P, id, { addFeature: false }).project : P, names = [...c.gone, ...c.added, ...moved]; if (cased) Q.pcb.stale = { parts: names.slice(0, 12), why: 'changed', board: false };
   const what = [c.gone.length && n(c.gone.length, 'solid is gone', 'solids are gone'), c.added.length && n(c.added.length, 'is new', 'are new'), moved.length && n(moved.length, 'has another place or size', 'have another place or size')].filter(Boolean).join(', ');

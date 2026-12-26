@@ -37,7 +37,9 @@ export function readWall(t, now) {
   const c = changeIn(p.text.replace(/\bas thin\b/, 'as thick')); if (!c || c.how === 'dir') return null;
   if (now != null && c.bound && applyChange(c, now, 0) === now) return { no: heldText('The walls are', now, c), held: true, rest: without(t, p) };
   const from = now ?? 1.6; if (now == null && c.how !== 'set') return { no: 'There is no case yet, so no wall to change. Say the thickness, like "2 mm walls".', rest: without(t, p) };
-  return { wall: +applyChange(c, from, 0.4).toFixed(2), text: p.text, rest: p.between ? `${t.slice(0, p.index)} ${p.between} ${t.slice(p.index + p.text.length)}` : without(t, p) };
+  const to = applyChange(c, from, 0.4); // "2 mm thinner" said of a 1.6 mm wall is no wall at all: the outside may be meant, so it is asked about
+  if (c.how === 'by' && to < from && (to < 0.4 || to < 1.2 - 1e-6 && !WALL.test(p.text))) return { no: `The walls are ${+from.toFixed(2)} mm, so they cannot get ${+(from - to).toFixed(2)} mm thinner. The thinnest that prints is 1.2 mm: say "1.2 mm walls". For a flatter case, say "${+(from - to).toFixed(2)} mm lower".`, rest: without(t, p) };
+  return { wall: +to.toFixed(2), text: p.text, rest: p.between ? `${t.slice(0, p.index)} ${p.between} ${t.slice(p.index + p.text.length)}` : without(t, p) };
 }
 
 const GAP = /\b(?:clearance|gap|space|spacing|room|headroom|breathing room)\b/;

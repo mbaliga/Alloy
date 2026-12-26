@@ -365,7 +365,8 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   if (archRows) for (const c of archRows(k, gen, pcb, enc)) chk(c.check, c.pass, c.detail); // before the last row, so its id stays last
   if (twoPart && goes.length) { // the board drops into the base; the lid of a clamshell or a snap-fit comes down over it (a sliding lid has its own row)
     const s = sweptThrough(k, goes, [[shell, [0, 1, 0], mx[1] + 1], ...(enc.architecture === 'slide' ? [] : [[cap, [0, -1, 0], mn[1] - 1]])]);
-    chk('the board goes in from above', !s.unm && !s.bad.length, s.unm || (s.bad.length ? `${s.bad.map((b) => (b.at ? `the lid meets ${b.name} on its way down (${r2(b.v)} mm³)` : `${b.name} meets ${r2(b.v)} mm³ of the base on its way in`)).join('; ')}: the case can't be put together` : `nothing of the base stands over the board or its ${goes.length > 1 ? 'parts' : 'place'}${enc.architecture === 'slide' ? '' : ', and the lid comes down clear of them'}`));
+    const shut = enc.architecture === 'slide' ? null : closesDown(k, gen);
+    chk('the board goes in from above', !s.unm && !s.bad.length && !shut, s.unm || (shut && !s.bad.length ? shut : s.bad.length ? `${s.bad.map((b) => (b.at ? `the lid meets ${b.name} on its way down (${r2(b.v)} mm³)` : `${b.name} meets ${r2(b.v)} mm³ of the base on its way in`)).join('; ')}: the case can't be put together` : `nothing of the base stands over the board or its ${goes.length > 1 ? 'parts' : 'place'}${enc.architecture === 'slide' ? '' : ', and the lid comes down clear of them'}`));
   }
   if (enc.style === 'cell') { const c = cellRow(gen.cells, enc.wall); chk(c.check, c.pass, c.detail, c.severity ? { severity: c.severity } : null); }
   const badSolid = [['shell', shell], ['cap', cap]].filter(([, sh]) => sh && k.isValid(sh) === false).map(([n]) => n);
@@ -383,6 +384,21 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   return R;
 }
 
+/**
+ * Whether the lid of a two-part case comes straight down onto the base: the lid is lifted a little, three times where the wall leans, and measured against what of the base stands
+ * over the parting plane. A snap's hook bends out of the way, so it is left out. Returns '' or what is in the way.
+ */
+export function closesDown(k, gen) {
+  const base = gen.shell, lid = gen.cap, plan = gen.plan; if (!base || !lid || !plan || !plan.lip || !base.solids.length || !lid.solids.length) return '';
+  try {
+    const b = k.bounds(base); if (b.max[1] <= plan.yp + 0.02) return '';
+    let up = base.intersect(k.box(b.min[0] - 1, b.max[0] + 1, plan.yp + 0.01, b.max[1] + 1, b.min[2] - 1, b.max[2] + 1));
+    for (const s of plan.snaps || []) up = up.cut(k.box(s.x0 - 0.5, s.x1 + 0.5, plan.yp - 1, b.max[1] + 1, s.fz[0] - 0.5, s.fz[1] + 0.5));
+    if (!up.solids.length) return '';
+    const h = plan.lip.h, bad = (gen.leans ? [0.2, 0.5, 0.9] : [0.5]).map((q) => [q * h, overlapVol(k, lid.clone().translate(0, q * h, 0), up)]).find(([, v]) => v > OVERLAP_TOL);
+    return bad ? `the lid can't come straight down: held ${r2(bad[0])} mm over its place, ${r2(bad[1])} mm³ of it is where the lip stands. Design the case again, or take a plain body` : '';
+  } catch (e) { return unmeasured(e); }
+}
 /**
  * What stands in the way of parts that move in a straight line: each part is run out from its place along `dir` to `end` and measured against the body. A part
  * whose run lies inside one that is already clear needs no boolean of its own. `ways` = [[body, dir, end], ...]; returns { bad: [{ name, v, at }], unm }.

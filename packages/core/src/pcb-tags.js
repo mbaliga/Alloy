@@ -16,7 +16,7 @@ import { orientOf, orientBox, turn, IDENTITY, previewCache } from './assembly.js
 import { shapesMode, outlineOfVerts, partVerts } from './part-shapes.js'; // E5: keep-outs that follow the part's shadow
 import { effAsset, live, offOf } from './part-ops.js';
 import { putSetup, stashSetup, setupOf, forgetShapes } from './yours.js'; // what a person set on a part goes over to the keep-out made in its place
-import { MAX_COMPONENTS, clusterBoxes, kindOfPart, reachOf, NO_AUTO_OPENING } from './device.js';
+import { isBoardLayer, isLayer, MAX_COMPONENTS, clusterBoxes, kindOfPart, reachOf, NO_AUTO_OPENING } from './device.js';
 
 export const TAGS = [['', 'Tag…'], ['board', 'board'], ['component', 'component'], ['keepout', 'keep-out'], ['keep', 'keep original'], ['case', 'original case']];
 const r3 = (v) => Math.round(v * 1000) / 1000;
@@ -71,9 +71,13 @@ export function pcbFromTags(project, assetId, { addFeature = true } = {}) {
   const M = orientOf(a);
   const ea = effAsset(a); // deleted solids are left out; moved ones are where they were moved to
   const bi = a.parts.findIndex((p) => live(p) && p.tag === 'board'), bb = bi >= 0 ? orientBox(ea.parts[bi].bbox, M) : null, mouthOf = (p) => { const m = reachOf(p, bb).mouth; return m ? { mouth: m } : {}; };
+  // the copper, mask and print of the board are the board: a layer guessed to be a part before is one no more, and one that someone tagged as a part stays that
+  a.parts.forEach((p, i) => { if (!live(p) || p.tag !== 'component' || p.roleSet) return; if (p.role === 'layer') { p.role = 'inside'; p.roleSet = true; } else if (!p.locked && !p.setup && bb && !setupOf(wasPart.get(i)) && isBoardLayer({ ...p, bbox: orientBox(ea.parts[i].bbox, M) }, bb)) { p.tag = ''; p.role = 'layer'; } });
   // a role nobody chose follows what the name and the place say now, so a part tagged by hand and a design from before a connector was known get their opening too
   a.parts.forEach((p, i) => { if (live(p) && p.tag === 'component' && !p.roleSet && p.role !== 'sticks') p.role = reachOf({ ...p, bbox: orientBox(ea.parts[i].bbox, M) }, bb).sticks ? 'sticks' : 'inside'; });
   const flags = (p) => ({ ...(p.what ? { what: p.what } : {}), ...mouthOf(p), ...(p.role === 'sticks' ? { stick: true, ...(p.roleSet ? {} : { stickAuto: true }), ...(p.face ? { openDir: p.face } : {}) } : {}), ...((p.role === 'inside' && p.roleSet) || (p.role !== 'sticks' && NO_AUTO_OPENING.has(kindOfPart(p))) ? { noOpen: true } : {}) });
+  const flat = bi >= 0 ? a.parts.map((p, i) => (live(p) && isLayer(p) ? orientBox(ea.parts[i].bbox, M) : null)).filter(Boolean) : []; // the board is as thick as its layers make it
+  const withLayers = bb && { min: [bb.min[0], Math.min(bb.min[1], ...flat.map((b) => b.min[1])), bb.min[2]], max: [bb.max[0], Math.max(bb.max[1], ...flat.map((b) => b.max[1])), bb.max[2]] };
   const wrapped = []; // components made from tag "component": the ones that may be merged
   // E5: with real part shapes (pcb.partShapes 'real') and the preview mesh in memory, a part's box is the true box of its vertices as drawn
   // (a turned part no longer gets the box of its turned box) and it gets an outline: its y-z shadow. No mesh: boxes, as before.
@@ -89,7 +93,7 @@ export function pcbFromTags(project, assetId, { addFeature = true } = {}) {
     if (!live(p0)) continue;
     const p = { ...p0, bbox: orientBox(ea.parts[idx].bbox, M) }; // the enclosure frame
     if (p.tag === 'board' || p.tag === 'component' || p.tag === 'keepout' || p.tag === 'keep') kept.push({ source: assetId, part: idx });
-    if (p.tag === 'board') comps.push({ _o: idx, name: uniq(safe(p.name, p.i), wasPart.get(idx)), kind: 'box', role: 'board', box: boxOf(p.bbox), source: assetId, part: idx, clearance: 'normal', insert: 'rear', cradle: { t: 1.2, rear: true }, wall: { extra: 1.0 } });
+    if (p.tag === 'board') comps.push({ _o: idx, name: uniq(safe(p.name, p.i), wasPart.get(idx)), kind: 'box', role: 'board', box: idx === bi ? boxOf(withLayers) : boxOf(p.bbox), source: assetId, part: idx, clearance: 'normal', insert: 'rear', cradle: { t: 1.2, rear: true }, wall: { extra: 1.0 } });
     else if (p.tag === 'component') wrapped.push({ idx, p, box: real ? realBox(idx, boxOf(p.bbox)) : boxOf(p.bbox) });
     else if (p.tag === 'keepout') comps.push({ _o: idx, name: uniq(safe(p.name, p.i), wasPart.get(idx)), kind: 'box', role: 'keepout', box: real ? realBox(idx, boxOf(p.bbox)) : boxOf(p.bbox), ...(real ? withOutline(idx) : {}), source: assetId, part: idx, clearance: 'normal' });
     else if (p.tag === 'keep') keeps.push({ name: uniq(safe(p.name, p.i)), source: assetId, pi: idx, ...(offOf(p0).some((v) => v) ? { offset: offOf(p0).slice() } : {}), part: { bbox: { min: p0.bbox.min, max: p0.bbox.max } }, boxes: [boxOf(p.bbox)] }); // part.bbox stays in the STEP frame: the kernel finds the solid by it, then turns it

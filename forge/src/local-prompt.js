@@ -194,7 +194,7 @@ const kindOf = (c) => (TOOL.test(c) ? 'tool' : OWN.test(c) ? 'own' : WATTS.test(
 /** The requests of a sentence, neighbours of one kind kept together where they are read together ("sketch a circle and extrude it", "compact, 2 mm walls"). */
 function requests(text) {
   const out = [];
-  for (const c of splitRequests(text)) { const k = kindOf(c), last = out[out.length - 1]; if (last && last.k === k && (k === 'tool' || k === 'general')) last.t += (k === 'tool' ? ' and ' : ', ') + c; else out.push({ k, t: c }); }
+  for (const c of splitRequests(text)) { const last = out[out.length - 1], k = last && last.k === 'tool' && /\b(?:sketch|draw)\b/i.test(last.t) && /^(?:then )?(?:cut|pocket)\b/i.test(c) ? 'tool' : kindOf(c); if (last && last.k === k && (k === 'tool' || k === 'general')) last.t += (k === 'tool' ? ' and ' : ', ') + c; else out.push({ k, t: c }); }
   return out;
 }
 const SHAPED = /\b(?:bullet|tapered|snout|streamlin\w*|aerodynamic|organic|smooth|flowing|rounded|curvy|sculpted|plain|simple|clean|straight|monolith|boxy|square|honeycomb|cells?|cell pattern|hex(?:agonal)?|voronoi|lattice|patterned|textured)\s+(?:body|nose|shape|form|outline|style|look)\b/;
@@ -267,7 +267,7 @@ function readPlan(text, project, sen, ctx) {
   const pw = planParts(text, project); if (pw) return pw; // delete / hide / move / rename a part of the imported assembly (src/part-words.js)
   const cs = project ? compactState(project) : null, wantsCase = has(low, CASE_WORDS) || [SLIDE_WORDS, SLEEVE_WORDS, SNAP_WORDS, CLAMSHELL_WORDS].some((re) => has(low, re)) || has(low, /\b(?:vents?|vent slots?|ventilation|air holes?)\b/) && !has(low, /\b(?:run|analy\w+|simulat\w+|check|test|flow|airflow|how)\b/); // "vents, black": what only a case can have
   const corner = asm && (cs || wantsCase || !madeBodies(project).size) ? readCorner(low, project) : null; // the corners of a case are part of its section, not a step on top of it
-  const tl = corner && !has(corner.rest, TOOL) ? null : planTools(text, project); if (tl) return { ops: tl.ops, run: null, say: tl.say + RULED, understood: tl.understood };
+  const tl = corner && !has(corner.rest, TOOL) ? null : planTools(text, project, { bodies: ctx.bodies }); if (tl) return { ops: tl.ops, run: null, say: tl.say + RULED, understood: tl.understood };
 
   // no case yet, and the sentence asks for one: it is designed first, then the rest of the sentence is read on it ("a red snap-fit case", "a case that is 80 mm long")
   const onto = has(low, /^\s*(?:add|put|attach|install|fit|mount|fix)\b/) && has(low, /\b(?:to|on|onto|in|into|for) (?:the|my|it)\b/) && !has(low, /\b(?:design|build|create|generate|make)\b/); // "put feet on the case" asks for feet, not for a case
