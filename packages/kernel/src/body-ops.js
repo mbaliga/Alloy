@@ -5,6 +5,11 @@
 // Inputs are never consumed (an adapter copies where its kernel would consume a shape).
 const AXI = { x: 0, y: 1, z: 2 };
 
+/** A step that makes a body needs a name nothing has yet, or it would replace that body without a word. empty(shape): whether a shape holds nothing. */
+export function freeBody(bodies, name, empty = () => false) {
+  const s = bodies.get(name); if (s && !empty(s)) throw new Error(`there is a body called "${name}" already: give the new one another name`);
+}
+
 export function runBodyOp(f, bodies, k, num, vec) {
   const need = (name, what) => { const s = bodies.get(name); if (!s) throw new Error(`${what} "${name}" has nothing built yet: add something to it before "${f.name}"`); return s; };
   switch (f.type) {
@@ -14,14 +19,15 @@ export function runBodyOp(f, bodies, k, num, vec) {
       const r = f.mode === 'subtract' ? k.subtract(a, b) : f.mode === 'intersect' ? k.intersect(a, b) : k.union(a, b);
       const out = f.result || f.body;
       if (k.isEmpty(r)) throw new Error(`${f.mode} of "${f.body}" and "${f.tool}" is empty: the bodies ${f.mode === 'intersect' ? 'do not overlap' : 'cancel out'}`);
+      if (out !== f.body && !(out === f.tool && f.keepTool !== 'yes')) freeBody(bodies, out, k.isEmpty);
+      if (f.keepTool !== 'yes') bodies.delete(f.tool); // before the result goes in: it may take the tool's name
       if (out !== f.body) bodies.delete(f.body);
       bodies.set(out, r);
-      if (f.keepTool !== 'yes') bodies.delete(f.tool);
       return;
     }
     case 'mirror_body': {
       const s = need(f.body, 'body'), ax = f.plane || 'x', c = k.mirror(s, ax, num(f.offset || '0'));
-      if (f.into) { if (f.into === f.body) throw new Error('the copy needs a different name from the body (or leave it blank to join)'); bodies.set(f.into, c); } else bodies.set(f.body, k.union(s, c));
+      if (f.into) { if (f.into === f.body) throw new Error('the copy needs a different name from the body (or leave it blank to join)'); freeBody(bodies, f.into, k.isEmpty); bodies.set(f.into, c); } else bodies.set(f.body, k.union(s, c));
       return;
     }
     case 'pattern_body': {

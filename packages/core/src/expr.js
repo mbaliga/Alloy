@@ -2,6 +2,8 @@
 // Supports + - * / % ^, parentheses, named parameters, constants and functions.
 // Trig works in DEGREES (CAD convention).
 
+import { fieldNumbers } from './numbers.js';
+
 export class ExprError extends Error {}
 
 const D2R = Math.PI / 180;
@@ -13,6 +15,14 @@ const FN = {
   floor: Math.floor, ceil: Math.ceil, pow: Math.pow, hypot: Math.hypot,
 };
 const CONST = { pi: Math.PI, tau: Math.PI * 2 };
+
+/** Names an expression reads as something of its own, so a parameter cannot have them. */
+export const isReserved = (n) => Object.hasOwn(CONST, n) || Object.hasOwn(FN, n);
+/** Why a parameter cannot be called this, or ''. */
+export function paramNameTrouble(n) {
+  if (isReserved(n)) return `"${n}" is a number the app already knows (${n === 'pi' ? '3.1416' : n === 'tau' ? '6.2832' : 'a function'}): give the parameter another name`;
+  return /^[A-Za-z_]\w*$/.test(n || '') ? '' : `bad parameter name "${n || ''}": letters, digits and _, starting with a letter`;
+}
 
 const astCache = new Map();
 
@@ -30,7 +40,7 @@ function tokenize(src) {
 
 function parse(src) {
   if (astCache.has(src)) return astCache.get(src);
-  const toks = tokenize(src);
+  const toks = tokenize(src.trimEnd()); // a space after the last number is no operator
   let p = 0;
   const peek = () => toks[p];
   const eat = (v) => {
@@ -80,7 +90,10 @@ function parse(src) {
   }
   if (!toks.length) throw new ExprError('empty expression');
   const ast = expr();
-  if (p < toks.length) throw new ExprError(`unexpected "${toks[p].v}" in "${src}"`);
+  if (p < toks.length) { // a comma for a point: say what to write
+    const n = toks[p].v === ',' ? fieldNumbers(src) : null; if (n && (n.ask || n.text !== src.trim())) throw new ExprError(n.ask || `"${src}": write a part of a number with a point, ${n.text}`);
+    throw new ExprError(`unexpected "${toks[p].v}" in "${src}"`);
+  }
   astCache.set(src, ast);
   return ast;
 }
@@ -139,3 +152,11 @@ export function makeScope(params) {
 
 /** Throws ExprError if the expression cannot be parsed (does not resolve names). */
 export function checkSyntax(e) { if (typeof e !== 'number') parse(String(e)); }
+
+/** The number a feature field stands for in this project: its expression with the project's parameters. `dflt` when it is blank or cannot be read. Never parseFloat a field: "wall" is a wall too. */
+export function fieldValue(project, e, dflt = NaN) {
+  if (e === undefined || e === null || e === '') return dflt;
+  try { const v = makeScope((project && project.params) || []).ev(e); return Number.isFinite(v) ? v : dflt; } catch (_) { return dflt; }
+}
+/** True when a field is an expression (a parameter or a sum), not a plain number: something a person linked, so it is kept as it is unless they ask for a new value. */
+export const isLinked = (e) => typeof e === 'string' && /[A-Za-z_]/.test(e.replace(/\d+(?:\.\d+)?e[+-]?\d+/gi, ''));

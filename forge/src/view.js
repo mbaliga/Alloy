@@ -4,7 +4,8 @@ import { createTaps } from './taps.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { VIEW_DIRS, classifyView, dirAngles } from './viewnav.js';
+import { viewDirIn, classifyView, dirAngles } from './viewnav.js';
+import { toModel, fromModel } from '../../packages/core/src/sides.js';
 import { orientBox, tintFor, rotInFile } from '../../packages/core/src/assembly.js';
 import { num, VIEWPORT, bedSize } from '../../packages/core/src/tokens.js';
 import { colorsFor, nearestPoint, interpolateSurface, sampleVoxel, sliceImage, slicePlane, vectorSegments } from '../../packages/core/src/ext/overlay.js';
@@ -20,9 +21,9 @@ function makeGrid() {
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
     uniforms: {
       uCenter: { value: new THREE.Vector2() }, uR: { value: 40 }, uStep: { value: 1 },
-      uLine: { value: new THREE.Vector3(...THEMES.dark.line) }, uGlow: { value: new THREE.Vector3(...THEMES.dark.glow) }, uAmt: { value: 1 },
+      uLine: { value: new THREE.Vector3(...THEMES.dark.line) }, uGlow: { value: new THREE.Vector3(...THEMES.dark.glow) }, uAmt: { value: 1 }, uFloor: { value: new THREE.Matrix4() }, // the model turned so its way up is z
     },
-    vertexShader: 'varying vec2 vP; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vP = w.xy; gl_Position = projectionMatrix * viewMatrix * w; }',
+    vertexShader: 'varying vec2 vP; uniform mat4 uFloor; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vP = (uFloor * vec4(w.xyz,1.0)).xy; gl_Position = projectionMatrix * viewMatrix * w; }',
     fragmentShader: `
       varying vec2 vP; uniform vec2 uCenter; uniform float uR, uStep, uAmt; uniform vec3 uLine, uGlow;
       float grid(vec2 p, float s){ vec2 g = p / s; vec2 w = fwidth(g); vec2 a = abs(fract(g - 0.5) - 0.5) / w; float l = 1.0 - min(min(a.x, a.y), 1.0);
@@ -61,12 +62,13 @@ export function createView(el, cb) {
 
   let theme = THEMES.dark;
   scene.fog = new THREE.Fog(theme.bg, 200, 900);
-  scene.add(new THREE.HemisphereLight(VC.sky_light, VC.ground_light, 1.15));
+  const sky = new THREE.HemisphereLight(VC.sky_light, VC.ground_light, 1.15); scene.add(sky);
   const key = new THREE.DirectionalLight(0xffffff, 1.25); key.position.set(60, -80, 140); scene.add(key);
   const fill = new THREE.DirectionalLight(VC.fill_light, 0.45); fill.position.set(-90, 70, 30); scene.add(fill);
 
-  const grid = makeGrid(); scene.add(grid);
-  const volGroup = new THREE.Group(); scene.add(volGroup);
+  const floor = new THREE.Group(); scene.add(floor); // the ground and the print bed, turned with the way up
+  const grid = makeGrid(); floor.add(grid);
+  const volGroup = new THREE.Group(); floor.add(volGroup);
   const modelGroup = new THREE.Group(); scene.add(modelGroup);
   const markGroup = new THREE.Group(); scene.add(markGroup);
   const hoverGroup = new THREE.Group(); scene.add(hoverGroup); // what Measure mode is pointing at: the face and the box of the thing
@@ -77,7 +79,7 @@ export function createView(el, cb) {
   let overlayList = [];
   const clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
   let clipOn = false, edgesOn = true, bounds = new THREE.Box3(new THREE.Vector3(-30, -30, 0), new THREE.Vector3(30, 30, 20));
-  let pickables = [], printVol = bedSize(), last = null, meta = {};
+  let frame = 'part', pickables = [], printVol = bedSize(), last = null, meta = {};
 
   // ── gizmo
   const proxy = new THREE.Object3D(); scene.add(proxy);
@@ -127,6 +129,7 @@ export function createView(el, cb) {
   function setResult(res, m = {}) {
     last = res; meta = m;
     if (m.printVolume) printVol = m.printVolume;
+    if (m.frame) setFrame(m.frame);
     clear(modelGroup); pickables = [];
     const box = new THREE.Box3();
     const clipArr = () => (clipOn ? [clip] : []);
@@ -173,12 +176,12 @@ export function createView(el, cb) {
   function clearBodyPreview() { if (bodyPrev.size) { bodyPrev.clear(); applyBodyPreview(); } }
   function placeGrid() {
     // grid follows the model
-    const c = bounds.getCenter(new THREE.Vector3()), s = bounds.getSize(new THREE.Vector3());
+    const mc = bounds.getCenter(new THREE.Vector3()), ms = bounds.getSize(new THREE.Vector3()), c = new THREE.Vector3(...fromModel(mc.toArray(), frame)), s = new THREE.Vector3(...fromModel(ms.toArray(), frame));
     const R = Math.max(Math.hypot(s.x, s.y) * 0.6, 20);
     const u = grid.material.uniforms;
     u.uCenter.value.set(c.x, c.y); u.uR.value = R;
     u.uStep.value = Math.pow(10, Math.floor(Math.log10(Math.max(R, 10) / 2.5)));
-    grid.scale.set(R * 10, R * 10, 1); grid.position.set(c.x, c.y, Math.min(0, bounds.min.z) - 0.01);
+    grid.scale.set(R * 10, R * 10, 1); grid.position.set(c.x, c.y, Math.min(0, c.z - s.z / 2) - 0.01);
     drawVolume();
   }
 
@@ -339,7 +342,7 @@ export function createView(el, cb) {
     const c = B.getCenter(new THREE.Vector3()), s = B.getSize(new THREE.Vector3());
     const r = Math.max(s.length() / 2, 10) * (asms.size ? 1.3 : 1); // room around an assembly (and the HUD)
     const dir = new THREE.Vector3().subVectors(cam.position, controls.target).normalize();
-    if (dir.lengthSq() < 0.5) dir.set(0.5, -0.7, 0.55).normalize();
+    if (dir.lengthSq() < 0.5) dir.set(...viewDirIn('iso', frame)).normalize();
     controls.target.copy(c);
     if (cam === persp) {
       const vf = (persp.fov * Math.PI) / 180, hf = 2 * Math.atan(Math.tan(vf / 2) * persp.aspect);
@@ -349,17 +352,28 @@ export function createView(el, cb) {
     controls.update();
   }
 
+  /** Which way is up: 'part' (z) or 'case' (y, a case made round a board, packages/core/src/sides.js). The camera keeps the side it looks from. */
+  function setFrame(next) {
+    if (next === frame) return;
+    const dir = fromModel(cam.position.clone().sub(controls.target).toArray(), frame); frame = next;
+    const up = new THREE.Vector3(...toModel([0, 0, 1], frame)); for (const c of [persp, ortho]) c.up.copy(up);
+    controls._quat.setFromUnitVectors(up, new THREE.Vector3(0, 1, 0)); controls._quatInverse.copy(controls._quat).invert(); // OrbitControls reads the way up once, when it is made
+    floor.matrixAutoUpdate = false; floor.matrix.makeBasis(new THREE.Vector3(...toModel([1, 0, 0], frame)), new THREE.Vector3(...toModel([0, 1, 0], frame)), up); floor.matrixWorldNeedsUpdate = true;
+    grid.material.uniforms.uFloor.value.copy(floor.matrix).invert();
+    key.position.set(...toModel([60, -80, 140], frame)); fill.position.set(...toModel([-90, 70, 30], frame)); sky.position.copy(up);
+    cam.position.copy(controls.target).add(new THREE.Vector3(...toModel(dir, frame))); controls.update(); placeGrid(); emitCamera();
+  }
   function setView(name) {
     const c = bounds.getCenter(new THREE.Vector3());
-    const d = VIEW_DIRS[name] || VIEW_DIRS.iso;
+    const d = viewDirIn(name, frame);
     controls.target.copy(c); cam.position.copy(c).add(new THREE.Vector3(...d).normalize().multiplyScalar(300)); fit(); emitCamera();
   }
   // The view the camera is in now: a standard name, or 'custom' once the user orbits away.
   function viewDir() { return cam.position.clone().sub(controls.target).toArray(); }
   let lastName = null;
   function emitCamera() {
-    const dir = viewDir(), name = classifyView(dir);
-    if (cb.onCamera) cb.onCamera({ name, ...dirAngles(dir), ortho: cam === ortho });
+    const dir = fromModel(viewDir(), frame), name = classifyView(dir);
+    if (cb.onCamera) cb.onCamera({ name, ...dirAngles(dir), frame, ortho: cam === ortho });
     lastName = name;
   }
   controls.addEventListener('change', () => { if (cb.onCamera) emitCamera(); });
@@ -678,8 +692,8 @@ export function createView(el, cb) {
       for (const sp of specs) {
         const sec = sp.section;
         if (sec) { const k = { x: 0, y: 1, z: 2 }[sec.axis]; setSection(sec.axis, bounds.min.getComponent(k) + (sec.frac ?? 0.5) * s.getComponent(k)); } else setSection(null);
-        const d = new THREE.Vector3(...(VIEW_DIRS[sp.view] || VIEW_DIRS.iso)).normalize();
-        persp.up.set(0, 0, 1); persp.position.copy(c).addScaledVector(d, dist); persp.lookAt(c); persp.updateMatrixWorld(); fogFor(dist);
+        const d = new THREE.Vector3(...viewDirIn(sp.view, frame)).normalize();
+        persp.up.set(...toModel([0, 0, 1], frame)); persp.position.copy(c).addScaledVector(d, dist); persp.lookAt(c); persp.updateMatrixWorld(); fogFor(dist);
         secPlane.visible = false; renderer.render(scene, persp); out.push(renderer.domElement.toDataURL(o.type || 'image/png', o.quality ?? 0.8));
       }
     } finally {

@@ -12,6 +12,7 @@
 //   pcb.components[] and pcb.keep[] made from tags carry part (the index) so a move or a delete finds them without a name match.
 //   pcb.stale = { parts: [name], why, board } is set when a part the design was built around moved or went: the shell is out of date.
 import { orientOf, orientBox, apply3, rotInFile, mergeMeshes, boxOf, meshVolume, previewCache } from './assembly.js';
+import { stashSetup } from './yours.js';
 import { ROLES, ROLE_LABEL, findFamily, applyRole, roleOf } from './device.js';
 
 export const live = (p) => !p.deleted;
@@ -153,23 +154,26 @@ function checkLocks(P, id, i, p, verb) {
 function followMove(P, id, i, p, delta, log) {
   const c = compOf(P, id, i), k = keepOf(P, id, i);
   if (c && Array.isArray(c.box) && !c.members) {
-    c.box = shiftBox(c.box, delta);
+    c.box = shiftBox(c.box, delta); if (c.set && c.set.box) c.set.box = c.box.slice();
+    if (Array.isArray(c.outline)) c.outline = c.outline.map(([y, z]) => [r3(y + delta[1]), r3(z + delta[2])]); // its (y, z) shadow goes with the box, or the checks would measure the place it left
     for (const cu of (P.pcb.cutouts || [])) if (cu.name === 'port: ' + c.name && Array.isArray(cu.box)) cu.box = shiftBox(cu.box, delta);
     log.push(`~ keep-out "${c.name}" moved with the part`);
   }
   if (k) { k.boxes = (k.boxes || []).map((b) => shiftBox(b, delta)); k.offset = offOf(p).slice(); log.push(`~ kept region "${k.name}" moved with the part`); }
   if (c || k) markStale(P, p.name, 'moved', c && c.role === 'board');
 }
+/** Takes a keep-out out, with its opening and the heat on it. */
+function dropComp(P, c, log) {
+  P.pcb.components = P.pcb.components.filter((x) => x !== c);
+  P.pcb.cutouts = (P.pcb.cutouts || []).filter((x) => x.name !== 'port: ' + c.name);
+  const heat = P.analysis && P.analysis.conditions && P.analysis.conditions.heat;
+  if (heat) { const keep = heat.filter((x) => !(x.target && x.target.pcb === c.name)); if (keep.length !== heat.length) { P.analysis.conditions.heat = keep; log.push(`− heat source on "${c.name}" (the part is gone)`); } }
+  log.push(`− keep-out "${c.name}"`);
+}
 /** After a part was deleted: its keep-out, opening, kept region and the heat it gave off go; the design is flagged. */
 function followDelete(P, id, i, p, log) {
   const c = compOf(P, id, i), k = keepOf(P, id, i);
-  if (c && !c.members) {
-    P.pcb.components = P.pcb.components.filter((x) => x !== c);
-    P.pcb.cutouts = (P.pcb.cutouts || []).filter((x) => x.name !== 'port: ' + c.name);
-    const heat = P.analysis && P.analysis.conditions && P.analysis.conditions.heat;
-    if (heat) { const keep = heat.filter((x) => !(x.target && x.target.pcb === c.name)); if (keep.length !== heat.length) { P.analysis.conditions.heat = keep; log.push(`− heat source on "${c.name}" (the part is gone)`); } }
-    log.push(`− keep-out "${c.name}"`);
-  }
+  if (c && !c.members) { stashSetup(P.assets[id], c); dropComp(P, c, log); }
   if (k) { P.pcb.keep = P.pcb.keep.filter((x) => x !== k); log.push(`− kept region "${k.name}"`); }
   if (c || k) { markStale(P, p.name, 'deleted', c && c.role === 'board'); if (c && c.role === 'board') log.push('! the board was deleted: the enclosure has nothing to fit; undo, or tag another solid as the board and redesign'); }
 }
@@ -212,9 +216,9 @@ export function partOp(P, op, actor = 'ai') {
       else { const list = Array.isArray(op.part) ? op.part : [op.part]; if (!list.length) throw new Error('part is an empty list: name at least one part (or give a family)'); idx = list.map((x) => resolvePart(P, { asset: id, part: x }).i); label = idx.length === 1 ? `"${a.parts[idx[0]].name}"` : `${idx.length} parts`; }
       const todo = idx.filter((i) => live(a.parts[i]) && a.parts[i].tag !== 'board'), boards = idx.length - todo.length;
       if (!todo.length) throw new Error(op.family != null ? `${label} are the board and keep their role. Tag another solid as the board to change that.` : `"${a.parts[idx[0]].name}" is the board and keeps its role. Tag another solid as the board to change that.`);
-      const locked = todo.filter((i) => a.parts[i].locked);
+      const held = (i) => a.parts[i].locked || (compOf(P, id, i) || {}).locked, locked = todo.filter(held); // a locked keep-out holds the part it was made from
       if (locked.length === todo.length) throw new Error(`${label} ${todo.length === 1 ? 'is' : 'are'} locked by the user — cannot change the role. Tell the user it needs unlocking.`);
-      const go = todo.filter((i) => !a.parts[i].locked);
+      const go = todo.filter((i) => !held(i));
       let changed = 0;
       for (const i of go) { const p = a.parts[i], was = roleOf(p) + '|' + (p.roleSet ? 1 : 0); applyRole(p, r, true); if (face && p.face !== face) { p.face = face; changed++; } else if (roleOf(p) + '|1' !== was) changed++; }
       log.push(`~ ${label}: ${ROLE_LABEL[r]}${face ? ` (opening on ${face})` : ''}${locked.length ? ` (${locked.length} locked part${locked.length === 1 ? '' : 's'} left as they were)` : ''}${boards ? ' (the board keeps its role)' : ''}`);
@@ -250,7 +254,7 @@ export function partOp(P, op, actor = 'ai') {
       if (o.every((v, k) => v === old[k])) { log.push(`~ part "${p.name}" already turned that way`); break; }
       if (isZero(o)) delete p.rot; else p.rot = o;
       log.push(`~ turn part "${p.name}" to ${o.map((v) => v.toFixed(1)).join(', ')} degrees (x, y, z) about its own middle`);
-      if (compOf(P, id, i)) { markStale(P, p.name, 'turned', compOf(P, id, i).role === 'board'); log.push('! its keep-out still has the old shape: generate keep-outs again or redesign'); }
+      if (compOf(P, id, i)) { const cs = compOf(P, id, i).set; if (cs) { delete cs.box; delete cs.cyl; } markStale(P, p.name, 'turned', compOf(P, id, i).role === 'board'); log.push('! its keep-out still has the old shape: generate keep-outs again or redesign'); }
       break;
     }
     case 'rename_part': {
@@ -265,7 +269,8 @@ export function partOp(P, op, actor = 'ai') {
         const was = c.name; c.name = nn;
         for (const cu of P.pcb.cutouts || []) if (cu.name === 'port: ' + was) cu.name = 'port: ' + nn;
         const heat = P.analysis && P.analysis.conditions && P.analysis.conditions.heat; for (const h of heat || []) if (h.target && h.target.pcb === was) h.target.pcb = nn;
-        for (const key of ['portOverrides', 'partClearance']) { const o = P.pcb[key]; if (o && typeof o === 'object' && !Array.isArray(o) && was in o) { o[nn] = o[was]; delete o[was]; } }
+        for (const key of ['portOverrides', 'partClearance', 'partTypes']) { const o = P.pcb[key]; if (o && typeof o === 'object' && !Array.isArray(o) && was in o) { o[nn] = o[was]; delete o[was]; } }
+        for (const f of P.features || []) if (['button_cap', 'light_pipe'].includes(f.type) && f.part === was) f.part = nn; // the cap or pipe stays on its part
       }
       log.push(`~ rename part "${old}" to "${name}"`); break;
     }
@@ -278,6 +283,18 @@ export function partOp(P, op, actor = 'ai') {
     case 'split_part': log.push(...splitPart(P, op)); break;
     default: throw new Error(`unknown part op "${op.op}"`);
   }
+  return log;
+}
+/** A keep-out taken out by hand: the solids it was made from are left out of the design, so the next one does not put it back. Returns the log lines, or null when it was not made from a solid. */
+export function leaveOut(P, c) {
+  const a = P.assets && P.assets[c.source], idx = Array.isArray(c.members) ? c.members : typeof c.part === 'number' ? [c.part] : [];
+  if (!a || a.kind !== 'assembly' || !idx.length) return null;
+  const held = idx.map((i) => a.parts[i]).find((p) => p && p.locked); if (held) throw new Error(`part "${held.name}" is locked by the user — cannot leave it out. Tell the user it needs unlocking.`);
+  const log = []; if (!c.members) stashSetup(a, c); dropComp(P, c, log);
+  for (const i of idx) if (a.parts[i]) applyRole(a.parts[i], 'out', true);
+  if (Array.isArray(P.pcb.kept)) P.pcb.kept = P.pcb.kept.filter((k) => !(k.source === c.source && idx.includes(k.part)));
+  markStale(P, c.name, 'changed', c.role === 'board');
+  log.push(`~ ${idx.length === 1 ? `"${a.parts[idx[0]].name}" is` : `${idx.length} parts are`} left out of the design (Parts, role Leave out)`);
   return log;
 }
 export const PART_OPS = ['set_part_visible', 'delete_part', 'restore_part', 'move_part', 'rotate_part', 'rename_part', 'set_part_locked', 'split_part'];

@@ -80,9 +80,16 @@ test('a missing or unrelated companion and malformed records fail explicitly', a
   assert.throws(() => readIdf(emn.replace('BOARD_FILE 3.0', 'BOARD_FILE 4.0'), emp), /IDF 3/);
   assert.throws(() => readIdf(emn.replace('60 30 0', 'NaN 30 0'), emp), /number/i);
   assert.throws(() => readIdf(emn.replace('0 0 0 0\n1 32', '0 1 0 0\n1 32'), emp), /closed/i);
-  assert.throws(() => readIdf(emn.replace('TOP 4', 'TOP 0'), emp), /unbounded/i);
+  assert.throws(() => readIdf(emn.replace('TOP 4', 'TOP -4'), emp), /negative/i);
   assert.throws(() => readIdf(emn + emn.slice(emn.indexOf('.HEADER'), emn.indexOf('.BOARD_OUTLINE')), emp), /duplicate.*HEADER/);
-  assert.throws(() => readIdf(emn.replace('.END_BOARD_OUTLINE', '.END_BOARD_OUTLINE\n.OTHER_OUTLINE\n.END_OTHER_OUTLINE'), emp), /unsupported.*OTHER_OUTLINE/);
+  assert.throws(() => readIdf(emn.replace('.END_BOARD_OUTLINE', '.END_BOARD_OUTLINE\n.PANEL_THING\n.END_PANEL_THING'), emp), /unsupported.*PANEL_THING/);
+});
+
+test('what a valid IDF 3 board may hold and a case has no use for is left out and named, not refused', () => {
+  const all = readIdf(emn, emp), other = readIdf(emn.replace('.END_BOARD_OUTLINE', '.END_BOARD_OUTLINE\n.OTHER_OUTLINE MCAD\nHEATSINK 2 TOP\n0 1 1 0\n0 9 1 0\n0 9 9 0\n0 1 1 0\n.END_OTHER_OUTLINE'), emp);
+  assert.deepEqual(other.keepouts, all.keepouts); assert.deepEqual(other.outline, all.outline); assert.ok(other.omitted.includes('OTHER_OUTLINE'));
+  const flat = readIdf(emn.replace('TOP 4', 'TOP 0'), emp);
+  assert.equal(flat.keepouts.length, all.keepouts.length - 1); assert.ok(flat.omitted.some((l) => /PLACE_KEEPOUT with no height \(1, no volume/.test(l)), flat.omitted.join());
 });
 
 test('geometry conversion rejects a cutout beyond the board instead of turning it into material', async () => {

@@ -52,7 +52,7 @@ for (const style of ['monolith', 'bullet', 'cell']) {
       assert.ok(env[0] > 45 && env[0] < 55 && env[1] > 18 && env[1] < 24 && env[2] > 24 && env[2] < 32, 'envelope ' + env.map((v) => v.toFixed(1)));
       const c = S.check(r.id);
       assert.equal(c.passed, true, JSON.stringify(c.checks.filter((x) => !x.pass)));
-      assert.equal(c.scorecard.checks.length, 16, '14 geometry rows, the stray-solid row (CR-1 11a) and the T1 validity row');
+      assert.equal(c.scorecard.checks.length, style === 'cell' ? 17 : 16, '14 geometry rows, the stray-solid row (CR-1 11a) and the T1 validity row, and the row of the cell pattern');
       assert.equal(c.scorecard.pass, true);
       assert.ok(c.scorecard.metrics.plastic_cm3 > 10 && c.scorecard.metrics.plastic_cm3 < 16);
     } finally { S.dispose(r.id); }
@@ -185,13 +185,13 @@ test('occt kernel builds the classic features too and agrees with Manifold on vo
   assert.equal(r.refs.length, man.refs.length);
   man.dispose();
   const c = S.check(r.id);
-  assert.deepEqual(c.checks.map((x) => x.id), ['features', 'bodies', 'interference', 'print_volume']);
+  assert.deepEqual(c.checks.map((x) => x.id), ['features', 'bodies', 'interference', 'closed', 'print_volume']);
   S.dispose(r.id);
   // unsupported-on-OCCT features report a clear error
   const Q = wizardProject(); Q.settings.kernel = 'occt';
   Q.features.push(defaultFeature('transform', { body: 'Base', mode: 'twist', amount: '30' }));
   const r2 = await S.build(Q);
-  assert.match(Object.values(r2.status).find((v) => v.ok === false).error, /Manifold kernel/);
+  assert.match(Object.values(r2.status).find((v) => v.ok === false).error, /does not work with exact curves/);
   S.dispose(r2.id);
 });
 

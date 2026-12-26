@@ -1,7 +1,7 @@
 {
   "id": "xyz.mdhv.din-rail",
   "name": "DIN rail mount",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",
@@ -17,7 +17,7 @@
           { "k": "latch", "kind": "enum", "opts": ["auto", "snap", "slide"], "def": "auto", "tip": "auto = a snap latch where one is clear of the case's openings and screws, else slide (the latch row says which and why); snap = press it onto the rail, a flexing latch holds it; slide = two fixed hooks, slide it on from the rail's end" },
           { "k": "axis", "kind": "enum", "opts": ["auto", "x", "z"], "def": "auto", "tip": "Which way the rail runs under the case (auto = across the case's longer side, so the clip spans the long side)" },
           { "k": "clearance", "kind": "num", "def": "0.3", "tip": "Room between the hooks and the rail's 35 mm edges, and under the 1 mm flange (mm)" },
-          { "k": "lip", "kind": "num", "def": "1.5", "tip": "How far each hook reaches behind the rail's flange (mm)" },
+          { "k": "lip", "kind": "num", "def": "1.5", "tip": "How far each hook's lip stands out (mm). Behind the rail's flange it reaches this much less the clearance" },
           { "k": "plate", "kind": "num", "def": "2.5", "tip": "Thickness of the plate the hooks hang from (mm)" },
           { "k": "latchLength", "kind": "num", "def": "20", "tip": "Free length of the snap latch's spring arm (mm); longer flexes with less strain" }
         ]
@@ -40,7 +40,7 @@
         "architectures": ["sleeve", "clamshell", "snap", "slide"],
         "quality": "typical",
         "source": "EN 60715 top-hat rail TH35-7.5: 35 mm wide, 1 mm flanges, 7.5 mm deep, 27 mm across the hat. Typical values, not one maker's drawing.",
-        "ai": "Clip for a 35 mm top-hat DIN rail on the base's bottom face. Fields: latch auto|snap|slide (auto, the default = snap where it is clear of openings and case screws, else slide; snap = press on, a flexing arm holds it; slide = two hooks, slid on from the rail's end), axis auto|x|z (rail direction), clearance mm (0.1 to 0.8), lip mm (1 to 3, reach behind the flange), plate mm, latchLength mm (longer = less strain). Windows are left over bottom vents and openings."
+        "ai": "Clip for a 35 mm top-hat DIN rail on the base's bottom face. Fields: latch auto|snap|slide (auto, the default = snap where it is clear of openings and case screws, else slide; snap = press on, a flexing arm holds it; slide = two hooks, slid on from the rail's end), axis auto|x|z (rail direction), clearance mm (0.1 to 0.8), lip mm (1 to 3, how far a hook's lip stands out; behind the flange it reaches lip less clearance), plate mm, latchLength mm (longer = less strain). Windows are left over bottom vents and openings."
       }
     ]
   }

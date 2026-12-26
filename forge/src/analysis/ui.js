@@ -2,10 +2,13 @@
 // Cancel), read the summary with its validity, draw its fields in the viewport (legend and probe), edit the thresholds of its checks,
 // manage materials, export a report. Same style as the rest of the editor (docs/STYLE.md): glass, mono labels, explanations behind `i`
 // tips, phone-first, and state is paired with a word and a shape, never colour alone.
+import { fileName, idFor } from '../../../packages/core/src/file-name.js';
+import { linePlot } from './line-plot.js';
 import { allMaterials, materialOf, PROPS, toUi, fromUi, QUALITIES, SOURCES, DEFAULT_MATERIAL } from '../../../packages/core/src/analysis/materials.js';
 import { units, FACES, ACCEL_ASSUMPTION, G0, USE_PRESETS, useWords, normUse, useOfHeat } from '../../../packages/core/src/analysis/conditions.js';
-import { VALIDITY_TEXT, compare } from './result.js';
+import { VALIDITY_TEXT, compare, unusedText } from './result.js';
 import { resolveSetup } from '../../../packages/core/src/analysis/setup.js';
+import { asUsed } from '../../../packages/core/src/box-lid.js';
 import { buildReport } from './report.js';
 import { buildRegister, registerContext, registerToCsv, registerToMarkdown } from './register.js';
 import { buildTestPlan } from './testplan.js';
@@ -14,12 +17,14 @@ import { gridText, vectorFieldSamples, slicePlane } from '../../../packages/core
 import { secLink, layerAt } from '../section-link.js';
 import { writeZip } from '../../../packages/core/src/ext/zip.js';
 import { mountDurability } from './durability-ui.js';
+import { frameOfProject } from '../../../packages/core/src/sides.js';
 import { verdictFor } from './verdict.js';
+import { designKey } from '../design-key.js';
 import { etaSeconds, etaText, loadHistory, remember, remainingText } from './eta.js';
 import { partTempTable } from './part-temps.js';
 import { airflowPreflight } from './airflow-plan.js';
 import { seedOps, assumedOf, assumedFor, ASSUMED_FOR } from '../../../packages/core/src/analysis/defaults.js';
-import { detailLabel, metricLabel, rowLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, fmtRow, TERMS } from '../../../packages/core/src/labels.js';
+import { detailLabel, metricLabel, rowLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, fmtRow, fmtWatts, TERMS } from '../../../packages/core/src/labels.js';
 
 const notConverged = (r) => ((r.summary || []).find((x) => x.metric === 'converged') || {}).value === 0; // a run that has not settled says so on its badge, a refused one too (r15: a refusal with Converged no read only "experimental")
 const BADGE = { validated: '▮ validated', estimate: '◆ estimate', experimental: '◇ experimental' };
@@ -40,7 +45,7 @@ export function mountAnalyze(env) {
   const dur = mountDurability(env, { ops: (arr) => ops(arr), nextId: (p, items) => nextId(p, items), rerender: () => render(), repaintRegister: () => paintRegister() });
   // ───────── the risk register (A6e): the flags of every durability result that matches this design (read from the cache; nothing is run for it)
   let regBox = null, regBusy = false;
-  const regKeyNow = () => `${docHash(S.project)}|${S.result ? S.result.bodies.map((b) => b.name + (b.volume || 0)).join(',') : ''}|${st.regTick || 0}`;
+  const regKeyNow = () => `${inputKey()}|${st.regTick || 0}`;
   function paintRegister() { if (!regBox) return; regBox.textContent = ''; try { regBox.append(dur.registerBlock(st.regEntries || [], S.project.risk || null)); } catch (e) { regBox.append(h('div', { class: 'errbox warn' }, `The risk register could not be drawn: ${e.message}`)); } }
   async function refreshRegister(force = false) {
     if (regBusy) { st.regAgain = true; return; }
@@ -72,16 +77,13 @@ export function mountAnalyze(env) {
   /** Write the defaults nothing was set for (analysis/defaults.js) into the project as one step that is not an undo entry: they are shown, editable and marked ASSUMED. */
   function materialize() {
     const d = current(), { ops: o } = seedOps(S.project, S.result, d ? ASSUMED_FOR[d.item.id] || null : null); if (!o.length) return false;
-    const n0 = S.undo ? S.undo.length : 0;
-    if (!env.commitOps(o)) return false;
-    if (env.dropUndo) env.dropUndo(n0);
-    return true;
+    return !!env.commitOps(o, { quiet: true });
   }
   const heatItem = (hs, w) => { const { assumed, ...rest } = hs; return { ...rest, power_W: Math.max(0, w) }; }; // a number a person typed is no longer a guess
   const ICON = { ok: '✓', warn: '△', bad: '✕', invalid: '⚠', info: 'ℹ' };
   function assumeControl(a) {
     const wrap = h('span', { class: 'assume', id: 'an-assume' });
-    const btn = h('button', { class: 'chip', id: 'an-assume-btn', title: 'Assumed 1 W: no file power' }, `Assuming ${a.watts.toFixed(1)} W: change`);
+    const btn = h('button', { class: 'chip', id: 'an-assume-btn', title: 'The board power is assumed' }, `Assuming ${fmtWatts(a.watts)} W: change`);
     btn.onclick = () => {
       const inp = h('input', { type: 'number', step: 'any', min: '0', value: String(a.watts), id: 'an-assume-w', 'aria-label': 'Board power in watts' });
       const set = async () => { const w = parseFloat(inp.value); if (!(w >= 0)) return say('Power must be zero or more watts.'); const hs = conds().heat.find((x) => x.id === a.heatId); if (!hs) return; if (ops([{ op: 'set_condition', list: 'heat', item: heatItem(hs, w) }])) { await new Promise((r) => setTimeout(r, 120)); run(); } };
@@ -105,8 +107,8 @@ export function mountAnalyze(env) {
     const other = rec && rec.key === inputKey() ? { kind: sib === 'thermal-3d' ? 'heat3d' : 'heat', result: rec.result } : null;
     const siblings = {}; // every other temperature result of this same design, so each card discloses the gap to its siblings
     for (const [id, k] of [['thermal-estimate', 'heat'], ['thermal-3d', 'heat3d'], ['airflow', 'airflow']]) { const rc = id !== d.item.id && st.recent[id]; if (rc && rc.key === inputKey() && rc.result) siblings[k] = rc.result; }
-    const bs = S.result ? S.result.bodies : [], bbox = bs.length ? { min: [0, 1, 2].map((k) => Math.min(...bs.map((b) => b.bbox.min[k]))), max: [0, 1, 2].map((k) => Math.max(...bs.map((b) => b.bbox.max[k]))) } : null;
-    const v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits, other, siblings, bbox }); if (!v) return null;
+    const bs = S.result ? asUsed(P, S.result).bodies : [], bbox = bs.length ? { min: [0, 1, 2].map((k) => Math.min(...bs.map((b) => b.bbox.min[k]))), max: [0, 1, 2].map((k) => Math.max(...bs.map((b) => b.bbox.max[k]))) } : null;
+    const v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits, other, siblings, bbox, frame: frameOfProject(P) }); if (!v) return null;
     return { d, v };
   }
   function verdictBlock(r) {
@@ -128,10 +130,7 @@ export function mountAnalyze(env) {
     return out;
   }
 
-  const inputKey = () => {
-    const P = S.project, c = P.analysis ? { ...P.analysis.conditions, limits: undefined } : null;
-    return JSON.stringify([(S.result ? S.result.bodies : []).map((b) => [b.name, +(b.volume || 0).toFixed(6)]), c, P.analysis && P.analysis.materials, Object.entries(P.bodies || {}).map(([n, b]) => [n, b.material]), P.ext, P.joints]);
-  };
+  const inputKey = () => designKey(S.project, S.result); // what is on screen belongs to this design and no other (src/design-key.js)
   // the improving actions for a result (add vents, make cooler, ...): shown in the reply card and first in the pane (src/next-steps.js)
   const improveStrip = (r, d) => { try { return env.afterRun ? env.afterRun(r, d || current()) : null; } catch (_) { return null; } };
   const moreKey = 'alloy.an.settings';
@@ -144,6 +143,29 @@ export function mountAnalyze(env) {
     if (!ops([{ op: 'ext_set', id: d.ext, key: 'settings', value: { ...stored, ...fix.settings } }])) return;
     await new Promise((r) => setTimeout(r, 120)); run();
   }
+  const STALE = { code: 'E_STALE' };
+  /** Put a result in the pane: its rows, its fields and the durability block. key: the design it is for. */
+  async function show(d, r, key) {
+    st.result = r; st.key = key; st.held = ''; st.setup = resolveSetup(S.project, S.result);
+    const rows = await runner.rows(S.project, S.result, { run: false }); if (st.result !== r) return; st.rows = rows;
+    st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); if (r.modes && r.modes[0] && r.modes[0].field) st.shown = new Set(r.fields.filter((f) => f.name.startsWith(r.modes[0].field + ':')).map((f) => f.name)); // modes: the first mode shape is drawn
+    refreshOverlays(); dur.setResult(r);
+  }
+  /**
+   * The design changed, or is being built (building: the bodies are still the old ones). A result stays on screen only while the design it was worked out on is the one on
+   * screen; otherwise it goes at once, and once the build has landed the stored result of this very design takes its place when there is one (an Undo, a new colour).
+   */
+  async function invalidate(building = false) {
+    if (building) { if (st.result && inputKey() !== st.key) { drop(); render(); } return; }
+    refreshRegister(); if (st.running) return;
+    const key = inputKey(); if (st.result && key === st.key) return; if (st.result) drop();
+    const d = current(), mine = d && `${d.ext}/${d.item.id}`; if (!d || st.held !== mine) return;
+    const r = await runner.current(S.project, S.result, d.ext, d.item.id);
+    if (!r || st.result || st.running || st.held !== mine || inputKey() !== key) return;
+    await show(d, r, key); render();
+  }
+  /** Take the result off the screen, and remember which analysis it was: st.held. */
+  function drop() { const d = current(); st.held = d ? `${d.ext}/${d.item.id}` : ''; st.result = null; st.rows = []; extUi.clearOverlaysOf('analysis'); dur.clear(); }
   async function run() {
     if (env.needEnclosure && env.needEnclosure()) return;
     const d = current(); if (!d) return;
@@ -152,22 +174,24 @@ export function mountAnalyze(env) {
     const mine = `${d.ext}/${d.item.id}`, here = () => st.sel === mine; // the person may pick another analysis while this one runs: its result then lands under its own name only (in the reply and the recent list), never in the other one's result box
     st.sel = mine; st.runSel = mine; st.running = true; st.userRun = true; st.progress = 0; st.t0 = Date.now(); st.error = ''; st.up = false; st.ac = new AbortController(); render(); blip(660);
     if (needsRemote(d)) setTimeout(refreshJobs, 700); // the job list follows the run (list and progress only; no geometry)
-    const h0 = docHash(S.project);
+    let h0 = docHash(S.project);
     try {
       const chain = (d.item.upstream || []).includes(STR_UP) ? [STR_UP] : null; // Fatigue builds on Strength: use its stored result or run it first, with the same setup and defaults
       if (chain && env.ensureBuiltin) await env.ensureBuiltin('structural');
+      const key = inputKey(); h0 = docHash(S.project); // the design this run is for
       const r = await runner.run(S.project, S.result, d.ext, d.item.id, { signal: st.ac.signal, withUpstream: chain, onStage: () => { st.up = true; }, onProgress: (v) => { st.progress = v; if (bar) bar.style.width = `${Math.round(v * 100)}%`; if (remEl) remEl.textContent = stageText(d, v) + remainingText({ progress: v, elapsed: (Date.now() - st.t0) / 1000, guess: etaOf(d).seconds }); } });
-      const key = inputKey(); st.recent[d.item.id] = { key, result: r }; if (!r.cached && !r.invalid) remember(etaOf(d).key, r.seconds);
-      if (here()) { st.result = r; st.key = key; st.setup = resolveSetup(S.project, S.result); st.rows = await runner.rows(S.project, S.result, { run: false }); }
-      if (here()) { st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); if (r.modes && r.modes[0] && r.modes[0].field) st.shown = new Set(r.fields.filter((f) => f.name.startsWith(r.modes[0].field + ':')).map((f) => f.name)); // modes: the first mode shape is drawn
-      refreshOverlays(); dur.setResult(r); } recordRun(d, r, h0); st.regTick = (st.regTick || 0) + 1;
+      if (!r.cached && !r.invalid) remember(etaOf(d).key, r.seconds);
+      if (inputKey() !== key) { say(`${d.item.label}: done, but the design changed while it ran, so its answer is for the design before that. Run it again.`); blip(440); throw STALE; }
+      st.recent[d.item.id] = { key, result: r };
+      if (here()) await show(d, r, key);
+      recordRun(d, r, h0); st.regTick = (st.regTick || 0) + 1;
       const top = (r.summary || []).filter((m) => typeof m.value === 'number' && Number.isFinite(m.value)).slice(0, 5).map((m) => `${metricLabel(m.metric)} ${fmtRow(m)}`).join(' · ');
       const vd0 = r.invalid ? null : verdictData(r, d), vv = vd0 && vd0.v, named = vv && (vv.kind === 'heat' || vv.kind === 'heat3d') ? `${vv.label}: ` : '';
       const vtext = vv ? named + vv.text + (vv.also ? ` ${vv.also.label}: ${vv.also.text}` : '') : '';
       const asm = assumedFor(d.item.id, assumedOf(S.project)).map((a) => SHORT[a.kind]).filter(Boolean);
       if (r.invalid) say(`${d.item.label}: not a valid result. ${r.invalid}`); else say((vtext ? vtext + ' ' : '') + `${d.item.label}: done${r.cached ? ' (cached)' : ` in ${r.seconds.toFixed(1)} s`}. ${r.validity === 'estimate' ? 'An estimate, not a validated result.' : `Validity: ${r.validity}.`}${top ? ' ' + top : ''}${asm.length ? ` Assumed: ${asm.join(', ')} (change under Analyze).` : ''}${/thermal/.test(d.ext) && !(S.project.analysis.conditions.heat || []).length ? ' No heat source is set, so everything stays at the ambient temperature: add the board power under Conditions (Heat sources).' : ''}`, improveStrip(r, d)); blip(980);
-    } catch (e) { const msg = e.code === 'E_CONSENT' ? 'Nothing was sent: you did not confirm sending the design to the runner.' : e.code === 'E_CANCELLED' || /cancel/i.test(e.message) ? 'Cancelled.' : String(e.message || e); if (here()) { st.errKey = inputKey(); st.error = msg; } else say(`${d.item.label}: ${msg}`); blip(200, 0.08); }
-    st.running = false; st.userRun = false; st.ac = null; st.runSel = ''; render(); refreshRegister(true); if (needsRemote(d)) refreshJobs();
+    } catch (e) { if (e !== STALE) { const msg = e.code === 'E_CONSENT' ? 'Nothing was sent: you did not confirm sending the design to the runner.' : e.code === 'E_CANCELLED' || /cancel/i.test(e.message) ? 'Cancelled.' : String(e.message || e); if (here()) { st.errKey = inputKey(); st.error = msg; } else say(`${d.item.label}: ${msg}`); blip(200, 0.08); } }
+    st.running = false; st.userRun = false; st.ac = null; st.runSel = ''; invalidate(); render(); refreshRegister(true); if (needsRemote(d)) refreshJobs();
     return st.result;
   }
   const cancel = () => { if (st.ac) st.ac.abort(); const dlg = env.$('#remotedlg'); if (dlg && dlg.open) dlg.close('no'); };
@@ -292,7 +316,7 @@ export function mountAnalyze(env) {
       if (entries.length) { const reg = buildRegister(entries, S.project.risk || null), ctx = registerContext(S.project, entries); files['risk-register.csv'] = registerToCsv(reg, ctx); files['risk-register.md'] = registerToMarkdown(reg, ctx, { project: S.project.name }); files['test-plan.md'] = buildTestPlan({ project: S.project, entries, reg }).md; }
     } catch (_) { /* the report is still useful without the register */ }
     const zip = await writeZip(files);
-    env.download(new Blob([zip], { type: 'application/zip' }), `${slug(S.project.name)}_${slug(d.item.id)}_report.zip`); say('Report saved as a zip (risk register and test plan included).');
+    env.download(new Blob([zip], { type: 'application/zip' }), `${fileName(S.project.name)}_${slug(d.item.id)}_report.zip`); say('Report saved as a zip (risk register and test plan included).');
   }
 
   // ───────── sections
@@ -311,7 +335,7 @@ export function mountAnalyze(env) {
     return sel(opts, cur, (v) => {
       const b = BUILT_IN.find((x) => `${x.ext}/${x.item}` === v);
       if (b && !have.has(v) && env.openAnalysis) { env.openAnalysis(b.kind); return; } // not installed or not on yet: install from our own files, switch on, select
-      st.sel = v; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; st.error = ''; refreshOverlays(); render();
+      st.sel = v; st.held = ''; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; st.error = ''; refreshOverlays(); render();
     }, 'Analysis');
   }
   function analysisSection(parts) {
@@ -370,6 +394,7 @@ export function mountAnalyze(env) {
       const m = r.summary.find((x) => x.metric === c.metric); if (!m || typeof m.value !== 'number') return null;
       const lim = conds().limits[`${d.ext}:${d.item.id}:${c.id}`] ?? c.limit, ok = compare(m.value, c.op, lim);
       if (/^dead_zone_/.test(c.metric) && (r.summary.find((x) => x.metric === 'converged') || {}).value === 0) return h('div', { class: 'verdict', 'data-verdict': c.id }, h('span', { class: 'ico' }, '–'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, 'n/a (not settled)'));
+      if (ok && r.unused) return h('div', { class: 'verdict', 'data-verdict': c.id, title: `Left out ${unusedText(r)}` }, h('span', { class: 'ico' }, '–'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, 'cannot judge'));
       return h('div', { class: 'verdict ' + (ok ? 'pass' : 'fail'), 'data-verdict': c.id }, h('span', { class: 'ico' }, ok ? '✓' : '✕'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, `${fmtRow(m, c.unit || m.unit)} ${ok ? 'within' : 'over'} ${lim}`));
     }).filter(Boolean);
     if (vs.length) wrap.append(h('div', { class: 'verdicts' }, vs));
@@ -392,7 +417,7 @@ export function mountAnalyze(env) {
         wrap.append(h('div', { class: 'row frow' + (on ? ' sel' : ''), 'data-frow': f.name }, // the name keeps its room; the grid line wraps under it (r15: a long grid line squeezed the name to nothing)
           h('span', { class: 'ico' }, f.kind === 'surface' ? '▦' : f.kind === 'voxel' ? '▤' : '➚'), h('span', { class: 'nm', title: f.name }, fieldLabel(f.name)),
           h('span', { class: 'tag' }, f.kind === 'voxel' ? gridText(f.grid) : f.kind === 'surface' ? `${f.data.length} vertices${f.grid ? ' · ' + gridText(f.grid) : ''}` : 'vectors, drawn as arrows'),
-          h('button', { class: 'g' + (on ? ' on' : ''), disabled: !drawable, title: on ? 'Hide in viewport' : 'Show in viewport', 'data-field': f.name, onclick: () => { on ? st.shown.delete(f.name) : st.shown.add(f.name); refreshOverlays(); render(); blip(on ? 360 : 700); } }, on ? '●' : '○')));
+          h('button', { class: 'g' + (on ? ' on' : ''), disabled: !drawable, title: on ? 'Hide in viewport' : 'Show in viewport', 'aria-label': `${on ? 'Hide' : 'Show'} ${fieldLabel(f.name)} in viewport`, 'data-field': f.name, onclick: () => { on ? st.shown.delete(f.name) : st.shown.add(f.name); refreshOverlays(); render(); blip(on ? 360 : 700); } }, on ? '●' : '○')));
       }
     }
     wrap.append(h('div', { class: 'chips' }, h('button', { class: 'chip', id: 'an-report', onclick: exportReport }, 'export report')));
@@ -437,11 +462,9 @@ export function mountAnalyze(env) {
     const W = 260, H = 84, lg = (v) => Math.log10(Math.max(v, 1e-9)), X = c.xs.map(lg), x0 = X[0], x1 = X[X.length - 1], loglog = c.scale === 'loglog';
     const Y = c.ys.map((v) => (loglog ? lg(v) : v)), y0 = loglog ? Math.min(...Y) : 0, y1 = Math.max(...Y, y0 + 1e-9);
     const px = (x) => ((x - x0) / Math.max(x1 - x0, 1e-9)) * W, py = (y) => H - ((y - y0) / Math.max(y1 - y0, 1e-9)) * H;
-    const pts = X.map((x, i) => `${px(x).toFixed(1)},${py(Y[i]).toFixed(1)}`).join(' ');
-    const ticks = (c.marks || []).map((m) => `<line x1="${px(lg(m.x)).toFixed(1)}" x2="${px(lg(m.x)).toFixed(1)}" y1="0" y2="${H}" stroke="currentColor" stroke-opacity=".35" stroke-dasharray="2 2"/><text x="${(px(lg(m.x)) + 2).toFixed(1)}" y="9" font-size="8" fill="currentColor">${m.label}</text>`).join('');
     const d = h('div', { class: 'rseries', 'data-series': c.name });
     d.append(h('div', { class: 'hint' }, `${c.name}. Peak ${+Math.max(...c.ys).toPrecision(3)} (${c.y}) between ${+c.xs[0].toPrecision(3)} and ${+c.xs[c.xs.length - 1].toPrecision(3)} Hz; log frequency axis, numbered ticks are the natural modes.`));
-    const s = h('div', { class: 'rspark', style: 'color:var(--acc)' }); s.innerHTML = `<svg viewBox="0 0 ${W} ${H + 2}" width="100%" height="${H + 2}" role="img" aria-label="${String(c.name).replace(/"/g, '')}"><polyline fill="none" stroke="currentColor" stroke-width="1.6" points="${pts}"/>${ticks}</svg>`; d.append(s);
+    d.append(h('div', { class: 'rspark', style: 'color:var(--acc)' }, linePlot({ w: W, h: H, label: c.name, points: X.map((x, i) => [px(x), py(Y[i])]), ticks: (c.marks || []).map((m) => ({ x: px(lg(m.x)), text: m.label })) })));
     return d;
   }
 
@@ -514,7 +537,7 @@ export function mountAnalyze(env) {
     for (const hs of c.heat) { sec.append(h('div', { class: 'row', 'data-heat': hs.id }, h('span', { class: 'ico' }, '♨'), h('span', { class: 'nm' }, hs.target.pcb != null ? `PCB ${hs.target.pcb}` : `Body ${hs.target.body}`), num(hs.power_W, (v) => ops([{ op: 'set_condition', list: 'heat', item: heatItem(hs, v) }]), { label: 'Power W', style: 'width:76px' }), h('span', { class: 'tag' }, hs.assumed ? 'W · assumed' : 'W'), h('button', { class: 'g', title: 'Remove', onclick: () => ops([{ op: 'remove_condition', list: 'heat', id: hs.id }]) }, '✕'))); sec.append(ownUseRow(c, hs)); }
     const hTarget = h('select', { id: 'heat-target', 'aria-label': 'Heat source target' }, [...pcb.map((n) => h('option', { value: `pcb:${n}` }, `PCB ${n}`)), ...bs.map((n) => h('option', { value: `body:${n}` }, `Body ${n}`))]);
     const hW = h('input', { type: 'number', step: 'any', value: '1', id: 'heat-w', 'aria-label': 'Power W', style: 'width:76px' });
-    sec.append(h('div', { class: 'xrow' }, hTarget, hW, h('button', { class: 'chip', id: 'heat-add', disabled: !hTarget.options.length, onclick: () => { const [k, ...r] = hTarget.value.split(':'); const w = parseFloat(hW.value); if (!(w >= 0)) return say('Power must be zero or more watts.'); ops([{ op: 'set_condition', list: 'heat', item: { id: nextId('h', c.heat), target: { [k]: r.join(':') }, power_W: w } }]); } }, '+ add')));
+    sec.append(h('div', { class: 'xrow' }, hTarget, hW, h('button', { class: 'chip', id: 'heat-add', disabled: !hTarget.options.length, onclick: () => { const [k, ...r] = hTarget.value.split(':'); const w = parseFloat(hW.value); if (!(w >= 0)) return say('Power must be zero or more watts.'); const g = c.heat.find((x) => x.assumed); if (ops([{ op: 'set_condition', list: 'heat', item: { id: nextId('h', c.heat), target: { [k]: r.join(':') }, power_W: w } }]) && g) say(`${w} W added. The assumed ${g.power_W} W in ${g.target.pcb || g.target.body} is gone, so the total is what you set.`); } }, '+ add')));
     sec.append(useControl(c));
     // mounts
     sec.append(h('div', { class: 'sub' }, 'Mounts'));
@@ -561,7 +584,7 @@ export function mountAnalyze(env) {
     const inputs = PROPS.map((p) => h('label', { class: 'matf' }, h('span', { class: 'lb' }, `${p.label}${p.ui ? ' · ' + p.ui : ''}`), h('input', { type: 'number', step: 'any', 'data-prop': p.k, placeholder: p.k })));
     const qsel = sel(QUALITIES.filter((q) => q !== 'n/a'), 'measured', () => {}, 'Quality of the values');
     form.append(name, h('div', { class: 'matgrid' }, inputs), h('div', { class: 'xrow' }, qsel, h('button', { class: 'chip', id: 'mat-add', onclick: () => {
-      const id = slug(name.value.trim().toLowerCase()).replace(/_/g, '-').slice(0, 32);
+      const called = name.value.trim(), id = idFor(called.toLowerCase().replace(/_/g, '-'), (x) => mats.some((m) => m.id === x && m.name !== called), 'material', 32);
       const props = {};
       for (const p of PROPS) { const el = form.querySelector(`[data-prop="${p.k}"]`), v = el.value === '' ? null : fromUi(p, parseFloat(el.value)); props[p.k] = v == null ? { value: null, quality: 'n/a', sources: [] } : { value: v, quality: qsel.value, sources: ['user'] }; }
       ops([{ op: 'set_material', material: { id, name: name.value.trim(), class: 'custom', notes: 'Entered by the user.', properties: props } }]);
@@ -615,9 +638,8 @@ export function mountAnalyze(env) {
   return {
     render, openSettings() { st.moreOpen = true; const m = box && box.querySelector('#an-more'); if (m) m.open = true; }, refreshTabs() { /* always reachable: with nothing installed the pane offers the built-in analyses */ },
     /** Select an analysis by package and item id (the Analyze pane's dropdown). */
-    select(ext, id) { st.sel = `${ext}/${id}`; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; st.error = ''; refreshOverlays(); },
-    // A result stays on screen while the setup behind it is unchanged (a threshold edit rebuilds the document but not the inputs).
-    invalidate() { refreshRegister(); if (st.running) return; const k = inputKey(); if (st.result && k === st.key) return; st.result = null; st.rows = []; extUi.clearOverlaysOf('analysis'); dur.clear(); },
+    select(ext, id) { st.sel = `${ext}/${id}`; st.held = ''; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; st.error = ''; refreshOverlays(); },
+    invalidate,
     state: st, run, cancel, requestConsent, refreshJobs,
   };
 }

@@ -4,12 +4,14 @@
 //   const S = createSession(k);
 //   const r = S.build(project)        -> { id, bodies, refs, status, params, warnings, fatal? }   (meshes are plain arrays)
 //   S.check(r.id, opts)               -> { passed, failed, checks, metrics, scorecard? }
-//   S.stepBytes(r.id, names?)         -> Uint8Array  (true B-rep STEP)
+//   S.stepBytes(r.id, names?, turn?)         -> Uint8Array  (true B-rep STEP)
 //   S.dispose(r.id)
 import { makeScope } from '../../../core/src/expr.js';
 import { TYPES } from '../../../core/src/model.js';
 import { holeOcct } from '../../../core/src/hole-types.js'; // HOLES
 import { makeModify } from './modify.js'; // F8 modelling tools
+import { freeBody } from '../body-ops.js';
+import { checkSizes } from '../../../core/src/sizes.js';
 import { PROFILE_SOLIDS, isModelling } from '../../../core/src/modelling-types.js';
 import { generateEnclosure, throughBox } from '../../../core/templates/pcb-enclosure/generate.js';
 import { withTypeRoom } from '../../../core/src/part-types.js'; // E7
@@ -19,7 +21,10 @@ import { generateSlide } from '../../../core/templates/pcb-enclosure/slide.js'; 
 import { snapStrainOf } from '../../../core/src/analysis/materials.js';
 import { enclosureScorecard, scorecardToChecks } from './checks.js';
 import { bedDetail, bedState } from '../../../core/src/bed.js';
-import { orientOf, orientBox, isIdentity, axisAngle, eulerZYX, apply3 } from '../../../core/src/assembly.js';
+import { advises } from '../../../core/src/labels.js';
+import { reachLimit, ownDepths, heldBack } from '../../../core/src/connector-depth.js';
+import { closedRow } from '../../../core/src/box-lid.js';
+import { orientOf, orientBox, isIdentity, axisAngle, eulerZYX, apply3, mul3 } from '../../../core/src/assembly.js';
 import { exactSpace } from './space-exact.js';
 import { resolveParts, featureBox, KEEP_DEFAULT_BODY } from '../../../core/src/keep-region.js';
 import { effAsset, offOf, rotOf } from '../../../core/src/part-ops.js';
@@ -41,7 +46,9 @@ const b64ToBytes = (b64) => (typeof atob === 'function' ? Uint8Array.from(atob(b
 /** Turn a solid read from an assembly's STEP into the enclosure frame with the asset's orientation (the one the keep-out boxes and the preview use). */
 export function orientShape(shape, asset) {
   const m = orientOf(asset);
-  if (isIdentity(m)) return shape;
+  return isIdentity(m) ? shape : turnShape(shape, m);
+}
+function turnShape(shape, m) {
   const { angle, axis } = axisAngle(m);
   return shape.clone().rotate(angle, [0, 0, 0], axis);
 }
@@ -194,6 +201,7 @@ export function createSession(k, { log = () => {} } = {}) {
       case 'rect_hole': case 'slot_hole': return holeOcct(f, { k, R, EPS, num }); // HOLES
       case 'standoff': {
         const d = num(f.d), h = num(f.h), hd = num(f.holeD || '0');
+        if (hd > 0 && hd >= d - 1e-6) throw new Error(`the pilot hole (${hd} mm) is as wide as the standoff (${d} mm)`);
         let s = R.makeCylinder(d / 2, h, [0, 0, 0], [0, 0, 1]);
         if (hd > 0) { const dep = Math.min(num(f.holeDepth || '0') || h, h); s = s.cut(R.makeCylinder(hd / 2, dep + EPS, [0, 0, h - dep], [0, 0, 1])); }
         return s;
@@ -207,7 +215,7 @@ export function createSession(k, { log = () => {} } = {}) {
         return rr(X, Y, Z, r).cut(rr(X - 2 * w, Y - 2 * w, ih, Math.max(r - w, 0)).translate(0, 0, fl));
       }
     }
-    throw new Error(`${f.type} is not available on the OCCT kernel yet (use the Manifold kernel for it)`);
+    throw new Error(`${(TYPES[f.type] || {}).label || f.type} does not work with exact curves, only in a fast design`);
   }
   const rotXYZ = (s, a) => { let q = s; if (a[0]) q = q.rotate(a[0], [0, 0, 0], [1, 0, 0]); if (a[1]) q = q.rotate(a[1], [0, 0, 0], [0, 1, 0]); if (a[2]) q = q.rotate(a[2], [0, 0, 0], [0, 0, 1]); return q; };
   function placed(f, num, vec, pre) {
@@ -248,7 +256,7 @@ export function createSession(k, { log = () => {} } = {}) {
       yBottom: sp.yBottom ?? 0, xFront: sp.xFront ?? null, xRear: sp.xRear ?? null,
       stations: sp.stations, print: sp.print, bedName: sp.bedName, referencePlasticMm3: sp.referencePlasticMm3,
       bed: project.settings?.printVolume || bedSize(), fastener: f.fastener,
-      cap: { ...(sp.cap || {}), type: f.cap === 'none' ? 'none' : 'plug-screws' },
+      cap: { ...(sp.cap || {}), type: f.cap === 'none' ? 'none' : 'plug-screws', ...(f.cap === 'push-fit' ? { screwPositions: [] } : {}) }, // a push-fit cap is the same plate with no screws through it
       texture: { ...(sp.texture || {}), density: num(f.textureDensity || '1'), depth: num(f.textureDepth || '0.7'), gap: num(f.textureGap || '1.1'), seed: num(f.textureSeed || '11') },
     };
   }
@@ -281,7 +289,6 @@ export function createSession(k, { log = () => {} } = {}) {
     const merged = cur ? cur.fuse(region) : region;
     if (cur && merged.solids.length > cur.solids.length) warnings.push(`${f.name}: the kept region does not touch the ${tn} body, so it is a separate piece; grow the box until it overlaps the wall by about 1 mm`);
     bodies.set(tn, merged);
-    if (enc && (enc.feature.body || 'Shell') === tn) enc.gen = { ...enc.gen, shell: merged }; // the checks look at what is really printed
     status[f.id].kept_mm3 = r2(k.volume(region));
   }
 
@@ -326,6 +333,40 @@ export function createSession(k, { log = () => {} } = {}) {
     }
   }
 
+  /**
+   * Where a feature after the enclosure may have put material into the case (extra.enclosure.grown, boxes): the scorecard may only settle a kept part from
+   * the generated wall table where nothing was added since. A cut adds nothing; a feature that does not say where it added counts as everywhere.
+   */
+  function noteGrown(f, before, bodies, extra, added) {
+    const enc = extra.enclosure; if (!enc || enc.feature === f || ['hollow', 'split', 'button_cap', 'light_pipe'].includes(f.type) || (f.type === 'text' && f.mode !== 'emboss') || (added && !added.length)) return;
+    if (![enc.feature.body || 'Shell', enc.feature.capBody || 'Cap'].some((n) => bodies.get(n) && bodies.get(n) !== before.get(n))) return;
+    const box = added || [-Infinity, Infinity, -Infinity, Infinity, -Infinity, Infinity], t = f.type === 'text' && extra.meaning && extra.meaning.get(f.id);
+    if (t && Number.isFinite(t.S0)) { const a = 'xyz'.indexOf(t.face[1]), out = t.face[0] === '+' ? 1 : -1, ends = [t.S0 - out * 0.3, t.S0 + out * t.depth]; box[2 * a] = Math.min(...ends); box[2 * a + 1] = Math.max(...ends); } // raised letters stand on their face
+    (enc.grown = enc.grown || []).push(box);
+  }
+
+  /**
+   * Where a move, a turn or an align has put a half of the case since it was made round the board (extra.enclosure.pose: { body: { R, t } }). The rows of the scorecard are measured
+   * on the bodies as they stand, but the sleeve's compare with the walls as they were made, so a half that was moved is a row of its own.
+   */
+  function notePose(f, before, bodies, extra, vec) {
+    const enc = extra.enclosure; if (!enc || !['transform', 'align'].includes(f.type)) return;
+    for (const n of [enc.feature.body || 'Shell', enc.feature.capBody || 'Cap']) {
+      const was = before.get(n), now = bodies.get(n); if (!was || !now || was === now) continue;
+      const p = (enc.pose ||= {})[n] ||= { R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] };
+      if (f.type === 'transform' && f.mode === 'rotate') { const c = vec(f.center || ['0', '0', '0']), R = eulerZYX(vec(f.angles)); p.R = mul3(R, p.R); p.t = apply3(R, p.t.map((v, i) => v - c[i])).map((v, i) => v + c[i]); }
+      else { const a = k.bounds(was), b = k.bounds(now); p.t = p.t.map((v, i) => v + (b.min[i] + b.max[i] - a.min[i] - a.max[i]) / 2); }
+    }
+  }
+  /** The halves that do not stand where they were made: [{ body, mm, turned }], mm = the furthest any corner went. */
+  function displaced(enc) {
+    return Object.entries((enc && enc.pose) || {}).map(([body, p]) => {
+      const made = body === (enc.feature.capBody || 'Cap') ? enc.gen.cap : enc.gen.shell; if (!made) return null;
+      const b = k.bounds(made); let mm = 0; for (let i = 0; i < 8; i++) { const q = [0, 1, 2].map((j) => (i >> j & 1 ? b.max[j] : b.min[j])); mm = Math.max(mm, Math.hypot(...apply3(p.R, q).map((v, j) => v + p.t[j] - q[j]))); }
+      return mm > 0.05 ? { body, mm, turned: Math.abs(p.R[0] + p.R[4] + p.R[8] - 3) > 1e-6 } : null;
+    }).filter(Boolean);
+  }
+
   async function build(project, { tol = 0.03, ang = 0.2 } = {}) {
     const id = nextId++;
     const sc = makeScope(project.params);
@@ -343,7 +384,7 @@ export function createSession(k, { log = () => {} } = {}) {
       status[f.id] = { ok: true };
       if (f.suppressed) { status[f.id] = { ok: true, suppressed: true }; continue; }
       if (f.type === 'keep_from') { keeps.push(f); continue; }
-      const before = new Map(bodies);
+      const before = new Map(bodies); let added = null; // the box of what this feature adds, when it says so
       try {
        (() => {
         if (f.type === 'enclosure') {
@@ -367,12 +408,13 @@ export function createSession(k, { log = () => {} } = {}) {
             const c = vec(f.center || ['0', '0', '0']);
             if (f.mode === 'move') { const o = vec(f.offset); bodies.set(nm, s.translate(o[0], o[1], o[2])); }
             else if (f.mode === 'rotate') { const a = vec(f.angles); let q = s.translate(-c[0], -c[1], -c[2]); q = rotXYZ(q, a); bodies.set(nm, q.translate(c[0], c[1], c[2])); }
-            else throw new Error(`transform "${f.mode}" needs the Manifold kernel (OCCT supports move and rotate)`);
+            else throw new Error(`"${f.mode}" does not work with exact curves: only move and rotate do`);
           }
           return;
         }
         if (f.type === 'split') {
           const s = bodies.get(f.body); if (!s) throw new Error(`no body "${f.body}" to split`);
+          if (f.other) freeBody(bodies, f.other, mod.adapter.isEmpty);
           const { above, below } = k.splitAxis(s, f.axis, num(f.offset));
           const keepA = f.keep === 'above';
           bodies.set(f.body, keepA ? above : below);
@@ -381,9 +423,11 @@ export function createSession(k, { log = () => {} } = {}) {
         }
         if (TYPES[f.type] && TYPES[f.type].meaning) { meaningStep(f, { k, project, num, bodies, extra }); return; } // E7
         if (isModelling(f.type) && mod.step(f, mctx)) return;
+        checkSizes(f, num);
         const m = placed(f, num, vec, f.type === 'import' ? importSolid(f, project, src, num) : PROFILE_SOLIDS.has(f.type) ? mod.profileSolid(f, mctx) : null);
         if (f.op === 'ref') { refs.push({ id: f.id, name: f.name, shape: m }); return; }
         const targets = f.body === '*' ? [...bodies.keys()] : [f.body || 'Body'];
+        added = f.op === 'add' ? flat6(k.bounds(m)) : [];
         for (const t of targets) {
           const cur = bodies.get(t);
           if (f.op === 'add') bodies.set(t, cur ? cur.fuse(m) : m);
@@ -391,6 +435,7 @@ export function createSession(k, { log = () => {} } = {}) {
           else bodies.set(t, f.op === 'cut' ? cur.cut(m) : cur.intersect(m));
         }
        })();
+       noteGrown(f, before, bodies, extra, added); notePose(f, before, bodies, extra, vec);
        guardValid(f, before, bodies); // the enclosure's shell and cap too: a generated body is held to the same rule as a modelled one
       } catch (e) {
         bodies.clear(); for (const [n, sh] of before) bodies.set(n, sh); // a failed feature leaves every body as it was
@@ -402,13 +447,13 @@ export function createSession(k, { log = () => {} } = {}) {
     for (const f of keeps) {
       const before = new Map(bodies);
       if (encFailed && !extra.enclosure) { status[f.id] = { ok: false, error: `"${f.name || f.type}" was not applied: the enclosure it is kept into did not build, so there is no shell to join the old case's region to. Fix the enclosure first.` }; continue; }
-      try { applyKeep(f, project, src, bodies, extra, num, warnings, status); guardValid(f, before, bodies); } catch (e) {
+      try { applyKeep(f, project, src, bodies, extra, num, warnings, status); noteGrown(f, before, bodies, extra, null); guardValid(f, before, bodies); } catch (e) {
         bodies.clear(); for (const [n, sh] of before) bodies.set(n, sh);
         status[f.id] = { ok: false, error: plainError(f, e) };
       }
     }
     const out = { id, kernel: 'occt', bodies: [], refs: [], status, params: sc.values(), warnings, fatal };
-    const rec = { project, status, bodies: new Map(), refs: new Map(), extra };
+    const rec = { project, status, bodies: new Map(), refs: new Map(), sketches: new Map(), extra }; // a sketch's thin plate is drawn, and is no part of anything
     let ci = 0;
     const encBodies = new Set(); if (extra.enclosure) { encBodies.add(extra.enclosure.feature.body || 'Shell'); if (extra.enclosure.feature.capBody) encBodies.add(extra.enclosure.feature.capBody); }
     const pack = (name, shape, ghost) => {
@@ -420,7 +465,7 @@ export function createSession(k, { log = () => {} } = {}) {
       };
     };
     for (const [name, s] of bodies) { if (!s.solids.length) continue; out.bodies.push(pack(name, s, false)); rec.bodies.set(name, s); }
-    for (const r of refs) { out.refs.push(pack(r.name, r.shape, true)); rec.refs.set(r.name, r.shape); }
+    for (const r of refs) { out.refs.push({ ...pack(r.name, r.shape, true), ...(r.sketch ? { sketch: true } : {}) }); (r.sketch ? rec.sketches : rec.refs).set(r.name, r.shape); }
     builds.set(id, rec);
     return out;
   }
@@ -430,29 +475,37 @@ export function createSession(k, { log = () => {} } = {}) {
     const P = rec.project, checks = [], metrics = {};
     const add = (c) => checks.push({ severity: 'hard', ...c });
     const nameOf = (fid) => P.features.find((x) => x.id === fid)?.name || fid;
-    const failing = Object.entries(rec.status || {}).filter(([, v]) => v.ok === false).map(([fid, v]) => ({ feature: nameOf(fid), id: fid, error: v.error }));
+    const failing = Object.entries(rec.status || {}).filter(([, v]) => v.ok === false).map(([fid, v]) => ({ feature: nameOf(fid), id: fid, type: P.features.find((x) => x.id === fid)?.type, error: v.error }));
     add({ id: 'features', label: 'No failing features', pass: failing.length === 0, detail: failing.length ? failing.map((f) => `"${f.feature}": ${f.error}`).join('; ') : `${P.features.length} features built`, items: failing });
     const invalid = [...rec.bodies].filter(([, sh]) => k.isValid(sh) === false).map(([n]) => n);
     add({ id: 'bodies', label: 'Produces a valid solid body', pass: rec.bodies.size > 0 && invalid.length === 0, detail: invalid.length ? `invalid solid${invalid.length > 1 ? 's' : ''}: ${invalid.join(', ')}` : rec.bodies.size ? [...rec.bodies.keys()].join(', ') + ' (valid)' : 'the build produced no solid bodies', items: invalid.map((body) => ({ body })) });
     const enc = rec.extra.enclosure;
     let scorecard = null;
     if (enc && failing.length === 0) {
-      // the clamshell is checked as it is printed: its halves after every later feature (vents and cuts can reach a screw boss)
-      const clam = !!TWO_PART[enc.enc.architecture], fb = enc.feature.body || 'Shell', fc = enc.feature.capBody || 'Cap';
-      const gen = clam ? { ...enc.gen, shell: rec.bodies.get(fb) || enc.gen.shell, cap: rec.bodies.get(fc) || enc.gen.cap, emptied: [[fb, 'base'], [fc, 'lid']].filter(([n]) => !rec.bodies.get(n)).map(([, h]) => h) } : enc.gen; // a half a later feature emptied fails the clamshell rows
+      // Every architecture is judged as it is printed: the shell and the cap after every later feature, so a boss through the board, a block on top or a vent
+      // cut out counts. Only the wall rule still measures to the generated outer skin (gen.outer), which no hole or added block moves.
+      const two = !!TWO_PART[enc.enc.architecture], fb = enc.feature.body || 'Shell', fc = enc.feature.capBody || 'Cap', capIsBody = two || !!enc.feature.capBody;
+      const lost = [[fb, 'base'], ...(enc.gen.cap && capIsBody ? [[fc, 'lid']] : [])].filter(([n]) => !rec.bodies.get(n)); // a body a later feature emptied or renamed: its rows are measured on the generated one, and the row below fails
+      const gen = { ...enc.gen, shell: rec.bodies.get(fb) || enc.gen.shell, cap: (capIsBody && rec.bodies.get(fc)) || enc.gen.cap, ...(two ? { emptied: lost.map(([, h]) => h) } : {}) };
+      const mine = new Set([fb, fc, ...[...(rec.extra.meaning || new Map()).values()].filter((r) => r.kind !== 'text').map((r) => r.body)]); // a button cap and a light pipe stand over their part by design and have rows of their own
+      const others = [...rec.bodies].filter(([n]) => !mine.has(n)).map(([name, shape]) => ({ name, shape }));
       const real = shapesMode(enc.pcb) === 'real' ? realShapes(P, enc.pcb, rec.extra.src || {}) : null; // E5: the parts' own solids for the interference and wall rows
       try {
-        scorecard = enclosureScorecard(k, gen, enc.pcb, enc.enc, { variant: enc.enc.style, bed: P.settings?.printVolume, minWallSamples: opts.minWallSamples || 0, kept: opts.noKept ? [] : keptSolids(P, rec.extra.src || {}), keptBudgetMs: opts.keptBudgetMs, keptExact: opts.keptExact, ...(real ? { shapes: real.shapes } : {}) });
+        scorecard = enclosureScorecard(k, gen, enc.pcb, enc.enc, { variant: enc.enc.style, bed: P.settings?.printVolume, minWallSamples: opts.minWallSamples || 0, kept: opts.noKept ? [] : keptSolids(P, rec.extra.src || {}), reach: (c, d) => { const l = reachLimit({ settings: P.settings, pcb: enc.pcb }, c); return d > l.limit + 0.05 ? { ...l, deep: true, own: heldBack(ownDepths(P), c.name, d) } : l; }, keptBudgetMs: opts.keptBudgetMs, keptExact: opts.keptExact, grown: enc.grown || [], others, ...(real ? { shapes: real.shapes } : {}) });
       } finally { if (real) k.dispose(...real.made); }
       if (real) scorecard.metrics.part_shapes = real.summary;
+      const advice = scorecard.checks.filter(advises); scorecard.checks = scorecard.checks.filter((c) => !advises(c)); // back at the end when the other rows are in
       const e7 = meaningRows(k, rec); // E7: what the tagged parts need and what the button caps, light pipes and labels must do; before the last row, so it stays last
       if (e7.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, ...e7); scorecard.pass = scorecard.checks.every((c) => c.pass); }
+      const away = displaced(enc);
+      if (away.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, { check: 'the case stands round the board', pass: false, detail: away.map((m) => `${m.body} was ${m.turned ? 'turned' : 'moved'} after it was made round the board: up to ${Math.round(m.mm * 10) / 10} mm away from where it fits`).join('; ') }); scorecard.pass = false; }
       // CR-1 (11a): a body printed as one part must be one solid. A thick wall or a later cut can leave a loose piece inside or beside it that
       // every other row passes; checked on the bodies as built (after every feature), before "solid bodies are valid" so that row keeps its place.
-      const stray = strayRow(k, [[fb, rec.bodies.get(fb) || (clam ? null : enc.gen.shell)], [fc, rec.bodies.get(fc) || (clam ? null : enc.gen.cap)]]);
+      const stray = strayRow(k, [[fb, gen.shell], [fc, gen.cap]]);
+      if (lost.length) { stray.pass = false; stray.detail = `${lost.map(([n]) => n).join(' and ')}: nothing is left of it after the later features`; }
       const at = scorecard.checks.findIndex((c) => c.check === 'solid bodies are valid');
       scorecard.checks.splice(at < 0 ? scorecard.checks.length : at, 0, stray); scorecard.pass = scorecard.checks.every((c) => c.pass);
-      const t = scorecardToChecks(scorecard);
+      scorecard.checks.push(...advice); const t = scorecardToChecks(scorecard);
       for (const c of t.checks) add(c);
       Object.assign(metrics, t.metrics);
     } else if (!enc) {
@@ -462,6 +515,9 @@ export function createSession(k, { log = () => {} } = {}) {
         try { const x = bs.intersect(rs); const v = x.solids.length ? k.volume(x) : 0; if (v > (opts.interferenceTol ?? 0.05)) hits.push({ a: bn, b: rn, volume_mm3: r2(v) }); } catch (_) { /* disjoint */ }
       }
       add({ id: 'interference', label: 'No interference with reference parts', pass: hits.length === 0, detail: hits.length ? hits.map((h) => `${h.a} overlaps ${h.b} by ${h.volume_mm3} mm³`).join('; ') : `${rec.refs.size} reference parts clear`, items: hits });
+      const vol = (a, mv, b) => { const m = a.clone().translate(mv[0], mv[1], mv[2]), x = m.intersect(b); try { return x.solids.length ? k.volume(x) : 0; } finally { k.dispose(x, m); } }, list = (m) => [...m].map(([name, shape]) => ({ name, shape, bbox: k.bounds(shape) }));
+      const shut = closedRow(P, { bodies: list(rec.bodies), refs: list(rec.refs), overlap: (a, b, mv) => vol(a, mv, b), inBox: (a, q, mv) => { const c = k.box(...q); try { return vol(a, mv, c); } finally { k.dispose(c); } } }, opts.interferenceTol ?? 0.05); // a lid drawn above its box, shut
+      if (shut) add(shut);
       const pv = P.settings?.printVolume || bedSize();
       const off = [];
       for (const [bn, bs] of rec.bodies) { const b = k.bounds(bs); const ok = b.min[0] >= -pv[0] / 2 - 1e-3 && b.max[0] <= pv[0] / 2 + 1e-3 && b.min[1] >= -pv[1] / 2 - 1e-3 && b.max[1] <= pv[1] / 2 + 1e-3 && b.min[2] >= -1e-3 && b.max[2] <= pv[2] + 1e-3; if (!ok) off.push({ body: bn, min: b.min.map(r2), max: b.max.map(r2) }); }
@@ -469,20 +525,21 @@ export function createSession(k, { log = () => {} } = {}) {
       metrics.kernel = 'occt';
       meaningRows(k, rec).forEach((c, i) => add({ id: 'meaning_' + (i + 1), label: c.check, pass: c.pass, detail: c.detail })); // E7: labels on a body with no enclosure
     }
-    const failed = checks.filter((c) => !c.pass).map((c) => c.id);
+    const failed = checks.filter((c) => !c.pass && !advises(c)).map((c) => c.id);
     return { passed: failed.length === 0, checks, failed, metrics, scorecard };
   }
 
-  function stepBytes(id, names) {
+  /** `turn`: 9 integers, the turn the file is written with (packages/core/src/export-frame.js). */
+  function stepBytes(id, names, turn = null) {
     const rec = builds.get(id); if (!rec) throw new Error('build was disposed');
-    const list = [...rec.bodies].filter(([n]) => !names || names.includes(n)).map(([name, shape]) => ({ shape, name }));
+    const list = [...rec.bodies].filter(([n]) => !names || names.includes(n)).map(([name, shape]) => ({ shape: turn ? turnShape(shape, turn) : shape, name }));
     if (!list.length) throw new Error('nothing to export');
-    return k.stepBlob(list).arrayBuffer().then((b) => new Uint8Array(b));
+    return k.stepBlob(list).arrayBuffer().then((b) => new Uint8Array(b)).finally(() => { if (turn) k.dispose(...list.map((x) => x.shape)); });
   }
   function dispose(id) {
     const rec = builds.get(id); if (!rec) return;
     for (const s of rec.bodies.values()) k.dispose(s);
-    for (const s of rec.refs.values()) k.dispose(s);
+    for (const s of [...rec.refs.values(), ...rec.sketches.values()]) k.dispose(s);
     builds.delete(id);
   }
   /**

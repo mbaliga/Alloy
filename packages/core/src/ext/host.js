@@ -10,7 +10,7 @@ export class ExtError extends Error {
 
 const METHODS = API.map((a) => ({ name: a.name, register: a.register || null, local: !!a.local }));
 
-/** Browser Worker factory: a Blob worker so the package source needs no eval (see worker-boot.js). */
+/** Browser Worker factory: a Blob worker, whose script is ours; the package source travels in it as text (see worker-boot.js). */
 export function browserWorkerFactory(script, name) {
   const url = URL.createObjectURL(new Blob([script], { type: 'text/javascript' }));
   const w = new Worker(url, { name });

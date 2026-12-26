@@ -45,8 +45,8 @@ export function seedOps(P, build, kinds = null) {
     add('heat', { op: 'set_condition', list: 'heat', item: { id: 'board', target, power_W: ASSUMED_POWER_W, assumed: true } }, `${ASSUMED_POWER_W.toFixed(1)} W of heat in the board part ${part.name}: nothing was set (change it under Analyze > Conditions > Heat sources)`);
   }
   // 2 gravity: an enclosure's board lies flat with down along -y
-  const grav = (cond.ambient && cond.ambient.gravity) || '-z', down = hold && hold.enclosure ? '-y' : grav;
-  if (hold && hold.enclosure && grav === '-z') add('gravity', { op: 'set_ambient', ambient: { gravity: '-y' } }, 'gravity: the board lies flat (down is -y in the enclosure frame)');
+  const grav = (cond.ambient && cond.ambient.gravity) || '-z', own = !!(cond.ambient && cond.ambient.gravity_set) || grav !== '-z', down = hold && hold.enclosure && !own ? '-y' : grav; // '-z' is also what an untouched project holds: only one somebody set is theirs
+  if (hold && hold.enclosure && !own) add('gravity', { op: 'set_ambient', ambient: { gravity: '-y' }, assumed: true }, 'gravity: the board lies flat (down is -y in the enclosure frame)');
   // 3 airflow: nothing blows on it, so natural convection
   const afSet = ((P.ext || {})[AF] || {}).settings, afFans = afSet && Array.isArray(afSet.fans) ? afSet.fans.length : 0;
   const driven = (cond.ambient && cond.ambient.airspeed_ms > 0) || (afSet && afSet.speed_ms > 0) || afFans > 0;
@@ -76,6 +76,20 @@ export function applySeed(P, ops) {
     else if (o.op === 'set_duty') c.duty = o.duty == null ? null : clone(o.duty);
   }
   return P;
+}
+
+/**
+ * What a person sets takes the place of the guess that stood in for it (changes P, a clone): their own hold replaces the assumed base, their load the assumed drop, an air speed the
+ * assumed still air, and the assumed drop falls the way they say is down. Nothing a person set is touched. Returns the log lines. `what`: 'mounts' | 'loads' | 'airspeed' | 'gravity'.
+ */
+export function giveWay(P, what) {
+  const c = P.analysis.conditions, log = [], settingsOf = (id) => ((P.ext || {})[id] || {}).settings, drop = (id, keys) => { const s = { ...settingsOf(id) }; for (const k of keys) delete s[k]; P.ext = { ...P.ext, [id]: { ...P.ext[id], settings: s } }; };
+  const st = settingsOf(ST), af = settingsOf(AF);
+  if (what === 'mounts') for (const m of c.mounts.filter((x) => x.assumed)) { c.mounts.splice(c.mounts.indexOf(m), 1); log.push(`− mounts ${m.id} (an assumed hold: it stood in while nothing was set)`); }
+  if (what === 'loads' && st && st.assumed_preset) { drop(ST, ['preset', 'drop_m', 'preset_dir', 'assumed_preset']); log.push('− the assumed drop (it stood in while no load was set)'); }
+  if (what === 'airspeed' && af && af.assumed_mode) { drop(AF, ['mode', 'assumed_mode', ...(af.max_seconds === AIRFLOW_SECONDS ? ['max_seconds'] : [])]); log.push('− the assumed still air (it stood in while no air speed was set)'); }
+  if (what === 'gravity' && st && st.assumed_preset && st.preset_dir !== c.ambient.gravity) { P.ext = { ...P.ext, [ST]: { ...P.ext[ST], settings: { ...st, preset_dir: c.ambient.gravity } } }; log.push(`~ the assumed drop is onto the ${c.ambient.gravity} face now`); }
+  return log;
 }
 
 export function withDefaults(P, build, kinds = null) {

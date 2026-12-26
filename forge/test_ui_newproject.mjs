@@ -194,7 +194,21 @@ for (const [T, vp, touch] of [['desktop', DESK, false], ['phone', PHONE, true]])
   await page.click('#tmplm [data-tmpl="box"]'); await page.waitForSelector('#wizard[open]');
   const wz = await page.textContent('#wizard'); assert.match(wz, /Blank box and lid/); assert.match(wz, /not designed around a board/, T + ': the wizard says what it is'); assert.ok(!/New enclosure/.test(wz));
   assert.ok((await page.locator('#wizard .wgrid input').count()) >= 15, T + ': the wizard keeps its fields'); assert.ok(await page.locator('#wizard .port').count() >= 1, T + ': and its wall cutouts');
+  // a size that cannot make a box is refused in the dialog, with the reason
+  { const pilot = page.locator('#wizard .wgrid label', { hasText: 'Screw pilot' }).locator('input'), was = await pilot.inputValue();
+    await pilot.fill('30'); assert.ok(await page.locator('#wizard [data-wizard-problem]').count() >= 1, T + ': the reason shows'); assert.equal(await page.isDisabled('#wgo'), true, T + ': Make box waits');
+    await pilot.fill(was); assert.equal(await page.locator('#wizard [data-wizard-problem]').count(), 0); assert.equal(await page.isDisabled('#wgo'), false); }
   await page.click('#wgo'); await page.waitForFunction(() => window.__af.S.project.features.length > 0, null, { timeout: 30000 });
+  if (!touch) {
+    // the inspector: a new name reaches the loads on the body; every length field names its unit; the weight says its density is assumed
+    await page.evaluate(() => { [...document.querySelectorAll('#p-layers .row.grp')].find((r) => /Lid/.test(r.textContent)).click(); });
+    assert.match(await page.textContent('#insp'), /weight[^]*g\/cm³, assumed: no material is set/, T + ': the density is said'); assert.match(await page.textContent('#stats'), /Weights assume/);
+    await page.evaluate(() => { window.__af.S.project.analysis.conditions.heat = [{ id: 'h1', target: { body: 'Lid' }, power_W: 1 }]; });
+    const nm = page.locator('#insp .fld', { hasText: 'name' }).locator('input').first(); await nm.fill('Cover'); await nm.press('Enter');
+    await page.waitForFunction(() => window.__af.S.result.bodies.some((x) => x.name === 'Cover')); assert.equal(await page.evaluate(() => window.__af.S.project.analysis.conditions.heat[0].target.body), 'Cover', T + ': the heat follows the name');
+    await page.evaluate(() => { [...document.querySelectorAll('#p-layers .row:not(.grp)')][0].click(); });
+    await page.waitForFunction(() => [...document.querySelectorAll('#insp .fld .un')].some((e) => /mm/.test(e.textContent)), null, { timeout: 5000 });
+  }
   assert.equal(await page.evaluate(() => !!document.querySelector('dialog.confirm[open]')), false, T + ': an empty project is replaced without asking');
   assert.equal(await cardShown(page), false, T + ': the card is gone once there is a box');
   await page.close(); await ctx.close();
