@@ -1,0 +1,12 @@
+{
+  "name": "@alloy/site",
+  "version": "0.1.0",
+  "description": "One site for Alloy Plan and Alloy Build: map grid, ground from survey points, plot and limits, neighbours, connections, and the two messages that cross the plot line",
+  "type": "module",
+  "private": true,
+  "exports": "./src/index.js",
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "author": "Madhav Baliga",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": { "node": ">=20" }
+}

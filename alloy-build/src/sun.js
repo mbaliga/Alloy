@@ -1,4 +1,5 @@
 // Where the sun is (NOAA's equations: about 0.01° for the years 1950 to 2050, before refraction) and what it reaches.
+import { massMesh } from './land.js';
 const R = Math.PI / 180;
 /** date: { y, m, d }, hour: local clock time in hours, site: { lat, lon, tz }. Returns altitude and azimuth in degrees (azimuth clockwise from north). */
 export function sunAt({ y, m, d }, hour, { lat, lon, tz }) {
@@ -40,9 +41,9 @@ export function shadower(bodies) {
     return false;
   };
 }
-/** Hours of direct sun on each outside window over one day: nine points on the glass, every `step` minutes. The building shades itself; neighbours are not in the model. */
+/** Hours of direct sun on each outside window over one day: nine points on the glass, every `step` minutes. The building shades itself, and so do the neighbours of its site. */
 export function sunHours(model, bodies, date, step = 10) {
-  const day = daylight(date, model.doc.site), hit = shadower(bodies), out = []; if (!day) return out;
+  const day = daylight(date, model.doc.site), hit = shadower([...bodies, ...(model.land?.neighbours || []).map(massMesh)]), out = []; if (!day) return out;
   const glass = model.items.flatMap((o) => { // windows, sliding doors, and each room's stretch of a glass wall
     if ((o.type === 'window' || o.type === 'door' && o.kind === 'sliding') && o.out) return [{ ...o, room: (o.rooms.find(Boolean) || {}).name }];
     if (o.type === 'wall' && o.kind === 'curtain') return [...o.rooms].map(([r, k]) => { const a = o.path.at(o.len * k.s0).p, b = o.path.at(o.len * k.s1).p, q = o.path.at(o.len * (k.s0 + k.s1) / 2), w = Math.hypot(b[0] - a[0], b[1] - a[1]); return { id: o.id, lv: o.lv, c: q.p, u: q.u, n: q.n, out: k.out, w: o.path.arc ? w * 0.5 : w, h: o.h, z0: o.z0, room: r.name }; }); return []; });
