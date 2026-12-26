@@ -6,6 +6,7 @@ import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.j
 import { num, VIEWPORT } from '../../packages/core/src/tokens.js';
 import { massMesh } from './land.js';
 import { MATERIALS } from './doc.js';
+import { createSkyView } from './skyview.js';
 
 const K = 1e-3, hex = (h) => new THREE.Color(h), AXC = VIEWPORT.axes, FX = VIEWPORT.fixed;
 const TH = (t) => ({ bg: num(VIEWPORT[t].bg), line: VIEWPORT[t].line_rgb, glow: VIEWPORT[t].glow_rgb, edge: num(VIEWPORT[t].edge) });
@@ -57,14 +58,17 @@ export function createView(el, { onFrame } = {}) {
   }
   function placeGrid() { const e = box.isEmpty(), c = e ? new THREE.Vector3(4, 3, 0) : box.getCenter(new THREE.Vector3()), s = e ? new THREE.Vector3(10, 10, 3) : box.getSize(new THREE.Vector3()), r = Math.max(8, Math.hypot(s.x, s.y) * 0.75), u = grid.material.uniforms; u.uC.value.set(c.x, c.y); u.uR.value = r; grid.scale.set(r * 7, r * 7, 1); grid.position.set(c.x, c.y, land - 0.004); }
   /** The ground outside, flat at a height or shaped by a survey, with the plot and the neighbours (land.js). */
-  let siteKey = null, landMesh = null, covered = false, reliefG = null; const landG = new THREE.Group(); scene.add(landG);
+  let siteKey = null, landMesh = null, covered = false, reliefG = null, dark = false;
+  /** What lies underfoot where neither a survey nor its shading draws the ground: a flat floor, by day one that only takes shadows, by night one that also takes the moonlight. */
+  const floor = () => { const flat = !covered && !landMesh; if (landMesh) landMesh.visible = !covered; grid.visible = flat; ground.visible = flat && !isPlan && !dark; night.floor.visible = flat && !isPlan; };
+  const landG = new THREE.Group(); scene.add(landG);
   /** Contours and shading (relief.js): a group to draw, or null. `cover` = it brings its own surface, which takes the place of the plain one. */
-  function relief(group, cover = false) { if (reliefG) { scene.remove(reliefG); reliefG.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose?.(); }); } reliefG = group; covered = !!group && cover; if (group) scene.add(group); if (landMesh) landMesh.visible = !covered; grid.visible = !covered && !landMesh; ground.visible = !isPlan && !covered && !landMesh; dirty = true; }
+  function relief(group, cover = false) { if (reliefG) { scene.remove(reliefG); reliefG.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose?.(); }); } reliefG = group; covered = !!group && cover; if (group) scene.add(group); floor(); dirty = true; }
   function setLand(mm, L) {
     if (Math.abs(land - mm * K) > 1e-6) { land = mm * K; ground.position.z = land - 0.002; grid.position.z = land - 0.004; dirty = true; }
-    const key = L ? L.site : null; if (key === siteKey) return; siteKey = key; dirty = true; for (const m of [...landG.children]) { landG.remove(m); m.geometry.dispose(); m.material.dispose(); } landMesh = null; grid.visible = !L?.surface && !covered; if (!L) return;
+    const key = L ? L.site : null; if (key === siteKey) return; siteKey = key; dirty = true; for (const m of [...landG.children]) { landG.remove(m); m.geometry.dispose(); m.material.dispose(); } landMesh = null; floor(); if (!L) return;
     const mesh = (pos, idx, mat) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); const f = g.toNonIndexed(); g.dispose(); f.computeVertexNormals(); const m = new THREE.Mesh(f, mat); landG.add(m); return m; }, line = (pts, color, dash) => { const g = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p))), m = new THREE.Line(g, dash ? new THREE.LineDashedMaterial({ color, dashSize: 0.5, gapSize: 0.3 }) : new THREE.LineBasicMaterial({ color })); if (dash) m.computeLineDistances(); landG.add(m); return m; };
-    if (L.surface) { const m = mesh(L.surface.points.flat(), L.surface.triangles.flat(), new THREE.MeshStandardMaterial({ color: 0xcfd6c4, roughness: 1, side: THREE.DoubleSide })); m.receiveShadow = true; landMesh = m; m.visible = !covered; }
+    if (L.surface) { const m = mesh(L.surface.points.flat(), L.surface.triangles.flat(), new THREE.MeshStandardMaterial({ color: 0xcfd6c4, roughness: 1, side: THREE.DoubleSide })); m.receiveShadow = true; landMesh = m; floor(); }
     for (const n of L.neighbours) { const b = massMesh(n), m = mesh(b.mesh.pos.map((v) => v * K), b.mesh.idx, new THREE.MeshStandardMaterial({ color: 0xdfe3e4, roughness: 1, transparent: true, opacity: 0.75 })); m.castShadow = true; }
     const on = (p) => [p[0] * K, p[1] * K, (L.heightAt(p) ?? mm) * K + 0.03], ring = (o) => { const out = []; o.forEach((p, i) => { const q = o[(i + 1) % o.length], N = L.surface ? 16 : 1; for (let j = 0; j < N; j++) out.push(on([p[0] + (q[0] - p[0]) * j / N, p[1] + (q[1] - p[1]) * j / N])); }); out.push(out[0]); return out; };
     if (L.plot) { line(ring(L.plot.outline), 0xb3432f); if (L.plot.may) line(ring(L.plot.may), 0xb3432f, true); }
@@ -72,13 +76,22 @@ export function createView(el, { onFrame } = {}) {
   function aim() { const c = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3()), r = box.isEmpty() ? 10 : box.getSize(new THREE.Vector3()).length() * 0.75 + 2, d = new THREE.Vector3(...sunDir).normalize(); sun.target.position.copy(c); sun.position.copy(c).addScaledVector(d, r * 2.5); const s = sun.shadow.camera; s.left = s.bottom = -r * 1.4; s.right = s.top = r * 1.4; s.near = 0.1; s.far = r * 6; s.updateProjectionMatrix(); sun.shadow.needsUpdate = true; }
   /** dir: unit vector to the sun, or null for the studio light. */
   function setSun(dir) { const up = dir && dir[2] > 0; sunDir = dir ? (up ? dir : [0, 0, 1]) : [-0.8, -0.42, 0.85]; sun.intensity = dir ? (up ? 2.6 * Math.min(1, dir[2] * 5 + 0.15) : 0) : 2.7; hemi.intensity = dir ? (up ? 2.2 : 0.6) : 2.7; aim(); dirty = true; }
+  /**
+   * The night, drawn by skyview.js over the light setSun gave. dir: unit vector to the moon, or to the sun at dusk. null goes back to the day, where clear (0 to 1)
+   * is how much of a clear day's direct sun comes through the haze: what is lost lights the shadows.
+   */
+  const night = createSkyView({ scene, hemi, sun, fill });
+  function setSky(sky, clear = 1) {
+    dirty = true; dark = !!sky; floor(); if (!sky) { night.set(null); const lost = sun.intensity * (1 - clear); sun.intensity -= lost; hemi.intensity += lost * 0.45; return; }
+    if (sky.dir) { sunDir = sky.dir; aim(); } const c = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3()), r = box.isEmpty() ? 10 : box.getSize(new THREE.Vector3()).length(); night.set({ ...sky, at: { x: c.x, y: c.y, z: land, r: Math.max(30, r * 6) } });
+  }
   /** Plan mode: looking straight down at a level, cut `cut` mm above it. caps: [{ loops, color }] drawn on the cut. */
   function setPlan(on, z = 0, cutZ = 0, caps = [], lines = []) {
     const was = isPlan; isPlan = on; planes = on ? [clip] : []; clip.constant = cutZ * K; top = on ? cutZ : Infinity; clear(G.cap);
     if (on) for (const c of caps) { const sh = shapes(c.loops); if (!sh.length) continue; const m = new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshBasicMaterial({ color: hex(c.color) })); m.position.z = cutZ * K + 0.001; m.scale.setScalar(K); const l = c.loops.flatMap((q) => q.flatMap((p, i) => { const n = q[(i + 1) % q.length]; return [p[0] * K, p[1] * K, 0, n[0] * K, n[1] * K, 0]; })), lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(l, 3)); const e = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: theme.edge })); e.position.z = cutZ * K + 0.004; G.cap.add(m, e); }
     if (on && lines.length) { const l = lines.flatMap((q) => q.pts.flatMap((p, i) => { const n = q.pts[i + 1] || (q.closed ? q.pts[0] : null); return n ? [p[0] * K, p[1] * K, 0, n[0] * K, n[1] * K, 0] : []; })), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(l, 3)); const e = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: theme.edge })); e.position.z = cutZ * K + 0.004; G.cap.add(e); }
     if (on !== was) { cam = on ? ortho : persp; ctl.object = cam; ctl.enableRotate = !on; ctl.screenSpacePanning = true; nav(); if (on) { ortho.up.set(0, 1, 0); } resize(); frame(); }
-    sun.castShadow = !on; ground.visible = !on && !siteKey?.terrain.length && !covered; style(); dirty = true;
+    sun.castShadow = !on; floor(); style(); dirty = true;
   }
   /** Drawings to trace: [{ key, kind:'image', url, corners, z, fade } | { key, kind:'dxf', lines, z, fade }], in mm. In plan they lie just under the cut, so floors do not hide them. */
   const under = new Map(); let underAt = [];
@@ -138,6 +151,6 @@ export function createView(el, { onFrame } = {}) {
   function resize() { const w = el.clientWidth, h = el.clientHeight; if (!w || !h) return; R.setSize(w, h); const up = Math.round(Math.min(52, h * 0.07)); persp.aspect = w / h; persp.setViewOffset(w, h, 0, up, w, h); ortho.setViewOffset(w, h, 0, up, w, h); persp.updateProjectionMatrix(); const H = ortho.top - ortho.bottom; ortho.right = H * w / h / 2; ortho.left = -ortho.right; ortho.updateProjectionMatrix(); dirty = true; }
   function setTheme(t) { theme = THEMES[t]; scene.background = new THREE.Color(theme.bg); scene.fog.color.set(theme.bg); const u = grid.material.uniforms; u.uL.value.set(...theme.line); u.uG.value.set(...theme.glow); ground.material.opacity = t === 'dark' ? 0.42 : 0.17; style(); dirty = true; }
   new ResizeObserver(resize).observe(el); resize(); setTheme('light');
-  (function loop() { requestAnimationFrame(loop); ctl.update(); if (dirty && !document.hidden) { dirty = false; R.render(scene, cam); onFrame?.(); } })();
-  return { setLand, relief, ray: (x, y) => { const r = cast(x, y).ray; return { o: r.origin.clone(), d: r.direction.clone() }; }, el: R.domElement, controls: ctl, setBodies, setPlan, setUnder, setSun, setTheme, pick, onPlane, alongLine, toScreen, mmPerPx, showFace, overlay, frame, look, nav, select(ids) { sel = new Set(ids); style(); dirty = true; }, roof(hide) { hiddenRoof = hide; style(); dirty = true; }, shot() { R.render(scene, cam); return new Promise((ok) => R.domElement.toBlob(ok, 'image/png')); }, get plan() { return isPlan; }, stats: () => ({ calls: R.info.render.calls, triangles: R.info.render.triangles }) };
+  (function loop() { requestAnimationFrame(loop); ctl.update(); if (dirty && !document.hidden) { dirty = false; night.follow(cam); R.render(scene, cam); onFrame?.(); } })();
+  return { setLand, relief, ray: (x, y) => { const r = cast(x, y).ray; return { o: r.origin.clone(), d: r.direction.clone() }; }, el: R.domElement, controls: ctl, setBodies, setPlan, setUnder, setSun, setSky, setTheme, pick, onPlane, alongLine, toScreen, mmPerPx, showFace, overlay, frame, look, nav, select(ids) { sel = new Set(ids); style(); dirty = true; }, roof(hide) { hiddenRoof = hide; style(); dirty = true; }, shot() { R.render(scene, cam); return new Promise((ok) => R.domElement.toBlob(ok, 'image/png')); }, get plan() { return isPlan; }, stats: () => ({ calls: R.info.render.calls, triangles: R.info.render.triangles }) };
 }

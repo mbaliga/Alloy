@@ -116,6 +116,10 @@ Build now knows the plot it stands on. The site is kept in one format shared wit
 
 **Not there yet.** Steps and ramps up to a raised floor, retaining walls, changed ground levels on the plot, city rule sets, and rain and drains, which come next.
 
+## The night (25 Dec 2026)
+
+The sun page is now **Sky**. It adds moonlight, starlight, haze and city light: how much reaches the ground and each window, with shadows in the 3D view. The models, what each was checked against, and what could come next are in [ALLOY_SKY.md](ALLOY_SKY.md).
+
 ## Stages after that
 
 | Stage | What it adds | Done when |
