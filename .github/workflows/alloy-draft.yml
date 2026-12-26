@@ -1,0 +1,52 @@
+name: Alloy Draft (precision 2D)
+
+# draft/ bundles packages/doc (the document base), packages/pwa (keeping the drawing on the device), packages/core/src/tokens.js
+# with packages/tokens, and takes its logo from forge/brand.
+on:
+  push:
+    branches: [main]
+    paths: ['draft/**', 'packages/doc/**', 'packages/pwa/**', 'packages/core/src/tokens.js', 'packages/tokens/**', 'forge/brand/**', '.github/workflows/alloy-draft.yml']
+  pull_request:
+    paths: ['draft/**', 'packages/doc/**', 'packages/pwa/**', 'packages/core/src/tokens.js', 'packages/tokens/**', 'forge/brand/**', '.github/workflows/alloy-draft.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alloy-draft-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: draft
+
+jobs:
+  test:
+    name: Canvas, rulers, guides, units and browser checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: draft/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Install Playwright and select the runner's Chrome
+        run: |
+          tools_dir="$RUNNER_TEMP/playwright"
+          npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
+          printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
+      - run: npm run test:ui -- --shots "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alloy-draft-page
+          retention-days: 5
+          path: |
+            ${{ runner.temp }}/shots
+            draft/dist
