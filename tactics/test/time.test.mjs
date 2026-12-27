@@ -1,4 +1,4 @@
-import test from 'node:test'; import assert from 'node:assert/strict'; import { WALK, walkTime, driveTime, pandolf, passTime, climbSpeed } from '../src/time.js';
+import test from 'node:test'; import assert from 'node:assert/strict'; import { WALK, walkTime, driveTime, pandolf, passTime, climbSpeed, air } from '../src/time.js';
 const near = (a, b, e) => assert.ok(Math.abs(a - b) <= e, `${a} is not ${b}`), kmh = (k, s, o) => WALK[k].speed(s, o) * 3.6;
 test('Tobler: 5.04 km/h on the level, 6 km/h at 5 % down', () => { near(kmh('tobler', 0), 5.037, 0.001); near(kmh('tobler', -0.05), 6, 1e-9); });
 test('Naismith: 5 km and 600 m up take two hours; Langmuir: 300 m down a gentle hill saves ten minutes, a steep one costs ten', () => { near(walkTime('naismith', 5000, 600), 7200, 1); const d = 300 / Math.tan(8 * Math.PI / 180), f = d / (5 / 3.6); near(walkTime('naismith', d, -300), f - 600, 1); const e = 300 / Math.tan(20 * Math.PI / 180); near(walkTime('naismith', e, -300), e / (5 / 3.6) + 600, 1); });
@@ -6,3 +6,6 @@ test('Pandolf: the speed found really costs the effort held, and weight and slop
 test('nobody walks on water or up a cliff', () => { assert.equal(walkTime('tobler', 100, 0, 'water'), Infinity); assert.equal(walkTime('tobler', 100, 130), Infinity); });
 test('a lorry slows for a hairpin and a climb', () => { const flat = driveTime('bends', 'primary', 100, 0), pin = driveTime('bends', 'primary', 100, 0, 12), hill = driveTime('bends', 'primary', 100, 8); near(flat, 8, 0.01); assert.ok(pin > flat * 2 && hill > flat * 1.2); near(driveTime('road', 'primary', 100, 8, 12), 8, 0.01); near(climbSpeed(0.08, 7) * 3.6, 27, 0.1); });
 test('a column of 20 at 50 m gaps passes a point in 114 s at 36 km/h', () => near(passTime(20, 50, 10), 114, 0.01));
+test('thin air: 71 % of sea level at 4,300 m, as measured in Ladakh, and every way but the steady pace slows by it', () => {
+  near(air(4300), 0.708, 0.005); near(air(0), 1, 0.002); assert.ok(air(6000) < air(4000)); near(walkTime('tobler', 1000, 0, 'path', { high: 4300 }) / walkTime('tobler', 1000, 0), 1 / air(4300), 1e-9);
+  const low = walkTime('load', 1000, 80, 'path', { load: 20, high: 0 }), high = walkTime('load', 1000, 80, 'path', { load: 20, high: 4300 }); assert.ok(high > low * 1.3 && high < low * 1.8, `${high / low}`); assert.equal(walkTime('steady', 1000, 0, 'path', { high: 5000 }), walkTime('steady', 1000, 0)); });

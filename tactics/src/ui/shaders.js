@@ -51,19 +51,19 @@ void main(){
     float d = clamp((vH - uFloor) / max(uRange.y - uFloor, 1.), 0., 1.), k = clamp((vH - uFloor) / ((uRange.x - uFloor) + 1.), 0., 1.); bool dk = L == 1; vec3 b = dk ? uSolid * .72 : L == 3 ? vec3(.33,.35,.34) : vec3(.80,.79,.75);
     c = b * (.9 + .2 * d); float a = iso(vH, uStep * 5., .7); c = mix(c, dk ? vec3(.62,.86,.76) : L == 3 ? vec3(.7) : vec3(.45,.38,.32), a * .45); outC = vec4(c + uAcc * front(vP) * .6, smoothstep(0., .9, k)); return; }
   vec3 g = ground(vP); float h = g.x, slope = length(g.yz); vec3 n = normalize(vec3(-g.yz * uEx * 1.25, 1.)); float lam = max(dot(n, vec3(-.52,.52,.678)), 0.) / .678;
-  vec4 cov = texture(tC, uv); vec3 m1 = texture(tM1, uv).rgb, m2 = texture(tM2, uv).rgb; float wood = smoothstep(.4,.6,cov.r) * uL[6], crop = smoothstep(.45,.65,cov.g) * uL[6], built = smoothstep(.4,.7,cov.b) * uL[6], wet = smoothstep(.4,.6,m2.r) * uL[4], park = smoothstep(.3,.7,m2.b) * uL[6] * (1. - wood);
+  vec4 cov = texture(tC, uv); vec3 m1 = texture(tM1, uv).rgb, m2 = texture(tM2, uv).rgb; float wood = smoothstep(.4,.6,cov.r) * uL[6], crop = smoothstep(.45,.65,cov.g) * uL[6], built = smoothstep(.4,.7,cov.b) * uL[6], snow = smoothstep(.35,.7,cov.a) * uL[6], wet = smoothstep(.4,.6,m2.r) * uL[4], park = smoothstep(.3,.7,m2.b) * uL[6] * (1. - wood);
   float main_ = smoothstep(.12,.62,m1.r) * uL[1], small_ = smoothstep(.12,.7,m1.g) * uL[2], path = smoothstep(.12,.7,m1.b) * uL[3], rail = smoothstep(.15,.6,m2.g) * uL[5];
   float thin = uL[0] * iso(h, uStep, .55) * (1. - wet), thick = uL[0] * iso(h, uStep * 5., .75) * (1. - wet); float tx = px * 9.;
   float relief = mix(1., clamp(lam, .45, 1.18), uL[7]);
   if (L == 0) {
-    c = paper; c = mix(c, vec3(.935,.918,.885), built); c = mix(c, vec3(.88,.915,.86), max(wood, park * .8)); c = mix(c, c * mix(vec3(.795,.835,.84), vec3(1.05,1.045,1.02), smoothstep(.35, 1.12, lam)), uL[7]);
+    c = paper; c = mix(c, vec3(.935,.918,.885), built); c = mix(c, vec3(.88,.915,.86), max(wood, park * .8)); c = mix(c, vec3(.965,.985,1.02), snow); c = mix(c, c * mix(vec3(.795,.835,.84), vec3(1.05,1.045,1.02), smoothstep(.35, 1.12, lam)), uL[7]);
     c = mix(c, vec3(.36,.50,.38), dotTex(vP, tx * .8, .2) * wood * .42); c = mix(c, vec3(.55,.50,.36), hatchTex(vP.x + vP.y, tx * 1.5, .05) * crop * .30);
     c = mix(c, vec3(.62,.44,.31), thin * .40); c = mix(c, vec3(.60,.40,.27), thick * .62);
     vec3 w = vec3(.765,.858,.878); w = mix(w, vec3(.40,.60,.66), hatchTex(vP.y, tx, .055) * .55); c = mix(c, w, wet);
     c = mix(c, vec3(.42,.44,.42), path * .55 * step(.42, fract((vP.x + vP.y) / (px * 7.)))); c = mix(c, vec3(.46,.49,.50), small_ * .62); c = mix(c, vec3(.13,.19,.21), main_ * .88); c = mix(c, vec3(.13,.19,.21), rail * .8 * step(.4, fract((vP.x - vP.y) / (px * 9.))));
   } else if (L == 1) {
     vec3 li = mix(uSolid, vec3(.80,1.,.90), .62), hi = mix(uSolid, vec3(.90,1.,.95), .9); float up = clamp((h - uRange.x) / (uRange.y - uRange.x), 0., 1.);
-    c = uSolid * (.93 + .30 * up) * mix(1., relief, .34); c = mix(c, c * 1.12, built * .8); c = mix(c, li, dotTex(vP, tx * .9, .13) * wood * .26);
+    c = uSolid * (.93 + .30 * up) * mix(1., relief, .34); c = mix(c, c * 1.12, built * .8); c = mix(c, li, snow * .16); c = mix(c, li, dotTex(vP, tx * .9, .13) * wood * .26);
     float soft = uL[0] * iso(h, uStep * 5., 3.2) * (1. - wet); c = mix(c, li, thin * (.30 + .25 * up)); c = mix(c, li, soft * .16); c = mix(c, hi, thick * (.62 + .3 * up));
     vec3 w = uSolid * .58; w = mix(w, li, hatchTex(vP.y, tx, .045) * .32); c = mix(c, w, wet);
     c = mix(c, li, path * .4 * step(.42, fract((vP.x + vP.y) / (px * 7.)))); c = mix(c, vec3(.86,.93,.88), small_ * .40); c = mix(c, vec3(1.,.93,.78), main_ * .95); c = mix(c, vec3(1.), rail * .6 * step(.4, fract((vP.x - vP.y) / (px * 9.))));
