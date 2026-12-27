@@ -12,7 +12,7 @@ export class World {
   constructor(area, { maxTex = 4096, small = false } = {}) {
     this.area = area; this.scene = new THREE.Scene(); this.small = small; const { W, H, nx, ny, step } = area, city = W < 8000; this.city = city;
     this.exag = city ? 2 : 1.6; this.contour = city ? 5 : 20; this.cell = city ? 16 : 120; this.block = city ? 4 : 40; this.floor = area.lo - (area.hi - area.lo) * (city ? 0.55 : 0.22);
-    const mpx = Math.min(maxTex, city ? 4096 : 4096), size = [mpx, Math.round((mpx * H) / W)];
+    const mpx = maxTex, size = [mpx, Math.round((mpx * H) / W)];
     const [m1, m2] = this.masks(size), zt = dataTex(area.z, nx, ny, THREE.RedFormat, THREE.FloatType), cv = new Uint8Array(nx * ny * 4); area.cover.forEach((c, i) => { const k = COVER[c]; cv[i * 4] = k === 'wood' ? 255 : 0; cv[i * 4 + 1] = k === 'crop' ? 255 : 0; cv[i * 4 + 2] = k === 'built' ? 255 : 0; cv[i * 4 + 3] = 255; });
     const pic = new THREE.Texture(); pic.colorSpace = THREE.NoColorSpace; pic.flipY = true; const img = new Image(); img.onload = () => { pic.image = img; pic.needsUpdate = true; this.onchange?.(); }; img.src = area.picture;
     this.noWave = dataTex(new Float32Array([1e9]), 1, 1, THREE.RedFormat, THREE.FloatType); this.marksData = new Uint8Array(256 * 256 * 4);
@@ -28,7 +28,7 @@ export class World {
     roads(g1, '#f00', a.roads.filter((r) => MAIN[r.k]), (r) => ({ motorway: 20, trunk: 18, primary: 15, secondary: 12, tertiary: 9 })[r.k] * (r.l ? 0.6 : 1) * (this.city ? 0.75 : 1.5)); roads(g1, '#0f0', a.roads.filter((r) => !MAIN[r.k] && !PATH[r.k]), (r) => (r.s ? 3.5 : 5)); roads(g1, '#00f', a.roads.filter((r) => PATH[r.k]), () => 3);
     g2.fillStyle = '#f00'; g2.globalCompositeOperation = 'lighten'; g2.beginPath(); for (const q of a.water) { trace(g2, q.p); g2.closePath(); } g2.fill('nonzero'); roads(g2, '#f00', a.streams, (r) => (r.k === 'river' ? 14 : 4)); roads(g2, '#0f0', a.rails.filter((r) => !r.u), () => 4);
     g2.fillStyle = '#00f'; g2.beginPath(); for (const q of a.areas) if (/park|garden|grass|pitch|wood|recreation|cemetery|playground/.test(q.k)) { trace(g2, q.p); g2.closePath(); } g2.fill('nonzero');
-    return [c1, c2].map((c) => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.NoColorSpace; t.format = THREE.RGBAFormat; t.anisotropy = 8; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t; });
+    return [c1, c2].map((c) => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.NoColorSpace; t.format = THREE.RGBAFormat; t.anisotropy = 8; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.onUpdate = () => { t.onUpdate = null; setTimeout(() => { c.width = c.height = 1; }, 0); }; return t; }); // the drawing surface is given back once the graphics card has it: tablets allow a page little of that memory
   }
   makeGround() {
     const { nx, ny, step, z } = this.area, n = nx * ny, P = new Float32Array(n * 3), S = new Float32Array(n); for (let j = 0, k = 0; j < ny; j++) for (let i = 0; i < nx; i++, k++) { P[k * 3] = i * step; P[k * 3 + 1] = j * step; P[k * 3 + 2] = z[k]; }

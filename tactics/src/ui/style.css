@@ -54,3 +54,5 @@ footer button{padding:0 11px;font-size:13px}#views button{padding:0 9px}#clock{b
 @media(max-height:520px){#tools{bottom:auto;top:calc(8px + var(--st))}#card{left:auto;width:330px;top:8px;max-height:none}.carded footer{visibility:visible}}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition-duration:.01s!important}}
 #clock .ib{flex:none}#views button{min-width:44px;justify-content:center}
+@media(max-width:480px){footer{gap:4px}footer button{padding:0 9px}#views button{min-width:42px;padding:0 6px}#clock .top b{min-width:62px;font-size:14px}#clock{padding:6px 8px 8px}.multi #place{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}.lg{display:none}}
+@media(max-width:480px){#caps button i{display:none}}

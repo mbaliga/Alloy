@@ -5,7 +5,8 @@
   python3 tools/make-area.py /tmp/pack west,south,east,north areas/name.json "Name" "State" SENTINEL_SCENE
 
 Needs rasterio, numpy and Pillow. Heights: Copernicus DEM GLO-30. Ground cover: ESA WorldCover 2021. Picture: Sentinel-2.
-Land marked as military in the map data is dropped here and never reaches the app, and so are the names that belong to it.
+India's list of negative attributes (Department of Science and Technology, items 29 to 51) forbids naming or describing military
+places on a map. So an area that touches land marked as military is refused: choose a box beside it. Names that sound military are dropped.
 """
 import base64, glob, io, json, math, os, re, sys
 import numpy as np, rasterio
@@ -15,6 +16,8 @@ from rasterio.transform import from_origin
 
 pack, box, out, name, state, scene = sys.argv[1:7]
 W, S, E, N = map(float, box.split(','))
+bad = [b for b in json.load(open(pack + '/military.json')) if b[0] < E and b[2] > W and b[1] < N and b[3] > S]
+if bad: sys.exit(f'This box touches {len(bad)} piece(s) of land marked as military. Choose a box that leaves them out.')
 zone = int((W + 180) // 6) + 1; epsg = 32600 + zone; crs = f'EPSG:{epsg}'
 STEP = float(os.environ.get('STEP', 30))
 to = lambda lon, lat: transform('EPSG:4326', crs, lon, lat)
@@ -52,7 +55,7 @@ rgb = grid([f'https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-c
 buf = io.BytesIO(); Image.fromarray(np.moveaxis(rgb, 0, 2)).save(buf, 'JPEG', quality=80, optimize=True)
 print('heights', nx, 'x', ny, round(float(z.min())), 'to', round(float(z.max())), 'm; picture', rgb.shape, len(buf.getvalue()) // 1024, 'KB; cover', dict(zip(*[v.tolist() for v in np.unique(cov, return_counts=True)])))
 
-MIL = re.compile(r'military|cantonment|defence|defense|\bdrdo\b|army|air ?force|naval|\bcrpf\b|\bcisf\b|\bbsf\b|\bitbp\b|artillery|regiment|ordnance|jail|prison|police', re.I)
+MIL = re.compile(r'military|cantonment|defence|defense|\bdrdo\b|army|air ?force|naval|\bcrpf\b|\bcisf\b|\bbsf\b|\bitbp\b|artillery|regiment|ordnance|jail|prison|police|petrol|\boil\b|explosive|radar|atomic|nuclear', re.I)
 ways, builds, nodes = {}, [], []
 for f in sorted(glob.glob(pack + '/ground-*.json')):
     c = json.load(open(f))

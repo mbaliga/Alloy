@@ -8,10 +8,10 @@
     }
   },
   {
-    "id": "hyderabad", "name": "Hyderabad, Banjara Hills", "about": "Telangana. 33,000 buildings, low hills and the edge of Hussain Sagar. 6 by 4 km",
+    "id": "hyderabad", "name": "Hyderabad, Banjara Hills", "about": "Telangana. 29,000 buildings, low hills and the edge of Hussain Sagar. 6 by 4 km",
     "exercise": {
-      "marks": [["stores", "Stores", 4700, 1500, 1], ["meet", "Meeting point", 1500, 2900, 0], ["aid", "Aid post", 2600, 900, 1]],
-      "moves": [["Supply column", "truck", "bends", [5000, 1300], [700, 3300], 10], ["Light vehicle", "light", "bends", [2600, 700], [4300, 3700], 20]]
+      "marks": [["stores", "Stores", 4700, 950, 1], ["meet", "Meeting point", 1500, 2350, 0], ["aid", "Aid post", 2600, 420, 1]],
+      "moves": [["Supply column", "truck", "bends", [5000, 750], [700, 2750], 10], ["Light vehicle", "light", "bends", [2600, 250], [4300, 3150], 20]]
     }
   }
 ]
