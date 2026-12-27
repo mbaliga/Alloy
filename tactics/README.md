@@ -31,6 +31,10 @@ PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome npm run test:ui
 ## A real place
 
 ```
+node ../plan/tools/make-city.mjs "Pangong" IN 78.15,33.78,78.55,34.12 /tmp/lake
+node tools/names.mjs /tmp/lake 78.15,33.78,78.55,34.12
+LEAVE='Chartse|Marsimik' python3 tools/make-area.py /tmp/lake 78.29,33.87,78.475,34.045 areas/pangong.json "Pangong Tso" "Ladakh" S2B_44SKC_20261005_0_L2A
+
 node ../plan/tools/make-city.mjs "Panchgani" IN 73.725,17.865,73.905,18.005 /tmp/pack
 node tools/names.mjs /tmp/pack 73.725,17.865,73.905,18.005
 SMALLEST=70 python3 tools/make-area.py /tmp/pack 73.728,17.868,73.902,18.002 areas/panchgani.json "Panchgani and Wai" "Maharashtra" S2C_43QCV_20251114_0_L2A
@@ -40,7 +44,7 @@ node tools/names.mjs /tmp/city 78.42,17.40,78.48,17.445
 CITY=1 SMALLEST=25 PIC=5 STEP=20 python3 tools/make-area.py /tmp/city 78.422,17.4065,78.478,17.443 areas/hyderabad.json "Hyderabad, Banjara Hills" "Telangana" S2C_44QKE_20251118_0_L2A
 ```
 
-The last word is a Sentinel-2 picture with no cloud. Add the place to `areas.json`. Area files are map data under their own licences and never go in this repository. A box that touches land marked as military is refused.
+The last word is a Sentinel-2 picture with no cloud. Add the place to `areas.json`. Area files are map data under their own licences and never go in this repository. A box that touches land marked as military is refused, and so is one that a border or a disputed line crosses. Within 25 km of such a line only what is plainly civilian is kept: see the law part of the plan.
 
 ## What leaves the browser
 

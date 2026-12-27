@@ -7,6 +7,10 @@
 Needs rasterio, numpy and Pillow. Heights: Copernicus DEM GLO-30. Ground cover: ESA WorldCover 2021. Picture: Sentinel-2.
 India's list of negative attributes (Department of Science and Technology, items 29 to 51) forbids naming or describing military
 places on a map. So an area that touches land marked as military is refused: choose a box beside it. Names that sound military are dropped.
+Near a border (items 47 to 51: within 25 km of the International Boundary, the Line of Control or the Line of Actual Control) the same list also
+covers roads, tracks, bridges and water works of the forces. The open map does not say which those are, so there this keeps only what is plainly
+civilian: named roads, lanes and buildings close to a named village, and no bridge, tunnel, canal or ditch. LEAVE names roads to drop as well.
+A box that a border or a disputed line crosses is refused, and no such line is ever kept or drawn.
 """
 import base64, glob, io, json, math, os, re, sys
 import numpy as np, rasterio
@@ -18,6 +22,20 @@ pack, box, out, name, state, scene = sys.argv[1:7]
 W, S, E, N = map(float, box.split(','))
 bad = [b for b in json.load(open(pack + '/military.json')) if b[0] < E and b[2] > W and b[1] < N and b[3] > S]
 if bad: sys.exit(f'This box touches {len(bad)} piece(s) of land marked as military. Choose a box that leaves them out.')
+def away(lines):
+    """Kilometres from the box to the nearest mapped border or disputed line."""
+    k = 111.32 * math.cos(math.radians((S + N) / 2)); best = 1e9
+    for l in lines:
+        for (ax, ay), (bx, by) in zip(l, l[1:]):
+            m = max(1, math.ceil(math.hypot((bx - ax) * k, (by - ay) * 111.32)))
+            for i in range(m + 1):
+                f = i / m; x, y = ax + (bx - ax) * f, ay + (by - ay) * f
+                best = min(best, math.hypot(max(W - x, 0, x - E) * k, max(S - y, 0, y - N) * 111.32))
+    return best
+line_km = away(json.load(open(pack + '/border.json')))
+if line_km < 5: sys.exit('A border or a disputed line runs through this box or beside it. Move the box.')
+BORDER = line_km < 30        # the list says 25 km; the open map's line may be a few kilometres off
+if BORDER: print(f'{line_km:.1f} km from the nearest border or disputed line: keeping only what is plainly civilian')
 zone = int((W + 180) // 6) + 1; epsg = 32600 + zone; crs = f'EPSG:{epsg}'
 STEP = float(os.environ.get('STEP', 30))
 to = lambda lon, lat: transform('EPSG:4326', crs, lon, lat)
@@ -99,8 +117,17 @@ def clip(ring):
         if len(ring) < 3: return None
     return ring
 roads, rails, water, streams, areas, places, blds = [], [], [], [], [], [], []
+homes = [[(X[0] - x0) * 10, (Y[0] - y0) * 10] for l in json.load(open(pack + '/names.json')) if l['k'] in ('city', 'town', 'village', 'hamlet', 'suburb') and not MIL.search(l['n']) for X, Y in [to([l['c'][0]], [l['c'][1]])]]
+NEAR, LEAVE = float(os.environ.get('NEAR', 500)) * 10, re.compile(os.environ.get('LEAVE') or r'(?!)', re.I); left = {'roads': 0, 'buildings': 0}
+homely = lambda p: any(math.hypot(p[0] - h[0], p[1] - h[1]) < NEAR for h in homes)
 for t, p in ways.values():
     n = t.get('name'); n = None if n and MIL.search(n) else n
+    if BORDER and 'highway' in t:
+        t = {k: v for k, v in t.items() if k not in ('bridge', 'tunnel')}; q = line(p); public = n is not None
+        if t['highway'] == 'service' or (n and LEAVE.search(n)) or not (public or all(map(homely, q))): left['roads'] += any(map(inside, q)); continue
+        if t['highway'] not in ('trunk', 'primary', 'secondary'): n = None        # the open map's spelling of small roads is not official
+    if BORDER and t.get('waterway') in ('canal', 'ditch', 'drain', 'dam', 'weir'): continue
+    if BORDER and t.get('landuse') in ('industrial', 'commercial'): continue
     if 'highway' in t:
         link = t['highway'].endswith('_link')
         for r in runs(line(p)):
@@ -127,6 +154,7 @@ for b in builds:
     if n and MIL.search(n): t = {k: v for k, v in t.items() if k != 'name'}
     r = line(p)
     if len(r) < 3 or not all(map(inside, r)): continue
+    if BORDER and not homely(r[0]): left['buildings'] += 1; continue
     h = t.get('height') or (t['building:levels'] * 3.2 if t.get('building:levels') else 0)
     blds.append([round(float(h) * 10), delta(r)] + ([t['name']] if t.get('name') else []))
 seen = set()
@@ -147,12 +175,15 @@ def points(d):
     for i in range(0, len(d), 2): a += d[i]; b += d[i + 1]; o.append([a, b])
     return o
 blds = sorted((b for b in blds if len(b) > 2 or size(points(b[1])) >= MIN), key=lambda b: -size(points(b[1])))   # largest first, so that a busy screen can stop early
+z0 = int(z.min())       # heights are kept above this: a tenth of a metre in two bytes only reaches 3,276 m
+if z.max() - z0 > 3276: sys.exit('More than 3,276 m between the lowest and the highest point. Choose a smaller box.')
 rel = json.load(open(pack + '/pack.json'))['date']
 o = {'format': 'alloy-area', 'version': 1, 'name': name, 'state': state, 'epsg': epsg, 'x0': x0, 'y0': y0, 'step': STEP, 'nx': nx, 'ny': ny,
-     'z': b64((np.round(z[::-1] * 10)).astype('<i2').tobytes()), 'cover': b64(cov[::-1].astype('uint8').tobytes()), 'picture': 'data:image/jpeg;base64,' + b64(buf.getvalue()), 'pictureDate': f'{y}-{m}-{d}',
+     'z0': z0, 'z': b64((np.round((z[::-1] - z0) * 10)).astype('<i2').tobytes()), 'cover': b64(cov[::-1].astype('uint8').tobytes()), 'picture': 'data:image/jpeg;base64,' + b64(buf.getvalue()), 'pictureDate': f'{y}-{m}-{d}',
      'roads': roads, 'rails': rails, 'water': water, 'streams': streams, 'areas': areas, 'buildings': blds, 'places': places,
      'credit': [f'Streets, buildings, water and names: © OpenStreetMap contributors, Overture Maps Foundation, Google, Microsoft, {rel}. Open Database License 1.0',
                 'Heights: produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved',
                 'Ground cover: © ESA WorldCover project 2021, contains modified Copernicus Sentinel data, CC BY 4.0', f'Picture: contains modified Copernicus Sentinel data {y}']}
 os.makedirs(os.path.dirname(out) or '.', exist_ok=True); open(out, 'w').write(json.dumps(o, separators=(',', ':'), ensure_ascii=False))
 print(out, round(os.path.getsize(out) / 1e6, 2), 'MB', {k: len(o[k]) for k in ('roads', 'rails', 'water', 'streams', 'areas', 'buildings', 'places')})
+if BORDER: print('left out near the border:', left)

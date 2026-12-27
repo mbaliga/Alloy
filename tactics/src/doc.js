@@ -2,7 +2,7 @@
 const copy = (o) => JSON.parse(JSON.stringify(o)), KEY = 'alloy.tactics.1';
 export const empty = () => ({ format: 'alloy-tactics', version: 1, places: {}, calls: [] });
 export class Doc {
-  constructor(store) { this.store = store; this.d = empty(); this.back = []; this.fore = []; this.on = () => {}; try { const s = store && JSON.parse(store.getItem(KEY)); if (s?.format === 'alloy-tactics') { this.d = s; this.found = true; } } catch { /* start fresh */ } }
+  constructor(store) { this.store = store; this.d = empty(); this.back = []; this.fore = []; this.on = () => {}; this.had = new Set(); try { const s = store && JSON.parse(store.getItem(KEY)); if (s?.format === 'alloy-tactics') { this.d = s; this.had = new Set(Object.keys(s.places)); } } catch { /* start fresh */ } }
   at(id) { return (this.d.places[id] ||= { marks: [], moves: [], shut: [] }); }
   /** Every change goes through here: it can be undone, and it is saved. */
   act(name, f) { this.back.push([name, copy(this.d)]); if (this.back.length > 60) this.back.shift(); this.fore = []; f(this.d); this.keep(); this.on(name); }

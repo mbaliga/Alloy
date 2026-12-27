@@ -13,7 +13,7 @@ Planning tools for forces are hard to read and need specialists. Games and films
 
 ## What it does not do
 
-It is for maps, ground, movement and working together: relief work, exercises, supply, getting people somewhere. **No weapons, ranges, effects, targets, strike planning, lines of fire or ways to stay hidden.** The exercise it opens with is invented and is about flood relief.
+It is for maps, ground, movement and working together: relief work, exercises, supply, getting people somewhere. **No weapons, ranges, effects, targets, strike planning, lines of fire or ways to stay hidden.** The exercise it opens with is invented: walkers snowed in above a lake in Ladakh.
 
 What can be seen from a point is left out too, although it helps with radio, because it serves other uses as well. That is a decision to take on purpose, not by drift.
 
@@ -21,13 +21,13 @@ What can be seen from a point is left out too, although it helps with radio, bec
 
 | Asked for | In it |
 | --- | --- |
-| 3D buildings and ground | 18 by 15 km round Panchgani and Wai, and 6 by 4 km of Hyderabad with 29,000 buildings |
+| 3D buildings and ground | 17 by 19 km at the western end of Pangong Tso in Ladakh, which it opens on; 6 by 4 km of Hyderabad with 29,000 buildings; 18 by 15 km round Panchgani and Wai |
 | Light, dark, voxels | Light paper map; one solid colour with contour lines, in four colours; blocks in three sizes. Satellite picture as a fourth |
 | Building markers | Nine kinds, on a building or on the ground. The building takes the mark's colour |
 | Game-like movement | The ground rises, a new look sweeps across, a search spreads, a route draws itself, marks drop, columns move, short blips. All of it stops for people who ask their device for less motion |
 | Same place in four views | Four looks, the last from above, or one look from four sides |
 | Two places at once | Side by side, each with its own look, on one clock |
-| All map layers | Fifteen: contours, shading, height tint, steep slopes, satellite, kilometre grid, main roads, small roads, paths, railways, water, buildings, trees and fields, names, hospitals and schools |
+| All map layers | Fifteen: contours, shading, height tint, steep slopes, satellite, kilometre grid, main roads, small roads, paths, railways, water, buildings, ground cover, names, hospitals and schools |
 | Ways to find a route | Six, below. "Race them" runs four at once |
 | Ways to estimate time | Seven: three for vehicles, four on foot |
 
@@ -58,14 +58,20 @@ The first four give the same cost in every test. Madhav saw a video about these 
 | With a load | Pandolf, Givoni and Goldman, 1977 | The formula holds. Downhill counts as level |
 | Steady pace | 4 km/h | |
 
-How much trees, scrub or fields slow a walker is Alloy's own working value. **No time has been checked against a real march or a real drive.** That is the first thing a serious user will ask for.
+How much trees, scrub or fields slow a walker is Alloy's own working value. 
+**Thin air.** Walking times slow with height, for people who are used to it: `99.9 − 1.90 h − 1.12 h²` per cent of the strength at sea level, `h` in kilometres ([Bassett and others 1999](https://pubmed.ncbi.nlm.nih.gov/10589872/), [the formula as given here](https://www.trainingpeaks.com/blog/the-effect-of-racing-at-altitude/)). It gives 71 % at 4,300 m. Twelve Indian soldiers measured at Tangtse, 4,300 m, a valley away from the lake, had 70.8 % ([Chatterjee and others 2017](https://doi.org/10.1186/s40779-017-0113-x)). The formula comes from trained athletes and was read at second hand. That strength lost is pace lost, one for one, is Alloy's own simplification; with a load, the effort is lowered and the speed worked out from it. Newcomers, cold, wind and rests are not counted, and nor is the power engines lose. A steady pace ignores height, and says so.
+
+**No time has been checked against a real march or a real drive.** That is the first thing a serious user will ask for.
 
 ## The law on maps of India
 
 A reading of published rules, not legal advice.
 
-- **India's outline.** Publishing a map of India that does not match the Survey of India's is an offence, with up to six months in prison, a fine or both ([Criminal Law Amendment Act 1961, section 2](https://www.mahapolice.gov.in/uploads/acts_rules/TheCriminalLawAmendmentAct,1961.pdf)). The Survey's own boundary files are [the standard to use](https://dst.gov.in/sites/default/files/Final%20Approved%20Guidelines%20on%20Geospatial%20Data.pdf). **Tactics draws no boundary at all**, and neither area is near one. Plan's code draws only ward boundaries. OpenStreetMap draws India's outline differently, so any country map added later must use the Survey's file.
+- **India's outline.** Publishing a map of India that does not match the Survey of India's is an offence, with up to six months in prison, a fine or both ([Criminal Law Amendment Act 1961, section 2](https://www.mahapolice.gov.in/uploads/acts_rules/TheCriminalLawAmendmentAct,1961.pdf)). The Survey's own boundary files are [the standard to use](https://dst.gov.in/sites/default/files/Final%20Approved%20Guidelines%20on%20Geospatial%20Data.pdf). **Tactics draws no boundary at all**, and says nothing about where one runs. A box that a border or a disputed line crosses is refused. Pangong's is 16.5 km from the nearest such line on the open map. Plan's code draws only ward boundaries. OpenStreetMap draws India's outline differently, so any country map added later must use the Survey's file.
 - **Military places.** India's [list of negative attributes](https://dst.gov.in/sites/default/files/Final%20List%20of%20Negative%20Attributes.pdf) (items 29 to 51) forbids naming military installations on a map or attaching any detail to their shape. OpenStreetMap does hold such places. `tools/make-area.py` refuses a box that touches land marked as military, and drops names that sound military. It did refuse the first box for Hyderabad, which was then moved. **Plan and Build do not filter this yet.**
+- **Near a border.** The [2021 guidelines](https://dst.gov.in/sites/default/files/Final%20Approved%20Guidelines%20on%20Geospatial%20Data.pdf) say there is no list of forbidden areas, and set no wider rule for border country. The list of attributes does: items 47 to 51 add water works, bridges, roads and tracks of the forces **within 25 km of the International Boundary, the Line of Control or the Line of Actual Control**. Pangong is inside that. The open map does not say which roads or huts belong to the forces, so `make-area.py` there keeps only named roads, and lanes and buildings within 500 m of a named village. It drops service roads, bridges, tunnels, canals and the names of small roads. Two roads that run on towards the line are left out by name. In all, 77 stretches of road and 590 buildings were left out. The satellite picture is the public one and is not altered.
+- **Frontier areas can be notified.** Under section 3 of the same 1961 act the Government can name an area next to the frontier, where harmful reports are an offence and entry needs a permit. Whether one covers Pangong was not checked. It matters to anyone who takes this there, not to a map with an invented rescue on it.
+- **Names.** Place names are the open map's, in Latin letters, and "Ladakh" is the union territory. They have not been checked against Survey of India sheets.
 - **What a user marks is another matter.** A plan with real posts in it is exactly what the list covers. It must stay on the owner's machines. Tactics keeps it in the browser and sends it nowhere.
 - **Fine detail.** Data better than 1 m across or 3 m in height may be made and held only by Indian entities and only on machines in India. Today's heights and pictures are far coarser. A client's own survey may not be.
 

@@ -5,15 +5,15 @@ import { GROUND_V, GROUND_F, VOX_V, VOX_F, BUILD_V, BUILD_F, LINE_V, LINE_F, SPA
 const f32 = (a, n) => new THREE.BufferAttribute(a, n), raw = (v, f, u, o = {}) => new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: v, fragmentShader: f, uniforms: u, ...o });
 const dataTex = (d, w, h, format, type, filter = THREE.NearestFilter) => { const t = new THREE.DataTexture(d, w, h, format, type); t.minFilter = t.magFilter = filter; t.unpackAlignment = 1; t.needsUpdate = true; return t; };
 const MAIN = { motorway: 1, trunk: 1, primary: 1, secondary: 1, tertiary: 1 }, PATH = { path: 1, footway: 1, steps: 1, track: 1, pedestrian: 1, cycleway: 1 };
-const hex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16)); const VOX = { wood: hex('#8aa983'), scrub: hex('#b2bb90'), grass: hex('#cdcda0'), crop: hex('#ddd0a0'), built: hex('#e6dccb'), bare: hex('#d2bd9d'), water: hex('#8dbbc7'), marsh: hex('#a9c0a4'), path: hex('#f7f2e6'), house: [hex('#f6efe4'), hex('#eec9a8'), hex('#e3a98b'), hex('#d8dfe0'), hex('#f0dca6')] };
+const hex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16)); const VOX = { wood: hex('#8aa983'), scrub: hex('#b2bb90'), grass: hex('#cdcda0'), crop: hex('#ddd0a0'), built: hex('#e6dccb'), bare: hex('#d2bd9d'), snow: hex('#f3f7fa'), water: hex('#8dbbc7'), marsh: hex('#a9c0a4'), path: hex('#f7f2e6'), house: [hex('#f6efe4'), hex('#eec9a8'), hex('#e3a98b'), hex('#d8dfe0'), hex('#f0dca6')] };
 export const ACC = { light: [0.04, 0.6, 0.5], glow: [0.56, 0.94, 0.77] };
 
 export class World {
   constructor(area, { maxTex = 4096, small = false } = {}) {
     this.area = area; this.scene = new THREE.Scene(); this.small = small; const { W, H, nx, ny, step } = area, city = W < 8000; this.city = city;
-    this.exag = city ? 2 : 1.6; this.contour = city ? 5 : 20; this.cell = city ? 16 : 120; this.block = city ? 4 : 40; this.floor = area.lo - (area.hi - area.lo) * (city ? 0.55 : 0.22);
+    this.exag = city ? 2 : area.hi - area.lo > 0.09 * area.W ? 1.2 : 1.6; this.contour = city ? 5 : 20; this.cell = city ? 16 : 120; this.block = city ? 4 : 40; this.floor = area.lo - (area.hi - area.lo) * (city ? 0.55 : 0.22);
     const mpx = maxTex, size = [mpx, Math.round((mpx * H) / W)];
-    const [m1, m2] = this.masks(size), zt = dataTex(area.z, nx, ny, THREE.RedFormat, THREE.FloatType), cv = new Uint8Array(nx * ny * 4); area.cover.forEach((c, i) => { const k = COVER[c]; cv[i * 4] = k === 'wood' ? 255 : 0; cv[i * 4 + 1] = k === 'crop' ? 255 : 0; cv[i * 4 + 2] = k === 'built' ? 255 : 0; cv[i * 4 + 3] = 255; });
+    const [m1, m2] = this.masks(size), zt = dataTex(area.z, nx, ny, THREE.RedFormat, THREE.FloatType), cv = new Uint8Array(nx * ny * 4); area.cover.forEach((c, i) => { const k = COVER[c]; cv[i * 4] = k === 'wood' ? 255 : 0; cv[i * 4 + 1] = k === 'crop' ? 255 : 0; cv[i * 4 + 2] = k === 'built' ? 255 : 0; cv[i * 4 + 3] = k === 'snow' ? 255 : 0; });
     const pic = new THREE.Texture(); pic.colorSpace = THREE.NoColorSpace; pic.flipY = true; const img = new Image(); img.onload = () => { pic.image = img; pic.needsUpdate = true; this.onchange?.(); }; img.src = area.picture;
     this.noWave = dataTex(new Float32Array([1e9]), 1, 1, THREE.RedFormat, THREE.FloatType); this.marksData = new Uint8Array(256 * 256 * 4);
     const v = (x) => ({ value: x }); this.u = { uHalf: v(new THREE.Vector2(W / 2, H / 2)), uEx: v(this.exag), uBase: v(area.lo), uRise: v(1), uWipe: v(0), uSpan: v(Math.hypot(W, H) / 2), uA: v(0), uB: v(0), uC: v(new THREE.Vector2(W / 2, H / 2)), uSolid: v(new THREE.Vector3(0.086, 0.247, 0.224)), uAcc: v(new THREE.Vector3(...ACC.glow)),
