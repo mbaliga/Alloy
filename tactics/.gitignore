@@ -1,0 +1,4 @@
+node_modules/
+dist/
+# real places are map data under their own licences: made with tools/, never committed
+areas/

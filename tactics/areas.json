@@ -1,0 +1,17 @@
+[
+  {
+    "id": "panchgani", "name": "Panchgani and Wai", "about": "Maharashtra. Cliffs, a table-top hill, a long lake and two ghat roads. 18 by 15 km",
+    "exercise": {
+      "marks": [["post", "Control", 7450, 6090, 1], ["aid", "Aid post", 16300, 9000, 1], ["shelter", "Shelter", 14620, 10980, 1], ["land", "Landing site", 8550, 6500, 0], ["water", "Water point", 9950, 11600, 0]],
+      "moves": [["Relief column", "truck", "convoy", [16500, 9100], [7450, 6090], 0], ["Foot party", "foot", "tobler", [9600, 9350], [8450, 6600], 5]],
+      "calls": [30]
+    }
+  },
+  {
+    "id": "hyderabad", "name": "Hyderabad, Banjara Hills", "about": "Telangana. 29,000 buildings, low hills and the edge of Hussain Sagar. 6 by 4 km",
+    "exercise": {
+      "marks": [["stores", "Stores", 4700, 950, 1], ["meet", "Meeting point", 1500, 2350, 0], ["aid", "Aid post", 2600, 420, 1]],
+      "moves": [["Supply column", "truck", "bends", [5000, 750], [700, 2750], 10], ["Light vehicle", "light", "bends", [2600, 250], [4300, 3150], 20]]
+    }
+  }
+]
