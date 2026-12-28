@@ -1,5 +1,7 @@
 // DOM for the OCCT kernel and the PCB workflow: kernel indicator text, the "PCB parts" and "Assembly" sections of the
 // Objects pane (tagging), and the Check pane (scorecard). Same style as the rest of the editor: rows, tags, chips, tips.
+import { unitWord, showMm, readMm, lengthBox } from './fields.js';
+import { formNow, formOp } from './enclosure-form.js';
 import { TAGS, setTag, setTagMany, setOrient, pcbFromTags } from '../../packages/core/src/pcb-tags.js';
 import { renderParts } from './parts-panel.js';
 import { live } from '../../packages/core/src/part-ops.js';
@@ -8,7 +10,7 @@ import { clone, applyOps, COMPONENT_STIFFNESS } from '../../packages/core/src/mo
 import { renderKeepRegions } from './keep-region-ui.js';
 import { hasLibrary, libraryEntries, partTypeOf, requirementText } from '../../packages/core/src/part-types.js'; // E7
 import { shapesMode, realOffer } from '../../packages/core/src/part-shapes.js'; // E5
-import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel, ASM_WORDS, roleLabel } from '../../packages/core/src/labels.js';
+import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel, advises, cardVerdict, ASM_WORDS, roleLabel } from '../../packages/core/src/labels.js';
 
 export const KSTATE = {
   idle: 'ready on demand', loading: 'loading B-rep kernel (first use, ~22 MB)…', building: 'building…', ready: 'ready', error: 'kernel error',
@@ -38,7 +40,7 @@ export function renderPcbSection(box, host) {
       box.append(h('div', { class: 'row' + (c.locked ? ' locked' : '') },
         h('span', { class: 'ico' }, c.kind === 'cylinder' ? '◯' : '▭'), h('span', { class: 'nm' }, c.name), h('span', { class: 'tag ref' }, flags),
         h('button', { class: 'g' + (c.locked ? ' on lk' : ''), title: c.locked ? 'Unlock' : 'Lock', onclick: () => { const np = clone(S.project); np.pcb.components[i].locked = !c.locked; commit(np); blip(400); } }, c.locked ? '⊠' : '□'),
-        h('button', { class: 'g', title: 'Remove', disabled: !!c.locked, onclick: () => { const np = clone(S.project); np.pcb.components.splice(i, 1); commit(np); blip(200, 0.08); } }, '×')));
+        h('button', { class: 'g', title: 'Remove', disabled: !!c.locked, onclick: () => { try { commit(applyOps(S.project, [{ op: 'remove_pcb_component', name: c.name }], { actor: 'user' }).project); blip(200, 0.08); } catch (e) { say('✕ ' + String(e.message || e)); } } }, '×')));
       if ((c.role || 'component') === 'component' || c.role === 'board') box.append(h('div', { class: 'xrow partmass', 'data-part-mass': c.name, style: 'margin:0 0 4px 26px' },
         h('span', { class: 'tag' }, 'mass'),
         h('input', { type: 'number', step: 'any', min: '0', value: c.mass_g == null ? '' : c.mass_g, placeholder: 'g', 'aria-label': `Mass of ${c.name} in grams`, style: 'width:72px;min-width:72px;flex:0 0 72px;min-height:36px', disabled: !!c.locked,
@@ -87,17 +89,19 @@ function renderAssembly(box, host, id, a) {
   const [ib, it] = tip ? tip('Orient the assembly first: x = length, y = up, z = width. Then tag each solid; ×N tags all with the same name.') : [null, null];
   const tog = (key, label, title) => h('button', { class: 'chip tg' + (v[key] ? ' on' : ''), type: 'button', 'aria-pressed': String(!!v[key]), title, 'data-act': key,
     onclick: () => { v[key] = !v[key]; syncAssemblies(); host.renderPanes(); blip(620); } }, label);
+  // the view turns with the click; the case follows when its build lands
   const turnB = (axis) => h('button', { class: 'chip turn', type: 'button', 'data-turn': axis, title: `Turn 90° about the ${ASM_WORDS.axes[axis]} (${axis})`, 'aria-label': `Turn 90° about ${axis}`,
-    onclick: () => { commit(setOrient(S.project, id, axis)); blip(760); } }, '↻ ' + ASM_WORDS.axes[axis]);
+    onclick: () => { commit(setOrient(S.project, id, axis)); syncAssemblies(false); blip(760); } }, '↻ ' + ASM_WORDS.axes[axis]);
   const turnTip = tip ? tip(ASM_WORDS.turn[1]) : [null, null];
   const turned = Array.isArray(a.orient) && a.orient.some((x, i) => x !== [1, 0, 0, 0, 1, 0, 0, 0, 1][i]);
   box.append(h('div', { class: 'chips asmctl' },
     h('button', { class: 'chip tg' + (v.hidden ? '' : ' on'), type: 'button', 'aria-pressed': String(!v.hidden), 'data-act': 'show', title: v.hidden ? 'Show the assembly' : 'Hide the assembly',
       onclick: () => { v.hidden = !v.hidden; syncAssemblies(); host.renderPanes(); blip(620); } }, v.hidden ? 'hidden' : 'shown'),
-    tog('onlyUntagged', ASM_WORDS.onlyUntagged[0], ASM_WORDS.onlyUntagged[1]), ib));
+    tog('onlyUntagged', ASM_WORDS.onlyUntagged[0], ASM_WORDS.onlyUntagged[1]), ib,
+    h('button', { class: 'chip', type: 'button', id: 'asm-replace', title: 'Read a newer board file', onclick: () => host.reimport && host.reimport(id) }, 'Replace board file')));
   if (it) box.append(it);
   box.append(h('div', { class: 'chips asmctl' }, h('span', { class: 'tag' }, ASM_WORDS.turn[0]), turnB('x'), turnB('y'), turnB('z'), turnTip[0],
-    h('button', { class: 'chip turn', type: 'button', 'data-turn': 'reset', disabled: !turned, title: 'Back to the file orientation', onclick: () => { commit(setOrient(S.project, id, null)); blip(500); } }, 'reset')));
+    h('button', { class: 'chip turn', type: 'button', 'data-turn': 'reset', disabled: !turned, title: 'Back to the file orientation', onclick: () => { commit(setOrient(S.project, id, null)); syncAssemblies(false); blip(500); } }, 'reset')));
   if (turnTip[1]) box.append(turnTip[1]);
   box.append(...shapesRow(host, id, a)); // E5: keep-outs from boxes or from the parts' real shapes
   const st = S.asmPrev[id];
@@ -140,16 +144,18 @@ function shapesRow(host, id, a) {
 // The same op the prompt uses ("design an enclosure around my board"), so the two always agree.
 function designPanel(host, id, a) {
   const { h, S } = host;
-  const d = S.asmDesign || (S.asmDesign = { style: 'monolith', clearance: '1', wall: '1.6', power: '' });
+  if (!S.asmDesign || S.asmDesign.id !== id) S.asmDesign = { id, typed: {} };
+  const typed = S.asmDesign.typed, d = formNow(S.project, typed); // the enclosure's own values, under what was typed (enclosure-form.js)
   const field = (label, el) => h('label', {}, label, el);
   const dtip = host.tip ? host.tip(`${ASM_WORDS.space[0]}: ${ASM_WORDS.space[1]} ${ASM_WORDS.wall[0]}: ${ASM_WORDS.wall[1]} ${ASM_WORDS.heat[0]}: ${ASM_WORDS.heat[1]}`) : null;
-  const style = h('select', { id: 'd-style', 'aria-label': 'Style', onchange: (e) => { d.style = e.target.value; } }, [['monolith', 'plain'], ['bullet', 'tapered'], ['cell', 'cell pattern'], ['organic', 'organic']].map(([v, t]) => h('option', { value: v, selected: d.style === v }, t)));
-  const num = (key, idn, lb, step, min) => h('input', { id: idn, type: 'number', step, min, value: d[key], 'aria-label': lb, oninput: (e) => { d[key] = e.target.value; } });
+  const style = h('select', { id: 'd-style', 'aria-label': 'Style', onchange: (e) => { typed.style = e.target.value; } }, [['monolith', 'plain'], ['bullet', 'tapered'], ['cell', 'cell pattern'], ['organic', 'organic']].map(([v, t]) => h('option', { value: v, selected: d.style === v }, t)));
+  const num = (key, idn, lb, step, min) => h('input', { id: idn, type: 'number', step, min, value: d[key], 'aria-label': lb, oninput: (e) => { typed[key] = e.target.value; } }), un = unitWord('mm'), inUnit = (w) => w.replace('mm', un);
+  const mmBox = (key, idn, lb, min) => h('input', { id: idn, ...lengthBox(), min: showMm(min), value: d[key] === '' ? '' : showMm(d[key]), 'aria-label': `${lb}, ${un}`, oninput: (e) => { const v = readMm(e.target.value); typed[key] = Number.isFinite(v) ? String(v) : ''; } }); // kept in mm, shown and typed in the picked unit
   const has = (S.project.features || []).some((f) => f.type === 'enclosure');
-  const oc = originalCase(a), shell = S.result && S.result.bodies.find((b) => b.name === 'Shell');
+  const oc = originalCase(a), ef = (S.project.features || []).find((f) => f.type === 'enclosure') || {}, shell = S.result && S.result.bodies.find((b) => b.name === (ef.body || 'Shell'));
   let cmp = null;
   if (oc && shell) {
-    const cap = S.result.bodies.find((b) => b.name === 'Cap'), env = shell.bbox.max.map((v, i) => v - shell.bbox.min[i]), plastic = shell.volume + (cap ? cap.volume : 0);
+    const cap = S.result.bodies.find((b) => b.name === (ef.capBody || 'Cap')), env = shell.bbox.max.map((v, i) => v - shell.bbox.min[i]), plastic = shell.volume + (cap ? cap.volume : 0);
     const vo = oc.envelope_mm.reduce((x, y) => x * y, 1), vn = env.reduce((x, y) => x * y, 1), pct = (n, o) => (o ? Math.round((n / o - 1) * 100) : 0);
     const sign = (n) => (n > 0 ? '+' : '') + n + '%';
     cmp = h('div', { class: 'asmcmp', id: 'asm-compare' }, h('div', { class: 'tag' }, 'compared with the original case'),
@@ -157,15 +163,14 @@ function designPanel(host, id, a) {
       oc.plastic_mm3 ? h('div', {}, h('span', {}, 'plastic'), h('b', {}, `${(oc.plastic_mm3 / 1000).toFixed(1)} → ${(plastic / 1000).toFixed(1)} cm³`), h('em', {}, sign(pct(plastic, oc.plastic_mm3)))) : null);
   }
   return h('div', { class: 'asmdesign', id: 'asm-design' }, cmp,
-    h('div', { class: 'dgrid' }, field(ASM_WORDS.style[0], style), field(ASM_WORDS.space[0], num('clearance', 'd-clr', 'Space around the parts in millimetres', '0.1', '0')),
-      field(ASM_WORDS.wall[0], num('wall', 'd-wall', 'Wall thickness in millimetres', '0.1', '0.8')), field(ASM_WORDS.heat[0], num('power', 'd-power', 'Board heat in watts', '0.1', '0'))),
+    h('div', { class: 'dgrid' }, field(ASM_WORDS.style[0], style), field(inUnit(ASM_WORDS.space[0]), mmBox('clearance', 'd-clr', 'Space around the parts', 0)),
+      field(inUnit(ASM_WORDS.wall[0]), mmBox('wall', 'd-wall', 'Wall thickness', 0.8)), field(ASM_WORDS.heat[0], num('power', 'd-power', 'Board heat in watts', '0.1', '0'))),
     dtip ? dtip[1] : null,
     h('div', { class: 'chips' }, dtip ? dtip[0] : null, h('button', { class: 'chip on', id: 'design-enc', type: 'button', title: 'Orient, tag and fit; undoable',
-      onclick: () => host.design(id, { style: d.style, clearance: +d.clearance, wall: +d.wall, ...(d.power !== '' ? { power_W: +d.power } : {}) }) }, has ? 'redesign enclosure' : 'design enclosure')));
+      onclick: () => host.design(id, formOp(S.project, typed)) }, has ? 'redesign enclosure' : 'design enclosure')));
 }
 
 const isNotRun = (k) => !k.pass && /not run yet/i.test(k.detail || '');
-const verdictText = (res) => { const bad = res.checks.filter((k) => !k.pass && !isNotRun(k)).length, nr = res.checks.filter(isNotRun).length; return bad ? `${bad} failing${nr ? `, ${nr} not run yet` : ''}` : nr ? `incomplete: ${nr} not run yet` : 'all checks pass'; };
 
 export function renderCheckPane(box, host) {
   const { h, S } = host;
@@ -177,11 +182,11 @@ export function renderCheckPane(box, host) {
   if (!c || (!c.res && !c.error)) { box.append(h('div', { class: 'empty' }, c && c.busy ? 'Checking…' : 'No results yet')); return; }
   if (c.error) { box.append(h('div', { class: 'errbox' }, c.error)); return; }
   const res = c.res;
-  box.append(h('div', { class: 'facts', id: 'card-verdict' }, h('div', {}, h('span', {}, 'verdict'), h('b', { class: res.passed && !res.checks.some(isNotRun) ? 'okv' : 'warn' }, verdictText(res)))));
+  box.append(h('div', { class: 'facts', id: 'card-verdict' }, h('div', {}, h('span', {}, 'verdict'), h('b', { class: res.passed && !res.checks.some(isNotRun) ? 'okv' : 'warn' }, cardVerdict(res.checks)))));
   for (const k of res.checks) {
-    const nr = isNotRun(k);
-    box.append(h('div', { class: 'row crow ' + (k.pass ? 'pass' : nr ? 'notrun' : 'fail'), title: k.detail },
-      h('span', { class: 'ico', style: `color:${k.pass ? 'var(--pal-mint)' : nr ? 'var(--faint)' : 'var(--bad, var(--pal-salmon))'}` }, k.pass ? '✓' : nr ? '○' : '✕'),
+    const nr = isNotRun(k), look = !k.pass && !nr && advises(k);
+    box.append(h('div', { class: 'row crow ' + (k.pass ? 'pass' : nr ? 'notrun' : look ? 'look' : 'fail'), title: k.detail },
+      h('span', { class: 'ico', style: `color:${k.pass ? 'var(--pal-mint)' : nr || look ? 'var(--faint)' : 'var(--bad, var(--pal-salmon))'}` }, k.pass ? '✓' : nr ? '○' : look ? 'i' : '✕'),
       h('span', { class: 'nm' }, checkLabel(k.label || k.check, k.pass)), h('span', { class: 'tag' }, nr ? 'Not run yet. One tap to run it.' : detailLabel(k.detail)),
       nr ? h('button', { class: 'chip on run-it', type: 'button', onclick: () => host.runCheck(true) }, 'run it') : null));
   }

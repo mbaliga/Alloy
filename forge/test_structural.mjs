@@ -21,6 +21,7 @@ import { createResolver } from '../packages/core/src/ext/resolve.js';
 import { createAnalysisRunner } from './src/analysis/runner.js';
 import { createResultCache, memoryStore as memResults } from './src/analysis/cache.js';
 import { buildReport } from './src/analysis/report.js';
+import { starterProject } from './src/starter.js';
 import { packDir } from './tools/pack-ext.mjs';
 import { bundle, TARGETS, coreScript } from './tools/bundle-ext.mjs';
 import { lintCaseFile, renderTable, loadCaseFiles, runValidation, projectFor } from './analysis-validation/harness.mjs';
@@ -74,9 +75,9 @@ test('conditions: a slider is a mount kind (validated, reported); an unknown kin
 });
 
 test('settings: defaults, validation with a plain message, bolt preloads, and unknown values fall back', () => {
-  const d = core.parseSettings({}); assert.equal(d.settings.quality, 'auto'); assert.equal(d.settings.print_axis, 'z'); assert.equal(d.settings.self_weight, 'off'); assert.equal(d.settings.smooth_voxels, 2); assert.equal(d.settings.voxelizer, 'hybrid'); assert.equal(d.settings.stress_recovery, 'surface'); assert.deepEqual(d.warnings, []);
+  const d = core.parseSettings({}); assert.equal(d.settings.quality, 'auto'); assert.equal(d.settings.print_axis, 'auto'); assert.equal(d.settings.self_weight, 'off'); assert.equal(d.settings.smooth_voxels, 2); assert.equal(d.settings.voxelizer, 'hybrid'); assert.equal(d.settings.stress_recovery, 'surface'); assert.deepEqual(d.warnings, []);
   const r = core.parseSettings({ quality: 'ultra', print_axis: 'w', drop_m: -1, preset: 'recoil', preloads: [{ axis: 'z', center: [1, 2, 3], radius_mm: 4, force_N: 100 }, { axis: 'q', center: [0, 0, 0], radius_mm: 1, force_N: 1 }] });
-  assert.equal(r.settings.quality, 'auto'); assert.equal(r.settings.print_axis, 'z'); assert.equal(r.settings.drop_m, 1); assert.equal(r.settings.preset, 'recoil'); assert.equal(r.settings.preloads.length, 1);
+  assert.equal(r.settings.quality, 'auto'); assert.equal(r.settings.print_axis, 'auto'); assert.equal(r.settings.drop_m, 1); assert.equal(r.settings.preset, 'recoil'); assert.equal(r.settings.preloads.length, 1);
   assert.ok(r.warnings.some((w) => /quality/.test(w)) && r.warnings.some((w) => /print_axis/.test(w)) && r.warnings.some((w) => /drop_m/.test(w)) && r.warnings.some((w) => /bolt preload was ignored/.test(w)));
   assert.equal(core.presetAccel({ preset: 'none' }), null); assert.ok(Math.abs(core.presetAccel({ preset: 'drop', drop_m: 1, drop_stop_mm: 2 }).a / G - 500) < 1e-9); assert.equal(core.presetAccel({ preset: 'recoil', preset_g: 300 }).a, 300 * G);
 });
@@ -123,11 +124,15 @@ test('WGSL: every kernel exists, binds exactly the buffers the host binds, stays
 test('supports: nothing held, or only sliders, is refused with a message that says what to add; a fixed face and a symmetric half are fine', () => {
   const load = { id: 'f', kind: 'force', body: 'Block', face: '+x', vector_N: [0, 0, -1] };
   assert.throws(() => solve(block({ loads: [load] })), /nothing holds the model: add a fixed mount/);
-  assert.throws(() => solve(block({ loads: [load], mounts: [{ id: 's', kind: 'slider', body: 'Block', face: '-x' }] })), /do not hold every body.*rigid motions free/);
+  assert.throws(() => solve(block({ loads: [load], mounts: [{ id: 's', kind: 'slider', body: 'Block', face: '-x' }] })), /do not hold every body: Block can still slide or turn on its slider mounts\. Add a fixed mount, or a slider on a second plane/);
   const ok = solve(block({ loads: [load], mounts: [fixedW] })); assert.ok(ok.maxU > 0);
   // a second body that touches nothing is not held by the first body's wall
   const P2 = applyOps(block({ loads: [load], mounts: [fixedW] }), [{ op: 'add_feature', feature: { type: 'box', body: 'Island', size: [5, 5, 5], anchor: 'min', pos: [40, 40, 0] } }]).project;
-  assert.throws(() => core.solveSync(inputOf(P2), { h_mm: 2.5 }), /piece 2/);
+  assert.throws(() => core.solveSync(inputOf(P2), { h_mm: 2.5 }), /do not hold every body: Island is loose, nothing holds it\. Join it to a body that is held, or add a fixed mount on it/);
+  // two loose bodies are both named, and a loose chip of a body that is held is told by where it is
+  const box = (body, pos, op = 'add') => ({ op: 'add_feature', feature: { type: 'box', body, op, size: [5, 5, 5], anchor: 'min', pos } });
+  const P3 = applyOps(P2, [box('Second', [60, 40, 0])]).project; assert.throws(() => core.solveSync(inputOf(P3), { h_mm: 2.5 }), /every body: (Island and Second|Second and Island) are loose, nothing holds them\. Join each/);
+  const P4 = applyOps(block({ loads: [load], mounts: [fixedW] }), [box('Block', [40, 40, 0])]).project; assert.throws(() => core.solveSync(inputOf(P4), { h_mm: 2.5 }), (e) => { assert.match(e.message, /a separate piece of Block near 4[23], 4[23], [23] mm is loose/); assert.doesNotMatch(e.message, /nodes|rigid/); return true; });
   // a mount that matches nothing is said, and holds nothing
   const m = core.buildModel(inputOf(block({ loads: [load], mounts: [fixedW, { id: 'ghost', kind: 'fixed', body: 'Block', face: '+z', box: [100, 110, 0, 1, 0, 1] }] })), core.parseSettings({ h_mm: 2.5 }).settings, { backendKind: 'cpu', device: 'laptop' });
   assert.ok(m.warnings.some((w) => /Mount "ghost".*matches no exposed faces/.test(w)));
@@ -283,6 +288,15 @@ test('package: the FDM knock-down lowers the safety factor of a part pulled alon
   } finally { s.box.build.dispose(); }
 });
 
+test('package: a body whose material has no strength gets no safety factor, so no check and no sentence can say that it holds', async () => {
+  const bare = mat('bare', 2e9, 0.35, null); for (const k of ['yield_strength', 'tensile_strength']) bare.properties[k].quality = 'n/a'; // every property is there, and these two are not known
+  const s = await rig(block({ size: [60, 6, 3], mounts: [fixedW], loads: [tip], ext: { h_mm: 1.5 }, material: bare }));
+  try {
+    const r = await s.runner.run(s.box.P, s.box.build, EXT, 'structural'); assert.ok(!r.summary.some((q) => q.metric === 'min_safety_factor')); assert.deepEqual(r.noStrength, ['Block']);
+    const sf = (await s.runner.rows(s.box.P, s.box.build, { run: false })).find((x) => x.id.endsWith('min-safety-factor')); assert.ok(!sf || !sf.pass, 'the check does not pass');
+  } finally { s.box.build.dispose(); }
+});
+
 test('package: Cancel stops a long run quickly; checks join the scorecard as hard rows with editable limits; the AI tool validates and stores settings', async () => {
   const s = await rig(block({ size: [30, 10, 10], mounts: [fixedW], loads: [tip], ext: { h_mm: 0.5 } }));
   try {
@@ -409,4 +423,16 @@ test('Q3 strength card: the parts line counts only the masses applied, names the
   for (const n of skipped) assert.match(line[0], new RegExp(`"${n}" \\([\\d.]+ g\\).*not applied`), `${n} is named as not applied in the parts line`);
   assert.ok(!W.some((w) => /its mass is not applied/.test(w)), 'not said again in a line of its own');
   if (skipped.length) assert.ok(+m[1] < massed.length, 'a part whose mass is not applied is not counted as applied');
+});
+
+test('the layers of a body stack the way it stands on the print bed: a sleeve on its rear, a two-part case on its base, a body as it is turned; the print axis can still be set', () => {
+  const P = applyOps(starterProject(), [{ op: 'design_enclosure' }], { actor: 'user' }).project, cube = { pos: [0, 0, 0, 40, 0, 0, 40, 20, 0, 0, 20, 0, 0, 0, 5, 40, 0, 5, 40, 20, 5, 0, 20, 5], idx: [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7] };
+  const build = { bodies: ['Shell', 'Cap'].map((name) => ({ name, mesh: { pos: Float32Array.from(cube.pos), idx: Uint32Array.from(cube.idx) }, bbox: { min: [0, 0, 0], max: [40, 20, 5] } })) };
+  const up = (Q, name, analysis = 'structural') => { const b = prepareInput(Q, build, { analysis }).setup.bodies.find((x) => x.name === name); return b.print && b.print.up; };
+  assert.deepEqual(up(P, 'Shell'), [-1, 0, 0]); assert.deepEqual(up(P, 'Cap'), [0, 0, 1], 'its largest flat face goes down, as on the print plate');
+  const two = applyOps(P, [{ op: 'design_enclosure', architecture: 'snap' }], { actor: 'user' }).project; assert.deepEqual(up(two, 'Shell'), [0, 1, 0]);
+  const turned = structuredClone(P); turned.bodies.Shell = { ...turned.bodies.Shell, print: { orient: 'left' } }; assert.deepEqual(up(turned, 'Shell'), [0, 0, 1], 'left of a case is -z');
+  assert.equal(up(P, 'Shell', 'thermal-estimate'), undefined, 'heat does not depend on it, so its results stay valid');
+  const own = (axis, print) => core.layersOf({ print }, { print_axis: axis }); assert.deepEqual(own('auto', { up: [-1, 0, 0] }), [-1, 0, 0]); assert.deepEqual(own('y', { up: [-1, 0, 0] }), [0, 1, 0]); assert.deepEqual(own('auto', null), [0, 0, 1]);
+  const s = [10, 20, 30, 4, 5, 6], n = [0.6, 0.8, 0]; assert.ok(Math.abs(core.acrossLayers(s, n) - (3.6 + 12.8 + 2 * 4 * 0.48)) < 1e-9, 'n . s . n');
 });

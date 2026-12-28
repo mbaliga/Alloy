@@ -2,17 +2,28 @@
 // checks pass by construction and the log says what was done. Pure functions over the document (Node-testable); the geometry is built by
 // templates/pcb-enclosure/clamshell.js from what this writes into the enclosure's spec (spec.clamshell, the station table, the frame).
 //
-// Mounting holes come from two places:
+// Mounting holes come from three places, the first that is there:
 //   asset.holes      [{ center: [x, y, z], diameter, axis?: [0, 0, 1], name? }] in the file's own frame (a STEP or mesh import that knows them)
 //   pcb.board.holes  the IDF drill table (src/ecad/idf.js): { center: [x, z], diameter, mounting, panel } on the board plane; mounting holes only
-// Both are turned into the enclosure frame with the asset's orientation (and a moved board's offset), the same transform as the keep-outs.
-import { orientOf, orientBox, apply3 } from './assembly.js';
+//   part.holes       what the board's own solid shows (board-holes.js): every STEP board
+// All are turned into the enclosure frame with the asset's orientation (and a moved board's offset), the same transform as the keep-outs.
+import { makeScope } from './expr.js';
+import { orientOf, orientBox, apply3, previewCache } from './assembly.js';
+import { plateHoles } from './board-holes.js';
 import { effAsset, live } from './part-ops.js';
 import { frameOf, stationsFor } from '../templates/pcb-enclosure/generate.js';
 import { clamshellPlan, CLAM, fastenerForHole } from '../templates/pcb-enclosure/clamshell.js';
 
 export const ARCHITECTURES = ['sleeve', 'clamshell', 'snap', 'slide']; // E4 adds snap (snap-fit halves) and slide (sliding lid)
 const r2 = (v) => Math.round(v * 100) / 100;
+
+/** The holes the board's own solid shows; for a board read before they were kept, from its preview when that is in memory. */
+function solidHoles(a, id, i) {
+  if (Array.isArray(a.parts[i].holes)) return a.parts[i].holes;
+  const pv = previewCache.get(id, a), r = pv && pv.parts[i]; if (!r) return [];
+  const pos = pv.pos.slice(r.v0 * 3, (r.v0 + r.vn) * 3), idx = pv.idx.slice(r.t0 * 3, (r.t0 + r.tn) * 3).map((v) => v - r.v0);
+  return plateHoles(pos, idx);
+}
 
 /** The board's mounting holes in the enclosure frame: { holes: [{ x, z, d, name }], skipped: [reason] }. */
 export function mountingHoles(project, assetId) {
@@ -33,12 +44,26 @@ export function mountingHoles(project, assetId) {
   else if (project.pcb && project.pcb.board && Array.isArray(project.pcb.board.holes)) {
     // IDF: the board plane is the file's x-z plane (idf.js maps the drill table's (x, y) to (x, -y) there), the hole axis is the file's y
     project.pcb.board.holes.filter((h) => h.mounting && !h.panel).forEach((h, i) => add([h.center[0], 0, h.center[1]], [0, 1, 0], +h.diameter, h.refdes || `hole ${i + 1}`));
-  }
+  } else if (bi >= 0) solidHoles(a, assetId, bi).forEach((h, i) => add(h.center, h.axis, +h.diameter, `hole ${i + 1}`));
   return out;
+}
+
+/**
+ * Why the clamshell leaves mounting holes out: { total, used, why }. `why` names each reason with its holes ('H1, H2 (1.5 mm): too small for an
+ * M2 screw'), '' when all are used. `found` comes from mountingHoles, `plan` from clamshellPlan.
+ */
+export function unusedHoles(found, plan) {
+  const total = found.holes.length + found.skipped.length, used = plan.mode === 'holes' ? plan.bolts.filter((b) => b.kind === 'board').length : 0, by = new Map();
+  const add = (name, reason) => by.set(reason, [...(by.get(reason) || []), name]);
+  for (const s of found.skipped) { const i = s.lastIndexOf(': '); add(s.slice(0, i), s.slice(i + 2)); }
+  for (const h of plan.unused || []) add(h.name, h.reason);
+  return { total, used, why: [...by].map(([r, ns]) => `${ns.join(', ')}: ${r}`).join('; ') };
 }
 
 /** Move every numeric x of a station table by dx (the front rows; the rear rows are written from the rear and follow xRear). */
 export const shiftFront = (tab, dx) => tab.map((r) => (typeof r[0] === 'number' ? [r2(r[0] + dx), ...r.slice(1)] : r));
+/** Openings that go out through the front wall still do when the front (its first station, the tip of a nose) moves out to `x`. `was`: where it stood. */
+export const openFront = (cutouts, was, x) => (cutouts || []).map((c) => (c.box && typeof c.box[0] === 'number' && c.box[0] <= was && c.box[0] > x - 1 ? { ...c, box: [r2(x - 1), ...c.box.slice(1)] } : c));
 export const shiftCol = (tab, col, dy) => tab.map((r) => r.map((v, i) => (i === col ? r2(v + dy) : v)));
 /** Widen a station table by d on each side: both half widths (hb, columns 1 and 2) grow by d, nothing else moves. */
 export const widenTable = (tab, d) => shiftCol(shiftCol(tab, 1, d), 2, d);
@@ -64,14 +89,15 @@ export function widenForEndScrews(pcb, enc, style = 'monolith') {
 export function sizeClamshell(project, assetId, spec, pcb, { wall, clearance, fastener = 'M2', style = 'monolith' }) {
   const log = [];
   const found = mountingHoles(project, assetId);
-  spec.clamshell = { holes: found.holes };
+  spec.clamshell = { holes: found.holes, ...(found.skipped.length ? { skipped: found.skipped.length } : {}) };
   spec.print = { ...(spec.print || {}), up: [0, 1, 0] }; // each half prints on its flat face
   const encOf = () => ({ wall, clearance, fastener, style, stations: spec.stations, xFront: spec.xFront, xRear: spec.xRear ?? null, yBottom: spec.yBottom, clamshell: spec.clamshell });
   const planNow = () => { const e = encOf(), ref = frameOf(pcb, e); return { plan: clamshellPlan(pcb, e, stationsFor(e, ref, style), ref), ref }; };
   let { plan, ref } = planNow();
   if (plan.mode === 'clamps') { // room in front of and behind the parts for the case screws
-    const m = plan.margin, xRear0 = ref.xRear;
+    const m = plan.margin, xRear0 = ref.xRear, tip = stationsFor(encOf(), ref, style)[0].x;
     for (const key of Object.keys(spec.stations)) spec.stations[key] = shiftFront(spec.stations[key], -m);
+    pcb.cutouts = openFront(pcb.cutouts, tip, tip - m);
     spec.xFront = r2(spec.xFront - m); spec.xRear = r2(xRear0 + m);
     if (spec.texture && Array.isArray(spec.texture.window)) spec.texture.window = [r2(spec.texture.window[0] - m), r2(spec.texture.window[1] + m), ...spec.texture.window.slice(2)];
     // an opening through the rear end must now reach through the rear wall where it moved to
@@ -98,9 +124,11 @@ export function sizeClamshell(project, assetId, spec, pcb, { wall, clearance, fa
   log.unshift(`clamshell: two halves split at the board's top face, a ${plan.lip.h} mm lip on the base in a groove in the lid (${plan.lip.g} mm gap)`);
   if (plan.mode === 'holes') log.push(`screws: ${sizes(plan.bolts)} up through the base, the board's mounting holes and into bosses in the lid`);
   else {
-    log.push(`edge clamps: the board has no ${found.holes.length ? 'usable ' : ''}mounting holes, so it is held at its corners by clamps in the base and the lid`);
+    const u = unusedHoles(found, plan), held = 'it is held at its corners by clamps in the base and the lid';
+    log.push(!u.total ? `edge clamps: the board has no mounting holes, so ${held}` : `edge clamps: ${u.total === 1 ? "the board's one mounting hole is" : `the board's ${u.total} mounting holes are`} not used (${u.why}), so ${held}`);
     log.push(`screws: ${sizes(plan.bolts)} in the end margins hold the halves together; the case is ${r2(2 * plan.margin)} mm longer for them`);
   }
+  if (plan.mode === 'holes') { const u = unusedHoles(found, plan); if (u.why) log.push(`holes: ${u.used} of the board's ${u.total} mounting holes take a screw (not used: ${u.why})`); }
   for (const s of found.skipped) log.push(`mounting hole ${s}: not used`);
   for (const n of plan.notes) log.push('clamshell: ' + n);
   return { plan, log, holes: found.holes };
@@ -135,4 +163,14 @@ export function fitClamshellVents(top, low, plan, { capBody = 'Cap', yTop, yBott
   return null; // no row fits between the screws
 }
 
+/** The screws that close a case made round a board: [{ size, long, count }] (long: mm, null where the drawing does not say), or [] for one that closes without them. */
+export function caseScrews(P) {
+  const f = ((P && P.features) || []).find((x) => x.type === 'enclosure' && !x.suppressed), spec = (f && f.spec) || {}, size = (f && f.fastener) || 'M2'; if (!f || /^(?:snap|slide)$/.test(f.architecture || '')) return [];
+  if (f.architecture !== 'clamshell') { const n = /^(?:none|push-fit)$/.test(f.cap || '') ? 0 : ((spec.cap || {}).screwPositions || []).length; return n ? [{ size, long: null, count: n }] : []; }
+  try {
+    const v = makeScope(P.params || []), e = { wall: v.ev(f.wall), clearance: v.ev(f.clearance), fastener: size, style: f.style, stations: spec.stations, xFront: spec.xFront, xRear: spec.xRear ?? null, yBottom: spec.yBottom, clamshell: spec.clamshell }, ref = frameOf(P.pcb, e), out = [];
+    for (const b of clamshellPlan(P.pcb, e, stationsFor(e, ref, f.style), ref).bolts || []) { const was = out.find((o) => o.size === (b.fastener || size) && o.long === (b.L ?? null)); if (was) was.count++; else out.push({ size: b.fastener || size, long: b.L ?? null, count: 1 }); }
+    return out;
+  } catch (_) { return [{ size, long: null, count: ((spec.clamshell || {}).holes || []).length }]; }
+}
 export { CLAM, fastenerForHole };

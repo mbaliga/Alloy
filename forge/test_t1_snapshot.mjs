@@ -230,7 +230,7 @@ test('CR-1 plain text: a thrown WebAssembly exception is kernel text, so a degen
     const r = await S.build(Q);
     try {
       const e = Object.values(r.status)[0]; assert.equal(e.ok, false, f.name);
-      assert.doesNotMatch(e.error, /WebAssembly|object /, e.error); assert.match(e.error, /could not be built/); assert.equal(r.bodies.length, 0);
+      assert.doesNotMatch(e.error, /WebAssembly|object /, e.error); assert.match(e.error, /could not be built|It has to be above 0/); assert.equal(r.bodies.length, 0);
     } finally { S.dispose(r.id); }
   }
   const P0 = designed({ style: 'monolith' }), P = withKeep(P0, [-3.85, 13.14, 2.65, 7.8, -2.63, 19.76]);

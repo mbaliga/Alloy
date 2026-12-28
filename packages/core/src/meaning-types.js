@@ -6,10 +6,14 @@
 // The geometry is built on the B-rep kernel (src/occt/meaning-build.js) and checked there; the ops below only write features, so every
 // change is a typed, validated, undoable edit and the locks apply. Where they work: the button and the light pipe go through the case's top
 // wall, so they fit every architecture (sleeve: the shell; clamshell and snap: the lid half; slide: the lid). Labels go on any flat face.
+import { an } from './article.js';
+import { toolGap } from './kernel-tools.js';
+import { fieldValue } from './expr.js';
 import { partTypeOf, setPartType, guessType, libraryEntries, plugDir } from './part-types.js';
 import { cleanText, textExtent, FACE_AXES, textAxes } from './stroke-font.js';
 import { boardOf } from './port-edges.js';
 import { MEANING_TYPES } from './meaning-fields.js';
+import { frameOf } from '../templates/pcb-enclosure/generate.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const FACES = ['+y', '-y', '+z', '-z', '+x', '-x'];
@@ -33,14 +37,13 @@ export function caseFrame(P, f = enclosureOf(P)) {
   const full = rows.filter((r) => Math.abs(+r[1] - hbMax) < 1e-6);
   const pick = (i, fn) => fn(...full.map((r) => +r[i]));
   const zc = full.length && full[0][7] != null ? +full[0][7] : 0;
-  const wall = Number.isFinite(+f.wall) ? +f.wall : 1.6, clearance = Number.isFinite(+f.clearance) ? +f.clearance : 0.3;
-  const comps = (P.pcb && P.pcb.components) || [];
-  const xRear = Math.max(...comps.filter((c) => c.insert === 'rear' && c.box).map((c) => c.box[1]), 0) + clearance + wall;
+  const wall = fieldValue(P, f.wall, 1.6), clearance = fieldValue(P, f.clearance, 0.3);
+  const { xRear, xFront } = frameOf(P.pcb, { wall, clearance, xRear: f.spec.xRear, xFront: f.spec.xFront });
   const numX = full.map((r) => r[0]).filter((x) => typeof x === 'number' || /^-?\d/.test(String(x))).map(Number);
-  const xF = numX.length ? Math.min(...numX) : +f.spec.xFront;
+  const xF = numX.length ? Math.min(...numX) : xFront;
   return {
     arch: archOf(f), zc, hb: pick(1, Math.min), ht: pick(2, Math.min), yb: pick(3, Math.max), yt: pick(4, Math.min), rb: pick(5, Math.max), rt: pick(6, Math.max),
-    x0: xF, x1: f.spec.xRear != null ? +f.spec.xRear : xRear, wall, clearance,
+    x0: xF, x1: xRear, wall, clearance,
   };
 }
 
@@ -61,20 +64,21 @@ function obstacles(P, face, F) {
     const lo = c.box[2 * ax], hi = c.box[2 * ax + 1];
     if (lo <= outer + 0.5 && hi >= outer - F.wall - 0.5) out.push([[c.box[0], c.box[1]], [c.box[2], c.box[3]], [c.box[4], c.box[5]]]);
   }
+  const val = (e, d = 0) => fieldValue(P, e, d);
   for (const f of P.features || []) {
     if (f.suppressed) continue;
     if (f.type === 'slot' && f.auto && /^Vents/.test(f.name || '') && ax === 1) { // the auto vents: slots across z, in a row along x
       const isTop = f.name === 'Vents'; if ((sgn > 0) !== isTop) continue;
-      const n = Math.max(1, Math.round(+f.patN || 1)), p = +f.patD[0] || 0, len = +f.length, w = +f.width;
-      for (let i = 0; i < n; i++) { const x = +f.pos[0] + p * i; out.push([[x - w / 2, x + w / 2], [-1e9, 1e9], [+f.pos[2] - len / 2, +f.pos[2] + len / 2]]); }
+      const n = Math.max(1, Math.round(val(f.patN, 1))), p = val(f.patD[0]), len = val(f.length), w = val(f.width);
+      for (let i = 0; i < n; i++) { const x = val(f.pos[0]) + p * i; out.push([[x - w / 2, x + w / 2], [-1e9, 1e9], [val(f.pos[2]) - len / 2, val(f.pos[2]) + len / 2]]); }
     }
     if ((f.type === 'button_cap' || f.type === 'light_pipe') && ax === 1 && sgn > 0) {
       const c = ((P.pcb && P.pcb.components) || []).find((x) => x.name === f.part); if (!c || !c.box) continue;
-      const cx = (c.box[0] + c.box[1]) / 2, cz = (c.box[4] + c.box[5]) / 2, r = (+f.d || 3) / 2 + (+f.clearance || +f.fit || 0.3) + (f.type === 'button_cap' ? 0.5 : 0.2);
+      const cx = (c.box[0] + c.box[1]) / 2, cz = (c.box[4] + c.box[5]) / 2, r = (val(f.d) || 3) / 2 + (val(f.clearance) || val(f.fit) || 0.3) + (f.type === 'button_cap' ? 0.5 : 0.2);
       out.push([[cx - r, cx + r], [-1e9, 1e9], [cz - r, cz + r]]);
     }
     if (f.type === 'text' && f.face === face) {
-      const e = textExtent(f.text, +f.size, +f.stroke); out.push(labelRect(f.face, +f.turn, f.at.map(Number), e.w, e.h));
+      const e = textExtent(f.text, val(f.size, 4), val(f.stroke, 0.6)); out.push(labelRect(f.face, +f.turn, f.at.map((x) => val(x)), e.w, e.h));
     }
   }
   return out;
@@ -167,7 +171,7 @@ function faceSpot(P, face, w, h, want) {
 const nextName = (P, base) => { const taken = new Set(P.features.map((f) => f.name)); if (!taken.has(base)) return base; for (let i = 2; ; i++) if (!taken.has(`${base} ${i}`)) return `${base} ${i}`; };
 function needEnclosure(P, h) {
   const f = enclosureOf(P);
-  if (!f) throw new Error('there is no enclosure yet: design one first (design_enclosure)');
+  if (!f) throw new Error('there is no enclosure yet, so import a board and design one round it first');
   if (h.featureLocked(P, f)) throw new Error(`the enclosure "${f.name}" is locked by the user — cannot change it. Tell the user it needs unlocking.`);
   return f;
 }
@@ -186,14 +190,14 @@ function ensureKind(P, comp, kind, op, actor) {
   else if (!pt || pt.kind !== kind) {
     const g = guessType(comp, { kind });
     if (!g) {
-      const have = libraryEntries().filter((e) => e.kind === kind).map((e) => e.id);
-      if (!have.length) throw new Error(`no component library with a ${kind} type is installed: add the Component library package (Settings > Extensions)`);
-      throw new Error(`"${comp.name}" is not tagged as a ${kind}: tag it first (set_part_type, types: ${have.join(', ')}) or give the type`);
+      const have = libraryEntries().filter((e) => e.kind === kind).map((e) => e.label);
+      if (!have.length) throw new Error(`no component library with ${an(kind)} type is installed: add the Component library package (Settings > Extensions)`);
+      throw new Error(`"${comp.name}" has no type that says it is ${an(kind === 'led' ? 'LED' : kind)}. If it is one, say "${comp.name} is ${an(have[0])}", or pick its type under the part in Layers (${have.join(', ')})`);
     }
-    log.push(...setPartType(P, { part: comp.name, type: g.id }, actor), `~ "${comp.name}": guessed it is a ${g.label} from its name and size`);
+    log.push(...setPartType(P, { part: comp.name, type: g.id }, actor), `~ "${comp.name}": guessed it is ${an(g.label)} from its name and size`);
     pt = partTypeOf(P.pcb, comp.name);
   }
-  if (!pt || pt.kind !== kind) throw new Error(`"${comp.name}" is a ${pt ? pt.label : 'part with no type'}, not a ${kind}`);
+  if (!pt || pt.kind !== kind) throw new Error(`"${comp.name}" is ${an(pt ? pt.label : 'part with no type')}, not ${an(kind)}`);
   return { pt, log };
 }
 const numIn = (v, lo, hi, name, d) => { if (v == null || v === '') return d; const n = Number(v); if (!Number.isFinite(n) || n < lo || n > hi) throw new Error(`${name} must be between ${lo} and ${hi}`); return n; };
@@ -211,7 +215,7 @@ export function meaningOp(P, op, h) {
   if (op.op === 'add_button' || op.op === 'add_light_pipe') {
     const f = needEnclosure(P, h), comp = partOf(P, op.part), btn = op.op === 'add_button';
     const type = btn ? 'button_cap' : 'light_pipe';
-    if (P.features.some((x) => x.type === type && x.part === comp.name)) throw new Error(`"${comp.name}" already has a ${btn ? 'button cap' : 'light pipe'}: change it with update_feature or remove it first`);
+    if (P.features.some((x) => x.type === type && x.part === comp.name)) throw new Error(`"${comp.name}" already has a ${btn ? 'button cap' : 'light pipe'}: change that one, or remove it first`);
     const { pt, log } = ensureKind(P, comp, btn ? 'switch' : 'led', op, actor);
     const wall = topBody(f), body = nextName(P, `${btn ? 'Button' : 'Light pipe'} ${comp.name}`);
     h.guardBody(P, wall, 'cut'); h.guardBody(P, body, 'add');
@@ -227,7 +231,7 @@ export function meaningOp(P, op, h) {
     }
     const feat = h.defaultFeature(type, h.normalizeFeatureFields({ type, ...fields }));
     P.features.push(feat);
-    log.push(`+ ${type} "${feat.name}": ${btn ? `a ${feat.d} mm cap over ${comp.name}, ${feat.proud} mm proud (the switch travels ${q.travel} mm), through the ${wall}` : `a ${feat.d} mm rod from ${comp.name} to the outer face of the ${wall}`}`);
+    log.push(`+ ${type} "${feat.name}": ${btn ? `${an(feat.d)} mm cap over ${comp.name}, ${feat.proud} mm proud (the switch travels ${q.travel} mm), through the ${wall}` : `${an(feat.d)} mm rod from ${comp.name} to the outer face of the ${wall}`}`);
     return log;
   }
   if (op.op === 'add_text') {
@@ -255,10 +259,11 @@ export function meaningOp(P, op, h) {
     }
     const body = op.body || place.body;
     h.guardBody(P, body, mode === 'engrave' ? 'cut' : 'add');
+    const gap = toolGap(P, 'text'); if (gap && gap.why) throw new Error('letters need exact curves, and a step in this design only works without them'); if (gap) P.settings.kernel = gap.fix;
     const name = nextName(P, `Text ${t}`);
     const feat = h.defaultFeature('text', h.normalizeFeatureFields({ type: 'text', name, text: t, body, mode, face: place.face, at: place.at.map(String), turn: String(op.turn ?? place.turn ?? '0'), size: String(sz), stroke: String(stroke), depth: String(depth) }));
     P.features.push(feat);
-    return [`+ text "${name}": ${mode === 'engrave' ? 'engraved' : 'embossed'} "${t}", ${sz} mm tall, on the ${place.face} face of the ${body}${what}`];
+    return [`+ text "${name}": ${mode === 'engrave' ? 'engraved' : 'embossed'} "${t}", ${sz} mm tall, on the ${place.face} face of the ${body}${what}`, ...(gap ? ['~ changed to exact curves, which letters need'] : [])];
   }
   throw new Error(`unknown op "${op.op}"`);
 }

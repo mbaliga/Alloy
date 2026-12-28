@@ -9,7 +9,10 @@ import { spaceHtml, spaceAssumptions } from './report-html.js';
 import { analysisSections } from './export-ui.js';
 import { etaSeconds, etaText, loadHistory, remainingText } from './analysis/eta.js';
 import { ensurePreview } from '../../packages/core/src/assembly.js';
-import { bedSize, DEFAULT_DENSITY } from '../../packages/core/src/tokens.js';
+import { bedSize } from '../../packages/core/src/tokens.js';
+import { weightOf } from '../../packages/core/src/weight.js';
+import { meshVolume } from '../../packages/core/src/assembly.js';
+import { designKey } from './design-key.js';
 
 export const REPORT_ANALYSES = [
   { kind: 'thermal', name: 'Heat', id: 'thermal-estimate', on: true },
@@ -87,6 +90,9 @@ export function mountReports(env) {
   const etaOf = (a) => { const q = ((((S.project.ext || {})['xyz.mdhv.' + a.id] || {}).settings || {}).quality) || 'auto'; return a.id === 'airflow' ? { seconds: 90, measured: false } : etaSeconds({ id: a.id === 'fatigue' ? 'structural' : a.id, quality: q, history: loadHistory() }); };
   const setProg = (f, t) => { st.progress = f; st.text = t; if (barEl) barEl.style.width = Math.round(f * 100) + '%'; if (txtEl) txtEl.textContent = t; if (peekTxt) peekTxt.textContent = t; };
   const abortable = (p, signal) => new Promise((res, rej) => { const on = () => rej(Object.assign(new Error('Cancelled.'), { code: 'E_CANCELLED' })); if (signal.aborted) return on(); signal.addEventListener('abort', on, { once: true }); p.then(res, rej); });
+  /** The report on screen is for the design it was made from: after a change, or in another project, it is not shown, not exported and not called ready (src/design-key.js). An Undo brings it back. */
+  const report = () => (st.report && st.report.key === designKey(S.project, S.result) ? st.report : null);
+  const OLD = 'The design changed since the last report. Run it again.';
   const cancelled = (e) => e && (e.code === 'E_CANCELLED' || /cancel/i.test(e.message || ''));
 
   async function run() {
@@ -100,11 +106,12 @@ export function mountReports(env) {
       const failed = {};
       if (picks.length && canAnalyse) for (const a of picks) { try { await env.ensureBuiltin(a.kind); if (a.kind === 'fatigue') await env.ensureBuiltin('structural'); } catch (e) { failed[a.kind] = String(e.message || e); } } // offline without the package files: that analysis says so, the rest go on
       await abortable(env.whenBuilt(), signal);
-      const P = S.project, res = S.result, s = subjectsOf(P, res);
+      const P = S.project, res = S.result, s = subjectsOf(P, res), key = designKey(P, res);
       let pv = null;
       if (s.asset) { setProg(0.03, 'Loading the imported model…'); const r = await abortable(ensurePreview(s.asset, P.assets[s.asset], env.loadImporter), signal); if (r.state === 'ready') pv = r.preview; }
       const sub = gatherSubject(P, res, kind === 'case' && !s.case ? 'shell' : kind, pv);
-      const sp = await spaceReport({ enclosure: sub.enclosure, parts: sub.parts, density: (P.settings && P.settings.density) || DEFAULT_DENSITY, printVolume: (P.settings && P.settings.printVolume) || bedSize() },
+      const w = weightOf(P, sub.enclosure.map((m) => ({ name: kind === 'case' && s.case ? '' : m.name, volume: Math.abs(meshVolume(m.pos, m.idx)) }))); // an imported case has no material of its own: the project's density
+      const sp = await spaceReport({ enclosure: sub.enclosure, parts: sub.parts, density: w.density, density_text: w.text, printVolume: (P.settings && P.settings.printVolume) || bedSize() },
         { signal, onProgress: (f, t) => setProg(0.05 + 0.3 * f, `Space: ${t}`) });
       let rep = sp;
       setProg(0.37, 'Exact B-rep pass…');
@@ -127,8 +134,9 @@ export function mountReports(env) {
       }
       const ids = ran.filter((r) => r.id && !r.error).map((r) => r.id);
       const analyses = ids.length ? (await analysisSections(S, env.runner)).filter((x) => ids.includes(x.id)) : [];
+      if (designKey(S.project, S.result) !== key) throw new Error('The design changed while the report was made, so it was not kept. Run it again.');
       const subject = sub.label + (kind === 'case' && analyses.length ? ' · analyses on the new shell' : '');
-      st.report = { kind, subject, rep, analyses, ran, when: Date.now(), seconds: (Date.now() - st.t0) / 1000 };
+      st.report = { key, kind, subject, rep, analyses, ran, when: Date.now(), seconds: (Date.now() - st.t0) / 1000 };
       say(`Report ready: ${Math.round(rep.unused.volume_mm3.value).toLocaleString('en')} mm³ unused, tightest part ${rep.clearanceStats.min ? rep.clearanceStats.min.clearance_mm.toFixed(2) + ' mm' : 'n/a'}.`); blip(980);
     } catch (e) { st.error = cancelled(e) ? 'Cancelled.' : String(e.message || e); blip(200, 0.08); }
     st.running = false; st.ac = null; render();
@@ -136,17 +144,19 @@ export function mountReports(env) {
   const cancel = () => { if (st.ac) st.ac.abort(); };
 
   async function exportHtml() {
-    const r = st.report; if (!r) return;
+    if (env.built && !await env.built()) return;
+    const r = report(); if (!r) { say(OLD); return render(); }
     try {
       say('Preparing the report…');
       const { html } = await env.reportHtml({ space: r.rep, subject: r.subject, analyses: r.analyses.map((a) => a.id) });
-      await download(new Blob([html], { type: 'text/html' }), `${slug()}_detailed_report.html`);
+      if (!await download(new Blob([html], { type: 'text/html' }), `${slug()}_detailed_report.html`)) return; // not saved: download() has said why
       say(`Saved ${slug()}_detailed_report.html: one printable page.`);
     } catch (e) { say('✕ Report: ' + String(e.message || e)); }
   }
   async function exportCsv() {
-    const r = st.report; if (!r) return;
-    await download(new Blob([clearanceCsv(r.rep)], { type: 'text/csv' }), `${slug()}_clearances.csv`);
+    if (env.built && !await env.built()) return;
+    const r = report(); if (!r) { say(OLD); return render(); }
+    if (!await download(new Blob([clearanceCsv(r.rep)], { type: 'text/csv' }), `${slug()}_clearances.csv`)) return;
     say(`Saved ${slug()}_clearances.csv: ${r.rep.clearances.length} parts.`);
   }
 
@@ -188,7 +198,7 @@ export function mountReports(env) {
       root.append(h('div', { class: 'chips rp-row' }, h('button', { class: 'chip on', id: 'rp-run', type: 'button', title: 'Measure and run the picked analyses', onclick: run }, st.report ? 'Run again' : 'Run report'), h('span', { class: 'eta', id: 'rp-eta' }, total ? `${etaText(total + 5, measured)} in all` : '')));
     }
     if (st.error) root.append(h('div', { class: st.error === 'Cancelled.' ? 'hint' : 'errbox', id: 'rp-error' }, st.error));
-    if (st.report) root.append(reportView(st.report));
+    const rep = report(); if (rep) root.append(reportView(rep)); else if (st.report && !st.running) root.append(h('div', { class: 'hint', id: 'rp-old', role: 'status' }, OLD));
   }
 
   function reportView(r) {
@@ -218,6 +228,7 @@ export function mountReports(env) {
   function peekText(kind) {
     if (st.running) return st.text || 'Running…';
     if (st.error) return st.error;
+    if (st.report && !report()) return OLD;
     if (st.report) { const r = st.report.rep, m = r.clearanceStats.min; return `Ready: ${Math.round(r.unused.volume_mm3.value).toLocaleString('en')} mm³ unused, tightest ${m ? m.clearance_mm.toFixed(2) + ' mm' : 'n/a'}`; }
     return kind ? `Report on the ${kind === 'case' ? 'original case' : 'new shell'}` : 'No enclosure yet';
   }
@@ -228,7 +239,7 @@ export function mountReports(env) {
   /** From the app's pane refresh: draws again only when what the page shows has changed (the subject, a run, a result), so scrolling is kept. */
   let sig = '';
   function sync(el) {
-    const s = subjects(), k = JSON.stringify([s, kindNow(), st.running, st.report && st.report.when, st.error, S.result && S.result.bodies.length]);
+    const s = subjects(), k = JSON.stringify([s, kindNow(), st.running, st.report && st.report.when, !!report(), st.error, S.result && S.result.bodies.length]);
     if (el === root && k === sig) return; sig = k; render(el);
   }
   return { render, sync, run, cancel, page, setPeek, peek: () => !!st.peek, state: st, sideLabel };

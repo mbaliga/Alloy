@@ -106,15 +106,14 @@ test('scorecard: a stored result is never NOT RUN; Heat 3D fills the heat rows, 
   const nr = (id) => ({ id, label: id, pass: false, severity: 'advisory', detail: 'not run yet (Analyze > Run)', validity: 'estimate' });
   const card = { passed: true, failed: [], checks: [{ id: 'wall', label: 'wall', pass: true, detail: '1.4 mm' }, nr('e:thermal-estimate:max-component-temp'), nr('e:thermal-estimate:max-outer-temp'), nr('f:thermal-3d:max-temp'), nr('g:airflow:through-flow')] };
   const r3 = { validity: 'estimate', summary: [{ metric: 'max_temp', value: 60, unit: '°C' }, { metric: 'max_outer_surface_temp', value: 55, unit: '°C' }] };
-  const out = fillNotRun(card, { declared: decl, lastResult: (e, a) => (a === 'thermal-3d' ? r3 : null), fresh: new Set(['f/thermal-3d']) });
+  const out = fillNotRun(card, { declared: decl, resultOf: (e, a) => (a === 'thermal-3d' ? r3 : null) });
   const by = Object.fromEntries(out.checks.map((c) => [c.id, c]));
   assert.ok(!/not run yet/.test(by['f:thermal-3d:max-temp'].detail) && by['f:thermal-3d:max-temp'].pass === true, 'its own stored result fills its own row');
   const h1 = by['e:thermal-estimate:max-component-temp'], h2 = by['e:thermal-estimate:max-outer-temp'];
   assert.match(h1.label, /\(Heat 3D\)$/); assert.match(h1.detail, /from Heat 3D/); assert.equal(h1.pass, true); assert.equal(h2.pass, false, '55 over 48'); assert.equal(h2.severity, 'hard'); assert.match(h2.label, /Heat 3D/);
   assert.ok(/not run yet/.test(by['g:airflow:through-flow'].detail), 'truly not run stays not run');
   assert.deepEqual(out.failed, ['e:thermal-estimate:max-outer-temp'], 'a real fail is counted'); assert.equal(out.passed, false);
-  const stale = fillNotRun(card, { declared: decl, lastResult: (e, a) => (a === 'thermal-3d' ? r3 : null), fresh: new Set() });
-  assert.equal(stale.checks.find((c) => c.id === 'f:thermal-3d:max-temp').severity, 'advisory'); assert.match(stale.checks.find((c) => c.id === 'f:thermal-3d:max-temp').detail, /earlier run/);
+  const older = fillNotRun(card, { declared: decl, resultOf: () => null }); assert.ok(/not run yet/.test(older.checks.find((c) => c.id === 'f:thermal-3d:max-temp').detail), 'a result of an earlier design is not in the list, so the row stays not run');
 });
 
 test('r18 Q3: a stored Fatigue result fills its risk-flag row (never NOT RUN beside its result); a result without the metric is not "not run" either', () => {
@@ -123,11 +122,11 @@ test('r18 Q3: a stored Fatigue result fills its risk-flag row (never NOT RUN bes
   const card = { passed: true, failed: [], checks: [nr('d:fatigue:risk', 'Fatigue and thermal cycling: risk flags'), nr('s:structural:sf', 'sf')] };
   const fat = { validity: 'estimate', summary: [], flags: [{ id: 'f1', mechanism: 'fatigue', severity: 'low', confidence: 'low', body: 'Shell', where: [0, 0, 0], metric: 'm', value: 1, limit: 2, margin: 2, why: 'w', fix: { text: 'f' } }] };
   const str = { validity: 'estimate', summary: [{ metric: 'other', value: 1 }] };
-  const out = fillNotRun(card, { declared: decl, lastResult: (e, a) => (a === 'fatigue' ? fat : a === 'structural' ? str : null), fresh: new Set(['d/fatigue', 's/structural']) });
+  const out = fillNotRun(card, { declared: decl, resultOf: (e, a) => (a === 'fatigue' ? fat : a === 'structural' ? str : null) });
   assert.ok(out.checks.every((c) => !/not run yet/i.test(c.detail || '')), JSON.stringify(out.checks));
   const r = out.checks.find((c) => c.id === 'd:fatigue:risk'); assert.equal(r.pass, true); assert.match(r.label, /no high or medium risk flags/);
   assert.match(out.checks.find((c) => c.id === 's:structural:sf').detail, /no metric/);
-  const none = fillNotRun(card, { declared: decl, lastResult: () => null });
+  const none = fillNotRun(card, { declared: decl, resultOf: () => null });
   assert.equal(none.checks.filter((c) => /not run yet/.test(c.detail)).length, 2, 'nothing stored: both stay not run');
 });
 

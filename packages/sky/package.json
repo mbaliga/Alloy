@@ -1,0 +1,12 @@
+{
+  "name": "@alloy/sky",
+  "version": "0.1.0",
+  "description": "The light a place gets from the sun, the moon, the stars, the night air and the cities around it, through clean or polluted air",
+  "type": "module",
+  "private": true,
+  "exports": "./src/index.js",
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "author": "Madhav Baliga",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": { "node": ">=20" }
+}

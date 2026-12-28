@@ -2,6 +2,7 @@
 // (project.analysis.conditions.duty) and the bolted joints (project.joints[]). Validation, the fastener table and the placeholder
 // presets live here; the ops that write them are in model.js (set_duty, set_joint, remove_joint). SI inside, like the rest of the
 // analysis framework, except where a name carries its unit (mm, g, N, Nm, C).
+import { bodyNames } from '../bodies.js';
 
 export const HUMIDITY = ['dry', 'conditioned', 'wet'];
 export const INSERTS = ['none', 'heat_set_brass', 'metal_sleeve', 'moulded_nut'];
@@ -136,8 +137,7 @@ export function validateJoint(j, project) {
   if (!INSERTS.includes(j.insert)) bad(`insert must be one of ${INSERTS.join(', ')}`);
   if (!['metal', 'plastic'].includes(j.thread_in || 'metal')) bad('thread_in must be metal or plastic');
   if (!(Array.isArray(j.clamps) && j.clamps.length >= 1 && j.clamps.length <= 6)) bad('clamps must list 1 to 6 layers, head to nut');
-  const bodies = new Set(Object.keys((project && project.bodies) || {}));
-  for (const f of ((project && project.features) || [])) if (f.body && f.body !== '*' && f.op !== 'ref') bodies.add(f.body);
+  const bodies = bodyNames(project);
   for (const [i, c] of j.clamps.entries()) {
     if ((c.body == null) === (c.external == null)) bad(`clamps[${i}] needs exactly one of body or external`);
     if (c.body != null && project && bodies.size && !bodies.has(c.body)) bad(`clamps[${i}]: no body "${c.body}"`);

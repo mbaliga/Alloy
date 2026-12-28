@@ -202,7 +202,7 @@ export function enclosureFrame(P) {
 
 const needEnclosure = (P) => {
   const f = enclosureOf(P);
-  if (!f) throw new Error('there is no enclosure yet: run design_enclosure first, then apply the template');
+  if (!f) throw new Error('there is no enclosure yet, so import a board and design one round it first');
   return f;
 };
 /** Make sure the package is recorded in the project, so a saved file says what it needs; refused when the person switched it off here. */

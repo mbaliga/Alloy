@@ -17,10 +17,11 @@
 import { baseName, meshVolume, apply3, orientOf, eulerZYX, isIdentity } from '../../packages/core/src/assembly.js';
 import { samplePoints } from './sampled-checks.js';
 import { offOf, rotOf } from '../../packages/core/src/part-ops.js';
+import { SIDE_AXES } from '../../packages/core/src/sides.js';
 import { bedSize, DEFAULT_DENSITY } from '../../packages/core/src/tokens.js';
 
-export const SIDES = [['-x', 'front'], ['+x', 'rear'], ['-y', 'floor'], ['+y', 'top'], ['-z', 'side -z'], ['+z', 'side +z']];
-export const sideLabel = (id) => { const s = SIDES.find((x) => x[0] === id); return s ? `${s[1]}${/side/.test(s[1]) ? '' : ' ' + id}` : id; };
+export const SIDES = Object.entries(SIDE_AXES.case).map(([w, d]) => [d, w]).sort((a, b) => a[0][1].localeCompare(b[0][1]) || (a[0] < b[0] ? 1 : -1));
+export const sideLabel = (id) => { const s = SIDES.find((x) => x[0] === id); return s ? `${s[1]} ${id}` : id; };
 const AX = [[1, 2], [0, 2], [0, 1]];
 const NUDGE = [[2.1317e-4, 1.3171e-4], [1.7319e-4, 2.3713e-4], [1.1923e-4, 3.1291e-4]];
 const r2 = (v) => Math.round(v * 100) / 100, r1 = (v) => Math.round(v * 10) / 10;
@@ -154,7 +155,7 @@ function edt3(f, n) {
 }
 
 /**
- * The report. input: { enclosure: [{ name, pos, idx }], parts: [{ name, tag?, pos, idx }], density (g/cm3), printVolume [x,y,z] mm }.
+ * The report. input: { enclosure: [{ name, pos, idx }], parts: [{ name, tag?, pos, idx }], density (g/cm3), density_text? (what it comes from, in words), printVolume [x,y,z] mm }.
  * opts: { maxCells, pairCap, samplesPerPart, signal, onProgress(frac, text), tick }. Resolves to a plain object (see the bottom).
  */
 export async function spaceReport(input, opts = {}) {
@@ -355,7 +356,7 @@ export async function spaceReport(input, opts = {}) {
   const out = {
     version: 1, grid: { h: r2(h), cells: N },
     enclosure: { names: enc.map((m) => m.name), bbox: { min: eb.min.map(r2), max: eb.max.map(r2) }, size_mm: sz,
-      plastic_mm3: { value: r1(mm.volume), method: 'sampled' }, density: dens, mass_g: { value: r1(mm.volume / 1000 * dens), method: 'estimate' },
+      plastic_mm3: { value: r1(mm.volume), method: 'sampled' }, density: dens, ...(input.density_text ? { density_text: String(input.density_text) } : {}), mass_g: { value: r1(mm.volume / 1000 * dens), method: 'estimate' },
       com: { value: mm.centroid ? mm.centroid.map(r2) : null, method: 'sampled' }, print: { volume: pv, fitsAsIs, fitsTurned, method: 'exact' } },
     cavity: { volume_mm3: { value: r1(cavity_mm3), method: 'sampled' }, bbox: cavBox, note: 'cells that see the enclosure in 5 of 6 directions; openings count' },
     parts: { count: parts.length, volume_mm3: { value: r1(partsVol), method: 'sampled' }, inCavity_mm3: { value: r1(used_mm3), method: 'sampled' }, envelope: envBox },

@@ -48,7 +48,7 @@ const m = await exportItem('3MF (print plate)');
 assert.match(m.name, /\.3mf$/);
 const z = unzipStore(new Uint8Array(m.bytes)), xml = new TextDecoder().decode(z['3D/3dmodel.model']);
 assert.ok(z['[Content_Types].xml'] && z['_rels/.rels']); assert.match(xml, /unit="millimeter"/);
-const objs = [...xml.matchAll(/<object id="\d+" name="([^"]*)"[^>]*>(?:<metadatagroup><metadata name="PrintOrientation">([^<]*)<\/metadata><\/metadatagroup>)?<mesh><vertices>(.*?)<\/vertices><triangles>(.*?)<\/triangles>/g)].map((o) => {
+const objs = [...xml.matchAll(/<object id="\d+" name="([^"]*)"[^>]*>(?:<metadatagroup><metadata name="alloy:PrintOrientation">([^<]*)<\/metadata><\/metadatagroup>)?<mesh><vertices>(.*?)<\/vertices><triangles>(.*?)<\/triangles>/g)].map((o) => {
   const pos = [...o[3].matchAll(/x="([^"]+)" y="([^"]+)" z="([^"]+)"/g)].flatMap((v) => [+v[1], +v[2], +v[3]]), idx = [...o[4].matchAll(/v1="(\d+)" v2="(\d+)" v3="(\d+)"/g)].flatMap((t) => [+t[1], +t[2], +t[3]]);
   const mx = [-1e9, -1e9, -1e9], mn = [1e9, 1e9, 1e9]; for (let i = 0; i < pos.length; i++) { mx[i % 3] = Math.max(mx[i % 3], pos[i]); mn[i % 3] = Math.min(mn[i % 3], pos[i]); }
   return { name: o[1], orient: o[2], vol: signedVolume(pos, idx), mn, mx };

@@ -5,7 +5,8 @@ import Module from 'manifold-3d';
 import { build } from '../packages/kernel/src/kernel.js';
 import { wizardProject, clone, defaultFeature } from '../packages/core/src/model.js';
 import { makeScope } from '../packages/core/src/expr.js';
-import { selectionActions, placeBeside } from './src/selbar.js';
+import { emptyProject } from '../packages/core/src/model.js';
+import { selectionActions, placeBeside, soloOf, badParamName } from './src/selbar.js';
 
 let wasm;
 before(async () => { wasm = await Module(); wasm.setup(); });
@@ -128,4 +129,43 @@ test('placement: beside the original, on the plate, clear of other bodies', () =
   assert.deepEqual(placeBeside(bb, [bb], [180, 180, 180]), [-25, 0, 0], '+x would leave the plate, so -x');
   const blocker = { min: [20, -10, 0], max: [55, 10, 5] };
   assert.deepEqual(placeBeside(bb, [bb, blocker], [180, 180, 180]), [0, 25, 0], '-x is taken, so +y');
+});
+
+const doc = (...fs) => ({ ...emptyProject(), features: fs.map(([t, o]) => defaultFeature(t, o)) });
+const failing = (S) => Object.values(S.result.status).filter((x) => x.ok === false).map((x) => x.error);
+const BLOCK = ['box', { name: 'Block', size: ['20', '20', '20'], body: 'A' }], TOOL = ['box', { name: 'Pin', size: ['5', '5', '40'], body: 'T' }];
+
+test('a copy of a combined body is the same shape: what it was cut or joined with comes along', () => {
+  for (const o of [{ mode: 'subtract' }, { mode: 'union' }, { mode: 'subtract', result: 'Part' }, { mode: 'subtract', keepTool: 'yes' }]) for (const how of ['dup', 'copy']) {
+    const { S, act, body } = harness(doc(BLOCK, TOOL, ['hole', { body: '*', d: '3', pos: ['0', '8', '20'] }], ['combine', { body: 'A', tool: 'T', ...o }])), name = o.result || 'A', v = body(name).volume;
+    S.selBody = name; act(how); if (how === 'copy') act('paste');
+    assert.deepEqual(failing(S), [], JSON.stringify(o)); assert.notEqual(S.selBody, name); assert.ok(Math.abs(body(S.selBody).volume - v) < 1e-3, `${JSON.stringify(o)} ${how}: ${body(S.selBody).volume} against ${v}`); assert.ok(Math.abs(body(name).volume - v) < 1e-3);
+    assert.equal(S.result.bodies.length, o.keepTool ? 4 : 2, 'nothing is left over');
+  }
+});
+test('a copy brings the other half of a split along, and leaves a mirrored copy where it is', () => {
+  const s = harness(doc(BLOCK, ['split', { body: 'A', axis: 'z', offset: '0', other: 'Top' }])); s.S.selBody = 'A'; s.act('dup'); assert.deepEqual(failing(s.S), []);
+  const top = s.S.result.bodies.filter((b) => /^Top/.test(b.name)); assert.equal(top.length, 2); assert.ok(Math.abs(top[0].bbox.min[0] - top[1].bbox.min[0]) > 20 || Math.abs(top[0].bbox.min[1] - top[1].bbox.min[1]) > 20, 'not on top of the first');
+  const m = harness(doc(BLOCK, ['mirror_body', { body: 'A', into: 'M', offset: '30' }])); m.S.selBody = 'A'; m.act('dup'); assert.equal(m.S.result.bodies.length, 3); assert.deepEqual(failing(m.S), []);
+});
+test('a body another step makes cannot be deleted on its own, and the bar says which step', () => {
+  for (const [name, fs, re] of [['M', [BLOCK, ['mirror_body', { name: 'Mirror 1', body: 'A', into: 'M', offset: '30' }]], /mirror "Mirror 1"/], ['Part', [BLOCK, TOOL, ['combine', { name: 'Cut out', body: 'A', tool: 'T', mode: 'subtract', result: 'Part' }]], /combine step "Cut out"/]]) {
+    const { S, ctx } = harness(doc(...fs)); S.selBody = name; const del = selectionActions(ctx).find((a) => a.id === 'del'); assert.equal(del.disabled, true, name); assert.match(del.title, re);
+  }
+});
+test('a step on a locked body is not duplicated, nor one that would reach it', () => {
+  const P = doc(BLOCK, ['transform', { body: 'A', mode: 'move', offset: ['5', '0', '0'] }], ['hole', { body: '*', d: '3', pos: ['0', '0', '20'] }]); P.bodies = { A: { locked: true } };
+  const { S, ctx, said } = harness(P), dup = () => selectionActions(ctx).find((a) => a.id === 'dup'); S.sel = P.features[1].id; assert.equal(dup().disabled, true); assert.match(dup().title, /A is locked/);
+  for (const id of ['dup', 'hide', 'del']) { S.sel = P.features[2].id; selectionActions(ctx).find((a) => a.id === id).run(); assert.equal(S.project.features.length, 3); assert.equal(!!S.project.features[2].suppressed, false); assert.match(said.at(-1), /locked/, id); }
+  S.sel = null; S.selBody = 'A'; selectionActions(ctx).find((a) => a.id === 'lock').run(); assert.equal(S.project.bodies.A.locked, false, 'unlocking is never refused');
+});
+test('a copied sketch gets a name of its own', () => {
+  const { S, act } = harness(doc(['sketch', { name: 'Sketch' }])); S.sel = S.project.features[0].id; act('dup'); act('copy'); act('paste'); act('paste');
+  const n = S.project.features.map((f) => f.name); assert.equal(new Set(n).size, 4, n.join(', '));
+});
+test('isolating a body that is not in the model hides nothing', () => {
+  const { S, act } = harness(doc(BLOCK)); S.selBody = 'A'; act('solo'); assert.equal(soloOf(S), 'A'); S.solo = 'Shell'; assert.equal(soloOf(S), null); S.solo = null; assert.equal(soloOf(S), null);
+});
+test('a parameter cannot take a name the expressions use, or one that is taken', () => {
+  const P = { ...emptyProject(), params: [{ name: 'wall', expr: '2' }] }; for (const n of ['tau', 'pi', 'sin', 'wall', '2x', '']) assert.notEqual(badParamName(P, n), '', n); assert.equal(badParamName(P, 'lid'), '');
 });

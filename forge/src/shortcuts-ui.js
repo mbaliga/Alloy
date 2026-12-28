@@ -2,6 +2,7 @@
 // Change action per row. Change listens for one combination (Esc cancels), asks before taking a key another command holds, refuses browser-
 // reserved combos with a plain message. Reset one row or all; export / import the changes as JSON. Bindings live in src/shortcuts.js.
 import { saveFile } from '../../packages/pwa/src/save-file.js';
+import { confirmDialog } from './confirm.js';
 import { GROUPS, comboParts, eventCombo, comboText } from './shortcuts.js';
 
 export function mountShortcuts({ $, h, keymap, blip = () => {}, say = () => {} }) {
@@ -88,7 +89,7 @@ export function mountShortcuts({ $, h, keymap, blip = () => {}, say = () => {} }
   dlg.addEventListener('close', () => { stop(); q.value = ''; setNote(''); });
   q.addEventListener('input', () => render());
   $('#kbclose').onclick = () => dlg.close();
-  $('#kb-reset-all').onclick = () => { keymap.resetAll(); stop(); setNote('All keys reset.'); render(); };
+  $('#kb-reset-all').onclick = async () => { if (!await confirmDialog({ title: 'Reset all keys', confirmLabel: 'Reset', lose: ['Every key you changed'], note: 'There is no undo. Export your keys first to keep them.' })) return; keymap.resetAll(); stop(); setNote('All keys reset.'); render(); };
   $('#kb-export').onclick = async () => {
     try { if (await saveFile(new Blob([keymap.exportJSON()], { type: 'application/json' }), 'forge-keys.json') !== 'cancelled') setNote('Saved forge-keys.json.'); } catch (e) { setNote('Could not save: ' + e.message); }
   };

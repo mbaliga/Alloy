@@ -201,6 +201,13 @@ test('parts: the acceleration at a part with a shock_limit_g below it is a flag;
   assert.throws(() => applyOps(base, [{ op: 'set_pcb_component', component: { ...comp, shock_limit_g: -3 } }], { actor: 'user' }), /shock_limit_g/); assert.throws(() => applyOps(base, [{ op: 'set_pcb_component', component: { ...comp, shock_limit_g: 'lots' } }], { actor: 'user' }), /shock_limit_g/);
 }, { timeout: 300000 });
 
+test('a part or a body may be called anything: spaces, other letters, long names and names that come to the same letters give a valid result', async () => {
+  const names = ['GPIO HEADER (assumed height)', 'GPIO/HEADER (assumed height)', 'R1', 'R1 2', 'Small parts 1 x3', 'разъём', 'x'.repeat(64)], comp = (name, i) => ({ name, kind: 'box', role: 'component', box: [40 + 12 * i, 44 + 12 * i, 3, 7, 6, 8], mass_g: 3, stiffness: 'rigid', shock_limit_g: 40 });
+  const r = await core.runShock(inputOf(bar({ duty: dutyOf({ peak_g: 50, pulse_ms: 4 }, null), settings: { modes: 3, h_mm: 3 }, pcb: names.map(comp) })), ctx());
+  const rows = r.summary.filter((s) => s.metric.startsWith('part_accel_recoil.')); assert.equal(rows.length, names.length); assert.ok(rows.some((s) => s.metric === 'part_accel_recoil.R1'), 'a plain name stays as it is');
+  assert.ok(r.summary.every((s) => /^[\w.-]{1,60}$/.test(s.metric))); assert.equal(new Set(r.summary.map((s) => s.metric)).size, r.summary.length); assert.equal(new Set(r.flags.map((f) => f.id)).size, r.flags.length); r.flags.forEach(validateFlag);
+}, { timeout: 300000 });
+
 test('fixes: a rib or a thicker wall are typed ops, one applyOps call each, and a locked body refuses them', async () => {
   const { r } = await getRun('res', resonant()); const f = flagOf(r, 'shock:stress:drop'); assert.ok(f.fix.proposals.length >= 1, 'a proposal at the point of largest shock stress');
   const P = applyOps(migrate(emptyProject()), [{ op: 'add_feature', feature: { type: 'box', body: 'Beam', size: [150, 12, 6], anchor: 'min', pos: [0, 0, 0] } }], { actor: 'user' }).project, pr = f.fix.proposals[0];

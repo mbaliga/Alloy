@@ -36,7 +36,7 @@ export function focusForAI(f, project) {
     return out;
   }
   if (f.kind === 'point') {
-    const out = { body: f.body, point: f.point, normal_axis: f.face, face: faceWord(f.face) }, o = project && nearestOpening(project, f.point, f.face, 15);
+    const out = { body: f.body, point: f.point, normal_axis: f.face, face: faceWord(f.face, project) }, o = project && nearestOpening(project, f.point, f.face, 15);
     if (o) out.nearest_opening = { ...openingFacts(o), distance_mm: o.dist };
     return out;
   }

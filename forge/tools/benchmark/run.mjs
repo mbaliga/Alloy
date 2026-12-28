@@ -21,6 +21,7 @@ import { makeOps } from '../../../packages/kernel/src/occt/ops.js';
 import { createSession } from '../../../packages/kernel/src/occt/session.js';
 import { createLocalClient } from '../../../packages/kernel/src/occt/client.js';
 import { applyOps } from '../../../packages/core/src/model.js';
+import { advises } from '../../../packages/core/src/labels.js';
 import { PROVIDERS } from '../../../packages/core/src/ai.js';
 import { syntheticBoards, privateBoards } from './boards.mjs';
 
@@ -32,7 +33,7 @@ const r2 = (v) => Math.round(v * 100) / 100;
 /** Judge a finished check against what the board must show. Returns the reasons it failed (empty when it passed). */
 export function judge(board, sc) {
   const why = [], checks = sc.checks || [], e = board.expect;
-  for (const c of checks) if (!c.pass) why.push(`${c.label}: ${c.detail}`);
+  for (const c of checks) if (!c.pass && !advises(c)) why.push(`${c.label}: ${c.detail}`);
   if (e.passed && !sc.passed && !why.length) why.push('the check did not pass');
   for (const id of e.requiredChecks || []) {
     const hit = checks.filter((x) => x.id === id || x.label === id); // exact id or exact label: a longer label that merely contains the word does not count

@@ -15,6 +15,7 @@ const strip = (s) => s.replace(/^export (async function|function\*|function|cons
 // Files outside voxel-core that a package bundles: shared by the Runner server and the Forge client (one parser for both sides).
 const VENT_SHARED = ['analysis/shared/vent-account.js'];
 const USE_SHARED = ['../packages/core/analysis/shared/use-profile.js']; // the heat use profile: validation words and the lumped transient, shared by Heat and Heat 3D
+const NAME_SHARED = ['analysis/shared/names.js'];
 const RUNNER_SHARED = ['../runner/src/lib/stl.js', '../runner/src/lib/vtu.js'];
 
 export const TARGETS = {
@@ -24,11 +25,11 @@ export const TARGETS = {
   'thermal-estimate': { src: 'analysis/thermal-estimate/package-main.js', out: 'examples/ext/thermal-estimate/main.js', core: [], extra: [...VENT_SHARED, ...USE_SHARED] },
   'runner': { src: 'analysis/runner/package-main.js', out: 'examples/ext/runner/main.js', core: [], extra: RUNNER_SHARED },
   // A6b: the joint model of the A6a package (everything above its end-of-library marker) plus the fatigue code
-  'fatigue': { src: 'analysis/fatigue/package-main.js', out: 'examples/ext/fatigue/main.js', core: [], lib: 'examples/ext/joint-creep/main.js' },
+  'fatigue': { src: 'analysis/fatigue/package-main.js', out: 'examples/ext/fatigue/main.js', core: [], lib: 'examples/ext/joint-creep/main.js', extra: NAME_SHARED },
   // A6c: the voxel core with the eigen solver, the model of the Structural package (everything above its end-of-model marker) plus the modal code
-  'modal': { src: 'analysis/modal/package-main.js', out: 'examples/ext/modal/main.js', core: [...CORE_STRUCTURAL, 'modal.js'], lib: 'analysis/structural/package-main.js', libMark: '// @@A3-END-OF-MODEL' },
+  'modal': { src: 'analysis/modal/package-main.js', out: 'examples/ext/modal/main.js', core: [...CORE_STRUCTURAL, 'modal.js'], lib: 'analysis/structural/package-main.js', libMark: '// @@A3-END-OF-MODEL', extra: NAME_SHARED },
   // A6d: the same voxel core and A3 model, plus the library part of the modal package (everything above its end-of-library marker: assembly, cradles, multilevel LOBPCG, solveModes), plus the shock code
-  'shock': { src: 'analysis/shock/package-main.js', out: 'examples/ext/shock/main.js', core: [...CORE_STRUCTURAL, 'modal.js'], lib: 'analysis/structural/package-main.js', libMark: '// @@A3-END-OF-MODEL', lib2: 'analysis/modal/package-main.js', lib2Mark: '// @@A6C-END-OF-LIBRARY' },
+  'shock': { src: 'analysis/shock/package-main.js', out: 'examples/ext/shock/main.js', core: [...CORE_STRUCTURAL, 'modal.js'], lib: 'analysis/structural/package-main.js', libMark: '// @@A3-END-OF-MODEL', lib2: 'analysis/modal/package-main.js', lib2Mark: '// @@A6C-END-OF-LIBRARY', extra: NAME_SHARED },
 };
 const A6A_MARK = '// @@A6A-END-OF-LIBRARY';
 

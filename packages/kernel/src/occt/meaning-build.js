@@ -18,7 +18,7 @@ function partFor(project, name, kind) {
   const c = ((project.pcb && project.pcb.components) || []).find((x) => x.name === name);
   if (!c || !c.box) throw new Error(`no part "${name}" in the pcb block`);
   const pt = partTypeOf(project.pcb, c.name);
-  if (!pt || pt.kind !== kind) throw new Error(`"${c.name}" is not tagged as ${kind === 'switch' ? 'a switch' : 'an LED'}: tag it first (set_part_type)`);
+  if (!pt || pt.kind !== kind) throw new Error(`"${c.name}" has no type that says it is ${kind === 'switch' ? 'a switch' : 'an LED'}: pick its type under the part in Layers`);
   return { c, pt };
 }
 
@@ -76,7 +76,7 @@ export function meaningStep(f, ctx) {
       let hang = false;
       if (flanged && room >= gap + flT + 0.2 - 1e-9) { let v = 0; try { const x = W.intersect(k.cyl('y', rF + clr, yP + gap, w.yIn - 0.01, cx, cz)); v = x.solids.length ? k.volume(x) : 0; } catch (_) { v = 0; } hang = v <= 1e-6; }
       const yFb = hang ? w.yIn - 0.2 - flT : w.yIn + gap + travel + 0.05, yFt = yFb + flT, yK = yFt + 0.2; // in a pocket: it stays in it when the cap is pressed fully
-      if (flanged && !hang && Math.max(w.first, w.yOut) - yK < MIN_SKIN - 1e-9) throw new Error(`the wall over ${c.name} is ${r2(w.yOut - w.yIn)} mm thick and the cap's flange pocket needs ${r2(yK - w.yIn + MIN_SKIN)} mm (${MIN_SKIN} mm of wall left over it): give the part more room (set_part_clearance ${c.name}), a thicker wall or a thinner flange`);
+      if (flanged && !hang && Math.max(w.first, w.yOut) - yK < MIN_SKIN - 1e-9) throw new Error(`the wall over ${c.name} is ${r2(w.yOut - w.yIn)} mm thick and the cap's flange pocket needs ${r2(yK - w.yIn + MIN_SKIN)} mm (${MIN_SKIN} mm of wall left over it): give the part more room, a thicker wall or a thinner flange`);
       let tool = k.cyl('y', d / 2 + clr, w.yIn - 0.05, w.yOut + 0.5, cx, cz);
       if (flanged && !hang) tool = tool.fuse(k.cyl('y', rF + clr, w.yIn - 0.05, yK, cx, cz));
       bodies.set(f.wall, W.cut(tool));
@@ -154,7 +154,7 @@ export function meaningRows(k, rec) {
       if (q.external) {
         const cut = (pcb.cutouts || []).find((x) => x.name === 'port: ' + c.name && x.box);
         const ov = (pcb.portOverrides || {})[c.name] || {};
-        if (!cut) row(`${lab}: opening passes the plug (${g.w} x ${g.h} mm + ${q.clearance} mm)`, false, ov.remove ? 'the opening is closed on request (set_port remove): the plug cannot reach it' : `${c.name} does not reach the board's edge, so it has no opening and the plug cannot reach it`);
+        if (!cut) row(`${lab}: opening passes the plug (${g.w} x ${g.h} mm + ${q.clearance} mm)`, false, ov.remove ? 'the opening is closed, as asked: the plug cannot reach it' : `${c.name} does not reach the board's edge, so it has no opening and the plug cannot reach it`);
         else {
           const ends = { '+z': cut.box[5], '-z': cut.box[4], '+x': cut.box[1], '-x': cut.box[0], '+y': cut.box[3] };
           const face = plugBox(pcb, c, pt).face, L = Math.max(0.5, Math.abs(ends[dir] - face) - 0.5);
@@ -170,11 +170,11 @@ export function meaningRows(k, rec) {
     } else if (pt.kind === 'switch') {
       const cap = recs.find((r) => r.kind === 'button' && r.part === c.name);
       if (cap) row(`${lab}: can be pressed (button cap or pin hole)`, true, `button cap "${cap.name}"`);
-      else { const v = hitCase(k.box(cx - 0.75, cx + 0.75, c.box[3], top, cz - 0.75, cz + 0.75)); row(`${lab}: can be pressed (button cap or pin hole)`, v <= OVERLAP_TOL, v <= OVERLAP_TOL ? 'a 1.5 mm pin reaches the plunger from outside' : 'no button cap and no opening over it: add a button (add_button)'); }
+      else { const v = hitCase(k.box(cx - 0.75, cx + 0.75, c.box[3], top, cz - 0.75, cz + 0.75)); row(`${lab}: can be pressed (button cap or pin hole)`, v <= OVERLAP_TOL, v <= OVERLAP_TOL ? 'a 1.5 mm pin reaches the plunger from outside' : 'no button cap and no opening over it: add a button over it'); }
     } else if (pt.kind === 'led') {
       const pipe = recs.find((r) => r.kind === 'pipe' && r.part === c.name);
       if (pipe) row(`${lab}: visible from outside (light pipe or window)`, true, `light pipe "${pipe.name}"`);
-      else { const v = hitCase(k.box(c.box[0] + 0.1, c.box[1] - 0.1, c.box[3], top, c.box[4] + 0.1, c.box[5] - 0.1)); row(`${lab}: visible from outside (light pipe or window)`, v <= OVERLAP_TOL, v <= OVERLAP_TOL ? 'a window straight above it' : 'the case covers it: add a light pipe (add_light_pipe)'); }
+      else { const v = hitCase(k.box(c.box[0] + 0.1, c.box[1] - 0.1, c.box[3], top, c.box[4] + 0.1, c.box[5] - 0.1)); row(`${lab}: visible from outside (light pipe or window)`, v <= OVERLAP_TOL, v <= OVERLAP_TOL ? 'a window straight above it' : 'the case covers it: add a light pipe over it'); }
     } else if (pt.kind === 'cell') {
       const fp = [c.box[1] - c.box[0], c.box[5] - c.box[4]].sort((a, b) => a - b), h = c.box[3] - c.box[2];
       row(`${lab}: holds the ${q.d} x ${q.t} mm cell`, fp[0] >= q.d - 1e-6 && h >= q.t - 1e-6, `the part is ${r2(fp[0])} x ${r2(fp[1])} x ${r2(h)} mm`);

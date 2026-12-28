@@ -17,7 +17,7 @@ const AX = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 const neg = (a) => a.map((v) => -v);
 // (u, v) for a plane; n = u x v. xz looks from the front, so its normal is -y.
 const PLANE_UV = { xy: [AX.x, AX.y], xz: [AX.x, AX.z], yz: [AX.y, AX.z] };
-const FACE_UV = { '+z': [AX.x, AX.y], '-z': [AX.x, neg(AX.y)], '+x': [AX.y, AX.z], '-x': [AX.y, neg(AX.z)], '+y': [AX.z, AX.x], '-y': [AX.x, AX.z] };
+export const FACE_UV = { '+z': [AX.x, AX.y], '-z': [AX.x, neg(AX.y)], '+x': [AX.y, AX.z], '-x': [AX.y, neg(AX.z)], '+y': [AX.z, AX.x], '-y': [AX.x, AX.z] };
 
 /** The work plane of a sketch feature: { o, u, v, n } in world mm. `bounds(bodyName)` gives { min, max } of a built body (for a plane on a body's face). */
 export function sketchPlane(f, num, bounds) {
@@ -153,6 +153,20 @@ export function samplePoly(segs, closed, seg = 48) {
   if (!closed && segs.length) { const l = segs[segs.length - 1]; pts.push(l.t === 'line' || l.t === 'arc' ? l.b : l.c); }
   return pts;
 }
+/** True when a closed polygon runs across itself. Corners that only touch are not a crossing. */
+export function crosses(p) {
+  const n = p.length, side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const box = p.map((a, i) => { const b = p[(i + 1) % n]; return [Math.min(a[0], b[0]), Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[1], b[1])]; });
+  for (let i = 0; i < n - 2; i++) for (let j = i + 2; j < n; j++) {
+    if (i === 0 && j === n - 1) continue; const A = box[i], B = box[j]; if (A[1] <= B[0] || B[1] <= A[0] || A[3] <= B[2] || B[3] <= A[2]) continue;
+    const a = p[i], b = p[i + 1], c = p[j], d = p[(j + 1) % n], e = 1e-7 * (1 + Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(d[0] - c[0], d[1] - c[1]));
+    const s1 = side(a, b, c), s2 = side(a, b, d), s3 = side(c, d, a), s4 = side(c, d, b);
+    if (((s1 > e && s2 < -e) || (s1 < -e && s2 > e)) && ((s3 > e && s4 < -e) || (s3 < -e && s4 > e))) return true;
+  }
+  return false;
+}
+/** A drawn profile that crosses itself has no inside to speak of: refused in words, on both kernels. */
+export function checkProfile(f, segs, closed) { if (closed && (f.shape === 'points' || f.shape === 'spline') && crosses(samplePoly(segs, true, 48))) throw new Error(`sketch "${f.name}" crosses itself: move its points so that the outline does not run over itself`); }
 export const polyArea = (p) => { let a = 0; for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; a += p[i][0] * q[1] - q[0] * p[i][1]; } return a / 2; };
 export const ccw = (p) => (polyArea(p) < 0 ? [...p].reverse() : p);
 export function segsBBox(segs, seg = 48) {
@@ -171,28 +185,55 @@ export function scaleSegs(segs, sx, sy, c) {
     return { t: 'ellipse', c: P(s.c), rx: s.rx * sx, ry: s.ry * sy };
   });
 }
-/** Draft (taper) of an extrusion of `height` at `deg` degrees: the per-axis scale of the far end, about the profile's box centre.
- *  Exact for circles, ellipses, rectangles and regular polygons; an approximation for other shapes (it scales, it does not offset). */
+/** The circle that touches every side of a closed outline of straight lines, from inside: { c, r } | null. Every triangle and every regular polygon has one; a rectangle that is no square has none. */
+function insideCircle(segs) {
+  if (segs.length < 3 || segs.some((s) => s.t !== 'line')) return null;
+  const sign = polyArea(segs.map((s) => s.a)) < 0 ? -1 : 1, E = segs.map(({ a, b }) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); return l < 1e-9 ? null : { n: [(-sign * (b[1] - a[1])) / l, (sign * (b[0] - a[0])) / l], a }; }).filter(Boolean); // n: into the outline
+  // n . (c - a) = r for every side: three sides that are not parallel give c and r, the others must agree
+  for (let i = 1; i < E.length - 1; i++) {
+    const [p, q, s] = [E[0], E[i], E[i + 1]], row = (u, v) => [u.n[0] - v.n[0], u.n[1] - v.n[1], u.n[0] * u.a[0] + u.n[1] * u.a[1] - v.n[0] * v.a[0] - v.n[1] * v.a[1]], [A, B] = [row(p, q), row(q, s)], det = A[0] * B[1] - A[1] * B[0]; if (Math.abs(det) < 1e-9) continue;
+    const c = [(A[2] * B[1] - A[1] * B[2]) / det, (A[0] * B[2] - A[2] * B[0]) / det], r = p.n[0] * (c[0] - p.a[0]) + p.n[1] * (c[1] - p.a[1]);
+    return r > 1e-6 && E.every((e) => Math.abs(e.n[0] * (c[0] - e.a[0]) + e.n[1] * (c[1] - e.a[1]) - r) < 1e-6 * Math.max(1, r)) ? { c, r } : null;
+  }
+  return null;
+}
+/** Draft (taper) of an extrusion of `height` at `deg` degrees: the scale of the far end and the point it is scaled about. Exact for circles, rectangles along the axes, triangles and
+ *  regular polygons (every side moves in by the same distance); an approximation for other shapes: it scales the outline along its box, it does not offset it. */
 export function taperScale(segs, height, deg) {
   if (!deg) return { sx: 1, sy: 1, c: [0, 0] };
   const { lo, hi } = segsBBox(segs), w = hi[0] - lo[0], hh = hi[1] - lo[1], d = height * Math.tan(deg * D2R);
-  const sx = 1 - (2 * d) / w, sy = 1 - (2 * d) / hh;
+  const round = insideCircle(segs), sx = 1 - (round ? d / round.r : (2 * d) / w), sy = round ? sx : 1 - (2 * d) / hh;
   if (sx <= 0.01 || sy <= 0.01) throw new Error(`taper of ${deg}° over ${height} mm closes the profile: use a smaller angle or a shorter extrusion`);
+  if (round) return { sx, sy, c: round.c };
   return { sx, sy, c: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2] };
 }
 
-/** Resample a closed polygon to n points by arc length (loft rings). */
-export function resampleRing(poly, n) {
-  const L = [0]; for (let i = 0; i < poly.length; i++) L.push(L[i] + Math.hypot(...[0, 1, 2].map((c) => poly[(i + 1) % poly.length][c] - poly[i][c])));
-  const tot = L[L.length - 1], out = [];
-  let j = 0;
-  for (let i = 0; i < n; i++) {
-    const s = (tot * i) / n;
-    while (j < poly.length - 1 && L[j + 1] < s) j++;
-    const t = (s - L[j]) / Math.max(1e-12, L[j + 1] - L[j]), a = poly[j], b = poly[(j + 1) % poly.length];
-    out.push(a.map((v, c) => v + (b[c] - v) * t));
+/** Where each corner of a closed polygon lies along it (0..1), and the points at given places along it. */
+const along = (poly) => { const L = [0]; for (let i = 0; i < poly.length; i++) L.push(L[i] + Math.hypot(...[0, 1, 2].map((c) => poly[(i + 1) % poly.length][c] - poly[i][c]))); const tot = L[poly.length] || 1; return L.map((v) => v / tot); };
+function pointsAt(poly, L, at) {
+  let j = 0; return at.map((s) => { while (j < poly.length - 1 && L[j + 1] < s) j++; const t = Math.min(1, (s - L[j]) / Math.max(1e-12, L[j + 1] - L[j])), a = poly[j], b = poly[(j + 1) % poly.length]; return a.map((v, c) => v + (b[c] - v) * t); });
+}
+/** Resample a closed polygon to n points by arc length. */
+export const resampleRing = (poly, n) => pointsAt(poly, along(poly), [...Array(n)].map((_, i) => i / n));
+/**
+ * The rings of a loft through closed polygons: as many points on each, in step with one another, and every corner of every profile kept where it is. Profiles with as many corners
+ * as each other are joined corner to corner; others by how far along the outline a point lies.
+ */
+export function loftRings(polys, least = 24) {
+  const m = polys[0].length;
+  if (polys.every((p) => p.length === m)) { // corner to corner, each side split evenly so that a turned side stays smooth
+    const out = [polys[0]]; for (let i = 1; i < polys.length; i++) out.push(alignRing(out[i - 1], polys[i]));
+    const k = Math.max(1, Math.ceil(least / m)); return out.map((r) => r.flatMap((p, i) => { const q = r[(i + 1) % m]; return [...Array(k)].map((_, j) => p.map((v, c) => v + (q[c] - v) * (j / k))); }));
   }
-  return out;
+  const N = 180, turned = [polys[0]]; let last = resampleRing(polys[0], N);
+  for (let i = 1; i < polys.length; i++) { // the place on the outline that lies nearest the start of the one before becomes its start
+    const start = alignRing(last, resampleRing(polys[i], N)), rev = [...polys[i]].reverse(), same = (p) => { const u = resampleRing(p, N), s = u.findIndex((q) => Math.hypot(...q.map((v, c) => v - start[0][c])) < 1e-7); return s >= 0 && Math.hypot(...u[(s + 1) % N].map((v, c) => v - start[1][c])) < 1e-7 ? s / N : null; };
+    let p = polys[i], s = same(p); if (s == null) { p = rev; s = same(p) ?? 0; }
+    const L = along(p), k = L.slice(0, -1).filter((v) => v < s - 1e-9).length, head = pointsAt(p, L, [s])[0], rest = [...p.slice(k), ...p.slice(0, k)];
+    turned.push(Math.hypot(...head.map((v, c) => v - rest[0][c])) < 1e-9 ? rest : [head, ...rest]); last = start;
+  }
+  const Ls = turned.map(along), own = Ls.flatMap((L) => L.slice(0, -1)), even = [...Array(least)].map((_, i) => i / least).filter((v) => !own.some((o) => Math.abs(o - v) < 0.25 / least)), at = [...own, ...even].sort((a, b) => a - b).filter((v, i, a) => !i || v - a[i - 1] > 1e-7);
+  return turned.map((p, i) => pointsAt(p, Ls[i], at));
 }
 /** Rotate/flip ring `b` so it lines up with ring `a` (minimal total distance), for lofts. */
 export function alignRing(a, b) {

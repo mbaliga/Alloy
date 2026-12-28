@@ -14,7 +14,7 @@ export function findStreets(view, words) {
 }
 /** What Plan has no way to do yet, and what to say then. A request about one of these is refused, never half done. */
 const CANNOT = [
-  [/ (contours?|terrain|slopes?|elevation|topograph\w*|cut and fill|earthworks?) /, 'Plan does not know the height of the ground yet, so it cannot show or use it.'],
+  [/ (contours?|terrain|slopes?|elevation|topograph\w*|cut and fill|earthworks?) /, 'Plan shows the height of the ground but cannot shape it yet. Say “show contours” or “show heights” on its own.'],
   [/ (rain\w*|storm ?water|storm|floods?|flooding|flooded|drains?|drainage|runoff|groundwater|recharge|culverts?) /, 'Plan cannot work with rain, drains or groundwater yet.'],
   [/ (sewers?|sewage|sewerage|water mains?|water supply|pipes?|pipelines?|gas lines?|cables?) /, 'Plan cannot lay pipes or cables yet.'],
   [/ (bus lanes?|bus routes?|brts?|metro lines?|tram lines?|rail lines?|new line|timetables?) /, 'Plan has no bus lanes or public transport lines yet. You can add a stop on the map.'],
@@ -101,7 +101,7 @@ OPS:
 {"op":"set_traffic","level":1.2,"peak":"am|pm"} {"op":"set_drivers","preset":"lanes|mixed"} or {"op":"set_drivers","moods":{"calm":0.2,"usual":0.6,"pushy":0.2},"mix":{"car":0.6,"two":0.3,"auto":0.05,"bus":0.02,"truck":0.03},"free":0.5,"informed":0.4}  shares 0 to 1; these hold for every option.
 {"op":"add_option","name":""}  a new option copied from the open one. Changes on "Today" start a new option by themselves.
 RULES: use only ids given in the state below. Never invent a street, a count or a result. If results are given, quote them as simulated, not measured. Say what you assumed. If the request is unclear in a way that matters, return no ops and ask one short question. Things in "locked" may not be changed.
-CANNOT: Plan has no ground heights, rain, drains, groundwater, pipes, bus lanes, public transport lines, zoning of whole districts, land ownership, costs, noise or pollution, and no change that holds for only some hours or some vehicles. For any of these return no ops and say plainly that Plan cannot do it yet. Never do part of a request, or something near it, without saying so. A street’s width is lanes x laneW + 2 x foot + 2 x cycle + 2 x park.`;
+CANNOT: Plan can show the height of the ground (the person has buttons for contours and heights) but cannot shape it. Plan has no rain, drains, groundwater, pipes, bus lanes, public transport lines, zoning of whole districts, land ownership, costs, noise or pollution, and no change that holds for only some hours or some vehicles. For any of these return no ops and say plainly that Plan cannot do it yet. Never do part of a request, or something near it, without saying so. A street’s width is lanes x laneW + 2 x foot + 2 x cycle + 2 x park.`;
 }
 /** What the model is told about the plan: enough to act on, not the whole map. */
 export function planState(project, view, net, sel, results) {

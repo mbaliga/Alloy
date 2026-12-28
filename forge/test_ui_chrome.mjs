@@ -113,7 +113,7 @@ for (const [size, opts, kind] of SIZES.filter((z) => !process.env.ONLY || z[0] =
   const tips = await page.evaluate(() => window.__vk && window.__vk.tips());
   assert.ok(tips && tips.length === 6, T + ': six axis tips');
   const top = tips.find((t) => t.view === 'top'); await page.mouse.click(pos.l + top.x * pos.k, pos.t + top.y * pos.k);
-  await page.waitForFunction(() => window.__af.S.viewName === 'top', null, { timeout: 4000 }); assert.equal(await page.evaluate(() => window.__af.S.viewName), 'top', T + ': Z tip looks from the top');
+  await page.waitForFunction(() => window.__af.S.viewName === 'top', null, { timeout: 4000 }); assert.equal(await page.evaluate(() => window.__af.S.viewName), 'top', T + ': the tip that points up looks from the top');
   await click(page, '#vk-iso', touch); await page.waitForFunction(() => window.__af.S.viewName === 'iso');
 
   // nothing overlaps

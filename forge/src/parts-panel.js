@@ -1,3 +1,5 @@
+import { undoLink } from './undo-link.js';
+import { unitWord, showMm, readMm, lengthBox } from './fields.js';
 import { fmtLens, getUnits } from './units.js';
 // The parts list of an imported assembly (top of the Layers panel): one row per solid with its role swatch, plain name, size, tag, and
 // visible hide/show, delete and "more" buttons; the selected part opens a tray with Move (typed numbers, nudges), Rename, Isolate, Frame,
@@ -7,6 +9,7 @@ import { applyOps } from '../../packages/core/src/model.js';
 import { TAGS, setTag, setTagMany } from '../../packages/core/src/pcb-tags.js';
 import { ASM_WORDS, roleLabel } from '../../packages/core/src/labels.js';
 import { baseName, groupsOf, assemblyFromMeshes, previewCache, orientOf, orientBox } from '../../packages/core/src/assembly.js';
+import { isLayer } from '../../packages/core/src/device.js';
 import { live, offOf, rotOf, partBox, splitCheck } from '../../packages/core/src/part-ops.js';
 import { partSelection } from './part-words.js';
 import { icon } from './icons.js';
@@ -56,7 +59,7 @@ export function deletePart(host, id, i) {
   host.blip && host.blip(200, 0.08);
   const warn = r.log.filter((l) => /^!/.test(l)).map((l) => l.slice(2));
   host.say(`Deleted "${nm}" from the assembly.${warn.length ? ' ' + warn.join(' ') : ''}${r.project.pcb && r.project.pcb.stale ? ' The enclosure was designed around it: it is out of date until you press redesign.' : ''}`,
-    host.h('div', { class: 'log' }, r.log.map((l) => host.h('code', {}, l)), host.undo ? host.h('button', { class: 'lnk', onclick: () => { host.undo(); host.say('Undone.'); } }, 'Undo') : null));
+    host.h('div', { class: 'log' }, r.log.map((l) => host.h('code', {}, l)), host.undo ? undoLink(host) : null));
   after(host); return r;
 }
 export function toggleHidden(host, id, i) { const p = host.S.project.assets[id].parts[i]; run(host, [{ op: 'set_part_visible', asset: id, part: i, visible: !!p.hidden }]); host.blip && host.blip(620); }
@@ -151,7 +154,7 @@ export function renderParts(box, host, id, a) {
     box.append(h('div', { class: 'pstale', id: 'parts-stale', role: 'status' }, h('b', {}, 'out of date'),
       h('span', {}, `${stale.parts.slice(0, 3).join(', ')}${stale.parts.length > 3 ? ` and ${stale.parts.length - 3} more` : ''} ${stale.why === 'deleted' ? 'was deleted' : stale.why === 'moved' ? 'was moved' : 'changed'}. ${stale.board ? 'It is the board the enclosure was fitted to. ' : 'The enclosure was designed around it. '}The keep-out follows, the shell does not yet.`),
       h('button', { class: 'chip on', type: 'button', id: 'parts-redesign', title: 'Refit to the parts; openings kept',
-        onclick: () => { const r = run(host, [{ op: 'design_enclosure', asset: id, orient: 'keep', wall: +enc.wall, clearance: +enc.clearance }]); if (r) { host.blip && host.blip(980); host.say('Redesigned around the parts as they are now.'); } } }, 'redesign')));
+        onclick: () => { const r = run(host, [{ op: 'design_enclosure', asset: id, orient: 'keep' }]); if (r) { host.blip && host.blip(980); host.say('Redesigned around the parts as they are now.'); } } }, 'redesign')));
   }
   const lv = a.parts.filter(live);
   if (lv.length === 1) {
@@ -195,14 +198,14 @@ function fillList(list, host, id, a) {
   const ui = S.partUi && S.partUi.id === id ? S.partUi : null;
   a.parts.forEach((p, i) => {
     if (p.deleted) return;
-    if (q && !p.name.toLowerCase().includes(q)) return;
-    if (v.onlyUntagged && p.tag) return;
+    if (q && !`${p.name} ${p.what || ''}`.toLowerCase().includes(q)) return;
+    if (v.onlyUntagged && (p.tag || isLayer(p))) return;
     shown++;
     if (shown > LIMIT) { hidden++; return; }
     const base = baseName(p.name), grp = (groups.get(base) || [i]).filter((k) => live(a.parts[k]));
     const sel = h('select', { 'aria-label': `Tag for ${p.name}`, title: 'Role in the enclosure', 'data-part': i, class: p.tag ? '' : 'untagged',
       onchange: (e) => { commit(setTag(S.project, id, i, e.target.value)); blip(700); } },
-      TAGS.map(([val, t]) => h('option', { value: val, selected: (p.tag || '') === val }, val ? roleLabel(val, t) : ASM_WORDS.noRole[0])));
+      TAGS.map(([val, t]) => h('option', { value: val, selected: (p.tag || '') === val }, val ? roleLabel(val, t) : isLayer(p) ? 'part of the board' : ASM_WORDS.noRole[0])));
     const isSel = S.asmSel && S.asmSel.id === id && S.asmSel.i === i;
     const moved = offOf(p).some((x) => x);
     const pb = (cls, ic, label, fn, extra = {}) => h('button', { class: 'pbtn ' + cls + (extra.on ? ' on' : ''), type: 'button', title: label, 'aria-label': `${label}: ${p.name}`, ...extra.attrs, disabled: !!extra.disabled, onclick: (e) => { e.stopPropagation(); fn(); } }, icon(ic, 18));
@@ -215,7 +218,7 @@ function fillList(list, host, id, a) {
         host.renderPanes();
       } },
       h('i', { class: 'sw t-' + (p.tag || 'none'), 'aria-hidden': 'true' }),
-      h('span', { class: 'nm', title: p.name }, h('span', { class: 'nt' }, p.name), moved ? h('span', { class: 'tag', title: 'Moved from the file position' }, 'moved') : null, p.locked ? h('span', { class: 'tag' }, 'locked') : null),
+      h('span', { class: 'nm', title: p.name }, h('span', { class: 'nt' }, p.name), p.what ? h('span', { class: 'tag', title: `${p.what}: its name in the board file's library` }, p.what) : null, moved ? h('span', { class: 'tag', title: 'Moved from the file position' }, 'moved') : null, p.locked ? h('span', { class: 'tag' }, 'locked') : null),
       h('span', { class: 'tag dims', title: 'Size (x, y, z)' }, dims(p)));
     // line 2 is the same on every row: the role select, then the optional "x N" chip, then the action cluster at the right edge
     const l2 = h('div', { class: 'arl2' }, sel);
@@ -240,7 +243,7 @@ function fillList(list, host, id, a) {
 // The tray under the chosen row: actions, and the move or rename form.
 function tray(host, id, a, i) {
   const { h, S } = host, p = a.parts[i], lk = !!p.locked, ui = S.partUi, off = offOf(p), moved = off.some((x) => x);
-  const act = (label, title, fn, o = {}) => h('button', { class: 'chip' + (o.on ? ' on' : ''), type: 'button', title, 'data-tact': o.id || label.toLowerCase(), disabled: !!o.disabled, onclick: fn }, label);
+  const act = (label, title, fn, o = {}) => h('button', { class: 'chip' + (o.on ? ' on' : ''), type: 'button', title, 'aria-pressed': o.on === undefined || o.id === 'lock' ? null : String(!!o.on), 'data-tact': o.id || label.toLowerCase(), disabled: !!o.disabled, onclick: fn }, label);
   const T = h('div', { class: 'ptray', 'data-tray': i });
   T.append(h('div', { class: 'pacts' },
     act('Move', lk ? 'This part is locked' : 'Type millimetres or nudge it', () => { S.partUi = { ...ui, mode: ui.mode === 'move' ? null : 'move' }; host.renderPanes(); }, { id: 'move', disabled: lk, on: ui.mode === 'move' }),
@@ -252,8 +255,8 @@ function tray(host, id, a, i) {
   if (ui.mode === 'move') {
     const form = h('div', { class: 'pmove', 'data-move': i });
     for (const [k, [ax, word, tipTxt]] of AX.entries()) {
-      const inp = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', value: String(r3(off[k])), 'data-axis': ax, 'aria-label': `${word} offset of ${p.name} in millimetres`, title: tipTxt, disabled: lk,
-        onchange: (e) => { const val = e.target.value.trim(); if (val === '' || !Number.isFinite(+val)) { host.say('✕ type a number of millimetres'); e.target.value = String(r3(off[k])); return; } movePart(host, id, i, ax, +val, false); } });
+      const inp = h('input', { ...lengthBox(), value: String(showMm(off[k])), 'data-axis': ax, 'aria-label': `${word} offset of ${p.name}, ${unitWord('mm')}`, title: tipTxt, disabled: lk,
+        onchange: (e) => { const val = readMm(e.target.value); if (!Number.isFinite(val)) { host.say(`✕ type a number (${unitWord('mm')})`); e.target.value = String(showMm(off[k])); return; } movePart(host, id, i, ax, r3(val), false); } });
       inp.addEventListener('keydown', (e) => {
         e.stopPropagation();
         if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); const st = (e.shiftKey ? 0.1 : 1) * (e.key === 'ArrowUp' ? 1 : -1); movePart(host, id, i, ax, st, true); }
@@ -263,7 +266,7 @@ function tray(host, id, a, i) {
         [[-1, '−1'], [-0.1, '−0.1'], [0.1, '+0.1'], [1, '+1']].map(([d, t]) => h('button', { class: 'chip nb', type: 'button', 'data-nudge': `${ax}:${d}`, disabled: lk, 'aria-label': `Move ${p.name} ${t} millimetres ${word}`, onclick: () => movePart(host, id, i, ax, d, true) }, t))));
     }
     form.append(h('div', { class: 'pacts' }, h('button', { class: 'chip', type: 'button', id: 'parts-reset-pos', disabled: !moved || lk, title: 'Back to the file position', onclick: () => { run(host, [{ op: 'move_part', asset: id, part: i, reset: true }]); } }, 'reset position'),
-      h('span', { class: 'tag', title: 'Offset in mm along case axes' }, 'mm offset')));
+      h('span', { class: 'tag', title: 'Offset along the case axes' }, unitWord('mm') === 'mm' ? 'mm offset' : `${unitWord('mm')} offset, buttons in mm`)));
     T.append(form);
   } else if (ui.mode === 'rename') {
     const inp = h('input', { type: 'text', value: p.name, maxlength: '60', 'aria-label': 'New name', spellcheck: 'false' });

@@ -111,14 +111,14 @@ const hoverAt = async (page, p) => { await page.mouse.move(p.x - 6, p.y - 6); aw
   await page.keyboard.press('Escape'); assert.equal(await page.evaluate(() => window.__af.S.measure.length), 0, 'Escape clears'); assert.match(await page.textContent('#pickbar'), /Hover anything/);
 
   // orthographic and section: the two on-screen dimensions as drawn
-  await page.evaluate(() => window.__af.view.setView('front')); await page.keyboard.press('p'); await page.waitForTimeout(500);
+  await page.evaluate(() => window.__af.view.setView('top')); await page.keyboard.press('p'); await page.waitForTimeout(500);
   assert.ok(await page.evaluate(() => window.__af.view.isOrtho()), 'orthographic');
   await page.evaluate(() => window.__af.view.fit()); await page.waitForTimeout(300);
   const sh = await find(page, "return hit.body === 'Shell' && info(hit) && info(hit).kind === 'face'", 10); await hoverAt(page, sh);
-  assert.match(await card(page), /As drawn in this front view\s*67.8 mm across x 33.2 mm up/, await card(page));
+  assert.match(await card(page), /As drawn in this top view\s*33.2 mm across x 67.8 mm up/, await card(page));
   await page.evaluate(() => window.__af.view.setSection('x', 0)); await page.waitForTimeout(300);
   const sh2 = await find(page, "return hit.body === 'Shell' && info(hit) && info(hit).kind === 'face'", 10); await hoverAt(page, sh2);
-  assert.match(await card(page), /As drawn in this section\s*\d+\.\d mm across x 33.2 mm up/, await card(page));
+  assert.match(await card(page), /As drawn in this section\s*33.2 mm across x \d+\.\d mm up/, await card(page));
   await page.evaluate(() => window.__af.view.setSection(null)); await page.keyboard.press('p'); await page.waitForTimeout(300);
   await page.evaluate(() => window.__af.view.setView('iso'));
   // perspective: no "as drawn" (it is not to scale), and a light theme still reads

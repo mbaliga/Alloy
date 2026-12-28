@@ -102,7 +102,9 @@ export function createResolver({ registry, host, analysis = null }) {
   async function checkRows(P, { signal, build, runAnalyses = false, budget } = {}) {
     const rows = [];
     let frame = null; try { frame = enclosureFrame(P); } catch (_) { frame = null; }
-    const input = { project: stripAssets(P), bodies: bodySummary(build), frame }; // E8: frame = where the enclosure is (null without one)
+    const values = {}; // what each package feature was built with: the same evaluated fields expand() gets, so a check never reads an expression itself (null: a field that has no value)
+    for (const f of P.features || []) if (isExtType(f.type) && typeDef(f.type) && !f.suppressed) { try { const { frame: _, ...v } = valuesFor(P, f, () => null); values[f.id] = v; } catch (_) { values[f.id] = null; } }
+    const input = { project: stripAssets(P), bodies: bodySummary(build), frame, values }; // E8: frame = where the enclosure is (null without one)
     for (const { ext, pkg, item } of registry.contributions('checks')) {
       if (!enabledIn(P, ext)) continue;
       const base = { id: `${ext}:${item.id}`, label: item.label, ext };

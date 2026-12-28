@@ -11,11 +11,20 @@ export const PROVIDERS = {
   claude: { label: 'Claude (built in)', base: '', model: '' },
   anthropic: { label: 'Anthropic', base: 'https://api.anthropic.com', model: 'claude-sonnet-5-5' },
   alloy: { label: 'Alloy credits (access code)', base: '/api/claude', model: 'claude-sonnet-5-5' },
-  openai: { label: 'OpenAI-compatible', base: 'https://api.openai.com/v1', model: 'gpt-4.1' },
+  openai: { label: 'OpenAI-compatible', base: 'https://api.openai.com/v1', model: 'gpt-6-luna' },
   local: { label: 'Local server (Ollama, LM Studio, llama.cpp)', base: 'http://localhost:11434/v1', model: '' },
   device: { label: 'This device (built into iOS or Android)', base: '', model: '' },
   rules: { label: 'No model (words read by rules)', base: '', model: '' },
 };
+
+/** OpenAI's own endpoint, not another server that speaks the same format. */
+export const isOpenAI = (cfg) => { try { return new URL(cfg.base || PROVIDERS.openai.base).hostname === 'api.openai.com'; } catch (_) { return false; } };
+/** Names earlier versions filled in themselves that OpenAI switches off (gpt-4.1: 14 Jan 2027, developers.openai.com/api/docs/deprecations). */
+const RETIRED = { 'gpt-4.1': 'gpt-6-luna' };
+/** Settings as saved, with a retired name moved to its successor. Another server may well offer a model of the same name, so those are left alone. */
+export const currentModel = (cfg) => (cfg && cfg.provider === 'openai' && Object.hasOwn(RETIRED, cfg.model || '') && isOpenAI(cfg) ? { ...cfg, model: RETIRED[cfg.model] } : cfg);
+/** OpenAI counts a reasoning model's thinking against the answer's limit and advises at least this much room, or the answer comes back empty. */
+const OPENAI_ROOM = 25000;
 
 /** The first JSON object in a model's answer: the whole text, a ```json fence, or the span from the first { to the last }. */
 export function extractJSON(text) {
@@ -88,13 +97,15 @@ export async function callModel(cfg, messages, signal, system, meta = null) {
   }
   const r = await fetch((cfg.base || PROVIDERS.openai.base).replace(/\/$/, '') + '/chat/completions', {
     method: 'POST', signal,
-    headers: { 'content-type': 'application/json', ...(cfg.key ? { authorization: 'Bearer ' + cfg.key } : {}) },
-    body: JSON.stringify({ model: cfg.model, ...(meta && meta.maxTokens ? { max_tokens: maxTokens } : {}), messages: [{ role: 'system', content: system }, ...toProvider(messages, 'openai')] }),
+    headers: { 'content-type': 'application/json', ...(cfg.key && needsKey(cfg) ? { authorization: 'Bearer ' + cfg.key } : {}) },
+    body: JSON.stringify({ model: cfg.model, ...(!(meta && meta.maxTokens) ? {} : isOpenAI(cfg) ? { max_completion_tokens: Math.max(maxTokens, OPENAI_ROOM) } : { max_tokens: maxTokens }), messages: [{ role: 'system', content: system }, ...toProvider(messages, 'openai')] }),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j?.error?.message || `API error ${r.status}`);
   if (meta && j.usage) meta.usage = { inputTokens: j.usage.prompt_tokens ?? 0, outputTokens: j.usage.completion_tokens ?? 0 };
-  return j.choices?.[0]?.message?.content || '';
+  const c = j.choices?.[0], text = c?.message?.content || '';
+  if (!text && c?.finish_reason === 'length') throw new Error('The model used up its whole answer thinking and wrote nothing. Ask for less at once, or pick another model in Settings.');
+  return text;
 }
 
 /**

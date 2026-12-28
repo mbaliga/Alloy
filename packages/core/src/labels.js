@@ -155,6 +155,8 @@ export function fmtRow(row, unit = row && row.unit) {
   const v = row.value, n = v >= 1e6 ? (([m, e]) => `${+m}e${+e}`)(v.toExponential(2).split('e')) : Math.round(v).toLocaleString('en').replace(/,/g, ' ');
   return `over ${n}${unit ? ' ' + unit : ''} (capped)`;
 }
+/** Watts as a person reads them: 1.0, 2.5, 12.0, and a small board's 0.04 or 0.35, never "0.0" for a number that was set. */
+export const fmtWatts = (w) => { const v = +w; return !Number.isFinite(v) ? '–' : v === 0 ? '0' : Math.abs(v * 10 - Math.round(v * 10)) < 1e-9 || Math.abs(v) >= 9.95 ? v.toFixed(1) : String(+v.toPrecision(2)); };
 export function fmtValue(metric, value, unit) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return value == null ? '' : String(value);
   const u = unit ? ' ' + unit : '';
@@ -191,7 +193,8 @@ export const PARAM_WORDS = {
   floor: ['Floor thickness', 'mm'], floorT: ['Floor thickness', 'mm'], lidT: ['Lid thickness', 'mm'], cornerR: ['Corner radius', 'mm'], innerH: ['Height above floor', 'mm'],
   standoffH: ['Standoff height', 'mm'], standoffD: ['Standoff diameter', 'mm'], screwD: ['Screw pilot diameter', 'mm'], holeInset: ['Mount hole inset', 'mm'],
   lipH: ['Lid lip height', 'mm'], lipTol: ['Lip tolerance', 'mm'],
-  inL: ['Inside length', 'mm'], inW: ['Inside width', 'mm'], outL: ['Outside length', 'mm'], outW: ['Outside width', 'mm'], baseH: ['Base height', 'mm'], lidH: ['Lid height', 'mm'],
+  roomL: ['Extra room along the length', 'mm'], roomW: ['Extra room along the width', 'mm'],
+  inL: ['Inside length', 'mm'], inW: ['Inside width', 'mm'], outL: ['Outside length', 'mm'], outW: ['Outside width', 'mm'], baseH: ['Base height', 'mm'], lidH: ['Lid height', 'mm'], lidGap: ['Gap the lid is drawn at', 'mm'],
 };
 /** "pcbL" -> { text: 'Board length, mm', name: 'Board length', unit: 'mm', known: true }; "myWidthX" -> 'My width x'. */
 export function paramLabel(name) {
@@ -224,4 +227,18 @@ export function projectSummaryLine(P, nBodies = 0) {
   const nf = ((P && P.features) || []).length, np = ((P && P.params) || []).length;
   if (nf) parts.push(pl(nf, 'step', 'steps')); if (nBodies) parts.push(pl(nBodies, 'body', 'bodies')); if (np) parts.push(pl(np, 'parameter', 'parameters'));
   return `Project "${(P && P.name) || 'Untitled'}": ${parts.length ? parts.join(', ') : 'nothing modelled yet'}`;
+}
+
+/** A row that only advises (a sample, an estimate of a package): it is shown, and never counted as a failing check. The exact rows decide. */
+export const advises = (c) => !!c && c.severity === 'advisory';
+const WAITS = /not run yet/i;
+/** The rows of a scorecard by what they say: { fails, notRun, look }. look: advice worth a look. One reading for the Check pane, the report and the loops. */
+export function cardRows(checks) {
+  const not = (checks || []).filter((c) => !c.pass), notRun = not.filter((c) => WAITS.test(c.detail || '')), rest = not.filter((c) => !notRun.includes(c));
+  return { fails: rest.filter((c) => !advises(c)), notRun, look: rest.filter(advises) };
+}
+/** One line for a scorecard: "all checks pass", "2 failing, 1 not run yet", "all checks pass, 1 to look at". */
+export function cardVerdict(checks) {
+  const { fails, notRun, look } = cardRows(checks), nr = notRun.length;
+  return `${fails.length ? `${fails.length} failing${nr ? `, ${nr} not run yet` : ''}` : nr ? `incomplete: ${nr} not run yet` : 'all checks pass'}${look.length ? `, ${look.length} to look at` : ''}`;
 }

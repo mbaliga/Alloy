@@ -1,18 +1,27 @@
 // Project model: feature schema registry, defaults, enclosure wizard, op application (used by UI undo and AI edits).
-import { checkSyntax } from './expr.js';
+import { checkSyntax, fieldValue, paramNameTrouble, makeScope } from './expr.js';
 import { allMaterials, validateMaterial, isBuiltin } from './analysis/materials.js';
 import { defaultConditions, validateConditions } from './analysis/conditions.js';
+import { giveWay } from './analysis/defaults.js';
 import { validateDuty, validateJoint, jointBodies } from './analysis/durability.js';
+import { wizardProblems, needsNotch, notchFields } from './box-lid.js';
+// How deep a wizard port is cut, centred on the outer face: past the thickest place of the wall, which is where a rounded corner starts.
+const PORT_CUT = 'max(wall*3, 2*cornerR + 2)';
+import { markUnits, unitFromTip } from './field-units.js';
+import { bodyNames, renameBodyIn } from './bodies.js';
+import { drivers, lockedShapes, lockBroken, freshName, renameStep, checkSketchName } from './recipe.js';
 import { recordRevision, validateRiskLog } from './analysis/risk-history.js';
 import { designEnclosure } from './assembly-design.js';
 import { pcbFromTags } from './pcb-tags.js'; // E5: set_part_shapes makes the keep-outs again
 import { fitForAI } from './compact.js';
 import { keepFeatureFields } from './keep-region.js';
 import { stationsForAI, setStations } from './enclosure-stations.js';
+import { caseFaces, followFaces, followLines, rememberFace, rereadFace, facesMoved } from './on-face.js'; // steps put on a face of the case go with it
 import { orientOf, orientBox } from './assembly.js';
 import { originalCase } from './assembly-design.js';
 import { setPort, setPartClearance } from './port-ops.js';
-import { partOp, effAsset } from './part-ops.js';
+import { partOp, effAsset, leaveOut } from './part-ops.js';
+import { overwriteComponent } from './yours.js'; // which fields of a made thing are the person's
 import { wrapInfo } from './device.js';
 import { MODELLING_TYPES, extraBodies } from './modelling-types.js';
 import { ORGANIC_TYPES, validateOrganic } from './organic-types.js'; // ORGANIC
@@ -131,13 +140,13 @@ export const TYPES = {
       { k: 'body', kind: 'text', def: 'Shell', tip: 'Body name of the enclosure shell' },
       { k: 'capBody', kind: 'text', def: 'Cap', tip: 'Body name of the rear cap (blank = no separate cap body)' },
       { k: 'style', kind: 'enum', opts: ['monolith', 'bullet', 'cell', 'organic'], def: 'monolith', tip: 'monolith = straight body; bullet = tapered snout; cell = monolith with a Voronoi cell texture; organic = smooth body that follows the parts' },
-      { k: 'architecture', kind: 'enum', opts: ['sleeve', 'clamshell', 'snap', 'slide'], def: 'sleeve', tip: 'sleeve = one-piece shell, the board slides in from the rear under a cap; clamshell = two halves split at the board\'s top face with a lip, screwed through the board\'s mounting holes (edge clamps when it has none); snap = the same halves held by cantilever snaps sized from the material, no screws; slide = an open-top box with a lid that slides in along rails from the rear. Change it with design_enclosure so the case is sized for it' },
+      { k: 'architecture', kind: 'enum', opts: ['sleeve', 'clamshell', 'snap', 'slide'], def: 'sleeve', tip: 'sleeve = one-piece shell, the board slides in from the rear under a cap; clamshell = two halves split at the board\'s top face with a lip, screwed through the board\'s mounting holes (edge clamps when it has none); snap = the same halves held by cantilever snaps sized from the material, no screws; slide = an open-top box with a lid that slides in along rails from the rear', how: 'Change it with design_enclosure so the case is sized for it' },
       { k: 'wall', kind: 'num', def: '1.6', tip: 'Minimum wall (mm)' },
       { k: 'clearance', kind: 'num', def: '0.3', tip: 'Printed-fit clearance around every internal part (mm)' },
       { k: 'cap', kind: 'enum', opts: ['plug-screws', 'push-fit', 'none'], def: 'plug-screws', tip: 'Rear cap with a plug and screws, a push-fit plug with no screws, or an open rear' },
       { k: 'fastener', kind: 'enum', opts: ['M2', 'M2.5', 'M3'], def: 'M2', show: (f) => f.architecture === 'clamshell' || (f.cap !== 'none' && f.cap !== 'push-fit'), tip: 'Sets pilot hole, clearance hole and countersink sizes (a clamshell: the case screws when the board has no mounting holes; holes set their own size)' },
       { k: 'textureDensity', kind: 'num', def: '1', show: (f) => f.style === 'cell', tip: 'Cell count multiplier (1 = the template default)' },
-      { k: 'textureDepth', kind: 'num', def: '0.7', show: (f) => f.style === 'cell', tip: 'Recess depth of the cells (mm)' },
+      { k: 'textureDepth', kind: 'num', def: '0.7', show: (f) => f.style === 'cell', tip: 'Recess depth of the cells (mm). 0.6 mm of wall always stays under them' },
       { k: 'textureGap', kind: 'num', def: '1.1', show: (f) => f.style === 'cell', tip: 'Land between cells (mm)' },
       { k: 'textureSeed', kind: 'num', def: '11', show: (f) => f.style === 'cell', tip: 'Random seed of the cell layout' },
       { k: 'spec', kind: 'json', def: {}, tip: 'Frame and station tables: yBottom, xFront, xRear, stations {monolith, bullet, organic}, cap, texture, print' },
@@ -145,7 +154,7 @@ export const TYPES = {
   },
   keep_from: {
     label: 'Keep from original case', icon: '▣', place: false, noCommon: true, occt: true, noAdd: true, defOp: 'add',
-    desc: 'Keeps a region of a solid of the imported original case (a mounting clamp, bosses, a rail interface): the solid is intersected with the box (min..max, enclosure frame: x length, y up, z width) and unioned into the body, after the enclosure is built, so nothing cuts it away; the part keep-outs still subtract from it. Locked by default. Add it with the keep_from op.',
+    desc: 'Keeps a region of a solid of the imported original case (a mounting clamp, bosses, a rail interface): the solid is intersected with the box (min..max, enclosure frame: x length, y up, z width) and unioned into the body, after the enclosure is built, so nothing cuts it away; the part keep-outs still subtract from it. Locked by default.', how: 'Add it with the keep_from op.',
     fields: [
       { k: 'name', kind: 'text', def: '' },
       { k: 'asset', kind: 'text', def: '', tip: 'Id of the imported assembly' },
@@ -198,6 +207,8 @@ export const TYPES = {
 Object.assign(TYPES, ORGANIC_TYPES);
 Object.assign(TYPES, MEANING_TYPES); // E7 (src/meaning-types.js)
 // ORGANIC END
+const HEAD_POS = { k: 'pos', kind: 'vec3', def: V3(0, 0, 0), tip: 'Start point (mm)' };
+markUnits(TYPES, [...PLACE, ...COMMON_TAIL, HEAD_POS]); // which numbers are lengths and which are angles (src/field-units.js)
 
 // Feature types contributed by extension packages. Key: "<packageId>/<typeId>". They are recipes: the package's `expand`
 // returns built-in feature specs and the kernel builds those (see src/ext/resolve.js); a package never produces geometry.
@@ -205,7 +216,7 @@ const EXT_TYPES = {};
 export const isExtType = (type) => typeof type === 'string' && type.includes('/');
 export function registerExtTypes(extId, defs) {
   unregisterExtTypes(extId);
-  for (const d of defs || []) EXT_TYPES[`${extId}/${d.id}`] = { label: d.label, icon: d.icon || '◇', desc: d.desc || '', ext: extId, local: d.id, frame: d.frame === 'enclosure' ? 'enclosure' : null, fields: d.fields.map((f) => ({ ...f, def: f.def ?? (f.kind === 'vec3' ? V3(0, 0, 0) : f.kind === 'num' ? '0' : f.kind === 'enum' ? (f.opts || [''])[0] : '') })) };
+  for (const d of defs || []) EXT_TYPES[`${extId}/${d.id}`] = { label: d.label, icon: d.icon || '◇', desc: d.desc || '', ext: extId, local: d.id, frame: d.frame === 'enclosure' ? 'enclosure' : null, fields: d.fields.map((f) => ({ ...f, unit: unitFromTip(f), def: f.def ?? (f.kind === 'vec3' ? V3(0, 0, 0) : f.kind === 'num' ? '0' : f.kind === 'enum' ? (f.opts || [''])[0] : '') })) };
 }
 export function unregisterExtTypes(extId) { for (const k of Object.keys(EXT_TYPES)) if (EXT_TYPES[k].ext === extId) delete EXT_TYPES[k]; }
 export const extTypes = () => ({ ...EXT_TYPES });
@@ -218,15 +229,18 @@ export function fieldsFor(type) {
   if (!T) return [];
   if (T.noCommon) return T.fields;
   const head = T.dirBased
-    ? [...COMMON_HEAD, { k: 'pos', kind: 'vec3', def: V3(0, 0, 0), tip: 'Start point (mm)' }]
+    ? [...COMMON_HEAD, HEAD_POS]
     : COMMON_HEAD;
   const mid = T.place ? [...T.fields, ...PLACE] : T.fields;
   const withPos = head.concat(mid);
   return withPos.concat(COMMON_TAIL);
 }
 
-let uid = 1;
-export function newId() { return 'f' + (uid++).toString(36) + Math.floor(Math.random() * 1296).toString(36); }
+const ID_CHARS = '0123456789abcdefghjkmnpqrstvwxyz'; // no i, l, o or u to misread, as in packages/doc/src/ids.js
+/** The id of a new step: random and long enough (60 bits) that two sessions, or two copies of a project, never make the same one. */
+export function newId() { return 'f' + [...globalThis.crypto.getRandomValues(new Uint8Array(12))].map((b) => ID_CHARS[b & 31]).join(''); }
+/** Steps that share an id (older files could hold some): the first keeps it, because everything that looks a step up by id finds that one, and the others get their own. */
+function ownIds(features) { const seen = new Set(); for (const f of features) { if (typeof f.id !== 'string' || !f.id || seen.has(f.id)) f.id = newId(); seen.add(f.id); } }
 
 export function defaultFeature(type, over = {}) {
   const T = typeDef(type);
@@ -275,8 +289,10 @@ export function migrate(p) {
   out.settings = Object.assign({ detail: 48, density: DEFAULT_DENSITY, printVolume: bedSize(), kernel: 'manifold' }, out.settings || {});
   if (!KERNELS.includes(out.settings.kernel)) out.settings.kernel = 'manifold';
   out.pcb = Object.assign(emptyPcb(), out.pcb || {});
-  out.bodies = out.bodies || {};
-  out.assets = out.assets || {};
+  for (const k of ['params', 'features']) out[k] = Array.isArray(out[k]) ? out[k].filter((x) => x && typeof x === 'object') : []; // a damaged file must not keep the app from starting
+  ownIds(out.features);
+  for (const k of ['bodies', 'assets']) if (!out[k] || typeof out[k] !== 'object' || Array.isArray(out[k])) out[k] = {};
+  const drawn = new Set(); for (const f of out.features) if (f.type === 'sketch') { if (drawn.has(f.name)) f.name = freshName(out, f.name || 'Sketch'); drawn.add(f.name); } // two sketches with one name: the first is the one in use, so the others get their own
   if (!Array.isArray(out.extensions)) out.extensions = [];
   if (!out.ext || typeof out.ext !== 'object' || Array.isArray(out.ext)) out.ext = {};
   const an = out.analysis && typeof out.analysis === 'object' && !Array.isArray(out.analysis) ? out.analysis : {};
@@ -299,8 +315,10 @@ export const WIZARD_DEFAULTS = {
   ports: [{ name: 'USB-C', side: '-y', along: 0, z: 2, w: 9.5, h: 3.4 }],
 };
 
+/** A plain box and lid. Throws, with the reason, on sizes that cannot make one that closes (box-lid.js wizardProblems says all of them). */
 export function wizardProject(o = {}) {
   const w = { ...WIZARD_DEFAULTS, ...o };
+  const wrong = wizardProblems(w); if (wrong.length) throw new Error(wrong[0].text);
   const P = emptyProject();
   P.name = o.name || 'Enclosure';
   P.params = [
@@ -312,22 +330,24 @@ export function wizardProject(o = {}) {
     { name: 'holeInset', expr: String(w.holeInset) }, { name: 'lipH', expr: String(w.lipH) }, { name: 'lipTol', expr: String(w.lipTol) },
     { name: 'inL', expr: 'pcbL + 2*clr' }, { name: 'inW', expr: 'pcbW + 2*clr' },
     { name: 'outL', expr: 'inL + 2*wall' }, { name: 'outW', expr: 'inW + 2*wall' },
-    { name: 'baseH', expr: 'floorT + innerH' },
+    { name: 'baseH', expr: 'floorT + innerH' }, { name: 'lidGap', expr: String(Math.max(8, w.lipH + 4)) },
   ];
   const F = [];
   F.push(defaultFeature('shell_box', {
     name: 'Base shell', body: 'Base', op: 'add', size: ['outL', 'outW', 'baseH'], wall: 'wall', floor: 'floorT', radius: 'cornerR', top: 'open',
   }));
+  // a lip or standoffs of 0 mm: the step is there, switched off, so nothing fails and it can be switched on once the size is set
+  const offAt0 = (v) => (+v === 0 ? { suppressed: true } : {});
   F.push(defaultFeature('standoff', {
-    name: 'PCB standoffs', body: 'Base', op: 'add', d: 'standoffD', h: 'standoffH', holeD: 'screwD', holeDepth: 'standoffH',
+    ...offAt0(w.standoffH), name: 'PCB standoffs', body: 'Base', op: 'add', d: 'standoffD', h: 'standoffH', holeD: 'screwD', holeDepth: 'standoffH',
     pos: ['pcbL/2 - holeInset', 'pcbW/2 - holeInset', 'floorT'], dir: '+z', mirror: 'xy',
   }));
-  // Lid: plate + lip that drops into the cavity. Positioned above the base (exploded) so both are visible.
+  // Lid: plate + lip that drops into the cavity. Drawn lidGap above the base so both are visible; the checks shut it (box-lid.js).
   F.push(defaultFeature('box', {
-    name: 'Lid plate', body: 'Lid', op: 'add', size: ['outL', 'outW', 'lidT'], radius: 'cornerR', edges: 'vertical', anchor: 'bottom', pos: ['0', '0', 'baseH + 8'],
+    name: 'Lid plate', body: 'Lid', op: 'add', size: ['outL', 'outW', 'lidT'], radius: 'cornerR', edges: 'vertical', anchor: 'bottom', pos: ['0', '0', 'baseH + lidGap'],
   }));
   F.push(defaultFeature('box', {
-    name: 'Lid lip', body: 'Lid', op: 'add', size: ['inL - 2*lipTol', 'inW - 2*lipTol', 'lipH'], radius: 'max(cornerR - wall, 0.5)', edges: 'vertical', anchor: 'bottom', pos: ['0', '0', 'baseH + 8 - lipH'],
+    ...offAt0(w.lipH), name: 'Lid lip', body: 'Lid', op: 'add', size: ['inL - 2*lipTol', 'inW - 2*lipTol', 'lipH'], radius: 'max(cornerR - wall, 0.5)', edges: 'vertical', anchor: 'bottom', pos: ['0', '0', 'baseH + lidGap - lipH'],
   }));
   F.push(defaultFeature('box', {
     name: 'PCB (reference)', body: 'PCB', op: 'ref', size: ['pcbL', 'pcbW', 'pcbT'], anchor: 'bottom', pos: ['0', '0', 'floorT + standoffH'],
@@ -341,9 +361,10 @@ export function wizardProject(o = {}) {
     const along = String(port.along ?? 0);
     F.push(defaultFeature('box', {
       name: port.name || 'Port', body: '*', op: 'cut',
-      size: horiz ? ['wall*3', String(port.w ?? 9), String(port.h ?? 3)] : [String(port.w ?? 9), 'wall*3', String(port.h ?? 3)],
+      size: horiz ? [PORT_CUT, String(port.w ?? 9), String(port.h ?? 3)] : [String(port.w ?? 9), PORT_CUT, String(port.h ?? 3)],
       anchor: 'center', pos: horiz ? [edge, along, z] : [along, edge, z],
     }));
+    if (needsNotch(w, port)) F.push(defaultFeature('box', notchFields(port, z))); // the closed lid's lip would cover the top of it
   }
   P.features = F;
   return P;
@@ -406,6 +427,28 @@ export const COMPONENT_STIFFNESS = ['rigid', 'compliant', 'flexible'];
 
 export const bodyLocked = (P, b) => !!(P.bodies && P.bodies[b] && P.bodies[b].locked);
 export const featureLocked = (P, f) => !!f.locked || (f.body !== '*' && bodyLocked(P, f.body));
+export { drivers };
+/** The locked features whose size a parameter sets. A lock on the shape would mean little if a parameter could still change it. */
+export const lockedUsers = (P, name) => (P.features || []).filter((f) => featureLocked(P, f) && drivers(P, f).has(name));
+const guardParam = (P, name, verb) => { const by = lockedUsers(P, name); if (by.length) throw new Error(`parameter "${name}" sets the size of ${by.slice(0, 3).map((f) => `"${f.name}"`).join(', ')}, locked by the user — cannot ${verb} it. Tell the user it needs unlocking.`); };
+// The fields that hold expressions; the rest of a feature (names, choices, words) is never read as one.
+const inExprs = (P, f, fn, name = '') => {
+  const deep = (v, k = '') => (typeof v === 'string' ? (/^(?:id|name|type|kind|mode|shape|ease|note|plane)$/.test(k) ? v : fn(v)) : Array.isArray(v) ? v.map((x) => deep(x, k)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([q, x]) => [q, deep(x, q)])) : v);
+  for (const fd of fieldsFor(f.type)) if (fd.k in f && (['num', 'vec3', 'pts', 'json'].includes(fd.kind) || fd.kind === 'text' && fd.unit !== undefined && !/^[st]$/.test(name))) f[fd.k] = deep(f[fd.k], fd.k);
+};
+const wordOf = (name) => new RegExp(`(?<![\\w.])${name}(?!\\w)`, 'g');
+/** What is sized by a parameter: [{ kind: 'step' | 'param', name }], the steps in order, then the other parameters. */
+export function paramUses(P, name) {
+  const re = wordOf(name), out = [], has = (t) => { re.lastIndex = 0; return re.test(t); };
+  for (const f of P.features || []) { let hit = false; inExprs(P, clone(f), (t) => { hit = hit || has(t); return t; }, name); if (hit) out.push({ kind: 'step', name: f.name || f.type }); }
+  for (const p of P.params || []) if (p.name !== name && has(String(p.expr))) out.push({ kind: 'param', name: p.name });
+  return out;
+}
+export const usesText = (l) => `${l.slice(0, 3).map((x) => `"${x.name}"`).join(', ')}${l.length > 3 ? ` and ${l.length - 3} more` : ''}`;
+function inlineParam(P, name, v) {
+  const n = +v.toFixed(6), re = wordOf(name), put = (t) => (t.trim() === name ? String(n) : t.replace(re, n < 0 ? `(${n})` : String(n)));
+  for (const f of P.features) inExprs(P, f, put, name); for (const p of P.params) if (p.name !== name) p.expr = put(String(p.expr));
+}
 function guard(P, f, verb) {
   if (featureLocked(P, f)) throw new Error(`"${f.name}" is locked by the user (${f.locked ? 'feature' : 'body ' + f.body} lock) — cannot ${verb} it. Tell the user it needs unlocking.`);
 }
@@ -428,13 +471,16 @@ export function applyOps(project, ops, opts = {}) {
   let P = clone(project);
   const log = [];
   for (const op of ops) {
+    const held = op.op === 'rename_body' ? null : lockedShapes(P); // what the locks hold, checked again after the op
+    const facesBefore = /^(?:update_feature|set_part_clearance|apply_style|remove_style|apply_template|remove_template|set_param|set_port)$/.test(op.op) ? caseFaces(P) : null; // these can move a face of the case too (a design and the section table see to it themselves)
     switch (op.op) {
       case 'set_param': {
-        if (!/^[A-Za-z_][A-Za-z_0-9]*$/.test(op.name || '')) throw new Error(`bad parameter name "${op.name}"`);
+        const bad = paramNameTrouble(op.name); if (bad) throw new Error(bad);
         const expr = typeof op.expr === 'number' ? String(op.expr) : String(op.expr);
         checkSyntax(expr);
         const ex = P.params.find((p) => p.name === op.name);
         if (ex && ex.locked) throw new Error(`parameter "${op.name}" is locked by the user`);
+        if (ex && ex.expr !== expr) guardParam(P, op.name, 'change');
         if (ex) { log.push(`~ ${op.name}: ${ex.expr} → ${expr}`); ex.expr = expr; }
         else { P.params.push({ name: op.name, expr }); log.push(`+ param ${op.name} = ${expr}`); }
         break;
@@ -443,7 +489,14 @@ export function applyOps(project, ops, opts = {}) {
         const i = P.params.findIndex((p) => p.name === op.name);
         if (i < 0) throw new Error(`no parameter "${op.name}"`);
         if (P.params[i].locked) throw new Error(`parameter "${op.name}" is locked by the user`);
-        P.params.splice(i, 1); log.push(`− param ${op.name}`); break;
+        guardParam(P, op.name, 'remove');
+        const uses = paramUses(P, op.name); let left = '';
+        if (uses.length) { // what is sized by it keeps the size it has: the name is replaced by its value, never left dangling
+          let v; try { v = makeScope(P.params).ev(op.name); } catch (e) { v = NaN; }
+          if (!Number.isFinite(v)) throw new Error(`"${op.name}" is used by ${usesText(uses)} and has no value of its own to leave there: give it one first`);
+          inlineParam(P, op.name, v); left = `: ${usesText(uses)} ${uses.length > 1 ? 'keep' : 'keeps'} its value, ${+v.toFixed(4)}`;
+        }
+        P.params.splice(P.params.findIndex((p) => p.name === op.name), 1); log.push(`− param ${op.name}${left}`); break;
       }
       case 'add_feature': {
         const spec = op.feature || {};
@@ -454,24 +507,30 @@ export function applyOps(project, ops, opts = {}) {
         if (spec.suppressed) f.suppressed = true;
         guardBody(P, f.body, f.op);
         for (const b of extraBodies(f)) guardBody(P, b, 'add');
-        if (!fields.name) f.name = typeDef(spec.type).label;
+        if (!fields.name) f.name = f.type === 'sketch' ? freshName(P, 'Sketch') : typeDef(spec.type).label;
+        else if (f.type === 'sketch') checkSketchName(P, f.name);
         const idx = Number.isInteger(op.index) ? Math.max(0, Math.min(P.features.length, op.index)) : P.features.length;
-        P.features.splice(idx, 0, f);
+        P.features.splice(idx, 0, f); rememberFace(P, f);
         log.push(`+ ${f.type} "${f.name}"`);
         break;
       }
       case 'update_feature': {
         const f = findFeature(P, op.id);
         if (!f) throw new Error(`no feature "${op.id}"`);
-        guard(P, f, 'edit');
+        guard(P, f, 'edit'); const tableWas = JSON.stringify(f.spec && f.spec.stations);
         if (op.set && 'body' in op.set) guardBody(P, String(op.set.body), f.op);
         if (op.set) for (const b of extraBodies({ ...f, ...op.set })) guardBody(P, b, 'add');
         const merged = normalizeFeatureFields({ ...f, ...(op.set || {}), type: f.type });
         const changed = Object.keys(op.set || {}).filter((k) => k in merged);
         const bad = Object.keys(op.set || {}).filter((k) => !(k in merged) && k !== 'suppressed');
         if (bad.length) throw new Error(`feature "${f.name}" (${f.type}) has no field(s): ${bad.join(', ')}`);
-        for (const k of changed) f[k] = merged[k];
+        for (const k of changed) if (k === 'name') renameStep(P, f, merged.name); else f[k] = merged[k];
+        if (f.on && changed.some((k) => /^(?:pos|dir|body)$/.test(k))) rereadFace(P, f, !changed.includes('dir') && !changed.includes('body')); // moved by hand: it may be on another side now
         if ('suppressed' in (op.set || {})) f.suppressed = !!op.set.suppressed;
+        if (f.type === 'enclosure' && changed.includes('cap') && f.spec && f.spec.compact) { // screws or none is more than a word: their holes are in the table of the case
+          const id = Object.keys(P.assets || {}).filter((k) => P.assets[k] && P.assets[k].kind === 'assembly').pop(); if (id && f.cap !== 'none') { const d = designEnclosure(P, id, { cap: f.cap }); P = d.project; log.push(...refitLog(d)); }
+        }
+        if (f.type === 'enclosure' && changed.includes('spec') && f.spec && JSON.stringify(f.spec.stations) !== tableWas) f.spec.stationsEdited = true;
         log.push(`~ "${f.name}": ${[...changed, ...('suppressed' in (op.set || {}) ? ['suppressed'] : [])].join(', ')}`);
         break;
       }
@@ -495,9 +554,11 @@ export function applyOps(project, ops, opts = {}) {
           if (!KERNELS.includes(op.value)) throw new Error(`kernel must be one of ${KERNELS.join(', ')}`);
           P.settings.kernel = op.value; log.push(`~ kernel = ${op.value}`); break;
         }
-        if (!['detail', 'density'].includes(op.key)) throw new Error(`unknown setting "${op.key}"`);
+        if (!['detail', 'density', 'connectorDepth'].includes(op.key)) throw new Error(`unknown setting "${op.key}"`);
         const v = Number(op.value);
         if (!Number.isFinite(v)) throw new Error('setting value must be a number');
+        if (op.key === 'density' && !(v > 0)) throw new Error('density must be more than 0 g/cm³');
+        if (op.key === 'connectorDepth' && !(v >= 1 && v <= 60)) throw new Error('connectorDepth must be 1 to 60 mm');
         P.settings[op.key] = op.key === 'detail' ? Math.max(8, Math.min(160, Math.round(v))) : v;
         log.push(`~ ${op.key} = ${P.settings[op.key]}`); break;
       }
@@ -505,7 +566,7 @@ export function applyOps(project, ops, opts = {}) {
         const f = defaultFeature('keep_from', keepFeatureFields(P, op));
         guardBody(P, f.body, 'add'); P.features.push(f); log.push(`+ keep_from "${f.name}"`); break;
       }
-      case 'set_enclosure_stations': { log.push(...setStations(P, op)); break; } // the cross-section table (src/enclosure-stations.js)
+      case 'set_enclosure_stations': { log.push(...setStations(P, op, (x) => featureLocked(P, x))); break; } // the cross-section table (src/enclosure-stations.js)
       case 'design_enclosure': {
         // one op for "design an enclosure around the imported board": orient, tag, keep-outs, the enclosure feature, optional board heat
         if (P.features.some((f) => f.type === 'enclosure' && featureLocked(P, f))) throw new Error('the enclosure is locked by the user');
@@ -514,12 +575,12 @@ export function applyOps(project, ops, opts = {}) {
       }
       case 'set_pcb_component': {
         const c = op.component || {};
-        if (!/^[A-Za-z_][\w -]*$/.test(c.name || '')) throw new Error('pcb component needs a name');
         validateComponent(c);
         P.pcb = Object.assign(emptyPcb(), P.pcb || {});
         const i = P.pcb.components.findIndex((x) => x.name === c.name);
+        if (i < 0 && !/^[A-Za-z_][\w -]*$/.test(c.name || '')) throw new Error('pcb component needs a name'); // one made from a part keeps the name the part gave it, also when that starts with a digit
         if (i >= 0 && P.pcb.components[i].locked) throw new Error(`pcb component "${c.name}" is locked by the user`);
-        if (i >= 0) { P.pcb.components[i] = c; log.push(`~ pcb component "${c.name}"`); } else { P.pcb.components.push(c); log.push(`+ pcb component "${c.name}"`); }
+        if (i >= 0) { P.pcb.components[i] = overwriteComponent(P.pcb.components[i], c); log.push(`~ pcb component "${c.name}"`); } else { P.pcb.components.push(c); log.push(`+ pcb component "${c.name}"`); }
         break;
       }
       case 'remove_pcb_component': {
@@ -527,10 +588,14 @@ export function applyOps(project, ops, opts = {}) {
         const i = P.pcb.components.findIndex((x) => x.name === op.name);
         if (i < 0) throw new Error(`no pcb component "${op.name}"`);
         if (P.pcb.components[i].locked) throw new Error(`pcb component "${op.name}" is locked by the user`);
+        const out = leaveOut(P, P.pcb.components[i]); if (out) { log.push(...out); break; } // made from a part of the board: a later design would make it again
         P.pcb.components.splice(i, 1); log.push(`− pcb component "${op.name}"`); break;
       }
       case 'set_port': { log.push(...setPort(P, op)); break; } // one connector opening: size, shift, remove (stored in pcb.portOverrides, kept by design_enclosure)
-      case 'set_part_clearance': { log.push(...setPartClearance(P, op)); break; } // extra room around one part (pcb.partClearance)
+      case 'set_part_clearance': { // extra room around one part (pcb.partClearance). A case made round an imported board is fitted again as it was designed: its screws, snaps, rails and size level are worked out with the room in
+        const cp = ((P.pcb || {}).components || []).find((c) => c.name === op.part), ef = P.features.find((f) => f.type === 'enclosure'), id = ef && cp && P.assets && P.assets[cp.source] && P.assets[cp.source].kind === 'assembly' ? cp.source : null;
+        const did = setPartClearance(P, op, { refit: !id }); log.push(...did); if (id && did.length) { const d = designEnclosure(P, id, {}); P = d.project; log.push(...refitLog(d)); } break;
+      }
       case 'set_part_shapes': {
         // E5: keep-outs from the parts' boxes (the fast default) or from their real shapes (outline keep-outs, exact checks on the parts' own solids).
         // The keep-outs are made again from the tags; an enclosure is fitted again with the same settings (as a button cap does).
@@ -544,7 +609,7 @@ export function applyOps(project, ops, opts = {}) {
         const ef = P.features.find((f) => f.type === 'enclosure');
         for (const id of srcs) {
           if (ef && featureLocked(P, ef)) { log.push('! the enclosure is locked, so it was not fitted again'); break; }
-          if (ef) { const d = designEnclosure(P, id, {}); P = d.project; log.push('~ the enclosure was fitted again with the same settings'); }
+          if (ef) { const d = designEnclosure(P, id, {}); P = d.project; log.push('~ the enclosure was fitted again round the parts as they are kept out now', ...refitLog(d)); }
           else P = pcbFromTags(P, id, { addFeature: false }).project;
         }
         break;
@@ -557,7 +622,7 @@ export function applyOps(project, ops, opts = {}) {
         if (cp && (cp.opening || cp.stick) && cp.source && P.assets?.[cp.source]?.kind === 'assembly') {
           const ef = P.features.find((f) => f.type === 'enclosure');
           if (ef && featureLocked(P, ef)) log.push(`! ${cp.name} still has its opening: the enclosure is locked, so it was not fitted again`);
-          else { const d = designEnclosure(P, cp.source, {}); P = d.project; log.push(`~ ${cp.name} now stays inside under the ${op.op === 'add_button' ? 'button cap' : 'light pipe'}: the enclosure was fitted again with the same settings`); }
+          else { const d = designEnclosure(P, cp.source, {}); P = d.project; log.push(`~ ${cp.name} now stays inside under the ${op.op === 'add_button' ? 'button cap' : 'light pipe'}: the enclosure was fitted again round it`, ...refitLog(d)); }
         }
         break;
       }
@@ -571,9 +636,21 @@ export function applyOps(project, ops, opts = {}) {
         if (op.value === undefined) delete P.ext[op.id][op.key]; else P.ext[op.id][op.key] = JSON.parse(JSON.stringify(op.value));
         log.push(`~ ${op.id} data "${op.key}"`); break;
       }
+      case 'rename_body': {
+        // every field that names the body follows (src/bodies.js); a feature or joint lock guards its shape and sizes, which do not change here
+        const to = String(op.to ?? op.name ?? '').trim(), from = String(op.body ?? '');
+        guardBody(P, from, 'add'); if (bodyLocked(P, to)) throw new Error(`body "${to}" is locked by the user — cannot reuse its name`);
+        const did = renameBodyIn(P, from, to);
+        log.push(`~ body ${from} → ${to}${did.length ? `: ${did.join(', ')}` : ''}`); break;
+      }
+      case 'set_body_color': { // how a body is drawn; it has no part in the shape or an analysis
+        if (!bodyNames(P).has(op.body)) throw new Error(`no body "${op.body}"`);
+        guardBody(P, op.body, 'add');
+        if (!/^#[0-9a-f]{6}$/i.test(op.color || '')) throw new Error('color must look like #rrggbb');
+        P.bodies = P.bodies || {}; P.bodies[op.body] = { ...(P.bodies[op.body] || {}), color: op.color.toLowerCase() }; log.push(`~ ${op.body}: colour ${op.color.toLowerCase()}`); break;
+      }
       case 'set_body_material': {
-        const names = new Set([...Object.keys(P.bodies || {}), ...P.features.filter((f) => f.body && f.body !== '*' && f.op !== 'ref').map((f) => f.body), ...P.features.filter((f) => f.capBody).map((f) => f.capBody)]); // an enclosure feature also makes its cap body
-        if (!names.has(op.body)) throw new Error(`no body "${op.body}"`);
+        if (!bodyNames(P).has(op.body)) throw new Error(`no body "${op.body}"`);
         guardBody(P, op.body, 'add');
         P.bodies = P.bodies || {}; P.bodies[op.body] = P.bodies[op.body] || {};
         if (op.material === null || op.material === undefined) { delete P.bodies[op.body].material; log.push(`~ ${op.body}: material cleared`); break; }
@@ -600,15 +677,15 @@ export function applyOps(project, ops, opts = {}) {
       case 'set_ambient': case 'set_condition': case 'remove_condition': case 'set_limit': {
         P.analysis = P.analysis || emptyAnalysis();
         const c = P.analysis.conditions = JSON.parse(JSON.stringify(P.analysis.conditions || defaultConditions()));
-        if (op.op === 'set_ambient') { c.ambient = { ...c.ambient, ...(op.ambient || {}) }; if (op.ambient && op.ambient.temperature_K != null) c.ambient.temperature_set = true; log.push('~ ambient conditions'); } // a temperature someone set is no longer the assumed room (src/analysis/defaults.js assumedOf)
+        if (op.op === 'set_ambient') { c.ambient = { ...c.ambient, ...(op.ambient || {}) }; const a = op.ambient || {}; if (a.temperature_K != null) c.ambient.temperature_set = true; log.push('~ ambient conditions'); if (a.gravity != null && !op.assumed) { c.ambient.gravity_set = true; log.push(...giveWay(P, 'gravity')); } if (a.airspeed_ms > 0) log.push(...giveWay(P, 'airspeed')); } // a temperature or a direction someone set is no longer the assumed one (src/analysis/defaults.js)
         else if (op.op === 'set_limit') { if (op.value === null || op.value === undefined) delete c.limits[op.key]; else c.limits[op.key] = op.value; log.push(`~ limit ${op.key}`); }
         else {
           if (!['heat', 'mounts', 'loads'].includes(op.list)) throw new Error('list must be heat, mounts or loads');
           c[op.list] = c[op.list] || [];
           if (op.op === 'remove_condition') { const i = c[op.list].findIndex((x) => x.id === op.id); if (i < 0) throw new Error(`no ${op.list} entry "${op.id}"`); c[op.list].splice(i, 1); log.push(`− ${op.list} ${op.id}`); }
-          else { const item = op.item || {}; const i = c[op.list].findIndex((x) => x.id === item.id); if (i >= 0) c[op.list][i] = item; else c[op.list].push(item); log.push(`${i >= 0 ? '~' : '+'} ${op.list} ${item.id}`); }
+          else { const item = op.item || {}; const i = c[op.list].findIndex((x) => x.id === item.id); if (i >= 0) c[op.list][i] = item; else c[op.list].push(item); log.push(`${i >= 0 ? '~' : '+'} ${op.list} ${item.id}`); if (op.list === 'heat' && !item.assumed) for (const g of c.heat.filter((x) => x.assumed)) { c.heat.splice(c.heat.indexOf(g), 1); log.push(`− heat ${g.id} (an assumed ${g.power_W} W: it stood in while nothing was set)`); } if (!item.assumed && (op.list === 'loads' || op.list === 'mounts' && item.kind !== 'contact')) log.push(...giveWay(P, op.list)); }
         }
-        validateConditions(c, P); break;
+        validateConditions(c, P, { only: op.op === 'set_condition' ? `${op.list}:${(op.item || {}).id}` : '' }); break; // an entry whose body or part has gone must not block the others
       }
       case 'set_use': {
         // how the device is used over time (analysis/shared/use-profile.js): the global profile (use: null = continuous), or one heat source's own ({ source: id }; use: null = follow the global one)
@@ -619,7 +696,7 @@ export function applyOps(project, ops, opts = {}) {
           if (u === null) delete h.use; else h.use = u;
           log.push(u ? `~ use of heat source ${op.source}` : `− own use of heat source ${op.source}`);
         } else { if (u) c.use = u; else delete c.use; log.push(u ? '~ use (how the device is used)' : '− use (continuous)'); }
-        validateConditions(c, P); break;
+        validateConditions(c, P, { only: '' }); break;
       }
       case 'set_duty': {
         // the duty profile: a whole replacement, or null to clear it (docs/EXTENSIONS_SPEC.md 4A)
@@ -674,9 +751,18 @@ export function applyOps(project, ops, opts = {}) {
       // ORGANIC END
       default: throw new Error(`unknown op "${op.op}"`);
     }
+    const now = facesBefore && op.op === 'set_param' ? caseFaces(P) : null, thick = now && (Math.abs(now.wall - facesBefore.wall) > 1e-6 || Math.abs(now.clr - facesBefore.clr) > 1e-6), board = thick && Object.keys(P.assets || {}).some((k) => P.assets[k] && P.assets[k].kind === 'assembly') && ((P.pcb || {}).components || []).length;
+    if (board && !P.features.some((f) => f.type === 'enclosure' && featureLocked(P, f))) { // the wall or the space round the parts is this parameter: the case is fitted again, or the wall would eat the room inside
+      const d = designEnclosure(P, null, {}, facesBefore); P = d.project; log.push(...d.log.map((l) => '~ ' + l));
+    } else if (facesBefore && facesMoved(facesBefore, caseFaces(P))) log.push(...followLines(followFaces(P, facesBefore, (x) => featureLocked(P, x))).map((l) => '~ ' + l));
+    const lost = held && held.size ? lockBroken(held, P) : '';
+    if (lost) throw new Error(`${lost} is locked by the user, and this would change it. Tell the user it needs unlocking.`);
   }
   return { project: P, log };
 }
+
+/** What a refit nobody asked for by name has to say: what it could not keep, and what is built another way than was set. */
+const refitLog = (d) => [...d.summary.raised, ...d.summary.dropped.map((l) => `replaced: ${l}`)].map((l) => '~ ' + l);
 
 /** An imported assembly as the AI sees it: the 30 biggest solids by name, size and tag (sizes in the enclosure frame), not the bytes. */
 function assemblyForAI(a) {
@@ -691,8 +777,8 @@ function importsForAI(P) {
   const r1 = (v) => Math.round(v * 10) / 10, out = [];
   for (const f of P.features || []) {
     if (f.type !== 'import') continue; const a = P.assets && P.assets[f.asset]; if (!a || !a.bbox) continue;
-    let s = Number(f.scale); if (!Number.isFinite(s) || s <= 0) s = 1;
-    const at = (Array.isArray(f.pos) ? f.pos : [0, 0, 0]).map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0));
+    let s = fieldValue(P, f.scale, 1); if (s <= 0) s = 1;
+    const at = (Array.isArray(f.pos) ? f.pos : [0, 0, 0]).map((v) => fieldValue(P, v, 0));
     const mn = a.bbox.min.map((v, k) => r1(v * s + at[k])), mx = a.bbox.max.map((v, k) => r1(v * s + at[k]));
     out.push({ feature: f.name, asset: f.asset, body: f.body, op: f.op, scale: s, bbox_mm: { min: mn, max: mx }, size_mm: mx.map((v, k) => r1(v - mn[k])), solids: a.solids || 1, ...(a.stepB64 ? { step: true } : {}) });
   }
