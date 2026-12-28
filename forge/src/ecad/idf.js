@@ -377,7 +377,7 @@ export function mountBoardImport(input, { onFile, onIdf, onError, hint, accepts 
   return (selection) => {
     kind = selection;
     input.multiple = kind === 'assembly' || kind === 'start'; // an IDF board is a pair of files
-    input.accept = accepts[kind] || (kind === 'assembly' ? '.stp,.step,.emn,.emp' : kind === 'model' ? '.stp,.step,.stl,.obj' : '.json');
+    input.accept = accepts[kind] || (kind === 'assembly' ? '.stp,.step,.emn,.emp' : kind === 'model' ? '.stp,.step,.stl,.obj' : '.json,.alloy-sketch');
     input.click();
   };
 }

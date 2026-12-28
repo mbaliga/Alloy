@@ -5,6 +5,7 @@ const smokeTests = [
   ['test_ui_modelling.mjs', /^test_ui_modelling: ok$/m],
   ['test_ui_assembly.mjs', /^ok test_ui_assembly:/m],
   ['test_ui_phone.mjs', /^ok test_ui_phone:/m],
+  ['test_ui_draft_sketch.mjs', /^ok test_ui_draft_sketch:/m],
 ];
 
 for (const [file, completed] of smokeTests) {
