@@ -15,15 +15,17 @@ export function sunAt(lat, day, hour) {
 }
 export class View3D {
   constructor(el) {
-    this.el = el; const r = (this.r = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })); r.setPixelRatio(Math.min(2, devicePixelRatio || 1)); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; el.appendChild(r.domElement); r.domElement.style.touchAction = 'none';
-    this.scene = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(38, 1, 2, 9000); this.cam.up.set(0, 0, 1); this.cam.position.set(-420, -720, 520); this.ctl = new OrbitControls(this.cam, r.domElement); this.ctl.enableDamping = true; this.ctl.dampingFactor = 0.12; this.ctl.maxPolarAngle = 1.5; this.ctl.minDistance = 25; this.ctl.maxDistance = 4000; this.ctl.zoomToCursor = true;
-    this.sun = new THREE.DirectionalLight(0xffffff, 2.6); this.sun.castShadow = true; this.sun.shadow.mapSize.set(4096, 4096); this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.6; this.sky = new THREE.HemisphereLight(0xffffff, 0x999999, 1.1); this.scene.add(this.sun, this.sun.target, this.sky); this.group = new THREE.Group(); this.scene.add(this.group);
+    this.el = el; const r = (this.r = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })); r.setPixelRatio(Math.min(2, devicePixelRatio || 1)); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.shadowMap.autoUpdate = false; this.old = true; this.level = 0; this.pace = 0; el.appendChild(r.domElement); r.domElement.style.touchAction = 'none';
+    this.scene = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(38, 1, 2, 9000); this.cam.up.set(0, 0, 1); this.cam.position.set(-420, -720, 520); this.ctl = new OrbitControls(this.cam, r.domElement); this.ctl.enableDamping = true; this.ctl.dampingFactor = 0.12; this.ctl.maxPolarAngle = 1.5; this.ctl.minDistance = 25; this.ctl.maxDistance = 4000; this.ctl.zoomToCursor = true; this.ctl.addEventListener('change', () => { this.old = true; });
+    this.sun = new THREE.DirectionalLight(0xffffff, 2.6); this.sun.castShadow = true; { const k = matchMedia('(pointer:coarse)').matches ? 2048 : 4096; this.sun.shadow.mapSize.set(k, k); } this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.6; this.sky = new THREE.HemisphereLight(0xffffff, 0x999999, 1.1); this.scene.add(this.sun, this.sun.target, this.sky); this.group = new THREE.Group(); this.scene.add(this.group);
     new ResizeObserver(() => this.size()).observe(el); this.size(); this.day = 355; this.hour = 15.5;
   }
-  size() { const w = this.el.clientWidth, h = this.el.clientHeight; if (!w || !h) return; this.r.setSize(w, h, false); this.r.domElement.style.width = w + 'px'; this.r.domElement.style.height = h + 'px'; this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); const k = this.perPx(); this.landG?.traverse((o) => { if (o.isSprite) o.scale.set(52 * k, 20 * k, 1); }); }
+  size() { const w = this.el.clientWidth, h = this.el.clientHeight; if (!w || !h) return; this.old = true; this.r.setSize(w, h, false); this.r.domElement.style.width = w + 'px'; this.r.domElement.style.height = h + 'px'; this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); const k = this.perPx(); this.landG?.traverse((o) => { if (o.isSprite) o.scale.set(52 * k, 20 * k, 1); }); }
   /** How large one pixel of the screen is at arm's length, for marks that keep their size. */
   perPx() { return (2 * Math.tan((this.cam.fov * Math.PI) / 360)) / (this.el.clientHeight || 800); }
-  setSun(day, hour) { this.day = day; this.hour = hour; const s = sunAt(this.data?.view.origin[0] || 0, day, hour), R = this.reach || 1000, up = s.height > 0.02; this.sun.visible = up; this.sun.position.set(Math.sin(s.bearing) * Math.cos(s.height) * R * 2, Math.cos(s.bearing) * Math.cos(s.height) * R * 2, Math.max(0.05, Math.sin(s.height)) * R * 2); const D = this.dark; this.sun.intensity = up ? (D ? 1.2 : 1.6) + 0.8 * Math.min(1, Math.sin(s.height) * 2) : 0; this.sky.intensity = up ? (D ? 1.1 : 2.1) : 0.7; this.r.shadowMap.needsUpdate = true; return s; }
+  setSun(day, hour) { this.day = day; this.hour = hour; const s = sunAt(this.data?.view.origin[0] || 0, day, hour), R = this.reach || 1000, up = s.height > 0.02; this.sun.visible = up; this.sun.position.set(Math.sin(s.bearing) * Math.cos(s.height) * R * 2, Math.cos(s.bearing) * Math.cos(s.height) * R * 2, Math.max(0.05, Math.sin(s.height)) * R * 2); const D = this.dark; this.sun.intensity = up ? (D ? 1.2 : 1.6) + 0.8 * Math.min(1, Math.sin(s.height) * 2) : 0; this.sky.intensity = up ? (D ? 1.1 : 2.1) : 0.7; this.r.shadowMap.needsUpdate = true; this.old = true; return s; }
+  /** Slower than eight frames a second for a while: fewer pixels, then coarser shadows, so that the page stays quick under the hand. */
+  ease() { if (this.level > 2) return; this.level++; this.pace = 0; this.r.setPixelRatio([1, 0.75, 0.5][this.level - 1] * Math.min(1, devicePixelRatio || 1)); const k = [2048, 1024, 1024][this.level - 1], s = this.sun.shadow; if (s.mapSize.x > k) { s.mapSize.set(k, k); s.map?.dispose(); s.map = null; } this.r.shadowMap.needsUpdate = true; this.size(); }
   set(data, c, keep) {
     this.data = data; this.dark = !!c.dark; const v = data.view, G = this.group; for (const o of [...G.children]) { o.traverse((q) => { q.geometry?.dispose(); q.material?.map?.dispose(); q.material?.dispose?.(); }); G.remove(o); } const col = (h) => new THREE.Color(h); const ground = col(c.ground); this.scene.background = ground; const B = v.box, R = (this.reach = Math.hypot(B[2], B[3])); this.scene.fog = new THREE.Fog(ground, R * 1.7, R * 4.6);
     const L = (this.land = this.ground?.g ? new Land(this.ground.g, B) : null), low = L ? L.floor - 0.4 : 0; this.landG = null;
@@ -42,7 +44,7 @@ export class View3D {
   }
   /** Puts the ground in the scene, or changes how it looks: `ground` = { g, lines, shade, ends, lift, sets, step, ink, halo }, from ui/ground.js. */
   relief() {
-    const L = this.land, q = this.ground, G = this.group; if (this.landG) { G.remove(this.landG); this.landG.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose?.(); }); this.landG = null; } if (!L || !q?.g) return; const N = (this.landG = new THREE.Group());
+    this.old = true; const L = this.land, q = this.ground, G = this.group; if (this.landG) { G.remove(this.landG); this.landG.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose?.(); }); this.landG = null; } if (!L || !q?.g) return; const N = (this.landG = new THREE.Group());
     N.add(L.surface({ colour: new THREE.Color(this.c.ground), shade: q.shade, dark: this.dark, ends: q.ends, lift: q.lift })); if (q.lines) { N.add(L.lines(q.sets, q.ink)); N.add(L.numbers(q.sets.flatMap((s) => (s.number ? s.lines : [])), q.step, { ink: q.ink, halo: q.halo, px: this.perPx() })); } G.add(N);
   }
   /** The ground under a spot of the screen: [x, y, height], or null. */
@@ -54,10 +56,14 @@ export class View3D {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; return o;
   }
   look(ring) { const c = centroid(ring); this.ctl.target.set(c[0], c[1], this.land ? this.land.lift(c[0], c[1]) : 0); }
-  frame(sim, ahead = 0) {
-    if (!this.data) return; const side = this.data.net.side, M = new THREE.Matrix4(); let i = 0;
+  /** The view at its full sharpness, handed to `put` as a canvas: for a picture to keep. */
+  shot(sim, put) { const k = this.r.getPixelRatio(), full = Math.min(2, devicePixelRatio || 1), set = (v) => { if (k !== full) { this.r.setPixelRatio(v); this.size(); } }; set(full); this.frame(sim, 0, true); const ok = put(this.r.domElement); set(k); return ok; }
+  /** Draws the view when something in it has moved since the last time, or when told to. */
+  frame(sim, ahead = 0, force = false) {
+    if (!this.data) return; const now = performance.now(), at = sim ? sim.t + ahead : -1; this.ctl.update(); if (!force && !this.old && at === this.at) { this.last = 0; return; } const gap = this.last ? Math.min(400, now - this.last) : 0; this.last = now; if (gap > 0) { this.pace = this.pace ? this.pace * 0.8 + gap * 0.2 : gap; if (this.pace > 125 && (this.slow = (this.slow || 0) + 1) > 3) { this.slow = 0; this.ease(); } else if (this.pace <= 125) this.slow = 0; }
+    if (at !== this.at && !(this.beat = ((this.beat || 0) + 1) % 8)) this.r.shadowMap.needsUpdate = true; this.at = at; this.old = false; const side = this.data.net.side, M = new THREE.Matrix4(); let i = 0;
     if (sim) for (const p of sim.P) for (const v of p.veh) { if (i >= 6000) break; const s = Math.min(p.len, v.s + v.v * ahead) - v.len / 2; let q; if (p.conns !== undefined) q = place(p, s, v.y, side); else { const a = place(p.from, p.from.len, v.y, side), b = place(p.to, 0, v.yb, side), u = Math.max(0, Math.min(1, s / p.len)), c = bez(a, b, u), e = bez(a, b, Math.min(1, u + 0.05)), f = bez(a, b, Math.max(0, u - 0.05)), h = Math.hypot(e[0] - f[0], e[1] - f[1]) || 1; q = { x: c[0], y: c[1], ux: (e[0] - f[0]) / h, uy: (e[1] - f[1]) / h }; } const h = v.type === 'bus' || v.type === 'truck' ? 3.1 : v.type === 'two' ? 1.5 : 1.5; const L = this.land, a = L ? L.lift(q.x + (q.ux * v.len) / 2, q.y + (q.uy * v.len) / 2) : 0, e = L ? L.lift(q.x - (q.ux * v.len) / 2, q.y - (q.uy * v.len) / 2) : 0; M.set(q.ux * v.len, -q.uy * v.w, 0, q.x, q.uy * v.len, q.ux * v.w, 0, q.y, a - e, 0, h, h / 2 + 0.3 + (a + e) / 2, 0, 0, 0, 1); this.cars.setMatrixAt(i++, M); }
-    this.cars.count = i; this.cars.instanceMatrix.needsUpdate = true; this.ctl.update(); this.r.render(this.scene, this.cam);
+    this.cars.count = i; this.cars.instanceMatrix.needsUpdate = true; this.r.render(this.scene, this.cam);
   }
 }
 export { TYPES };

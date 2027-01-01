@@ -1,7 +1,9 @@
 // Contours and heights on the map and in 3D: two switches that work alone or together, a card that says what they show and how far to trust
 // it, the height under the pointer or the finger, and the slope between two points. The heights themselves are in src/ground.js.
 import { gridOf } from '../geo.js';
-import { groundOf, inventedHeights, packed, readPoints } from '../ground.js';
+import { groundOf, inventedHeights, packed } from '../ground.js';
+import { readSurvey, aboutSurvey } from '../survey.js';
+import { plain } from '../say.js';
 import { finestStep, autoStep, STEPS, gridFrom } from '../../../packages/site/src/ground.js';
 import { gridImage, liftFor, scaleCss, scaleEnds, isMain, sayHeight, readingStep, numberSpots, hollowTicks } from '../../../packages/site/src/relief.js';
 import { freeHeights } from '../../../packages/site/net/heights.js';
@@ -19,9 +21,9 @@ export function createGround(app) {
   // ── getting the heights
   async function load(again = false) {
     const b = base; if (!b || G.busy === b || (free && !again)) return; G.busy = b; G.fault = ''; card();
-    try { let r = b.source?.from === 'invented' || b.sample ? inventedHeights(b) : await shelf.get(key(b)); if (!r) { const P = gridOf(b); r = packed(await freeHeights(b.box, P.from, { server: store.get('heightserver') || '' })); shelf.put(key(b), r); } if (base !== b) return; free = r; } catch (e) { if (base === b) G.fault = e instanceof TypeError ? 'This page cannot reach the height server.' : e.message || 'The heights did not arrive.'; } finally { if (G.busy === b) G.busy = null; } if (base === b && (free || b.ground?.surveys?.length)) { app.head(); const f = G.fault; make(); G.fault = G.fault || f; } else card();
+    try { let r = b.source?.from === 'invented' || b.sample ? inventedHeights(b) : await shelf.get(key(b)); if (!r) { const P = gridOf(b); r = packed(await freeHeights(b.box, P.from, { server: store.get('heightserver') || '' })); shelf.put(key(b), r); } if (base !== b) return; free = r; } catch (e) { if (base === b) G.fault = e instanceof TypeError ? 'This page cannot reach the height server. Check the connection.' : plain(e, 'The heights did not arrive.'); } finally { if (G.busy === b) G.busy = null; } if (base === b && (free || b.ground?.surveys?.length)) { app.head(); const f = G.fault; make(); G.fault = G.fault || f; } else card();
   }
-  function make() { try { G.g = groundOf(base, base.ground?.free || free); } catch (e) { G.g = null; G.fault = e.message; } pics = null; sets = []; if (G.g) { const f = G.g.base || G.g.patches[0].grid || gridFrom(G.g.patches[0].box, 5, (x, y) => G.g.patches[0].heightAt(x, y)); lift = liftFor(f); ends = scaleEnds(G.g.range(base.box) || G.g.range(), (G.g.free || G.g.patches[0].rec).relative || 0.5); } relief(true); }
+  function make() { try { G.g = groundOf(base, base.ground?.free || free); } catch (e) { G.g = null; G.fault = plain(e, 'These heights cannot be drawn.'); } pics = null; sets = []; if (G.g) { const f = G.g.base || G.g.patches[0].grid || gridFrom(G.g.patches[0].box, 5, (x, y) => G.g.patches[0].heightAt(x, y)); lift = liftFor(f); ends = scaleEnds(G.g.range(base.box) || G.g.range(), (G.g.free || G.g.patches[0].rec).relative || 0.5); } relief(true); }
   /** Called whenever the plan changes: a new area, a survey added or taken back. */
   function follow(p) { const b = p.base; if (base === b) return; const same = base && key(base) === key(b), was = base?.ground; base = b; if (!same) { free = null; G.at = G.tie = null; G.step = 'auto'; } if (same && was === b.ground) return; G.g = null; if (b.ground?.free || (b.ground?.surveys?.length && (free || !wanted()))) make(); else if (free) make(); else { relief(true); if (wanted()) load(); } }
 
@@ -91,9 +93,21 @@ ${wide ? `<div class="more">${hollow ? '<div class="k"><svg width="30" height="1
   const acts = {
     contours: () => { app.blip(G.lines ? 480 : 700); set('lines', !G.lines); }, heights: () => { app.blip(G.shade ? 480 : 700); set('shade', !G.shade); }, groundopen: () => { G.open = !openNow(); app.blip(600); card(); }, groundagain: () => load(true),
     groundstep: (d) => { const i = STEPS.indexOf(stepNow) + Number(d.by); if (STEPS[i] == null) return; G.step = STEPS[i]; app.blip(600); relief(); }, groundauto: () => { G.step = 'auto'; app.blip(600); relief(); }, slope: () => { G.tie = G.tie ? null : { pts: [] }; app.blip(640); card(); map.dirty = true; if (G.tie && app.narrow()) { G.open = false; card(); } },
-    groundoff: (d) => app.act([{ op: 'remove_ground', id: d.id }]), groundadd: () => app.dialog(`<h2>Add heights</h2><p class="sub">A survey takes the place of the free heights where it covers.</p><div class="sec"><span class="mono">How were they measured?</span><select id="gg" aria-label="How the heights were measured"><option value="A">On the ground, by a surveyor</option><option value="B">Laser or drone</option><option value="C">Satellite</option></select><label class="f" style="grid-template-columns:auto 1fr;gap:10px;margin-top:10px;justify-content:start"><input type="checkbox" id="gl" style="width:22px;height:22px;min-height:0">Heights start from a bench mark on site, not sea level</label></div><p class="warnline" id="gerr" role="alert"></p><div class="chips" style="margin-top:12px"><label class="btn" style="cursor:pointer">Open a file<input type="file" id="gfile" accept=".csv,.txt,.xyz,.pts,.asc" hidden></label><button class="i" style="align-self:center" data-tip="One height to a line: x, y, height in metres from the middle of the map, or latitude, longitude, height. The file stays on this device." aria-label="What file?">i</button></div>`),
+    groundoff: (d) => app.act([{ op: 'remove_ground', id: d.id }]), groundadd: () => bring(), groundput: () => put(),
   };
-  document.addEventListener('change', async (e) => { if (e.target.id !== 'gfile') return; const f = e.target.files[0]; if (!f) return; const grade = $('#gg').value, local = $('#gl').checked; try { const pts = readPoints(await f.text(), base), r = app.act([{ op: 'add_ground', ground: { name: f.name.replace(/\.\w+$/, ''), grade, source: f.name, points: pts, local } }]); if (r.errors.length) throw new Error(r.errors[0]); $('#dlg').close(); if (!G.lines && !G.shade) set('lines', true); } catch (x) { const q = $('#gerr'); if (q) q.textContent = x.message; } });
+
+  // ── heights of one's own: a file is read and shown first, and goes in when the person says so
+  let found = null;
+  function bring(f) {
+    found = null; app.dialog(`<h2>Add heights</h2><p class="sub">A survey takes the place of the free heights where it covers.</p><div class="f one"><label for="gg">How they were measured</label><select id="gg"><option value="A">On the ground, by a surveyor</option><option value="B">Laser or drone</option><option value="C">Satellite</option></select></div><label class="swf" style="gap:12px;cursor:pointer"><input type="checkbox" id="gl">They start from a bench mark on site, not sea level</label><p id="gsee" role="status" style="margin-top:12px" hidden></p><p class="warnline" id="gerr" role="alert"></p><div class="chips acts"><button type="button" class="btn" id="gput" data-act="groundput" hidden>Add them</button><label class="btn" id="gopen">Open a file<input class="vh" type="file" id="gfile" accept=".csv,.txt,.xyz,.pts"></label></div><p class="sub" style="margin:14px 0 0">What the file holds <button type="button" class="i" data-tip="One height to a line, with a heading such as Point, Easting, Northing, Elevation, or without one. Places can be metres from the middle of the map, latitude and longitude, or UTM on WGS 84. The file stays on this device." aria-label="What is this?">i</button></p>`); if (f) take(f);
+  }
+  async function take(f) { const el = $('#gsee'), err = $('#gerr'); found = null; err.textContent = ''; el.hidden = false; el.textContent = `Reading ${f.name}`; try { found = { ...readSurvey(await f.text(), base), file: f.name }; } catch (e) { err.textContent = plain(e, 'This file cannot be read as heights.'); } show(); }
+  function show() {
+    const el = $('#gsee'); if (!el) return; el.hidden = !found; $('#gput').hidden = !found; $('#gopen').classList.toggle('quiet', !!found); $('#gopen').firstChild.textContent = found ? 'Another file' : 'Open a file'; if (!found) return;
+    let F = null; try { F = free || base.ground?.free ? groundOf({ ground: {} }, base.ground?.free || free) : null; } catch { /* nothing to hold them against */ } const a = aboutSurvey(found, { box: base.box, free: F && ((x, y) => F.heightAt(x, y)), local: $('#gl').checked }); el.textContent = `${found.file}: ${a.text}`; $('#gerr').textContent = a.warn;
+  }
+  function put() { if (!found) return; const r = app.act([{ op: 'add_ground', ground: { name: found.file.replace(/\.\w+$/, ''), grade: $('#gg').value, source: found.file, points: found.points, local: $('#gl').checked } }]); if (r.errors.length) { $('#gerr').textContent = r.errors[0]; return; } found = null; $('#dlg').close(); if (!G.lines && !G.shade) set('lines', true); }
+  document.addEventListener('change', (e) => { if (e.target.id === 'gfile' && e.target.files[0]) { take(e.target.files[0]); e.target.value = ''; } if (e.target.id === 'gl') show(); });
   let kq = 0; map.map.on('zoomend', () => { if (G.lines && G.step === 'auto' && G.g) { clearTimeout(kq); kq = setTimeout(() => { card(); }, 120); } });
 
   /** Plain words about the ground, or null when they are about something else. Only whole requests: every word has to belong. */
@@ -102,7 +116,7 @@ ${wide ? `<div class="more">${hollow ? '<div class="k"><svg width="30" height="1
     const off = / (hide|off|no|without) /.test(t), lines = / contours? /.test(t), shade = / (heights?|terrain|elevations?|relief|shading|shaded) /.test(t), step = t.match(/ (\d+(?:\.\d+)?) (?:m|metres?|meters?) /); if (/ slopes? /.test(t) && !lines && !shade) { if (!G.lines && !G.shade) set('shade', true); G.tie = { pts: [] }; card(); return 'Tap two points for the slope between them.'; }
     if (step && lines) { const s = STEPS.find((q) => Math.abs(q - step[1]) < 1e-9); if (!s) return `Lines can be ${STEPS.join(', ')} m apart.`; G.step = s; } if (lines) set('lines', !off); if (shade) set('shade', !off); return `${[lines && 'Contours', shade && 'Heights'].filter(Boolean).join(' and ')} ${off ? 'off' : 'on'}${step && lines ? `, every ${step[1]} m` : ''}.`;
   }
-  return { follow, relief, card, words, acts, give, wants: () => { if (wanted() && !G.g) load(); }, get state() { return { ...G, step: stepNow, auto: G.step === 'auto', count, sets, ends, free: base?.ground?.free || free }; }, read, tap, load,
+  return { follow, relief, card, words, acts, give, bring, wants: () => { if (wanted() && !G.g) load(); }, get state() { return { ...G, step: stepNow, auto: G.step === 'auto', count, sets, ends, free: base?.ground?.free || free }; }, read, tap, load,
     /** Ends the measuring of a slope, so that what is picked next is picked and not measured to. */
     untie: () => { if (G.tie) { G.tie = null; map.dirty = true; card(); } },
     /** The plan with its free heights, for a file that can be opened without a connection. */

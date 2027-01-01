@@ -26,7 +26,7 @@ test('one-way streets say which way they go: in the prompt, on the card, in the 
 });
 test('a bridge can be drawn and typed', () => {
   const A = { from: [0, 0], to: [200, 0], cls: 'tertiary' }; assert.equal(streetOp({ ...A, over: true }).over, true); assert.ok(!('over' in streetOp(A))); const p = newProject(readOsm({ elements: [N(1, 0, -300), N(2, 0, 300), W(1, [1, 2], { highway: 'residential', name: 'A' })] })), op = { op: 'add_street', pts: [[-100, 0], [100, 0]], cls: 'tertiary' }; assert.equal(resolve(ok(p, [op])).roads[0].nodes.length, 3); assert.equal(resolve(ok(p, [{ ...op, over: true }])).roads[0].nodes.length, 2);
-  const main = src('src/ui/main.js'); assert.match(main, /data-act="over"/); assert.match(main, /data-act="fover"/); assert.match(main, /S\.over \? \{ over: true \}/);
+  const main = src('src/ui/main.js'); assert.match(main, /data-act="over"/); assert.match(main, /swB\('fover'/); assert.match(main, /S\.over \? \{ over: true \}/);
 });
 
 // ── buildings

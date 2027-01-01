@@ -59,7 +59,8 @@ export function parseOsmXml(text) {
 /** Reads text the user gave: Overpass JSON or .osm XML. */
 export function parseOsmText(text) {
   const t = text.trimStart();
-  if (t[0] === '{') { const j = JSON.parse(t); if (!Array.isArray(j.elements)) throw new Error('This JSON has no "elements" list. Export the area as Overpass JSON or as an .osm file.'); return j; }
+  if (!t) throw new Error('This file is empty.');
+  if (t[0] === '{') { let j; try { j = JSON.parse(t); } catch { throw new Error('This file is damaged or cut short, so it cannot be read. Get it again.'); } if (!Array.isArray(j.elements)) throw new Error('This JSON has no "elements" list. Export the area as Overpass JSON or as an .osm file.'); return j; }
   return parseOsmXml(text);
 }
 
@@ -102,8 +103,8 @@ export const placeKind = (t) => (PLACE.find(([, f]) => f(t)) || [null])[0];
 export function readOsm(json, { box = null, name = 'Untitled area', sample = false } = {}) {
   if (/timed out|out of memory|runtime error/i.test(json.remark || '')) throw new Error('The map server was too busy to finish. Try again in a minute, or pick a smaller size.'); // it answers 200 all the same, with nothing or only part of the area
   const nodes = new Map(), ways = new Map(), rels = [];
-  for (const e of json.elements) if (e.type === 'node') nodes.set(e.id, e); else if (e.type === 'way') ways.set(e.id, e); else rels.push(e);
-  if (!nodes.size) throw new Error('This file has no map points in it.');
+  for (const e of json.elements) { if (!e || typeof e !== 'object') continue; if (e.type === 'node') nodes.set(e.id, e); else if (e.type === 'way') ways.set(e.id, Array.isArray(e.nodes) ? e : { ...e, nodes: [] }); else if (e.type === 'relation') rels.push({ ...e, members: Array.isArray(e.members) ? e.members.filter((m) => m && typeof m === 'object') : [] }); } // parts that came without their points or members count for nothing
+  if (!nodes.size) throw new Error(box ? 'The map has nothing at all here. Pick somewhere else.' : 'This file has no map points in it.');
   if (!box && json.bounds) box = [json.bounds.minlat, json.bounds.minlon, json.bounds.maxlat, json.bounds.maxlon];
   let la0, lo0, bb;
   const roadNodes = []; for (const w of ways.values()) if (w.tags?.highway) for (const id of w.nodes) { const n = nodes.get(id); if (n) roadNodes.push([n.lon, n.lat]); }

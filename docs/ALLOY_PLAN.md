@@ -35,18 +35,18 @@ Three promises, in order:
 - A crossing is one thing, all its corners together. Where a divided road is crossed at two or four corners, one step puts signals, an all-way stop or a roundabout on the whole crossing, just as signals on the map do
 - At give way one street goes first: the larger kind, then the one that goes straight on, then the one with more lanes, then the higher speed limit, then the divided road, then the first by name. Stop and give-way signs on the map come before that rule, and the user's own choice on the card before the signs
 - Plots: use, floor space ratio, coverage, setback, height limit. Plan works out floors, homes, jobs, people, parking and the trips they make. For a school these are the staff only: the children brought to it are not simulated, and the card and the comparison say so
-- Options side by side, with undo and locks. The map as it was opened is never overwritten
+- Options side by side, with undo and locks. The map as it was opened is never overwritten. The plan and each option carry a name of the user's own
 - Corrections of the map: where OpenStreetMap is wrong or out of date, a street or a junction is put right on its card under Today. That holds in Today and in every option, is kept in the file and the history, and can be taken out again. A model cannot do it
 - One street is the pieces of one name that hang together. Two streets apart from each other that share a name stay two, on the map, in the list, in a request and in a comparison
 - A signal on the map belongs to the junction it stands at or before, so a side street close by gets none of its own
-- Drivers: each follows, changes lane, takes gaps, obeys signals and may re-route. Cars, two-wheelers, auto-rickshaws, buses and trucks, calm to pushy. A lane-free setting for Indian streets, where two-wheelers filter
+- Drivers: each follows, changes lane, takes gaps, obeys signals and may re-route. They drive on through a change that does not touch them, such as a name, a lock or a tree. Cars, two-wheelers, auto-rickshaws, buses and trucks, calm to pushy. A lane-free setting for Indian streets, where two-wheelers filter
 - People, jobs and trips in the buildings that already stand, guessed from their size, floors and use and marked as a guess
 - Comparison with the same drivers in each option, 95 % ranges and a plain verdict. The headline names the street that takes on the most traffic, and the map shows which streets gain and lose
-- A scorecard: cut-off streets, streets too wide for their gap, buildings in the way, plots that cannot hold what is asked, anything on water, on a park or on another plot, park space, whether the traffic is counted or guessed, and the share of people within a ten-minute walk of transit, food, schools and parks
+- A scorecard: cut-off streets, streets too wide for their gap, buildings in the way, plots that cannot hold what is asked, anything on water, on a park or on another plot, park space, whether the traffic is counted or guessed, and the share of people within a ten-minute walk of transit, food, schools and parks. A plot set to school counts as a school to walk to
 - 3D with the real sun and shadows by date and hour
-- A prompt bar. It reads common requests by itself, refuses the ones Plan cannot do and says why, and takes anything else to the user's own model key. Every change is a typed step that is checked and can be undone
-- Plan file, GeoJSON, CSV and picture out. Files stay on the user's device
-- Touch from the start: layouts for phone, tablet and desktop, one finger to draw
+- A prompt bar. It reads common requests by itself, refuses the ones Plan cannot do and says why, and takes anything else to the user's own model key, one key kept for each provider. A model gets 90 seconds and can be stopped. Every change is a typed step that is checked and can be undone
+- Plan file, GeoJSON, CSV and picture out, each with the map's credit. Files stay on the user's device. When the browser cannot store the plan, Plan says so, marks it in the header and asks before the page closes
+- Touch from the start: layouts for phone, tablet and desktop, one finger to draw. Light or dark as the device is set, until one is chosen
 
 **Out, on purpose:** whole-city demand models, transit timetables, people walking across the street, noise, air, drainage, live multi-user editing, and any claim of approval or code compliance.
 

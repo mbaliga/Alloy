@@ -22,7 +22,7 @@ export function findable({ view, net, facts, demand }) {
   out.push(...J.sort((a, b) => a.name.localeCompare(b.name)));
   for (const [p, f] of facts) { const c = centroid(p.ring); out.push({ key: 'p:' + p.id, group: 'Plot', name: p.name || USES[p.use].label, note: `Plot, ${Math.round(f.area).toLocaleString('en')} m², ${side(c)}`, at: c, sel: { kind: 'plot', ids: [p.id] } }); }
   for (const g of demand.gates) out.push({ key: 'g:' + g.key, group: 'Way in', name: g.name || 'Way in and out', note: `Way in and out, ${side([g.x, g.y])}, ${g.counted ? 'your count' : 'a guess'}`, at: [g.x, g.y], sel: { kind: 'gate', at: g.key, x: g.x, y: g.y, r: 13 } });
-  for (const p of view.places) if (!p.id.startsWith('park:')) out.push({ key: 'k:' + p.id, group: 'Place', name: p.name || PLACES[p.kind], note: `${PLACES[p.kind]}${p.added ? ', added' : ''}, ${side([p.x, p.y])}`, at: [p.x, p.y], sel: { kind: 'place', ids: [p.id] } });
+  for (const p of view.places) if (!/^(park|school):/.test(p.id)) out.push({ key: 'k:' + p.id, group: 'Place', name: p.name || PLACES[p.kind], note: `${PLACES[p.kind]}${p.added ? ', added' : ''}, ${side([p.x, p.y])}`, at: [p.x, p.y], sel: { kind: 'place', ids: [p.id] } });
   out.push(...parts.sort((a, b) => a.name.localeCompare(b.name)));
   view.buildings.forEach((b) => { const c = centroid(b.ring); out.push({ key: 'b:' + b.id, group: 'Building', name: b.name || KINDS[b.use] || 'Building', note: `Building, ${b.levels} floor${b.levels === 1 ? '' : 's'}, ${Math.round(Math.abs(area(b.ring))).toLocaleString('en')} m², ${side(c)}`, at: c, sel: { kind: 'building', ids: [b.id] } }); });
   return out;

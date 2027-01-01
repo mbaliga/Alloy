@@ -63,6 +63,12 @@ export function lanesFor(r, wide) {
   const foot = Math.max(1.5, r.foot ?? 1.5), fixed = 2 * (r.cycle || 0) + 2 * (r.park || 0), one = r.f === 0 || r.b === 0, n = Math.floor((wide - fixed - 2 * foot + 1e-6) / r.laneW), each = one ? Math.min(6, n) : Math.min(6, Math.floor(n / 2)); if (each < 1) return null;
   const lanes = one ? each : each * 2, rest = Math.min(12, Math.round(((wide - fixed - lanes * r.laneW) / 2) * 20) / 20); return { ...(r.f ? { f: each } : {}), ...(r.b ? { b: each } : {}), foot: rest };
 }
+const SLIM = 2.75; // metres: under this a bus and a car no longer pass in lanes side by side
+/** The same lanes, made narrower, and the footpaths after them, for a street that loses a metre or two. Null when a lane has to go. */
+export function slimmer(r, wide) {
+  const n = r.f + r.b, foot = r.foot ?? 1.5, rest = wide - 2 * (r.cycle || 0) - 2 * (r.park || 0), down = (v) => Math.floor(v * 20 + 1e-6) / 20, laneW = Math.min(r.laneW, Math.max(Math.min(SLIM, r.laneW), down((rest - 2 * foot) / n))), left = down((rest - n * laneW) / 2);
+  return left < Math.min(1.5, foot) ? null : { ...(laneW < r.laneW ? { laneW } : {}), ...(Math.abs(left - foot) > 0.01 && left < foot + 0.3 ? { foot: left } : {}) };
+}
 const COUNT = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }, WANT = '(?:add|put in|put up|put|install|build|make|create|provide|paint|give|set up|set|have|lay|use|turn on|switch on|turn into|turn to|change to|change into|convert to|convert into)', OUT = '(?:remove|delete|drop|take out|take away|get rid of|turn off|switch off|scrap|undo|cancel|end|lift|clear|no more|no)';
 const WIDE = '(m|met(?:er|re)s?|ft|feet|foot)', EACH = '(?: (?:on |in |at |along )?(?:each way|each side|per side|per direction|each direction|both ways|both sides|both directions|either side))', LIGHTS = '(?:traffic )?(?:signals?|lights?)', TURN = '(?:make|turn|set|change|convert|switch|go)(?: back)?(?: into| to)?(?: a)?', CARS = '(?: (?:to|for) (?:all )?(?:cars|traffic|vehicles|motor traffic|motor vehicles))';
 const NOUN = { cycle: ['(?:cycle|bike|bicycle)(?: ?(?:tracks?|lanes?|paths?))?', 2, 'cycle tracks'], foot: ['(?:footpaths?|footways?|pavements?|sidewalks?)', 3, 'footpaths'], park: ['(?:street |on street |car )?parking(?: (?:bays?|spaces?|lanes?|places?))?', 2, 'parking'] };
@@ -110,9 +116,9 @@ function lanesTo(P, k, each, nm) {
   return P.every((r, i) => Object.entries(L[i][1]).every(([q, v]) => r[q] === v)) ? { had: `${nm} has that many lanes already.` } : { ops: L.map(([id, set]) => ({ op: 'set_street', id, set })) };
 }
 function widthTo(P, verb, by, k, nm) {
-  const less = verb === 'narrow', list = P.map((r) => { const now = widthOf(r), want = by ? now + (less ? -k : k) : k; return { r, now, want, set: lanesFor(r, want) }; }), w = Math.max(...list.map((q) => q.now)), low = Math.min(...list.map((q) => q.now));
+  const less = verb === 'narrow', list = P.map((r) => { const now = widthOf(r), want = by ? now + (less ? -k : k) : k; return { r, now, want, set: (want < now && slimmer(r, want)) || lanesFor(r, want) }; }), w = Math.max(...list.map((q) => q.now)), low = Math.min(...list.map((q) => q.now));
   if (verb && !by && (less ? low <= k : w >= k)) return { no: `${nm} is already ${+(less ? low : w).toFixed(1)} m wide.` }; if (list.some((q) => !q.set)) return { no: `${nm} cannot be that narrow and still have a lane and footpaths.` };
-  const s = list[0].set; return { ops: list.map((q) => ({ op: 'set_street', id: q.r.id, set: q.set })), say: `${nm}: ${+list[0].want.toFixed(1)} m wide, ${(s.f || 0) + (s.b || 0)} lanes and ${s.foot} m footpaths` };
+  const s = { ...list[0].r, ...list[0].set }; return { ops: list.map((q) => ({ op: 'set_street', id: q.r.id, set: q.set })), say: `${nm}: ${+list[0].want.toFixed(1)} m wide, ${s.f + s.b} lanes${list[0].set.laneW ? ` of ${s.laneW} m` : ''} and ${s.foot ?? 1.5} m footpaths` };
 }
 const DOWN = /(^| )(reduce|lower|cut|drop|decrease|slow|slower|down|less)( |$)/, UP = /(^| )(raise|increase|up|faster|higher|more)( |$)/, SPEAK = new Set('a an set make change put limit cap keep reduce lower cut drop decrease slow raise increase down up speed to of at by new maximum max zone slower faster higher less more have give into'.split(' '));
 /** "30 km/h zone", "lower the speed by 10", "speed limit 25 mph". Null when the words are about something else. */
@@ -138,7 +144,8 @@ const KIND = { truck: 'trucks?|lorr(?:y|ies)|heavy vehicles', bus: 'bus(?:es)?',
 /** What holds for the whole area. */
 const AREA = [
   [rx('compare(?: all)?(?: options?| them)?(?: (?:with|to|against) today)?'), () => ({ run: 'compare', say: 'Comparing the options.' })],
-  [rx('(?:simulate|run|play|start|go)(?: traffic| simulation| drivers| cars)?'), () => ({ run: 'play', say: 'Drivers are on their way.' })], [rx('(?:pause|stop simulation|pause simulation|pause traffic)'), () => ({ run: 'pause', say: 'Paused.' })],
+  [rx('(?:simulate|run|play|start|go)(?: traffic| simulation| drivers| cars)?'), () => ({ run: 'play', say: 'Drivers are on their way.' })], [rx('(?:pause|stop|halt|freeze)(?: simulation| traffic| drivers| cars| clock)?'), () => ({ run: 'pause', say: 'Paused.' })],
+  [rx('(?:undo|take back|go back|step back|revert)(?: (?:last|that|change|step|one|it))*'), () => ({ run: 'undo' })], [rx('(?:redo|undo undo)(?: (?:last|that|change|step|one|it))*'), () => ({ run: 'redo' })],
   [rx('(?:(?:show|use|set|switch|change|go|run|simulate|look)(?: to| at)? )?(evening|pm|afternoon|morning|am) (?:peak|rush|peak hour|rush hour|traffic|peak traffic|rush hour traffic|peak hour traffic)'), (m) => ({ ops: [{ op: 'set_traffic', peak: /^(morning|am)$/.test(m[1]) ? 'am' : 'pm' }] })],
   [rx(`(?:(?:add|with|have|give|set|simulate|run|make) )?${N} percent (${MORE}|${LESS}) traffic`), (m, v) => level(v * (1 + ((RegExp(`^(?:${LESS})$`).test(m[2]) ? -1 : 1) * m[1]) / 100))],
   [rx(`(increase|raise|grow|boost|turn up|put up|reduce|lower|cut|decrease|drop|turn down|bring down)(?: all)? traffic(?: level)?(?: (by|to))? ${N} percent|(?:(?:turn|put|bring) )?(?:all )?traffic (up|down)(?: by)? ${N} percent`), (m, v) => { const k = +(m[3] || m[5]) / 100, d = /^(reduce|lower|cut|decrease|drop|turn down|bring down)$/.test(m[1] || '') || m[4] === 'down' ? -1 : 1; return m[2] === 'to' ? (Math.sign(k - v) === d ? level(k) : { no: `All traffic is at ${Math.round(v * 100)} % already.` }) : level(v * (1 + d * k)); }],

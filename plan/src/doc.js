@@ -22,7 +22,7 @@ export function newProject(base, name) {
   return { format: FORMAT, version: VERSION, name: name || base.name, base, settings: { left: s.left, phasing: u.phasing, ...(s.like ? { like: s.like } : {}) }, drivers: driversOf(u.preset), traffic: { level: 1, peak: 'pm', gates: {} }, options: [{ id: 'today', name: 'Today', ops: [] }], active: 'today', locks: [] };
 }
 export function readProject(text) {
-  const p = JSON.parse(text); if (p.format !== FORMAT) throw new Error('This is not an Alloy Plan file.'); if (p.version > VERSION) throw new Error('This plan was made with a newer version of Alloy Plan.');
+  let p; try { p = JSON.parse(text); } catch { throw new SyntaxError('This plan file is damaged or cut short, so it cannot be opened.'); } if (p?.format !== FORMAT) throw new Error('This is not an Alloy Plan file.'); if (p.version > VERSION) throw new Error('This plan was made with a newer version of Alloy Plan.');
   if (!p.base?.roads || !Array.isArray(p.options) || !p.options.length) throw new Error('This plan file is damaged: its map or its options are missing.'); return vet(p);
 }
 export const optionOf = (p, id = p.active) => p.options.find((o) => o.id === id);
@@ -44,6 +44,7 @@ function junctionAt(v, at) { if (roundAt(v, at)) return undefined; let m = NETS.
 export const cornersOf = (view, net, at) => { const r = roundAt(view, at), j = net?.byKey.get(at); return [...new Set([r?.at, j?.setAt, ...(r?.nodes || []), ...(j?.nodes || []), ...(j?.crossing || []), at].filter((q) => q != null))]; };
 /** The count that was made at a junction, found by any of its corners: closing up or correcting a crossing can change the one it goes by. */
 export const countKey = (p, j) => (j ? [j.key, ...j.nodes].find((n) => p.counts?.[n]) ?? null : null);
+const named = (v, most) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, most).trim();
 const JTYPES = ['signal', 'priority', 'allway', 'roundabout'];
 const STREET = { f: [0, 6, 'Lanes'], b: [0, 6, 'Lanes'], speed: [5, 120, 'The speed limit'], laneW: [2.2, 5, 'Lane width'], foot: [0, 12, 'Footpath width'], cycle: [0, 5, 'Cycle track width'], park: [0, 6, 'Parking width'] };
 export const PLACES = { transit: 'Transit stop', school: 'School', health: 'Health care', food: 'Food shop', park: 'Park' };
@@ -81,7 +82,7 @@ function clean(op, view, project) {
     case 'remove_plot': if (!view.plots.some((p) => p.id === op.id)) throw new Error('No such plot.'); locked(op.id); return { op: 'remove_plot', id: op.id };
     case 'remove_building': if (!view.buildings.some((b) => b.id === op.id)) throw new Error('No such building.'); locked(op.id); return { op: 'remove_building', id: op.id };
     case 'add_place': if (!PLACES[op.kind]) throw new Error(`A place is one of ${Object.keys(PLACES).join(', ')}.`); { const [x, y] = pt([Number(op.x), Number(op.y)]); return { op: 'add_place', id: newId('k'), kind: op.kind, name: String(op.name || PLACES[op.kind]).slice(0, 80), x, y }; }
-    case 'remove_place': if (!view.places.some((p) => p.id === op.id)) throw new Error('No such place.'); return { op: 'remove_place', id: op.id };
+    case 'remove_place': if (/^(park|school):/.test(op.id)) throw new Error('That belongs to a plot. Change the use of the plot instead.'); if (!view.places.some((p) => p.id === op.id)) throw new Error('No such place.'); return { op: 'remove_place', id: op.id };
     default: throw new Error(`Plan has no "${op.op}" step.`);
   }
 }
@@ -126,8 +127,9 @@ const SHARED = {
   },
   add_buildings(p, op) { const list = newBuildings(p.base, op.found || [], `${op.source || 'file'}-${p.base.buildings.length}-`); if (!list.length) throw new Error('The map already has every building in that file.'); p.base = withBuildings(p.base, list, SOURCES[op.source] ? op.source : null); return `${list.length.toLocaleString('en')} buildings added`; },
   set_fit(p, op) { if (op.fit === null) { untune(p); return 'Back to the guess'; } if (!p.counts[op.fit?.at]) throw new Error('There is no count to tune to.'); if (p.traffic.fit) untune(p); const was = structuredClone(p.drivers); p.drivers = { ...p.drivers, mix: structuredClone(op.drivers.mix), pace: op.drivers.pace, preset: 'own' }; p.traffic.fit = { ...structuredClone(op.fit), was, tuned: structuredClone(p.drivers) }; return tunedAt(p).length > 1 ? `Tuned to ${tunedAt(p).length} counts` : 'Tuned to the count'; },
-  add_option(p, op) { const from = optionOf(p, op.from || p.active); let i = 1; while (p.options.some((o) => o.id === 'o' + i)) i++; const id = 'o' + i; p.options.push({ id, name: String(op.name || `Option ${String.fromCharCode(64 + Math.min(26, i))}`).slice(0, 40), ops: structuredClone((from?.id !== 'today' && from?.ops) || []) }); p.active = id; return `${p.options[p.options.length - 1].name} started`; },
-  rename_option(p, op) { const o = optionOf(p, op.id); if (!o || o.id === 'today') throw new Error('Today keeps its name.'); o.name = String(op.name || o.name).slice(0, 40); return 'Renamed'; },
+  add_option(p, op) { const from = optionOf(p, op.from || p.active); let i = 1; while (p.options.some((o) => o.id === 'o' + i)) i++; const id = 'o' + i; p.options.push({ id, name: named(op.name, 40) || `Option ${String.fromCharCode(64 + Math.min(26, i))}`, ops: structuredClone((from?.id !== 'today' && from?.ops) || []) }); p.active = id; return `${p.options[p.options.length - 1].name} started`; },
+  rename_option(p, op) { const o = optionOf(p, op.id); if (!o || o.id === 'today') throw new Error('Today keeps its name.'); const name = named(op.name, 40); if (!name) throw new Error('An option needs a name.'); o.name = name; return 'Renamed'; },
+  rename_plan(p, op) { const name = named(op.name, 80); if (!name) throw new Error('A plan needs a name.'); p.name = name; return `Renamed to ${name}`; },
   remove_option(p, op) { if (op.id === 'today') throw new Error('Today stays, so there is always something to compare with.'); const i = p.options.findIndex((o) => o.id === op.id); if (i < 0) throw new Error('No such option.'); const [o] = p.options.splice(i, 1); if (p.active === o.id) p.active = p.options[Math.max(0, i - 1)].id; return `${o.name} removed`; },
   show_option(p, op) { if (!optionOf(p, op.id)) throw new Error('No such option.'); p.active = op.id; return ''; },
   /** Takes the corrections of a street or a junction out again. */
@@ -151,7 +153,7 @@ export const FIXES = new Set(['set_street', 'set_junction']);
 /** A correction holds under every option, so it must not leave a street there with no lane at all. */
 function lanesLeft(p) { for (const o of p.options) { const r = resolve(p, o.id).source.find((q) => q.f + q.b < 1); if (r) throw new Error(`That would leave ${r.name || 'a street'} with no lane in ${o.name}.`); } }
 /** Only the user may do these. A count is a fact about a street, so no model may write one. */
-const USER_ONLY = new Set(['back_to_map', 'lock', 'unlock', 'remove_option', 'set_count', 'set_fit', 'add_buildings', 'add_ground', 'remove_ground']);
+const USER_ONLY = new Set(['rename_plan', 'back_to_map', 'lock', 'unlock', 'remove_option', 'set_count', 'set_fit', 'add_buildings', 'add_ground', 'remove_ground']);
 
 /** Applies ops to a copy of the project. Changes to streets and plots go into the open option; on Today a new option is started first, unless the person says it corrects the map (fix: true), which then holds in Today and every option. whole: all of them or, when one fails, none. */
 export function applyOps(project, ops, { by = 'user', whole = false } = {}) {
@@ -209,7 +211,7 @@ export function resolve(project, id = project.active) {
     if (left === 0) rebase();
   }
   if (v.plots.length) { const gone = v.plots.map((p) => ({ ring: p.ring, b: bounds(p.ring) })); v.buildings = v.buildings.filter((q) => { const c = centroid(q.ring); return !gone.some((g) => c[0] > g.b[0] && c[0] < g.b[2] && c[1] > g.b[1] && c[1] < g.b[3] && insideRing(c, g.ring)); }); }
-  for (const p of v.plots) if (p.use === 'park') { const c = centroid(p.ring); v.places = [...v.places, { id: 'park:' + p.id, kind: 'park', name: p.name || 'New park', x: c[0], y: c[1], ring: p.ring, added: true }]; }
+  for (const p of v.plots) if (p.use === 'park' || p.use === 'school') { const c = centroid(p.ring); v.places = [...v.places, { id: `${p.use}:${p.id}`, kind: p.use, name: p.name || `New ${p.use}`, x: c[0], y: c[1], ring: p.ring, added: true }]; } // what stands on a plot can be walked to, from any side of it
   if (v.plots.length) v.places = v.places.filter((q) => q.added || q.kind !== 'park' || !q.ring || !parkGone(q.ring, v.plots)); // a park that is mostly built on is no longer one to walk to
   v.source = v.roads; // the streets as drawn, before roundabouts are cut into them
   cutRounds(v);

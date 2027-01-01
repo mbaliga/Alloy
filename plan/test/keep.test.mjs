@@ -17,4 +17,4 @@ test('two set aside are both kept, letting one go keeps the other, and a store w
   const full = memory(false); full.m.set('last', 'not a plan'); const q = await firstPlan(full); assert.equal(q.hold, 'aside'); assert.deepEqual(q.aside, ['not a plan']);
 });
 test('a link that starts fresh does not cost the saved plan', async () => { const s = memory(), t = JSON.stringify(own()); s.m.set('last', t); const q = await firstPlan(s, { fresh: true }); assert.equal(q.plan, null); assert.deepEqual(q.aside, [t]); });
-test('every way to open something asks first', () => { const src = fs.readFileSync(new URL('../src/ui/main.js', import.meta.url), 'utf8'), n = (re) => (src.match(re) || []).length; assert.equal(n(/\{ fresh: true \}\)/g), n(/if \(!\(await mayReplace\(\)\)\) return;/g)); });
+test('every way to open something asks first', () => { const src = fs.readFileSync(new URL('../src/ui/main.js', import.meta.url), 'utf8'), n = (re) => (src.match(re) || []).length; assert.equal(n(/\{ fresh: true \}\)/g), n(/if \(!\(await mayReplace\(\)\)(?: \|\| c\.signal\.aborted)?\) (?:return;|\{ start1\.say\(''\); return; \})/g)); assert.equal(n(/\{ fresh: true \}\)/g), 4); });

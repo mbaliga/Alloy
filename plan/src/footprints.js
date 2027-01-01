@@ -31,7 +31,8 @@ export async function readFootprints(file, base) {
   const put = (ll, p = {}) => { if (!ll || ll.length < 4) return; const c = P.to(ll[0][1], ll[0][0]); if (!inside(c[0], c[1])) return; if (p.confidence != null && +p.confidence >= 0 && +p.confidence < SURE) { unsure++; return; } const ring = dedupe(ll.map(([lo, la]) => P.to(la, lo).map((v) => Math.round(v * 10) / 10))); if (ring.length < 3 || Math.abs(area(ring)) < 9) return; const h = +p.height > 1 ? +p.height : 0, lv = +p.num_floors || 0; found.push({ ring, h, levels: lv }); };
   const feature = (f) => { const g = f?.geometry, p = f?.properties || {}; if (!g) return; seen++; if (!source) source = p.sources || p.num_floors !== undefined || p.subtype !== undefined || p.theme ? 'overture' : p.full_plus_code || p.area_in_meters ? 'google' : 'height' in p || 'confidence' in p ? 'microsoft' : null; if (Array.isArray(p.sources) && p.sources[0]?.dataset === 'OpenStreetMap') return; for (const poly of g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : []) put(poly[0], p); };
   let whole = null; const json = (t) => { try { return JSON.parse(t); } catch { return null; } };
-  for await (let line of lines(file)) {
+  const all = lines(file)[Symbol.asyncIterator](), next = async () => { try { return await all.next(); } catch (e) { throw e.constructor === Error ? e : new Error(/\.gz$/i.test(file.name || '') ? 'This packed file is damaged or cut short. Get it again, or unpack it first.' : 'This file could not be read to its end. Get it again.'); } };
+  for (let q = await next(); !q.done; q = await next()) { let line = q.value;
     line = line.trim(); if (!line) continue;
     if (whole) { whole.push(line); continue; }
     if (!head) {

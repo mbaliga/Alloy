@@ -15,7 +15,7 @@ npm run serve        # http://localhost:8766
 npm run validate     # drivers against published figures, about 40 seconds
 ```
 
-`npm run test:ui` runs the built page in a browser, and `npm run test:start` its first page. They need Playwright and Chrome: `PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome npm run test:ui`.
+`npm run test:ui` runs the built page in a browser, and `npm run test:start` its first page. `test/layout.test.mjs` needs no browser: it works out from the style sheet where the bars and cards of each page land at 19 screen sizes. The two browser runs need Playwright and Chrome: `PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome npm run test:ui`.
 
 ## Where things are
 
@@ -39,10 +39,12 @@ npm run validate     # drivers against published figures, about 40 seconds
 | `src/footprints.js` | Adds missing buildings from a Google, Microsoft or Overture file |
 | `src/people.js` | Who lives and works in the buildings that stand today, and their trips |
 | `src/ground.js`, `src/ui/ground.js`, `src/ui/ground3d.js` | The ground: heights, contours, a survey over free heights, and how they are drawn ([notes](../docs/PLAN_GROUND.md)) |
+| `src/survey.js`, `src/utm.js` | A surveyor's points: which column is which, and where they are |
 | `src/land.js` | What a plot or a new street stands on: water, parks, other plots |
 | `src/study.js` | Runs options with the same drivers and says whether the difference is real, street by street too |
 | `src/zoning.js`, `src/checks.js`, `src/access.js` | What a plot holds, the scorecard, walking times |
 | `src/ask.js` | The prompt: read by rules, or by a model on the user's own key. `test/words.test.mjs` lists what each sentence comes to |
+| `src/providers.js`, `src/say.js` | The model settings, one set for each provider, and what an error is called in plain words |
 | `src/place.js` | Streets, plots and stops typed into a form instead of drawn |
 | `src/undo.js`, `src/history.js` | Undo steps, and what the version history needs to know of a plan |
 | `src/output.js` | GeoJSON and CSV |

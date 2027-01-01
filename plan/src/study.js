@@ -93,8 +93,17 @@ export function webster(j, flows, { sat = 1730 } = {}) {
   const cycle = Y >= 0.92 ? 150 : Math.max(40, Math.min(150, Math.round((1.5 * lost + 5) / (1 - Y)))), g = cycle - lost; return { cycle, green: y.map((v) => Math.max(7, Math.round((g * v) / Y))), load: Y };
 }
 
+/** All that the running drivers depend on. While it stays the same they drive on: a lock, a name, a survey or a note is no reason to clear the streets. */
+const unnamed = (ops) => ops.filter((o) => o.op !== 'set_street' || Object.keys(o.set).some((k) => k !== 'name'));
+export const driveKey = (p, { view: v, facts, net, living }) => JSON.stringify([v.roads.map(({ name, two, _c, ...r }) => r), v.signals, v.signs, v.turns, v.control, v.left, v.phasing, v.box, net.junctions.map((j) => j.main?.id), facts.map(([q, f]) => [q.ring, f.out, f.in]), v.buildings.length, living, p.traffic, p.drivers, p.counts || {}, unnamed(optionOf(p, 'today').ops)], (k, q) => (k === 'name' ? undefined : q));
+/** Keeps the network and trips that are being driven and gives them the names of the new ones. */
+export function driveOn(was, next) {
+  was.net.links.forEach((l, i) => { l.name = next.net.links[i].name; });
+  was.net.junctions.forEach((j, i) => { const q = next.net.junctions[i]; j.signs = q.signs; for (const g of [...(j.streets || []), ...(j.main ? [j.main] : [])]) g.name = (q.streets || []).find((s) => s.id === g.id)?.name ?? g.name; });
+  was.demand.gates.forEach((g, i) => { g.name = next.demand.gates[i].name; }); return { ...next, net: was.net, demand: was.demand };
+}
 /** What the runs depend on besides the steps of an option. A comparison made under another key is about another plan. */
-export const planKey = (p, minutes) => JSON.stringify([p.name, p.base.origin, p.base.box, p.base.roads.length, p.base.buildings.length, p.traffic, p.drivers, p.settings, p.counts || {}, optionOf(p, 'today').ops, minutes]);
+export const planKey = (p, minutes) => JSON.stringify([p.base.origin, p.base.box, p.base.roads.length, p.base.buildings.length, p.traffic, p.drivers, p.settings, p.counts || {}, optionOf(p, 'today').ops, minutes]);
 /** The runs that still belong to the plan as it is, by option. results: { optionId: { key, runs } }, made under `madeKey`. */
 export const liveRuns = (p, results, madeKey, key) => (madeKey === key ? Object.fromEntries(p.options.filter((o) => results[o.id]?.runs.length && results[o.id].key === JSON.stringify(o.ops)).map((o) => [o.id, results[o.id].runs])) : {});
 /**

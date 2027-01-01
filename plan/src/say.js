@@ -1,0 +1,14 @@
+// What went wrong, in words for a person. Plan's own errors are written for the screen; what a browser or a library throws is not.
+import { explainModelError } from '../../packages/core/src/models.js';
+
+const NET = /failed to fetch|load failed|networkerror|network request|network error|fetch failed|err_(internet|name|connection)/i, MACHINE = /is not (a function|iterable|defined|an object)|cannot (read|set|destructure|convert)|undefined|unexpected (token|end|identifier)|\bJSON\b|\bNaN\b|null is|reading '|decod|decompress|invalid (array|string|typed)|out of memory|maximum call/i;
+/** e's own words when they were written for a person, else `or`. */
+export function plain(e, or = 'That did not work. Nothing was changed.') { const m = String(e?.message || '').trim(); if (NET.test(m)) return 'This page cannot reach the web just now. Check the connection.'; return !m || MACHINE.test(m) || ['TypeError', 'RangeError', 'ReferenceError', 'URIError', 'InternalError'].includes(e?.name) ? or : m; }
+
+export const PATIENCE = 90; // seconds a model may think before Plan stops waiting
+/** The same for a model that did not answer as it should. why: 'stop' when the person stopped it, 'late' when it took too long. */
+export function modelWords(cfg, e, why = '') {
+  if (why === 'stop') return 'Stopped. Nothing was changed.'; if (why === 'late') return `The model did not answer in ${PATIENCE} seconds. Nothing was changed. Try again, or ask for less at once.`; const m = String(e?.message || e || '');
+  if (/valid JSON/i.test(m)) return 'The model answered with something Plan cannot use. Nothing was changed. Try saying it another way.'; if (/\b429\b|rate limit|overloaded|quota|credit balance|billing/i.test(m)) return `The model service is busy or its limit is used up. Nothing was changed. (${m.slice(0, 120)})`;
+  const t = explainModelError(cfg, MACHINE.test(m) && !NET.test(m) ? new Error('something Plan cannot read') : e); return `${t[0].toUpperCase()}${t.slice(1)}${/[.)!?]$/.test(t) ? '' : '.'} Nothing was changed.`;
+}
