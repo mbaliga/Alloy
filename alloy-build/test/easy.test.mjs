@@ -26,7 +26,7 @@ test('offers: only where there is something to fix, and each choice does what it
 });
 test('a dragged part catches on what is there: in line, in the middle, the same on both sides', () => {
   const m = make(go(emptyDoc(), [room(rect(0, 0, 8000, 5000)), { op: 'add', type: 'wall', a: [3000, 0], b: [3000, 5000], t: 100 }, { op: 'add', type: 'window', wall: 'w1', at: 2000 }, { op: 'add', type: 'window', wall: 'w3', at: 2000 }])).model, w = m.byId.get('w5'), sign = w.n[0] > 0 ? 1 : -1, mid = wallLine(w, sign * 960, m.levels[0].walls, 100); assert.equal(mid.word, 'in the middle'); assert.equal(mid.by, sign * 1000); assert.equal(wallLine(w, sign * 700, m.levels[0].walls, 100), null);
-  const n = m.byId.get('n1'), o = openingLine(n, 5950, [100, 7900], [n, m.byId.get('n2')], 100); assert.equal(o.at, 6000); assert.match(o.word, /in line with n2/); assert.equal(openingLine(n, 4050, [100, 7900], [], 100).at, 4000);
+  const n = m.byId.get('n1'), o = openingLine(n, 5950, [100, 7900], [n, m.byId.get('n2')], 100); assert.equal(o.at, 6000); assert.match(o.word, /in line with window 2/); assert.equal(openingLine(n, 4050, [100, 7900], [], 100).at, 4000);
   assert.deepEqual(boxLine({ min: [0, 0], max: [300, 300] }, [980, 500], [{ id: 'c2', min: [1000, 3000], max: [1300, 3300] }], 50).by, [1000, 500]);
 });
 test('handles and sizes: each size typed on the thing is the size it gets', () => {

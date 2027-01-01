@@ -4,9 +4,10 @@
 import { sub, dot, along, bounds, meet, onSegment, area } from './geom.js';
 import { centreLoop, overlapOf, sidesOf } from './rooms.js';
 import { fmtLen } from './drawings.js';
+import { partName, inLine } from './doc.js';
 
 const AREA = 5e4; // rooms that share less than 0.05 m² only touch
-const small = (mm, model) => (model.doc.units === 'ft' ? fmtLen(mm, 'ft') : `${Math.round(mm)} mm`);
+const small = (mm, model) => (model.doc.units === 'ft' ? fmtLen(mm, 'ft') : model.doc.units === 'm' && mm >= 100 ? `${fmtLen(mm)} m` : `${Math.round(mm)} mm`);
 
 /**
  * The room just drawn lies over others. ctx: before (the model until then), doc and model (now), level, pts (centre lines of the new room),
@@ -33,10 +34,10 @@ const clip = (poly, box) => { const b = bounds(box), p = bounds(poly); return [[
 export function wallEnds({ model, ids }) {
   for (const id of ids) {
     const w = model.byId.get(id); if (w?.type !== 'wall' || w.path.arc) continue; const l = w.lv;
-    for (const x of l.walls) if (x !== w && !x.path.arc) { const q = meet(w.a, w.u, x.a, x.u); if (!q) continue; const s = dot(sub(q, w.a), w.u), t = dot(sub(q, x.a), x.u), into = (k, o) => k > o.t && k < o.len - o.t; if (into(s, w) && into(t, x)) return { id: 'cross', text: `${w.id} runs through ${x.id}`, at: q, level: l.id, box: bounds([w.a, w.b, x.a, x.b]), choices: [{ id: 'cut', label: 'Cut both here', ops: [{ op: 'split_wall', id: w.src.id, at: s }, { op: 'split_wall', id: x.src.id, at: t }] }, { id: 'stop', label: `Stop at ${x.id}`, ops: [s > w.len / 2 ? { op: 'cut_wall', id: w.src.id, from: s, to: w.len } : { op: 'cut_wall', id: w.src.id, from: 0, to: s }] }, { id: 'leave', label: 'Leave it', ops: [] }] }; }
+    for (const x of l.walls) if (x !== w && !x.path.arc) { const q = meet(w.a, w.u, x.a, x.u); if (!q) continue; const s = dot(sub(q, w.a), w.u), t = dot(sub(q, x.a), x.u), into = (k, o) => k > o.t && k < o.len - o.t; if (into(s, w) && into(t, x)) return { id: 'cross', text: `${partName(w)} runs through ${inLine(x)}`, at: q, level: l.id, box: bounds([w.a, w.b, x.a, x.b]), choices: [{ id: 'cut', label: 'Cut both here', ops: [{ op: 'split_wall', id: w.src.id, at: s }, { op: 'split_wall', id: x.src.id, at: t }] }, { id: 'stop', label: `Stop at ${inLine(x)}`, ops: [s > w.len / 2 ? { op: 'cut_wall', id: w.src.id, from: s, to: w.len } : { op: 'cut_wall', id: w.src.id, from: 0, to: s }] }, { id: 'leave', label: 'Leave it', ops: [] }] }; }
     for (const [k, end, u] of [['start', 'a', [-w.u[0], -w.u[1]]], ['end', 'b', w.u]]) {
       if (!w.free?.[k]) continue; let best = null; for (const x of l.walls) if (x !== w && !x.path.arc) { const q = meet(w[end], u, x.a, x.u); if (!q) continue; const f = dot(sub(q, w[end]), u) - x.t / 2, on = onSegment(q, x.a, x.b); if (f > 1 && f < 700 && on.d < x.t && (!best || f < best.f)) best = { f, q, x }; }
-      if (best) return { id: 'gap', text: `${w.id} stops ${small(best.f, model)} short of ${best.x.id}`, at: w[end], level: l.id, box: bounds([w.a, w.b, best.q]), choices: [{ id: 'close', label: 'Close the gap', ops: [{ op: 'set', id: w.src.id, set: { [end]: best.q } }] }, { id: 'leave', label: 'Leave it', ops: [] }] };
+      if (best) return { id: 'gap', text: `${partName(w)} stops ${small(best.f, model)} short of ${inLine(best.x)}`, at: w[end], level: l.id, box: bounds([w.a, w.b, best.q]), choices: [{ id: 'close', label: 'Close the gap', ops: [{ op: 'set', id: w.src.id, set: { [end]: best.q } }] }, { id: 'leave', label: 'Leave it', ops: [] }] };
     }
   } return null;
 }
@@ -48,7 +49,7 @@ export function stairUp({ model, ids }) {
 /** A door or window tight against a corner, or a door that would open against another. */
 export function tightDoor({ model, ids }) {
   const CLEAR = 100, o = ids.map((i) => model.byId.get(i)).find((x) => x?.type === 'door'); if (!o || o.host.path.arc) return null; const w = o.host, s0 = Math.max(...w.ends.A.map(([, p]) => w.path.near(p).s)), s1 = Math.min(...w.ends.B.map(([, p]) => w.path.near(p).s)), a = o.at - o.w / 2 - s0, b = s1 - o.at - o.w / 2; if ((a >= CLEAR - 1 && b >= CLEAR - 1) || s1 - s0 < o.w + 2 * CLEAR) return null; const at = Math.round(a < b ? s0 + CLEAR + o.w / 2 : s1 - CLEAR - o.w / 2);
-  if (w.openings.some((x) => x !== o && Math.abs(x.at - at) < (x.w + o.w) / 2)) return null; const near = Math.round(Math.min(a, b)); return { id: 'tight', text: near < 0 ? `${o.id} runs into the corner` : 'There is no room for the frame in this corner', at: o.c, level: w.lv.id, box: bounds([along(o.c, o.u, -1500), along(o.c, o.u, 1500), along(o.c, o.n, 1000), along(o.c, o.n, -1000)]), choices: [{ id: 'clear', label: `Keep ${small(CLEAR, model)} clear`, ops: [{ op: 'set', id: o.src.id, set: { at } }] }, { id: 'leave', label: 'Leave it', ops: [] }] };
+  if (w.openings.some((x) => x !== o && Math.abs(x.at - at) < (x.w + o.w) / 2)) return null; const near = Math.round(Math.min(a, b)); return { id: 'tight', text: near < 0 ? `${partName(o)} runs into the corner` : 'There is no room for the frame in this corner', at: o.c, level: w.lv.id, box: bounds([along(o.c, o.u, -1500), along(o.c, o.u, 1500), along(o.c, o.n, 1000), along(o.c, o.n, -1000)]), choices: [{ id: 'clear', label: `Keep ${small(CLEAR, model)} clear`, ops: [{ op: 'set', id: o.src.id, set: { at } }] }, { id: 'leave', label: 'Leave it', ops: [] }] };
 }
 /** A roof left on a level that has another one standing on it. */
 export function roofUnder({ model }) {

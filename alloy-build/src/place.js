@@ -1,6 +1,6 @@
 // Where things go, worked out from numbers: openings along a wall, a typed room beside the others, the faces of a part by name, and the parts of a
 // building as a list. The pointer and the keyboard both come here, so they agree. Pure.
-import { TYPES } from './doc.js';
+import { TYPES, partName, inLine } from './doc.js';
 import { clearOf, innerSide, compass } from './resolve.js';
 import { fmtLen } from './drawings.js';
 import { sub, unit, left, mul } from './geom.js';
@@ -16,7 +16,7 @@ export function openingOp(w, type, at, size = {}, { kind = 'swing', side = 1 } =
 /** The same from a distance to a corner: { op }, or { why } when it does not fit there. from: 'start' or 'end' of the wall. */
 export function openingFrom(w, type, d, from, size, more = {}, units = 'm') {
   const W = size.w ?? TYPES[type].fields.w.def, [lo, hi] = reach(w, W), [a, b] = clearOf(w, innerSide(w, more.side)), at = from === 'end' ? b - d - W / 2 : a + d + W / 2, L = (x) => fmtLen(x, units);
-  if (hi < lo) return { why: `${w.id} is too short for it` }; if (!(at >= lo - 1 && at <= hi + 1)) return { why: `It can be ${L(Math.max(0, from === 'end' ? b - hi - W / 2 : lo - W / 2 - a))} to ${L(from === 'end' ? b - lo - W / 2 : hi - W / 2 - a)} from that corner` };
+  if (hi < lo) return { why: `${partName(w)} is too short for it` }; if (!(at >= lo - 1 && at <= hi + 1)) return { why: `It can be ${L(Math.max(0, from === 'end' ? b - hi - W / 2 : lo - W / 2 - a))} to ${L(from === 'end' ? b - lo - W / 2 : hi - W / 2 - a)} from that corner` };
   return { op: openingOp(w, type, Math.round(Math.max(lo, Math.min(hi, at)) * 10) / 10, size, more) };
 }
 /**
@@ -24,7 +24,7 @@ export function openingFrom(w, type, d, from, size, more = {}, units = 'm') {
  * (1 = left, -1 = right). With no length it runs to the next wall across. { op } or { why }.
  */
 export function wallFrom(w, d, from, side, length = 0, t = 115, units = 'm') {
-  if (w.path.arc) return { why: `${w.id} is curved. Draw a wall from it with the Wall tool` }; const [a, b] = clearOf(w, side), at = from === 'end' ? b - d - t / 2 : a + d + t / 2, L = (x) => fmtLen(x, units); if (at < t / 2 - 1 || at > w.len - t / 2 + 1) return { why: `It can be 0 to ${L(Math.max(0, b - a - t))} from that corner` };
+  if (w.path.arc) return { why: `${partName(w)} is curved. Draw a wall from it with the Wall tool` }; const [a, b] = clearOf(w, side), at = from === 'end' ? b - d - t / 2 : a + d + t / 2, L = (x) => fmtLen(x, units); if (at < t / 2 - 1 || at > w.len - t / 2 + 1) return { why: `It can be 0 to ${L(Math.max(0, b - a - t))} from that corner` };
   const q = w.path.at(at), n = mul(q.n, side); let best = null; if (!(length > 0)) { for (const x of w.lv.walls) { if (x === w || x.h < 1800) continue; const p = x.path.meet(q.p, n); if (!p) continue; const k = (p[0] - q.p[0]) * n[0] + (p[1] - q.p[1]) * n[1], s = x.path.near(p); if (k > w.t / 2 + 50 && s.d < 1 && (best == null || k < best)) best = k; } if (best == null) return { why: 'There is no wall across from it on that side. Type a length' }; } const len = best ?? length + w.t / 2, end = [q.p[0] + n[0] * len, q.p[1] + n[1] * len], R = (p) => p.map((v) => Math.round(v * 10) / 10);
   return { op: { op: 'add', type: 'wall', level: w.lv.id, a: R(q.p), b: R(end), t } };
 }
@@ -57,7 +57,7 @@ export const outlineOf = (o) => ((o.type === 'slab' || o.type === 'roof') && o.a
 /** One line for a part in a list. */
 export function lineOf(o, units, north = 0) {
   const L = (x) => fmtLen(x, units), out = (o.type === 'wall' || o.host) && o.type === 'wall' && o.outer.length === 1 ? `, facing ${WAY[compass(mul(o.n, o.outer[0]), north)]}` : '';
-  return `${o.name || `${TYPES[o.type].label} ${o.id}`}${o.type === 'wall' ? `, ${L(o.len)} long${out}` : o.host ? `, ${L(o.w)} × ${L(o.h)}, in ${o.host.name || o.host.id}` : ''}${o.locked ? ', locked' : ''}`;
+  return `${partName(o)}${o.type === 'wall' ? `, ${L(o.len)} long${out}` : o.host ? `, ${L(o.w)} × ${L(o.h)}, in ${inLine(o.host)}` : ''}${o.locked ? ', locked' : ''}`;
 }
 /** Every part a person can choose, level by level, top first: [{ id, name, parts: [{ id, line }] }]. Openings come after their wall; copies stand under their repeat. */
 export function partsByLevel(model) {

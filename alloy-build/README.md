@@ -35,7 +35,7 @@ npm run serve      # then open http://localhost:8766
 | Go on with one tool | Tap it twice. Otherwise it goes back to Select after one use |
 | See what it has learned | Settings, **What Build has learned**: change a line, forget it, or switch learning off |
 | Push or pull | **More**, **Push a face** or `P`: drag any face, then type the distance to correct it |
-| Type a size | Type while drawing, then Enter or **OK**, or tap where it goes. Or tap a size on a part. `3.2`, `3200mm`, `12'-6"`, `6 1/2"` and `1+2.5` all work, and one that can be read in two ways says how it was read. After a push it corrects that push, until something else changes |
+| Type a size | Type while drawing, then Enter or **OK**, or tap where it goes. Or tap a size on a part. `3.2`, `3200mm`, `12'-6"`, `6 1/2"` and `1+2.5` all work, a bare `900` for a door or `4000x3000` for a room is taken as millimetres also in a building in metres, and one that can be read in two ways says how it was read. After a push it corrects that push, until something else changes |
 | Set a room's width | In plan, tap inside the room, tap its width, type the clear size |
 | Draw a curve | **Wall**, choose Curved: two ends, then where its middle goes |
 | Trace a drawing | File, **Trace a drawing**: a DXF, PNG or JPEG. Tap both ends of a length you know and type it |
@@ -50,7 +50,9 @@ npm run serve      # then open http://localhost:8766
 
 A named size (Settings, Parameters: `bay = 3600` in mm, or `bay = 3.6m`) works in any size box and while drawing, also in a formula. A bare number in a formula is in the building's unit where it is a length: in metres `bay-0.5` is half a metre less, and `bay*2` is twice. The box shows what it comes to. A parameter under 10 counts as a plain number. In the file, formulas are in mm.
 
-Open in two tabs, Build saves from one of them: the other asks which building stays, and sets the other one aside.
+Open in two tabs, Build saves from one of them: the other asks which building stays, and sets the other one aside. **Not now** keeps what the second tab does apart, until you choose.
+
+Build installs from the browser on a phone, a tablet or a computer, and then opens with no connection: Settings, **On this device**, says whether it is ready and has the button. Where a browser has no 3D graphics the model page says so, and the drawings, lists, files and the prompt go on working.
 
 ## Code
 
@@ -62,7 +64,8 @@ Open in two tabs, Build saves from one of them: the other asks which building st
 | `src/land.js` | The plot, the ground and the neighbours, from the shared format in [packages/site](../packages/site/README.md) |
 | `src/path.js` | Straight and curved wall lines |
 | `src/names.js` | Which room a name belongs to when walls move |
-| `src/typed.js`, `src/size.js` | Typed sizes in one plain spelling, and formulas |
+| `src/typed.js`, `src/size.js` | Typed sizes in one plain spelling, the most each field takes, and formulas |
+| `src/words.js`, `src/dom.js` | What the page says: parts by name, sizes in the building's unit. And how its elements are made |
 | `src/volumes.js` | Volumes with nothing counted twice where parts overlap |
 | `src/place.js`, `src/bynumber.js` | Openings, rooms and faces by number, and the list of parts |
 | `src/keep.js`, `src/provider.js` | The saved building, two tabs, and a key for each provider |
@@ -77,6 +80,8 @@ Open in two tabs, Build saves from one of them: the other asks which building st
 | `src/skylight.js`, `src/skypanel.js`, `src/skyview.js` | The night: light on each window, the Sky page, and moonlight and stars in the 3D view. The sky itself is [packages/sky](../packages/sky/README.md) |
 | `src/ai.js` | What the model is told, and the retry when a change is refused. The model only sends typed steps |
 | `src/relief.js` | Contours and ground shading in the 3D and plan view: the survey's own, or free satellite heights as surroundings ([notes](../docs/PLAN_GROUND.md)). Fetched only when switched on |
+| `src/flatview.js` | What stands in for the 3D view where the browser has none |
+| `tools/app-files.mjs`, `brand/` | The page, icons, manifest and service worker of the installed app, from [packages/pwa](../packages/pwa/README.md) |
 | `src/view.js`, `src/tools.js`, `src/room.js`, `src/snap.js`, `src/panels.js`, `src/menu.js`, `src/app.js` | The 3D view, the drawing tools, snapping, panels, menus and the interface |
 
 ## Test it
@@ -108,6 +113,9 @@ What has and has not been checked:
 | Shapes beside a part, menu, offers, sizes, shortcuts, habits, press and hold, two-finger undo | Headless Chromium, in plan and 3D, light and dark, at desktop, tablet and phone size |
 | Buildings at an angle, leaning walls, dormer windows, low wings, mirrored and layered walls | `npm test`: `test/shape.test.mjs` and `test/sheets.test.mjs` |
 | Voids, courtyards, floors over a part of a level, flat roofs on uneven walls | `npm test`: `test/open.test.mjs` |
+| What the page says, asks and keeps: messages, dialogs, a failed request, two windows, no WebGL | `npm test`: `test/page.test.mjs` runs the whole page on a small document of its own, `test/page.mjs` |
+| Type, corners, contrast, install files | `npm test`: `test/look.test.mjs` |
+| What stands where on a phone, a phone on its side, a tablet and a desktop, finger sizes, lost graphics, no connection | `test/ui.layout.mjs`, in a real browser |
 | Two branches together | `npm test`: `test/together.test.mjs`, also random work on both sides, compared with one person doing it all |
 | **Not checked** | The new tools with a person who has not seen them. Light levels at night against a meter on a real site; a real phone, tablet or pen; Safari and Firefox; Revit, Archicad or Solibri; a live model with a real key; DXF files from AutoCAD, Revit or Archicad |
 

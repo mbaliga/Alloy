@@ -1,6 +1,6 @@
 // The prompt bar's model turn: the user's own model and key (packages/core/src/ai.js), our instructions, typed ops back. The model never
 // touches geometry. A refused op goes back to it once or twice with the reason; nothing changes until every op is accepted.
-import { callModel, extractJSON } from '../../packages/core/src/models.js';
+import { callModel, extractJSON, explainModelError } from '../../packages/core/src/models.js';
 import { TYPES, FACES, USES, MATERIALS, BUILDS } from './doc.js';
 import { compass } from './resolve.js';
 import { mul, mid } from './geom.js';
@@ -10,7 +10,7 @@ import { plotRows } from './land.js';
 
 export function systemPrompt() {
   const types = Object.entries(TYPES).map(([k, T]) => `- ${k}: ${T.desc}. Fields: ${Object.entries(T.fields).filter(([, d]) => !d.own).map(([f, d]) => `${f}${d.kind === 'enum' ? ` (${d.opts.join('|')})` : d.kind === 'pt' ? ' [x,y]' : d.kind === 'pts' || d.kind === 'path' ? ' [[x,y],...]' : d.kind === 'ptopt' ? ' [x,y] or blank' : d.kind === 'ids' ? ' [ids]' : d.kind === 'build' ? ' (wall type id)' : ['level', 'wall', 'roof', 'stair'].includes(d.kind) ? ` (${d.kind} id)` : ` =${d.def === '' ? 'auto' : d.def}`}${d.tip && d.kind !== 'enum' ? ` ${d.tip}` : d.tip ? ` ${d.tip}` : ''}`).join('; ')}`).join('\n');
-  return `You are the modelling assistant inside Alloy Build, an architecture app. You change the user's building by returning typed operations. You are working for an architect: use correct terms and be brief.
+  return `You are the modelling assistant inside Alloy Build, an architecture app. You change the user's building by returning typed operations. On the page a part without a name is called by its kind and the number of its id: w3 is Wall 3, n2 is Window 2. Call parts by those names in what you say, never by an id. You are working for an architect: use correct terms and be brief.
 
 UNITS AND AXES: every length is in MILLIMETRES. People write feet and inches as 12'-6" (12 feet 6 inches, 3810 mm; the hyphen takes nothing away) and fractions as 6 1/2" (165.1 mm). Plan x is to the right, y is up the page, z is up. North is +y unless site.north says otherwise. Angles are degrees from +x, counter-clockwise.
 A wall runs along its CENTRE LINE from a to b. Its left side is on the left when you walk from a to b. Go round a building counter-clockwise, so that "left" is inside and "right" is outside.
@@ -73,13 +73,20 @@ export const replyLines = (r, changed) => [[r.explanation || (changed ? 'Done' :
 export async function ask({ cfg, model, selection, prompt, history = [], tryApply, signal, retries = 2, call = callModel }) {
   const told = sizesIn(prompt), user = `CURRENT STATE (JSON):\n${JSON.stringify(context(model, selection))}\n\nREQUEST: ${prompt}${told.length ? `\n\nSIZES IN THE REQUEST, as the app reads them: ${told.map(([t, mm]) => `${t} = ${mm} mm`).join('; ')}` : ''}`, msgs = [...history, { role: 'user', content: user }], sys = systemPrompt(), meta = { maxTokens: 8192 }; let last;
   for (let i = 0; i <= retries; i++) {
-    const text = await call(cfg, msgs, signal, sys, meta);
+    let text; try { text = await call(cfg, msgs, signal, sys, meta); } catch (e) { throw e?.name === 'AbortError' ? e : Object.assign(e, { service: true }); }
     try {
-      const plan = extractJSON(text); if (plan.ops != null && !Array.isArray(plan.ops)) throw new Error('"ops" must be a list'); const ops = plan.ops || [], result = ops.length ? await tryApply(ops) : null, idle = result?.changed === false, explanation = String(plan.explanation || '').slice(0, 1200);
+      let plan; try { plan = extractJSON(text); } catch (e) { throw Object.assign(e, { unread: true }); } if (plan.ops != null && !Array.isArray(plan.ops)) throw new Error('"ops" must be a list'); const ops = plan.ops || [], result = ops.length ? await tryApply(ops) : null, idle = result?.changed === false, explanation = String(plan.explanation || '').slice(0, 1200);
       if (idle && i < retries) throw new Error(`Every step was accepted, but none of them changes anything: ${(result.log || []).join('; ')}. Correct them, or return no ops and say that it is so already`);
       return { explanation, ops, result, turn: [{ role: 'user', content: 'REQUEST: ' + prompt }, { role: 'assistant', content: JSON.stringify({ explanation: idle ? 'Nothing was changed' : explanation, ops: idle ? [] : ops }) }] };
     }
     catch (e) { if (e.final) throw e; last = e; msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `That was refused, and nothing changed: ${e.message}\nReturn the whole corrected JSON object.` }); }
   }
-  throw new Error(`The model's changes were refused: ${last.message}`);
+  throw Object.assign(new Error(`The model's changes were refused: ${last.message}`), { refused: last.message, unread: !!last.unread });
+}
+/** A turn that failed, as the page says it: { lead, more (to open), key: true when it is the key that is wrong }. The service's own words go under Details. */
+export function fault(cfg, e) {
+  const own = String(e?.message || 'Something went wrong'), clean = own.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300); if (e?.unread) return { lead: 'The answer could not be read as changes, so nothing was changed. Try again, or ask in other words', more: '' };
+  if (e?.refused) return { lead: 'What came back does not fit the building, so nothing was changed', more: String(e.refused) }; if (!e?.service) return { lead: clean, more: '' };
+  const said = explainModelError(cfg, e).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(), plain = said.replace(/\s*\([^()]*(?:\([^()]*\)[^()]*)*\)\s*$/, '').replace(/\.$/, ''), key = / refused the (?:key|access code)/.test(said), bald = / said: /.test(plain);
+  return { lead: bald ? `${plain.slice(0, plain.indexOf(' said: '))} did not answer as it should, so nothing was changed` : plain, more: clean && !plain.includes(clean) ? `It said: ${clean}` : '', key };
 }

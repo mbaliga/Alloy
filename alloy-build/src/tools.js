@@ -3,11 +3,13 @@ import { snap, faceOf } from './snap.js';
 import { slideTo, fromCorners, openingOp as openAt, freeCorner } from './place.js';
 import { fmtLen } from './drawings.js';
 import { sub, add, mul, dot, unit, left, along, dist, onSegment, bounds, meet } from './geom.js';
-import { TYPES } from './doc.js';
+import { TYPES, partName } from './doc.js';
 import { roomPts, roomSize, roomTo } from './room.js';
 import { pathOf, bowThrough } from './path.js';
 import { dormerFit } from './parts.js';
 import { createPicker } from './picker.js';
+import { mostOf, RUN, PLOT } from './size.js';
+import { sizeWords } from './words.js';
 
 export const TOOLS = [
   ['select', 'Select', 'V', 'Tap a part, pull its handles, tap a size to type'], ['slice', 'Slice', 'S', 'Draw a line across what you want to cut'], ['push', 'Push / pull', 'P', 'Point at a face, drag it, or type a size'],
@@ -103,7 +105,7 @@ export function createTools(app) {
     app.pointer(e); if (tool === 'select') return PK.move(e); if (st.pushing) return pushMove(e);
     if (down && down.pan) return;
     switch (tool) {
-      case 'push': { const t = target(e); if (t?.o && t.face && !t.o.locked) { V.showFace(t.h); hud(t.o.name || `${TYPES[t.o.type].label} ${t.o.id}`, faceWord(t.face)); } else { V.showFace(null); if (!lately()) app.hud(null); } st.t = t?.face ? t : null; break; }
+      case 'push': { const t = target(e); if (t?.o && t.face && !t.o.locked) { V.showFace(t.h); hud(partName(t.o), faceWord(t.face)); } else { V.showFace(null); if (!lately()) app.hud(null); } st.t = t?.face ? t : null; break; }
       case 'wall': {
         if (st.to) { const q = V.onPlane(e.clientX, e.clientY, z()); if (!q) return; const b = Math.round(bowThrough(st.from, st.to, q) / G()) * G(); st.bow = b; V.overlay([{ k: 'line', pts: pathOf(st.from, st.to, b).pts().map((p) => at3(p)) }]); app.preview([curveOp()]); hud('Bows out', L(Math.abs(b)), null); break; }
         const s = pt(e, { from: st.from }); if (!s) return; st.s = s; V.overlay([...marks(s), ...(st.from ? [{ k: 'line', pts: [at3(st.from), at3(s.p)] }] : [])]); if (st.from) { const ok = dist(st.from, s.p) > 50; app.preview(ok ? wallOps(s.p) : null); hud('Length', L(dist(st.from, s.p)), s); } else hud('Start', KIND[s.kind], null); break; }
@@ -151,7 +153,7 @@ export function createTools(app) {
     if (e.button) return; hover = e; const touch = e.pointerType !== 'mouse';
     if (typed && typed === refused) typed = ''; if (typed && tool !== 'select') { move(e); down = { x: e.clientX, y: e.clientY, touch, sized: true }; if (tool === 'room' && !st.a && st.s) { st.a = st.s.p; down.began = true; } if (tool === 'plot' && !st.pts && st.s) { st.pts = [st.s.p]; down.began = true; } return; } // a size waits in the box: this press gives its direction, or the place of a door or window that wide
     down = { x: e.clientX, y: e.clientY, touch }; if (tool === 'select') return PK.press(e);
-    if (tool === 'push') { move(e); const t = st.t; if (t?.face) { if (t.o.locked) return app.say(`${t.o.id} is locked`, true); V.controls.enabled = false; st = { t, pushing: true, by: 0 }; typed = ''; lastPush = null; showPush(); try { V.el.setPointerCapture(e.pointerId); } catch (_) { /* synthetic */ } } }
+    if (tool === 'push') { move(e); const t = st.t; if (t?.face) { if (t.o.locked) return app.say(`${partName(t.o)} is locked. Unlock it first`, true); V.controls.enabled = false; st = { t, pushing: true, by: 0 }; typed = ''; lastPush = null; showPush(); try { V.el.setPointerCapture(e.pointerId); } catch (_) { /* synthetic */ } } }
     else { move(e); if (st.s && !st.high && ['wall', 'room', 'volume', 'tape', 'slice', 'copy', 'repeat', 'shift', 'scale'].includes(tool)) { const k = tool === 'wall' ? 'from' : 'a'; if (!st[k]) { st[k] = st.s.p; if (k === 'from') st.first = st.s.p; down.began = true; app.blip(700); app.opts(); } } if ((tool === 'railing' || tool === 'plot') && st.s && !st.pts && !st.stair) { st.pts = [st.s.p]; down.began = true; app.blip(700); app.opts(); } }
   }
   /** A second finger means the person wants to move the view: drop what the first one began. */
@@ -212,10 +214,14 @@ export function createTools(app) {
     if (st.pushing || lately()) { showTyped(); return; } if (hover) move(hover); showTyped();
   }
   const showTyped = () => app.hud({ label: st.end ? 'It is really' : st.to ? 'Bows out' : st.high ? 'Height' : st.pushing || lately() ? 'Size' : tool === 'room' || tool === 'plot' || (tool === 'volume' && st.a) ? 'Size' : tool === 'door' || tool === 'window' ? 'Width' : 'Length', text: '', typed, kind: '' });
+  /** The most a typed size can be for what is in hand, so that 900 for a door is read as the 900 mm it was meant as. */
+  const most = () => { const t = st.pushing ? st.t : tool === 'push' || lately() ? lately()?.t : null, M1 = { wall: { top: 'h' }, door: { top: 'h', start: 'w', end: 'w' }, window: { top: 'h', bottom: 'h', start: 'w', end: 'w' }, column: { top: 'h', x: 'w', y: 'd' }, slab: { top: 't', bottom: 't' }, roof: { top: 't', eave: 'overhang' }, stair: { left: 'w', right: 'w' }, railing: { top: 'h' } }; if (t) { const k = M1[t.o.type]?.[t.face]; return k ? mostOf(t.o.type, k) : RUN; } return tool === 'plot' ? PLOT : tool === 'door' || tool === 'window' ? mostOf(tool, 'w') : st.high ? mostOf('volume', 'h') : RUN; };
+  /** Why an opening this wide cannot be placed anywhere on this level, or ''. */
+  const tooWide = (type, w) => { const L1 = Math.max(0, ...kept().walls.map((x) => x.len)); return L1 && w > L1 - 20 ? `No wall on this level is long enough for a ${type} ${sizeWords(w, app.units())} wide` : ''; };
   /** Takes what was typed, once. False when it was refused and can be put right: then it stays. What can be read in two ways says how it was read. */
   function take() {
-    const had = typed, was = app.doc(); typed = ''; if (!had.trim()) return true; const ok = size(had); if (ok === false) { typed = refused = had; return false; } refused = '';
-    if (ok !== null && (app.doc() !== was || ['door', 'window', 'railing', 'volume'].includes(tool))) { const how = app.readAs?.(had); if (how) app.say(how); } return true;
+    const had = typed, was = app.doc(), cap = most(); typed = ''; if (!had.trim()) return true; const ok = size(had, cap); if (ok === false) { typed = refused = had; return false; } refused = '';
+    if (ok !== null && (app.doc() !== was || ['door', 'window', 'railing', 'volume'].includes(tool))) { const how = app.readAs?.(had, cap); if (how) app.say(how); } return true;
   }
   /** What a tool places with nobody pointing: where its preview is, else at a spot that is free. Then its panel opens, where it goes to a typed place. False when the tool places nothing. */
   function place() {
@@ -238,8 +244,8 @@ export function createTools(app) {
     if (!typed.trim()) { typed = ''; if ((tool === 'wall' && st.from) || (['railing', 'plot'].includes(tool) && st.pts)) finish(); else if (st.high) finishVolume(); else if (st.pushing) pushEnd(); else return place(); return true; }
     take(); typed = ''; return true;
   }
-  function size(had) {
-    let v = NaN, why = ''; const pair = app.pair(had); if (!pair) try { v = app.size(had); } catch (e) { why = e.message; }
+  function size(had, cap) {
+    let v = NaN, why = '', pair = null; try { pair = app.pair(had, cap); if (!pair) v = app.size(had, cap); } catch (e) { why = e.message; }
     const bad = () => { app.say(why || `"${had}" is not a size here`, true); return false; }, signed = /^\s*[+−–-]/.test(had);
     const last = st.pushing ? null : lately();
     if (st.pushing || last) { if (!Number.isFinite(v)) return bad(); const t = st.pushing ? st.t : last.t, { o, face } = t, m = measureOf(t, 0), k = factor(t), dir = Math.sign((st.pushing ? st.by : last.op.by) || 1), by = m != null && !signed ? (v - m) / k : signed ? v : v * dir, op = { op: 'push', id: o.id, face, by, stack: app.stack() }; app.preview(null); const back = last && !last.none; if (back) app.undo(); st = {}; V.controls.enabled = true; // the size replaces the push; one that is refused leaves it as it was
@@ -252,7 +258,7 @@ export function createTools(app) {
     if (tool === 'wall' && st.from) { if (!(v > 0) || !st.s) return bad(); const d = sub(st.s.p, st.from); wallTo(along(st.from, unit(Math.hypot(...d) > 1 ? d : [1, 0]), v)); return; }
     if (st.high) { if (!Number.isFinite(v) || !v) return bad(); st.h = v * (signed ? 1 : Math.sign(st.h) || 1); finishVolume(); return; }
     if ((tool === 'room' || tool === 'volume') && pair) { if (Math.min(...pair) < 100) { app.say(`That is too small. The least is ${L(100)} each way`, true); return false; } const unseen = !st.a, a = st.a || freeCorner(kept().walls, belowWalls()), s = st.a && st.s ? [Math.sign(st.s.p[0] - a[0]) || 1, Math.sign(st.s.p[1] - a[1]) || 1] : [1, 1]; st.a = a; corner(tool === 'room' ? roomTo(a, s, pair, roomCtx()) : [a[0] + s[0] * pair[0], a[1] + s[1] * pair[1]], unseen); return; }
-    if ((tool === 'door' || tool === 'window') && v > 0) { M.size[tool].w = v; M.byHand[tool + 'w'] = true; st.k = null; app.opts(); if (hover) move(hover); return; }
+    if ((tool === 'door' || tool === 'window') && v > 0) { why = tooWide(tool, v); if (why) return bad(); M.size[tool].w = v; M.byHand[tool + 'w'] = true; st.k = null; app.opts(); if (hover) move(hover); return; }
     return bad();
   }
   function key(e) {
@@ -268,5 +274,5 @@ export function createTools(app) {
   const again = () => { if (st.last && M.shape === 'curved') { delete st.last; delete st.firstC; } st.k = null; if (hover && tool !== 'select') move(hover); };
   /** The building changed: a push from before can no longer be corrected. */
   const changed = () => { if (lastPush && !lately()) { typed = ''; app.hud(null); } };
-  return { opening, changed, set, begin, place, finish, again, thick, key, type, enter, take, mode: M, turn: () => { st.dir = ((st.dir || 0) + 90) % 360; if (hover) move(hover); }, get tool() { return tool; }, get typing() { return typed; }, busy: () => !!(st.from || st.a || st.pts || st.pushing || st.high || PK.busy()), drawing: () => !!((tool === 'wall' && st.from && !st.to) || (tool === 'railing' && st.pts?.length > 1) || (tool === 'plot' && st.pts?.length > 2)), cancel: () => { V.controls.enabled = true; PK.abandon(); reset(); lastPush = null; }, pick: PK, /** A tool dragged out of the bar: the pointer stands in for one on the canvas. */ drop: (e, end) => { hover = e; if (end) tap(e); else move(e); }, /** Begin at a point, as if it had been tapped. */ startAt: (t, p) => { set(t); if (['stair', 'column'].includes(t)) { const q = V.toScreen([...p, z()]), e = { clientX: q[0], clientY: q[1], pointerType: 'mouse' }; hover = e; tap(e); } else { const k = t === 'wall' ? 'from' : 'a'; st[k] = p.map((v) => Math.round(v / G()) * G()); if (k === 'from') st.first = st[k]; st.s = { p: st[k], kind: '', guides: [] }; app.opts(); hud(t === 'wall' ? 'Length' : 'Inside', 'Tap the other corner'); } }, letGo: () => { down = null; } };
+  return { opening, tooWide, changed, set, begin, place, finish, again, thick, key, type, enter, take, mode: M, turn: () => { st.dir = ((st.dir || 0) + 90) % 360; if (hover) move(hover); }, get tool() { return tool; }, get typing() { return typed; }, busy: () => !!(st.from || st.a || st.pts || st.pushing || st.high || PK.busy()), drawing: () => !!((tool === 'wall' && st.from && !st.to) || (tool === 'railing' && st.pts?.length > 1) || (tool === 'plot' && st.pts?.length > 2)), cancel: () => { V.controls.enabled = true; PK.abandon(); reset(); lastPush = null; }, pick: PK, /** A tool dragged out of the bar: the pointer stands in for one on the canvas. */ drop: (e, end) => { hover = e; if (end) tap(e); else move(e); }, /** Begin at a point, as if it had been tapped. */ startAt: (t, p) => { set(t); if (['stair', 'column'].includes(t)) { const q = V.toScreen([...p, z()]), e = { clientX: q[0], clientY: q[1], pointerType: 'mouse' }; hover = e; tap(e); } else { const k = t === 'wall' ? 'from' : 'a'; st[k] = p.map((v) => Math.round(v / G()) * G()); if (k === 'from') st.first = st[k]; st.s = { p: st[k], kind: '', guides: [] }; app.opts(); hud(t === 'wall' ? 'Length' : 'Inside', 'Tap the other corner'); } }, letGo: () => { down = null; } };
 }

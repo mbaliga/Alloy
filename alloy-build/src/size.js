@@ -4,7 +4,7 @@
 import { OpError, plainExpr, scopeOf } from './doc.js';
 import { ExprError } from '../../packages/core/src/expr.js';
 import { parseLen, UNIT, splitPair } from './snap.js';
-import { plain } from './typed.js';
+import { plain, marks } from './typed.js';
 import { fmtLen } from './drawings.js';
 
 export const PER = { m: 1000, mm: 1, ft: 304.8 };
@@ -48,19 +48,36 @@ const words = (t) => { let any = false; each(t, (n) => { if (n.id && !CONST.incl
 /** The plain spelling a formula is read from. */
 const spell = (text, units) => plain(text, units).s.replace(/×/g, '*');
 
-/** A size box's text: { v: what the document keeps (mm, or a formula in mm), mm: its size now }. Throws an OpError in plain words. */
-export function readSize(text, d) {
-  const n = parseLen(text, d.units); if (Number.isFinite(n)) return { v: n, mm: n };
+/** The most a size can sensibly be where it is typed, in mm. A bare number past it was meant in a smaller unit: 900 for a door is not 900 m. */
+export const RUN = 200000, PLOT = 1e6;
+const MOST = { t: 2000, sill: 10000, overhang: 10000, parapet: 10000, tread: 2000, riser: 1000, d: 20000, bay: 20000, row: 20000, h: 60000, h2: 60000, base: 60000, z: 60000, drop: 10000, 'door.w': 6000, 'door.h': 15000, 'window.w': 20000, 'window.h': 15000, 'column.w': 20000, 'stair.w': 20000, 'dormer.w': 20000, 'dormer.h': 15000, 'volume.h': RUN };
+export const mostOf = (type, k) => MOST[`${type}.${k}`] ?? MOST[k] ?? RUN;
+const bare = (text) => /^[+-]?(?:\d[\d.,]*|\.\d+)$/.test(marks(text).replace(/\s+/g, ''));
+/** A bare number that is past the limit in the building's unit, as the smaller unit that fits: { mm, as }. Null when it stands as it is. */
+function smaller(text, d, mm, most) {
+  if (!most || d.units === 'mm' || !(Math.abs(mm) > most) || !bare(text)) return null; const n = mm / PER[d.units], k = Math.abs(n), said = (v, u) => `${Math.round(v * 100) / 100} ${u}`;
+  if (d.units === 'ft' && k >= 24 && k <= 600 && k * 25.4 <= most) return { mm: Math.round(n * 2540) / 100, as: said(n, 'in') }; if (k < 3 * most / PER[d.units]) return null; if (k <= most) return { mm: Math.round(n * 100) / 100, as: said(n, 'mm') }; // one that is not much past it may well be meant
+  throw new OpError(`"${String(text).trim()}" is too large here. The most is ${d.units === 'ft' ? fmtLen(most, 'ft') : `${fmtLen(most)} m`}`);
+}
+
+/** A size box's text: { v: what the document keeps (mm, or a formula in mm), mm: its size now }. most: the limit there, in mm. Throws an OpError in plain words. */
+export function readSize(text, d, most = 0) {
+  const n = parseLen(text, d.units); if (Number.isFinite(n)) { const k = smaller(text, d, n, most); return k ? { v: k.mm, mm: k.mm } : { v: n, mm: n }; }
   const said = String(text).trim(), s = spell(said, d.units), t = tree(s, said), sc = scopeOf(d); try { const v = turned(s, measure(t, sc.get), PER[d.units] || 1), mm = sc.ev(v); return { v: words(t) ? v : mm, mm }; } catch (e) { if (e instanceof ExprError) throw new OpError(plainExpr(e).replace(/^"[^"]*" does not/, `"${said}" does not`)); throw e; }
 }
 /** How a size box shows what the document keeps: a formula in the document's unit. */
 export function showSize(v, d) { if (typeof v !== 'string') return v; try { return turned(v, measure(tree(v), scopeOf(d).get), PER[d.units] || 1, true); } catch (_) { return v; } }
 /** What a parameter is set to. Its bare numbers are mm, or a count or a ratio; one with a unit is turned into mm. */
 export function readParam(text) { const s = spell(text, 'mm'); return turned(s, tree(s, String(text).trim()), 1); }
-/** Two sizes in mm, for a rectangle: 4 x 3, 12'6" x 10', or bay x 3. Null when it is not two sizes. */
-export function readPair(text, d) { const p = splitPair(plain(text, d.units).s); if (p.length !== 2) return null; try { const v = p.map((x) => readSize(x, d).mm); return v.every((x) => x > 0) ? v : null; } catch (_) { return null; } }
+/** Two sizes in mm, for a rectangle: 4 x 3, 12'6" x 10', or bay x 3. 4000 x 3000 is in mm also where the building is in metres, and then both are. Null when it is not two sizes. */
+export const readPair = (text, d, most = 0) => pairOf(text, d, most)?.map((x) => x.mm) ?? null;
+/** The same, with how each was read where it was not in the building's unit. */
+function pairOf(text, d, most) {
+  const p = splitPair(plain(text, d.units).s); if (p.length !== 2) return null; let v; try { v = p.map((x) => readSize(x, d).mm); } catch (_) { return null; } if (!v.every((x) => x > 0)) return null;
+  const small = p.map((x, i) => smaller(x, d, v[i], most)), per = small.some((x) => x?.as.endsWith('mm')) ? 1 : 25.4, least = per === 1 ? 100 : 24, n = v.map((x) => x / PER[d.units]); return v.map((x, i) => small[i] || (small.some(Boolean) && bare(p[i]) && n[i] >= least ? { mm: n[i] * per, as: `${Math.round(n[i] * 100) / 100} ${per === 1 ? 'mm' : 'in'}` } : { mm: x }));
+}
 /** How a text that can be read in two ways was read, to be shown, or ''. */
-export function readAs(text, d, units = d.units) {
-  const p = plain(text, units); if (!p.unsure) return ''; const e = { ...d, units }, pair = readPair(text, e), L = (x) => (units === 'ft' ? fmtLen(x, 'ft') : units === 'mm' ? `${Math.round(x * 100) / 100} mm` : `${fmtLen(x)} m`), other = units !== 'ft' && /['"]|ft|in\b/i.test(String(text).replace(/[’′”″]/g, "'"));
-  try { return 'Read as ' + (pair || [readSize(text, e).mm]).map((x) => L(x) + (other ? `, ${fmtLen(x, 'ft')}` : '')).join(' × '); } catch (_) { return ''; }
+export function readAs(text, d, units = d.units, most = 0) {
+  const e = { ...d, units }, L = (x) => (units === 'ft' ? fmtLen(x, 'ft') : units === 'mm' ? `${Math.round(x * 100) / 100} mm` : `${fmtLen(x)} m`), other = units !== 'ft' && /['"]|ft|in\b/i.test(String(text).replace(/[’′”″]/g, "'"));
+  try { const r = pairOf(text, e, most) || [smaller(text, e, readSize(text, e).mm, most) || { mm: readSize(text, e).mm }]; return plain(text, units).unsure || r.some((x) => x.as) ? 'Read as ' + r.map((x) => x.as || L(x.mm) + (other ? `, ${fmtLen(x.mm, 'ft')}` : '')).join(' × ') : ''; } catch (_) { return ''; }
 }

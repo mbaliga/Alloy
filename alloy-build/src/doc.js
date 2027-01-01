@@ -15,8 +15,8 @@ export class OpError extends Error {}
 const fail = (m) => { throw new OpError(m); };
 /** What is wrong with a formula, in plain words. */
 export function plainExpr(e) {
-  const m = String(e.message), q = /"([^]*)"/.exec(m)?.[1]; if (/^unknown parameter/.test(m)) return `There is no parameter called "${q}"`; if (/cycle/.test(m)) return `"${q}" depends on itself`;
-  if (/^unknown function (.*)/.test(m)) return `There is no function called "${m.slice(17)}"`; if (/finite/.test(m)) return `"${q}" does not come out as a number`; return q ? `"${q}" is not a size or a formula` : 'A size cannot be blank here';
+  const m = String(e.message), q = /"([^]*)"/.exec(m)?.[1], name = /"([^"]*)"/.exec(m)?.[1]; if (/no parameter called|^unknown parameter/.test(m)) return `There is no parameter called "${name}"${/: did you mean "[^"]*"\?$/.exec(m)?.[0] || ''}`; if (/cycle|from itself/.test(m)) return `"${name}" depends on itself`;
+  if (/no function called|^unknown function/.test(m)) return `There is no function called "${name ?? m.slice(17)}"`; if (/finite|come to a number/.test(m)) return `"${q}" does not come out as a number`; return q ? `"${/ in "([^]*)"$/.exec(m)?.[1] ?? q}" is not a size or a formula` : 'A size cannot be blank here';
 }
 
 const N = (def, tip, more = {}) => ({ kind: 'num', def, tip, ...more });
@@ -88,6 +88,11 @@ export const TYPES = {
     n2: N(1, 'Rows, for a grid', { unit: '×' }), dx2: N(0, 'Row step to the right', { any: true }), dy2: N(0, 'Row step up the plan', { any: true }), turn: N(0, 'Each copy turned by this many degrees more', { any: true, unit: '°' }), about: { kind: 'ptopt', tip: 'The point it turns about' } } },
 };
 
+/** What a part is called where nobody gave it a name: w3 is Wall 3. */
+export const plainName = (type, id) => { const n = /^[a-z]+(\d+)$/i.exec(id || ''); return `${TYPES[type]?.label || 'Part'}${n ? ` ${n[1]}` : /~/.test(id || '') ? ' copy' : ` ${id}`}`; };
+export const partName = (e) => e.name || plainName(e.type, e.id);
+/** Inside a sentence: wall 3, or the name somebody gave it. */
+export const inLine = (e) => e.name || plainName(e.type, e.id).replace(/^\w/, (c) => c.toLowerCase());
 /** Said when a new longitude brings its own clock along. */
 export const zoneWords = (site) => `Hours from UTC are now ${site.tz}, by the longitude and without summer time. Change them if the clocks there differ`;
 /** A building's own id. It never changes, so what is exported keeps its ids whatever the building is called. */
@@ -113,7 +118,7 @@ function sound(d) {
 /** The night sky a site has until somebody sets it: a usual haze for Hyderabad, between its clear and its hazy season (Kaskaoutis et al. 2009: 0.46 and 0.65), and the sky of a city. Not a reading. */
 export const SKY_START = { haze: 0.45, mag: 18.5 };
 /** Any saved file brought up to this version, or a plain error. Never changes its input. */
-export function migrate(d) { try { return upToDate(d); } catch (e) { if (e instanceof ExprError) fail(`${plainExpr(e)}, and the file uses it`); throw e; } }
+export function migrate(d) { try { return upToDate(d); } catch (e) { if (e instanceof ExprError) fail(`${plainExpr(e).replace(/: did you mean.*/, '')}, and the file uses it`); throw e; } }
 function upToDate(d) {
   if (!d || typeof d !== 'object' || d.app !== APP) fail('This is not an Alloy Build file');
   if (!(d.v <= VERSION)) fail('This file was made by a newer Alloy Build');
@@ -187,6 +192,11 @@ function remark(d, was = null) {
     for (const [k, l] of groups) for (const e of l) if (e.mark !== got.get(k)) e.mark = got.get(k);
   }
 }
+/** A wall is a kilometre long at most, and a glass one has a frame that can be drawn. One that was so already stays. */
+function tooLong(d, e, was, sc) {
+  const L = dist(e.a, e.b), grid = (x, l, s) => { const n = l / Math.max(1, val(d, x, 'bay', s)), up = val(d, x, 'row', s); return n * (1 + (up > 0 ? (x.h ? val(d, x, 'h', s) : 3000) / up : 0)); }; if (L > 1e6 && !(was && dist(was.a, was.b) >= L - 1)) fail('A wall can be a kilometre long at most');
+  if (e.kind !== 'curtain') return; const n = grid(e, L, sc); if (n <= 400) return; let old = 0; try { old = was?.kind === 'curtain' ? grid(was, dist(was.a, was.b), sc) : 0; } catch (_) { /* it had a parameter that is gone */ } if (n > old + 1) fail(`A glass wall ${Math.round(L)} mm long needs a wider frame. Make it ${Math.ceil(L * (1 + (val(d, e, 'row', sc) > 0 ? 3000 / val(d, e, 'row', sc) : 0)) / 400 / 100) * 100} mm or more, or the wall shorter`);
+}
 const tooBowed = (L) => `This wall can bow out by ${Math.floor(L / 2)} mm at most, a half circle`;
 /** Checked and completed fields of an element. With `lenient`, unknown keys are dropped instead of refused. */
 function normal(d, e, lenient = false) {
@@ -229,9 +239,9 @@ function overlap(d, e, o, sc) { const z = (x) => { const s = x.type === 'window'
 function checkHosted(d, e, sc = scopeOf(d)) {
   const w = byId(d, e.wall); if (!w || w.type !== 'wall') fail(`${TYPES[e.type].label} needs a wall: there is no wall "${e.wall}"`);
   const line = wallPath(d, w, sc), L = line.len, at = val(d, e, 'at', sc), W = val(d, e, 'w', sc), what = TYPES[e.type].label.toLowerCase();
-  if (line.arc && W > line.arc.r) fail(`A ${Math.round(W)} mm ${what} is too wide for the curve of ${w.id}. The most is ${Math.floor(line.arc.r)}`);
+  if (line.arc && W > line.arc.r) fail(`A ${Math.round(W)} mm ${what} is too wide for the curve of ${w.id}. The most is ${Math.floor(line.arc.r)} mm`);
   if (W > L - 20) fail(`A ${Math.round(W)} mm ${what} does not fit in ${w.id}, which is ${Math.round(L)} mm long`);
-  if (at - W / 2 < -1 || at + W / 2 > L + 1) fail(`The ${what} would run off the end of ${w.id} (${Math.round(L)} mm long). Its centre can be ${Math.ceil(W / 2)} to ${Math.floor(L - W / 2)}`);
+  if (at - W / 2 < -1 || at + W / 2 > L + 1) fail(`The ${what} would run off the end of ${w.id} (${Math.round(L)} mm long). Its centre can be ${Math.ceil(W / 2)} mm to ${Math.floor(L - W / 2)} mm from its start`);
   for (const o of d.elements) if (o !== e && o.id !== e.id && o.wall === e.wall && TYPES[o.type].host && overlap(d, e, o, sc)) fail(`The ${what} would overlap ${o.id} in ${w.id}`);
 }
 
@@ -539,6 +549,7 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
   const sc = scopeOf(d); for (const e of d.elements) if (TYPES[e.type].host) checkHosted(d, e, sc);
   if (d.elements.some((e) => e.type === 'dormer' && !d.elements.some((x) => x.id === e.roof))) fail('A dormer lost its roof');
   for (const e of d.elements) if (e.type === 'wall' && e.bow) { const L = dist(e.a, e.b); if (Math.abs(val(d, e, 'bow', sc)) > L / 2 + 0.5) fail(`${e.name || e.id} would be too short for its curve. ${tooBowed(L)}`); } // its ends came closer, or a parameter changed
+  const was = new Map(doc.elements.map((e) => [e.id, e])); for (const e of d.elements) if (e.type === 'wall') tooLong(d, e, was.get(e.id), sc);
   remark(d, doc);
   return { doc: d, log, ids, changed: actor === 'user' || asKept(d) !== start || !sameLand(doc.land ?? null) };
 }

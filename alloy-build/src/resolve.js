@@ -219,7 +219,7 @@ export function resolve(doc, wasm) {
     const H = up ? up.elev - l.elev : flat ? flat.z0 + flat.t - l.elev : l.height, n = Math.max(2, Math.ceil(H / o.riser - 1e-9)); Object.assign(o, { H, n, r: H / n, z0: l.elev, z1: l.elev + H, to: up?.id || null });
     Object.assign(o, stairWay(o, n));
     if (!up && !flat) notes.push(`${o.id} has no level or flat roof above to climb to`);
-    if (o.r < 100) notes.push(`${o.id} has very low risers`); if (2 * o.r + o.tread < 550 || 2 * o.r + o.tread > 700) notes.push(`${o.id}: two risers and a going make ${Math.round(2 * o.r + o.tread)} mm. Comfortable is 550 to 700`);
+    if (o.r < 100) notes.push(`${o.id} has very low risers`); if (2 * o.r + o.tread < 550 || 2 * o.r + o.tread > 700) notes.push(`${o.id}: two risers and a going make ${Math.round(2 * o.r + o.tread)} mm. Comfortable is 550 mm to 700 mm`);
   }
   openSpaces(levels, items, wasm, note); measureSpaces(levels, items); standOn(levels, items); hosted();
   for (const l of levels) for (const w of l.walls) for (const o of w.openings) { // after the roofs, since a wall may rise to one

@@ -41,7 +41,7 @@ test('an opening is measured from the corner of the room, and stays out of the w
   const t = make(run(d.S.doc, { op: 'add', type: 'wall', a: [4000, 0], b: [4000, 6000], t: 115 })).model.byId.get('w5'); assert.deepEqual(clearOf(t), [115, 5885]);
 });
 test('without a pointer: every part is in the list, with its faces by name', () => {
-  const m = make(sample('house')).model, L = partsByLevel(m), ids = L.flatMap((l) => l.parts.map((p) => p.id)); assert.deepEqual(L.map((l) => l.name), ['First', 'Ground']); assert.deepEqual([...ids].sort(), m.doc.elements.map((e) => e.id).sort()); assert.ok(L[1].parts.some((p) => p.line === 'Wall w1, 11.00 long, facing south')); assert.ok(L[1].parts.some((p) => p.line === 'Window n1, 2.10 × 1.50, in w1'), L[1].parts.map((p) => p.line).join());
+  const m = make(sample('house')).model, L = partsByLevel(m), ids = L.flatMap((l) => l.parts.map((p) => p.id)); assert.deepEqual(L.map((l) => l.name), ['First', 'Ground']); assert.deepEqual([...ids].sort(), m.doc.elements.map((e) => e.id).sort()); assert.ok(L[1].parts.some((p) => p.line === 'Wall 1, 11.00 long, facing south')); assert.ok(L[1].parts.some((p) => p.line === 'Window 1, 2.10 × 1.50, in wall 1'), L[1].parts.map((p) => p.line).join());
   for (const o of m.items) for (const [f] of facesOf(o)) assert.doesNotThrow(() => applyOps(m.doc, [{ op: 'push', id: o.id, face: f, by: 10 }], { actor: 'user' }), `${o.id} ${f}`); assert.deepEqual(facesOf(m.byId.get('w1')).slice(0, 2), [['left', 'Side facing north'], ['right', 'Side facing south']]);
 });
 const tapAt = (d, x, y, more = {}) => { const e = { ...d.E(x, y), ...more }; d.el.on.pointerdown(e); d.el.on.pointerup(e); };

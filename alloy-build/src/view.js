@@ -7,6 +7,7 @@ import { num, VIEWPORT } from '../../packages/core/src/tokens.js';
 import { massMesh } from './land.js';
 import { MATERIALS } from './doc.js';
 import { createSkyView } from './skyview.js';
+import { createFlatView } from './flatview.js';
 
 const K = 1e-3, hex = (h) => new THREE.Color(h), AXC = VIEWPORT.axes, FX = VIEWPORT.fixed;
 const TH = (t) => ({ bg: num(VIEWPORT[t].bg), line: VIEWPORT[t].line_rgb, glow: VIEWPORT[t].glow_rgb, edge: num(VIEWPORT[t].edge) });
@@ -23,9 +24,10 @@ function makeGrid() { // the family's grid: it blooms under the model and dissol
   m.renderOrder = -1; return m;
 }
 
-export function createView(el, { onFrame } = {}) {
-  THREE.Object3D.DEFAULT_UP.copy(UPZ);
-  const R = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false }); R.setPixelRatio(Math.min(devicePixelRatio, 2)); R.localClippingEnabled = true; R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFShadowMap; R.toneMapping = THREE.NoToneMapping; el.appendChild(R.domElement);
+/** onLost(true) when the device takes the graphics away, onLost(false) when they are back. Without graphics at all the answer is a flat view: every call is there, and nothing is drawn. */
+export function createView(el, { onFrame, onLost } = {}) {
+  THREE.Object3D.DEFAULT_UP.copy(UPZ); let R; try { R = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false }); } catch (e) { return createFlatView(el); }
+  R.setPixelRatio(Math.min(devicePixelRatio, 2)); R.localClippingEnabled = true; R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFShadowMap; R.toneMapping = THREE.NoToneMapping; el.appendChild(R.domElement);
   const scene = new THREE.Scene(), persp = new THREE.PerspectiveCamera(38, 1, 0.1, 600), ortho = new THREE.OrthographicCamera(-10, 10, 10, -10, -500, 500); let cam = persp, theme = THEMES.light, dirty = true, isPlan = false;
   persp.position.set(-9, -16, 12); const ctl = new OrbitControls(persp, R.domElement); ctl.enableDamping = true; ctl.dampingFactor = 0.14; ctl.maxPolarAngle = Math.PI * 0.94; ctl.zoomToCursor = true; ctl.addEventListener('change', () => { dirty = true; });
   scene.fog = new THREE.Fog(theme.bg, 60, 220);
@@ -152,6 +154,7 @@ export function createView(el, { onFrame } = {}) {
   function resize() { const w = el.clientWidth, h = el.clientHeight; if (!w || !h) return; R.setSize(w, h); const up = Math.round(Math.min(52, h * 0.07)); persp.aspect = w / h; persp.setViewOffset(w, h, 0, up, w, h); ortho.setViewOffset(w, h, 0, up, w, h); persp.updateProjectionMatrix(); const H = ortho.top - ortho.bottom; ortho.right = H * w / h / 2; ortho.left = -ortho.right; ortho.updateProjectionMatrix(); dirty = true; }
   function setTheme(t) { theme = THEMES[t]; scene.background = new THREE.Color(theme.bg); scene.fog.color.set(theme.bg); const u = grid.material.uniforms; u.uL.value.set(...theme.line); u.uG.value.set(...theme.glow); ground.material.opacity = t === 'dark' ? 0.42 : 0.17; style(); dirty = true; }
   new ResizeObserver(resize).observe(el); resize(); setTheme('light');
-  (function loop() { requestAnimationFrame(loop); ctl.update(); if (dirty && !document.hidden) { dirty = false; night.follow(cam); R.render(scene, cam); onFrame?.(); } })();
+  let lost = false; R.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; onLost?.(true); }); R.domElement.addEventListener('webglcontextrestored', () => { lost = false; dirty = true; sun.shadow.needsUpdate = true; onLost?.(false); });
+  (function loop() { requestAnimationFrame(loop); ctl.update(); if (dirty && !lost && !document.hidden) { dirty = false; night.follow(cam); R.render(scene, cam); onFrame?.(); } })();
   return { setLand, relief, ray: (x, y) => { const r = cast(x, y).ray; return { o: r.origin.clone(), d: r.direction.clone() }; }, el: R.domElement, controls: ctl, setBodies, setPlan, setUnder, setSun, setSky, setTheme, pick, onPlane, alongLine, toScreen, mmPerPx, showFace, overlay, frame, look, nav, select(ids) { sel = new Set(ids); style(); dirty = true; }, roof(hide) { hiddenRoof = hide; style(); dirty = true; }, shot() { R.render(scene, cam); return new Promise((ok) => R.domElement.toBlob(ok, 'image/png')); }, get plan() { return isPlan; }, stats: () => ({ calls: R.info.render.calls, triangles: R.info.render.triangles }) };
 }

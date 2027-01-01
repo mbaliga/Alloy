@@ -1,19 +1,18 @@
 // What the shared version history (packages/history) needs to know of a building: which files it becomes, what its parts are, how to say
 // what changed, and what has to hold after two branches come together. A design here is a saved file: the document with its traced drawings.
+import { inWords, NAME } from './words.js';
 import { rows, lines, line, same } from '../../packages/history/src/doc.js';
-import { APP, VERSION, TYPES, migrate, applyOps, newUid, sortedLevels, storeyOf } from './doc.js';
+import { APP, VERSION, TYPES, migrate, applyOps, newUid, sortedLevels, storeyOf, plainName } from './doc.js';
 import { dist, sub, inside, bounds } from './geom.js';
 import { mergeEnd, mergeAt, joinUp } from './together.js';
 import { emptySite } from '../../packages/site/src/index.js';
 
 const FILES = { levels: 'levels.json', elements: 'elements.json', rooms: 'rooms.json', params: 'parameters.json', builds: 'wall-types.json', underlays: 'drawings.json' }, made = new WeakMap(), once = (a) => { let t = made.get(a); if (!t) made.set(a, (t = line(a) + '\n')); return t; };
 const OWN = new RegExp(`^(building\\.json|${Object.values(FILES).join('|').replace(/\./g, '\\.')}|site\\.json|neighbours\\.json|(drawings|ground)/[\\w-]+\\.json)$`);
-const NAME = { t: 'thickness', h: 'height', h2: 'height at the end', base: 'height above the floor', mat: 'material', w: 'width', d: 'depth', kind: 'kind', build: 'wall type', at: 'place', a: 'start', b: 'end', pts: 'outline', dir: 'direction', side: 'side it opens to', hinge: 'hinge', sill: 'sill', drop: 'drop', pitch: 'pitch', overhang: 'overhang', tread: 'going', riser: 'riser', bow: 'curve', lean: 'lean', n: 'number of copies', row: 'cross bars', bay: 'frame spacing', flip: 'side of its layers', out: 'side that faces out', rail: 'railing', win: 'window', level: 'level', name: 'name', mark: 'mark', locked: 'lock', group: 'group', elev: 'level', height: 'floor to floor', layers: 'layers', use: 'use', expr: 'value', units: 'units', scale: 'scale', turn: 'turn', first: 'risers to the landing', middle: 'risers in the middle', dx: 'step right', dy: 'step up', place: 'place', lat: 'latitude', lon: 'longitude', north: 'north', habitable: 'smallest habitable room', kitchen: 'smallest kitchen', glazing: 'least window area' };
-Object.assign(NAME, { haze: 'haze in the air', skyMag: 'night sky overhead', skyMagAt: 'haze when the night sky was read', town: 'people in the city nearby', townKm: 'way to the city, km', townDir: 'direction of the city' });
 const isPt = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite), num = (v) => (typeof v === 'number' ? String(Math.round(v * 100) / 100) : v), show = (v) => (v === undefined || v === '' || v === null ? 'auto' : v === true ? 'on' : isPt(v) ? `${num(v[0])}, ${num(v[1])}` : typeof v === 'object' ? 'changed' : String(num(v)));
-const nameOf = (e) => (e.name && e.name !== e.id ? `${e.name} (${e.id})` : `${TYPES[e.type].label} ${e.id}`), levelId = (d, e) => e.level || levelOfHost(d, e), levelOfHost = (d, e) => d.elements.find((x) => x.id === (e.wall || e.roof || e.ids?.[0]))?.level, levelName = (d, e) => d.levels.find((l) => l.id === levelId(d, e))?.name || 'Building';
+const nameOf = (e) => (e.name && e.name !== e.id ? e.name : plainName(e.type, e.id)), levelId = (d, e) => e.level || levelOfHost(d, e), levelOfHost = (d, e) => d.elements.find((x) => x.id === (e.wall || e.roof || e.ids?.[0]))?.level, levelName = (d, e) => d.levels.find((l) => l.id === levelId(d, e))?.name || 'Building';
 /** A step as the history says it: “Wall w1: thickness”, where the building's own log has “Changed w1: t”. */
-export function plainStep(text, d) { const m = /^Changed (.+): ([\w, ]+)$/.exec(text), e = m && d.elements.find((x) => x.name === m[1] || x.id === m[1]); return e ? `${nameOf(e)}: ${m[2].split(', ').map((k) => NAME[k] || k).join(', ')}` : text; }
+export function plainStep(text, d) { const m = /^Changed (.+): ([\w, ]+)$/.exec(text), e = m && d.elements.find((x) => x.name === m[1] || x.id === m[1]); return e ? `${nameOf(e)}: ${m[2].split(', ').map((k) => NAME[k] || k).join(', ')}` : inWords(text, d); }
 /** Two people may name one room: its name stands at the same place on the same level. */
 const sameRoom = (a, b) => a.level === b.level && dist(a.at, b.at) < 500;
 /** The one step every point of an element took, or null when it changed shape. */
@@ -49,7 +48,7 @@ function landFrom(m, notes) {
   return { ...emptySite(), ...rest, plot, neighbours, terrain };
 }
 const metres = (v) => (v == null ? 'none' : Array.isArray(v) ? v.map((x) => num(x)).join(', ') : String(num(v))), PLOT = { setbacks: 'setbacks', height: 'height limit', coverage: 'coverage limit', far: 'floor space ratio limit', outline: 'corners', rules: 'rules', name: 'name', source: 'source' }, SITE = { frame: 'place on the map', links: 'connections at the plot line', water: 'water', name: 'name', credits: 'credits' }, SIDE = { outline: 'outline', base: 'base', height: 'height', name: 'name', source: 'source' };
-const sideName = (n) => (n.name ? `Neighbour ${n.name} (${n.id})` : `Neighbour ${n.id}`), groundSaid = (t) => `ground from ${t.points.length} points, grade ${t.grade}`;
+const sideName = (n) => (n.name ? `Neighbour ${n.name}` : `Neighbour ${/\d+$/.exec(n.id)?.[0] || n.id}`), groundSaid = (t) => `ground from ${t.points.length} points, grade ${t.grade}`;
 
 export const buildHistory = {
   id: APP, name: 'Alloy Build', version: VERSION,

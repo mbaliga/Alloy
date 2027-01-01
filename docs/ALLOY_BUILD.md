@@ -130,7 +130,7 @@ The sun page is now **Sky**. It adds moonlight, starlight, haze and city light: 
 | B4. Analyse it | Daylight, heat gain and loss, a structural sketch check, embodied carbon, room rules per city | Each result is checked against a published reference, as Forge does |
 | B5. Show it and share it | Image rendering on the user's own key, walkthrough, a review link, live editing | A client can review without an account |
 
-**On phones and tablets.** Build installs from the browser on iPhone, iPad and Android, as the rest of the family will. The install and offline setup is shared across the family and starts with Forge, so this folder has none of its own yet.
+**On phones and tablets.** Build installs from the browser on iPhone, iPad and Android, and opens with no connection after that, like Forge and Draft. The setup is the one the family shares ([`packages/pwa`](../packages/pwa)). On a phone the header keeps undo, redo and settings, and History, File and Export are behind one button; on its side the pages become a strip at the left. Real devices are still to be tried.
 
 Alloy Plan supplies the site: roads, plots and neighbours from OpenStreetMap. The two apps should share one site format from the start.
 

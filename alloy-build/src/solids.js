@@ -1,9 +1,9 @@
 // Builds parts with the shared kernel (packages/kernel) and remembers them: a change rebuilds only the parts whose steps changed.
 import { build } from '../../packages/kernel/src/kernel.js';
 import { partsOf } from './parts.js';
-import { TYPES } from './doc.js';
+import { partName, inLine } from './doc.js';
 
-const LABEL = (o, part) => `${part ? 'Part of ' : ''}${o.name || `${part ? TYPES[o.type].label.toLowerCase() : TYPES[o.type].label} ${o.id}`}`;
+const LABEL = (o, part) => (part ? `Part of ${inLine(o)}` : partName(o));
 /** Parts that are in the building but have no shape: [{ id, label, why }]. Every file that leaves Build names them (missing in resolve.js). */
 function unbuilt(model, bodies, errors) {
   const out = new Map(); for (const e of errors) if (!out.has(e.id)) { const o = model.byId.get(e.id); out.set(e.id, { id: e.id, label: LABEL(o, bodies.some((b) => b.id === e.id)), why: e.message }); }
