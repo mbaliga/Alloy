@@ -33,6 +33,8 @@ public final class LearningCatalog {
     public static final class Article {
         public final String id, kind, title, summary, safety, scope, source, artwork, visualNote;
         public final List<String> keywords, steps;
+        /** Every word on the page, the long way round and cut to its stem. */
+        private final Set<String> words = new HashSet<>();
 
         Article(JSONObject value) {
             id = required(value, "id"); kind = required(value, "kind"); title = required(value, "title");
@@ -57,19 +59,78 @@ public final class LearningCatalog {
                 throw new IllegalArgumentException("Learning keyword exceeds UI limit: " + id);
             for (String step : steps) if (step.length() > 500)
                 throw new IllegalArgumentException("Learning step exceeds UI limit: " + id);
+            // The complete guidance and not just the headline: "hot nozzle" may stand only in the last line.
+            for (String word : split(title + " " + summary + " " + scope + " " + keywords + " " + steps + " " + visualNote)) {
+                words.add(word);
+                words.add(stem(word));
+            }
         }
 
         public boolean matches(String query) {
-            String q = query == null ? "" : query.trim().toLowerCase(Locale.US);
-            if (q.length() == 0) return true;
-            // Search the complete offline guidance, not just the headline. Safety
-            // terms such as "hot nozzle" may appear only in scope or next steps.
-            String haystack = (title + " " + summary + " " + kind + " " + safety + " "
-                    + scope + " " + keywords + " " + steps + " " + visualNote)
-                    .toLowerCase(Locale.US);
-            for (String word : q.split("[\\s,;]+")) if (!haystack.contains(word)) return false;
+            for (String word : asked(query)) if (!has(word)) return false;
             return true;
         }
+
+        /** Also while the word is still being typed. */
+        private boolean has(String word) {
+            String stem = stem(word);
+            for (String own : words) if (own.startsWith(word) || own.startsWith(stem)) return true;
+            return false;
+        }
+
+        /** How many of the words that were asked for are on the page; those in its name or among its keywords count twice. */
+        private int hits(List<String> asked) {
+            int hits = 0;
+            String most = title + " " + keywords;
+            for (String word : asked) {
+                if (!has(word)) continue;
+                hits++;
+                for (String own : split(most)) if (stem(own).equals(stem(word))) { hits++; break; }
+            }
+            return hits;
+        }
+    }
+
+    /** Words that say nothing about what is wrong. */
+    private static final Set<String> SMALL = new HashSet<>(java.util.Arrays.asList(("a an and any are at be been but by can cannot did do does don for from get gets had has have how "
+            + "i in into is it its keep keeps like me my no not of off on or so t s the there they this to too very was what when why will with won doesn isn up print prints printing printer").split(" ")));
+
+    private static List<String> split(String text) {
+        ArrayList<String> words = new ArrayList<>();
+        for (String word : text.toLowerCase(Locale.US).split("[^\\p{L}\\p{N}]+")) if (!word.isEmpty()) words.add(word);
+        return words;
+    }
+
+    /** What a question is about. One that holds nothing but small words is taken as it is. */
+    private static List<String> asked(String query) {
+        List<String> all = split(query == null ? "" : query), kept = new ArrayList<>();
+        for (String word : all) if (!SMALL.contains(word)) kept.add(word);
+        return kept.isEmpty() ? all : kept;
+    }
+
+    /** "strings", "clogged" and "clicking" are the same as "string", "clog" and "click" to somebody who is looking for help. */
+    static String stem(String word) {
+        String stem = word;
+        for (String end : new String[]{"ing", "ed", "es", "s", "y", "e"}) if (stem.endsWith(end) && stem.length() - end.length() >= 3) {
+            stem = stem.substring(0, stem.length() - end.length());
+            break;
+        }
+        int last = stem.length() - 1;
+        return last >= 3 && stem.charAt(last) == stem.charAt(last - 1) && "aeiouls".indexOf(stem.charAt(last)) < 0 ? stem.substring(0, last) : stem;
+    }
+
+    /** The pages closest to a question that no page answers as a whole, best first; the most usual ones where nothing is close. */
+    public List<Article> nearest(String query, int most) {
+        List<String> asked = asked(query);
+        ArrayList<Article> near = new ArrayList<>(), usual = new ArrayList<>();
+        for (Article article : articles) {
+            if (!"troubleshoot".equals(article.kind)) continue;
+            if (article.hits(asked) > 0) near.add(article);
+            if (!"Hard stop".equals(article.safety)) usual.add(article);
+        }
+        near.sort((one, other) -> other.hits(asked) - one.hits(asked));
+        ArrayList<Article> chosen = near.isEmpty() ? usual : near;
+        return Collections.unmodifiableList(new ArrayList<>(chosen.subList(0, Math.min(most, chosen.size()))));
     }
 
     public final int version;
@@ -152,6 +213,10 @@ public final class LearningCatalog {
                 if (!"troubleshoot".equals(article.kind) || "Hard stop".equals(article.safety)) continue;
                 if (article.matches(needle)) results.add(article);
             }
+            // What the page is about comes before a page that only mentions it; when to stop still comes first.
+            List<String> asked = asked(needle);
+            results.sort((one, other) -> !one.safety.equals(other.safety) && ("Hard stop".equals(one.safety) || "Hard stop".equals(other.safety))
+                    ? "Hard stop".equals(one.safety) ? -1 : 1 : other.hits(asked) - one.hits(asked));
         }
         return Collections.unmodifiableList(results);
     }

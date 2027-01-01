@@ -27,7 +27,13 @@ public class Dialog implements android.content.DialogInterface {
     public void create() { }
     public void show() { showing = true; OPENED.add(this); if (shown != null) shown.onShow(this); }
     public void dismiss() { if (!showing) return; showing = false; if (dismissed != null) dismissed.onDismiss(this); }
-    public void cancel() { if (cancelled != null) cancelled.onCancel(this); dismiss(); }
+    /** The window is gone before anybody hears of it, so that a listener can open it again. */
+    public void cancel() {
+        if (!showing) return;
+        showing = false;
+        if (cancelled != null) cancelled.onCancel(this);
+        if (dismissed != null) dismissed.onDismiss(this);
+    }
     public boolean isShowing() { return showing; }
     public void setOnDismissListener(OnDismissListener l) { dismissed = l; }
     public void setOnShowListener(OnShowListener l) { shown = l; }

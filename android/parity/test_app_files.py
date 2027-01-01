@@ -345,7 +345,7 @@ class SourceRulesTest(unittest.TestCase):
         methods = java_methods(JAVA / "MainActivity.java")
         # Whatever takes another recipe or model says so, or a form from before would write the old one back.
         for name, body in methods:
-            if name not in ("onCreate", "copyConfig") and re.search(r"\bcopyConfig\(\w+(?:\.\w+)?, config\)|\.applyTo\(config\)", body):
+            if name not in ("onCreate", "copyConfig") and re.search(r"\bcopyConfig\(\w+(?:\.\w+)?, (?:this\.)?config\)|\.applyTo\(config\)", body):
                 self.assertIn("OpenForms.About.RECIPE", body, name)
             if re.search(r"(?:^|\W)sourceModel = |(?<![.\w])model = (?!null;\s*\n\s*sourceModel = null;\s*\n\s*unmodified)", body) and name not in ("onCreate", "rebuildModel"):
                 self.assertRegex(body, r"OpenForms\.About\.MODEL|reshape\(|showEmptyPlate|loadShowcase", name)
@@ -361,7 +361,7 @@ class SourceRulesTest(unittest.TestCase):
             for line, chain in chains(re.sub(r"(?m)^\s*//.*$", "", body), "showForm("):
                 if name == "showForm": continue
                 forms += 1
-                self.assertEqual(bool(re.search(r"\}, OpenForms\.About\.\w+\)$", chain)), name not in alone, name)
+                self.assertEqual(bool(re.search(r"\},(?: draft != null,)? OpenForms\.About\.\w+\)$", chain)), name not in alone, name)
         self.assertGreaterEqual(forms, 11)
         # Lists and questions whose buttons act on the recipe, the plate or the slice they were opened for.
         for name in ("showParts", "showPart", "showBundledProfilePicker", "showMaterialRecipePicker", "showProfileReview", "resetImportedProfile",

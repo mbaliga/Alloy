@@ -24,7 +24,7 @@ import java.util.List;
 /** Uses the app the way a person does, and looks at what is on the plate and on screen. parity/test_screens.py runs it: UseCheck folder assets res. */
 public final class UseCheck {
     private static MainActivity activity;
-    private static File folder;
+    static File folder;
 
     public static void main(String[] args) throws Exception {
         Context.assets = new File(args[1]);
@@ -49,7 +49,7 @@ public final class UseCheck {
         System.exit(0);
     }
 
-    private static MainActivity start(File place) throws Exception {
+    static MainActivity start(File place) throws Exception {
         folder = place;
         folder.mkdirs();
         Context.folder = new File(folder, "app");
@@ -237,20 +237,20 @@ public final class UseCheck {
 
     // ---- help
 
-    private static Uri file(String name, float side) throws Exception {
+    static Uri file(String name, float side) throws Exception {
         MeshModel model = ModelWorkbench.createExtrudedPolygon(name, new float[][]{{0, 0}, {side, 0}, {side, side}, {0, side}}, 10);
         File file = new File(folder, name);
         Files.write(file.toPath(), ModelWorkbench.toStoredStl(model));
         return Uri.fromFile(file);
     }
 
-    private static void put(String name, float side) throws Exception {
+    static void put(String name, float side) throws Exception {
         call("importUris", new ArrayList<>(Arrays.asList(file(name, side))), null, null);
         settle();
         if (StartCheck.find("Replace what is there") != null) press("Replace what is there");
     }
 
-    private static int parts() throws Exception { return ((MeshModel) get("model")).parts.length; }
+    static int parts() throws Exception { return ((MeshModel) get("model")).parts.length; }
 
     private static String names() throws Exception {
         StringBuilder text = new StringBuilder();
@@ -258,7 +258,7 @@ public final class UseCheck {
         return text.toString();
     }
 
-    private static Button button(String text) {
+    static Button button(String text) {
         for (Dialog dialog : Dialog.OPENED) if (dialog instanceof AlertDialog && dialog.isShowing()) for (int which = -3; which < 0; which++) {
             Button button = ((AlertDialog) dialog).getButton(which);
             if (button != null && button.getText().toString().equals(text)) return button;
@@ -266,7 +266,7 @@ public final class UseCheck {
         return null;
     }
 
-    private static void press(String text) throws Exception {
+    static void press(String text) throws Exception {
         View found = StartCheck.find(text);
         if (found == null) found = StartCheck.find(activity.content, text);
         if (found == null) throw new AssertionError("there is no " + text);
@@ -275,30 +275,30 @@ public final class UseCheck {
         settle();
     }
 
-    private static String words(View view) {
+    static String words(View view) {
         StringBuilder all = new StringBuilder();
         if (view instanceof TextView) all.append(((TextView) view).getText()).append('\n').append(((TextView) view).getHint()).append('\n');
         if (view instanceof ViewGroup) for (int index = 0; index < ((ViewGroup) view).getChildCount(); index++) all.append(words(((ViewGroup) view).getChildAt(index)));
         return all.toString();
     }
 
-    private static void same(Object wanted, Object found, String what) {
+    static void same(Object wanted, Object found, String what) {
         if (!java.util.Objects.equals(wanted, found)) throw new AssertionError(what + ": " + found + ", not " + wanted);
     }
 
-    private static Object get(String name) throws Exception {
+    static Object get(String name) throws Exception {
         Field field = MainActivity.class.getDeclaredField(name);
         field.setAccessible(true);
         return field.get(activity);
     }
 
-    private static void set(String name, Object value) throws Exception {
+    static void set(String name, Object value) throws Exception {
         Field field = MainActivity.class.getDeclaredField(name);
         field.setAccessible(true);
         field.set(activity, value);
     }
 
-    private static Object call(String name, Object... values) throws Exception {
+    static Object call(String name, Object... values) throws Exception {
         for (Method method : MainActivity.class.getDeclaredMethods()) if (method.getName().equals(name) && method.getParameterCount() == values.length && !method.isSynthetic()) {
             method.setAccessible(true);
             try { return method.invoke(activity, values); }
@@ -308,7 +308,7 @@ public final class UseCheck {
     }
 
     /** Lets everything run that the app put off or gave to another thread. Some of it puts itself off again and again, like a clock. */
-    private static void settle() throws Exception {
+    static void settle() throws Exception {
         for (int round = 0; round < 400; round++) {
             for (int quiet = 0, ran = 0; quiet < 15 && ran < 60; ) {
                 if (Handler.next()) { quiet = 0; ran++; }

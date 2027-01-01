@@ -53,17 +53,16 @@ final class Sheet extends AlertDialog.Builder {
         if (message != null) {
             TextView words = look.words(message, look.ink);
             words.setPadding(look.dp(Look.EDGE), look.dp(title == null ? 20 : 6), look.dp(Look.EDGE), look.dp(8));
-            if (view == null) {
-                ScrollView scroll = new ScrollView(getContext());
-                scroll.addView(words);
-                content = scroll;
-            } else {
-                LinearLayout both = new LinearLayout(getContext());
-                both.setOrientation(LinearLayout.VERTICAL);
-                both.addView(words, new LinearLayout.LayoutParams(-1, -2));
-                both.addView(view, new LinearLayout.LayoutParams(-1, -2));
-                content = both;
-            }
+            // One page that scrolls as a whole: on a low screen with large letters the words alone can fill the window.
+            ScrollView scroll = view instanceof ScrollView ? (ScrollView) view : new ScrollView(getContext());
+            View below = scroll.getChildCount() > 0 ? scroll.getChildAt(0) : scroll == view ? null : view;
+            scroll.removeAllViews();
+            LinearLayout both = new LinearLayout(getContext());
+            both.setOrientation(LinearLayout.VERTICAL);
+            both.addView(words, new LinearLayout.LayoutParams(-1, -2));
+            if (below != null) both.addView(below, new LinearLayout.LayoutParams(-1, -2));
+            scroll.addView(both);
+            content = scroll;
         }
         if (content != null) super.setView(content);
         AlertDialog dialog = super.create();

@@ -204,6 +204,7 @@ public final class LookCheck {
         if (view.getBackground() != null) { view.getBackground().setState(view.getDrawableState()); own = view.getBackground().ground(); }
         int here = Color.alpha(own) == 255 ? own : Color.over(own, ground);
         if (view instanceof ViewportView) return;
+        if (view instanceof android.widget.Switch) FAULTS.add(page + ": “" + words(view) + "” is a track with a knob, and everything else in Alloy is a disc");
         if (view.hasOnClickListeners() && words(view).isEmpty()) FAULTS.add(page + ": nothing says what " + view.getClass().getSimpleName() + " does");
         if (view instanceof TextView && ((TextView) view).getText().length() > 0 && view.isEnabled()) {
             int color = ((TextView) view).getCurrentTextColor();

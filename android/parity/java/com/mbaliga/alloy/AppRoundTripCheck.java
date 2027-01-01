@@ -163,7 +163,7 @@ public final class AppRoundTripCheck {
 
         File saved = new File(folder, "saved.alloy.zip");
         Files.write(saved.toPath(), first);
-        refused("a project as a model", "Open project archive", () -> { try (InputStream input = new FileInputStream(saved)) { return ModelBundleExtractor.extract(folder, input); } });
+        refused("a project as a model", "Open a project", () -> { try (InputStream input = new FileInputStream(saved)) { return ModelBundleExtractor.extract(folder, input); } });
         refused("a project as a profile", "package", () -> ProfileCatalog.importPresets(profile, new byte[][]{first}, catalogue()));
         refused("models as a project", "not an Alloy project", () -> ProjectArchive.read(new ByteArrayInputStream(AppFilesCheck.zip("part.stl", "solid")), new File(folder, "none")));
         refused("a profile as a project", "not an Alloy project", () -> ProjectArchive.read(new ByteArrayInputStream(ProfileCatalog.serialize(profile)), new File(folder, "none")));

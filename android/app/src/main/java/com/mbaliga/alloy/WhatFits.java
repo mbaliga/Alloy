@@ -26,14 +26,15 @@ final class WhatFits {
         this.open = open;
     }
 
-    /** @param name whether the page is about several printers */
-    void add(PrinterCapabilityCatalog.Printer printer, boolean name) {
+    /** @param size the room to print in
+     *  @param name whether the page is about several printers */
+    void add(PrinterCapabilityCatalog.Printer printer, String size, boolean name) {
         if (name) {
             TextView title = look.title(printer.name, Look.TITLE);
             Look.heading(title);
             under(title, page.getChildCount() < 3 ? Look.GROUP : 2 * Look.GROUP);
         }
-        under(look.text(printer.buildVolume, Look.NAME, look.ink), name ? 4 : Look.GAP);
+        under(look.text(size, Look.NAME, look.ink), name ? 4 : Look.GAP);
         under(look.words(printer.plain, look.dim), 4);
         for (PrinterCapabilityCatalog.Fit fit : PrinterCapabilityCatalog.Fit.values()) {
             boolean first = true;

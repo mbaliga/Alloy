@@ -223,7 +223,20 @@ public final class ProjectArchive {
         timelines.set(chosen, new ModelHistoryStore.Timeline(timeline.plateIndex, oldest >= 0 ? timeline.cursor - 1 : timeline.cursor, entries));
     }
 
-    private static final String NOT_A_PROJECT = "This file is not an Alloy project. Projects end in .alloy.zip; open models and 3MF files with Import model.";
+    private static final String NOT_A_PROJECT = "This file is not an Alloy project. Those end in .alloy.zip. Models and 3MF files open under More.";
+    static final String ON_ITS_OWN = "One of these files is an Alloy project. Open it by itself, with Open a project in the menu.";
+
+    /** Whether a file is a project, by what is in it: a download can have any name. Anything that a project never holds ends the look. */
+    static boolean isProject(InputStream source) throws IOException {
+        if (!ModelBundleExtractor.isZip(source)) return false;
+        ZipInputStream zip = new ZipInputStream(new BoundedInputStream(source, MAX_ARCHIVE_BYTES), ZipNames.lenient());
+        for (ZipEntry entry; (entry = zip.getNextEntry()) != null; zip.closeEntry()) {
+            String name = entry.getName();
+            if (MANIFEST.equals(name)) return true;
+            if (!entry.isDirectory() && !validModelPath(name) && !THUMBNAIL.equals(name) && !ModelBundleExtractor.isMacCompanion(name) && !name.endsWith(".DS_Store")) return false;
+        }
+        return false;
+    }
 
     /**
      * Opens a project. Its models go straight into the cache every other model is kept in, under the names they keep there, so plates and undo

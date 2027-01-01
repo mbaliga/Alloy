@@ -154,7 +154,7 @@ public final class ModelStore {
                 output.flush();
                 output.getFD().sync();
             }
-            if (bytes == 0L) throw new IOException("Model source is empty");
+            if (bytes == 0L) throw new IOException("This file is empty. Save or download it again.");
             digest = hex(hash.digest());
             // Provider names are metadata, not a trustworthy content type. A
             // browser download can call an OBJ "model.stl", while a cloud

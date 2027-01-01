@@ -2,7 +2,9 @@ package android.widget;
 
 /** Desktop stand-in. */
 public abstract class CompoundButton extends Button {
-    private boolean checked;
+    private boolean checked, plain;
+    /** Without a box of its own. */
+    public void setButtonDrawable(android.graphics.drawable.Drawable d) { plain = d == null; }
     private OnCheckedChangeListener listener;
 
     public CompoundButton(android.content.Context c) {
@@ -23,7 +25,7 @@ public abstract class CompoundButton extends Button {
     public void setButtonTintList(android.content.res.ColorStateList c) { tint = c; }
     @Override protected void onDraw(android.graphics.Canvas c) {
         super.onDraw(c);
-        mark(c);
+        if (!plain) mark(c);
     }
     /** The box, the dot or the switch. */
     protected void mark(android.graphics.Canvas c) {
@@ -35,5 +37,5 @@ public abstract class CompoundButton extends Button {
         float corners = this instanceof RadioButton ? 9 * dp : 2 * dp;
         c.drawRoundRect(left, middle - 9 * dp, left + 18 * dp, middle + 9 * dp, corners, corners, paint);
     }
-    @Override protected int beside() { return Math.round(32 * getResources().getDisplayMetrics().density); }
+    @Override protected int beside() { return plain ? 0 : Math.round(32 * getResources().getDisplayMetrics().density); }
 }

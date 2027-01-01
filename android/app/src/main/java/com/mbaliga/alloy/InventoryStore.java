@@ -692,7 +692,7 @@ public final class InventoryStore {
         }
 
         public boolean needsServiceAttention() {
-            return serviceHistoryConfirmed && (serviceDue || serviceSoon());
+            return serviceHistoryConfirmed && (serviceOverdue() || serviceDue || serviceSoon());
         }
 
         /** Lower ranks are more urgent; reorder wins when an item has multiple alerts. */
@@ -709,7 +709,7 @@ public final class InventoryStore {
             if (serviceOverdue()) return "Service overdue";
             if (serviceHistoryConfirmed && serviceDue) return "Service due";
             if (serviceSoon()) return "Service soon";
-            return !quantityConfirmed || !serviceHistoryConfirmed ? "Not counted" : "Ready";
+            return !quantityConfirmed ? "Not counted" : !serviceHistoryConfirmed ? "No service noted" : "Ready";
         }
 
         public String quantityLabel() {

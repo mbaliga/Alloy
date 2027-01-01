@@ -267,6 +267,7 @@ public final class MeshModel {
                         if (!finite(x) || !finite(y) || !finite(z)) throw new NumberFormatException("non-finite");
                         vs.add(x); vs.add(y); vs.add(z);
                     } catch (NumberFormatException error) {
+                        for (int axis = 1; axis < 4; axis++) withoutCommas(p[axis], error);
                         throw new IOException("STL vertex is invalid at line " + lineNumber, error);
                     }
                     if (vs.size() > MAX_VERTICES * 3) throw new IOException("STL exceeds the supported mesh size");
@@ -362,7 +363,7 @@ public final class MeshModel {
         } catch (RuntimeException error) {
             throw new IOException("Could not read OBJ model: " + error.getMessage(), error);
         }
-        if (triangles.size() < 3) throw new IOException("OBJ contains no complete faces");
+        if (triangles.size() < 3) throw new IOException("This OBJ file holds points or lines, and no surfaces to print. Export it again as a mesh.");
         if (triangles.size() / 3 > partTriangleStart)
             parts.add(new Part(partName, partTriangleStart, triangles.size() / 3 - partTriangleStart));
         if (parts.isEmpty() || !namedPart) {
@@ -385,8 +386,14 @@ public final class MeshModel {
             if (!finite(parsed)) throw new NumberFormatException("non-finite");
             return parsed;
         } catch (NumberFormatException error) {
+            withoutCommas(value, error);
             throw new IOException("OBJ " + label + " is invalid at line " + lineNumber, error);
         }
+    }
+
+    /** 10,500 could be ten and a half or ten thousand, so it is not guessed. */
+    private static void withoutCommas(String value, Exception error) throws IOException {
+        if (value.matches("[-+]?\\d+,\\d+")) throw new IOException("The numbers in this file are written with commas, like " + value + ". Export it again with decimal points.", error);
     }
 
     private static String withoutObjComment(String line) {
@@ -1608,6 +1615,11 @@ public final class MeshModel {
         }
 
         public static PartTransform identity() { return new PartTransform(1f, 0f, 0f, 0f); }
+
+        boolean sameAs(PartTransform other) {
+            return scale == other.scale && rotationDegrees == other.rotationDegrees && tiltXDegrees == other.tiltXDegrees
+                    && tiltYDegrees == other.tiltYDegrees && offsetX == other.offsetX && offsetY == other.offsetY;
+        }
     }
 
     /** Return the axis-aligned dimensions of one logical assembly part. */

@@ -65,6 +65,7 @@ final class LibraryPage extends Dialog {
     private final ArrayList<One> all = new ArrayList<>();
     private final LinearLayout chips;
     private final TextView nothing, name, about, heart;
+    private final LinearLayout below;
     private final Button[] filters = new Button[Shown.values().length];
     private final ViewportView preview;
     private final EditText search;
@@ -73,6 +74,8 @@ final class LibraryPage extends Dialog {
     private boolean byName;
     private One chosen;
     private int asked;
+    /** The search found nothing, so nothing stands on the stage. */
+    private boolean emptied;
 
     LibraryPage(Activity activity, Look look, List<ModelCatalog.Entry> examples, List<ImportedModelStore.Entry> saved, SharedPreferences favourites, Host host) {
         super(activity);
@@ -148,7 +151,7 @@ final class LibraryPage extends Dialog {
         stagePlace.topMargin = look.dp(12);
         content.addView(stage, stagePlace);
 
-        LinearLayout below = new LinearLayout(activity);
+        below = new LinearLayout(activity);
         below.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout words = column();
         name = look.title("", Look.NAME);
@@ -262,6 +265,25 @@ final class LibraryPage extends Dialog {
         nothing.setVisibility(found == 0 ? View.VISIBLE : View.GONE);
         nothing.setText(found > 0 ? "" : !wanted.isEmpty() ? "No model is called “" + search.getText().toString().trim() + "”" + (shown == Shown.ALL ? ". Try fewer letters." : " here. Look under All.")
                 : shown == Shown.FAVOURITES ? "No favourites yet. Choose a model and tap Keep." : "Models you open from a file stay here.");
+        keepInSight(found > 0);
+    }
+
+    /** What is chosen is always among what is shown, because Open opens it. */
+    private void keepInSight(boolean any) {
+        if (chosen == null) return;
+        below.setVisibility(any ? View.VISIBLE : View.GONE);
+        if (!any) {
+            asked++;
+            emptied = true;
+            preview.setModel(null);
+            open.setEnabled(false);
+            return;
+        }
+        One next = chosen.chip.getVisibility() == View.VISIBLE ? chosen : null;
+        for (int index = 0; next == null && index < chips.getChildCount(); index++)
+            for (One each : all) if (each.chip == chips.getChildAt(index) && each.chip.getVisibility() == View.VISIBLE) next = each;
+        if (next != null && (next != chosen || emptied)) choose(next);
+        emptied = false;
     }
 
     private void showHeart() {

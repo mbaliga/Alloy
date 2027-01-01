@@ -40,7 +40,7 @@ final class MaterialWords {
                 + "The AMS lite takes PLA and PETG, and PVA only while it is dry. TPU never goes through it. Check that the spool fits."
                 : "Check that your spool and your feeder take the material. Flexible TPU goes from the spool holder, not through an AMS.";
         if (!"bambu.a1".equals(printerId)) text += "\n\nBambu Lab asks to dry TPU 95A HF for 8 hours at 70 °C before use.";
-        return text + "\n\nAnother material starts the recipe again. These recipes are for planning and not approved for printing.";
+        return text + "\n\nAnother material brings its own temperatures, speeds and cooling. Layers, infill, walls, supports and the build plate stay as you set them.\n\nThese recipes are for planning and not approved for printing.";
     }
 
     private static boolean wantsDrying(String material, String filament) {

@@ -587,6 +587,15 @@ def verify(repo: Path, profile_path: Path) -> dict:
     }
 
 
+PLATE_TEMPERATURES = ("cool_plate_temp", "eng_plate_temp", "hot_plate_temp", "textured_plate_temp", "supertack_plate_temp", "textured_cool_plate_temp")
+
+
+def plate_temperatures(repo: Path, profile_id: str) -> dict[str, object]:
+    """What the pinned filament preset gives for each build plate, first layer beside the rest."""
+    filament = resolve(SELECTIONS[profile_id]["filament"], load_profiles(repo, "filament"))
+    return {key: value(filament, key) for plate in PLATE_TEMPERATURES for key in (plate, plate + "_initial_layer") if filament.get(key)}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("profile_checkout", type=Path)
@@ -602,6 +611,7 @@ def main() -> None:
         f"{report['native_projected_field_count']} native projected {report['profile_id']} fields and "
         f"{report['blob_count']} provenance blobs at {report['revision']}"
     )
+    print("plate temperatures at the source:", json.dumps(plate_temperatures(args.profile_checkout, json.loads(args.profile.read_text(encoding="utf-8"))["id"]), sort_keys=True))
 
 
 if __name__ == "__main__":

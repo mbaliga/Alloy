@@ -72,6 +72,11 @@ final class Facts extends LinearLayout {
         return this;
     }
 
+    Facts fold(Fold list) {
+        addView(list, under(Look.GROUP));
+        return this;
+    }
+
     Facts note(CharSequence words) {
         addView(look.words(words, look.dim), under(Look.GROUP));
         return this;

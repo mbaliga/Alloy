@@ -30,7 +30,6 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
@@ -116,6 +115,7 @@ public final class MainActivity extends Activity {
     private ImportedModelStore importedModelStore;
     private ProjectStore projectStore;
     private PreviousProject previousProject;
+    private PlateHeat plateHeat;
     private ProjectHistoryStore projectHistoryStore;
     private ModelHistoryStore modelHistoryStore;
     private PlateStore plateStore;
@@ -213,6 +213,7 @@ public final class MainActivity extends Activity {
     private byte[] pendingVisualizationPng;
     /** The rows of the inventory while it is open. */
     private LinearLayout inventoryRows;
+    private Look inventoryLook;
     /** Where the package that is being made goes to; null when it is not being exported. */
     private Uri exportingTo;
     /** Counts what has been changed on the plate or in the recipe, so that an answer about how it was before is known to be old. */
@@ -248,6 +249,7 @@ public final class MainActivity extends Activity {
         modelHistoryStore = new ModelHistoryStore(getSharedPreferences("alloy_model_history", MODE_PRIVATE));
         plateChange = new PlateChange(plateStore, projectStore, modelHistoryStore);
         previousProject = new PreviousProject(getSharedPreferences("alloy_previous_project", MODE_PRIVATE));
+        plateHeat = new PlateHeat(getSharedPreferences("alloy_plate_heat", MODE_PRIVATE));
         pruneProjectFiles();
         pruneModelCache();
         activePlateIndex = plateStore.activeIndex();
@@ -429,7 +431,64 @@ public final class MainActivity extends Activity {
 
     private void openIncoming(ArrayList<Uri> sources) {
         incomingModels = sources;
-        whenRestored(() -> importUris(sources, null, null));
+        whenRestored(() -> openFiles(sources, () -> importUris(sources, null, null)));
+    }
+
+    /** What a picker or another app hands over: a project opens as one, and everything else goes on the plate. */
+    private void openFiles(ArrayList<Uri> files, Runnable models) {
+        if (files.size() != 1) { models.run(); return; }
+        if (openingWaits()) return;
+        final Uri file = files.get(0);
+        final CharSequence before = status.getText();
+        final long id = importIds.incrementAndGet();
+        activeImportId = id;
+        importing = true;
+        status.setText("Opening the file…");
+        refreshActions();
+        stopWaitingFor(id);
+        activeImport = importExecutor.submit(() -> {
+            boolean found = false;
+            try (InputStream raw = OtherApps.open(getContentResolver(), file)) {
+                found = raw != null && ProjectArchive.isProject(new java.io.BufferedInputStream(raw));
+            } catch (Exception | OutOfMemoryError unreadable) {
+                // Opening it as a model says what is wrong with it.
+            }
+            final boolean project = found;
+            mainHandler.post(() -> {
+                if (!importEnded(id)) return;
+                status.setText(before);
+                refreshActions();
+                if (project) {
+                    incomingModels = null;
+                    readProjectArchive(file);
+                } else models.run();
+                runAfterRestore();
+            });
+        });
+    }
+
+    /** Ends an import, unless it has been given up or replaced. */
+    private synchronized boolean importEnded(long id) {
+        if (id != activeImportId || !importing || isFinishing()) return false;
+        importing = false;
+        activeImport = null;
+        if (importTimeoutRunnable != null) {
+            mainHandler.removeCallbacks(importTimeoutRunnable);
+            importTimeoutRunnable = null;
+        }
+        return true;
+    }
+
+    /** Gives up an import whose file never comes. */
+    private void stopWaitingFor(long id) {
+        importTimeoutRunnable = () -> {
+            synchronized (MainActivity.this) {
+                if (id != activeImportId || !importing || isFinishing()) return;
+            }
+            cancelImport();
+            say.stays("The file did not open: the app it is kept in gave no answer for a minute and a half. Try again, or copy the file to this phone first.");
+        };
+        mainHandler.postDelayed(importTimeoutRunnable, 90_000L);
     }
 
     /** Runs now, or once the saved plate and its results are back: an answer from a file picker can arrive before they are. */
@@ -1452,7 +1511,7 @@ public final class MainActivity extends Activity {
                 }
             }));
         } catch (Exception error) {
-            say.stays("The status could not be read: " + error.getMessage());
+            say.stays("The status could not be read: " + JobFailure.reason(error));
         }
     }
 
@@ -1496,7 +1555,7 @@ public final class MainActivity extends Activity {
                         if (isFinishing() || pairingDialogRef[0] == null || !pairingDialogRef[0].isShowing()) return;
                         findPrinter.setEnabled(true);
                         findPrinter.setText("Find a printer on Wi-Fi");
-                        say.stays("The Wi-Fi could not be searched: " + error.getMessage());
+                        say.stays("The Wi-Fi could not be searched: " + JobFailure.reason(error));
                     });
                 }
             });
@@ -1527,7 +1586,7 @@ public final class MainActivity extends Activity {
                         if (isFinishing() || inspectionId != activeCertificateInspectionId) return;
                         inspectCertificate.setText("Read the printer's certificate");
                         inspectCertificate.setEnabled(true);
-                        say.stays("The certificate could not be read: " + error.getMessage());
+                        say.stays("The certificate could not be read: " + JobFailure.reason(error));
                     });
                 }
             });
@@ -1612,7 +1671,7 @@ public final class MainActivity extends Activity {
                     try {
                         credentialStore.clear();
                     } catch (IllegalStateException error) {
-                        say.stays("The printer is still saved. " + error.getMessage());
+                        say.stays("The printer is still saved. " + JobFailure.reason(error));
                         return;
                     }
                     if (printerTransport != null) printerTransport.close();
@@ -1650,6 +1709,7 @@ public final class MainActivity extends Activity {
         rows.setOrientation(LinearLayout.VERTICAL);
         rows.setPadding(dp(Look.EDGE - Look.ROW), 0, dp(Look.EDGE - Look.ROW), dp(Look.GAP));
         inventoryRows = rows;
+        inventoryLook = look;
         fillInventoryRows();
         new Sheet(this, look)
                 .setTitle("Inventory")
@@ -1662,9 +1722,19 @@ public final class MainActivity extends Activity {
 
     private void fillInventoryRows() {
         if (inventoryRows == null) return;
-        inventoryRows.removeAllViews();
-        inventoryRows.addView(look.row("Add something", null, look.accent, null, v -> showAddInventoryItem()), new LinearLayout.LayoutParams(-1, -2));
-        for (InventoryStore.Item item : InventoryStore.orderedForAttention(inventoryStore.items())) inventoryRows.addView(inventoryRow(item), new LinearLayout.LayoutParams(-1, -2));
+        inLook(inventoryLook, () -> {
+            inventoryRows.removeAllViews();
+            inventoryRows.addView(look.row("Add something", null, look.accent, null, v -> showAddInventoryItem()), new LinearLayout.LayoutParams(-1, -2));
+            for (InventoryStore.Item item : InventoryStore.orderedForAttention(inventoryStore.items())) inventoryRows.addView(inventoryRow(item), new LinearLayout.LayoutParams(-1, -2));
+        });
+    }
+
+    /** Fills a window in the colours it was opened with: the phone may have changed its theme since. */
+    private void inLook(Look of, Runnable fill) {
+        Look now = look;
+        look = of;
+        try { fill.run(); }
+        finally { look = now; }
     }
 
     private void showAddInventoryItem() {
@@ -1818,7 +1888,7 @@ public final class MainActivity extends Activity {
         if (editsWait() || model == null || part >= model.parts.length) return;
         final MeshModel source = model;
         final String name = source.parts.length == 2 ? source.parts[1 - part].name : source.parts.length - 1 + " parts";
-        generateModel("removing " + source.parts[part].name, "The part could not be removed", name, null, () -> PlateParts.without(name, source, part));
+        generateModel("removing " + source.parts[part].name, "The part could not be removed", name, "Removed  ·  " + source.parts[part].name, null, () -> PlateParts.without(name, source, part));
     }
 
     /** While all plates are sliced, a change to one of them or to the recipe would leave the finished batch without its project. */
@@ -1866,6 +1936,8 @@ public final class MainActivity extends Activity {
                     typedNumber(tiltY, shownTiltY, current.tiltYDegrees, -360f, 360f),
                     movable ? typedNumber(offsetX, shownOffsetX, current.offsetX, -1_000f, 1_000f) : current.offsetX,
                     movable ? typedNumber(offsetY, shownOffsetY, current.offsetY, -1_000f, 1_000f) : current.offsetY);
+            // Nothing was changed, so what was sliced is still right.
+            if (next.sameAs(current)) return;
             ArrayList<MeshModel.PartTransform> changed = new ArrayList<>(partTransforms);
             while (changed.size() <= partIndex) changed.add(MeshModel.PartTransform.identity());
             changed.set(partIndex, next);
@@ -1999,7 +2071,7 @@ public final class MainActivity extends Activity {
             final String why = problem;
             mainHandler.post(() -> {
                 if (why != null) nothingSaved(document, why);
-                else say.stays(saved);
+                else say.briefly(saved);
             });
         });
     }
@@ -2138,6 +2210,7 @@ public final class MainActivity extends Activity {
         else if (batchSlicing) action("", "Cancel", this::cancelBatchSlice);
         else if (slicing) action("", "Cancel", this::cancelSlice);
         else if (packaging) action("", "Cancel", this::stopPackage);
+        else if (profileImporting) action("", "Cancel", this::cancelProfileImport);
         else {
             action("Model", model == null ? "Add a model" : "Open another model", this::openModel);
             if (model != null) action("Model", "Add to this plate", this::addModel);
@@ -2166,8 +2239,10 @@ public final class MainActivity extends Activity {
                 });
                 action("File", canPrint(slice) ? "Export .3mf" : "Save to look at", this::exportPackage);
                 if (lastBatch != null && !lastBatch.plates.isEmpty()) action("File", "Export all plates", this::exportBatchArchive);
-                action("File", "Share", this::sharePackage);
-                action("File", "Try Bambu Handy", this::shareToBambuHandy);
+                if (shareBlock() == null) {
+                    action("File", "Share", this::sharePackage);
+                    action("File", "Try Bambu Handy", this::shareToBambuHandy);
+                } else actions.cannot("File", "Share", "Only files that are approved for printing go to another app");
             }
             addPrinterActions();
         }
@@ -2207,13 +2282,14 @@ public final class MainActivity extends Activity {
         if (profileImporting) return "Reading…";
         if (printActive) return "Printing…";
         if (printerBusy) return "Sending…";
-        if (model == null) return "Add a model";
+        if (model == null) return plateIsNotOpen() ? "Open plate " + (activePlateIndex + 1) : "Add a model";
         return slice == null ? "Slice" : "Export";
     }
 
     /** The middle of the bar always does the next step: a model, its slice, its file. While something runs it shows that. */
     private void openArcContext() {
         if (underWay() != null) showActiveArcOperation();
+        else if (plateIsNotOpen()) restoreSavedPlate();
         else if (model == null) openModel();
         else if (slice == null) startSlice();
         else exportPackage();
@@ -2257,7 +2333,7 @@ public final class MainActivity extends Activity {
         for (Actions.One one : actions.all) {
             if (!one.group.equals(group)) more.group(group = one.group);
             if (one.words.equals("Cancel")) more.add("Stop it", null, look.bad, () -> askToStop(one.run));
-            else more.add(one.words, null, one.color, one.run);
+            else more.add(one.words, one.why, one.color, one.run);
         }
         follow(more.show(), OpenForms.About.MODEL, OpenForms.About.SLICE);
     }
@@ -2359,7 +2435,7 @@ public final class MainActivity extends Activity {
             printActive = false;
             printerBusy = false;
             refreshActions();
-            say.stays("The file could not be sent: " + error.getMessage());
+            say.stays("The file could not be sent: " + JobFailure.reason(error));
         }
     }
 
@@ -2505,7 +2581,7 @@ public final class MainActivity extends Activity {
                         activePrinterTarget = null;
                         activePrinterJobId = null;
                         refreshActions();
-                        say.stays("The print could not be started: " + error.getMessage());
+                        say.stays("The print could not be started: " + JobFailure.reason(error));
                     }
                 })
                 .show();
@@ -2526,7 +2602,7 @@ public final class MainActivity extends Activity {
         try {
             PrinterJobService.cancelPrint(this, jobId);
         } catch (Exception error) {
-            say.stays("The print could not be stopped: " + error.getMessage());
+            say.stays("The print could not be stopped: " + JobFailure.reason(error));
         }
     }
 
@@ -2537,7 +2613,7 @@ public final class MainActivity extends Activity {
         try {
             PrinterJobService.pausePrint(this, jobId);
         } catch (Exception error) {
-            say.stays("The print could not be paused: " + error.getMessage());
+            say.stays("The print could not be paused: " + JobFailure.reason(error));
         }
     }
 
@@ -2548,7 +2624,7 @@ public final class MainActivity extends Activity {
         try {
             PrinterJobService.resumePrint(this, jobId);
         } catch (Exception error) {
-            say.stays("The print could not go on: " + error.getMessage());
+            say.stays("The print could not go on: " + JobFailure.reason(error));
         }
     }
 
@@ -2597,8 +2673,8 @@ public final class MainActivity extends Activity {
             if (uris.isEmpty()) return;
             for (Uri uri : uris) rememberUriPermission(uri, data.getFlags());
             whenRestored(() -> {
-                if (request == REQUEST_ADD) addUris(uris, null);
-                else importUris(uris, null, null);
+                if (request == REQUEST_ADD) openFiles(uris, () -> addUris(uris, null));
+                else openFiles(uris, () -> importUris(uris, null, null));
             });
         }
         final Uri chosen = data.getData();
@@ -2679,7 +2755,7 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     useProfile(imported);
-                    status.setText(READY + "  ·  new profile");
+                    status.setText(READY + "  ·  " + profilePrinterLabel() + ", " + profileMaterialLabel());
                     refreshActions();
                     StringBuilder text = new StringBuilder(imported.name);
                     for (String note : recipe.notes) text.append("\n\n").append(note);
@@ -2766,19 +2842,48 @@ public final class MainActivity extends Activity {
         try {
             List<ProfileCatalog.Profile> choices = ProfileCatalog.loadInitial(getAssets());
             Choices printers = new Choices(this, look, "Printer").tip("About the printer",
-                    "The plate takes the size of this printer, and the recipe starts again from its profile for PLA. The profiles are for planning and not approved for printing.");
+                    "The plate takes the size of this printer. Your material stays where the printer has a recipe for it, and so do layers, infill, walls, supports and build plate. Temperatures and speeds come with the printer.\n\nThe recipes are for planning and not approved for printing.");
             for (ProfileCatalog.Profile choice : choices) {
                 String size = choice.buildVolumeLabel() + "  ·  " + FieldValues.text(choice.nozzle, 2) + " mm nozzle";
-                if (choice.printerId.equals(profile == null ? "" : profile.printerId)) printers.now(MaterialWords.printer(choice.name), size, () -> applyBundledProfile(choice));
-                else printers.add(MaterialWords.printer(choice.name), size, look.ink, () -> applyBundledProfile(choice));
+                if (choice.printerId.equals(profile == null ? "" : profile.printerId)) printers.now(MaterialWords.printer(choice.name), size, () -> { });
+                else printers.add(MaterialWords.printer(choice.name), size, look.ink, () -> choosePrinter(choice));
             }
             follow(printers.show("Cancel"), OpenForms.About.RECIPE);
         } catch (Exception error) {
-            say.stays("The profiles cannot be opened: " + error.getMessage());
+            say.stays("The profiles cannot be opened: " + JobFailure.reason(error));
         }
     }
 
-    private void showMaterialRecipePicker() {
+    /** Another printer with the material in use. Where it has no recipe for that, another material takes its place only after a yes. */
+    private void choosePrinter(ProfileCatalog.Profile printer) {
+        try {
+            ProfileCatalog.Profile same = RecipeChange.material(ProfileCatalog.loadMaterialProfiles(getAssets(), printer.printerId), profile);
+            ProfileCatalog.Profile next = same == null ? printer : same;
+            String was = profileMaterialLabel(), now = MaterialWords.name(next.filamentName), name = MaterialWords.printer(printer.name);
+            changeProfile(profile, config, next, profile == null || was.equals(now) ? null : "There is no recipe for " + was + " on the " + name + ". It takes the one for " + now + ".", this::applyBundledProfile);
+        } catch (IOException error) {
+            say.stays("The materials cannot be opened: " + JobFailure.reason(error));
+        }
+    }
+
+    private interface Changed { void to(RecipeChange change); }
+
+    /** Works out the recipe for another profile, and asks first where something a person set or chose would go. */
+    private void changeProfile(ProfileCatalog.Profile from, Slicer.Config now, ProfileCatalog.Profile next, String first, Changed then) {
+        RecipeChange change = new RecipeChange(from, now, next, plateHeat);
+        String lost = change.lost(), said = first == null ? lost : lost == null ? first : first + "\n\n" + lost;
+        if (said == null) { then.to(change); return; }
+        String material = MaterialWords.name(next.filamentName);
+        boolean samePlastic = from != null && material.equals(MaterialWords.name(from.filamentName));
+        follow(new Sheet(this, look).setTitle(samePlastic ? "Change to the " + MaterialWords.printer(next.name) + "?" : "Change to " + material + "?").setMessage(said)
+                .setNegativeButton("Keep mine", null)
+                .setPositiveButton("Change", (dialog, which) -> then.to(change)).show(), OpenForms.About.RECIPE);
+    }
+
+    private void showMaterialRecipePicker() { chooseMaterial(profile, config, this::applyBundledProfile); }
+
+    /** The materials of a printer. The one in use only closes the list. */
+    private void chooseMaterial(ProfileCatalog.Profile profile, Slicer.Config config, Changed then) {
         if (profile == null) {
             say.stays("Choose a printer first");
             return;
@@ -2792,12 +2897,12 @@ public final class MainActivity extends Activity {
             Choices materials = new Choices(this, look, "Material").tip("Materials for the " + profilePrinterLabel(), MaterialWords.guidance(profile.printerId));
             for (ProfileCatalog.Profile choice : choices) {
                 String name = MaterialWords.name(choice.filamentName), feeding = MaterialWords.feeding(choice.printerId, choice.material, choice.filamentName);
-                if (choice.id.equals(profile.id)) materials.now(name, feeding, () -> applyBundledProfile(choice));
-                else materials.add(name, feeding, look.ink, () -> applyBundledProfile(choice));
+                if (choice.id.equals(profile.id)) materials.now(name, feeding, () -> { });
+                else materials.add(name, feeding, look.ink, () -> changeProfile(profile, config, choice, null, then));
             }
             follow(materials.show("Cancel"), OpenForms.About.RECIPE);
         } catch (Exception error) {
-            say.stays("The materials cannot be opened: " + error.getMessage());
+            say.stays("The materials cannot be opened: " + JobFailure.reason(error));
         }
     }
 
@@ -2816,8 +2921,14 @@ public final class MainActivity extends Activity {
 
     /** Puts a profile and its recipe to work on what is open. */
     private void useProfile(ProfileCatalog.Profile next) {
+        Slicer.Config fresh = config.copy();
+        next.applyTo(fresh);
+        useRecipe(next, fresh);
+    }
+
+    private void useRecipe(ProfileCatalog.Profile next, Slicer.Config recipe) {
         profile = next;
-        profile.applyTo(config);
+        copyConfig(recipe, config);
         projectStore.saveRecipe(config);
         discardResults(OpenForms.About.RECIPE);
         if (model != null) {
@@ -2830,17 +2941,19 @@ public final class MainActivity extends Activity {
         updateRecipeMarkers();
     }
 
-    private void applyBundledProfile(ProfileCatalog.Profile selected) {
-        if (selected == null || editsWait()) return;
+    private void applyBundledProfile(RecipeChange change) {
+        if (editsWait()) return;
         try {
-            rememberProfile(selected);
+            rememberProfile(change.profile);
         } catch (IOException error) {
-            say.stays("The profile could not be used: " + error.getMessage());
+            say.stays("The profile could not be used: " + JobFailure.reason(error));
             return;
         }
-        useProfile(selected);
-        status.setText(READY + "  ·  " + profilePrinterLabel());
+        useRecipe(change.profile, change.config);
+        status.setText((model == null ? "Add a model to begin" : READY) + "  ·  " + profilePrinterLabel() + ", " + profileMaterialLabel());
         refreshActions();
+        if (change.asksForThePlate()) new Sheet(this, look).setTitle("How warm is the plate?").setMessage(BuildPlate.ask(config.nativeSettings.get("curr_bed_type")))
+                .setNegativeButton("Later", null).setPositiveButton("Open the recipe", (dialog, which) -> showRecipe(RecipeSection.MATERIAL)).show();
     }
 
     private void showProfileReview() {
@@ -2909,7 +3022,7 @@ public final class MainActivity extends Activity {
                         refreshActions();
                         say.briefly("Built-in profile in use");
                     } catch (Exception error) {
-                        say.stays("The built-in profile could not be opened: " + error.getMessage());
+                        say.stays("The built-in profile could not be opened: " + JobFailure.reason(error));
                     }
                 }).show(), OpenForms.About.RECIPE);
     }
@@ -2996,14 +3109,7 @@ public final class MainActivity extends Activity {
         importing = true;
         status.setText("Opening the model…");
         refreshActions();
-        importTimeoutRunnable = () -> {
-            synchronized (MainActivity.this) {
-                if (importId != activeImportId || !importing || isFinishing()) return;
-            }
-            cancelImport();
-            say.stays("The model did not open: the app it is kept in gave no answer for a minute and a half. Try again, or copy the file to this phone first.");
-        };
-        mainHandler.postDelayed(importTimeoutRunnable, 90_000L);
+        stopWaitingFor(importId);
         activeImport = importExecutor.submit(() -> {
             try {
             ArrayList<MeshModel> pristineLoaded = new ArrayList<>();
@@ -3024,8 +3130,7 @@ public final class MainActivity extends Activity {
                     boolean direct3mf = ModelBundleExtractor.isOwnCopy(getFilesDir(), uri)
                             || ModelBundleExtractor.isDirect3mf(name, OtherApps.askFor(10_000L, "", () -> getContentResolver().getType(uri))) || isPackage3mf(probe, uri);
                     if (ModelBundleExtractor.isZip(probe) && !direct3mf) {
-                        if (name.toLowerCase(Locale.US).endsWith(".alloy.zip"))
-                            throw new IOException("This is an Alloy project. Open it with Open project, in the menu.");
+                        if (name.toLowerCase(Locale.US).endsWith(".alloy.zip")) throw new IOException(ProjectArchive.ON_ITS_OWN);
                         ArrayList<ModelBundleExtractor.Extracted> extracted = ModelBundleExtractor.extract(getFilesDir(), probe);
                         if (!BuildConfig.NATIVE_ENGINE_ENABLED) {
                             // Leave the STEP files of a bundle aside when it has something else to open.
@@ -3071,15 +3176,7 @@ public final class MainActivity extends Activity {
             final ArrayList<String> importedNames = new ArrayList<>(names);
             final ImportReview review = fileRecipe.review(importProfileBaseline, combined.leftOut, combined.painted);
             mainHandler.post(() -> {
-                synchronized (MainActivity.this) {
-                    if (importId != activeImportId || !importing || isFinishing()) return;
-                    importing = false;
-                    activeImport = null;
-                    if (importTimeoutRunnable != null) {
-                        mainHandler.removeCallbacks(importTimeoutRunnable);
-                        importTimeoutRunnable = null;
-                    }
-                }
+                if (!importEnded(importId)) return;
                 try {
                     if (!restoreTransform) incomingModels = null;
                     if (beside) {
@@ -3130,15 +3227,7 @@ public final class MainActivity extends Activity {
                 // Cancellation is an expected user action; no error toast is needed.
             } catch (Exception | OutOfMemoryError error) {
                 mainHandler.post(() -> {
-                    synchronized (MainActivity.this) {
-                        if (importId != activeImportId || !importing || isFinishing()) return;
-                        importing = false;
-                        activeImport = null;
-                        if (importTimeoutRunnable != null) {
-                            mainHandler.removeCallbacks(importTimeoutRunnable);
-                            importTimeoutRunnable = null;
-                        }
-                    }
+                    if (!importEnded(importId)) return;
                     if (!restoreTransform) incomingModels = null;
                     boolean back = returnToPlate();
                     if (!back) status.setText(model == null ? "Add a model to begin" : READY);
@@ -3183,7 +3272,7 @@ public final class MainActivity extends Activity {
                 status.setText(READY + "  ·  printer and recipe from the file");
                 refreshActions();
             } catch (IOException error) {
-                say.stays("The file's recipe could not be used: " + error.getMessage());
+                say.stays("The file's recipe could not be used: " + JobFailure.reason(error));
             }
         });
         question.show();
@@ -3192,10 +3281,10 @@ public final class MainActivity extends Activity {
 
     /** Says what went wrong and what to do about it, for as long as it takes to read. */
     private void showImportFailure(Throwable error) {
-        String reason = error instanceof OutOfMemoryError ? MeshModel.tooLarge(0) : error.getMessage();
+        String reason = error instanceof OutOfMemoryError ? MeshModel.tooLarge(0) : JobFailure.reason(error);
         new Sheet(this, look)
                 .setTitle("The file could not be opened")
-                .setMessage(reason == null || reason.length() == 0 ? "It may be damaged. Try saving it again." : reason)
+                .setMessage(Character.toUpperCase(reason.charAt(0)) + reason.substring(1) + (reason.matches("(?s).*[.!?]") ? "" : "."))
                 .setNegativeButton("Done", null)
                 .show();
     }
@@ -3228,11 +3317,21 @@ public final class MainActivity extends Activity {
         if (!importing) return;
         importing = false;
         if (!returnToPlate()) {
-            status.setText(model == null ? "Add a model to begin" : READY);
+            if (plateChange.isAlone()) sayPlateIsNotOpen();
+            else status.setText(model == null ? "Add a model to begin" : READY);
             refreshActions();
         }
         runAfterRestore();
     }
+
+    /** The plate that was open last, or that of a project, did not come. It is still there, and the next step opens it. */
+    private void sayPlateIsNotOpen() {
+        PlateStore.Plate plate = plateStore.activePlate();
+        headerView.show(plate.names.isEmpty() ? currentPlateLabel() : plate.names.get(0));
+        status.setText(currentPlateLabel() + " is not open yet");
+    }
+
+    private boolean plateIsNotOpen() { return model == null && !importing && plateChange != null && plateChange.isAlone(); }
 
     private void cancelImportOnRequest() {
         incomingModels = null;
@@ -3344,7 +3443,7 @@ public final class MainActivity extends Activity {
             page.addView(boundary, new LinearLayout.LayoutParams(-1, -2));
             setDialogPage(dialog, page);
         } catch (IOException error) {
-            say.stays("Learn cannot be opened: " + error.getMessage());
+            say.stays("Learn cannot be opened: " + JobFailure.reason(error));
         }
     }
 
@@ -3422,9 +3521,12 @@ public final class MainActivity extends Activity {
     private void addLearnArticle(LinearLayout page, LearningCatalog.Article article) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        TextView safety = look.mark(article.safety);
-        safety.setTextColor("Hard stop".equals(article.safety) ? look.bad : look.warn);
-        card.addView(safety);
+        // Only where it matters: a word above every page would be read on none.
+        if ("Hard stop".equals(article.safety)) {
+            TextView safety = look.mark("Stop first");
+            safety.setTextColor(look.bad);
+            card.addView(safety);
+        }
         TextView title = look.title(article.title, 18);
         title.setPadding(0, dp(4), 0, 0);
         Look.heading(title);
@@ -3473,11 +3575,13 @@ public final class MainActivity extends Activity {
         resultStatus.setPadding(dp(2), dp(10), dp(2), dp(2));
         page.addView(resultStatus, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout results = new LinearLayout(this); results.setOrientation(LinearLayout.VERTICAL); page.addView(results, new LinearLayout.LayoutParams(-1, -2));
-        renderTroubleshootingResults(results, resultStatus, catalog, "");
+        final java.util.function.Consumer<String> ask = search::setText;
+        renderTroubleshootingResults(results, resultStatus, catalog, "", ask);
+        final Look opened = look;
         search.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                renderTroubleshootingResults(results, resultStatus, catalog, s.toString());
+                inLook(opened, () -> renderTroubleshootingResults(results, resultStatus, catalog, s.toString(), ask));
             }
             @Override public void afterTextChanged(android.text.Editable editable) { }
         });
@@ -3485,19 +3589,18 @@ public final class MainActivity extends Activity {
     }
 
     private void renderTroubleshootingResults(LinearLayout results, TextView status,
-                                             LearningCatalog catalog, String query) {
+                                             LearningCatalog catalog, String query, java.util.function.Consumer<String> ask) {
         results.removeAllViews();
         List<LearningCatalog.Article> matches = catalog.searchTroubleshooting(query);
         String trimmed = query == null ? "" : query.trim();
         if (trimmed.isEmpty()) {
             status.setText("First, when to stop at once");
         } else {
-            status.setText(matches.size() + (matches.size() == 1 ? " answer" : " answers"));
+            status.setText(matches.isEmpty() ? "No page has all of these words. Try one of these:" : matches.size() + (matches.size() == 1 ? " answer" : " answers"));
         }
         for (LearningCatalog.Article article : matches) addLearnArticle(results, article);
         if (!trimmed.isEmpty() && matches.isEmpty()) {
-            TextView empty = look.words("Nothing here under these words. If the printer smokes, grinds, hits something or has a damaged cable, switch it off and ask its maker.", look.bad);
-            empty.setPadding(0, dp(14), 0, 0); results.addView(empty);
+            for (LearningCatalog.Article near : catalog.nearest(trimmed, 5)) results.addView(look.opens(near.title, null, v -> ask.accept(near.title)), Column.wide(look));
         }
     }
 
@@ -3508,9 +3611,9 @@ public final class MainActivity extends Activity {
             LinearLayout page = pageOver(dialog, "Materials");
             addLearnArtwork(page, FEED_PICTURE, "A spool and the way of its filament to the printer");
             WhatFits fits = new WhatFits(this, look, page, this::openCapabilitySource);
-            for (PrinterCapabilityCatalog.Printer printer : catalog.printers) fits.add(printer, true);
+            for (PrinterCapabilityCatalog.Printer printer : catalog.printers) fits.add(printer, printerSize(printer), true);
             setDialogPage(dialog, page);
-        } catch (IOException error) { say.stays("The list of materials cannot be opened: " + error.getMessage()); }
+        } catch (IOException error) { say.stays("The list of materials cannot be opened: " + JobFailure.reason(error)); }
     }
 
     private void addFact(LinearLayout page, String text) {
@@ -3569,8 +3672,8 @@ public final class MainActivity extends Activity {
             return;
         }
         final MeshModel source = model;
-        final String name = source.displayName + " · laid flat";
-        generateModel("laying it flat", "The model could not be laid flat", name, "The model rests on its widest flat side. Check it before slicing.", () -> source.layFlat(name));
+        final String name = source.displayName;
+        generateModel("laying it flat", "The model could not be laid flat", name, "Laid flat", "Laid flat. Check it before slicing.", () -> source.layFlat(name));
     }
 
     private void autoOrientCurrentModel() {
@@ -3579,9 +3682,8 @@ public final class MainActivity extends Activity {
             return;
         }
         final MeshModel source = model;
-        final String name = source.displayName + " · best side down";
-        generateModel("finding the best side", "No better side was found", name,
-                "The model stands on the side that needs the least support. Check it before slicing.", () -> source.autoOrient(name));
+        final String name = source.displayName;
+        generateModel("finding the best side", "No better side was found", name, "Best side down", "Best side down. Check it before slicing.", () -> source.autoOrient(name));
     }
 
     private void showMirrorModel() {
@@ -3598,7 +3700,7 @@ public final class MainActivity extends Activity {
 
     private void mirror(MeshModel source, boolean leftToRight) {
         final String name = source.displayName;
-        generateModel("mirroring", "The model could not be mirrored", name, null, () -> ModelWorkbench.mirror(name, source, leftToRight));
+        generateModel("mirroring", "The model could not be mirrored", name, leftToRight ? "Mirrored left to right" : "Mirrored front to back", null, () -> ModelWorkbench.mirror(name, source, leftToRight));
     }
 
     private void showModelArray() {
@@ -3615,8 +3717,8 @@ public final class MainActivity extends Activity {
             int count = typedWhole(copies, 2, 32);
             final MeshModel source = model;
             final float bedX = activeBedX(), bedY = activeBedY(), bedZ = activeBedZ();
-            generateModel("making copies", "The copies could not be made", source.displayName + " · " + count + " copies", null,
-                    () -> ModelWorkbench.createArray(source.displayName + " · copies", source, count, bedX, bedY, bedZ));
+            generateModel("making copies", "The copies could not be made", source.displayName, count + " copies", null,
+                    () -> ModelWorkbench.createArray(source.displayName, source, count, bedX, bedY, bedZ));
         }, OpenForms.About.MODEL);
     }
 
@@ -3715,10 +3817,11 @@ public final class MainActivity extends Activity {
         Generated(MeshModel model, Uri uri) { this.model = model; this.uri = uri; }
     }
 
-    private void generateModel(String doing, String failure, String name, String said, java.util.concurrent.Callable<MeshModel> work) {
+    /** @param step what the history calls it */
+    private void generateModel(String doing, String failure, String name, String step, String said, java.util.concurrent.Callable<MeshModel> work) {
         // What is on the plate now goes into the history first. That also clears unused files, so it has to come before the new one is written.
         final boolean mutation = model != null;
-        if (mutation && !modeling) prepareModelMutation("New  ·  " + name);
+        if (mutation && !modeling) prepareModelMutation(step);
         modelWork(doing, failure, () -> {
             ModelStore.Materialized materialized = ModelStore.materializeGenerated(getFilesDir(), ModelWorkbench.toStoredStl(work.call()));
             try (InputStream input = getContentResolver().openInputStream(materialized.uri)) {
@@ -3732,8 +3835,8 @@ public final class MainActivity extends Activity {
             ArrayList<String> names = new ArrayList<>(); names.add(name);
             applyLoadedModel(made.model, made.model, name, uris, names, 1f, 0f, 0f, 0f, false, false,
                     mutation ? HISTORY_MUTATION : HISTORY_RESET);
-            if (mutation) finishModelMutation("New  ·  " + name);
-            if (said != null) say.stays(said);
+            if (mutation) finishModelMutation(step);
+            if (said != null) say.briefly(said);
         });
     }
 
@@ -3783,7 +3886,7 @@ public final class MainActivity extends Activity {
                                     float width, float depth, float height) {
         if (model == null || primitive == null) return;
         final MeshModel source = model;
-        final String label = NativeGeometry.label(operation), resultName = model.displayName + "  ·  " + label.toLowerCase(Locale.US);
+        final String label = NativeGeometry.label(operation), resultName = model.displayName;
         if (!modeling) prepareModelMutation(label);
         modelWork(label.toLowerCase(Locale.US), "This did not work", () -> {
             ModelStore.Materialized first = ModelStore.materializeGenerated(getFilesDir(), ModelWorkbench.toBinaryStl(source, 200_000));
@@ -3820,7 +3923,7 @@ public final class MainActivity extends Activity {
         severalLines(sketch);
         sketch.setMinLines(4); sketch.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
         EditText height = field("25", "Height (mm)");
-        Switch addToAssembly = look.toggle("Put it beside what is there", model != null);
+        Disc addToAssembly = look.toggle("Put it beside what is there", model != null);
         addField(fields, sketch);
         addNote(fields, "3 to 16 corners in order around the shape, without dents.");
         addField(fields, height);
@@ -3874,7 +3977,7 @@ public final class MainActivity extends Activity {
         final EditText bevelField = bevel;
         final EditText wallField = wall;
         final EditText bottomField = bottom;
-        Switch addToAssembly = look.toggle("Put it beside what is there", model != null);
+        Disc addToAssembly = look.toggle("Put it beside what is there", model != null);
         if (model != null) fields.addView(addToAssembly, below(Look.GAP));
         if (primitive == ModelWorkbench.Primitive.TUBE) addNote(fields, "The hole is a little over half as wide as the tube.");
         if (primitive == ModelWorkbench.Primitive.HOLLOW_BOX) addNote(fields, "Open at the top.");
@@ -3908,7 +4011,7 @@ public final class MainActivity extends Activity {
         final float bedX = activeBedX();
         final int parts = source == null ? 1 : source.parts.length + body.parts.length;
         final String together = source == null ? name : parts == 2 ? source.displayName + " and " + name : parts + " parts";
-        generateModel("adding it", failure, together, null, () -> {
+        generateModel("adding it", failure, together, "Added  ·  " + name, null, () -> {
             if (source == null) return body;
             MeshModel made = PlateParts.with(together, source, body, bedX);
             requireActiveBuildVolume(made);
@@ -3947,7 +4050,7 @@ public final class MainActivity extends Activity {
                     .setView(image).setNegativeButton("Done", null)
                     .setPositiveButton("Save", (dialog, which) -> openVisualizationExport()).show();
         } catch (Exception error) {
-            say.stays("The picture could not be made: " + error.getMessage());
+            say.stays("The picture could not be made: " + JobFailure.reason(error));
         }
     }
 
@@ -3985,7 +4088,7 @@ public final class MainActivity extends Activity {
                         try {
                             visualizationCredentialStore.clear();
                         } catch (IllegalStateException error) {
-                            say.stays("The key is still saved. " + error.getMessage());
+                            say.stays("The key is still saved. " + JobFailure.reason(error));
                             return;
                         }
                         fields.removeView(remove);
@@ -4040,7 +4143,7 @@ public final class MainActivity extends Activity {
                     if (id != activeVisualizationId || isFinishing()) return;
                     visualizing = false; activeVisualization = null;
                     status.setText(model == null ? "Add a model to begin" : READY);
-                    refreshActions(); say.stays("The picture could not be made: " + error.getMessage());
+                    refreshActions(); say.stays("The picture could not be made: " + JobFailure.reason(error));
                 });
             }
         });
@@ -4264,7 +4367,7 @@ public final class MainActivity extends Activity {
     }
 
     private MeshModel rebuildModel(String name) throws Exception {
-        if (sourceModel == null) throw new IllegalStateException("No source model is selected");
+        if (sourceModel == null) throw new IllegalStateException("there is no model on the plate");
         return PartPlacement.place(sourceModel, name, modelScale, modelRotationDegrees, modelTiltXDegrees, modelTiltYDegrees, partTransforms);
     }
 
@@ -4340,7 +4443,7 @@ public final class MainActivity extends Activity {
                     : typedNumber(scale, MeshModel.MIN_MODEL_SCALE * 100f, MeshModel.MAX_MODEL_SCALE * 100f) / 100f;
             transformModel(nextScale, typedNumber(rotation, shownRotation, modelRotationDegrees, -360f, 360f),
                     typedNumber(tiltX, shownTiltX, modelTiltXDegrees, -360f, 360f),
-                    typedNumber(tiltY, shownTiltY, modelTiltYDegrees, -360f, 360f), "Size and turn", "model changed");
+                    typedNumber(tiltY, shownTiltY, modelTiltYDegrees, -360f, 360f), "Sized or turned", "model changed");
         }, OpenForms.About.MODEL);
     }
 
@@ -4354,6 +4457,8 @@ public final class MainActivity extends Activity {
         final MeshModel source = sourceModel;
         final String name = model.displayName;
         final float[] from = plateTransform(), to = {scale, rotation, tiltX, tiltY};
+        // Nothing was changed, so what was sliced is still right.
+        if (java.util.Arrays.equals(from, to)) return;
         final ArrayList<MeshModel.PartTransform> parts = new ArrayList<>(partTransforms);
         // Parts that were moved go round with the plate, so a row stays a row.
         reshape("changing the model", step, "The model could not be changed", done,
@@ -4560,7 +4665,7 @@ public final class MainActivity extends Activity {
             showSliceProgressLoader(visibleProgress, "Stopping");
             refreshActions();
         } catch (Exception error) {
-            say.stays("Slicing could not be stopped: " + error.getMessage());
+            say.stays("Slicing could not be stopped: " + JobFailure.reason(error));
         }
     }
 
@@ -4592,7 +4697,6 @@ public final class MainActivity extends Activity {
                 .add("Way without printing", slice.travelMm < 0f ? "Not known" : String.format(Locale.US, "%.1f m", slice.travelMm / 1000f));
         if (slice.warnings > 0) facts.add("Warnings", Integer.toString(slice.warnings));
         if (!slice.engineVerified) facts.note("The engine that made this is not approved for printing.");
-        addEngineLimits(facts);
         follow(new Sheet(this, look)
                 .setTitle("About this layer")
                 .setView(facts.scrolling())
@@ -4636,8 +4740,14 @@ public final class MainActivity extends Activity {
         List<String> notes = Slicer.notes(slice), unused = Slicer.unusedSettings(config, slice);
         if (!notes.isEmpty()) facts.group("In this model");
         for (String note : notes) facts.say(note);
-        if (!unused.isEmpty()) facts.group("In the recipe, not in the file");
-        for (String setting : unused) facts.say(setting);
+        if (unused.isEmpty()) return;
+        Fold list = new Fold(this, look, unused.size() == 1 ? "1 recipe setting is not followed" : unused.size() + " recipe settings are not followed", "Hide the settings");
+        for (String setting : unused) {
+            TextView line = look.words(setting, look.dim);
+            line.setPadding(0, dp(Look.GAP), 0, 0);
+            list.inside.addView(line);
+        }
+        facts.fold(list);
     }
 
     private static String formatDuration(float seconds) {
@@ -4705,14 +4815,19 @@ public final class MainActivity extends Activity {
         sharePackage(true);
     }
 
+    /** Why this slice may not leave for another app, or null. */
+    private String shareBlock() {
+        return BambuHandyHandoff.validationBlockReason(
+                true, slice.engineVerified, profile != null && profile.verified,
+                SupportEngineStatus.physicalPrintReady(config, slice));
+    }
+
     private void sharePackage(boolean preferBambuHandy) {
         if (importing || model == null || slice == null) {
             say.briefly("Slice the model first");
             return;
         }
-        String handoffBlock = BambuHandyHandoff.validationBlockReason(
-                true, slice.engineVerified, profile != null && profile.verified,
-                SupportEngineStatus.physicalPrintReady(config, slice));
+        String handoffBlock = shareBlock();
         if (handoffBlock != null) {
             new Sheet(this, look)
                     .setTitle(preferBambuHandy ? "Not ready for Bambu Handy" : "Not ready to share")
@@ -4737,14 +4852,14 @@ public final class MainActivity extends Activity {
         if (preferBambuHandy && BambuHandyHandoff.canHandle(getPackageManager(), targeted)) {
             try {
                 startActivity(targeted);
-                say.stays("Bambu Handy opened. Confirm its import result; recipient compatibility is not yet verified.");
+                say.stays("Bambu Handy is open. Check there that the file arrived: Alloy cannot see it.");
                 return;
             } catch (ActivityNotFoundException disappeared) {
                 // Handy may be removed or updated between the question and the launch.
-                say.stays("Bambu Handy is no longer available. Choose another recipient.");
+                say.stays("Bambu Handy is no longer on this phone. Choose another app.");
             }
         } else if (preferBambuHandy) {
-            say.stays("Bambu Handy is unavailable for this package type. Choose a recipient manually.");
+            say.stays("Bambu Handy does not take this file here. Choose another app.");
         }
         startActivity(BambuHandyHandoff.chooserShare(uri));
     }
@@ -4773,10 +4888,10 @@ public final class MainActivity extends Activity {
         // BYOK references, where deterministic CPU rendering is preferable.
         viewport.capturePng(1_024, png -> {
             if (png == null || png.length == 0) {
-                nothingSaved(uri, "3D view capture failed");
+                nothingSaved(uri, "The picture could not be taken. Try again.");
                 return;
             }
-            saveTo(uri, png, "Saved 3D view PNG", "3D view export failed");
+            saveTo(uri, png, "Picture saved", "The picture was not saved");
         });
     }
 
@@ -4797,7 +4912,7 @@ public final class MainActivity extends Activity {
 
     private void writeExport(Uri uri) {
         if (packaging) {
-            nothingSaved(uri, "Finish or cancel the current export first");
+            nothingSaved(uri, "Nothing was saved, because another file is still being written. Try again when that is done.");
             return;
         }
         if (model == null || slice == null) {
@@ -4806,9 +4921,9 @@ public final class MainActivity extends Activity {
         }
         final boolean printable = canPrint(slice);
         exportingTo = uri;
-        withPackage("Export  ·  checking and writing the file…", "Export failed", artifact ->
+        withPackage("Checking and saving the file…", "The file was not saved", artifact ->
                 OtherApps.save(getContentResolver(), uri, output -> PackageFile.copy(artifact, output)), artifact ->
-                say.stays(printable ? "Exported .gcode.3mf" : PrintMark.SAVED));
+                say.briefly(printable ? "File saved" : PrintMark.SAVED));
     }
 
     private void showRecipe(RecipeSection section) {
@@ -4824,6 +4939,17 @@ public final class MainActivity extends Activity {
             sayWait();
             return;
         }
+        recipeForm(section, null);
+    }
+
+    /** What stands in the recipe form. While another material is chosen, a plate temperature may still be missing. */
+    private interface Recipe { Slicer.Config typed(boolean choosing) throws Exception; }
+
+    /** @param draft the recipe after another material was chosen in this form, which counts only once Apply is tapped; else null. */
+    private void recipeForm(RecipeSection section, RecipeChange draft) {
+        final ProfileCatalog.Profile profile = draft == null ? this.profile : draft.profile;
+        final Slicer.Config config = draft == null ? this.config : draft.config;
+        final String printerName = MaterialWords.printer(profile == null ? null : profile.name), materialName = profile == null ? "PLA Basic" : MaterialWords.name(profile.filamentName);
         LinearLayout fields = form();
         EditText layer = field(FieldValues.text(config.layerHeight, 3), "Layer height (mm)");
         EditText firstLayer = field(FieldValues.text(config.firstLayerHeight, 3), "First layer (mm)");
@@ -4854,25 +4980,33 @@ public final class MainActivity extends Activity {
                 {"Engineering Plate", "Engineering Plate"},
                 {"Textured PEI Plate", "Textured PEI Plate"},
                 {"SuperTack Plate", "SuperTack Plate", "Cool Plate SuperTack", "Cool Plate (SuperTack)"},
-                {"Hot Plate", BuildPlate.DEFAULT, "High Temp Plate", "Smooth PEI Plate / High Temp Plate"}
+                {"High Temp Plate", BuildPlate.DEFAULT, "High Temp Plate", "Smooth PEI Plate / High Temp Plate"}
         }, currentBuildPlate);
+        final Map<String, String> plateHeats = new HashMap<>(config.nativeSettings);
+        if (profile != null) plateHeat.addTo(profile.id, plateHeats);
         // Every plate wants a temperature of its own. Choosing another plate brings along what the recipe has for it, or asks.
-        TextView plateNote = label("Check that this plate is on the printer.", Look.SMALL, look.dim);
+        final boolean oneHeat = BuildPlate.onlyForTheDefault(config.nativeSettings), heatIsMissing = BuildPlate.borrowed(config.nativeSettings);
+        TextView plateNote = label(oneHeat ? "The recipe has a temperature for this plate only. Choose the plate that is on your printer." : "Check that this plate is on the printer.", Look.SMALL, look.dim);
         plateNote.setPadding(0, dp(6), 0, 0);
         plateNote.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         String plateWords = plateNote.getText().toString();
-        if (BuildPlate.borrowed(config.nativeSettings)) plateNote.setText(BuildPlate.ask(currentBuildPlate));
+        if (heatIsMissing) {
+            // The value of another plate would read like an answer.
+            plateNote.setText(BuildPlate.ask(currentBuildPlate));
+            bedTemperature.setText("");
+            firstLayerBedTemperature.setText("");
+        }
         Map<String, String[]> plateTemperatures = new HashMap<>();
         String[] displayedPlate = {buildPlateTypes.value()};
         buildPlateTypes.onChange(plate -> {
             plateTemperatures.put(displayedPlate[0], new String[]{bedTemperature.getText().toString(), firstLayerBedTemperature.getText().toString()});
             displayedPlate[0] = plate;
             String[] shown = plateTemperatures.getOrDefault(plate, new String[]{
-                    BuildPlate.shown(config.nativeSettings, plate, false, currentBuildPlate, config.bedTemperature),
-                    BuildPlate.shown(config.nativeSettings, plate, true, currentBuildPlate, config.firstLayerBedTemperature)});
+                    BuildPlate.shown(plateHeats, plate, false, currentBuildPlate, config.bedTemperature),
+                    BuildPlate.shown(plateHeats, plate, true, currentBuildPlate, config.firstLayerBedTemperature)});
             bedTemperature.setText(shown[0]);
             firstLayerBedTemperature.setText(shown[1]);
-            plateNote.setText(shown[0].isEmpty() || shown[1].isEmpty() ? BuildPlate.ask(plate) : plateWords);
+            plateNote.setText(shown[0].isEmpty() || shown[1].isEmpty() ? BuildPlate.ask(plate) : plate.equals(currentBuildPlate) ? plateWords : "Check that this plate is on the printer.");
         });
         Pick topSurfacePatterns = choiceGroup(new String[][]{
                 {"Monotonic", "monotoniclines", "monotonicline"}, {"Rectilinear", "rectilinear"}, {"Concentric", "concentric"}
@@ -4883,11 +5017,11 @@ public final class MainActivity extends Activity {
         Pick seamPositions = choiceGroup(new String[][]{
                 {"Aligned", "aligned", "aligned_back"}, {"Nearest", "nearest"}, {"Rear", "back", "rear"}, {"Random", "random"}
         }, nativeSetting(config, "seam_position", "aligned"));
-        Switch ironing = look.toggle("Iron the top", !"no ironing".equals(EngineChoices.used("ironing", config.nativeSettings.get("ironing"))));
+        Disc ironing = look.toggle("Iron the top", !"no ironing".equals(EngineChoices.used("ironing", config.nativeSettings.get("ironing"))));
         EditText ironingFlow = field(RecipeNumber.IRONING_FLOW.shown(config.nativeSettings), "Ironing flow (%)");
         EditText bridgeSpeed = field(RecipeNumber.BRIDGE_SPEED.shown(config.nativeSettings), "Bridge speed (mm/s)");
         EditText defaultAcceleration = field(RecipeNumber.DEFAULT_ACCELERATION.shown(config.nativeSettings), "Acceleration (mm/s²)");
-        Switch supports = look.toggle("Hold up what hangs over", config.supports);
+        Disc supports = look.toggle("Hold up what hangs over", config.supports);
 
         // Keep the common tree-support controls in the recipe surface instead
         // of forcing phone users to edit a project file. These values travel
@@ -4937,7 +5071,19 @@ public final class MainActivity extends Activity {
         fields.addView(quality);
         addFields(fields, 80, layer, infill, perimeters);
         fields.addView(material);
-        LinearLayout change = look.opens(profileMaterialLabel(), "For the " + profilePrinterLabel(), v -> showMaterialRecipePicker());
+        final AlertDialog[] shownForm = new AlertDialog[1];
+        final Recipe[] typed = new Recipe[1];
+        // What is typed here goes along to the other material, and nothing counts before Apply.
+        LinearLayout change = look.opens(materialName, "For the " + printerName, v -> {
+            final Slicer.Config now;
+            try { now = typed[0].typed(true); }
+            catch (FormMistake mistake) { mistake.show(); return; }
+            catch (Exception error) { say.stays("The recipe could not be read: " + JobFailure.reason(error)); return; }
+            chooseMaterial(profile, now, next -> {
+                shownForm[0].dismiss();
+                recipeForm(RecipeSection.MATERIAL, next);
+            });
+        });
         change.setBackground(look.tappable(look.control, Look.CONTROL));
         fields.addView(change, below(Look.GAP));
         addPick(fields, "Build plate", buildPlateTypes);
@@ -4988,13 +5134,7 @@ public final class MainActivity extends Activity {
         final String topShown = topSurfacePatterns.value(), bottomShown = bottomSurfacePatterns.value();
         final String seamShown = seamPositions.value();
         final boolean ironingShown = ironing.isChecked();
-        showForm(new Sheet(this, look).setTitle("Recipe")
-                .tip("About this recipe", (profile == null ? "The built-in recipe is for an A1 mini with a 0.4 mm nozzle and PLA." : "It starts from the profile of the " + profilePrinterLabel() + " for " + profileMaterialLabel() + ". Another material brings its own temperatures and speeds.")
-                        + (all ? "\n\nTree supports are made by this engine's own method, not by Bambu Studio's."
-                        : "\n\nThis version slices on the phone with a simple engine. Supports are straight lines under simple overhangs. Surface patterns, the seam, ironing, bridge speed, acceleration and the lowest fan speed are not offered, because it does not follow them. If your profile sets them, they stay in it, and the print plan lists them after slicing.")
-                        + (profile == null || !profile.verified ? "\n\nThis recipe is for planning. It is not approved for printing yet." : ""))
-                .setView(scroll).setNegativeButton("Cancel", null),
-                "Apply", "The recipe could not be applied", () -> {
+        final Recipe read = choosing -> {
             // Boxes nobody touched keep the profile's own value, also where that is a list or has more decimals than the box shows.
             Slicer.Config next = opened.copy();
             next.layerHeight = typedNumber(layer, FieldValues.text(opened.layerHeight, 3), opened.layerHeight, LayerHeights.least(opened), LayerHeights.most(opened));
@@ -5010,15 +5150,21 @@ public final class MainActivity extends Activity {
             next.nozzleTemperature = typedNumber(nozzleTemperature, FieldValues.text(opened.nozzleTemperature, 3), opened.nozzleTemperature, coldestNozzle, hottestNozzle);
             next.firstLayerNozzleTemperature = typedNumber(firstLayerNozzleTemperature,
                     FieldValues.text(opened.firstLayerNozzleTemperature, 3), opened.firstLayerNozzleTemperature, coldestNozzle, hottestNozzle);
-            next.bedTemperature = typedNumber(bedTemperature, 0f, hottestBed);
-            next.firstLayerBedTemperature = typedNumber(firstLayerBedTemperature, 0f, hottestBed);
             String plate = buildPlateTypes.value();
+            // A plate that was asked about and got no answer stays without one, and the check before slicing says so again.
+            boolean unanswered = bedTemperature.getText().toString().trim().isEmpty() && firstLayerBedTemperature.getText().toString().trim().isEmpty()
+                    && (heatIsMissing && plate.equals(plateShown) || choosing);
+            // The box for the first layer is folded away, so one answer does for both.
+            if (firstLayerBedTemperature.getText().toString().trim().isEmpty()) firstLayerBedTemperature.setText(bedTemperature.getText());
+            if (!unanswered) {
+                next.bedTemperature = typedNumber(bedTemperature, 0f, hottestBed);
+                next.firstLayerBedTemperature = typedNumber(firstLayerBedTemperature, 0f, hottestBed);
+            }
             if (!plate.equals(plateShown)) BuildPlate.change(next.nativeSettings, plateShown, opened.bedTemperature, opened.firstLayerBedTemperature, plate);
-            // A number that was only borrowed from another plate does not become this one's because somebody changed the infill.
-            boolean confirmed = !BuildPlate.borrowed(next.nativeSettings) || !plate.equals(plateShown)
-                    || next.bedTemperature != opened.bedTemperature || next.firstLayerBedTemperature != opened.firstLayerBedTemperature;
-            if (confirmed) BuildPlate.keep(next.nativeSettings, plate, false, next.bedTemperature);
-            if (confirmed) BuildPlate.keep(next.nativeSettings, plate, true, next.firstLayerBedTemperature);
+            if (!unanswered) {
+                BuildPlate.keep(next.nativeSettings, plate, false, next.bedTemperature);
+                BuildPlate.keep(next.nativeSettings, plate, true, next.firstLayerBedTemperature);
+            }
             next.extrusionMultiplier = typedNumber(extrusionMultiplier, FieldValues.text(opened.extrusionMultiplier, 3), opened.extrusionMultiplier, 0.5f, 2f);
             next.maxVolumetricSpeed = typedNumber(maxVolumetricSpeed, FieldValues.text(opened.maxVolumetricSpeed, 3), opened.maxVolumetricSpeed, 0.1f, 200f);
             next.travelSpeed = typedNumber(travelSpeed, FieldValues.text(opened.travelSpeed, 3), opened.travelSpeed, 1f, 2_000f);
@@ -5061,14 +5207,30 @@ public final class MainActivity extends Activity {
             recipeNumber(treeDiameter, RecipeNumber.treeDiameter(style), opened, next);
             recipeNumber(treeDiameterAngle, RecipeNumber.TREE_THICKENING, opened, next);
             recipeNumber(treeWallCount, RecipeNumber.TREE_WALLS, opened, next);
-            if (SliceRestore.sameConfig(next, config)) return;
+            return next;
+        };
+        typed[0] = read;
+        shownForm[0] = showForm(new Sheet(this, look).setTitle("Recipe")
+                .tip("About this recipe", (profile == null ? "The built-in recipe is for an A1 mini with a 0.4 mm nozzle and PLA." : "It starts from the profile of the " + printerName + " for " + materialName + ". Another material brings its own temperatures and speeds.")
+                        + (all ? "\n\nTree supports are made by this engine's own method, not by Bambu Studio's."
+                        : "\n\nThis version slices on the phone with a simple engine. Supports are straight lines under simple overhangs. Surface patterns, the seam, ironing, bridge speed, acceleration and the lowest fan speed are not offered, because it does not follow them. If your profile sets them, they stay in it, and the print plan lists them after slicing.")
+                        + (profile == null || !profile.verified ? "\n\nThis recipe is for planning. It is not approved for printing yet." : ""))
+                .setView(scroll).setNegativeButton("Cancel", null),
+                "Apply", "The recipe could not be applied", () -> {
+            Slicer.Config next = read.typed(false);
+            final boolean otherProfile = profile != this.profile;
+            if (!otherProfile && SliceRestore.sameConfig(next, this.config)) return;
+            if (otherProfile) rememberProfile(profile);
             projectStore.saveRecipe(next);
-            copyConfig(next, config);
+            plateHeat.keep(profile, next.nativeSettings);
+            copyConfig(next, this.config);
+            this.profile = profile;
             discardResults(OpenForms.About.RECIPE);
             updateRecipeMarkers();
-            details.setText(String.format(Locale.US, "%s mm layers  ·  %.0f%% infill  ·  %d walls  ·  supports %s", FieldValues.text(config.layerHeight, 3), config.infill * 100, config.perimeters, config.supports ? "on" : "off"));
+            if (otherProfile) status.setText((model == null ? "Add a model to begin" : READY) + "  ·  " + profilePrinterLabel() + ", " + profileMaterialLabel());
+            details.setText(String.format(Locale.US, "%s mm layers  ·  %.0f%% infill  ·  %d walls  ·  supports %s", FieldValues.text(next.layerHeight, 3), next.infill * 100, next.perimeters, next.supports ? "on" : "off"));
             refreshActions();
-        }, OpenForms.About.RECIPE);
+        }, draft != null, OpenForms.About.RECIPE);
     }
 
     private static void recipeNumber(EditText field, RecipeNumber number, Slicer.Config opened, Slicer.Config next) throws FormMistake {
@@ -5090,11 +5252,17 @@ public final class MainActivity extends Activity {
             }
             final Dialog dialog = new Dialog(this);
             LinearLayout page = pageOver(dialog, "What fits the " + profilePrinterLabel());
-            new WhatFits(this, look, page, this::openCapabilitySource).add(printer, false);
+            new WhatFits(this, look, page, this::openCapabilitySource).add(printer, printerSize(printer), false);
             setDialogPage(dialog, page);
         } catch (IOException error) {
-            say.stays("The list of materials cannot be opened: " + error.getMessage());
+            say.stays("The list of materials cannot be opened: " + JobFailure.reason(error));
         }
+    }
+
+    /** The room Alloy slices for, which can be a little lower than what the maker prints on the box. */
+    private String printerSize(PrinterCapabilityCatalog.Printer printer) throws IOException {
+        for (ProfileCatalog.Profile each : ProfileCatalog.loadInitial(getAssets())) if (each.printerId.equals("bambu." + printer.id)) return each.buildVolumeLabel();
+        return printer.buildVolume;
     }
 
     private void openCapabilitySource(String sourceUrl) {
@@ -5106,7 +5274,7 @@ public final class MainActivity extends Activity {
                 throw new IllegalArgumentException("the address is not one of Bambu Lab's");
             startActivity(new Intent(Intent.ACTION_VIEW, uri));
         } catch (Exception error) {
-            say.stays("The page could not be opened: " + error.getMessage());
+            say.stays("The page could not be opened: " + JobFailure.reason(error));
         }
     }
 
@@ -5166,15 +5334,19 @@ public final class MainActivity extends Activity {
         if (editsWait() || deletedPlate == null) return;
         PlateStore.Plate plate = deletedPlate;
         plateStore.save(plate);
+        bringBackSteps();
+        switchPlate(plate.index);
+    }
+
+    private void bringBackSteps() {
         if (deletedSteps != null) {
             ArrayList<ModelHistoryStore.Timeline> steps = modelHistoryStore.exportTimelines();
-            steps.removeIf(each -> each.plateIndex == plate.index);
+            steps.removeIf(each -> each.plateIndex == deletedPlate.index);
             steps.add(deletedSteps);
             modelHistoryStore.importTimelines(steps);
         }
         deletedPlate = null;
         deletedSteps = null;
-        switchPlate(plate.index);
     }
 
     /** Empties the open plate, as a step that Undo takes back. */
@@ -5292,7 +5464,7 @@ public final class MainActivity extends Activity {
                         batchSlicing = false;
                         status.setText(model == null ? "Add a model to begin" : "Prepare  ·  the plates could not be sliced");
                         refreshActions();
-                        say.stays("The plates could not be sliced: " + error.getMessage());
+                        say.stays("The plates could not be sliced: " + JobFailure.reason(error));
                     }
                 });
             } catch (Exception error) {
@@ -5303,7 +5475,7 @@ public final class MainActivity extends Activity {
                     batchSlicing = false;
                     status.setText(model == null ? "Add a model to begin" : "Prepare  ·  the plates could not be sliced");
                     refreshActions();
-                    say.stays("The plates could not be sliced: " + error.getMessage());
+                    say.stays("The plates could not be sliced: " + JobFailure.reason(error));
                 });
             }
         });
@@ -5327,7 +5499,7 @@ public final class MainActivity extends Activity {
                 status.setText("Stopping…");
                 refreshActions();
             } catch (Exception error) {
-                say.stays("It could not be stopped: " + error.getMessage());
+                say.stays("It could not be stopped: " + JobFailure.reason(error));
             }
             return;
         }
@@ -5384,7 +5556,7 @@ public final class MainActivity extends Activity {
     private void writeBatchArchive(Uri destination) {
         if (destination == null) return;
         if (batchTransferring || lastBatch == null) {
-            nothingSaved(destination, batchTransferring ? "Finish or cancel the current export first"
+            nothingSaved(destination, batchTransferring ? "Nothing was saved, because another file is still being written. Try again when that is done."
                     : "Nothing was saved, because these plates are no longer open. Slice all plates again, then export.");
             return;
         }
@@ -5411,7 +5583,7 @@ public final class MainActivity extends Activity {
                     transferTo = null;
                     status.setText("All plates saved");
                     refreshActions();
-                    say.stays(batchPrintable() ? "All plates saved" : PrintMark.SAVED);
+                    say.briefly(batchPrintable() ? "All plates saved" : PrintMark.SAVED);
                 });
             } catch (Exception | OutOfMemoryError error) {
                 mainHandler.post(() -> {
@@ -5441,7 +5613,7 @@ public final class MainActivity extends Activity {
             switchPlate(created.index);
             return activePlateIndex == created.index;
         } catch (Exception error) {
-            say.stays("New plate could not be created: " + error.getMessage());
+            say.stays("There is no new plate: " + JobFailure.reason(error));
             return false;
         }
     }
@@ -5477,6 +5649,8 @@ public final class MainActivity extends Activity {
         PlateStore.Plate kept = plateChange.goBack();
         if (kept == null) return false;
         activePlateIndex = kept.index;
+        // The plate that was being deleted stays, and so do its steps.
+        if (deletedPlate != null && deletedPlate.index == kept.index) bringBackSteps();
         updatePlateMarker();
         status.setText(model == null ? currentPlateLabel() + "  ·  Add a model to begin" : READY);
         refreshActions();
@@ -5548,7 +5722,7 @@ public final class MainActivity extends Activity {
         } catch (RuntimeException error) {
             // The edit remains local and visible, but the failure is explicit;
             // never pretend an edit is undoable when its snapshot did not save.
-            say.stays("Edit history unavailable: " + error.getMessage());
+            say.stays("This step cannot be undone later: " + JobFailure.reason(error));
         }
     }
 
@@ -5560,7 +5734,7 @@ public final class MainActivity extends Activity {
             pruneModelCache();
             updateHistoryActions();
         } catch (RuntimeException error) {
-            say.stays("Edit completed, but history could not be saved: " + error.getMessage());
+            say.stays("The change is made, but it cannot be undone: " + JobFailure.reason(error));
         }
     }
 
@@ -5573,7 +5747,7 @@ public final class MainActivity extends Activity {
         PlateStore.Plate target;
         try { target = modelHistoryStore.undo(activePlateIndex); }
         catch (RuntimeException error) {
-            say.stays("This step cannot be undone: " + error.getMessage());
+            say.stays("This step cannot be undone: " + JobFailure.reason(error));
             return;
         }
         if (target == null) {
@@ -5588,7 +5762,7 @@ public final class MainActivity extends Activity {
         PlateStore.Plate target;
         try { target = modelHistoryStore.redo(activePlateIndex); }
         catch (RuntimeException error) {
-            say.stays("This step cannot be done again: " + error.getMessage());
+            say.stays("This step cannot be done again: " + JobFailure.reason(error));
             return;
         }
         if (target == null) {
@@ -5648,7 +5822,7 @@ public final class MainActivity extends Activity {
         PlateStore.Plate target;
         try { target = modelHistoryStore.goTo(activePlateIndex, step); }
         catch (RuntimeException error) {
-            say.stays("This step cannot be opened: " + error.getMessage());
+            say.stays("This step cannot be opened: " + JobFailure.reason(error));
             return;
         }
         if (target != null) restoreHistorySnapshot(target, "History", step - from);
@@ -5738,7 +5912,7 @@ public final class MainActivity extends Activity {
     private void writeProjectArchive(Uri destination) {
         if (destination == null) return;
         if (projectTransferring || batchTransferring) {
-            nothingSaved(destination, "Nothing was saved. Finish the current operation first, then save the project again.");
+            nothingSaved(destination, "Nothing was saved, because another file is still being written. Save the project again when that is done.");
             return;
         }
         saveCurrentPlate();
@@ -5755,7 +5929,7 @@ public final class MainActivity extends Activity {
         activeProjectTransferId = transferId;
         projectTransferring = true;
         transferTo = destination;
-        status.setText("Project  ·  saving portable archive…");
+        status.setText("Saving the project…");
         refreshActions();
         activeProjectTransfer = importExecutor.submit(() -> {
             // Built on the phone first: a save that fails halfway leaves the file that was there as it was.
@@ -5781,10 +5955,10 @@ public final class MainActivity extends Activity {
                     } catch (Exception ignored) {
                         // History is an enhancement; a successfully written archive remains usable.
                     }
-                    status.setText("Project  ·  portable archive saved");
+                    status.setText("Project saved");
                     refreshActions();
-                    say.stays(leftBehind == 0 ? "Saved .alloy.zip project"
-                            : "Saved without the " + leftBehind + " oldest undo steps, which did not fit");
+                    if (leftBehind == 0) say.briefly("Project saved");
+                    else say.stays("The project is saved, without its " + leftBehind + " oldest undo steps: they did not fit.");
                 });
             } catch (Exception | OutOfMemoryError error) {
                 mainHandler.post(() -> {
@@ -5794,7 +5968,7 @@ public final class MainActivity extends Activity {
                     transferTo = null;
                     status.setText(model == null ? "Add a model to begin" : READY);
                     refreshActions();
-                    nothingSaved(destination, "Project save failed: " + JobFailure.reason(error));
+                    nothingSaved(destination, "The project was not saved: " + JobFailure.reason(error));
                 });
             } finally {
                 if (built != null) built.delete();
@@ -5822,7 +5996,7 @@ public final class MainActivity extends Activity {
         try {
             return OtherApps.open(getContentResolver(), source);
         } catch (SecurityException error) {
-            throw new IOException("Alloy may no longer read this file. Choose it again with Open project archive.", error);
+            throw new IOException("Alloy may no longer read this file. Choose it again with Open a project, in the menu.", error);
         }
     }
 
@@ -5835,11 +6009,11 @@ public final class MainActivity extends Activity {
         final long transferId = projectTransferIds.incrementAndGet();
         activeProjectTransferId = transferId;
         projectTransferring = true;
-        status.setText("Project  ·  opening portable archive…");
+        status.setText("Opening the project…");
         refreshActions();
         activeProjectTransfer = importExecutor.submit(() -> {
             try (InputStream input = openArchive(source)) {
-                if (input == null) throw new IllegalArgumentException("The project archive could not be opened");
+                if (input == null) throw new IllegalArgumentException(JobFailure.GONE);
                 ProjectArchive.ImportedProject imported = ProjectArchive.read(input, getFilesDir());
                 final String historyName = displayName(source);
                 mainHandler.post(() -> {
@@ -5859,7 +6033,7 @@ public final class MainActivity extends Activity {
                     transferTo = null;
                     status.setText(model == null ? "Add a model to begin" : READY);
                     refreshActions();
-                    say.stays("Project open failed: " + JobFailure.reason(error));
+                    say.stays("The project could not be opened: " + JobFailure.reason(error));
                 });
             }
         });
@@ -5883,7 +6057,7 @@ public final class MainActivity extends Activity {
                 .setMessage(work ? "It takes the place of all plates, the printer and recipe, and the undo steps that are open now. "
                         + "Bring back the previous project, in the menu, returns them." + keptProjectWarning()
                         : "This project was saved with a workshop inventory of its own.");
-        final Switch inventory = look.toggle("Replace the inventory on this phone with the project's", !inventoryHasRecords());
+        final Disc inventory = look.toggle("Replace the inventory on this phone with the project's", !inventoryHasRecords());
         if (otherInventory) {
             // Counts someone made on this phone stay unless they ask; a phone without any has nothing to lose.
             LinearLayout page = new LinearLayout(this);
@@ -5914,10 +6088,10 @@ public final class MainActivity extends Activity {
             forgetOffer(imported);
             pruneProjectFiles();
             if (source != null) projectHistoryStore.record(name, source, projectModelCount(imported.plates), imported.plates.size());
-            say.stays(source == null ? "Brought back " + name : "Opened portable Alloy project");
+            say.briefly(source == null ? "The previous project is back" : "Project opened");
         } catch (Exception | OutOfMemoryError error) {
             forgetOffer(imported);
-            say.stays("Project could not be opened: " + JobFailure.reason(error));
+            say.stays("The project could not be opened: " + JobFailure.reason(error));
             refreshActions();
         }
     }
@@ -5942,7 +6116,7 @@ public final class MainActivity extends Activity {
                     withInventory ? inventoryStore.snapshot() : null, profile);
             return true;
         } catch (Exception error) {
-            say.stays("Nothing was changed, because the open project could not be kept: " + error.getMessage());
+            say.stays("Nothing was changed, because the open project could not be kept: " + JobFailure.reason(error));
             return false;
         }
     }
@@ -5961,7 +6135,7 @@ public final class MainActivity extends Activity {
         try {
             previous = previousProject.load();
         } catch (Exception error) {
-            say.stays("The previous project could not be read: " + error.getMessage());
+            say.stays("The previous project could not be read: " + JobFailure.reason(error));
             return;
         }
         final boolean withInventory = previous.inventorySnapshot != null;
@@ -6029,10 +6203,7 @@ public final class MainActivity extends Activity {
         updatePlateMarker();
         PlateStore.Plate target = plateStore.activePlate();
         if (target.uris.isEmpty()) {
-            headerView.show("New plate");
-            status.setText(currentPlateLabel() + "  ·  Add a model to begin");
-            details.setText(emptyPlateDetails());
-            refreshActions();
+            sayPlateIsEmpty();
         } else {
             plateChange.begin(target);
             loadUris(target.uris, target.names, true);
@@ -6286,15 +6457,26 @@ public final class MainActivity extends Activity {
             super(message);
             this.field = field;
         }
+
+        void show() {
+            Fold.reveal(field);
+            field.setError(getMessage());
+            field.requestFocus();
+        }
     }
 
     /** Shows a form that stays open, with everything typed into it, until its button has done its work. */
     private AlertDialog showForm(AlertDialog.Builder form, String button, String failure, FormStep step, OpenForms.About... about) {
+        return showForm(form, button, failure, step, false, about);
+    }
+
+    /** @param changed whether the form holds something new already when it opens, which is asked about before it goes */
+    private AlertDialog showForm(AlertDialog.Builder form, String button, String failure, FormStep step, boolean changed, OpenForms.About... about) {
         AlertDialog dialog = form.setPositiveButton(button, null).create();
         // A tap beside a long form is a slip of the hand, and Back is one often enough to ask.
         dialog.setCanceledOnTouchOutside(false);
         dialog.show();
-        final String opened = entered(dialog.getWindow().getDecorView());
+        final String opened = changed ? "" : entered(dialog.getWindow().getDecorView());
         final OpenForms.Window window = new OpenForms.Window() {
             @Override public boolean isOpen() { return dialog.isShowing(); }
             @Override public boolean hasEntries() { return !entered(dialog.getWindow().getDecorView()).equals(opened); }
@@ -6315,9 +6497,7 @@ public final class MainActivity extends Activity {
                 step.run();
                 dialog.dismiss();
             } catch (FormMistake mistake) {
-                Fold.reveal(mistake.field);
-                mistake.field.setError(mistake.getMessage());
-                mistake.field.requestFocus();
+                mistake.show();
             } catch (Exception | OutOfMemoryError error) {
                 say.stays(failure + ": " + JobFailure.reason(error));
             } finally {
@@ -6439,6 +6619,11 @@ public final class MainActivity extends Activity {
     private static float clamp(float value, float min, float max) { return Math.max(min, Math.min(max, value)); }
     private static boolean finite(float value) { return !Float.isNaN(value) && !Float.isInfinite(value); }
     @Override public void onBackPressed() {
+        // Nothing has been done yet: Back leaves the app, as on any first page, and the plate opens next time.
+        if (importing && model == null && plateChange.isAlone()) {
+            super.onBackPressed();
+            return;
+        }
         if (importing) {
             cancelImportOnRequest();
             return;

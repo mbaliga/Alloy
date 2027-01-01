@@ -53,7 +53,7 @@ public final class LearningAndCapabilityCatalogTest {
                 if (expected[0].equals(article.id)) symptom = article;
             Assert.assertNotNull("symptom card needs a specific visual cue", symptom);
             Assert.assertTrue("caption identifies the relevant quadrant", symptom.visualNote.contains(expected[1]));
-            Assert.assertTrue("caption avoids implying remote diagnosis", symptom.visualNote.contains("not a remote diagnosis"));
+            Assert.assertTrue("caption avoids implying remote diagnosis", symptom.visualNote.contains("An example, not your printer."));
         }
         try (java.io.InputStream artwork = context.getAssets().open(recoveryVisual.artwork)) {
             Assert.assertTrue("original recovery visual must be non-empty", artwork.read() >= 0);

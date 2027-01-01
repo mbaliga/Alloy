@@ -21,6 +21,9 @@ final class PlateChange {
 
     boolean underWay() { return underWay; }
 
+    /** True when there is no plate to go back to should this one not come. */
+    boolean isAlone() { return underWay && before == null; }
+
     /** Nothing usable is on screen: a first start, or a project that was just opened. */
     void begin(PlateStore.Plate target) { begin(null, target, 0); }
 

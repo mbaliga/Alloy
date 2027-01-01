@@ -223,7 +223,7 @@ public final class ModelBundleExtractorTest {
                     new ByteArrayInputStream(archive.toByteArray()));
             Assert.fail("project archive should use the project restore flow");
         } catch (java.io.IOException expected) {
-            Assert.assertTrue(expected.getMessage().contains("Open project archive"));
+            Assert.assertTrue(expected.getMessage().contains("Open a project"));
         }
     }
 

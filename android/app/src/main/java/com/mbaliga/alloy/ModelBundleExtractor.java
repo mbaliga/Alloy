@@ -105,7 +105,7 @@ public final class ModelBundleExtractor {
                 if (++entries > MAX_ENTRIES) throw new IOException("Model bundle has too many files");
                 String lowerPath = path.toLowerCase(Locale.US);
                 if (lowerPath.equals(ProjectArchive.MANIFEST) || lowerPath.equals("alloy-project.json") || lowerPath.endsWith("/alloy-project.json"))
-                    throw new IOException("This is an Alloy project archive; use Open project archive");
+                    throw new IOException(ProjectArchive.ON_ITS_OWN);
 
                 boolean modelEntry = !entry.isDirectory() && !macCompanion && isSupportedMesh(path);
                 BoundedEntryInputStream bounded =
@@ -130,7 +130,7 @@ public final class ModelBundleExtractor {
             throw failure;
         }
 
-        if (result.isEmpty()) throw new IOException("ZIP contains no STL, OBJ, 3MF or STEP model");
+        if (result.isEmpty()) throw new IOException("There is no model in this ZIP. Alloy opens " + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED) + " files.");
         return result;
     }
 

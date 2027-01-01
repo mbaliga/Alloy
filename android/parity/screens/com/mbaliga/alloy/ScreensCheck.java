@@ -104,6 +104,7 @@ public final class ScreensCheck {
             fill(activity.content, dp(Resources.widthDp), dp(Resources.heightDp - 48));
             opened++;
             if (round > 0) {
+                opened += questions();
                 page = "empty plate";
                 call("showEmptyPlate", new Class<?>[0]);
                 fill(activity.content, dp(Resources.widthDp), dp(Resources.heightDp - 48));
@@ -116,10 +117,44 @@ public final class ScreensCheck {
         return opened;
     }
 
+    /** Questions that come only when there is something to lose: words, and below them something to choose. */
+    private static int questions() throws Exception {
+        call("layCurrentModelFlat", new Class<?>[0]);
+        for (int wait = 0; wait < 400 && (Boolean) field("modeling"); wait++) settle();
+        InventoryStore stock = (InventoryStore) field("inventoryStore");
+        java.io.ByteArrayOutputStream saved = new java.io.ByteArrayOutputStream();
+        ProjectArchive.write(saved, 0, ((PlateStore) field("plateStore")).plates(), (Slicer.Config) field("config"), uri -> new java.io.FileInputStream(uri.getPath()), stock.snapshot(), null,
+                new ArrayList<>(), (ProfileCatalog.Profile) field("profile"));
+        stock.addCustom("Belt", "Spare", "each", 3, 0, 30, "");
+        call("putProjectAway", new Class<?>[]{boolean.class}, false);
+        ProjectArchive.ImportedProject other = ProjectArchive.read(new java.io.ByteArrayInputStream(saved.toByteArray()), activity.getFilesDir());
+        LinkedHashMap<String, Runnable> questions = new LinkedHashMap<>();
+        questions.put("open a project", () -> call("offerImportedProject", new Class<?>[]{ProjectArchive.ImportedProject.class, String.class, android.net.Uri.class}, other, "Lamp for the long hallway, second try.alloy.zip", null));
+        // A recipe of one's own, on a plate that no other material has a temperature for.
+        Slicer.Config mine = (Slicer.Config) field("config");
+        BuildPlate.change(mine.nativeSettings, BuildPlate.DEFAULT, 60f, 60f, "Textured PEI Plate");
+        mine.nozzleTemperature = 231f;
+        ProfileCatalog.Profile petg = ProfileCatalog.loadMaterialProfiles(activity.getAssets(), "bambu.a1-mini").get(2);
+        RecipeChange change = new RecipeChange((ProfileCatalog.Profile) field("profile"), mine, petg, null);
+        questions.put("recipe after another material", () -> call("recipeForm", new Class<?>[]{RecipeSection.class, RecipeChange.class}, RecipeSection.MATERIAL, change));
+        questions.put("another material", () -> { call("showMaterialRecipePicker", new Class<?>[0]); StartCheck.find("PETG HF").performClick(); });
+        questions.put("how warm is the plate", () -> call("applyBundledProfile", new Class<?>[]{RecipeChange.class}, change));
+        for (Map.Entry<String, Runnable> each : questions.entrySet()) {
+            page = each.getKey();
+            Dialog.OPENED.clear();
+            each.getValue().run();
+            settle();
+            if (Dialog.OPENED.isEmpty()) fault(null, "asks nothing");
+            for (Dialog dialog : new ArrayList<>(Dialog.OPENED)) { look(dialog); dialog.dismiss(); }
+        }
+        Dialog.OPENED.clear();
+        return questions.size();
+    }
+
     /** What Bambu Lab says about each material, feeder and spool opens from the row that says it in short. */
     private static void everyRow(PrinterCapabilityCatalog.Printer printer) {
         android.widget.LinearLayout page = new Column(activity, new Look(activity));
-        new WhatFits(activity, new Look(activity), page, address -> { }).add(printer, true);
+        new WhatFits(activity, new Look(activity), page, address -> { }).add(printer, printer.buildVolume, true);
         for (int index = 0; index < page.getChildCount(); index++) page.getChildAt(index).performClick();
     }
 

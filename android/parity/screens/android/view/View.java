@@ -3,6 +3,7 @@ package android.view;
 /** Desktop stand-in that is measured and laid out like the real one, as far as the screens of the app need it. */
 public class View {
 
+    public CharSequence getAccessibilityClassName() { return getClass().getName(); }
     private final android.content.Context context;
     private ViewGroup.LayoutParams params;
     ViewGroup parent;

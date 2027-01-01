@@ -228,10 +228,10 @@ part of the first physical pilot.
   connection.
 - Export the `.gcode.3mf`; reopen it in a compatible desktop verifier if
   available and retain its SHA-256.
-- While the engine/profile/support gates are unverified, tap both **Share
-  package** and **Try Bambu Handy**. Each must block external sharing with a
-  clear reason; neither may launch Android's chooser or Handy. **Export package**
-  may still save a review copy, visibly marked unverified. Do not open that
+- While the engine/profile/support gates are unverified, open **More** after a
+  slice. **Share** must stand there paler, with the reason, and do nothing when
+  tapped; **Try Bambu Handy** must not be offered, and nothing may launch
+  Android's chooser or Handy. **Save to look at** may still save a review copy, visibly marked unverified. Do not open that
   review copy in Handy or print it.
 - Only after the package, engine, selected printer profile and any requested
   support engine are qualified should either share action become available.

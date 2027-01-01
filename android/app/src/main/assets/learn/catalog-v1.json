@@ -1,278 +1,763 @@
 {
   "schema_version": 1,
-  "scope": "Offline first-release learning content. Guidance is not remote diagnosis or printer authorization.",
+  "scope": "Help that comes with the app and works offline: what you see, the likely cause, what to try. It is no remote diagnosis and approves nothing for printing.",
   "articles": [
     {
-      "id": "start-safely", "kind": "start", "title": "Start your first print safely",
-      "summary": "Bring in a model, prepare it on a real plate, then inspect the toolpath. Alloy keeps physical printing locked until the exact job and printer are qualified.",
-      "safety": "Review", "scope": "Applies to every printer. It does not confirm a clean plate, loaded filament, or a safe room.",
-      "source": "Alloy learning contract v1 · reviewed 2026-09-28", "artwork": "",
-      "keywords": ["first print", "onboarding", "checklist"],
-      "steps": ["Look around first. Nothing here needs a printer.", "Confirm the printer, nozzle, plate and feed route before choosing material.", "Stay nearby to watch the first layer; estimates are planning aids, not guarantees."]
+      "id": "start-safely", "kind": "start", "title": "Your first print",
+      "summary": "Open a model, stand it well on the plate, slice it, and look through the layers. Nothing on this page needs a printer, so take your time. Files from this version are for looking and planning: sending to a printer stays locked until the slicing engine is approved for printing.",
+      "safety": "Review",
+      "scope": "Alloy cannot see your printer, your plate or your room. Check that the plate is clean and that nothing flammable is near the printer.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["first print", "begin", "beginner", "checklist", "new"],
+      "steps": [
+        "Choose your printer under Printer profile in the menu, and your material in the recipe.",
+        "Open a model from the Library, or a file of your own.",
+        "Tap Slice, then move the slider to look through the layers.",
+        "When you print, with Alloy or any other slicer, stay near the printer for the first layer. Most prints that fail do so there."
+      ]
     },
-    {"id":"start-import","kind":"start","title":"Bring in a model","summary":"Import an STL, OBJ, 3MF or supported STEP source from your phone. A successful import means Alloy can display the geometry; it does not yet mean it is printable.","safety":"Review","scope":"Inspect warnings and dimensions before relying on an imported model.","source":"Alloy learning contract v1","artwork":"","keywords":["import","stl","3mf","step","model"],"steps":["Use the Library, or Add a file.","Confirm the model name and bounds.","Keep the original source file available for revision."]},
-    {"id":"start-place","kind":"start","title":"Place it on a plate","summary":"Arrange the real model geometry within the selected printer’s printable area. Move, rotate and scale deliberately, then inspect the plate.","safety":"Inspect","scope":"A visible fit cannot prove physical clearance, adhesion or print success.","source":"Alloy learning contract v1","artwork":"learn/build-plate-boundary-v1.webp","keywords":["arrange","plate","rotate","scale","fit"],"steps":["Select the intended plate.","Keep every object inside the printable area.","Re-check after changing scale or orientation."]},
-    {"id":"start-recipe","kind":"start","title":"Match a recipe to reality","summary":"A recipe only makes sense when printer, nozzle, plate, material and feed route all describe the physical setup in front of you.","safety":"Review","scope":"An imported or bundled profile is not direct-send approval.","source":"Alloy profile safety contract v1","artwork":"learn/material-feed-route-v1.webp","keywords":["recipe","profile","material","nozzle","plate"],"steps":["Read the selected printer and material labels.","Compare them to the real setup.","Re-slice after changing a recipe."]},
-    {"id":"start-inspect","kind":"start","title":"Inspect before export","summary":"Review layer one, bridges, thin features, warnings, estimates and any generated supports before sharing or exporting an artifact.","safety":"Inspect","scope":"Inspection finds obvious issues; it is not a guarantee of a successful physical job.","source":"Alloy learning contract v1","artwork":"learn/first-layer-hotend-v1.webp","keywords":["slice","inspect","layers","toolpath","estimate"],"steps":["Check layer one first.","Review warnings and unknown estimates.","Use the physical printer as the source of truth during a print."]},
-    {"id":"start-material","kind":"start","title":"Choose material and feed route","summary":"The same material name can still be unsafe or unsuitable when the spool, storage, route, plate or nozzle does not match.","safety":"Review","scope":"Bambu-published material capability is separate from Alloy direct-send qualification.","source":"Alloy A1 mini material contract v1","artwork":"learn/material-feed-route-v1.webp","keywords":["pla","petg","tpu","pva","spool","ams lite"],"steps":["Start with the exact printer’s material record.","Confirm the feed route.","Treat an unknown or tangled spool as not ready."]},
-    {"id":"start-stop","kind":"start","title":"Know when to stop","summary":"Smoke, smell, collisions, loose cables, leaking material and uncertain machine state need supervision, not a setting change.","safety":"Hard stop","scope":"This app does not provide electrical or hotend repair instructions.","source":"Alloy safety boundary v1","artwork":"","keywords":["stop","smoke","collision","cable","leak"],"steps":["Stop and supervise if it is safe.","Do not touch hot or moving parts.","Use current manufacturer support guidance."]},
+    {
+      "id": "start-import", "kind": "start", "title": "Open a model",
+      "summary": "Alloy opens STL, OBJ and 3MF files; STEP files only where this version has the full engine. A file that opens can still be too small, too large or full of holes, so look at the size first.",
+      "safety": "Review",
+      "scope": "Under More, Parts tells whether the model has holes, and repairs small ones.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["import", "open", "file", "stl", "obj", "3mf", "step", "inches", "too small"],
+      "steps": [
+        "Tap Library and choose a model, or Add a file for one of your own.",
+        "Read the size below the view. A model that is 25 times too small was drawn in inches.",
+        "If the size is wrong, tap Prepare and Size by a measure.",
+        "Keep the original file. You need it if you want to change the design."
+      ]
+    },
+    {
+      "id": "start-place", "kind": "start", "title": "Put it on the plate",
+      "summary": "The model has to stand inside the plate that is drawn below it, on a side that is wide and flat. A part that hangs over the edge cannot be printed.",
+      "safety": "Inspect",
+      "scope": "The drawing shows the size your printer has in Alloy. Clips, tools or an old print on the real plate are not in it.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/build-plate-boundary-v1.webp",
+      "keywords": ["arrange", "plate", "rotate", "turn", "scale", "size", "fit", "move"],
+      "steps": [
+        "Tap Prepare to turn, tilt or resize the model. Best side down finds the side that needs the least support.",
+        "With several parts, tap Arrange parts to spread them over the plate.",
+        "On a P1S, leave the front left corner of the plate free: the printer cannot print there.",
+        "Undo takes back any step, and History goes back further."
+      ]
+    },
+    {
+      "id": "start-recipe", "kind": "start", "title": "Match the recipe to your printer",
+      "summary": "The recipe tells the printer how hot, how fast and how thick to print. It only works when it names the printer, nozzle, plate and filament that are really there.",
+      "safety": "Review",
+      "scope": "The recipes that come with Alloy are for planning and are not approved for printing yet.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/material-feed-route-v1.webp",
+      "keywords": ["recipe", "profile", "settings", "material", "nozzle", "plate", "temperature"],
+      "steps": [
+        "Open the recipe with Layers, Material or Supports beside the model.",
+        "Compare the material with the label on your spool, and the build plate with the one on the printer.",
+        "If the recipe asks for a plate temperature, type the one on the filament's label.",
+        "Slice again after every change."
+      ]
+    },
+    {
+      "id": "start-inspect", "kind": "start", "title": "Look through the layers",
+      "summary": "After slicing you see every line the printer would lay. A minute here can save hours at the printer.",
+      "safety": "Inspect",
+      "scope": "A good picture does not promise a good print. The printer, the filament and the plate have their say too.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/first-layer-hotend-v1.webp",
+      "keywords": ["slice", "layers", "preview", "paths", "slider", "check"],
+      "steps": [
+        "Start with the first layer. It should be wide, whole and flat on the plate.",
+        "Move the slider up and look for lines that start in the air. They need support, or another side down.",
+        "Look at thin walls and small text. What is thinner than one line is left out.",
+        "Open Print plan, under More, for the time, the filament and what the file leaves out."
+      ]
+    },
+    {
+      "id": "start-material", "kind": "start", "title": "Choose a material",
+      "summary": "PLA is the easiest to start with. PETG is tougher and strings more. TPU bends and has to be fed straight from the holder. PVA is for supports that dissolve in water, and it has to be dry.",
+      "safety": "Review",
+      "scope": "What Bambu Lab says a printer takes is about the printer. It does not mean that Alloy may send a print to it.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/material-feed-route-v1.webp",
+      "keywords": ["pla", "petg", "tpu", "pva", "spool", "filament", "ams lite", "which material"],
+      "steps": [
+        "Open Learn, then Materials, to see what your printer takes and what it does not.",
+        "Read the spool's label: the material, 1.75 mm, and its temperatures.",
+        "Choose the same material in the recipe.",
+        "Do not print from a spool that is tangled, or that you know nothing about."
+      ]
+    },
+    {
+      "id": "start-stop", "kind": "start", "title": "Know when to stop",
+      "summary": "Some things are never a matter of settings: smoke, a burnt smell, grinding, a part knocking against the nozzle, a damaged cable, or molten plastic where it should not be.",
+      "safety": "Hard stop",
+      "scope": "Alloy has no instructions for repairing electrics or hot parts, on purpose.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["stop", "emergency", "smoke", "burning", "smell", "fire", "cable", "leak", "danger"],
+      "steps": [
+        "Stop the print at the printer, or switch it off at the wall, if you can do that safely.",
+        "Keep your hands away from hot and moving parts.",
+        "Stay with the printer until it has cooled down.",
+        "Ask the printer maker's support before you use it again."
+      ]
+    },
     {
       "id": "first-layer", "kind": "cheatsheet", "title": "The first layer",
-      "summary": "The first layer is the foundation of the print. A clean, even line that stays attached is a good sign—not a guarantee for the rest of the job.",
-      "safety": "Observe", "scope": "Visual teaching aid only; it cannot diagnose your plate, nozzle or filament.",
-      "source": "Alloy original illustration · learning contract v1", "artwork": "learn/first-layer-hotend-v1.webp",
-      "keywords": ["adhesion", "plate", "nozzle", "first layer", "sticks"],
-      "steps": ["Before starting, confirm the selected plate and material match the physical setup.", "Watch the first layer without touching hot or moving parts.", "If lines lift, bunch up, or the nozzle collides, stop and use the symptom guide."]
+      "summary": "Everything stands on the first layer. Good lines are slightly flat, touch each other and stay where they are laid. Round lines that lie apart were laid too high; lines that are almost see-through, with ridges between them, too low.",
+      "safety": "Observe",
+      "scope": "Do not touch the nozzle or the plate while they are hot or moving.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/first-layer-hotend-v1.webp",
+      "keywords": ["adhesion", "sticks", "stick", "plate", "nozzle", "first layer", "clean", "wash"],
+      "steps": [
+        "Wash the plate with warm water and dish soap when it is cold, dry it, and do not touch it with your fingers afterwards.",
+        "Check that the plate in the recipe is the one on the printer.",
+        "Watch the first layer from beginning to end, without reaching in.",
+        "Stop if lines come loose, gather at the nozzle, or the nozzle scrapes."
+      ]
     },
     {
-      "id": "materials-basics", "kind": "cheatsheet", "title": "Material, spool and feed route",
-      "summary": "Material is not the whole setup. Filament diameter, spool condition, feed route, nozzle, plate and profile must agree.",
-      "safety": "Review", "scope": "Compatibility labels describe Bambu-published capability. They do not qualify an Alloy direct-send job.",
-      "source": "Bambu Lab product/filament guidance reviewed in Alloy audit · 2026-09-28", "artwork": "learn/material-feed-route-v1.webp",
-      "keywords": ["pla", "petg", "tpu", "pva", "spool", "ams lite", "filament"],
-      "steps": ["Start with the material record for your selected printer, not a generic material name.", "For A1 mini, begin with 1.75 mm filament on the external holder/direct path unless the selected route says otherwise.", "Unknown, damp, tangled, near-empty, or route-incompatible spools are not direct-send ready."]
+      "id": "materials-basics", "kind": "cheatsheet", "title": "Material, spool and feeding",
+      "summary": "The right material can still fail on the wrong way in. Soft TPU jams in an AMS lite, damp filament bubbles, and some spools do not fit or turn.",
+      "safety": "Review",
+      "scope": "An unknown, damp, tangled or almost empty spool is not ready for a long print.",
+      "source": "Bambu Lab's product and filament guides, read 28 September 2026", "artwork": "learn/material-feed-route-v1.webp",
+      "keywords": ["pla", "petg", "tpu", "pva", "spool", "holder", "ams", "ams lite", "filament", "damp", "dry"],
+      "steps": [
+        "Look up your material under Materials, for your printer.",
+        "Use 1.75 mm filament. On an A1 mini, start with the spool on its holder.",
+        "Feed TPU from the holder, never through the AMS lite. PVA may go through it only while it is dry.",
+        "Keep filament dry: in its bag, or in a box with drying beads."
+      ]
     },
     {
-      "id": "layers-and-toolpath", "kind": "cheatsheet", "title": "Layers, walls, infill and G-code",
-      "summary": "A slicer turns a model into layers and motion. Walls shape the outside; infill supports the inside; G-code/toolpaths tell a machine how to move.",
-      "safety": "Inspect", "scope": "Toolpath review can reveal obvious issues but cannot prove a successful physical print.",
-      "source": "Alloy learning contract v1 · reviewed 2026-09-28", "artwork": "",
-      "keywords": ["layers", "wall", "infill", "g-code", "slice", "support", "brim"],
-      "steps": ["Inspect layer 1 first, then bridges, thin features and highlighted warnings.", "Use supports only where the selected profile can represent them, and lay the part on a wide flat side, because Alloy's offline engine prints no brim; Alloy support output is not direct-send qualified.", "Export can be available even when direct print remains locked."]
-    },
-    {"id":"concept-model","kind":"cheatsheet","title":"Model and build plate","summary":"A model is the shape; the build plate is where its first layer begins.","safety":"Review","scope":"A visible model is not proof it fits the selected printer.","source":"Alloy learning contract v1","artwork":"learn/build-plate-boundary-v1.webp","keywords":["model","plate","size","bounds"],"steps":["Check the model size.","Keep every part inside the highlighted printable area.","Use Undo after moving or arranging a part."]},
-    {"id":"concept-nozzle","kind":"cheatsheet","title":"Nozzle","summary":"The nozzle is the heated tip that places filament. Its size changes what a recipe can safely plan.","safety":"Observe","scope":"Do not touch a nozzle or plate while hot or moving.","source":"Alloy learning contract v1","artwork":"","keywords":["nozzle","hotend","0.4","size"],"steps":["Confirm the selected nozzle size.","Use a matching profile.","Let the printer cool before any physical inspection."]},
-    {"id":"concept-profile","kind":"cheatsheet","title":"Profile","summary":"A profile is a documented agreement between printer, nozzle, plate, material and quality settings.","safety":"Review","scope":"An imported or selected profile is not an Alloy print qualification.","source":"Alloy learning contract v1","artwork":"","keywords":["profile","recipe","settings"],"steps":["Match the profile to the real setup.","Review amber items.","Re-slice after changing a recipe."]},
-    {"id":"concept-walls","kind":"cheatsheet","title":"Walls","summary":"Walls are the solid outer shells of a print. They are different from the pattern inside.","safety":"Inspect","scope":"Strength depends on shape, material and orientation as well as walls.","source":"Alloy learning contract v1","artwork":"","keywords":["walls","shell","strength"],"steps":["Change wall count only in Recipe.","Re-slice.","Compare the revised estimate."]},
-    {"id":"concept-infill","kind":"cheatsheet","title":"Infill","summary":"Infill is the pattern inside a part. More is not automatically better or stronger.","safety":"Review","scope":"Estimate changes are planning values, not measurements.","source":"Alloy learning contract v1","artwork":"","keywords":["infill","inside","strength"],"steps":["Choose a documented recipe.","Compare time and material estimates.","Inspect thin walls separately."]},
-    {"id":"concept-orientation","kind":"cheatsheet","title":"Orientation","summary":"Which side faces the plate can change strength direction, finish and support need.","safety":"Review","scope":"A suggested orientation needs user review; Alloy does not guarantee success.","source":"Alloy learning contract v1","artwork":"","keywords":["orientation","rotate","support"],"steps":["Try the suggested orientation.","Review the plate and overhangs.","Re-slice after accepting it."]},
-    {"id":"concept-brim","kind":"cheatsheet","title":"Brim","summary":"A brim is extra first-layer material around a part that can help it remain attached.","safety":"Review","scope":"Use only when the selected profile represents it and remove it after cooling.","source":"Alloy learning contract v1","artwork":"","keywords":["brim","adhesion","edge"],"steps":["Alloy's offline engine prints no brim, so lay the part on a wide flat side instead.","For a file from another slicer, look at the brim in its first layer.","Wait for cooling before removal."]},
-    {"id":"concept-supports","kind":"cheatsheet","title":"Supports","summary":"Supports are temporary scaffolding below difficult areas. They use material and can affect surface finish.","safety":"Review","scope":"Alloy support output is not direct-send qualified until its separate parity gate passes.","source":"Alloy support safety contract v1","artwork":"learn/support-styles-v1.webp","keywords":["supports","overhang","scaffold"],"steps":["Review the overhang.","Treat the support warning as a blocker for direct send.","Inspect the preview before export."]},
-    {"id":"concept-estimates","kind":"cheatsheet","title":"Estimates and cleanup","summary":"Model material, supports, purge, priming and waste are different quantities. Unknown values stay unknown.","safety":"Review","scope":"Remaining spool is an estimate unless fresh telemetry or a user measurement says otherwise.","source":"Alloy learning contract v1","artwork":"","keywords":["estimate","filament","purge","time"],"steps":["Read each estimate label.","Keep a material reserve.","Do not treat an estimate as a guarantee."]},
-    {
-      "id": "symptom-not-sticking", "kind": "troubleshoot", "title": "Nothing sticks to the plate",
-      "summary": "Symptom: early lines lift, drag, or gather at the nozzle. Likely causes include plate condition, setup mismatch, or filament condition; Alloy cannot identify which one remotely.",
-      "safety": "Stop if collision", "scope": "Use only reversible observations. Do not touch the nozzle, plate, or moving axes while hot or active.",
-      "source": "Alloy troubleshooting contract v1 · official support escalation required for persistent faults", "artwork": "learn/first-layer-adhesion-v1.webp",
-      "keywords": ["not sticking", "adhesion", "lifting", "first layer", "dragging"],
-      "steps": ["If the nozzle is colliding or the print is loose near moving parts, cancel only if it is safe to reach the printer.", "After the machine is cool and idle, compare the physical plate, material and selected profile; do not silently continue with a mismatch.", "Save the job details and use current Bambu support guidance if the symptom continues."]
+      "id": "layers-and-toolpath", "kind": "cheatsheet", "title": "Layers, walls and infill",
+      "summary": "A slicer cuts the model into thin layers and draws the way of the nozzle through each. Walls are the skin. Infill is the grid inside. The file with all these moves is called G-code.",
+      "safety": "Inspect",
+      "scope": "You can always save a file to look at, also while printing stays locked.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["layers", "wall", "walls", "infill", "g-code", "gcode", "slice", "support", "brim", "basics"],
+      "steps": [
+        "Thinner layers, like 0.12 mm, look smoother and take longer. 0.2 mm is a good start.",
+        "More walls make a part stronger than more infill does.",
+        "Lay the part on a wide flat side. This version prints no brim to hold a narrow one.",
+        "Look at the first layer, then at bridges and thin places, before you save the file."
+      ]
     },
     {
-      "id": "symptom-stringing", "kind": "troubleshoot", "title": "Stringing, blobs or rough surfaces",
-      "summary": "Symptom: fine threads, blobs or uneven surfaces. Material condition and recipe choices can contribute, but a symptom is not a remote diagnosis.",
-      "safety": "Review", "scope": "Do not change temperatures or machine hardware based on a generic card. Use a reviewed recipe and manufacturer guidance.",
-      "source": "Alloy troubleshooting contract v1 · official material guidance", "artwork": "",
-      "keywords": ["stringing", "blobs", "rough", "wet filament", "surface"],
-      "steps": ["Record the selected material, nozzle, plate, profile and visible symptom.", "Check the spool for the state you can safely observe: label, feed route, tangles and moisture/storage history.", "Use the filament maker’s current recommendations or Bambu support for persistent results."]
+      "id": "concept-model", "kind": "cheatsheet", "title": "Model and plate",
+      "summary": "The model is the shape. The plate is the heated surface it is printed on, drawn below the model in its real size.",
+      "safety": "Review",
+      "scope": "The plate has the size of the printer you chose. Another printer has another plate.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/build-plate-boundary-v1.webp",
+      "keywords": ["model", "plate", "size", "bed", "dimensions"],
+      "steps": [
+        "Read the model's size below the view.",
+        "Keep every part inside the edges of the plate.",
+        "Use Undo if a move or a turn goes wrong."
+      ]
     },
     {
-      "id": "universal-hard-stop", "kind": "troubleshoot", "title": "Stop and supervise the printer",
-      "summary": "Smoke, burning smell, grinding/collision, loose wires, damaged cables, a leaking hotend, or a loose print near moving parts need immediate human attention—not an app tutorial.",
-      "safety": "Hard stop", "scope": "Do not dismantle hot parts, work on mains power, force moving axes, bypass protection, or update firmware from this guide.",
-      "source": "Alloy safety boundary · follow current manufacturer safety/support guidance", "artwork": "",
-      "keywords": ["smoke", "burning", "collision", "grinding", "leak", "emergency", "hotend"],
-      "steps": ["Stop and supervise the printer; use its normal cancel/emergency procedure only if it is safe to reach.", "Do not continue through troubleshooting while heat, power or moving hardware is unsafe.", "Save non-secret job details, then use current manufacturer support or qualified service."]
+      "id": "concept-nozzle", "kind": "cheatsheet", "title": "Nozzle",
+      "summary": "The nozzle is the hot metal tip that lays down the plastic. Most printers come with a hole of 0.4 mm. A smaller one draws finer, a larger one prints faster.",
+      "safety": "Observe",
+      "scope": "Let the printer cool down before you go near the nozzle. It is over 200 °C while printing.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["nozzle", "hotend", "0.4", "size", "tip"],
+      "steps": [
+        "Check the size of the nozzle in your printer. It is often engraved on it.",
+        "Choose a recipe for the same size.",
+        "Filament with fibres or glitter wears out a brass nozzle; it needs a hardened one."
+      ]
     },
     {
-      "id": "connection-not-confirmed", "kind": "troubleshoot", "title": "Printer state is not confirmed",
-      "summary": "A network request is not proof that a printer received or acted on it. Stale or missing telemetry means Alloy must not claim a job is running.",
-      "safety": "Hard stop", "scope": "Alloy never bypasses certificate, recovery, native-engine, profile or physical-printer gates.",
-      "source": "Alloy transport safety contract v1 · reviewed 2026-09-28", "artwork": "learn/printer-phone-recovery-v1.webp",
-      "keywords": ["offline", "pairing", "send", "connection", "telemetry", "certificate"],
-      "steps": ["Treat the printer’s physical panel and current official app as the source of truth when telemetry is stale.", "Do not retry by removing certificate or readiness safeguards.", "Review the saved job record and reconnect only through the normal pairing path."]
+      "id": "concept-profile", "kind": "cheatsheet", "title": "Profile and recipe",
+      "summary": "A profile holds what fits one printer and one material: temperatures, speeds and cooling. The recipe is the profile with your own changes.",
+      "safety": "Review",
+      "scope": "A profile is a good starting point. It does not mean that a print with it has been tested.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["profile", "recipe", "settings", "preset", "bambu studio"],
+      "steps": [
+        "Choose the profile of your printer, in the menu under Printer profile.",
+        "Choose the material in the recipe. Your layers, infill, walls, supports and plate stay as they are.",
+        "You can bring in a profile from Bambu Studio with Import a Bambu profile.",
+        "Slice again after a change."
+      ]
     },
-    {"id":"symptom-warping","kind":"troubleshoot","title":"Corners lift or the part warps","summary":"Symptom: edges lift from the plate. Plate condition, geometry, material and ambient conditions can contribute.","safety":"Review","scope":"Do not add an enclosure or change heat settings from generic advice.","source":"Alloy troubleshooting contract v1","artwork":"learn/first-layer-symptoms-v1.webp","visual_note":"Visual guide only—not a remote diagnosis. Bottom right shows a curling edge.","keywords":["warping","corner","lifting","crack"],"steps":["If a loose part risks contact, stop and supervise.","Review plate, material and profile identity after cooling.","Use current manufacturer guidance for a controlled retry."]},
-    {"id":"symptom-under-extrusion","kind":"troubleshoot","title":"Gaps or weak-looking lines","summary":"Symptom: missing lines or gaps. Feed resistance, material condition and nozzle state are possible causes.","safety":"Hard stop","scope":"Do not pull filament through a powered feeder or open a hot assembly.","source":"Alloy troubleshooting contract v1","artwork":"","keywords":["under extrusion","gaps","clog","feed"],"steps":["Stop if grinding or a collision is present.","Record material and feed-route details.","Use current printer and filament guidance."]},
-    {"id":"symptom-layer-shift","kind":"troubleshoot","title":"Layers are misaligned","summary":"Symptom: upper layers move sideways. An obstruction or collision needs a stop-and-check path.","safety":"Hard stop","scope":"Never force axes by hand or continue an uncertain collision.","source":"Alloy troubleshooting contract v1","artwork":"","keywords":["layer shift","collision","axis","grinding"],"steps":["Stop and supervise if the printer is active.","Do not force moving hardware.","Save evidence and use official support guidance."]},
-    {"id":"symptom-spaghetti","kind":"troubleshoot","title":"Detached print or spaghetti","summary":"Symptom: printed material is no longer attached and may enter the moving toolhead area.","safety":"Hard stop","scope":"A detached print needs human supervision; the app cannot assess the physical hazard remotely.","source":"Alloy troubleshooting contract v1","artwork":"","keywords":["spaghetti","detached","loose print"],"steps":["Cancel only if normal controls are safe to reach.","Do not touch hot or moving parts.","Save a photo and review the first layer."]},
-    {"id":"symptom-feed-route","kind":"troubleshoot","title":"Spool, tangle or feed-route problem","summary":"Symptom: filament does not move as expected. A spool label alone cannot prove compatibility or condition.","safety":"Review","scope":"TPU and AMS-lite compatibility must come from the exact material record.","source":"Alloy A1 mini material contract v1","artwork":"learn/material-feed-route-v1.webp","keywords":["spool","tangle","ams lite","runout","tpu"],"steps":["Confirm the selected material and route.","Inspect only when the printer is cool and idle.","Use manufacturer guidance for persistent feed issues."]},
-    {"id":"symptom-temperature","kind":"troubleshoot","title":"Temperature warning or unexpected heat","summary":"A temperature label is profile data, not proof that the machine is safe to touch.","safety":"Hard stop","scope":"Burning smell, smoke, damaged wiring or leaking material requires manufacturer support or qualified service.","source":"Alloy safety boundary v1","artwork":"","keywords":["temperature","hot","smell","smoke","leak"],"steps":["Stop and supervise if it is safe.","Do not dismantle hot or electrical parts.","Use current manufacturer safety guidance."]},
-    {"id":"hard-stop-damaged-cable","kind":"troubleshoot","title":"Loose wire or damaged cable","summary":"Do not treat damaged wiring as a tuning problem.","safety":"Hard stop","scope":"No in-app repair procedure is provided for electrical parts.","source":"Alloy safety boundary v1","artwork":"","keywords":["wire","cable","electric"],"steps":["Stop using the printer if safe.","Do not bypass protection.","Contact current manufacturer support or qualified service."]},
-    {"id":"hard-stop-leaking-hotend","kind":"troubleshoot","title":"Leaking hotend or molten material","summary":"Molten material outside its normal path can damage hardware and needs a safe stop path.","safety":"Hard stop","scope":"Do not pull, scrape or dismantle hot components.","source":"Alloy safety boundary v1","artwork":"","keywords":["leak","hotend","molten"],"steps":["Stop and supervise if safe.","Keep clear of hot moving parts.","Use manufacturer service guidance."]},
-    {"id":"hard-stop-recovery","kind":"troubleshoot","title":"An interrupted job needs review","summary":"An unknown upload or interrupted print must not be retried automatically.","safety":"Hard stop","scope":"Alloy recovery locks remain in effect until fresh state is reviewed.","source":"Alloy transport safety contract v1","artwork":"","keywords":["recovery","interrupted","retry","upload"],"steps":["Check the physical printer state.","Review the saved job record.","Reconnect only through the normal path."]},
-    {"id":"hard-stop-unknown-material","kind":"troubleshoot","title":"Unknown or incompatible material","summary":"A material name without a matching route and profile is not direct-send ready.","safety":"Hard stop","scope":"A1 mini not-recommended classes remain blocked from direct send.","source":"Alloy A1 mini material contract v1","artwork":"","keywords":["unknown material","abs","asa","pc","carbon fiber"],"steps":["Do not prepare a direct job.","Choose a documented compatible material.","Keep the job as inspect/export only until qualified."]},
-    {"id":"symptom-first-layer-gaps","kind":"troubleshoot","title":"First-layer lines have gaps","summary":"Symptom: the first layer has separated lines or uncovered patches. Treat it as a setup review, not proof of one cause.","safety":"Review","scope":"Do not reach into the printer or tune hardware while it is active.","source":"Alloy troubleshooting contract v1 · reviewed 2026-09-29","artwork":"learn/first-layer-symptoms-v1.webp","visual_note":"Visual guide only—not a remote diagnosis. Top right shows separated lines; top left is the even comparison.","keywords":["first layer gaps","thin first layer","lines apart","adhesion"],"steps":["Watch from a safe distance and stop if the part drags or collides.","After cooling, compare the selected plate, nozzle, material and recipe with the real setup.","Keep the result as evidence and use current manufacturer guidance for a controlled retry."]},
-    {"id":"symptom-first-layer-bunched","kind":"troubleshoot","title":"First-layer material bunches at the nozzle","summary":"Symptom: material gathers or follows the nozzle instead of forming an even line. A loose moving print needs supervision.","safety":"Hard stop","scope":"Do not remove material near a hot nozzle or moving axes.","source":"Alloy troubleshooting contract v1 · reviewed 2026-09-29","artwork":"learn/first-layer-symptoms-v1.webp","visual_note":"Visual guide only—not a remote diagnosis. Bottom left shows material gathering at the nozzle.","keywords":["bunched filament","nozzle drag","first layer","blob"],"steps":["Cancel only through normal controls if it is safe to reach them.","Let the printer cool before any approved plate or material observation.","Review the first-layer preview and official support guidance before retrying."]},
-    {"id":"symptom-bridge-droop","kind":"troubleshoot","title":"Bridges sag or droop","summary":"Symptom: material spanning an open gap hangs below the intended shape. Geometry, material and recipe can all contribute.","safety":"Review","scope":"Do not treat an export preview as a strength guarantee.","source":"Alloy troubleshooting contract v1 · reviewed 2026-09-29","artwork":"learn/support-styles-v1.webp","keywords":["bridge","droop","sag","overhang"],"steps":["Inspect the bridge and layer preview before changing the model.","Record the selected material and profile.","Use a reviewed orientation or manufacturer recipe guidance for the next attempt."]},
-    {"id":"symptom-surface-seam","kind":"troubleshoot","title":"A seam or scar appears on the surface","summary":"Symptom: a visible vertical line or small surface mark appears where a layer begins or ends. It is a finish question, not a safety diagnosis.","safety":"Inspect","scope":"Do not change unknown machine settings while a print is running.","source":"Alloy troubleshooting contract v1 · reviewed 2026-09-29","artwork":"","keywords":["seam","scar","surface line","finish"],"steps":["Compare the visible mark with the layer preview.","Record orientation and surface choice.","Adjust only a reviewed recipe and re-slice for a later attempt."]},
-    {"id":"symptom-noisy-motion","kind":"troubleshoot","title":"Unexpected grinding or noisy motion","summary":"Symptom: movement sounds rough, blocked or different from normal. Noise plus a collision risk needs an immediate stop path.","safety":"Hard stop","scope":"Never force axes, belts or the toolhead by hand.","source":"Alloy safety boundary v1 · reviewed 2026-09-29","artwork":"","keywords":["noise","grinding","rattle","motion","belt"],"steps":["Stop and supervise if it is safe.","Do not force moving hardware or continue a suspected collision.","Save non-secret details and use current manufacturer service guidance."]},
-    {"id":"symptom-out-of-bounds","kind":"troubleshoot","title":"The model does not fit the printable area","summary":"Symptom: a model or part extends beyond the selected plate boundary. A smaller machine profile cannot be solved by ignoring the boundary.","safety":"Review","scope":"The displayed profile must match the physical printer and plate.","source":"Alloy geometry safety contract v1 · reviewed 2026-09-29","artwork":"","keywords":["does not fit","out of bounds","plate","too large"],"steps":["Confirm the selected printer profile and plate.","Move, split or scale the model deliberately.","On a P1S, leave the front left corner of the plate free too: the printer cannot print there.","Re-check every part boundary before slicing."]},
-    {"id":"symptom-runout","kind":"troubleshoot","title":"The spool is nearly empty or material ran out","summary":"Symptom: the available spool amount is uncertain or the printer reports a runout. A remaining-material estimate is not a measurement.","safety":"Review","scope":"Do not assume a substitution spool has the same recipe or feed-route compatibility.","source":"Alloy material safety contract v1 · reviewed 2026-09-29","artwork":"learn/material-feed-route-v1.webp","keywords":["runout","empty spool","near empty","filament left"],"steps":["Treat the physical spool and printer state as the source of truth.","Confirm material, route and profile before any replacement.","Keep direct send unavailable when the resulting job state is uncertain."]},
-    {"id":"symptom-moisture","kind":"troubleshoot","title":"The spool may be damp or poorly stored","summary":"Symptom: a material history suggests moisture or storage uncertainty. Alloy cannot determine moisture from a name or a picture.","safety":"Review","scope":"Use the material maker's current drying and storage guidance; do not improvise hot handling.","source":"Alloy material safety contract v1 · reviewed 2026-09-29","artwork":"learn/material-feed-route-v1.webp","keywords":["wet filament","moisture","storage","popping"],"steps":["Record the material and storage history you know.","Review the exact manufacturer's guidance.","Keep the setup as inspect/export only if its condition is unknown."]},
-    {"id":"symptom-plate-residue","kind":"troubleshoot","title":"The plate has residue or an uncertain surface","summary":"Symptom: the build surface looks marked, oily or unknown. A plate label alone does not prove it is ready for the selected recipe.","safety":"Review","scope":"Use only current printer-maker cleaning guidance after the printer is cool and idle.","source":"Alloy first-layer safety contract v1 · reviewed 2026-09-29","artwork":"learn/first-layer-hotend-v1.webp","keywords":["dirty plate","residue","oil","plate surface"],"steps":["Wait until the machine is cool and idle.","Compare the physical plate with the selected plate label.","Follow current manufacturer-approved preparation guidance."]},
-    {"id":"symptom-export-rejected","kind":"troubleshoot","title":"An exported job is rejected","summary":"Symptom: a receiving app or tool does not accept an exported artifact. Generic sharing is not Bambu Handy compatibility evidence.","safety":"Hard stop","scope":"Do not rename, modify or force an unknown printer package into a send flow.","source":"Alloy artifact boundary v1 · reviewed 2026-09-29","artwork":"learn/printer-phone-recovery-v1.webp","keywords":["export rejected","share","gcode 3mf","bambu handy"],"steps":["Keep the original artifact and its hash.","Review package validation and recipient requirements.","Do not claim recipient acceptance until it is independently verified."]},
-    {"id":"symptom-printer-busy","kind":"troubleshoot","title":"The printer is busy or state is unclear","summary":"Symptom: the printer reports a current job, preparation state or stale status. The app must not start a second job from a local assumption.","safety":"Hard stop","scope":"Fresh authenticated telemetry is required before any future send path can proceed.","source":"Alloy transport safety contract v1 · reviewed 2026-09-29","artwork":"learn/printer-phone-recovery-v1.webp","keywords":["printer busy","already printing","state unknown","telemetry"],"steps":["Check the printer's physical panel first.","Wait for fresh state through the normal pairing path.","Do not retry a start request while state is unconfirmed."]},
-    {"id":"symptom-app-interrupted","kind":"troubleshoot","title":"Alloy closed during a slice or job","summary":"Symptom: the app was interrupted while preparing or observing a job. A restart must surface recovery review, never silently continue.","safety":"Hard stop","scope":"Recovery is review-only until fresh state and artifact identity are available.","source":"Alloy recovery safety contract v1 · reviewed 2026-09-29","artwork":"learn/printer-phone-recovery-v1.webp","keywords":["app closed","interrupted","recovery required","restart"],"steps":["Reopen Alloy and read the recovery record.","Check the physical printer state before any further action.","Do not accept automatic retry or resume for an unknown transaction."]},
     {
-        "id": "faq-import-printable",
-        "kind": "faq",
-        "title": "Can I print it just because it imported?",
-        "summary": "No. Import confirms Alloy could read enough geometry to display the model; it does not establish that the model is manifold, correctly scaled, within the selected printer’s envelope, or safe to print.",
-        "safety": "Review",
-        "scope": "Treat import, slicing, export and physical-print approval as separate stages.",
-        "source": "Alloy first-release workflow contract v1",
-        "artwork": "learn/build-plate-boundary-v1.webp",
-        "keywords": [
-          "faq",
-          "beginner"
-        ],
-        "steps": [
-          "Review dimensions and mesh warnings.",
-          "Choose the exact printer and plate before arranging.",
-          "Inspect the slice and any warnings before export."
-        ]
-      },
+      "id": "concept-walls", "kind": "cheatsheet", "title": "Walls",
+      "summary": "Walls are the closed lines around every layer. They carry most of the load, and they are what you see.",
+      "safety": "Inspect",
+      "scope": "Strength also depends on the shape, the material and the way the part lies on the plate.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["walls", "shell", "perimeter", "strength", "strong"],
+      "steps": [
+        "Two walls are fine for things to look at.",
+        "Use three or four for hooks, brackets and anything that is pulled or screwed.",
+        "Change them in the recipe, slice again, and compare the time."
+      ]
+    },
     {
-        "id": "faq-stl-3mf",
-        "kind": "faq",
-        "title": "What is the difference between STL and 3MF?",
-        "summary": "STL generally carries surface geometry. 3MF can carry richer project information such as multiple objects or settings, depending on how it was authored. Neither extension proves that its contents or embedded settings are correct.",
-        "safety": "Inspect",
-        "scope": "Imported project data may be incomplete or incompatible; the selected Alloy setup remains the source for planning.",
-        "source": "Alloy supported-import guidance v1",
-        "artwork": "",
-        "keywords": [
-          "faq",
-          "beginner"
-        ],
-        "steps": [
-          "Confirm the object count and dimensions after import.",
-          "Review 3MF plates and settings instead of assuming they transferred correctly.",
-          "Keep the original file for revisions."
-        ]
-      },
+      "id": "concept-infill", "kind": "cheatsheet", "title": "Infill",
+      "summary": "Infill is the grid inside the part. It holds up the top and keeps the walls from bending in. More of it costs time and filament, and adds less strength than one more wall.",
+      "safety": "Review",
+      "scope": "Times and weights are estimates.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["infill", "inside", "strength", "strong", "hollow", "grid", "gaps in the top"],
+      "steps": [
+        "15 % is enough for most things.",
+        "Use 25 to 40 % for parts that carry a load, together with more walls.",
+        "If a flat top shows dents or gaps, add infill or one more solid layer at the top.",
+        "Slice again and compare the filament under Print plan."
+      ]
+    },
     {
-        "id": "faq-slicing",
-        "kind": "faq",
-        "title": "What does slicing do?",
-        "summary": "A slicer converts the arranged model and selected recipe into layer-by-layer toolpaths. Preview helps you inspect those paths; it cannot predict every machine, material or environment failure.",
-        "safety": "Inspect",
-        "scope": "Native engine and profile parity are still being qualified; a generated preview is not a print guarantee.",
-        "source": "Alloy slice-review boundary v1",
-        "artwork": "learn/first-layer-hotend-v1.webp",
-        "keywords": [
-          "faq",
-          "beginner"
-        ],
-        "steps": [
-          "Check the first layer and later layers in preview.",
-          "Review supports, thin features, warnings and estimates.",
-          "Do not send a job while its qualification gate is closed."
-        ]
-      },
+      "id": "concept-orientation", "kind": "cheatsheet", "title": "Which side goes down",
+      "summary": "A print is weakest between its layers, like wood along the grain. The side that lies on the plate also decides how much support you need and which face looks best.",
+      "safety": "Review",
+      "scope": "Best side down looks at supports only. It does not know where your part is loaded.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["orientation", "rotate", "turn", "side", "strength", "support"],
+      "steps": [
+        "Put a wide flat side down.",
+        "Turn hooks and levers so that the force runs along the layers and does not pull them apart.",
+        "Try Best side down, under Prepare, and look at the result.",
+        "Slice both ways and compare the time and the supports."
+      ]
+    },
     {
-        "id": "faq-estimates",
-        "kind": "faq",
-        "title": "How accurate are time and filament estimates?",
-        "summary": "Treat them as planning estimates. Real use can differ because of purge and cleaning, supports, calibration, motion limits, temperature behavior and the actual profile. Unknown values should remain unknown, not be presented as measured facts.",
-        "safety": "Review",
-        "scope": "Do not use estimates alone to decide that a spool or printer is ready.",
-        "source": "Alloy estimate disclosure v1",
-        "artwork": "",
-        "keywords": [
-          "faq",
-          "beginner"
-        ],
-        "steps": [
-          "Check whether supports and purge are included in the reported value.",
-          "Leave margin for waste and failed starts.",
-          "Compare estimates with observed results only after a supervised print."
-        ]
-      },
+      "id": "concept-brim", "kind": "cheatsheet", "title": "Brim",
+      "summary": "A brim is a thin flat collar around the first layer. It holds down narrow parts and corners that want to lift, and is peeled off afterwards.",
+      "safety": "Review",
+      "scope": "The edge of a brim is thin and can be sharp.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["brim", "adhesion", "edge", "collar", "lifting"],
+      "steps": [
+        "This version of Alloy prints no brim. Lay the part on a wide flat side instead.",
+        "In a file from another slicer, look at the first layer to see whether it has one.",
+        "Let the plate cool down before you peel a brim off."
+      ]
+    },
     {
-        "id": "faq-supports",
-        "kind": "faq",
-        "title": "When should I use supports?",
-        "summary": "Supports hold up geometry that cannot be printed reliably over open space. They consume material and time and may affect surface quality; tree and standard supports behave differently.",
-        "safety": "Inspect",
-        "scope": "Support generation and Bambu-specific parity are not yet qualified for physical production use.",
-        "source": "Alloy support-planning boundary v1",
-        "artwork": "learn/support-styles-v1.webp",
-        "keywords": [
-          "faq",
-          "beginner"
-        ],
-        "steps": [
-          "Inspect unsupported overhangs in the preview.",
-          "Compare supported and support-free orientations.",
-          "Keep generated supports review-only until the support gate passes."
-        ]
-      },
+      "id": "concept-supports", "kind": "cheatsheet", "title": "Supports",
+      "summary": "The printer cannot lay plastic in the air. Supports are thin columns below places that hang over. You break them off afterwards, and they leave a rougher surface.",
+      "safety": "Review",
+      "scope": "Supports made by Alloy are not approved for printing yet. They are there to look at and to plan with.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/support-styles-v1.webp",
+      "keywords": ["supports", "overhang", "scaffold", "hang", "air", "tree"],
+      "steps": [
+        "Turn the model first. The best support is the one you do not need.",
+        "Slopes steeper than about 45° usually print without support.",
+        "Switch supports on in the recipe, slice, and check in the layers that they stand where they should.",
+        "Let the print cool before you break them off, and mind your eyes."
+      ]
+    },
     {
-        "id": "faq-printer-profile",
-        "kind": "faq",
-        "title": "How do I choose between A1 mini, A1 and P1S?",
-        "summary": "Choose the model that is physically in front of you, then confirm its plate, nozzle and feed route. A1 mini has the smaller build area; never select another printer just to make an oversized object appear to fit.",
-        "safety": "Review",
-        "scope": "A loaded profile is not proof of the printer’s firmware, configuration or physical condition.",
-        "source": "Alloy initial Bambu profile contract v1",
-        "artwork": "learn/build-plate-boundary-v1.webp",
-        "keywords": [
-          "faq",
-          "beginner"
-        ],
-        "steps": [
-          "Read the printer label in the app and compare it with the machine.",
-          "Check the selected plate and build-envelope warnings.",
-          "If the model does not fit, scale or split it only when that change is intended."
-        ]
-      },
+      "id": "concept-estimates", "kind": "cheatsheet", "title": "Time and filament",
+      "summary": "The print plan tells how long a print takes and how much filament it needs. Both are worked out from the lines in the file, not measured.",
+      "safety": "Review",
+      "scope": "An amount in the inventory is only as good as the last time you counted it.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["estimate", "time", "how long", "filament", "weight", "grams", "left"],
+      "steps": [
+        "Add about a tenth to the time for heating up and the first checks of the printer.",
+        "The printer uses a little more filament at the start and for cleaning. Keep some on the spool.",
+        "Weigh the spool if you want to know what is left on it."
+      ]
+    },
     {
-        "id": "faq-spools",
-        "kind": "faq",
-        "title": "Which spool and material should I use?",
-        "summary": "Use the printer’s Materials & compatibility guide to review Bambu-listed material capability, spool form and feed-route notes. A material being listed does not prove that a particular spool fits, is dry, or is qualified for Alloy direct-send.",
-        "safety": "Review",
-        "scope": "A1 mini material/spool records are planning guidance; unknown fit or feed routes must stay blocked.",
-        "source": "Alloy capability-catalog safety contract v1",
-        "artwork": "learn/material-feed-route-v1.webp",
-        "keywords": [
-          "faq",
-          "beginner"
-        ],
-        "steps": [
-          "Identify the exact material and spool form.",
-          "Confirm the feed route and any drying requirement.",
-          "Do not force a spool or route that is not listed for the selected setup."
-        ]
-      },
+      "id": "symptom-not-sticking", "kind": "troubleshoot", "title": "The print does not stick to the plate",
+      "summary": "The first lines come off, curl up or are dragged along. Most often the plate is greasy, or the recipe is for another plate. Sometimes the plate is too cold for the material, or the part stands on a very small foot.",
+      "safety": "Stop if collision",
+      "scope": "If it still does not hold on a clean plate, ask the printer maker's support. Do not touch the nozzle or the plate while they are hot or moving.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/first-layer-adhesion-v1.webp",
+      "keywords": ["not sticking", "does not stick", "adhesion", "loose", "comes off", "lifting", "first layer", "dragging", "won't hold"],
+      "steps": [
+        "If the nozzle hits the print, or the part is loose, stop the print first, when you can reach the controls safely.",
+        "Let the plate cool. Wash it with warm water and dish soap, dry it, and hold it by its edges.",
+        "Check that the build plate in the recipe is the one on the printer, and its temperature the one on the filament's label.",
+        "Run the printer's own levelling before the next print.",
+        "Lay the part on a wider side, or use several small parts that stand well."
+      ]
+    },
     {
-        "id": "faq-send-share",
-        "kind": "faq",
-        "title": "Can Alloy send this directly or open it in Bambu Handy?",
-        "summary": "Not yet as a validated production handoff. Alloy’s direct-send path remains fail-closed while native slicing, job packaging and printer acceptance are being qualified. An export or share action must not be mistaken for Bambu Handy acceptance.",
-        "safety": "Hard stop",
-        "scope": "Direct-send, validated Bambu-ready export and Bambu Handy import require separate completed evidence gates.",
-        "source": "Alloy release gate status v1",
-        "artwork": "learn/printer-phone-recovery-v1.webp",
-        "keywords": [
-          "faq",
-          "beginner"
-        ],
-        "steps": [
-          "Use only the currently available review/export actions.",
-          "Check the current release gate status before relying on an output file.",
-          "Do not bypass the send lock or treat a generic 3MF as a validated printer job."
-        ]
-      },
+      "id": "symptom-stringing", "kind": "troubleshoot", "title": "Strings, hairs or blobs",
+      "summary": "Fine threads hang between the parts of the print, or small blobs sit on the surface. Plastic leaks from the nozzle while it moves. Damp filament is the most common reason; a nozzle that is too hot is the next. PETG and TPU always string a little.",
+      "safety": "Review",
+      "scope": "If blobs come from around the nozzle itself, and not from the tip, stop and read the page about a leak.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["stringing", "strings", "threads", "hairs", "blobs", "spider web", "oozing", "rough", "wet filament", "surface"],
+      "steps": [
+        "Dry the filament the way its maker says, and try again. Crackling or steam at the nozzle means it is damp.",
+        "Check that the material in the recipe is the one on the spool.",
+        "Lower the nozzle temperature by 5 °C and print a small test. Stay inside the range on the label.",
+        "Keep parts close together, so that the nozzle travels less.",
+        "Take off thin hairs by hand, or with a short breath of warm air."
+      ]
+    },
     {
-        "id": "faq-unsafe",
-        "kind": "faq",
-        "title": "What should I do if the printer behaves unexpectedly?",
-        "summary": "Stop and supervise if it is safe to do so. Smoke, unusual odor, collisions, damaged cables, leaking material, or unknown motion state are not problems to solve by blindly changing slicer settings.",
-        "safety": "Hard stop",
-        "scope": "Alloy learning content is not a remote diagnosis or a repair guide for hot, moving or electrical parts.",
-        "source": "Alloy universal safety boundary v1",
-        "artwork": "learn/printer-phone-recovery-v1.webp",
-        "keywords": [
-          "faq",
-          "beginner"
-        ],
-        "steps": [
-          "Use the printer’s physical controls if safe.",
-          "Keep clear of hot and moving parts.",
-          "Follow current manufacturer support guidance."
-        ]
-      }
+      "id": "universal-hard-stop", "kind": "troubleshoot", "title": "Smoke, grinding or a burnt smell",
+      "summary": "Smoke, a burnt smell, grinding, parts hitting each other, a loose wire, a damaged cable, a leak at the hotend or a loose print near moving parts: stop first and look for the cause later.",
+      "safety": "Hard stop",
+      "scope": "Do not take hot parts apart, open anything that carries mains power, push the axes by force, bypass a safety switch or update the firmware because of this.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["smoke", "burning", "burnt", "fire", "smell", "collision", "grinding", "leak", "emergency", "hotend", "danger"],
+      "steps": [
+        "Stop the print at the printer, or switch it off at the wall, only if you can reach it safely. If something burns, leave the room, close the door and call the fire service.",
+        "Do not go on reading or trying things while anything is hot, moving or under power in a way it should not be.",
+        "Stay with the printer until it is cold.",
+        "Write down what the screen says and take a picture, then ask the maker's support or a repair service."
+      ]
+    },
+    {
+      "id": "connection-not-confirmed", "kind": "troubleshoot", "title": "The printer does not answer",
+      "summary": "Alloy asked the printer something and got no answer, or an old one. So it does not know whether the printer is printing. The printer may be off, asleep, or on another Wi-Fi.",
+      "safety": "Hard stop",
+      "scope": "Alloy keeps checking the printer's certificate, also now. Do not try to get around that: it makes sure that Alloy talks to your printer and to nothing else.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/printer-phone-recovery-v1.webp",
+      "keywords": ["offline", "pairing", "connect", "connection", "wifi", "wi-fi", "network", "certificate", "no answer", "send"],
+      "steps": [
+        "Look at the printer's own screen. What it says is right, whatever the app shows.",
+        "Check that the printer is on, and on the same Wi-Fi as this phone.",
+        "Open Printer in the menu and read the last job before you do anything else.",
+        "Connect again in the usual way, with Connect a printer. Do not send the file a second time until you know what the first one did."
+      ]
+    },
+    {
+      "id": "symptom-warping", "kind": "troubleshoot", "title": "Corners lift or the part bends",
+      "summary": "The edges of the print come up from the plate, or the whole part bends like a shell. Plastic shrinks as it cools and pulls its corners up. Large flat parts, sharp corners and draughts make it worse.",
+      "safety": "Review",
+      "scope": "Keep the temperatures inside the range on the filament's label, and do not put a cover over a printer that was not made for one.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/first-layer-symptoms-v1.webp",
+      "visual_note": "Bottom right shows a curling edge. An example, not your printer.",
+      "keywords": ["warping", "warp", "corner", "corners", "lifting", "lift", "curl", "bends", "crack"],
+      "steps": [
+        "If the part gets loose or the nozzle hits it, stop the print.",
+        "Wash the plate when it is cold, and check that the plate in the recipe is the right one.",
+        "Keep the printer away from open windows, fans and air conditioning.",
+        "Turn the part so that a smaller side lies down, or round its corners in the design.",
+        "Let the plate cool before you take the part off."
+      ]
+    },
+    {
+      "id": "symptom-under-extrusion", "kind": "troubleshoot", "title": "Gaps, or thin and weak lines",
+      "summary": "Lines are missing, thin or do not touch each other, and the part breaks easily. Too little plastic arrives: the spool is caught, the filament slips, or the nozzle is partly clogged. A feeder that clicks is a sign of it.",
+      "safety": "Hard stop",
+      "scope": "Do not pull filament out of a feeder that is running, and do not open a hot nozzle.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["under extrusion", "gaps", "thin", "weak", "missing lines", "clog", "clogged", "nozzle clogged", "blocked", "clicking", "click", "feeder", "feed", "jam"],
+      "steps": [
+        "If something grinds or knocks, stop the print.",
+        "See whether the spool turns freely and the filament is not crossed over itself.",
+        "Check that the material and the nozzle temperature in the recipe match the label. Too cold means too little plastic.",
+        "Load the filament again with the printer's own menu, and watch whether it comes out evenly.",
+        "If it does not, follow the printer maker's guide for a clogged nozzle."
+      ]
+    },
+    {
+      "id": "symptom-layer-shift", "kind": "troubleshoot", "title": "Layers are shifted sideways",
+      "summary": "From one height on, everything stands a little to the side, like a pushed stack of paper. The nozzle hit something, or the plate or the head was held up for a moment.",
+      "safety": "Hard stop",
+      "scope": "Never push the axes by force, and do not let a print go on after a knock that you cannot explain.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["layer shift", "shifted", "shift", "sideways", "misaligned", "collision", "axis", "step"],
+      "steps": [
+        "If the printer is still printing, stop it.",
+        "When it is cold and off, look for things in the way: a curled edge, a cable, a clip, or a plate that does not sit right.",
+        "See that the printer stands firmly and nothing leans against it.",
+        "Print again. If the shift comes back at another height, ask the maker's support."
+      ]
+    },
+    {
+      "id": "symptom-spaghetti", "kind": "troubleshoot", "title": "A tangle of plastic instead of a print",
+      "summary": "The print came loose and the printer went on laying lines into the air. The tangle can wrap itself around the nozzle.",
+      "safety": "Hard stop",
+      "scope": "Somebody has to be there for this. Alloy cannot see what hangs at the nozzle.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["spaghetti", "tangle", "detached", "loose", "came loose", "loose print", "mess", "noodles"],
+      "steps": [
+        "Stop the print, if you can reach the controls safely.",
+        "Keep your hands out while anything is hot or moves.",
+        "Wait until the printer is cold, then take the tangle off. If plastic has grown around the nozzle, leave it and ask the maker's support.",
+        "Look at the first layer of the same file: a small foot is the usual reason. Lay the part on a wider side, and wash the plate."
+      ]
+    },
+    {
+      "id": "symptom-feed-route", "kind": "troubleshoot", "title": "The filament does not move",
+      "summary": "The spool does not turn, or the filament does not come through. It is often crossed over itself on the spool, or the spool rubs. Soft TPU gets stuck in an AMS lite.",
+      "safety": "Review",
+      "scope": "If the feeder keeps failing, follow its maker's guide. Do not open it while it has power.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/material-feed-route-v1.webp",
+      "keywords": ["spool", "tangle", "tangled", "stuck", "ams", "ams lite", "feeder", "not feeding", "tpu", "jam"],
+      "steps": [
+        "Pause the print at the printer.",
+        "When it is cool and standing still, see whether the spool turns and the filament runs free.",
+        "Unwind a crossed turn by hand, and always keep hold of the loose end.",
+        "Feed TPU from the holder. Look under Materials for what your feeder takes.",
+        "Cut a bent or chewed end off straight before you load it again."
+      ]
+    },
+    {
+      "id": "symptom-temperature", "kind": "troubleshoot", "title": "A temperature warning, or strange heat",
+      "summary": "The printer reports a temperature error, or something is hot that should not be. A number on the screen does not mean that a part is safe to touch.",
+      "safety": "Hard stop",
+      "scope": "A burnt smell, smoke, a damaged wire or a leak is a case for the maker's support or a repair service.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["temperature", "hot", "heat", "overheating", "error", "smell", "smoke", "leak", "thermal"],
+      "steps": [
+        "Stop the print and switch the printer off at the wall, if you can do that safely.",
+        "Stay nearby until it is cold.",
+        "Do not open the hotend or anything electrical.",
+        "Look up the error on the maker's support pages, and do not print again before it is explained."
+      ]
+    },
+    {
+      "id": "hard-stop-damaged-cable", "kind": "troubleshoot", "title": "A loose wire or a damaged cable",
+      "summary": "A wire that is loose, pinched or has lost its skin can cause a fire. No setting helps here.",
+      "safety": "Hard stop",
+      "scope": "Alloy gives no instructions for repairing electrical parts.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["wire", "cable", "electric", "loose wire", "spark", "plug"],
+      "steps": [
+        "Switch the printer off at the wall, if you can do that safely.",
+        "Do not use it again, not even for a short print.",
+        "Do not tape it up or bypass a switch.",
+        "Ask the maker's support or a repair service."
+      ]
+    },
+    {
+      "id": "hard-stop-leaking-hotend", "kind": "troubleshoot", "title": "Plastic leaks around the nozzle",
+      "summary": "Molten plastic comes out beside the nozzle, or grows into a lump around it. It can ruin the hot end of the printer and burn you.",
+      "safety": "Hard stop",
+      "scope": "Taking a hot end apart is work for the maker's guide, not for this page.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["leak", "leaking", "hotend", "molten", "lump", "blob around nozzle"],
+      "steps": [
+        "Stop the print, if you can do that safely.",
+        "Keep away from hot and moving parts.",
+        "Let everything cool down. Do not pull at the lump, scrape it or cut it off.",
+        "Follow the maker's guide for cleaning, or ask its support."
+      ]
+    },
+    {
+      "id": "hard-stop-recovery", "kind": "troubleshoot", "title": "A print or a transfer was interrupted",
+      "summary": "The phone or the printer lost the connection while a file was on its way, or while it was printing. Nobody knows yet how it ended, so Alloy does not try again by itself.",
+      "safety": "Hard stop",
+      "scope": "Sending stays locked until you have looked at the last job.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["recovery", "interrupted", "retry", "upload", "power cut", "lost connection"],
+      "steps": [
+        "Look at the printer: is it printing, waiting, or finished?",
+        "Open Printer in the menu and read what Alloy knows about the last job.",
+        "Connect again in the usual way.",
+        "Start something new only when the plate is empty and the last job is settled."
+      ]
+    },
+    {
+      "id": "hard-stop-unknown-material", "kind": "troubleshoot", "title": "You do not know the material, or it does not fit",
+      "summary": "Without the name of the material nobody knows its temperature. Too hot can give off harmful fumes, too cold can clog the nozzle. ABS, ASA, PC and filament with fibres are not for an A1 mini.",
+      "safety": "Hard stop",
+      "scope": "Alloy does not send a print with a material that the printer is not made for.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["unknown material", "no label", "abs", "asa", "pc", "nylon", "carbon fiber", "carbon fibre", "fumes"],
+      "steps": [
+        "Do not print with it.",
+        "Look for the name on the spool, the box or the order.",
+        "Look it up under Materials, for your printer.",
+        "Choose a material that is listed there. You can still slice and look at the layers meanwhile."
+      ]
+    },
+    {
+      "id": "symptom-first-layer-gaps", "kind": "troubleshoot", "title": "Gaps in the first layer",
+      "summary": "The first lines lie beside each other like spaghetti on a plate, with gaps between them, or patches stay empty. The nozzle was too far from the plate, or the plate is greasy or bent there.",
+      "safety": "Review",
+      "scope": "Do not reach in or turn screws while the printer is running.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/first-layer-symptoms-v1.webp",
+      "visual_note": "Top right shows separated lines, top left even ones. An example, not your printer.",
+      "keywords": ["first layer gaps", "gaps", "thin first layer", "lines apart", "holes in the first layer", "patchy", "adhesion"],
+      "steps": [
+        "Watch from a distance, and stop if the part drags or the nozzle hits it.",
+        "When it is cold, wash the plate, and see that nothing lies under it and that it sits flat.",
+        "Run the printer's own levelling.",
+        "Check the plate, the nozzle size and the material in the recipe against the real ones."
+      ]
+    },
+    {
+      "id": "symptom-first-layer-bunched", "kind": "troubleshoot", "title": "Plastic gathers at the nozzle",
+      "summary": "The first line does not stay on the plate. It sticks to the nozzle and follows it around as a growing lump.",
+      "safety": "Hard stop",
+      "scope": "Do not pull plastic off a hot nozzle. If it has grown around it, follow the maker's guide.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/first-layer-symptoms-v1.webp",
+      "visual_note": "Bottom left shows material gathering at the nozzle. An example, not your printer.",
+      "keywords": ["bunched filament", "gathers", "lump", "nozzle drag", "first layer", "blob", "ball"],
+      "steps": [
+        "Stop the print, if you can reach the controls safely.",
+        "Keep your hands away: a hot nozzle and moving axes are right there.",
+        "Let the printer cool down. Then wash the plate and look at the nozzle for old plastic.",
+        "Check the plate and its temperature in the recipe before you try again."
+      ]
+    },
+    {
+      "id": "symptom-bridge-droop", "kind": "troubleshoot", "title": "Bridges sag",
+      "summary": "Lines that span a gap hang down in the middle. The gap is too wide, the plastic is too hot, or it is not cooled enough.",
+      "safety": "Review",
+      "scope": "What looks fine in the layers can still sag a little. Up to about 10 mm is easy for most printers.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/support-styles-v1.webp",
+      "keywords": ["bridge", "droop", "sag", "sagging", "hanging", "overhang", "underside"],
+      "steps": [
+        "Look at the bridge in the layers. It should run the short way across the gap.",
+        "Turn the part so that the gap gets shorter or disappears.",
+        "Put a support below, or a small slope instead of a flat ceiling.",
+        "Check that the material in the recipe is right: its fan speed comes from there."
+      ]
+    },
+    {
+      "id": "symptom-surface-seam", "kind": "troubleshoot", "title": "A line or a row of dots on the side",
+      "summary": "Every layer starts and ends somewhere. Where these places lie above each other, you see a fine line down the side, the seam. It is normal and harmless.",
+      "safety": "Inspect",
+      "scope": "Do not change settings of the printer while it is printing.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["seam", "scar", "line on the side", "dots", "zits", "surface line", "finish"],
+      "steps": [
+        "Look in the layers where each one begins.",
+        "Turn the part so that the seam falls on a back side or along an edge.",
+        "A round part always shows it somewhere. Sand it lightly if it bothers you.",
+        "Blobs all over the surface are something else: look under strings and blobs."
+      ]
+    },
+    {
+      "id": "symptom-noisy-motion", "kind": "troubleshoot", "title": "Grinding, rattling or other noise",
+      "summary": "It sounds rough, blocked or simply different from usual. A hum and a soft whistle are normal; knocking and grinding are not.",
+      "safety": "Hard stop",
+      "scope": "Never push the axes, the belts or the head by force.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["noise", "noisy", "loud", "grinding", "rattle", "rattling", "squeak", "knocking", "sound", "belt", "vibration"],
+      "steps": [
+        "Stop the print if it grinds or knocks, and you can do that safely.",
+        "Do not hold, push or turn anything by hand while it has power.",
+        "When it is off and cold, look for something in the way: a piece of plastic, a cable, a plate that is not flat.",
+        "See that the printer stands on a firm table.",
+        "If the noise comes back, write down when it happens and ask the maker's support."
+      ]
+    },
+    {
+      "id": "symptom-out-of-bounds", "kind": "troubleshoot", "title": "The model does not fit the plate",
+      "summary": "A part hangs over the edge, or is too high. Alloy does not slice it like that.",
+      "safety": "Review",
+      "scope": "Do not choose a larger printer only to make the message go away. The real one would run into its frame.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["does not fit", "too large", "too big", "out of bounds", "outside", "plate", "edge"],
+      "steps": [
+        "Check that the printer in Alloy is the one you have.",
+        "Turn the model by 45°: a long part sometimes fits across the plate.",
+        "Make it smaller under Prepare, or print it in pieces.",
+        "On a P1S, leave the front left corner of the plate free too: the printer cannot print there.",
+        "Slice again."
+      ]
+    },
+    {
+      "id": "symptom-runout", "kind": "troubleshoot", "title": "The spool is empty, or nearly",
+      "summary": "The printer stops and says that the filament has run out, or you are not sure that the rest is enough.",
+      "safety": "Review",
+      "scope": "Another material or brand can need another temperature. Do not change it in the middle of a print.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/material-feed-route-v1.webp",
+      "keywords": ["runout", "run out", "runs out", "ran out", "empty", "empty spool", "near empty", "filament left", "not enough"],
+      "steps": [
+        "Compare the grams under Print plan with what is left. Weigh the spool and take off the empty spool's weight.",
+        "If the printer waits for filament, load the same material, best from the same maker, with the printer's own menu.",
+        "Check on the printer's screen that it goes on where it stopped.",
+        "Count the new spool in the inventory."
+      ]
+    },
+    {
+      "id": "symptom-moisture", "kind": "troubleshoot", "title": "The filament is damp",
+      "summary": "It crackles or steams at the nozzle, strings a lot, and the surface gets rough and full of bubbles. Plastic takes water from the air. TPU, PVA and PETG do so fastest.",
+      "safety": "Review",
+      "scope": "Do not dry filament on the printer's nozzle or over a flame, and do not use an oven that you cook in. Too hot, and the spool melts together.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/material-feed-route-v1.webp",
+      "keywords": ["damp", "wet", "wet filament", "moisture", "drying", "dry", "popping", "crackling", "steam", "bubbles", "storage"],
+      "steps": [
+        "Dry the spool in a filament dryer, at the temperature and for the time its maker gives.",
+        "Bambu Lab asks for 8 hours at 70 °C for TPU 95A HF.",
+        "Keep it in a closed box or bag with drying beads afterwards.",
+        "Print PVA straight after drying."
+      ]
+    },
+    {
+      "id": "symptom-plate-residue", "kind": "troubleshoot", "title": "The plate is dirty or looks worn",
+      "summary": "You see fingerprints, glue, old plastic, or a shiny spot where nothing holds any more.",
+      "safety": "Review",
+      "scope": "Use only what the plate's maker allows. Acetone and steel scrapers ruin many coatings.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/first-layer-hotend-v1.webp",
+      "keywords": ["dirty plate", "dirty", "residue", "oil", "grease", "fingerprints", "glue", "clean", "plate surface", "worn"],
+      "steps": [
+        "Wait until the plate is cold and the printer stands still, then take the plate off.",
+        "Wash it with warm water, dish soap and a soft sponge, rinse it, and let it dry.",
+        "Hold it by its edges from now on.",
+        "If one spot never holds, print beside it, or turn the plate if it has two sides."
+      ]
+    },
+    {
+      "id": "symptom-export-rejected", "kind": "troubleshoot", "title": "Another app does not take the file",
+      "summary": "You saved a sliced file, and the printer's app or another program refuses it. Files of this version are made to be looked at, and their name says that they are not for printing.",
+      "safety": "Hard stop",
+      "scope": "That an app opens a file does not mean that the printer may print it.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/printer-phone-recovery-v1.webp",
+      "keywords": ["export rejected", "rejected", "export", "share", "gcode", "3mf", "bambu handy", "bambu studio", "cannot open"],
+      "steps": [
+        "Do not rename or change the file to make it fit.",
+        "To print, save the model itself and slice it in the program of your printer's maker.",
+        "To keep working on another phone, save the project from the menu and open it there.",
+        "If a file that is only meant to be looked at does not open, save it once more: it may not have been whole."
+      ]
+    },
+    {
+      "id": "symptom-printer-busy", "kind": "troubleshoot", "title": "The printer says it is busy",
+      "summary": "The printer has a job, is heating or cleaning, or has not said anything new for a while. Alloy does not start a second job on top of it.",
+      "safety": "Hard stop",
+      "scope": "Alloy only goes on once the printer itself has said that it is free.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/printer-phone-recovery-v1.webp",
+      "keywords": ["printer busy", "busy", "already printing", "waiting", "does not start", "state unknown"],
+      "steps": [
+        "Look at the printer's own screen.",
+        "Wait until it has finished, and take the last print off the plate.",
+        "Open Printer in the menu to see what it says now.",
+        "Do not tap start again and again. One of them may get through late."
+      ]
+    },
+    {
+      "id": "symptom-app-interrupted", "kind": "troubleshoot", "title": "Alloy was closed in the middle of something",
+      "summary": "The phone closed the app, or ran out of battery, while it was slicing or following a print.",
+      "safety": "Hard stop",
+      "scope": "Alloy never starts or repeats a print by itself after it was closed.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/printer-phone-recovery-v1.webp",
+      "keywords": ["app closed", "closed", "crash", "crashed", "interrupted", "restart", "battery", "stopped"],
+      "steps": [
+        "Open Alloy again. Your plates are still there.",
+        "A slice that was not finished has to be started again. Close other apps first if the model is large.",
+        "If a print was running, look at the printer before you touch anything in the app.",
+        "Read the last job under Printer in the menu, and close it when you know how it ended."
+      ]
+    },
+    {
+      "id": "faq-import-printable", "kind": "faq", "title": "It opened. Can I print it?",
+      "summary": "Not always. That a file opens only means that Alloy can read the shape. It can still have holes, be a hundred times too small, or be wider than your plate.",
+      "safety": "Review",
+      "scope": "Files from this version are for looking and planning, whatever the model is.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/build-plate-boundary-v1.webp",
+      "keywords": ["printable", "holes", "repair", "question"],
+      "steps": [
+        "Read the size and the words about holes below the view.",
+        "Repair small holes under More, Parts.",
+        "Slice it and look through the layers.",
+        "Read the warnings before you save the file."
+      ]
+    },
+    {
+      "id": "faq-stl-3mf", "kind": "faq", "title": "STL or 3MF?",
+      "summary": "An STL holds only the surface of one shape, without units or colours. A 3MF can hold several parts, their places and the settings of a slicer. Take the 3MF if you have the choice.",
+      "safety": "Inspect",
+      "scope": "Alloy names every setting of a 3MF that it cannot use.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["stl", "3mf", "difference", "format", "question"],
+      "steps": [
+        "After opening a 3MF, read which settings Alloy took over and which it left out.",
+        "After opening an STL, check the size: the file does not say whether it is in millimetres or inches.",
+        "Keep the file of your drawing program too."
+      ]
+    },
+    {
+      "id": "faq-slicing", "kind": "faq", "title": "What does slicing do?",
+      "summary": "It cuts the model into layers and draws the way of the nozzle through each one, with your recipe. The printer follows these lines, one after the other.",
+      "safety": "Inspect",
+      "scope": "The engine of this version is not approved for printing yet, so its files are for looking and planning.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/first-layer-hotend-v1.webp",
+      "keywords": ["slicing", "slice", "what is", "question"],
+      "steps": [
+        "Tap Slice. Alloy does it on this phone, and nothing is sent anywhere.",
+        "Move the slider to see each layer.",
+        "Look at supports, thin places and the warnings.",
+        "Change the recipe and slice again as often as you like."
+      ]
+    },
+    {
+      "id": "faq-estimates", "kind": "faq", "title": "How good are the times and grams?",
+      "summary": "Good enough to plan an evening, not to the minute. Heating, cleaning and levelling come on top, and every printer speeds up and slows down in its own way.",
+      "safety": "Review",
+      "scope": "An estimate is no reason to leave a printer alone.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "",
+      "keywords": ["estimate", "time", "accurate", "how long", "grams", "question"],
+      "steps": [
+        "Add about a tenth to the time.",
+        "Have a little more filament on the spool than the plan says.",
+        "Note how long your printer really took, and you will soon know the difference."
+      ]
+    },
+    {
+      "id": "faq-supports", "kind": "faq", "title": "When do I need supports?",
+      "summary": "When something would be printed in the air: an arm that sticks out, a ceiling wider than about 10 mm, or a slope flatter than 45°.",
+      "safety": "Inspect",
+      "scope": "Supports leave marks. Turn the face that matters most up or to the side. Supports made by Alloy are not approved for printing yet.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/support-styles-v1.webp",
+      "keywords": ["supports", "overhang", "need supports", "question"],
+      "steps": [
+        "Slice without supports first and look for lines that start in the air.",
+        "Turn the model, and see whether they go away.",
+        "If not, switch supports on in the recipe and slice again.",
+        "Compare time and filament with and without."
+      ]
+    },
+    {
+      "id": "faq-printer-profile", "kind": "faq", "title": "A1 mini, A1 or P1S?",
+      "summary": "Choose the one that stands in front of you. Its name is on the printer. They differ in the size of the plate, in speed, and in what they can heat.",
+      "safety": "Review",
+      "scope": "Never choose a larger printer only to make a model fit.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/build-plate-boundary-v1.webp",
+      "keywords": ["a1 mini", "a1", "p1s", "printer", "which printer", "question"],
+      "steps": [
+        "Open the menu, then Printer profile, then Printer.",
+        "Your material, layers and supports stay, as far as the other printer has a recipe for them.",
+        "Look at the plate again: what fits on an A1 may be too large for an A1 mini."
+      ]
+    },
+    {
+      "id": "faq-spools", "kind": "faq", "title": "Which spool can I use?",
+      "summary": "1.75 mm filament of a material that your printer takes. Under Materials you see for each one how well it prints and how it has to be fed.",
+      "safety": "Review",
+      "scope": "Do not force a spool into a feeder that it is not listed for.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/material-feed-route-v1.webp",
+      "keywords": ["spool", "material", "ams", "ams lite", "holder", "which spool", "question"],
+      "steps": [
+        "Open Learn, then Materials, and find your printer.",
+        "Read whether the material goes through your feeder, or only from the holder.",
+        "Check that the spool fits and turns. Cardboard spools can slip or shed dust.",
+        "Dry it if the page says so."
+      ]
+    },
+    {
+      "id": "faq-send-share", "kind": "faq", "title": "Can Alloy send to my printer?",
+      "summary": "Not yet. Sending is locked until the slicing engine, the recipe and the printer have been tested together. That also goes for handing a file to Bambu Handy.",
+      "safety": "Hard stop",
+      "scope": "Do not look for a way around the lock. A file that was never tested can damage a printer.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/printer-phone-recovery-v1.webp",
+      "keywords": ["send", "print", "share", "bambu handy", "locked", "why locked", "question"],
+      "steps": [
+        "Use Save to look at to keep a sliced file.",
+        "To print today, open your model in the program of your printer's maker.",
+        "Printer check, under More, lists what is still missing."
+      ]
+    },
+    {
+      "id": "faq-unsafe", "kind": "faq", "title": "What if the printer does something strange?",
+      "summary": "Stop it first, and find out why later. Smoke, a strange smell, knocking, a damaged cable or leaking plastic are never solved by other settings.",
+      "safety": "Hard stop",
+      "scope": "These pages do not replace somebody who looks at the printer, and they are no repair guide.",
+      "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/printer-phone-recovery-v1.webp",
+      "keywords": ["strange", "unsafe", "stop", "danger", "question"],
+      "steps": [
+        "Stop the print at the printer, or switch it off at the wall, if you can do that safely.",
+        "Keep away from hot and moving parts.",
+        "Stay with it until it is cold.",
+        "Ask the maker's support before the next print."
+      ]
+    }
   ]
 }

@@ -16,7 +16,13 @@ class HandoffSafetyTests(unittest.TestCase):
         end = source.index("private void openViewExport()", start)
         share_method = source[start:end]
 
-        gate = share_method.index("BambuHandyHandoff.validationBlockReason(")
+        # The menu offers sharing by the same answer, and the route asks again by itself.
+        block_start = source.index("private String shareBlock()")
+        block = source[block_start:source.index("\n    }", block_start)]
+        self.assertRegex(block, r"return BambuHandyHandoff\.validationBlockReason\(\s*true, slice\.engineVerified, profile != null && profile\.verified,\s*"
+                                r"SupportEngineStatus\.physicalPrintReady\(config, slice\)\);")
+        self.assertIn('if (shareBlock() == null) {\n                    action("File", "Share"', source)
+        gate = share_method.index("String handoffBlock = shareBlock();")
         blocked_return = share_method.index("if (handoffBlock != null)", gate)
         staging = share_method.index("withPackage(", blocked_return)
         package_validation = share_method.index("GcodePackageValidator.validateForPhysicalPrint(", staging)

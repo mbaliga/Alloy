@@ -99,7 +99,8 @@ def main() -> None:
         "setOnApplyWindowInsetsListener",
         "WindowInsets.Type.systemBars()",
         "requestApplyInsets()",
-        "sectionLabel(\"QUALITY\")",
+        # look.mark() sets it in capitals.
+        "sectionLabel(\"Quality\")",
         "PrinterJobStore printerJobStore",
         "recoverAfterRestart(PrinterJobService.ownsAnyJob())",
         "recoveredArtifact",
@@ -154,7 +155,7 @@ def main() -> None:
         "cancelGeometryRepair()",
         "geometryRepairEnabled",
         "isA1MiniPhysicalScope()",
-        "physical pilot is deliberately restricted to model N1",
+        "The pilot version sends to an A1 mini only.",
         "openArcContext()",
         "showMoreActions()",
         "showActiveArcOperation()",
@@ -165,7 +166,8 @@ def main() -> None:
         "ActivityNotFoundException disappeared",
         "startActivity(BambuHandyHandoff.chooserShare(uri))",
         "Try Bambu Handy",
-        "recipient compatibility is not yet verified",
+        # The handoff never says that the other app took the file.
+        "Check there that the file arrived: Alloy cannot see it.",
     ):
         require(activity, token, activity_path)
     handy_handoff_path = ROOT / "app/src/main/java/com/mbaliga/alloy/BambuHandyHandoff.java"

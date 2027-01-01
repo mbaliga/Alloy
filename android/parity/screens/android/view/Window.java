@@ -4,12 +4,14 @@ package android.view;
 public class Window {
     public static final int FEATURE_NO_TITLE = 1;
     private final View decor;
+    private android.app.Dialog dialog;
     /** Whether the content was asked to fill the whole screen. */
     public boolean full;
 
-    public Window(android.app.Dialog of) { decor = new View(of.getContext()); }
+    public Window(android.app.Dialog of) { decor = new View(of.getContext()); dialog = of; }
     public Window(android.content.Context of) { decor = new View(of); }
-    public View getDecorView() { return decor; }
+    /** What is in the window, for whoever looks through it. */
+    public View getDecorView() { return dialog == null || dialog.content() == null ? decor : dialog.content(); }
     public void setLayout(int a, int b) { full = a == -1 && b == -1; }
     public WindowInsetsController getInsetsController() { return null; }
     public WindowManager.LayoutParams getAttributes() { return new WindowManager.LayoutParams(); }

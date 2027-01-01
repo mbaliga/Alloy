@@ -187,9 +187,9 @@ the reviewed first-layer and material-feed illustrations only as teaching
 visuals; text remains the complete accessible equivalent. Learning is strictly
 read-only: no lesson can relax a readiness, profile, certificate or physical
 printer gate. The editorial contract is in
-[`docs/LEARNING_CONTENT_PLAN.md`](docs/LEARNING_CONTENT_PLAN.md) and the
-initial reviewed copy is in
-[`docs/LEARNING_CONTENT_FINAL.md`](docs/LEARNING_CONTENT_FINAL.md).
+[`docs/LEARNING_CONTENT_PLAN.md`](docs/LEARNING_CONTENT_PLAN.md). The words
+themselves stand in [`docs/LEARNING_CONTENT_FINAL.md`](docs/LEARNING_CONTENT_FINAL.md),
+which `ci/validate_learning_assets.py --write` makes from the catalogue.
 
 On a normal first launch, Alloy presents a three-step, skippable onboarding
 route before asking for a printer permission or opening a pairing flow. It

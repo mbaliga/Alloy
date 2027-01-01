@@ -497,7 +497,7 @@ public final class ProfileCatalog {
 
     private static JSONObject json(byte[] document, String one) throws IOException {
         if (ModelBundleExtractor.isZip(new java.io.ByteArrayInputStream(document)))
-            throw new IOException(one + " is a package and not a preset. Open a model or a 3MF project with Import model, and unpack a bundle of presets first.");
+            throw new IOException(one + " is a package and not a preset. Models and 3MF files open under More, and a bundle of presets has to be unpacked first.");
         String text = new String(document, StandardCharsets.UTF_8);
         try {
             return new JSONObject(text.startsWith("\uFEFF") ? text.substring(1) : text);

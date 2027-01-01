@@ -183,6 +183,10 @@ public final class AppRecipeCheck {
         require("35,35".equals(settings.get("cool_plate_temp")), "untouched");
         BuildPlate.keep(settings, "Cool Plate", false, 40f);
         require("40,40".equals(settings.get("cool_plate_temp")) && "60".equals(settings.get("hot_plate_temp")), "" + settings);
+        // A plate nobody gave a temperature is left without one: the number shown there was another plate's.
+        BuildPlate.change(settings, "Cool Plate", 40f, 40f, "Textured PEI Plate");
+        BuildPlate.change(settings, "Textured PEI Plate", 60f, 60f, "Cool Plate");
+        require(!settings.containsKey("textured_plate_temp") && "40,40".equals(settings.get("cool_plate_temp")), "" + settings);
     }
 
     /** The profiles that come with the app hold one bed temperature, for the hot plate. No other plate may be heated to it without a word. */

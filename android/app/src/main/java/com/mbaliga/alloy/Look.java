@@ -12,7 +12,6 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.Switch;
 import android.widget.TextView;
 
 /**
@@ -87,7 +86,7 @@ final class Look {
         return new RippleDrawable(ColorStateList.valueOf(faint(ink, 0x33)), shape, fill(0xFFFFFFFF, corners));
     }
 
-    private static ColorStateList offPaler(int color) {
+    static ColorStateList offPaler(int color) {
         return new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}}, new int[]{faint(color, 0x80), color});
     }
 
@@ -178,20 +177,8 @@ final class Look {
         button.setTextColor(offPaler(chosen ? accent : ink));
     }
 
-    /** On or off: its words at the left, the switch at the right, and the whole line to tap. */
-    Switch toggle(CharSequence words, boolean on) {
-        Switch view = new Switch(context);
-        view.setText(words);
-        view.setTextSize(NAME);
-        view.setTextColor(offPaler(ink));
-        view.setChecked(on);
-        view.setMinHeight(dp(TOUCH));
-        view.setSwitchPadding(dp(16));
-        int[][] states = {{android.R.attr.state_checked}, {}};
-        view.setThumbTintList(new ColorStateList(states, new int[]{accent, dim}));
-        view.setTrackTintList(new ColorStateList(states, new int[]{faint(accent, 0x80), faint(dim, 0x80)}));
-        return view;
-    }
+    /** On or off: its words at the left, the disc at the right, and the whole line to tap. */
+    Disc toggle(CharSequence words, boolean on) { return new Disc(context, this, words, on); }
 
     // ---- lines of a page
 

@@ -55,6 +55,14 @@ final class BuildPlate {
         return key != null && !key.startsWith("hot") && Float.isNaN(own(settings, settings.get("curr_bed_type"), false));
     }
 
+    /** True when the recipe is for the plate it starts on and knows no other, as the profiles that come with the app do. */
+    static boolean onlyForTheDefault(Map<String, String> settings) {
+        if (!key(settings.get("curr_bed_type"), false).startsWith("hot")) return false;
+        for (Map.Entry<String, String> setting : settings.entrySet())
+            if (setting.getKey().contains("_plate_temp") && !setting.getKey().startsWith("hot")) return false;
+        return true;
+    }
+
     /** What the recipe screen shows when another plate is chosen: the plate's own temperature, or an empty box that has to be filled in. */
     static String shown(Map<String, String> settings, String plate, boolean firstLayer, String openedWith, float general) {
         float own = own(settings, plate, firstLayer);
@@ -69,7 +77,10 @@ final class BuildPlate {
     /** Moves a recipe to another plate. What it had for the plate before stays with that one, so that choosing it again brings it back. */
     static void change(Map<String, String> settings, String from, float general, float firstGeneral, String to) {
         if (key(from, false).equals(key(to, false))) return;
+        // A temperature that was only borrowed does not become the plate's own because another plate is chosen.
+        boolean borrowed = borrowed(settings);
         settings.put("curr_bed_type", to);
+        if (borrowed) return;
         if (Float.isNaN(own(settings, from, false))) settings.put(key(from, false), FieldValues.text(general, 5));
         if (Float.isNaN(own(settings, from, true))) settings.put(key(from, true), FieldValues.text(firstGeneral, 5));
     }

@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Validate that offline learning artwork is packaged and matches its manifest."""
+"""Validate that offline learning artwork is packaged and matches its manifest, and that the words are plain and written down in step.
+
+With --write the copy of the articles in docs/LEARNING_CONTENT_FINAL.md is made anew from the catalogue.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import re
+import sys
 from pathlib import Path
 
 
@@ -15,6 +19,51 @@ MANIFEST = ROOT / "docs/LEARNING_ASSET_MANIFEST.md"
 ASSET_RE = re.compile(r"learn/[a-z0-9][a-z0-9-]{0,63}\.webp\Z")
 SECTION_RE = re.compile(r"^## `(?P<path>learn/[^`]+)`\s*$", re.MULTILINE)
 HASH_RE = re.compile(r"^- \*\*SHA-256:\*\* `(?P<sha>[0-9a-f]{64})`\s*$", re.MULTILINE)
+
+
+COPY = ROOT / "docs/LEARNING_CONTENT_FINAL.md"
+COPY_START, COPY_END = "<!-- articles: made from the catalogue -->", "<!-- end of the articles -->"
+KINDS = {"start": "Start here", "cheatsheet": "The basics", "faq": "Questions", "troubleshoot": "Something went wrong"}
+# Words of a test bench. They mean nothing to somebody whose print has just come loose.
+WORKSHOP = ("direct-send", "direct send", "qualified", "qualification", "parity", "fail-closed", "artifact", "hash", "telemetry", "transaction",
+            "symptom:", "evidence", "provenance", "gate", "envelope", "manifold", "toolpath", "feed route", "feed-route", "recovery record", "amber",
+            "highlighted", "compatibility guide", "remote diagnosis", "contract")
+
+
+def copy_of(articles: list) -> str:
+    """The articles as they stand in the app, for reading and correcting."""
+    lines = [COPY_START, ""]
+    for kind, name in KINDS.items():
+        lines += [f"## {name}", ""]
+        for article in articles:
+            if article.get("kind") != kind:
+                continue
+            stop = "  \n**Stop first.**" if article["safety"] == "Hard stop" else ""
+            lines += [f"### {article['title']}", "", f"`{article['id']}`{stop}", "", article["summary"], ""]
+            if article.get("visual_note"):
+                lines += [f"*Picture:* {article['visual_note']}", ""]
+            lines += [f"{number}. {step}" for number, step in enumerate(article["steps"], 1)]
+            lines += ["", article["scope"], ""]
+    return "\n".join(lines + [COPY_END])
+
+
+def check_words(articles: list, write: bool) -> None:
+    for article in articles:
+        shown = " ".join([article["title"], article["summary"], article["scope"], article.get("visual_note", ""), *article["steps"]]).lower()
+        found = [word for word in WORKSHOP if re.search(rf"(?<![a-z]){re.escape(word)}(?![a-z])", shown)]
+        if found:
+            fail(f"{article['id']} speaks the makers' own language: {', '.join(found)}")
+        if len(article["steps"]) < 3:
+            fail(f"{article['id']} says too little about what to do")
+    text, wanted = COPY.read_text(encoding="utf-8"), copy_of(articles)
+    if text.count(COPY_START) != 1 or text.count(COPY_END) != 1:
+        fail(f"{COPY.name} has no place for the articles")
+    before, rest = text.split(COPY_START)
+    after = rest.split(COPY_END)[1]
+    if write:
+        COPY.write_text(before + wanted + after, encoding="utf-8")
+    elif before + wanted + after != text:
+        fail(f"{COPY.name} is not what the app says; run this with --write")
 
 
 def fail(message: str) -> None:
@@ -31,6 +80,8 @@ def main() -> None:
     articles = catalog.get("articles") if isinstance(catalog, dict) else None
     if not isinstance(articles, list):
         fail("catalog must contain an articles array")
+
+    check_words(articles, "--write" in sys.argv[1:])
 
     referenced: set[str] = set()
     article_ids_by_asset: dict[str, set[str]] = {}
