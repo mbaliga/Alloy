@@ -113,12 +113,11 @@ forge.featureType.register('cable-tongue', {
   },
 });
 
-// ─── checks: the tongue in the design being checked (input.project), placed with input.frame
+// ─── checks: the tongue in the design being checked (input.project), placed with input.frame and input.values
 const TYPE = 'xyz.mdhv.strain-relief/cable-tongue';
 function tonguesIn(input) {
-  const doc = input.project, params = Object.fromEntries((doc.params || []).map((p) => [p.name, p.expr]));
-  const n = (e) => { const s = String(e ?? ''); const x = Number(s); if (s !== '' && Number.isFinite(x)) return x; const y = Number(params[s]); return s !== '' && Number.isFinite(y) ? y : undefined; };
-  return (doc.features || []).filter((f) => f.type === TYPE && !f.suppressed).map((f) => ({ f, p: plan({ exit: f.exit, side: f.side, port: f.port, cable: n(f.cable), tie: n(f.tie), reach: n(f.reach), position: n(f.position) }, input.frame) }));
+  const doc = input.project, values = input.values || {}; // the numbers the case was built with
+  return (doc.features || []).filter((f) => f.type === TYPE && !f.suppressed).map((f) => ({ f, p: values[f.id] ? plan(values[f.id], input.frame) : { ok: false, reason: 'one of its numbers cannot be worked out, so it is not checked' } }));
 }
 const none = { pass: true, validity: 'estimate', detail: 'no strain relief in this design', items: [] };
 const row = (bad, good) => ({ pass: !bad.length, validity: 'estimate', items: bad, detail: bad.length ? bad.join('; ') : good });

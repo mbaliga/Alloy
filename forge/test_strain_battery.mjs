@@ -71,6 +71,11 @@ test('strain-relief: an LED opening is not taken for a cable (S05)', async () =>
   assert.equal(r.status.ok, false); assert.match(r.status.error, /no connector opens through/);
 });
 
+test('strain-relief: a cable given as a sum is checked with the size it was built with', async () => {
+  const r = await run(add(designed('clamshell'), 'strain-relief', { cable: '2 * 2.5' })); sound(r, 'a sum');
+  assert.match(row(r.sc, `${SR}:relief-grip`).detail, /holds the 5 mm cable/);
+});
+
 test('battery-bay: on every architecture two AA cells hang under the base as one valid solid, the vents keep their air', async () => {
   for (const arch of ['sleeve', 'clamshell', 'snap', 'slide']) {
     const P0 = designed(arch), F = enclosureFrame(P0), r = await run(add(P0, 'battery-bay')); sound(r, arch);

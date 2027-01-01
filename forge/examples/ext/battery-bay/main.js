@@ -126,12 +126,11 @@ forge.featureType.register('cell-bay', {
   },
 });
 
-// ─── checks: the bay in the design being checked (input.project), placed with input.frame
+// ─── checks: the bay in the design being checked (input.project), placed with input.frame and input.values
 const TYPE = 'xyz.mdhv.battery-bay/cell-bay';
 function baysIn(input) {
-  const doc = input.project, params = Object.fromEntries((doc.params || []).map((p) => [p.name, p.expr]));
-  const n = (e) => { const s = String(e ?? ''); const x = Number(s); if (s !== '' && Number.isFinite(x)) return x; const y = Number(params[s]); return s !== '' && Number.isFinite(y) ? y : undefined; };
-  return (doc.features || []).filter((f) => f.type === TYPE && !f.suppressed).map((f) => ({ f, p: plan({ cell: f.cell, count: n(f.count), wiring: f.wiring, axis: f.axis, contactRoom: n(f.contactRoom), arm: n(f.arm) }, input.frame) }));
+  const doc = input.project, values = input.values || {}; // the numbers the case was built with
+  return (doc.features || []).filter((f) => f.type === TYPE && !f.suppressed).map((f) => ({ f, p: values[f.id] ? plan(values[f.id], input.frame) : { ok: false, reason: 'one of its numbers cannot be worked out, so it is not checked' } }));
 }
 const none = { pass: true, validity: 'estimate', detail: 'no battery bay in this design', items: [] };
 const row = (bad, good) => ({ pass: !bad.length, validity: 'estimate', items: bad, detail: bad.length ? bad.join('; ') : good });
