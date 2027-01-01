@@ -45,3 +45,26 @@ test('panel tabs: arrows, Home and End, one stop for the Tab key', () => {
   assert.equal(spokenName('button', { title: 'Close' }, ['✕']), 'Close');
 });
 test('keys on the selection bar follow the computer and a changed shortcut', () => { const s = fs.readFileSync('src/selbar.js', 'utf8') + fs.readFileSync('src/parts-panel.js', 'utf8'); assert.doesNotMatch(s, /[⌘⌫⇧⌥]/); assert.match(s, /key: keyLabel\('dup'\)/); });
+const look = fs.readFileSync('src/look.js', 'utf8'), main = fs.readFileSync('src/main.js', 'utf8'), every = css.map(([, t]) => t).join('\n');
+test('a passed check is the theme\'s success ink, readable on the glass in both themes', () => {
+  const t = themeCss(), of = (re) => /--v-ok:(#[0-9a-f]{6})/.exec(re.exec(t)[1]); const dark = of(/:root\{([^}]*)\}/), light = of(/body\.light\{([^}]*)\}/);
+  assert.ok(ratio(rgb(dark[1]), rgb(pal('glass-base'))) >= 4.5); assert.ok(ratio(rgb(light[1]), rgb(pal('pop-light'))) >= 4.5, light[1]);
+  assert.match(page, /\.okv\{color:var\(--v-ok\)\}\.crow\.pass>\.ico\{color:var\(--v-ok\)\}/); assert.doesNotMatch(fs.readFileSync('src/pcb-ui.js', 'utf8'), /style: `color:/);
+});
+test('a switch is a disc whose dot grows into a pill, 44 px to touch', () => {
+  assert.match(page, /\.dtog\{width:44px;min-width:44px;height:var\(--field-h\)/); assert.match(page, /@media\(pointer:coarse\)\{:root\{--field-h:44px\}\}/); assert.match(page, /\.dtog \.disc\{width:28px;height:28px;border-radius:50%;background:var\(--off-grey\)/); assert.match(page, /\.dtog\.on \.disc\{background:var\(--acc\)\}/); assert.match(page, /\.dtog\.on \.pill\{width:16px/);
+});
+test('actions are sentences: capitals belong to labels, never to a button', () => {
+  const caps = rules.filter((r) => /text-transform:\s*uppercase/.test(r.body) && r.sel.split(',').some((s) => /(?:^|[\s.>])(?:button|summary|\.(?:btn|chip|sb|lnk|pact|mi|pbtn|rc-det|rc-more-btn|ls-run))(?:[:.[][^\s]*)?$/.test(s.trim()))); assert.deepEqual(caps.map((r) => `${r.f} ${r.sel}`), []);
+});
+test('one folding row, one header row for a sheet, and they are mounted last', () => {
+  assert.match(look, /html body summary:not\(#_\)\{display:flex/); assert.match(look, /\.shead\{display:flex/); assert.match(main, /mountAlign\(\); mountLook\(\);/);
+  for (const f of ['analysis/ui', 'reports-page', 'render/ui']) assert.match(fs.readFileSync(`src/${f}.js`, 'utf8'), /class: 'shead' \}, h\('h2', \{\}, '(?:Analysis|Report|Render)'\)/, f);
+  assert.equal([...every.matchAll(/sheet-close:not\(#_\)/g)].length > 0, true);
+});
+test('a folding row remembers a press, and only a press', async () => {
+  const { isOpen, keepOpen, fold } = await import('./src/fold.js'), kept = {}, store = { getItem: (k) => kept[k] ?? null, setItem: (k, v) => { kept[k] = v; } };
+  assert.equal(isOpen('board', false, store), false); assert.equal(isOpen('board', true, store), true); keepOpen('board', true, store); assert.equal(isOpen('board', false, store), true); keepOpen('board', false, store); assert.equal(isOpen('board', true, store), false); assert.equal(isOpen('x', true, null), true);
+  const h = (tag, at, ...kids) => ({ tag, at, kids: kids.flat() }), d = fold(h, 'never-pressed', 'Board', ['a', null, 'b'], { id: 'asm-board', cls: 'asmdet' }); assert.equal(d.tag, 'details'); assert.equal(d.at.id, 'asm-board'); assert.equal('open' in d.at, false); assert.deepEqual(d.kids.slice(1), ['a', 'b']); assert.equal(d.kids[0].kids[0], 'Board');
+});
+test('with no storage a folding row still opens and shuts for the visit', async () => { const { isOpen, keepOpen } = await import('./src/fold.js'), full = { getItem: () => null, setItem() { throw new Error('QuotaExceededError'); } }; assert.equal(isOpen('visit', false, full), false); keepOpen('visit', true, full); assert.equal(isOpen('visit', false, full), true); keepOpen('visit', false, full); assert.equal(isOpen('visit', true, full), false); });

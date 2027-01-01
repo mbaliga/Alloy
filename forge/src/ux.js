@@ -1,6 +1,6 @@
 // Small pieces of the "easy to reach, simple to understand" pass that are about the page itself rather than one panel:
 // the styles (ux-style.js), a visible label under each panel tab on touch, a long-press tip bubble for icon buttons (src/longpress-tip.js; a title tooltip never
-// shows on a touch screen), a prompt placeholder that always fits its line, the project name that may take two lines, one plain sentence
+// shows on a touch screen), a prompt placeholder that always fits its line, one plain sentence
 // on each kernel card, a "no AI" badge in the prompt panel (once, instead of on every reply) and the touch-first hint for Pick.
 // main.js calls mountUx() once at boot and refresh() when the project or settings change.
 import { injectUxStyle } from './ux-style.js';
@@ -33,7 +33,7 @@ export function mountUx({ S, $, h, noModel, view, closeSheet, openSettings, aiLa
     b.addEventListener('click', () => closeSheet && closeSheet()); el.prepend(b);
   }
 
-  // ── project name: Enter commits (it is a field that may wrap on a phone, so it is a textarea)
+  // ── project name: Enter commits
   const pn = $('#pname');
   if (pn) { pn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); pn.blur(); } }); pn.title = pn.value || 'Project name'; }
 
@@ -66,7 +66,7 @@ export function mountUx({ S, $, h, noModel, view, closeSheet, openSettings, aiLa
   if (title) { badge = h('button', { type: 'button', class: 'tag', id: 'pf-ai', style: 'margin-right:4px', onclick: () => openSettings && openSettings() }, 'No AI'); title.after(badge); }
 
   // ── long-press tip: hold an icon button to read its name (touch has no hover)
-  mountLongPressTip({ selector: '.ib,.rbtn,.itog,.ptabs button,#ptabs button,[data-tip]', hoverSelector: '#statusbar button,#rail button,#viewkit button' }); // src/longpress-tip.js
+  mountLongPressTip({ selector: '.ib,.rbtn,.itog,.ptabs button,#ptabs button,[data-tip]', hoverSelector: '#statusbar button:not(#sbview button),#rail button,#viewkit button' }); // src/longpress-tip.js
 
   // ── tablet: the left panel stays open, so the model is centred in the part of the view it leaves free
   function sideInset() {

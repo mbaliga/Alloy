@@ -5,7 +5,7 @@ import { builtOr } from './export-list.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { viewDirIn, classifyView, dirAngles } from './viewnav.js';
+import { viewDirIn, classifyView, dirAngles, shiftInto } from './viewnav.js';
 import { toModel, fromModel } from '../../packages/core/src/sides.js';
 import { orientBox, tintFor, rotInFile } from '../../packages/core/src/assembly.js';
 import { num, VIEWPORT, bedSize } from '../../packages/core/src/tokens.js';
@@ -641,7 +641,7 @@ export function createView(el, cb) {
     const w = el.clientWidth || 1, h = el.clientHeight || 1;
     renderer.setSize(w, h, false); renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%';
     persp.aspect = w / h;
-    if (inset > 0 || insetL > 0) persp.setViewOffset(w, h, -insetL / 2, inset / 2, w, h); else persp.clearViewOffset(); // a phone sheet covers the bottom: centre the model in what is left
+    for (const c of [persp, ortho]) if (inset > 0 || insetL > 0) c.setViewOffset(w, h, -insetL / 2, inset / 2, w, h); else c.clearViewOffset(); // a phone sheet covers the bottom: centre the model in what is left
     persp.updateProjectionMatrix();
     const rad = (ortho.userData?.r || 60) * 1.6;
     ortho.left = -rad * (w / h); ortho.right = rad * (w / h); ortho.top = rad; ortho.bottom = -rad; ortho.updateProjectionMatrix();
@@ -750,7 +750,7 @@ export function createView(el, cb) {
       renderer.setPixelRatio(1); renderer.setSize(w, hh, false);
       const fr = o.frame;
       if (cam === persp) { persp.aspect = W / H; if (fr) persp.setViewOffset(W, H, fr.x - insetL / 2, fr.y + inset / 2, fr.w, fr.h); else if (inset > 0 || insetL > 0) persp.setViewOffset(W, H, -insetL / 2, inset / 2, W, H); else persp.clearViewOffset(); }
-      else if (fr) ortho.setViewOffset(W, H, fr.x, fr.y, fr.w, fr.h);
+      else if (fr) ortho.setViewOffset(W, H, fr.x - insetL / 2, fr.y + inset / 2, fr.w, fr.h);
       cam.updateProjectionMatrix();
       const beauty = (() => { renderer.setClearColor(bg, 1); renderer.render(scene, cam); return read(); })();
       // mask: everything drawn white on black
@@ -781,12 +781,21 @@ export function createView(el, cb) {
     return out;
   }
   /** Move the camera away from (k > 1) or towards the target by a factor: the Render tab fits the model to its framing guide after a Fit. */
+  /** Slides the picture, with no zoom and no turn, until the middle of a box stands between two heights of the window. Nothing moves when it does already. */
+  function reveal(box, top, bottom) {
+    cam.updateMatrixWorld(true);
+    const c = box.min.map((v, i) => (v + box.max[i]) / 2), r = renderer.domElement.getBoundingClientRect(), [dx, dy] = shiftInto(screenPoint(...c), { left: r.left + 40, right: r.right - 40, top, bottom }); if (!dx && !dy) return;
+    const far = new THREE.Vector3(...c).sub(cam.position).dot(cam.getWorldDirection(new THREE.Vector3()));
+    const mm = cam === persp ? (2 * far * Math.tan((persp.fov * Math.PI) / 360)) / r.height : (ortho.top - ortho.bottom) / ortho.zoom / r.height, b = camBasis();
+    const by = new THREE.Vector3(...b.right).multiplyScalar(-dx * mm).addScaledVector(new THREE.Vector3(...b.up), dy * mm);
+    controls.target.add(by); cam.position.add(by); controls.update(); emitCamera();
+  }
   function zoomBy(k) { if (!(k > 0)) return; if (cam === persp) { const d = persp.position.clone().sub(controls.target).multiplyScalar(k); persp.position.copy(controls.target).add(d); fogFor(d.length()); } else { ortho.zoom /= k; ortho.updateProjectionMatrix(); } controls.update(); emitCamera(); }
   /** The live canvas size in CSS pixels and the part of it that a sheet covers (the framing guide fits the rest). */
   const viewSize = () => ({ w: el.clientWidth || 1, h: el.clientHeight || 1, insetB: inset, insetL });
 
   const toScreen = (p) => { const v = new THREE.Vector3(...p).project(cam), r = renderer.domElement.getBoundingClientRect(); return [((v.x + 1) / 2) * r.width + r.left, ((1 - v.y) / 2) * r.height + r.top]; };
-  const api = { setInset, setSideInset, setAssemblies, setPartOffset, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), setHighlight, camBasis, hoverCount: () => hoverGroup.children.length, setGhost, ghostCount: () => ghostGroup.children.length, groundAt, setCursor, cursor: () => renderer.domElement.style.cursor, viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setNav, setGrid: (on) => { grid.visible = !!on; }, gridOn: () => grid.visible, getNav: () => navMode, setOrtho, setSection, setEdges, setMarks, setKeepBoxes, capture, captureLayers, viewSize, zoomBy, setTheme, getBounds, attachGizmo, detachGizmo, setBodyPreview, clearBodyPreview, bodyPreviewCount: () => bodyPrev.size, bodyShift: (name) => { const o = modelGroup.children.find((c) => c.userData && c.userData.body === name && c.isMesh); return o && !o.matrixAutoUpdate ? o.matrix.elements.slice(12, 15) : null; }, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
+  const api = { setInset, setSideInset, reveal, setAssemblies, setPartOffset, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), setHighlight, camBasis, hoverCount: () => hoverGroup.children.length, setGhost, ghostCount: () => ghostGroup.children.length, groundAt, setCursor, cursor: () => renderer.domElement.style.cursor, viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setNav, setGrid: (on) => { grid.visible = !!on; }, gridOn: () => grid.visible, getNav: () => navMode, setOrtho, setSection, setEdges, setMarks, setKeepBoxes, capture, captureLayers, viewSize, zoomBy, setTheme, getBounds, attachGizmo, detachGizmo, setBodyPreview, clearBodyPreview, bodyPreviewCount: () => bodyPrev.size, bodyShift: (name) => { const o = modelGroup.children.find((c) => c.userData && c.userData.body === name && c.isMesh); return o && !o.matrixAutoUpdate ? o.matrix.elements.slice(12, 15) : null; }, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
   // every call that can change the picture asks for a frame; reads (called from frame callbacks, every frame) do not, or the view would never rest
   const READS = new Set(['asmInfo', 'asmBox', 'toScreen', 'pickAt', 'camBasis', 'hoverCount', 'ghostCount', 'groundAt', 'cursor', 'viewDir', 'isOrtho', 'probe', 'screenPoint', 'gridOn', 'getNav', 'viewSize', 'getBounds', 'bodyPreviewCount', 'bodyShift', 'isDragging', 'snapshot']);
   for (const [k, fn] of Object.entries(api)) if (typeof fn === 'function' && !READS.has(k)) api[k] = function (...a) { kick(); return fn.apply(this, a); };

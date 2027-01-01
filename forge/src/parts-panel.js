@@ -16,6 +16,7 @@ import { icon } from './icons.js';
 import { keyLabel } from './shortcuts.js';
 import { tagLabel } from '../../packages/core/src/labels.js';
 import { renderFamilies, FAMILIES_FROM, LIST_COLLAPSE } from './families-panel.js';
+import { fold } from './fold.js';
 
 const TAG_LABEL = Object.fromEntries(TAGS);
 // 'W x H x D mm' in the current unit (plain x, so it reads the same everywhere); the unit is appended by fmtLens
@@ -35,12 +36,12 @@ const CSS = `
 .pmove label{font-family:var(--mono);font-size:var(--t-1);text-transform:uppercase;letter-spacing:.06em;color:var(--dim);width:62px;flex:none}
 .pmove input{width:72px;box-sizing:border-box;font:var(--t-4) var(--sans)}.pmove .nb{min-width:40px;padding:0 6px;font-variant-numeric:tabular-nums}
 .prename{display:flex;gap:6px}.prename input{flex:1;min-width:0;box-sizing:border-box;font:var(--t-4) var(--sans)}
-.pstale{margin:6px 0;padding:8px 10px;border-radius:var(--item-r);background:var(--glass2);border-left:3px solid var(--warn);display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:var(--t-4)}
-.pstale b{font-family:var(--mono);font-size:var(--t-1);letter-spacing:.06em;text-transform:uppercase;color:var(--warn)}
-.psingle{margin:6px 0;padding:8px 10px;border-radius:var(--item-r);background:var(--glass2);font-size:var(--t-4);display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.pstale{margin:6px 0 10px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:var(--t-4)}
+.pstale b{color:var(--warn)}
+.psingle{margin:6px 0;font-size:var(--t-4);display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
 .pdel{font-size:var(--t-3);color:var(--dim);margin:6px 0;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
-.asmdet{margin-top:8px}.asmdet>summary{cursor:pointer;font-family:var(--mono);font-size:var(--t-1);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);padding:8px 0;min-height:24px}
-@media(max-width:899px),(pointer:coarse){.pbtn{width:44px;height:44px}.ptray .chip,.pmove .nb,.pmove input,.prename input{min-height:44px}.pmove .nb{min-width:44px}.asmdet>summary{min-height:44px;display:flex;align-items:center}}
+.asmdet{margin-top:4px}
+@media(max-width:899px),(pointer:coarse){.pbtn{width:44px;height:44px}.ptray .chip,.pmove .nb,.pmove input,.prename input{min-height:44px}.pmove .nb{min-width:44px}}
 `;
 function ensureCss() { if (typeof document === 'undefined' || document.getElementById('parts-css')) return; const s = document.createElement('style'); s.id = 'parts-css'; s.textContent = CSS; document.head.append(s); }
 
@@ -145,17 +146,17 @@ function installKeys() {
   });
 }
 
-/** The parts block of one assembly: out-of-date notice, a one-solid notice, legend, filter, rows. Returns nothing; appends to box. */
-export function renderParts(box, host, id, a) {
+/** The parts block of one assembly: what is out of date, the Board row (`tools`, the review, the legend and the filter, folded until asked for), then the parts. Returns nothing; appends to box. */
+export function renderParts(box, host, id, a, tools = []) {
   const { h, S } = host; hostRef = host; ensureCss(); installKeys();
   partSelection.cur = S.asmSel ? { ...S.asmSel } : null;
   const stale = S.project.pcb && S.project.pcb.stale;
   if (stale && S.project.features.some((f) => f.type === 'enclosure')) {
     const enc = S.project.features.find((f) => f.type === 'enclosure');
-    box.append(h('div', { class: 'pstale', id: 'parts-stale', role: 'status' }, h('b', {}, 'out of date'),
+    box.append(h('div', { class: 'pstale', id: 'parts-stale', role: 'status' }, h('b', {}, 'Out of date'),
       h('span', {}, `${stale.parts.slice(0, 3).join(', ')}${stale.parts.length > 3 ? ` and ${stale.parts.length - 3} more` : ''} ${stale.why === 'deleted' ? 'was deleted' : stale.why === 'moved' ? 'was moved' : 'changed'}. ${stale.board ? 'It is the board the enclosure was fitted to. ' : 'The enclosure was designed around it. '}The keep-out follows, the shell does not yet.`),
       h('button', { class: 'chip on', type: 'button', id: 'parts-redesign', title: 'Refit to the parts; openings kept',
-        onclick: () => { const r = run(host, [{ op: 'design_enclosure', asset: id, orient: 'keep' }]); if (r) { host.blip && host.blip(980); host.say('Redesigned around the parts as they are now.'); } } }, 'redesign')));
+        onclick: () => { const r = run(host, [{ op: 'design_enclosure', asset: id, orient: 'keep' }]); if (r) { host.blip && host.blip(980); host.say('Redesigned around the parts as they are now.'); } } }, 'Redesign')));
   }
   const lv = a.parts.filter(live);
   if (lv.length === 1) {
@@ -163,13 +164,12 @@ export function renderParts(box, host, id, a) {
     box.append(h('div', { class: 'psingle', id: 'parts-single' }, h('span', {}, 'This file is one solid, so there is nothing separate to tag or move.'),
       h('button', { class: 'chip', type: 'button', id: 'parts-split-one', title: 'Cut into separate pieces', onclick: () => splitSolid(host, id, k) }, 'Split into separate solids')));
   }
-  if (host.review && lv.length > 1) box.append(h('div', { class: 'chips asmrev' }, // the review card on demand: the model's (one call) or the rules'; Sort parts = the roles alone
+  if (host.review && lv.length > 1) tools.push(h('div', { class: 'chips asmctl asmrev' }, // the review card on demand: the model's (one call) or the rules'; Sort parts = the roles alone
     h('button', { class: 'chip', type: 'button', id: 'asm-review', title: 'Compare, suggest, quick-links', onclick: () => host.review('review') }, 'Review this model'),
     h('button', { class: 'chip', type: 'button', id: 'asm-sort', title: 'Suggest a role per family', onclick: () => host.review('sort') }, 'Sort parts')));
-  if (lv.length > FAMILIES_FROM) renderFamilies(box, host, id, a); // one role per family, in one tap (src/families-panel.js)
   const nTagged = lv.filter((p) => p.tag).length;
-  box.append(h('div', { class: 'legend asmlegend' }, ['board', 'component', 'keepout', 'keep', ''].map((t) => h('span', {}, h('i', { class: 'sw t-' + (t || 'none') }), t ? tagLabel(t).text : 'untagged')),
-    h('span', { class: 'tag', style: 'margin-left:auto' }, `${nTagged}/${lv.length} tagged`)));
+  tools.push(h('div', { class: 'legend asmlegend' }, ['board', 'component', 'keepout', 'keep', ''].map((t) => h('span', {}, h('i', { class: 'sw t-' + (t || 'none') }), t ? tagLabel(t).text : 'no role')),
+    h('span', { class: 'tag' }, `${nTagged} of ${lv.length} have a role`)));
   const list = h('div', { class: 'asmlist', 'data-asm': id });
   const filter = lv.length >= 4 ? (() => {
     const inp = h('input', { type: 'search', class: 'asmfilter', placeholder: 'Filter parts', 'aria-label': 'Filter parts by name', value: S.asmFilter || '', spellcheck: 'false',
@@ -177,6 +177,9 @@ export function renderParts(box, host, id, a) {
     inp.addEventListener('keydown', (e) => e.stopPropagation()); // typing here never triggers editor shortcuts
     return inp;
   })() : null;
+  if (filter && lv.length <= LIST_COLLAPSE) tools.push(filter);
+  box.append(fold(h, 'board', 'Board', tools, { id: 'asm-board', cls: 'asmdet' }));
+  if (lv.length > FAMILIES_FROM) renderFamilies(box, host, id, a); // one role per family, in one tap (src/families-panel.js)
   if (lv.length > LIST_COLLAPSE) {
     // a big assembly: the per-solid list is drawn when it is opened (and in windows of 80 rows), so the panel stays fast with hundreds of solids
     const det = h('details', { class: 'asmdet', id: 'asm-all', ontoggle: (e) => { S.asmAllOpen = e.target.open; if (e.target.open && !list.childElementCount) fillList(list, host, id, a); } }, h('summary', {}, `All ${lv.length} solids, one by one`));
@@ -185,7 +188,6 @@ export function renderParts(box, host, id, a) {
     if (S.asmAllOpen) { det.open = true; fillList(list, host, id, a); }
     return;
   }
-  if (filter) box.append(filter);
   fillList(list, host, id, a);
   box.append(list);
 }
@@ -237,7 +239,7 @@ function fillList(list, host, id, a) {
   if (!shown) list.append(h('div', { class: 'empty' }, q ? 'No part matches the filter' : 'Every solid is tagged'));
   const gone = a.parts.map((p, k) => k).filter((k) => a.parts[k].deleted);
   if (gone.length) list.append(h('details', { class: 'pdel', id: 'parts-deleted' }, h('summary', {}, `${gone.length} deleted part${gone.length === 1 ? '' : 's'}`),
-    gone.map((k) => h('div', { class: 'row asmgone' }, h('span', { class: 'nm' }, a.parts[k].name), h('button', { class: 'chip', type: 'button', 'data-restore': k, title: 'Put this part back', onclick: () => { run(host, [{ op: 'restore_part', asset: id, part: k }]); blip(700); } }, 'restore')))));
+    gone.map((k) => h('div', { class: 'row asmgone' }, h('span', { class: 'nm' }, a.parts[k].name), h('button', { class: 'chip', type: 'button', 'data-restore': k, title: 'Put this part back', onclick: () => { run(host, [{ op: 'restore_part', asset: id, part: k }]); blip(700); } }, 'Restore')))));
   if (ui && ui.focus) { const f = ui.focus; ui.focus = null; requestAnimationFrame(() => { const el = list.querySelector(`.pmove input[data-axis="${f}"]`); if (el) { el.focus({ preventScroll: true }); el.select(); } }); }
 }
 
@@ -266,14 +268,14 @@ function tray(host, id, a, i) {
       form.append(h('div', { class: 'ax' }, h('label', { title: tipTxt }, word), inp,
         [[-1, '−1'], [-0.1, '−0.1'], [0.1, '+0.1'], [1, '+1']].map(([d, t]) => h('button', { class: 'chip nb', type: 'button', 'data-nudge': `${ax}:${d}`, disabled: lk, 'aria-label': `Move ${p.name} ${t} millimetres ${word}`, onclick: () => movePart(host, id, i, ax, d, true) }, t))));
     }
-    form.append(h('div', { class: 'pacts' }, h('button', { class: 'chip', type: 'button', id: 'parts-reset-pos', disabled: !moved || lk, title: 'Back to the file position', onclick: () => { run(host, [{ op: 'move_part', asset: id, part: i, reset: true }]); } }, 'reset position'),
+    form.append(h('div', { class: 'pacts' }, h('button', { class: 'chip', type: 'button', id: 'parts-reset-pos', disabled: !moved || lk, title: 'Back to the file position', onclick: () => { run(host, [{ op: 'move_part', asset: id, part: i, reset: true }]); } }, 'Reset position'),
       h('span', { class: 'tag', title: 'Offset along the case axes' }, unitWord('mm') === 'mm' ? 'mm offset' : `${unitWord('mm')} offset, buttons in mm`)));
     T.append(form);
   } else if (ui.mode === 'rename') {
     const inp = h('input', { type: 'text', value: p.name, maxlength: '60', 'aria-label': 'New name', spellcheck: 'false' });
     const save = () => { const nn = inp.value.trim(); if (nn && nn !== p.name) run(host, [{ op: 'rename_part', asset: id, part: i, name: nn }]); S.partUi = { ...S.partUi, mode: null }; host.renderPanes(); };
     inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') save(); else if (e.key === 'Escape') { S.partUi = { ...S.partUi, mode: null }; host.renderPanes(); } });
-    T.append(h('div', { class: 'prename' }, inp, h('button', { class: 'chip on', type: 'button', 'data-tact': 'save-name', onclick: save }, 'save')));
+    T.append(h('div', { class: 'prename' }, inp, h('button', { class: 'chip on', type: 'button', 'data-tact': 'save-name', onclick: save }, 'Save')));
     setTimeout(() => { inp.focus(); inp.select(); }, 20);
   }
   return T;

@@ -12,10 +12,10 @@ export const UX_CSS = `
 #reply.mini .txt>span{-webkit-line-clamp:1}
 #reply.full .txt>span{-webkit-line-clamp:unset;display:block}
 #reply.rc.full{overflow:auto}
-#reply .rc-more-btn{flex:none;min-height:44px;min-width:44px;padding:0 10px;border-radius:999px;font-family:var(--mono);font-size:var(--t-1);text-transform:uppercase;letter-spacing:.08em;color:var(--acc);background:none;border:0}
-#reply .rc-det{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 10px;border-radius:999px;font-family:var(--mono);font-size:var(--t-1);text-transform:uppercase;letter-spacing:.08em;color:var(--dim)}
+#reply .rc-more-btn{flex:none;min-height:44px;min-width:44px;padding:0 10px;border-radius:999px;font-size:var(--t-3);color:var(--acc);background:none;border:0}
+#reply .rc-det{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 10px;border-radius:999px;font-size:var(--t-3);color:var(--dim)}
 #reply .rc-det:hover,#reply .rc-det[aria-expanded=true]{color:var(--acc)}
-#reply .rc-n{background:var(--glass2);border-radius:999px;padding:1px 6px;font-size:var(--t-1)}
+#reply .rc-n{color:var(--quiet);font-size:var(--t-2);font-variant-numeric:tabular-nums}
 #reply .rc-x{flex:none;width:32px;height:32px;border-radius:50%;color:var(--dim);font-size:var(--t-6);line-height:1}
 #reply .rc-x:hover{color:var(--ink);background:var(--glass2)}
 #reply .rc-acts{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;flex:none;padding-bottom:1px}
@@ -37,7 +37,7 @@ export const UX_CSS = `
 #reply .rc-codes{display:flex;flex-wrap:wrap;gap:6px}
 #reply .rc-codes code{white-space:normal}
 .chip.queued{color:var(--acc);outline:1px dashed var(--acc);outline-offset:1px}
-.nsb{font-family:var(--mono);font-size:var(--t-1);letter-spacing:.06em;color:var(--warn);white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.nsb{font-size:var(--t-3);font-variant-numeric:tabular-nums;color:var(--dim);white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
 .nsb::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn);animation:pulse .9s infinite alternate}
 body.focuspick #reply{display:none}
 /* the prompt dock is invisible on the Analysis and Loops pages; its children must not still catch taps meant for the panel above them */
@@ -65,18 +65,12 @@ body[data-page=analysis] #bottom>*,body[data-page=reports] #bottom>*,body[data-p
  #legend{bottom:calc(var(--vh) - var(--bot-top) + 8px);left:8px;width:min(250px,calc(100vw - 76px));padding:6px 10px;gap:4px;max-height:calc(var(--vh) * .2);overflow:auto}
  #legend .lg>.tag{display:none}
  #legend .lg>.lgbrief{display:block;font-size:var(--t-2);line-height:1.3;margin:2px 0}
- .sec.show .ptabs{margin-right:50px}
- .sec.show .sheet-close{top:14px}
 }
 /* ───── phone first screen ───── */
 #ask::placeholder{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#pname{font-family:inherit;line-height:1.2;resize:none;overflow:hidden;white-space:nowrap;height:26px;display:block}
 @media(max-width:899px){
- .hgrp.hl #pname{height:44px;min-height:0;white-space:normal;line-height:14px;font-size:var(--t-4);padding:8px 0 7px;margin:-8px 0;overflow:hidden;word-break:break-word;align-self:center;box-sizing:border-box;-webkit-mask:linear-gradient(#000,#000) content-box;mask:linear-gradient(#000,#000) content-box} /* two lines show; a third is masked whole, never half drawn in the padding (round 16 Q9; the mask paints only, the 44 px stays tappable) */
- .hgrp.hl .brand{align-self:end}
- #reply .rc-acts .chip{min-height:38px;padding:0 10px;font-size:var(--t-1);letter-spacing:.03em}
+ #reply .rc-acts .chip{min-height:38px;padding:0 12px}
  #reply .rc-acts{gap:6px}
- .hgrp.hl{height:48px}
  #reply .nextstrip .tag{display:none}
  #reply .nsb{flex:1 0 100%;order:-1}
 }
@@ -108,7 +102,7 @@ body[data-page=analysis] #bottom>*,body[data-page=reports] #bottom>*,body[data-p
  button.i::before{content:"i";position:absolute;left:14.5px;top:14.5px;width:15px;height:15px;box-sizing:border-box;border-radius:50%;border:1px solid var(--quiet);color:var(--quiet);font:italic var(--t-1)/13px serif;text-align:center}
  button.i:hover::before{color:var(--acc);border-color:var(--acc)}
  button.i{font-size:0}
- #pname{height:44px;padding:12px 4px;line-height:20px;box-sizing:border-box}
+ #pname{height:44px;box-sizing:border-box}
  select:not(#_),input:not([type=checkbox]):not([type=range]):not([type=file]):not(#_),textarea:not(#_){min-height:44px}
  summary{min-height:44px;display:flex;align-items:center}
  .row{min-height:44px}
@@ -123,14 +117,13 @@ body[data-page=analysis] #bottom>*,body[data-page=reports] #bottom>*,body[data-p
 #p-layers .row:not(.grp):not(.feat) .tag.ref{white-space:normal;text-align:right;line-height:1.2;flex:1 1 0;min-width:0;overflow-wrap:anywhere}
 #p-layers .row:not(.grp):not(.feat) .nm{flex:0 0 auto;max-width:88px;overflow:hidden;text-overflow:ellipsis}
 #legend .lgbrief{display:none}
-#legend .lgbtn{min-height:44px;min-width:44px;font-family:var(--mono);font-size:var(--t-1);letter-spacing:.06em;text-transform:uppercase;padding:0 8px}
+#legend .lgbtn{min-height:44px;min-width:44px;font-size:var(--t-3);padding:0 8px}
 @media(min-width:900px){#legend,#stats{bottom:max(150px,calc(var(--vh) - var(--bot-top) + 8px))}} /* the part-size readout rides above the reply card, never under it */
 @media(min-width:900px){#stats:not(#_){top:auto}} /* on desktop the readout is bottom-anchored (above the reply card); a top offset would stretch it under the Inspector */
 @media(pointer:coarse) and (min-width:900px){#left{width:372px}}
 /* a phone sheet's close button */
 .sheet-close{display:none}
-@media(max-width:899px){.sec.show .sheet-close{display:grid;place-items:center;position:absolute;right:6px;top:14px;width:44px;height:44px;border-radius:50%;color:var(--dim);font-size:var(--t-7);line-height:1;z-index:3}.sec.show .sheet-close:hover{color:var(--ink);background:var(--glass2)}
- body[data-page=analysis] #left.show #p-analyze,body[data-page=reports] #left.show #p-reports{margin-top:48px} /* the close button has a row of its own: a result's heading and timing scroll below it, never under it */
+@media(max-width:899px){.sec.show .sheet-close{display:grid;place-items:center;position:absolute;right:8px;top:12px;width:44px;height:44px;border-radius:50%;color:var(--dim);font-size:var(--t-7);line-height:1;z-index:3}.sec.show .sheet-close:hover{color:var(--ink);background:var(--glass2)}
 }
 /* labels under the panel tabs wherever tips cannot be hovered (touch) or the person asked for labels */
 .ptabs button::after{content:attr(data-name);display:none;font-size:var(--t-1);letter-spacing:.04em;line-height:1}

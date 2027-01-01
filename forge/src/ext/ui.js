@@ -73,9 +73,9 @@ export function mountExtensions(env) {
     const file = h('input', { type: 'file', accept: '.alloyext,application/zip', hidden: true, id: 'extfile', onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) f.arrayBuffer().then((b) => installBytes(new Uint8Array(b), f.name)); } });
     const url = h('input', { placeholder: 'https://…/package.alloyext', spellcheck: 'false', id: 'exturl', 'aria-label': 'Package address' });
     const [ub, ut] = tip('Fetching contacts that address once, from your browser. Prefer a file you trust.');
-    box.append(h('div', { class: 'xrow' }, file, h('button', { class: 'chip', id: 'extpick', onclick: () => file.click() }, 'choose file'),
-      ...SAMPLES.map(([t, p]) => h('button', { class: 'chip', 'data-sample': p.split('/').pop(), onclick: () => installFromUrl(p) }, 'sample · ' + t))),
-      h('div', { class: 'xrow' }, url, h('button', { class: 'chip', onclick: () => url.value.trim() && installFromUrl(url.value.trim()) }, 'fetch'), ub), ut);
+    box.append(h('div', { class: 'xrow' }, file, h('button', { class: 'chip', id: 'extpick', onclick: () => file.click() }, 'Choose file'),
+      ...SAMPLES.map(([t, p]) => h('button', { class: 'chip', 'data-sample': p.split('/').pop(), onclick: () => installFromUrl(p) }, 'Sample · ' + t))),
+      h('div', { class: 'xrow' }, url, h('button', { class: 'chip', onclick: () => url.value.trim() && installFromUrl(url.value.trim()) }, 'Fetch'), ub), ut);
     if (busy) box.append(h('div', { class: 'hint' }, busy));
     if (env.lastError) box.append(h('div', { class: 'errbox', id: 'exterr' }, env.lastError));
     for (const e of registry.loadErrors) box.append(h('div', { class: 'errbox' }, `Stored package ${e.id} was not loaded: ${e.error}`));
@@ -102,7 +102,7 @@ export function mountExtensions(env) {
         status.className = r.authenticated ? 'hint ok' : 'errbox warn'; status.textContent = ''; status.append(...lines.flatMap((l, i) => (i ? [h('br'), l] : [l])));
       } catch (e) { status.className = 'errbox warn'; status.textContent = String(e.message || e); }
     };
-    box.append(h('div', { class: 'sub' }, 'Alloy Runner', rb), rt, h('div', { class: 'xrow' }, ru), h('div', { class: 'xrow' }, rk, h('button', { class: 'chip', id: 'runner-save', onclick: save }, 'save'), h('button', { class: 'chip', id: 'runner-test', disabled: !env.client, onclick: test }, 'test')), status);
+    box.append(h('div', { class: 'sub' }, 'Alloy Runner', rb), rt, h('div', { class: 'xrow' }, ru), h('div', { class: 'xrow' }, rk, h('button', { class: 'chip', id: 'runner-save', onclick: save }, 'Save'), h('button', { class: 'chip', id: 'runner-test', disabled: !env.client, onclick: test }, 'Test')), status);
   }
 
   function packageRow(pkg) {
@@ -114,7 +114,7 @@ export function mountExtensions(env) {
       h('div', { class: 'xhead' }, h('b', {}, m.name), h('span', { class: 'tier ' + d.tier }, d.tier === 'plugin' ? '▮ plugin' : '◆ extension'), ib,
         h('span', { class: 'xact' },
           h('button', { class: 'chip' + (on ? ' on' : ''), 'data-act': 'toggle', title: on ? 'Switch off in this project' : 'Switch on in this project', onclick: () => { if (on) clearOverlaysOf(m.id); setExtension({ op: 'set_extension', id: m.id, name: m.name, version: m.version, enabled: !on, checks: ((m.contributes || {}).checks || []).map((c) => c.id) }); blip(on ? 360 : 700); refreshAll(); } }, on ? '● on in project' : '○ off in project'),
-          h('button', { class: 'chip', 'data-act': 'remove', onclick: () => removePkg(pkg) }, 'remove'))), it,
+          h('button', { class: 'chip', 'data-act': 'remove', onclick: () => removePkg(pkg) }, 'Remove'))), it,
       h('div', { class: 'xsub' }, `${m.id} · v${m.version}${contrib.length ? ' · ' + contrib.join(', ') : ''}`),
       h('div', { class: 'xperm-chips' }, d.perms.length ? d.perms.map((p) => h('span', { class: 'tag' }, p.id)) : h('span', { class: 'tag' }, 'no permissions')),
       ent && ent.enabled === false ? h('div', { class: 'xdesc' }, 'Switched off in this project: its features are skipped and its checks do not run.') : null,
@@ -140,7 +140,7 @@ export function mountExtensions(env) {
   function renderExtPane(box) {
     box.textContent = '';
     const list = paneList();
-    box.append(h('div', { class: 'sub' }, 'Extensions', h('button', { class: 'lnk', onclick: openDialog }, 'manage')));
+    box.append(h('div', { class: 'sub' }, 'Extensions', h('button', { class: 'lnk', onclick: openDialog }, 'Manage')));
     paneRoot.textContent = '';
     if (!list.length) paneRoot.append(h('div', { class: 'empty' }, 'No extension panes in this project'));
     for (const { ext, pane, name } of list) {

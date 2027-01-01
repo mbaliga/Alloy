@@ -223,7 +223,7 @@ export function setPartType(P, op, actor = 'ai') {
   const e = libraryEntry(String(op.type));
   if (!e) {
     const have = libraryEntries().map((x) => x.label);
-    throw new Error(have.length ? `no part type "${op.type}" in the installed component libraries (types: ${have.join(', ')})` : 'no component library is installed: add the Component library package (Settings > Extensions) to tag parts by type');
+    throw new Error(have.length ? `no part type "${op.type}" in the installed component libraries (types: ${have.join(', ')})` : 'no component library is installed. Add the Component library package in Settings > Extensions to tag parts by type');
   }
   if (e.kind === 'connector' && !comp.box) throw new Error(`"${comp.name}" has no box to place a plug against`);
   const pt = { type: e.id, label: e.label, kind: e.kind, ext: e.ext, quality: e.quality, source: e.source, req: JSON.parse(JSON.stringify(e.req || {})) };

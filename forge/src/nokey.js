@@ -1,12 +1,13 @@
 // The one line that says, once and in plain sight, that no AI key is set: the app then reads words with simple rules on this device.
 // It sits above the reply card (never only in "details"), has a button to Settings, and goes away when a key is set or when dismissed.
-const TEXT = 'No AI key: working offline with simple rules. Add one in Settings.';
+// A narrow row shows the first words whole ("No AI key"), never a cut sentence; a tap shows the rest.
+const LEAD = 'No AI key', REST = ': working offline with simple rules. Add one in Settings.', TEXT = LEAD + REST;
 
 export function mountNoKeyLine({ S, $, h, noModel, openSettings }) {
   const bottom = $('#bottom'); if (!bottom) return { refresh() {}, dismiss() {} };
   let dismissed = false;
   const el = h('div', { id: 'nokey', class: 'glass', role: 'note', hidden: true },
-    h('span', { class: 'nk-i', 'aria-hidden': 'true' }, 'i'), h('span', { class: 'nk-t', title: TEXT, role: 'button', tabindex: '0', 'aria-expanded': 'false', 'aria-label': TEXT, onclick: () => expand(), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); expand(); } } }, TEXT),
+    h('span', { class: 'nk-i', 'aria-hidden': 'true' }, 'i'), h('span', { class: 'nk-t', title: TEXT, role: 'button', tabindex: '0', 'aria-expanded': 'false', 'aria-label': TEXT, onclick: () => expand(), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); expand(); } } }, LEAD, h('span', { class: 'rest' }, REST)),
     h('button', { type: 'button', class: 'nk-b', id: 'nokey-set', onclick: () => openSettings() }, 'Settings'),
     h('button', { type: 'button', class: 'nk-x', id: 'nokey-x', 'aria-label': 'Dismiss this note', onclick: () => { dismissed = true; refresh(); } }, '×'));
   // a tap on the words shows the whole line (a hover tooltip is no use on a phone): it wraps over as many lines as it needs (the hint row, if it holds the line, folds away first)
@@ -23,6 +24,7 @@ html body #bottom>#nokey{min-height:0;height:var(--hint-h,40px);padding:0 var(--
 html body #nokey .nk-i{width:var(--hint-h,40px);height:var(--hint-h,40px)}
 #nokey.inrow .nk-i{display:none}
 #nokey .nk-t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;padding-block:14px;margin-block:-14px} /* a 44 px touch target without a taller row */
+#nokey.inrow:not(.xp) .rest{display:none}@media(max-width:899px){#nokey:not(.xp) .rest{display:none}}
 #nokey.xp .nk-t{white-space:normal;overflow:visible;text-overflow:clip}
 html body #bottom>#nokey.xp:not(.inrow){height:auto;min-height:var(--hint-h,40px);padding-top:4px;padding-bottom:4px}
 #nokey .nk-x{flex:none}
@@ -31,7 +33,7 @@ html body #bottom>#nokey.xp:not(.inrow){height:auto;min-height:var(--hint-h,40px
 #nokey.inrow{background:none!important;box-shadow:none!important;border:0;padding:0;height:var(--hint-h,40px);min-height:0;flex:none;gap:2px;border-radius:999px}
 #nokey.inrow .nk-t{flex:none;max-width:min(24vw,150px)}#nokey.inrow .nk-x{display:none}
 #nokey.inrow button{min-height:var(--hint-h,40px);min-width:var(--hint-h,40px);padding:0 10px}
-#nokey button{min-height:var(--hint-h,40px);min-width:var(--hint-h,40px);font-family:var(--mono);font-size:var(--t-2);letter-spacing:.06em;text-transform:uppercase;color:var(--acc);border-radius:999px;padding:0 12px}
+#nokey button{min-height:var(--hint-h,40px);min-width:var(--hint-h,40px);font-size:var(--t-3);color:var(--acc);border-radius:999px;padding:0 12px}
 #nokey .nk-x{color:var(--quiet);font-size:var(--t-6);padding:0}
 `; document.head.append(st);
   function refresh() { el.hidden = dismissed || !noModel(); }

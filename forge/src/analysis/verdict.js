@@ -284,3 +284,6 @@ export function verdictFor(o) {
   if (o.setup && o.setup.shut && v.text) v = { ...v, text: `${v.text} ${o.setup.shut}` }; // the lid is drawn open and was analysed shut
   return { kind, ...v };
 }
+
+/** A verdict in two: the sentence that answers, and the rest. "1.5 m" and "0.45" do not end a sentence; a label ("Strength: ") stays with its words. */
+export function leadOf(text) { const t = String(text || '').trim(), m = /[.!?](?=\s+\S)/.exec(t); return m ? [t.slice(0, m.index + 1), t.slice(m.index + 1).trim()] : [t, '']; }

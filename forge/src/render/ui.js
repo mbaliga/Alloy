@@ -18,12 +18,10 @@ const VIEWS = [['iso', 'Iso'], ['front', 'Front'], ['right', 'Right'], ['top', '
 export const RENDER_CSS = `
 #p-render{display:flex;flex-direction:column;gap:10px}
 #p-render[hidden]{display:none}
-#p-render .rhead{display:flex;align-items:center;gap:6px}
-#p-render .rhead h3{flex:1;margin:0}
 #p-render .rrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 #p-render .rlab{font-family:var(--mono);font-size:var(--t-1);letter-spacing:.1em;text-transform:uppercase;color:var(--quiet);min-width:56px}
 #p-render .seg{display:inline-flex;gap:2px;padding:2px;border-radius:var(--item-r);background:var(--glass2)}
-#p-render .seg button{min-height:32px;padding:0 10px;border-radius:var(--item-r);font-family:var(--mono);font-size:var(--t-2);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+#p-render .seg button{min-height:32px;padding:0 12px;border-radius:var(--item-r);font-size:var(--t-4);color:var(--dim)}
 #p-render .seg button[aria-pressed=true]{background:var(--panel);color:var(--acc);box-shadow:0 0 0 1px color-mix(in srgb,var(--acc) 40%,transparent)}
 #p-render select,#p-render textarea,#p-render input[type=text]{background:var(--glass2);border:1px solid transparent;border-radius:var(--item-r);color:var(--ink);font:inherit;font-size:var(--t-4);padding:6px 8px;min-height:32px;box-sizing:border-box}
 #p-render textarea{width:100%;resize:vertical;min-height:56px}
@@ -85,7 +83,7 @@ body[data-page=render] #bottom,body[data-page=render] #gzhint,body[data-page=ren
  #p-render .rpeek input{flex:1 1 0;min-width:0;min-height:44px;background:var(--glass2);border:1px solid transparent;border-radius:var(--item-r);color:var(--ink);font:inherit;font-size:16px;padding:6px 10px;box-sizing:border-box}
  #p-render .rpeek .btn{flex:none;min-height:44px}
  #p-render .rpeek #r-expand,#p-render #r-fold{min-width:44px;min-height:44px}
- #p-render:not(.peek) #r-fold{display:inline-flex;align-items:center;justify-content:center;margin-right:52px} /* left of the sheet × */
+ #p-render:not(.peek) #r-fold{display:inline-flex;align-items:center;justify-content:center} /* left of the sheet × */
  html body[data-page=render] #left.sec.show:has(#p-render.peek):not(#_){top:auto;height:auto;max-height:calc(var(--vh,100vh) * .25);overflow:hidden}
  html body[data-page=render] #left.sec.show:has(#p-render.peek) #p-render{flex:none}
  html body[data-page=render] #left.sec.show:has(#p-render.peek) .sheet-close{display:none}
@@ -188,14 +186,14 @@ export function mountRender(deps) {
   const setPeek = (on) => { root.classList.toggle('peek', !!on); expandB.setAttribute('aria-expanded', String(!on)); requestAnimationFrame(place); };
   const expandB = h('button', { type: 'button', class: 'chip', id: 'r-expand', 'aria-expanded': 'false', 'aria-label': 'Show all render settings', title: 'Show all render settings', onclick: () => { setPeek(false); blip(700); } }, '⌃');
   const foldB = h('button', { type: 'button', class: 'chip', id: 'r-fold', 'aria-label': 'Fold to pose the model', title: 'Fold to pose the model', onclick: () => { setPeek(true); blip(700); } }, '⌄');
-  const peekRow = h('div', { class: 'rpeek' }, peekAsk, h('button', { type: 'button', class: 'btn', id: 'r-gen-peek', onclick: () => generate() }, 'Generate'), expandB);
+  const genPeek = h('button', { type: 'button', class: 'btn', id: 'r-gen-peek', onclick: () => generate() }, 'Generate'), peekRow = h('div', { class: 'rpeek' }, peekAsk, genPeek, expandB);
   const [gi, gt] = tip('Kept in this browser only, never in the project file.');
   root.append(peekRow,
-    h('div', { class: 'rhead' }, h('h3', {}, 'Render'), ti, foldB), tt, provLine, views,
+    h('div', { class: 'shead' }, h('h2', {}, 'Render'), ti, foldB), tt, views,
     frameRow, h('div', { class: 'rrow' }, h('span', { class: 'rlab' }, 'Looks')), looksBox,
     h('div', { class: 'rrow' }, h('span', { class: 'rlab' }, 'Scene'), moodSel), ask, modeRow, mt, drift,
     h('div', { class: 'rrow' }, h('span', { class: 'rlab' }, 'Prompt'), writeB, finalBy, fi), ft, finalBox,
-    h('div', { class: 'racts' }, renderB, genB), prog, status,
+    provLine, h('div', { class: 'racts' }, renderB, genB), prog, status,
     h('div', { class: 'rrow' }, h('span', { class: 'rlab' }, 'Gallery'), gi), gt, galBox);
 
   // ---- looks per body (and one for imported parts)
@@ -216,9 +214,10 @@ export function mountRender(deps) {
     if (!looksBox.children.length) looksBox.append(h('div', { class: 'rnote' }, 'Nothing to render yet.'));
   }
   function drawProv() {
-    const c = imgCfg(); provLine.textContent = '';
-    if (imageSet(c)) provLine.append('Image model: ', h('b', {}, providerName(c)), ' ', h('button', { type: 'button', class: 'lnk', onclick: () => openSettings('image') }, 'Change'));
-    else provLine.append('No image model set. ', h('button', { type: 'button', class: 'lnk', id: 'r-setup', onclick: () => openSettings('image') }, 'Set one in Settings'));
+    const c = imgCfg(), has = imageSet(c); provLine.textContent = '';
+    genB.classList.toggle('ghost', !has); renderB.classList.toggle('ghost', has); genPeek.classList.toggle('ghost', !has); // the one that works now is the one that stands out
+    if (has) provLine.append('Image model: ', h('b', {}, providerName(c)), ' ', h('button', { type: 'button', class: 'lnk', onclick: () => openSettings('image') }, 'Change'));
+    else provLine.append('No image model set, so Generate has nothing to paint with. ', h('button', { type: 'button', class: 'lnk', id: 'r-setup', onclick: () => openSettings('image') }, 'Set one in Settings'));
     writeB.title = textReady() ? 'Written by ' + textName() : 'Written by rules (no text model)';
   }
 

@@ -90,7 +90,7 @@ export function mountAskFocus({ S, $, say, blip, run, mark, fold }) {
     const list = focusActions(S.focus, S.project, { bodies: (S.result && S.result.bodies) || [] });
     acts.textContent = ''; acts.hidden = !list.length;
     for (const a of list) {
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'pact'; b.textContent = a.label; b.dataset.say = a.text; b.title = `Sends: "${a.text}"`;
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'pact'; b.textContent = a.label.charAt(0).toUpperCase() + a.label.slice(1); b.dataset.say = a.text; b.title = `Sends: "${a.text}"`;
       b.onclick = () => run && run(a.text); acts.append(b);
     }
   }

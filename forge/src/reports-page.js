@@ -30,10 +30,10 @@ export const REPORTS_CSS = `
 .rp-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .rp-k{font-family:var(--mono);font-size:var(--t-1);letter-spacing:.1em;text-transform:uppercase;color:var(--quiet)}
 .rp-seg{display:inline-flex;gap:2px;padding:2px;border-radius:var(--item-r);background:var(--glass2)}
-.rp-seg button{min-height:32px;padding:0 10px;border-radius:var(--item-r);font-family:var(--mono);font-size:var(--t-2);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.rp-seg button{min-height:32px;padding:0 12px;border-radius:var(--item-r);font-size:var(--t-4);color:var(--dim)}
 .rp-seg button[aria-pressed=true]{background:var(--panel);color:var(--acc);box-shadow:0 0 0 1px color-mix(in srgb,var(--acc) 40%,transparent)}
 .rp-an{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px}
-.rp-an label{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 8px;border-radius:var(--item-r);background:var(--glass2);font-size:var(--t-4);cursor:pointer}
+.rp-an label{display:flex;align-items:center;gap:8px;min-height:36px;padding:0;font-size:var(--t-4);cursor:pointer}
 .rp-an label .eta{margin:0 0 0 auto;font-family:var(--mono);font-size:var(--t-1)}
 .rp-an input{accent-color:var(--acc);width:16px;height:16px}
 .rp-doc{font-size:var(--t-4)}
@@ -58,18 +58,16 @@ export const REPORTS_CSS = `
 .rp-doc .tag{font-family:var(--mono);font-size:var(--t-1);text-transform:uppercase;border-radius:var(--r-sm);padding:0 4px;border:1px solid color-mix(in srgb,var(--quiet) 45%,transparent)}.rp-doc .tag.assumed{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 55%,transparent)}
 .rp-ana{padding:8px 10px;border-radius:var(--item-r);background:var(--glass2);margin:6px 0}
 .rp-ana .v{margin:4px 0}
-#p-reports summary{cursor:pointer;font-family:var(--mono);font-size:var(--t-1);letter-spacing:.08em;text-transform:uppercase;color:var(--quiet);padding:6px 0}
 @media(pointer:coarse){.rp-seg button,.rp-an label,#p-reports .chip,#p-reports summary{min-height:44px}.rp-an input{width:20px;height:20px}}
 /* the phone peek bar (Q12): on the Reports page a phone first shows one row (the state, Run, expand) above the page bar, so the middle of the view is the model; expand shows the whole report */
 #p-reports .rppeek,#p-reports #rp-fold{display:none}
-#p-reports>.sub{display:flex;align-items:center;gap:6px}
 @media(max-width:899px){
  #left #p-reports.peek .rppeek{display:flex;gap:6px;align-items:center}
  #left #p-reports.peek>:not(.rppeek){display:none}
  #p-reports .rppeek .rp-pt{flex:1 1 0;min-width:0;font-size:var(--t-4);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  #p-reports .rppeek .chip{flex:none;min-height:44px}
  #p-reports #rp-expand,#p-reports #rp-fold{min-width:44px;min-height:44px;justify-content:center}
- html body[data-page=reports] #left #p-reports:not(.peek) #rp-fold{display:inline-flex;align-items:center;margin:0 52px 0 auto} /* left of the sheet × */
+ html body[data-page=reports] #left #p-reports:not(.peek) #rp-fold{display:inline-flex;align-items:center;margin:0 0 0 auto} /* left of the sheet × */
  html body[data-page=reports] #left.sec.show:has(#p-reports.peek):not(#_){top:auto;height:auto;max-height:calc(var(--vh,100vh) * .25);overflow:hidden}
  html body[data-page=reports] #left.sec.show:has(#p-reports.peek) #p-reports{flex:none}
  html body[data-page=reports] #left.sec.show:has(#p-reports.peek) .sheet-close{display:none}
@@ -173,7 +171,7 @@ export function mountReports(env) {
     root.append(h('div', { class: 'rppeek' }, peekTxt, peekAct, h('button', { class: 'chip', id: 'rp-expand', type: 'button', 'aria-expanded': String(!st.peek), 'aria-label': 'Show the whole report', title: 'Show the whole report', onclick: () => { setPeek(false); blip(700); } }, '⌃')));
     const foldB = h('button', { class: 'chip', id: 'rp-fold', type: 'button', 'aria-label': 'Fold to see the model', title: 'Fold to see the model', onclick: () => { setPeek(true); blip(700); } }, '⌄');
     const [ib, it] = tip('Space, clearances and analyses of the enclosure in one report. Exact where curves are exact, sampled elsewhere, and labelled.');
-    root.append(h('div', { class: 'sub' }, 'Report', ib, foldB), it);
+    root.append(h('div', { class: 'shead' }, h('h2', {}, 'Report'), ib, foldB), it);
     if (!kind) { root.append(h('div', { class: 'empty', id: 'rp-empty' }, 'No enclosure yet: import a model with its case, or design one.')); return; }
     // the subject
     const seg = h('div', { class: 'rp-seg', role: 'group', 'aria-label': 'Enclosure' });
@@ -195,7 +193,7 @@ export function mountReports(env) {
       txtEl = h('div', { class: 'eta', id: 'rp-progress', 'aria-live': 'polite' }, st.text);
       root.append(h('div', { class: 'pbar', role: 'progressbar', 'aria-label': 'Report progress' }, barEl), txtEl, h('div', { class: 'chips' }, h('button', { class: 'chip', id: 'rp-cancel', type: 'button', onclick: cancel }, 'Cancel')));
     } else {
-      root.append(h('div', { class: 'chips rp-row' }, h('button', { class: 'chip on', id: 'rp-run', type: 'button', title: 'Measure and run the picked analyses', onclick: run }, st.report ? 'Run again' : 'Run report'), h('span', { class: 'eta', id: 'rp-eta' }, total ? `${etaText(total + 5, measured)} in all` : '')));
+      root.append(h('div', { class: 'chips rp-row' }, h('button', { class: 'btn', id: 'rp-run', type: 'button', title: 'Measure and run the picked analyses', onclick: run }, st.report ? 'Run again' : 'Run report'), h('span', { class: 'eta', id: 'rp-eta' }, total ? `${etaText(total + 5, measured)} in all` : '')));
     }
     if (st.error) root.append(h('div', { class: st.error === 'Cancelled.' ? 'hint' : 'errbox', id: 'rp-error' }, st.error));
     const rep = report(); if (rep) root.append(reportView(rep)); else if (st.report && !st.running) root.append(h('div', { class: 'hint', id: 'rp-old', role: 'status' }, OLD));

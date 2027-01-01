@@ -16,6 +16,7 @@ import { checkMove } from './layers-tree.js';
 import { describeChange } from './describe.js';
 import { tipText, keymap, keyLabel as keyName } from './shortcuts.js';
 import { VIEWS } from './viewnav.js';
+import { createPress } from './taps.js';
 import { frameOfProject, sideWord, sideOf } from '../../packages/core/src/sides.js';
 import { rememberFace, refreshFaces } from '../../packages/core/src/on-face.js';
 import { confirmDialog } from './confirm.js';
@@ -114,6 +115,8 @@ import { afterRunStrip, afterEditStrip } from './next-steps.js';
 import { mountUx2 } from './ux2.js';
 import { mountPanelStyle } from './panel-style.js';
 import { mountVignette } from './vignette.js';
+import { mountLook } from './look.js';
+import { isOpen, keepOpen } from './fold.js';
 import { mountLoopsPage } from './loops-page.js';
 import { mountPopout } from './popout.js';
 import { createActivity } from './loop-activity.js';
@@ -163,6 +166,7 @@ function blip(f = 660, d = 0.04) {
   } catch (_) {}
 }
 
+const press = createPress();
 const S = {
   project: null, sel: null, selBody: null, solo: null, result: null, undo: [], redo: [], pick: null, measure: [], mode: 'orbit',
   clip: null, pane: 'layers', undoL: [], redoL: [], gizmo: 'translate', snap: true, theme: store.get('theme') || 'dark',
@@ -347,7 +351,7 @@ function setBodyMeta(name, patch) {
 // ───────────────────────── panels ─────────────────────────
 function renderTop() {
   if (startCard) startCard.sync(); // the start card follows the project: gone as soon as there is something in it, and it does not come back by itself
-  $('#pname').value = S.project.name; $('#pname').title = S.project.name || 'Project name'; // the whole name, when a phone shows two lines of it
+  $('#pname').value = S.project.name; $('#pname').title = S.project.name || 'Project name'; // the whole name, when the field is too short for it
   $('#undo').disabled = !S.undo.length; $('#redo').disabled = !S.redo.length;
   setTip($('#undo'), S.undo.length ? `Undo ${S.undoL[S.undoL.length - 1] || 'change'}` : 'Nothing to undo', 'undo');
   setTip($('#redo'), S.redo.length ? `Redo ${S.redoL[S.redoL.length - 1] || 'change'}` : 'Nothing to redo', 'redo');
@@ -532,7 +536,7 @@ function renameFeature(id, name) { // what is built from a sketch follows its na
 const sayNo = (e) => { const m = String(e.message || e); say(m[0].toUpperCase() + m.slice(1) + (/[.!?]$/.test(m) ? '' : '.')); blip(150, 0.1); };
 /** Commits a change to the steps, unless it would change something locked: then it says so and leaves the document alone. */
 function commitHeld(np) { const why = lockRefusal(S.project, np); if (!why) { commit(np); return true; } say(why); blip(150, 0.1); renderInspector(); return false; }
-function openRowMenu(x, y) { openCtxMenu($('#ctxmenu'), withImprove(selectionActions(selCtx())), x, y, h); S.ctxAt = performance.now(); blip(700); }
+function openRowMenu(x, y) { openCtxMenu($('#ctxmenu'), withImprove(selectionActions(selCtx())), x, y, h); press.opened(); blip(700); }
 
 function renderParams() {
   const box = $('#p-params'); box.textContent = '';
@@ -552,8 +556,9 @@ function renderParams() {
         try { commit(applyOps(S.project, [{ op: 'remove_param', name: p.name }], { actor: 'user' }).project); blip(200, 0.08); } catch (e) { sayNo(e); }
       }, { disabled: !!p.locked })));
   });
-  const nn = h('input', { class: 'pn-in', placeholder: 'name', spellcheck: 'false' });
-  const ne = h('input', { class: 'pe', placeholder: 'value, expression or words', spellcheck: 'false' });
+  if (!S.project.params.length) box.append(h('div', { class: 'empty' }, 'A number you name once can set many sizes.'));
+  const nn = h('input', { class: 'pn-in', placeholder: 'Name', 'aria-label': 'Name of a new parameter', spellcheck: 'false' });
+  const ne = h('input', { class: 'pe', placeholder: 'Value or sum', 'aria-label': 'Value or sum', spellcheck: 'false' });
   const conv = getUnits().len !== 'mm'; let picked = null; // with another unit picked, a new parameter says what its number is
   const nu = conv ? h('select', { class: 'pu', 'aria-label': 'What the number is', title: 'What the number is', onchange: (e) => { picked = e.target.value; } }, [['mm', getUnits().len], ['deg', 'deg'], ['', 'number']].map(([v, t]) => h('option', { value: v }, t))) : null, unitNow = () => (conv ? picked ?? newParamUnit(nn.value) : undefined);
   if (nu) nn.addEventListener('input', () => { nu.value = unitNow(); });
@@ -741,23 +746,31 @@ function dropToBed(name) {
   try { const r = applyOps(S.project, ops, { actor: 'user' }); commit(r.project); blip(820); say(`Dropped ${name} to the bed.`, h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink(UNDO))); }
   catch (e) { say('✕ ' + String(e.message || e)); blip(200, 0.08); }
 }
+// The readout is one line, the weight of everything; it unfolds to a row per part. Folded it still says what is wrong (beside the plate, too big, a step that failed).
 function renderStats() {
   const R = S.result, box = $('#stats'); if (!R) return;
-  box.textContent = '';
-  const pv = S.project.settings.printVolume;
-  for (const b of R.bodies) {
-    const sz = b.bbox.max.map((v, i) => v - b.bbox.min[i]);
+  const open = isOpen('weight'), had = box.contains(document.activeElement); let wrong = false;
+  box.textContent = ''; box.classList.toggle('folded', !open);
+  const pv = S.project.settings.printVolume, rows = h('div', { class: 'stb', id: 'stats-rows' }), mass = R.bodies.map((b) => massOf(S.project, b.name, b.volume));
+  R.bodies.forEach((b, i) => {
+    const sz = b.bbox.max.map((v, k) => v - b.bbox.min[k]);
     const st = b.noPlate ? 'ok' : bedState(b.bbox, pv); // "too big" only when a side is longer than the print volume; under the bed or beside the plate is said as such (src/bed.js)
     const drop = st === 'below' || st === 'off' ? h('button', { class: 'chip', type: 'button', 'data-act': 'drop-to-bed', 'data-body': b.name, title: 'Move it onto the plate', onclick: () => dropToBed(b.name) }, 'Drop to bed') : null;
-    box.append(h('div', { class: 'stat' + (S.selBody === b.name ? ' cur' : '') }, h('i', { style: `background:${b.color}` }), h('b', {}, b.name),
-      h('span', { title: 'Size: width × depth × height' }, fmtLens(sz)),
-      h('span', { 'data-weight': b.name }, `${massOf(S.project, b.name, b.volume).toFixed(1)} g`),
+    if (st !== 'ok') wrong = true;
+    rows.append(h('div', { class: 'stat' + (S.selBody === b.name ? ' cur' : '') + (st === 'ok' ? ' fine' : '') }, h('i', { style: `background:${b.color}` }), h('b', { title: b.name }, b.name),
+      h('span', { 'data-size': b.name, title: 'Size: width × depth × height' }, fmtLens(sz)),
+      h('span', { 'data-weight': b.name }, `${mass[i].toFixed(1)} g`),
       st === 'ok' ? null : h('span', { class: 'warn', 'data-bed': st, title: bedTitle(st, b.bbox, pv) }, bedLabel(st)), drop));
-  }
-  const guess = assumedText(S.project, R.bodies.map((b) => b.name)); if (guess) box.append(h('div', { class: 'stat', 'data-assumed': 'density' }, guess));
-  if (R.fatal) box.append(h('div', { class: 'warn' }, R.fatal));
+  });
+  const guess = assumedText(S.project, R.bodies.map((b) => b.name)); if (guess) rows.append(h('div', { class: 'stnote', 'data-assumed': 'density' }, guess));
+  if (R.fatal) rows.append(h('div', { class: 'warn' }, R.fatal));
   const bad = Object.values(R.status).filter((s) => s.ok === false).length;
-  if (bad) box.append(h('div', { class: 'warn' }, `${bad} feature${bad > 1 ? 's' : ''} failing`));
+  if (bad) rows.append(h('div', { class: 'warn' }, `${bad} step${bad > 1 ? 's' : ''} failing`));
+  box.classList.toggle('tall', open || wrong || !!R.fatal || bad > 0);
+  if (!R.bodies.length) { if (rows.childElementCount) box.append(rows); return; }
+  const head = h('button', { class: 'sthead', id: 'stats-fold', type: 'button', 'aria-expanded': String(open), 'aria-controls': 'stats-rows', title: open ? 'Fold sizes and weights' : 'Show sizes and weights', onclick: () => { keepOpen('weight', !open); renderStats(); blip(520, 0.03); } },
+    h('span', { class: 'stn' }, R.bodies.length > 1 ? `${R.bodies.length} parts` : 'Weight'), h('span', {}, `${mass.reduce((x, y) => x + y, 0).toFixed(1)} g`));
+  box.append(head, rows); if (had) head.focus();
 }
 
 // ───────────────────────── selection + gizmo ─────────────────────────
@@ -801,7 +814,7 @@ function onContext(hit, x, y) {
   if (hit && hit.asm) { S.asmSel = { id: hit.asm, i: hit.part }; S.sel = null; S.selBody = null; S.pick = null; syncAssemblies(false); refreshSel(); }
   else if (hit) { const f = selFeature(); if (!(f && f.body === hit.body) && S.selBody !== hit.body) { S.sel = null; S.selBody = hit.body; refreshSel(); } }
   else if (!S.clip) { S.sel = null; S.selBody = null; refreshSel(); }
-  openCtxMenu($('#ctxmenu'), withImprove(hit && hit.asm ? [] : selectionActions(selCtx()), hit), x, y, h); S.ctxAt = performance.now(); blip(700);
+  openCtxMenu($('#ctxmenu'), withImprove(hit && hit.asm ? [] : selectionActions(selCtx()), hit), x, y, h); press.opened(); blip(700);
 }
 
 // Every selectable thing either gets a gizmo in both modes or says, in one line near the selection bar, why not (and offers the one tap that fixes it).
@@ -1045,8 +1058,14 @@ function showSheet(name) {
     $('#left').classList.toggle('show', showLeft);
     $('#inspsec').classList.toggle('show', name === 'insp');
   }
-  const lf = $('#left'); view.setInset(mobile && showLeft && lf && pageOf(S.pane) === 'design' ? innerHeight * 0.5 : 0); // the sheet is at most half the screen
+  clearOfSheet(!mobile ? null : name === 'insp' ? $('#inspsec') : showLeft && pageOf(S.pane) === 'design' ? $('#left') : null, name === 'insp');
   markPanels();
+}
+/** A phone: the model is centred between the header and the open sheet, and what was picked is moved into that band (no zoom, no turn). A sheet that stands at the side (a phone held sideways) leaves the view alone. */
+function clearOfSheet(sheet, picked) {
+  const r = sheet && sheet.getBoundingClientRect(), over = !!r && r.width > innerWidth * 0.7, top = $('header').getBoundingClientRect().bottom;
+  view.setInset(over ? innerHeight - top - r.top : 0); if (!over || !picked) return;
+  const f = selFeature(), b = [...builtOr(S.result).bodies, ...builtOr(S.result).refs].find((x) => x.name === (f ? f.body : S.selBody)); if (b && b.bbox) view.reveal(b.bbox, top + 12, r.top - 12);
 }
 
 // The Android back button closes the open sheet or menu before it leaves the installed app (packages/pwa/src/back.js).
@@ -1622,7 +1641,7 @@ async function sendPrompt() {
     thinking(null);
     if (ans.stopped) { say('Stopped. Nothing was changed.'); return; }
     if (ans.away) { S.busy = true; try { await rulesTurn(prompt, { convNote, away: ans.why }); } finally { S.busy = false; } return; }
-    if (!ans.out) { blip(150, 0.15); const lp = awayPlan(prompt, S.project, { bodies: usedBodies() }); say('✕ ' + ans.why, lp.understood ? h('div', { class: 'chips' }, h('button', { class: 'chip', type: 'button', 'data-act': 'rules', title: 'Forge reads the same words with its own rules', onclick: () => rulesTurn(prompt, { convNote, away: ans.why }) }, 'Use rules instead')) : undefined); return; }
+    if (!ans.out) { blip(150, 0.15); const lp = awayPlan(prompt, S.project, { bodies: usedBodies() }); say('✕ ' + ans.why, lp.understood ? h('div', { class: 'chips' }, h('button', { class: 'chip', type: 'button', 'data-act': 'rules', title: 'Read it without the AI', onclick: () => rulesTurn(prompt, { convNote, away: ans.why }) }, 'Use rules instead')) : undefined); return; }
     const out = ans.out; S.busy = true;
     S.chat.push({ role: 'user', content: 'REQUEST: ' + prompt }, { role: 'assistant', content: out.assistantText });
     S.chat = S.chat.slice(-8);
@@ -1692,8 +1711,8 @@ async function boot() {
   const template = async (t) => {
     if (t === 'box') return openWizard(); // the plain box and lid keeps its own dialog; it asks before it replaces anything
     if (!isEmptyProject(S.project) && !await confirmReplace('New from template')) return;
-    if (t === 'pi-zero-2w') { const p = piZeroProject(); p.sample = t; forget(S, askFocus); commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('Pi Zero 2 W enclosure loaded. Outline, holes and ports are from the official drawing; heights are assumed (templates/pi-zero-2w/SOURCE.md). The first build loads the B-rep kernel once.', undefined, { passive: true }); }
-    if (t === 'pcb-enclosure') { const p = pcbEnclosureProject(); p.sample = t; forget(S, askFocus); commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('PCB enclosure template: an invented demo board on the OCCT kernel. The first build loads the B-rep kernel (once).', undefined, { passive: true }); }
+    if (t === 'pi-zero-2w') { const p = piZeroProject(); p.sample = t; forget(S, askFocus); commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('Pi Zero 2 W enclosure loaded. Outline, holes and ports are from the official drawing; heights are assumed. The first build loads the exact curves once.', undefined, { passive: true }); }
+    if (t === 'pcb-enclosure') { const p = pcbEnclosureProject(); p.sample = t; forget(S, askFocus); commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('PCB enclosure template loaded. The board is invented. The first build loads the exact curves once.', undefined, { passive: true }); }
   };
   const pickFile = mountBoardImport($('#file'), {
     hint: $('#impasm small'),
@@ -1724,13 +1743,16 @@ async function boot() {
     e.stopPropagation(); exp.textContent = '';
     const item = (t, fn) => exp.append(h('button', { class: 'mi', onclick: () => { exp.hidden = true; fn(); } }, t));
     for (const x of exportList(S.result)) item(x.label, () => (x.kind === '3mf' ? exportsFor().threeMF() : x.kind === 'report' ? exportsFor().report() : doExport(x.kind, x.body)));
-    const stands = frameText(S.project); if (stands) exp.append(h('div', { class: 'mh', id: 'exp-frame' }, stands));
-    const lic = licence(); if (lic.state.mode !== 'licensed') exp.append(h('div', { class: 'mh', id: 'exp-lic', 'data-mode': lic.state.mode }, lic.line())); // the trial days left, quietly, under the list
+    const stands = frameText(S.project); if (stands) { const [ib, it] = tipToggle(stands); ib.id = 'exp-frame'; exp.append(h('div', { class: 'exnote', onclick: (e) => e.stopPropagation() }, 'Where the files stand', ib, it)); }
+    const lic = licence(); if (lic.state.mode !== 'licensed') exp.append(h('div', { id: 'exp-lic', 'data-mode': lic.state.mode }, lic.line())); // the trial days left, quietly, under the list
     if (matchMedia('(max-width:899px)').matches) { $('#hsec').classList.remove('open'); togglePop(exp, $('#hmore'), 'below'); return; } // phone: the "..." menu closes first and the list opens under its button, never on top of it
     const open = exp.hidden; closePops(); exp.hidden = !open;
   };
-  // the click that ends a long-press must not close the menu it just opened
-  document.addEventListener('click', () => { exp.hidden = true; if (performance.now() - (S.ctxAt || 0) > 600) $('#ctxmenu').hidden = true; });
+  document.addEventListener('click', () => { exp.hidden = true; if (!press.fresh()) $('#ctxmenu').hidden = true; });
+  // a finger on the view: what its press opened (a sheet, the menu) is not pressed by the rest of the same press, however late that comes
+  addEventListener('pointerdown', (e) => press.down(e.pointerType, e.target.tagName === 'CANVAS' && $('#vp').contains(e.target)), true);
+  addEventListener('keydown', () => press.down('key', false), true);
+  for (const t of ['mousedown', 'mouseup', 'click']) addEventListener(t, (e) => { if (!e.isTrusted || !press.stray($('#vp').contains(e.target))) return; e.preventDefault(); e.stopImmediatePropagation(); if (t === 'click') { closePops(); exp.hidden = true; } }, true);
   addEventListener('keydown', (e) => { if (e.key === 'Escape') exp.hidden = true; }); // Escape closes the desktop Export list, so the next click on Export opens it (it used to toggle it closed)
   addEventListener('wheel', () => { $('#ctxmenu').hidden = true; }, { passive: true });
   $('#send').onclick = () => { if (S.asking) { S.asking.abort(); blip(300); } else sendPrompt(); };
@@ -1900,7 +1922,7 @@ async function boot() {
   mountBack();
   licence(); // the Settings row, the trial start recorded on this device, a saved licence checked (offline)
   viewportFx = mountViewport({ $ });
-  mountTabStrips(); mountVignette(); mountPanelStyle(); mountAlign(); // last, so its id-weighted rules settle the panel and popover
+  mountTabStrips(); mountVignette(); mountPanelStyle(); mountAlign(); mountLook(); // last, so its id-weighted rules settle the panel and popover
   renderTop(); renderKState(); buildGate.start(); rebuild().catch((e) => { console.error(e); buildGate.done(); }); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers'); pageTabs.restore();
   starterHint();
   window.__af = { get licence() { return licence(); }, get review() { return reviewUi; }, get render() { return renderUi; }, dropToBed, get reports() { return reportsUi; }, ask: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); return sendPrompt(); }, popout, updateGizmo, refreshSel, infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, renderPanes, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };

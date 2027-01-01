@@ -56,7 +56,8 @@ const state = () => page.evaluate(async () => {
 const s0 = await state();
 assert.equal(s0.mode, 'box'); assert.deepEqual(s0.chips, ['box:true', 'real:false'], 'the switch shows, box pressed');
 assert.equal(s0.measured, undefined, 'box mode rows are as before E5');
-await mark(); await page.tap('[data-part-shapes=real]');
+if (!await page.isVisible('[data-part-shapes=real]')) await page.tap('#asm-board>summary');
+await page.waitForSelector('[data-part-shapes=real]', { state: 'visible' }); await mark(); await page.tap('[data-part-shapes=real]');
 await page.waitForFunction(() => window.__af.S.project.pcb.partShapes === 'real', null, { timeout: 10000 }); await shellBuilt();
 const s1 = await state();
 assert.equal(s1.undo, s0.undo + 1, 'one undo step'); assert.ok(s1.outline, 'the cylinder carries its outline');

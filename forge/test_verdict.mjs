@@ -2,7 +2,7 @@
 // (invalid, na) through the result model and the check rows. Pure, headless.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { verdictFor, analysisKind, assumedPower } from './src/analysis/verdict.js';
+import { verdictFor, leadOf, analysisKind, assumedPower } from './src/analysis/verdict.js';
 import { etaSeconds, etaText, autoQuality, loadHistory, remember } from './src/analysis/eta.js';
 import { finalizeResult, validateResult } from './src/analysis/result.js';
 import { createAnalysisRunner } from './src/analysis/runner.js';
@@ -167,4 +167,8 @@ test('heat: the assumed-power words follow its basis (an imported file, the temp
   assert.match(v('file'), /\(the imported file has no power information\)/);
   assert.match(v('template'), /\(the template's board power is assumed\)/); assert.ok(!/file/.test(v('template')));
   assert.match(v(null), /\(nothing sets the board power\)/);
+});
+test('a verdict leads with the sentence that answers; a decimal point does not end it', () => {
+  assert.deepEqual(leadOf('Strength: cannot say whether it holds. Add its yield strength, then run again.'), ['Strength: cannot say whether it holds.', 'Add its yield strength, then run again.']);
+  assert.deepEqual(leadOf('The case reaches 41.5 °C with 1.5 W'), ['The case reaches 41.5 °C with 1.5 W', '']); assert.deepEqual(leadOf(''), ['', '']);
 });

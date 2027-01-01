@@ -24,14 +24,14 @@ export function refreshTips(root = document) {
 }
 export function setIcon(el, name, size = 18) { const old = el.querySelector(':scope > svg.ic'); const t = document.createElement('template'); t.innerHTML = iconSvg(name, size); if (old) old.replaceWith(t.content.firstChild); else el.prepend(t.content.firstChild); }
 
-// Placeholders become Hyle toggles: [data-itoggle] the disc under its icon (the view rail), [data-disctoggle] the disc beside a label (settings).
+// Placeholders become toggles: [data-itoggle] a key with its icon and name (the View menu), [data-disctoggle] the switch beside a label (settings).
 // Every data-* attribute is carried over (data-gz, data-mode...) so existing hooks keep working.
 export function buildToggles(root = document) {
   const node = (name, size) => { const t = document.createElement('template'); t.innerHTML = iconSvg(name, size); return t.content.firstChild; };
   root.querySelectorAll('[data-itoggle]').forEach((ph) => {
     const d = ph.dataset, tip = tipText(d.tip || d.lbl || '', d.key);
     const b = iconToggle({ id: ph.id, icon: d.ic ? node(d.ic, +d.icSize || 20) : null, label: d.lbl, tip, checked: d.on === '1' });
-    if (d.key) { b.dataset.tipBase = d.tip || d.lbl || ''; b.dataset.tipKey = d.key; }
+    if (d.key) { b.dataset.tipBase = d.tip || d.lbl || ''; b.dataset.tipKey = d.key; if (d.lbl) { const k = document.createElement('kbd'); k.dataset.cmdKbd = d.key; k.textContent = keyLabel(d.key); b.append(k); } }
     for (const [k, v] of Object.entries(d)) if (!['itoggle', 'ic', 'icSize', 'lbl', 'tip', 'key', 'on'].includes(k)) b.dataset[k] = v;
     ph.replaceWith(b);
   });

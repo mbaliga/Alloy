@@ -35,18 +35,21 @@ body[data-page=loops] #rcol #stats,body[data-page=loops] #inspsec{display:none}
 #loopsurf .ls-g .ln.pass rect{stroke-dasharray:3 3}
 #loopsurf .ls-runs{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center;max-width:min(100%,880px)}
 #loopsurf .ls-runs .lbl{font:600 var(--t-1) var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--quiet)}
-#loopsurf .ls-run{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:4px 12px;border-radius:999px;border:1px solid color-mix(in srgb,var(--quiet) 55%,transparent);background:var(--panel);color:var(--dim);font:600 var(--t-2) var(--mono);letter-spacing:.06em;text-transform:uppercase;cursor:pointer}
-#loopsurf .ls-run[aria-selected=true]{color:var(--acc);border-color:var(--acc)}
+#loopsurf .ls-run{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:4px 12px;border-radius:999px;border:0;background:var(--panel);color:var(--ink);font-size:var(--t-4);cursor:pointer}
+#loopsurf .ls-run[aria-selected=true]{color:var(--acc);background:color-mix(in srgb,var(--acc) 16%,var(--panel))}
 #loopsurf .ls-run[data-st=running]::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--acc)}
 #loopsurf .ls-run:focus-visible,#loopsurf .ls-bar button:focus-visible,#loopsurf .ls-list tr:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
-#loopsurf .ls-empty{font:var(--t-2) var(--mono);letter-spacing:.06em;color:var(--quiet);text-transform:uppercase}
+#loopsurf .ls-empty{font-size:var(--t-5);line-height:1.45;color:var(--dim)}
 /* controls strip */
 #loopsurf .ls-bar{position:absolute;left:var(--gap,8px);right:var(--gap,8px);top:var(--gap,8px);z-index:7;display:flex;gap:8px;align-items:center;flex-wrap:nowrap;pointer-events:none}
 #loopsurf .ls-bar .seg{flex:none}
 #loopsurf .ls-bar>*{pointer-events:auto}
-#loopsurf .ls-bar .seg{display:inline-flex;gap:2px;padding:2px;border-radius:var(--item-r);background:var(--panel);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
-#loopsurf .ls-bar button{min-width:44px;min-height:32px;padding:0 12px;white-space:nowrap;border:0;border-radius:var(--item-r);background:transparent;color:var(--dim);font:600 var(--t-2) var(--mono);letter-spacing:.1em;text-transform:uppercase;cursor:pointer}
-#loopsurf .ls-bar button[aria-pressed=true]{color:var(--acc);background:color-mix(in srgb,var(--acc) 16%,transparent)}
+/* which view it is: two halves of one track, one of them filled. What is open beside it: words that take the accent and a dot. What just happens once (Centre): a word */
+#loopsurf .ls-bar .seg{display:inline-flex;gap:2px;padding:2px;border-radius:var(--tab-r);background:var(--panel);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+#loopsurf .ls-bar button{min-width:44px;min-height:32px;padding:0 12px;white-space:nowrap;border:0;border-radius:var(--item-r);background:transparent;color:var(--ink);font-size:var(--t-4);cursor:pointer}
+#loopsurf .ls-bar .ls-modes button[aria-pressed=true]{background:var(--acc);color:var(--pal-mint-ink)}body.light #loopsurf .ls-bar .ls-modes button[aria-pressed=true]{color:#fff}
+#loopsurf .ls-bar .ls-tog{gap:4px;padding:0;background:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+#loopsurf .ls-bar .ls-tog button[aria-pressed=true]{color:var(--acc)}#loopsurf .ls-bar .ls-tog button[aria-pressed=true]::before{content:"";display:inline-block;width:6px;height:6px;margin:0 7px 2px 0;border-radius:50%;background:currentColor}
 #loopsurf .ls-bar .sp{flex:1}
 @media(pointer:coarse){#loopsurf .ls-bar button,#loopsurf .ls-run{min-height:44px;min-width:44px}}
 /* controls card: the existing loop pane, over the grid */
@@ -76,7 +79,7 @@ body[data-page=loops] #rcol #stats,body[data-page=loops] #inspsec{display:none}
 #loopsurf.view-canvas .ls-list,#loopsurf.view-list .ls-pan,#loopsurf.view-list .ls-haze{display:none}
 #loopsurf.view-canvas .ls-list{display:none}
 @media(max-width:899px){
- #loopsurf .ls-bar{gap:4px}#loopsurf .ls-bar button{padding:0 8px;letter-spacing:.06em}#loopsurf .ls-bar .sp{display:none}#loopsurf .ls-bar .seg:last-child{margin-left:auto}
+ #loopsurf .ls-bar{gap:4px}#loopsurf .ls-bar button{padding:0 9px}#loopsurf .ls-bar .sp{display:none}#loopsurf .ls-bar .seg:last-child{margin-left:auto}
  #loopsurf .ls-list{left:var(--gap,8px)!important;right:var(--gap,8px)}
  #loopsurf .ls-list thead{display:none}#loopsurf .ls-list table,#loopsurf .ls-list tbody,#loopsurf .ls-list tr,#loopsurf .ls-list td{display:block;width:100%}
  #loopsurf .ls-list tr[role=row]{padding:8px 4px;border-top:1px solid color-mix(in srgb,var(--quiet) 22%,transparent)}#loopsurf .ls-list td{border:0;padding:2px 4px}
@@ -89,9 +92,9 @@ body[data-page=loops] #rcol #stats,body[data-page=loops] #inspsec{display:none}
 }
 @media(min-width:700px) and (max-width:899px){#loopsurf .ls-card{right:auto;width:min(340px,calc(100% - 2 * var(--gap,8px)))}}
 /* the Model window's extras on the Loops page: the outcome choice in its title bar, the summary under the viewport */
-.pw[data-page=design] .lw-sum{padding:6px 12px 8px;font:var(--t-2) var(--mono);color:var(--dim);display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;border-top:1px solid color-mix(in srgb,var(--quiet) 25%,transparent)}
+.pw[data-page=design] .lw-sum{padding:6px 12px 8px;font-size:var(--t-3);color:var(--dim);display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
 .pw[data-page=design] .lw-sum b{color:var(--ink);font-weight:600}
-.pw[data-page=design] .lw-sum button{min-height:28px;padding:0 10px;border-radius:var(--item-r);border:1px solid var(--acc);background:transparent;color:var(--acc);font:600 var(--t-1) var(--mono);letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
+.pw[data-page=design] .lw-sum button{min-height:28px;padding:0 10px;border-radius:var(--item-r);border:0;background:var(--glass2);color:var(--acc);font-size:var(--t-4);cursor:pointer}
 .pw[data-page=design] .lw-sum button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 @media(pointer:coarse){.pw[data-page=design] .lw-sum button{min-height:44px}}
 /* the surface as the LOOPS tab popped out: it fills the window body (the Model page stays the main surface) */
@@ -132,12 +135,12 @@ export function mountLoopsPage({ S, $, h, store, pane, act, preview, hist, say, 
   const card = h('div', { class: 'ls-card', id: 'ls-card' });
   const list = h('div', { class: 'ls-list', id: 'ls-list' });
   const seg = (name, items) => h('div', { class: 'seg', role: 'group', 'aria-label': name }, items.map(([k, label, fn]) => h('button', { type: 'button', 'data-k': k, 'aria-pressed': 'false', onclick: fn }, label)));
-  const modeSeg = seg('Loop view', [['canvas', 'Canvas', () => setMode('canvas')], ['list', 'List', () => setMode('list')]]);
+  const modeSeg = seg('Loop view', [['canvas', 'Canvas', () => setMode('canvas')], ['list', 'List', () => setMode('list')]]); modeSeg.classList.add('ls-modes');
   const ctlBtn = h('button', { type: 'button', id: 'ls-ctl', 'aria-controls': 'ls-card', 'aria-pressed': 'false', onclick: () => setCtl(!ui.ctl) }, 'Controls');
   const dirBtn = h('button', { type: 'button', id: 'ls-dir', 'aria-pressed': 'false', title: 'Newest or oldest first', onclick: () => { ui.dir = ui.dir === 'newest' ? 'oldest' : 'newest'; store.set('loopdir', ui.dir); renderList(); syncBar(); } });
-  const winBtn = h('button', { type: 'button', id: 'ls-win', 'aria-controls': 'pw-design', 'aria-pressed': 'true', title: 'Pop Model out or in', onclick: () => { if (winShown()) { ui.designWin = false; pop.popIn('design'); } else { ui.designWin = designing(); if (!pop.isOut('design')) pop.popOut('design'); else { pop.setMin('design', false); pop.setHidden('design', false); if (phone() && ui.ctl) ui.ctl = false; } relayout(); } } }, 'Model');
+  const winBtn = h('button', { type: 'button', id: 'ls-win', 'aria-controls': 'pw-design', 'aria-pressed': 'true', title: 'Pop Model out or in', onclick: () => { if (winShown()) { ui.designWin = false; if (phone()) pop.setMin('design', true); else pop.popIn('design'); relayout(); } else { ui.designWin = designing(); if (!pop.isOut('design')) pop.popOut('design'); else { pop.setMin('design', false); pop.setHidden('design', false); if (phone() && ui.ctl) ui.ctl = false; } relayout(); } } }, 'Model');
   const centreBtn = h('button', { type: 'button', id: 'ls-centre', title: 'Centre the graph', onclick: () => { if (designing() && pane.canvas) pane.canvas.fit(); else setPan(0, 0); } }, 'Centre');
-  const bar = h('div', { class: 'ls-bar', role: 'toolbar', 'aria-label': 'Loops page' }, modeSeg, h('div', { class: 'seg' }, ctlBtn, winBtn), h('span', { class: 'sp' }), h('div', { class: 'seg' }, dirBtn, centreBtn));
+  const bar = h('div', { class: 'ls-bar', role: 'toolbar', 'aria-label': 'Loops page' }, modeSeg, h('div', { class: 'seg ls-tog' }, ctlBtn, winBtn), h('span', { class: 'sp' }), h('div', { class: 'seg ls-tog' }, dirBtn, centreBtn));
   // the Model window is the MODEL tab popped out (src/popout.js); on this page it carries the outcome choice and the summary
   const wSel = h('select', { 'aria-label': 'Outcome to show', onchange: (e) => showOutcome(e.target.value) });
   const wSum = h('div', { class: 'lw-sum', role: 'status' });
@@ -160,7 +163,7 @@ export function mountLoopsPage({ S, $, h, store, pane, act, preview, hist, say, 
     ctlBtn.setAttribute('aria-pressed', String(ui.ctl)); winBtn.setAttribute('aria-pressed', String(winShown()));
     dirBtn.hidden = ui.mode !== 'list'; dirBtn.textContent = ui.dir === 'newest' ? 'Newest first' : 'Oldest first'; dirBtn.setAttribute('aria-pressed', String(ui.dir === 'oldest'));
     centreBtn.hidden = ui.mode !== 'canvas';
-    { const { H } = area(), r = onPage() && winShown() ? pop.rect('design') : null; surf.style.setProperty('--ls-bot', r ? (phone() ? Math.round(H * 0.5) + 8 : r.y > H * 0.4 ? H - r.y + 8 : 8) + 'px' : '8px'); }
+    { const { H } = area(), r = onPage() && winShown() ? pop.rect('design') : null, tucked = phone() && onPage() && pop.isOut('design') && pop.isMin('design') && !ui.ctl; surf.style.setProperty('--ls-bot', tucked ? pop.win('design').el.offsetHeight + 16 + 'px' : r ? (phone() ? Math.round(H * 0.5) + 8 : r.y > H * 0.4 ? H - r.y + 8 : 8) + 'px' : '8px'); }
     surf.style.setProperty('--ls-bar-h', (bar.offsetHeight ? bar.offsetHeight + 2 * 8 : 52) + 'px');
     surf.style.setProperty('--ls-card-w', ui.ctl && split() ? Math.min(mobile() ? 340 : 380, innerWidth - 16) + 'px' : '0px');
     card.dataset.view = pane.view();
@@ -188,7 +191,7 @@ export function mountLoopsPage({ S, $, h, store, pane, act, preview, hist, say, 
     const all = rows().filter((r) => r.kind === 'run');
     const recent = sortRows(all, 'oldest').slice(-8);
     runsEl.textContent = '';
-    if (!recent.length) { runsEl.append(h('span', { class: 'ls-empty' }, 'No runs yet. Set a goal in the controls and run the loop.')); }
+    if (!recent.length) { runsEl.append(h('span', { class: 'ls-empty' }, 'No runs yet. Open Controls and say what to improve.')); }
     else {
       runsEl.append(h('span', { class: 'lbl' }, 'Runs'));
       for (const r of recent) runsEl.append(h('button', { type: 'button', role: 'option', class: 'ls-run', 'data-run': r.id, 'data-st': r.status, 'aria-selected': String(ui.sel === r.id), title: whenExact(r.t) + '\n' + (r.goal || ''), onclick: () => setSel(r.id) }, `${r.status} · ${whenLabel(r.t)}`));
@@ -200,7 +203,7 @@ export function mountLoopsPage({ S, $, h, store, pane, act, preview, hist, say, 
   function renderList() {
     list.textContent = '';
     const model = listModel(act.list(), hist(), ui.dir, nm);
-    if (!model.length) { list.append(h('p', { class: 'ls-empty' }, 'No loop activity yet. Runs and saved loops are listed here with the time they happened.')); return; }
+    if (!model.length) { list.append(h('p', { class: 'ls-empty' }, 'Nothing here yet. Runs and saved loops are listed here, newest first.')); return; }
     const th = ['When', 'Loop', 'Status', 'Rounds', 'Outcomes', 'Cost', 'Result'];
     const body = h('tbody', {});
     const trs = model.map((r) => {

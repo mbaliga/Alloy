@@ -18,7 +18,7 @@ export function confirmDialog(o) {
   if (o.dontAsk && skipped.has(o.dontAsk)) return Promise.resolve(true);
   const look = confirmLook(o.kind);
   return new Promise((resolve) => {
-    const d = document.createElement('dialog'); d.className = 'sheet confirm'; d.setAttribute('role', 'alertdialog');
+    const d = document.createElement('dialog'); d.className = 'sheet confirm' + (look.danger ? '' : ' soft'); d.setAttribute('role', 'alertdialog');
     const id = 'cf' + Math.random().toString(36).slice(2, 7); d.setAttribute('aria-labelledby', id + 't'); d.setAttribute('aria-describedby', id + 'd');
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
     const head = el('h2'); head.id = id + 't'; head.prepend(icon(look.head, 16)); head.append(' ' + o.title);

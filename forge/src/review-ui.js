@@ -8,14 +8,13 @@ import { acceptsImages, withImages } from '../../packages/core/src/model-images.
 
 const STYLE = `
 .rvroles{margin:6px 0;font-size:var(--t-4)}
-.rvroles summary{cursor:pointer;font-family:var(--mono);font-size:var(--t-2);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);min-height:32px;display:flex;align-items:center}
 .rvrole{display:flex;align-items:center;gap:6px;min-height:40px;flex-wrap:wrap}
 .rvrole .nm{flex:1 1 120px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rvrole .why{flex:1 1 100%;color:var(--dim);font-size:var(--t-2);margin-top:-6px}
 .rvrole select{min-height:36px;font-size:var(--t-3)}
 .rvrole .chip[disabled]{opacity:.6}
 .rvacts{display:flex;gap:8px;margin-top:6px}
-@media(max-width:899px),(pointer:coarse){.rvrole select,.rvrole .chip,.rvacts .chip,.rvroles summary{min-height:44px}}
+@media(max-width:899px),(pointer:coarse){.rvrole select,.rvrole .chip,.rvacts .chip{min-height:44px}}
 `;
 function ensureCss() { if (typeof document === 'undefined' || document.getElementById('review-css')) return; const s = document.createElement('style'); s.id = 'review-css'; s.textContent = STYLE; document.head.append(s); }
 

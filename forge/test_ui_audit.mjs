@@ -133,6 +133,8 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   // projection: one Hyle toggle in the status bar (on = orthographic) that keeps the view framed; there is no second one
   assert.equal(await page.$$eval('#vk-proj,[id=ortho]', (e) => e.length), 1, 'exactly one projection toggle');
   assert.equal(await page.getAttribute('#ortho', 'aria-checked'), 'false');
+  // what the view shows is one menu, View: two clicks reach any switch, and it stays open while switches are flipped
+  assert.equal(await page.isVisible('#ortho'), false, 'the switches wait in the View menu'); await page.click('#sb-view'); assert.equal(await page.getAttribute('#sb-view', 'aria-expanded'), 'true');
   await page.click('#ortho'); assert.equal(await page.getAttribute('#ortho', 'aria-checked'), 'true');
   assert.equal(await page.evaluate(() => window.__af.view.isOrtho()), true);
   await page.click('#ortho'); assert.equal(await page.evaluate(() => window.__af.view.isOrtho()), false);
@@ -169,10 +171,11 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   assert.equal(await page.getAttribute('[data-gz=snap]', 'aria-checked'), 'true', 'Snap is a Hyle toggle that starts on');
   await page.click('[data-gz=snap]'); assert.equal(await page.evaluate(() => window.__af.S.snap), false); await page.click('[data-gz=snap]');
   await page.click('#sec-btn'); assert.equal(await page.getAttribute('#sec-btn', 'aria-checked'), 'true'); await page.click('#sec-btn'); await page.waitForTimeout(260);
+  assert.ok(await page.isVisible('#edges'), 'the View menu stays open while switches are flipped'); await page.keyboard.press('Escape'); assert.equal(await page.isVisible('#edges'), false, 'Escape closes it');
   await page.click('#gear'); await page.waitForSelector('#settings[open]');
-  assert.ok(await page.$eval('#s-sound', (e) => e.classList.contains('dtog') && e.getAttribute('role') === 'switch'), 'menu sounds is a Hyle disc toggle with its label');
+  assert.ok(await page.$eval('#s-sound', (e) => e.classList.contains('dtog') && e.getAttribute('role') === 'switch'), 'menu sounds is a switch with its label');
   await page.selectOption('#s-provider', 'anthropic'); // the key field and its remember switch only show for a provider that takes a key (Settings opens on the provider the app is really running)
-  assert.equal(await page.getAttribute('#s-remember', 'role'), 'switch'); assert.ok(await page.$eval('#s-remember', (e) => e.classList.contains('dtog')), 'a disc toggle beside the key field');
+  assert.equal(await page.getAttribute('#s-remember', 'role'), 'switch'); assert.ok(await page.$eval('#s-remember', (e) => e.classList.contains('dtog')), 'a switch beside the key field');
   await page.click('#s-remember'); assert.equal(await page.$eval('#s-remember', (e) => e.checked), true); await page.click('#s-remember');
   await page.click('#s-labels'); await page.waitForTimeout(250); assert.ok(await page.$eval('body', (b) => b.classList.contains('labels')) === false, 'labels apply on Done'); await page.click('#s-labels');
   await page.click('#sclose');

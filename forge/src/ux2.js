@@ -20,7 +20,6 @@ body.pbopen #reply.rc .txt>span{-webkit-line-clamp:1}
  #pf-clear:not(#_){min-width:44px;min-height:44px}
  #an-run:not(#_),#an-cancel:not(#_){min-width:64px;min-height:44px}
  button.i:not(#_){width:44px;min-width:44px;height:44px;min-height:44px;flex:none}
- .an-more>summary,.an-numbers>summary{min-height:44px}
  .lnk:not(#_){min-width:44px;padding:0 6px}
 }
 /* ───── menus: opaque enough to read over the inspector ───── */
@@ -32,8 +31,6 @@ body.light #toast{--pop-bg:rgba(var(--pal-pop-light-rgb),.97)}
 #toast[hidden]{display:none}
 /* ───── Analyze: the sentence and what to do about it first, the settings behind one disclosure ───── */
 .an-more{margin-top:12px}
-.an-more>summary{cursor:pointer;font-family:var(--mono);font-size:var(--t-2);letter-spacing:.1em;text-transform:uppercase;color:var(--dim);display:flex;align-items:center;min-height:36px}
-.an-more[open]>summary{color:var(--acc)}
 #an-improve{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0 10px}
 #an-improve .tag{display:none}
 /* ───── Layers: assembly rows in plain words, names in full, nothing cut off ───── */

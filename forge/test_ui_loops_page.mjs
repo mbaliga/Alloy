@@ -157,7 +157,12 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   const { ctx, page } = await open({ width: 390, height: 844 }, true); await goLoops(page);
   const noSide = async (t) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.body.scrollWidth <= innerWidth + 1), 'phone: no sideways scroll ' + t);
   await noSide('canvas');
-  const surf = await box(page, '#loopsurf'), win = await box(page, '#pw-design');
+  const surf = await box(page, '#loopsurf');
+  // the page that was asked for is what shows: the Model window starts as its title bar above the page bar, and one tap opens it
+  assert.equal(await page.isVisible('#pw-design .pw-body'), false, 'phone: the Model window does not cover the canvas at once'); assert.ok(await page.isVisible('#pw-design .pw-bar')); assert.equal(await page.getAttribute('#ls-win', 'aria-pressed'), 'false');
+  { const b = await box(page, '#pw-design'), runs = await box(page, '#loopsurf .ls-runs'); assert.ok(b.h <= 60 && b.b <= surf.b && runs.b <= b.y, 'phone: docked low and small ' + JSON.stringify({ b, runs })); }
+  await page.tap('#ls-win'); assert.ok(await page.isVisible('#pw-design .pw-body'), 'phone: Model opens it'); await page.tap('#ls-win'); assert.equal(await page.isVisible('#pw-design .pw-body'), false, 'phone: and tucks it away again'); await page.tap('#pw-design .pw-min');
+  const win = await box(page, '#pw-design');
   assert.ok(Math.abs(win.x - 10) < 1 && Math.abs(win.w - (surf.w - 20)) < 1 && win.b <= surf.b && win.b >= surf.b - 8 && win.h > surf.h * 0.4 && win.h < surf.h * 0.6, 'phone: the Model tab popped out is a half-height sheet docked above the bar ' + JSON.stringify(win));
   assert.ok(inside(await box(page, '#vp'), await box(page, '#pw-design .pw-body'), 2.5), 'phone: the viewport is in the sheet');
   for (const s of ['#loopsurf [data-k=canvas]', '#loopsurf [data-k=list]', '#ls-ctl', '#ls-win', '#pw-design .pw-min', '#pw-design .pw-in', '#pw-design select', '#pt-loops']) { const b = await box(page, s); assert.ok(b.h >= 43.5 && b.w >= 43.5, 'phone: 44 px target ' + s + ' ' + JSON.stringify(b)); }

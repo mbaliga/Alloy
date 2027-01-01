@@ -18,7 +18,7 @@ export function everydayAsk(text, project) {
   if (spare && hasBoard) {
     const [, mm, side, what] = spare, n = +mm, forIt = what ? ` for ${what}` : ''; if (!hasCase) return { say: `There is no case yet to leave room in${forIt ? forIt : ''}. Say "make a case" first.` };
     if (side === 'front') return { text: `${n} mm longer` }; if (side === 'top') return { text: `${n} mm taller` };
-    return { say: /left|right|side/.test(side) ? `The case grows the same on both sides, so there is no room on the ${side} alone. Say "${2 * n} mm wider" for ${n} mm on each side.` : `The parts go in at the back, so the case grows at its front. Say "${n} mm longer" for ${n} mm there.` };
+    return { say: /left|right|side/.test(side) ? `The case grows on both sides at once, not on the ${side} alone. Say "${2 * n} mm wider" for ${n} mm on each side.` : `The parts go in at the back, so the case grows at its front. Say "${n} mm longer" for ${n} mm there.` };
   }
   let t = low.replace(new RegExp(`\\b(?:an?\\s+)?${M}\\s+(?:radius\\s+)?((?:(?:top|bottom)\\s+)?(?:corner|edge)) radius(?:es)?\\b`, 'g'), '$2 radius $1 mm').replace(new RegExp(`\\b(?:an?\\s+)?${M}\\s+radius\\s+(?:on|at|for)\\s+(?:the\\s+|all\\s+|its\\s+)*((?:(?:top|bottom)\\s+)?(?:corner|edge))s?\\b`, 'g'), '$2 radius $1 mm');
   t = t.replace(new RegExp(`\\b(?:split|cut|divide|separate|break)\\s+(?:it|this|the ${CASE})?\\s*(?:up\\s+)?(?:in|into)\\s+(?:two|2)\\s+(?:equal\\s+)?(?:halves|parts|pieces|shells)\\b`), 'two halves');

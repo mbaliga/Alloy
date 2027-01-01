@@ -115,7 +115,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     // A phone gives it a slot of its own in the reply row, before DETAILS (r18 dry1: inside the sideways-scrolling chips it was cut to "bu" behind DETAILS)
     if (phone) { const top = box.querySelector('.rc-top'), det = top && top.querySelector('.rc-det, .rc-x'); if (top && b.parentElement !== top) top.insertBefore(b, det || null); }
     else if (b.parentElement !== strips[0]) strips[0].append(b);
-    b.textContent = `building… ${Math.round(st.seconds)} s`;
+    b.textContent = `Building… ${Math.round(st.seconds)} s`;
     b.title = 'Building; your tap will wait';
   }
   gate.subscribe(() => { paintStrip(); if (!gate.isBuilding()) clearInterval(tick), tick = 0; else if (!tick) tick = setInterval(paintStrip, 1000); });
@@ -214,20 +214,20 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     const top = h('div', { class: 'rc-top' }, txt);
     const body = h('div', { class: 'rc-body', hidden: true });
     if (rest) body.append(h('p', { class: 'rc-rest' }, rest));
-    if (moreSteps.length) body.append(h('div', { class: 'rc-more' }, h('span', { class: 'tag' }, 'more next steps'), ...moreSteps));
+    if (moreSteps.length) body.append(h('div', { class: 'rc-more' }, ...moreSteps));
     if (codes.length) body.append(h('div', { class: 'rc-codes' }, codes));
     if (note) body.append(h('p', { class: 'rc-note' }, note));
     if (problem && !rest && !note) body.append(h('p', { class: 'rc-rest' }, 'Nothing was changed. Try the same thing in other words, or point at the part you mean.'));
     if (nDetails) {
-      const det = h('button', { class: 'rc-det', type: 'button', 'aria-expanded': 'false', title: 'Show notes and next steps' }, 'details', h('span', { class: 'rc-n' }, String(codes.length || nDetails)));
+      const det = h('button', { class: 'rc-det', type: 'button', 'aria-expanded': 'false', title: 'Show notes and next steps' }, 'Details', h('span', { class: 'rc-n' }, String(codes.length || nDetails)));
       det.addEventListener('click', () => { if (box.dataset.slim === '1' || box.dataset.sheet === '1') return toggleSheet(); const on = body.hidden; body.hidden = !on; box.classList.toggle('open', on); det.setAttribute('aria-expanded', String(on)); box.classList.remove('mini'); arm(on ? timing.openMs : timing.compactMs); });
       top.append(det);
     }
     const x = h('button', { class: 'rc-x', type: 'button', 'aria-label': 'Dismiss', title: 'Dismiss' }, '×');
     x.addEventListener('click', () => { box.hidden = true; clearTimeout(timer); });
     if (summary.length > 80) { // a long sentence is wrapped to three lines; past that a clear "more" shows all of it, never a cut-off word
-      const more = h('button', { class: 'rc-more-btn', type: 'button', 'aria-expanded': 'false', title: 'Show the whole sentence' }, 'more');
-      more.addEventListener('click', () => { const on = !box.classList.contains('full'); box.classList.toggle('full', on); more.textContent = on ? 'less' : 'more'; more.setAttribute('aria-expanded', String(on)); box.classList.remove('mini'); });
+      const more = h('button', { class: 'rc-more-btn', type: 'button', 'aria-expanded': 'false', title: 'Show the whole sentence' }, 'More');
+      more.addEventListener('click', () => { const on = !box.classList.contains('full'); box.classList.toggle('full', on); more.textContent = on ? 'Less' : 'More'; more.setAttribute('aria-expanded', String(on)); box.classList.remove('mini'); });
       top.append(more);
     }
     top.append(x);
@@ -250,7 +250,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     let det = box.querySelector('.rc-det');
     if (!det) { // no details toggle yet: make one
       const top = box.querySelector('.rc-top'), x = box.querySelector('.rc-x');
-      det = h('button', { class: 'rc-det', type: 'button', 'aria-expanded': 'false', title: 'Show notes and next steps' }, 'details', h('span', { class: 'rc-n' }, '0'));
+      det = h('button', { class: 'rc-det', type: 'button', 'aria-expanded': 'false', title: 'Show notes and next steps' }, 'Details', h('span', { class: 'rc-n' }, '0'));
       det.addEventListener('click', () => { if (box.dataset.slim === '1' || box.dataset.sheet === '1') return toggleSheet(); const on = body.hidden; body.hidden = !on; box.classList.toggle('open', on); det.setAttribute('aria-expanded', String(on)); box.classList.remove('mini'); arm(on ? timing.openMs : timing.compactMs); });
       if (top) top.insertBefore(det, x || null);
     }

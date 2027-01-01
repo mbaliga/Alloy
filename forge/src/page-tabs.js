@@ -25,9 +25,9 @@ body.light{--pt-fill:rgba(255,255,255,.92);--pt-hover:rgba(0,0,0,.05);--pt-shado
 /* ONE continuous rounded glass bar along the bottom: layout tabs at the left, status items at the right, inset from the window by --edge */
 #botstrip{position:fixed;z-index:11;left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));bottom:calc(var(--bar-bottom) + var(--sab));display:flex;align-items:center;gap:var(--gap);height:var(--sbh);padding:var(--bar-pad);border-radius:var(--bar-r);box-shadow:0 6px 24px rgba(0,0,0,.22)}
 .pgtabs{display:flex;align-items:center;flex:none;gap:var(--gap);height:var(--tab-h)}
-.pgtabs button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0;height:var(--tab-h);margin:0;padding:8px 16px;box-sizing:border-box;font-family:var(--mono);font-size:var(--t-2);font-weight:500;letter-spacing:.1em;text-transform:uppercase;line-height:1;color:var(--dim);white-space:nowrap;background:transparent;border:0;border-radius:var(--tab-r);box-shadow:none;transition:background .15s,color .15s,box-shadow .15s}
+.pgtabs button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0;height:var(--tab-h);margin:0;padding:8px 16px;box-sizing:border-box;font-size:var(--t-4);font-weight:500;line-height:1;color:var(--dim);white-space:nowrap;background:transparent;border:0;border-radius:var(--tab-r);box-shadow:none;transition:background .15s,color .15s,box-shadow .15s}
 .pgtabs button:hover{color:var(--ink);background:var(--pt-hover)}
-.pgtabs button[aria-selected=true]{color:var(--acc);font-weight:700;background:var(--pt-fill);box-shadow:var(--pt-shadow)}
+.pgtabs button[aria-selected=true]{color:var(--acc);font-weight:600;background:var(--pt-fill);box-shadow:var(--pt-shadow)}
 .pgtabs button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 .pgtabs .pt-l{overflow:hidden;text-overflow:ellipsis}
 .pt-b{position:absolute;top:3px;right:3px;display:inline-flex;align-items:center;justify-content:center;min-width:12px;height:12px;padding:0 2px;border-radius:999px;background:var(--acc);color:var(--bg,var(--pal-tab-dark));font-size:var(--t-1);letter-spacing:0;line-height:1}
@@ -36,7 +36,6 @@ body.light{--pt-fill:rgba(255,255,255,.92);--pt-hover:rgba(0,0,0,.05);--pt-shado
 @keyframes ptpulse{50%{opacity:.3}}
 @media(prefers-reduced-motion:reduce){.pt-b[data-s=run]{animation:none}}
 body.kbd #botstrip{display:none}
-@media(pointer:coarse){.pgtabs button{font-size:var(--t-3)}}
 /* status bar: icons only (the name is the tooltip on hover and the long-press bubble on touch; aria-label is always set); pressed = accent text on a tinted pill */
 #statusbar{margin-left:auto;display:flex;align-items:center;min-width:0;height:var(--tab-h)}
 #sbitems{display:flex;align-items:center;gap:2px;height:100%}
@@ -104,17 +103,13 @@ header{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar))}
  header{z-index:12;top:calc(var(--sat) + var(--edge) * .8)}
  #botstrip{--tab-h:44px}
  .pgtabs{flex:1 1 auto;min-width:0}
- .pgtabs button{flex:1 1 0;padding:0 6px;font-size:var(--t-2);letter-spacing:.04em}
+ .pgtabs button{flex:1 1 0;padding:0 6px}
  #statusbar{flex:none;margin-left:0}
  #statusbar #sb-more,#statusbar #layers-btn{display:inline-flex;width:44px;justify-content:center;padding:0}
  #statusbar #layers-btn{order:-1}
  #sbitems{display:none}
  #sbitems.open{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;position:fixed;right:calc(var(--edge) + var(--sar));bottom:calc(var(--tabs-h) + var(--gap));width:min(340px,calc(100vw - 2 * var(--edge)));height:auto;padding:8px;border-radius:var(--bar-r);background:var(--panel);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 30px rgba(0,0,0,.4);z-index:13}
- #sbitems.open .sbi,#sbitems.open .itog{justify-content:center;height:48px;min-height:44px;padding:4px 2px;border-radius:var(--item-r);background:var(--glass2)}
- #sbitems.open .sbi[aria-pressed=true],#sbitems.open .itog.on,#sbitems.open .itog[aria-checked=true]{background:color-mix(in srgb,var(--acc) 16%,transparent)}
  #sbitems.open .sbsep{display:none}
- #sbitems.open .sbread,#sbitems.open #kstate{align-self:center;text-align:center;line-height:1.2}
- #sbitems.open .rwrap{display:contents}
  #bottom{bottom:calc(var(--tabs-h) + var(--gap))}
  #moremenu{bottom:calc(var(--tabs-h) + var(--gap))}
  #expm{bottom:calc(var(--tabs-h) + var(--gap) + 6px)}
@@ -150,7 +145,7 @@ export const ALIGN_CSS = `
 html body header{top:calc(var(--sat) + var(--edge));left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));gap:var(--gap)}
 html body header .hgrp,html body header .hgrp.hl{height:var(--bar-h);box-sizing:border-box;padding:0 var(--bar-pad);border-radius:var(--bar-r);gap:2px}
 html body header .hgrp .ib{min-width:var(--ctl);height:var(--ctl);padding:0}
-html body header .logo{height:var(--ctl);width:calc(var(--ctl) * 76 / 44);margin:0}
+@media(min-width:900px){html body header .logo{height:var(--ctl);width:calc(var(--ctl) * 76 / 44);margin:0}}
 html body header .hgrp.hl{gap:var(--gap)}
 html body header #pname{flex:1 1 0;width:auto;min-width:0}
 @media(min-width:900px){
@@ -207,7 +202,7 @@ html body #dock #dock-more{display:none}
  html body.toolsopen #sbitems.open{display:none!important} /* the tool tray is always on top: the status panel never stays open under it */
  html body #dock.tools-open .dfly{display:flex;align-items:center;position:absolute;left:0;bottom:calc(100% + var(--gap));z-index:41;padding:var(--bar-pad);gap:2px;border-radius:var(--bar-r);box-sizing:border-box;max-width:calc(100vw - 2 * var(--edge));background:var(--pop-bg,rgba(var(--pal-glass-base-rgb),.96));backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--pt-line,rgba(255,255,255,.16));box-shadow:0 10px 30px rgba(0,0,0,.35)}
  html body.light #dock.tools-open .dfly{--pop-bg:rgba(var(--pal-pop-light-rgb),.97)}
- html body #dock .dg+.dg{margin-left:4px;padding-left:4px}
+ html body #dock .dg+.dg{margin-left:4px}
  html body #barrow #dock .dg{flex:none}
 }
 /* the selection bar is ONE row in the bottom band, below 75 % of the height, on every window: on a narrow one its buttons scroll sideways, never wrap to a second row */
@@ -256,7 +251,15 @@ html body #offtoast{border-radius:var(--bar-r);box-sizing:border-box;transform:n
  html body #barrow #dock{order:-1}
 }
 /* the first-run offline note is one line on a phone (the whole sentence is its title): its box ends above the middle of the view */
-@media(max-width:899px){html body #offtoast[data-mode=first]{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;height:var(--bar-h);padding:0 var(--bar-pad) 0 var(--pad-x)}html body #offtoast[data-mode=first] .ot-t{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}html body #offtoast[data-mode=first] .chip{flex:none}html body #offtoast[data-mode=first] .ot-t{pointer-events:auto;cursor:pointer;align-self:stretch;display:block;line-height:var(--bar-h)}html body #offtoast[data-mode=first][data-open="1"]{height:auto;min-height:var(--bar-h);max-height:max(var(--bar-h),calc(var(--vh,100vh) * .25 - var(--top) - 4px));overflow-y:auto;align-items:flex-start;padding-top:6px;padding-bottom:6px}html body #offtoast[data-mode=first][data-open="1"] .ot-t{white-space:normal;overflow:visible;text-overflow:clip;display:block;align-self:auto;line-height:1.4}} /* the one-line words are a block (line-height centres them): text-overflow draws its ellipsis only on a block, never on a flex box (r17) */
+@media(max-width:899px){
+ html body #offtoast[data-mode=first]{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;height:var(--bar-h);padding:0 var(--bar-pad) 0 var(--pad-x)}
+ html body #offtoast[data-mode=first] .chip{flex:none}
+ html body #offtoast[data-mode=first] .ot-t{flex:1 1 0;min-width:0;pointer-events:auto;cursor:pointer;align-self:stretch;display:block;line-height:var(--bar-h);white-space:nowrap;overflow:hidden;text-overflow:ellipsis} /* a block: text-overflow draws its ellipsis only on one */
+ html body #offtoast[data-mode=first]:not([data-open="1"]) .rest{display:none}
+ html body #offtoast[data-mode=first][data-open="1"]{height:auto;min-height:var(--bar-h);max-height:max(var(--bar-h),calc(var(--vh,100vh) * .25 - var(--top) - 4px));overflow-y:auto;padding-top:6px;padding-bottom:6px}
+ html body #offtoast[data-mode=first][data-open="1"] .ot-t{white-space:normal;overflow:visible;text-overflow:clip;align-self:auto;font-size:var(--t-3);line-height:1.35}
+ html body #offtoast[data-mode=first][data-open="1"] .chip:not(:last-child){display:none} /* the sentence has the room; Check offline is in the menu and in Settings */
+}
 /* the opened first-run note (a tap on its words, phone) is the whole sentence: the readout under it gives way while it is open */
 @media(max-width:899px){html body:has(#offtoast[data-mode=first][data-open="1"]:not([hidden])) #rcol #stats{display:none}}
 /* a phone's band under the header is short: while a result legend or the section bar holds it, the first-run note (now tappable) gives way so the legend's slice row stays under the finger */
@@ -271,9 +274,11 @@ html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-top{display:
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-top::before,html body #bottom>#reply[data-passive="1"] .rc-det,html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-more-btn,html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-body{display:none}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .txt{align-self:stretch;display:flex;align-items:center;flex:0 1 auto;min-width:0;min-height:0;max-width:46%;order:1}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .txt>span{display:block;-webkit-line-clamp:unset;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* a hint reads on two short lines beside its chips, never as a cut sentence */
+html body #bottom>#reply[data-passive="1"]:not(#_) .txt>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;font-size:var(--t-3);line-height:1.3}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .chips{display:flex;flex-wrap:nowrap;gap:8px;margin:0}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts>*{flex:none}
-@media(max-width:599px){html body #bottom>#reply[data-slim="1"] .txt{max-width:30%}html body #bottom>#reply[data-passive="1"] .txt{max-width:34%}html body #nokey.inrow .nk-t{max-width:72px}}
+@media(max-width:599px){html body #bottom>#reply[data-slim="1"] .txt{max-width:30%}html body #bottom>#reply[data-passive="1"]:not(#_) .txt{max-width:136px}html body #nokey.inrow .nk-t{max-width:none}}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts{flex:1 1 0;min-width:0;padding:0;order:2;align-items:center}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .chip{min-height:var(--hint-h);white-space:nowrap}
 /* the words give way, the buttons do not: Undo comes first in the row and keeps its whole width; the chips after it scroll sideways */
@@ -307,10 +312,11 @@ html body #bottom>#reply[data-slim="1"].wrap2:not(.hx){flex-wrap:wrap;height:aut
 html body #bottom>#reply[data-slim="1"].wrap2 .txt{flex:1 1 0;max-width:none;order:1}
 html body #bottom>#reply[data-slim="1"].wrap2 .rc-det{order:2}
 html body #bottom>#reply[data-slim="1"].wrap2 .rc-acts{order:4;flex:1 1 100%;min-width:100%;margin-left:0;padding-right:var(--hint-h)}
-@media(min-width:600px){ /* a passive hint (reply-card.js) stays one slim row and shows its prompts whole at rest (r19 dry0): the words are one short line (ellipsis; a tap on them opens the card), the
+@media(min-width:600px){ /* a passive hint (reply-card.js) stays one slim row and shows its prompts whole at rest (r19 dry0): the words are two short lines (a tap on them opens the card), the
    no-key note is its short chip "No AI key: ..." (hover for the whole text, a tap opens it on its own row with Settings), and there is no x */
- html body #bottom>#reply[data-passive="1"] .txt{max-width:150px}
- html body #bottom>#reply[data-passive="1"] #nokey.inrow .nk-t{max-width:72px}
+ html body #bottom>#reply[data-passive="1"]:not(#_) .txt{max-width:136px}
+ html body #bottom>#reply[data-passive="1"]:not(#_) .rc-acts .chip{padding:0 10px;font-size:var(--t-3)}
+ html body #bottom>#reply[data-passive="1"] #nokey.inrow .nk-t{max-width:none}
  html body #bottom>#reply[data-passive="1"] #nokey.inrow .nk-b{display:none}
  html body #bottom>#reply[data-passive="1"] .rc-x{display:none} /* the hint folds away by itself on the first press elsewhere or after 15 s (src/hint-row.js): its room goes to the prompts */
 }
@@ -401,10 +407,7 @@ html body .pgtabs .pt-i svg{width:18px;height:18px}
  html body #statusbar #layers-btn{order:-1}
  html body #sbitems{display:none}
  html body #sbitems.open{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;position:fixed;right:calc(var(--edge) + var(--sar));bottom:calc(var(--tabs-h) + var(--gap));width:min(340px,calc(100vw - 2 * var(--edge)));height:auto;padding:8px;border-radius:var(--bar-r);background:var(--panel);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 30px rgba(0,0,0,.4);z-index:13}
- html body #sbitems.open .sbi,html body #sbitems.open .itog{justify-content:center;height:48px;min-height:44px;padding:4px 2px;border-radius:var(--item-r);background:var(--glass2)}
  html body #sbitems.open .sbsep{display:none}
- html body #sbitems.open .sbread,html body #sbitems.open #kstate{align-self:center;text-align:center;line-height:1.2}
- html body #sbitems.open .rwrap{display:contents}
 }
 /* phone: the compass stacks over its ISO button at the right edge, so none of it reaches the central region (25 %..75 % of the width) and its bottom stays clear of the prompt row */
 @media(max-width:899px) and (min-height:521px){html body #rcol #viewkit{flex-direction:column;align-items:flex-end;gap:0}}

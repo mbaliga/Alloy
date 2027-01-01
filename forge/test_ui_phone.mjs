@@ -62,9 +62,12 @@ for (const [name, W, H, dpr, ua, inset] of DEVICES) {
     assert.ok(B && N && L, T + ': the logo, FORGE and the project name are all visible');
     assert.equal((await page.textContent('.brand')).trim(), 'FORGE', T + ': the product name');
     assert.ok(N.w >= 56, T + ': the project name field has room (' + N.w + ' px)');
-    assert.ok(L.r <= N.l + 1 && L.r <= B.l + 1, T + ': the logo does not run into the text');
-    if (W < 900) assert.ok(B.b <= N.t + 11 /* the field has 8 px of padding that is its touch area */ && Math.abs(B.l - N.l) < 3, T + ': FORGE sits above the project name, aligned with it');
-    else assert.ok(B.r <= N.l, T + ': FORGE comes before the project name');
+    assert.ok(L.r <= B.l + 1, T + ': the logo does not run into the text');
+    if (W < 900) { // the mark and FORGE on a small line, the name on a line of its own under them; the field is 44 px to tap, so its top padding lies over that small line
+      const pad = await page.$eval('#pname', (e) => parseFloat(getComputedStyle(e).paddingTop));
+      assert.ok(B.b <= N.t + pad + 1 && L.b <= N.t + pad + 1, `${T}: the mark and FORGE sit above the project name ${JSON.stringify({ L, B, N, pad })}`); assert.ok(Math.abs(L.l - N.l) <= 4, T + ': and start where it starts'); assert.ok(N.h >= 43.5, T + ': the name is 44 px to tap');
+    }
+    else assert.ok(B.r <= N.l && L.r <= N.l + 1, T + ': FORGE comes before the project name');
   }
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.body.scrollHeight <= innerHeight + 1), true, T + ': no scrolling of the page itself');
   const R = { header: await rect(page, 'header'), rail: await rect(page, '#rail'), dock: await rect(page, '#dock'), prompt: await rect(page, '#promptbar'), tabs: await rect(page, '#botstrip'), bottom: await rect(page, '#bottom') };

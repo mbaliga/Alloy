@@ -18,7 +18,8 @@ import { secLink, layerAt } from '../section-link.js';
 import { writeZip } from '../../../packages/core/src/ext/zip.js';
 import { mountDurability } from './durability-ui.js';
 import { frameOfProject } from '../../../packages/core/src/sides.js';
-import { verdictFor } from './verdict.js';
+import { verdictFor, leadOf } from './verdict.js';
+import { isOpen, keepOpen } from '../fold.js';
 import { designKey } from '../design-key.js';
 import { etaSeconds, etaText, loadHistory, remember, remainingText } from './eta.js';
 import { partTempTable } from './part-temps.js';
@@ -88,7 +89,7 @@ export function mountAnalyze(env) {
       const inp = h('input', { type: 'number', step: 'any', min: '0', value: String(a.watts), id: 'an-assume-w', 'aria-label': 'Board power in watts' });
       const set = async () => { const w = parseFloat(inp.value); if (!(w >= 0)) return say('Power must be zero or more watts.'); const hs = conds().heat.find((x) => x.id === a.heatId); if (!hs) return; if (ops([{ op: 'set_condition', list: 'heat', item: heatItem(hs, w) }])) { await new Promise((r) => setTimeout(r, 120)); run(); } };
       inp.onkeydown = (e) => { if (e.key === 'Enter') set(); };
-      wrap.textContent = ''; wrap.append('Board power', inp, 'W', h('button', { class: 'chip on', id: 'an-assume-set', onclick: set }, 'set and run again')); inp.focus();
+      wrap.textContent = ''; wrap.append('Board power', inp, 'W', h('button', { class: 'chip on', id: 'an-assume-set', onclick: set }, 'Set and run again')); inp.focus();
     };
     wrap.append(btn); return wrap;
   }
@@ -111,13 +112,21 @@ export function mountAnalyze(env) {
     const v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits, other, siblings, bbox, frame: frameOfProject(P) }); if (!v) return null;
     return { d, v };
   }
+  // the verdict: the sentence that answers, in ink with one mark before it; what stands behind it is folded under "Why" when it is long (open when the numbers are no answer)
+  function verdictWords(level, label, text, ids = {}) {
+    const [lead, rest] = leadOf(text), more = rest ? h('span', { class: 'vrest' }, ' ' + rest) : null, long = rest.length > 90;
+    const body = h('span', { class: 'txt vt', ...(ids.text ? { id: ids.text } : {}) }, h('b', {}, lead), more), line = h('div', { class: 'vl' }, h('span', { class: 'ico' }, ICON[level] || 'ℹ'), label ? h('span', { class: 'tag an-vlabel', ...(ids.label ? { id: ids.label } : {}) }, label) : null, body);
+    if (!long) return [line];
+    let on = isOpen('verdict', level === 'invalid'); const why = h('button', { class: 'vmore', type: 'button', onclick: () => { on = !on; keepOpen('verdict', on); paint(); } }, 'Why'), paint = () => { more.hidden = !on; why.setAttribute('aria-expanded', String(on)); };
+    paint(); return [line, why];
+  }
   function verdictBlock(r) {
     const vd = verdictData(r); if (!vd) return null;
     const { d, v } = vd;
-    const wrap = h('div', { class: `averdict ${v.level}`, id: 'an-verdict', 'data-level': v.level, role: v.level === 'invalid' ? 'alert' : 'status' }, h('span', { class: 'ico' }, ICON[v.level] || 'ℹ'), v.label ? h('span', { class: 'tag an-vlabel', id: 'an-verdict-label' }, v.label) : null, h('span', { class: 'txt', id: 'an-verdict-text' }, v.text));
+    const wrap = h('div', { class: `averdict ${v.level}`, id: 'an-verdict', 'data-level': v.level, role: v.level === 'invalid' ? 'alert' : 'status' }, ...verdictWords(v.level, v.label, v.text, { text: 'an-verdict-text', label: 'an-verdict-label' }));
     if (v.assumed) wrap.append(assumeControl(v.assumed));
     if (v.also) { // the other heat analysis, named, with its own verdict: never a headline from one analysis next to a row from the other
-      const al = h('div', { class: `averdict also ${v.also.level}`, id: 'an-verdict-also', 'data-level': v.also.level, 'data-kind': v.also.kind, role: 'status' }, h('span', { class: 'ico' }, ICON[v.also.level] || 'ℹ'), h('span', { class: 'tag an-vlabel' }, v.also.label), h('span', { class: 'txt' }, v.also.text));
+      const al = h('div', { class: `averdict also ${v.also.level}`, id: 'an-verdict-also', 'data-level': v.also.level, 'data-kind': v.also.kind, role: 'status' }, ...verdictWords(v.also.level, v.also.label, v.also.text));
       const out2 = h('div', { class: 'averdict-wrap' }, wrap, al);
       if (v.tip) { const [tb, tt] = tip(v.tip); wrap.append(tb); out2.append(tt); }
       if (r.fix) out2.append(h('div', { class: 'chips' }, h('button', { class: 'chip on', id: 'an-fix', onclick: () => applyFix(d, r.fix) }, r.fix.label)));
@@ -237,7 +246,7 @@ export function mountAnalyze(env) {
   function jobsBlock() {
     const wrap = h('div', { class: 'ajobs', id: 'rjobs' });
     const [ib, it] = tip('Runner jobs, newest first; finished jobs are deleted after download unless kept. Cancel stops a queued or running job.');
-    wrap.append(h('div', { class: 'sub' }, 'Runner jobs', ib, h('button', { class: 'chip', id: 'rj-refresh', style: 'margin-left:auto', onclick: refreshJobs }, 'refresh')), it);
+    wrap.append(h('div', { class: 'sub' }, 'Runner jobs', ib, h('button', { class: 'chip', id: 'rj-refresh', style: 'margin-left:auto', onclick: refreshJobs }, 'Refresh')), it);
     if (!runnerUrl()) { wrap.append(h('div', { class: 'hint' }, 'No runner is set: Settings > Extensions > Alloy Runner.')); return wrap; }
     if (st.jobsError) wrap.append(h('div', { class: 'errbox warn', id: 'rj-error' }, st.jobsError));
     else if (st.jobs && !st.jobs.length) wrap.append(h('div', { class: 'empty' }, 'No jobs on the runner'));
@@ -245,7 +254,7 @@ export function mountAnalyze(env) {
       const active = j.state === 'queued' || j.state === 'running', sym = { queued: '…', running: '▶', done: '✓', failed: '✕', cancelled: '◌' }[j.state] || '·';
       wrap.append(h('div', { class: 'row', 'data-job': j.id, 'data-state': j.state },
         h('span', { class: 'ico' }, sym), h('span', { class: 'nm' }, `${j.kind} · ${j.stage}`), h('span', { class: 'tag' }, `${j.state} ${Math.round((j.progress || 0) * 100)} %`),
-        active ? h('button', { class: 'g', title: 'Cancel this job', 'data-job-cancel': j.id, onclick: async () => { try { await client.cancel(j.id); } catch (e) { say(String(e.message || e)); } refreshJobs(); } }, 'cancel') : h('button', { class: 'g', title: 'Delete this job from the runner', 'data-job-delete': j.id, onclick: async () => { try { await client.remove(j.id); } catch (e) { say(String(e.message || e)); } refreshJobs(); } }, '✕')));
+        active ? h('button', { class: 'g', title: 'Cancel this job', 'data-job-cancel': j.id, onclick: async () => { try { await client.cancel(j.id); } catch (e) { say(String(e.message || e)); } refreshJobs(); } }, 'Cancel') : h('button', { class: 'g', title: 'Delete this job from the runner', 'data-job-delete': j.id, onclick: async () => { try { await client.remove(j.id); } catch (e) { say(String(e.message || e)); } refreshJobs(); } }, '✕')));
     }
     return wrap;
   }
@@ -341,12 +350,12 @@ export function mountAnalyze(env) {
   function analysisSection(parts) {
     const l = list(), d = current();
     const sec = h('div', { class: 'asec' });
-    const [ib, it] = tip((d && d.item.description ? d.item.description + ' ' : '') + 'An analysis runs in its package\'s own Worker, so the viewport stays interactive. Results are cached in this browser and are not saved in the project; only the setup is. Every result carries its validity, and an experimental result never decides a pass or fail.'); // one tip: what this does and how it runs
-    sec.append(h('div', { class: 'sub' }, 'Analysis', ib), it);
+    const [ib, it] = tip((d && d.item.description ? d.item.description + ' ' : '') + 'The setup is saved in the project; results stay in this browser. An experimental result never decides a pass or a fail.'); // one tip: what this does and how it runs
+    sec.append(h('div', { class: 'shead' }, h('h2', {}, 'Analysis'), ib), it);
     sec.append(pickerSelect(l, d), h('div', { class: 'hint', id: 'an-what' }, whatText(d)));
     if (d && (d.item.settings || []).length) parts.inner.push(settingsBlock(d)); // behind "Settings"
     sec.append(h('div', { class: 'chips' },
-      st.running ? h('button', { class: 'chip', id: 'an-cancel', onclick: cancel }, 'cancel') : h('button', { class: 'chip on', id: 'an-run', disabled: (!S.result || !S.result.bodies.length) && !(env.noEnclosure && env.noEnclosure()), title: !S.result || !S.result.bodies.length ? 'Nothing to analyse yet' : 'Run this analysis', onclick: run }, 'run')));
+      st.running ? h('button', { class: 'chip', id: 'an-cancel', onclick: cancel }, 'Cancel') : h('button', { class: 'chip on', id: 'an-run', disabled: (!S.result || !S.result.bodies.length) && !(env.noEnclosure && env.noEnclosure()), title: !S.result || !S.result.bodies.length ? 'Nothing to analyse yet' : 'Run this analysis', onclick: run }, 'Run')));
     if (d && !st.running) { const e = etaOf(d); if (e.seconds) sec.append(h('div', { class: 'eta', id: 'an-eta' }, etaText(e.seconds, e.measured))); }
     if (d && !st.running && d.item.id === 'airflow') { // say before running that it cannot, and offer the one change that lets it
       const pf = airflowPreflight({ bodies: S.result ? S.result.bodies : [], project: S.project, settings: (((S.project.ext || {})[d.ext] || {}).settings) || {}, gpu: hasGpu() });
@@ -420,7 +429,7 @@ export function mountAnalyze(env) {
           h('button', { class: 'g' + (on ? ' on' : ''), disabled: !drawable, title: on ? 'Hide in viewport' : 'Show in viewport', 'aria-label': `${on ? 'Hide' : 'Show'} ${fieldLabel(f.name)} in viewport`, 'data-field': f.name, onclick: () => { on ? st.shown.delete(f.name) : st.shown.add(f.name); refreshOverlays(); render(); blip(on ? 360 : 700); } }, on ? '●' : '○')));
       }
     }
-    wrap.append(h('div', { class: 'chips' }, h('button', { class: 'chip', id: 'an-report', onclick: exportReport }, 'export report')));
+    wrap.append(h('div', { class: 'chips' }, h('button', { class: 'chip', id: 'an-report', onclick: exportReport }, 'Export report')));
     return wrap;
   }
 
@@ -519,7 +528,7 @@ export function mountAnalyze(env) {
   function ownUseRow(c, hs) {
     const has = hs.use != null, row = h('div', { class: 'xrow own-use', 'data-own-use': hs.id });
     const eff = useOfHeat(c, hs), label = has ? 'own use' : 'follows the use above';
-    row.append(h('button', { class: 'chip' + (has ? ' on' : ''), 'aria-pressed': has ? 'true' : 'false', 'aria-label': `Own use for ${hs.target.pcb != null ? hs.target.pcb : hs.target.body}`, title: 'Give this source its own use', onclick: () => ops([{ op: 'set_use', source: hs.id, use: has ? null : (eff ? { ...eff } : { mode: 'continuous' }) }]) }, 'own use'), h('span', { class: 'tag' }, has ? (hs.use.assumed ? 'ASSUMED ' : '') + useWords(hs.use) : label));
+    row.append(h('button', { class: 'chip' + (has ? ' on' : ''), 'aria-pressed': has ? 'true' : 'false', 'aria-label': `Own use for ${hs.target.pcb != null ? hs.target.pcb : hs.target.body}`, title: 'Give this source its own use', onclick: () => ops([{ op: 'set_use', source: hs.id, use: has ? null : (eff ? { ...eff } : { mode: 'continuous' }) }]) }, 'Own use'), h('span', { class: 'tag' }, has ? (hs.use.assumed ? 'ASSUMED ' : '') + useWords(hs.use) : label));
     if (has) { const e = useEditor(hs.use, (u) => ops([{ op: 'set_use', source: hs.id, use: u }]), hs.id, true); e.style.flexBasis = '100%'; row.append(e); }
     return row;
   }
@@ -580,7 +589,7 @@ export function mountAnalyze(env) {
     }
     // custom materials
     for (const m of S.project.analysis.materials) sec.append(h('div', { class: 'row', 'data-material': m.id }, h('span', { class: 'ico' }, '◆'), h('span', { class: 'nm' }, m.name), h('span', { class: 'tag' }, 'yours'), h('button', { class: 'g', title: 'Remove', onclick: () => ops([{ op: 'remove_material', id: m.id }]) }, '✕')));
-    const form = h('details', { class: 'xlog' }, h('summary', {}, '+ Material')), name = h('input', { placeholder: 'name', 'aria-label': 'Material name', id: 'mat-name' });
+    const form = h('details', { class: 'xlog' }, h('summary', {}, 'Add a material')), name = h('input', { placeholder: 'name', 'aria-label': 'Material name', id: 'mat-name' });
     const inputs = PROPS.map((p) => h('label', { class: 'matf' }, h('span', { class: 'lb' }, `${p.label}${p.ui ? ' · ' + p.ui : ''}`), h('input', { type: 'number', step: 'any', 'data-prop': p.k, placeholder: p.k })));
     const qsel = sel(QUALITIES.filter((q) => q !== 'n/a'), 'measured', () => {}, 'Quality of the values');
     form.append(name, h('div', { class: 'matgrid' }, inputs), h('div', { class: 'xrow' }, qsel, h('button', { class: 'chip', id: 'mat-add', onclick: () => {
@@ -623,12 +632,12 @@ export function mountAnalyze(env) {
   function renderBody() {
     if (st.error && st.errKey !== undefined && !st.running && st.errKey !== inputKey()) st.error = ''; // a message about the old setup goes away when the setup changed (a new run clears it too)
     if (!list().length) {
-      box.append(h('div', { class: 'hint' }, 'Built in; nothing is sent; tap one to switch it on.'),
+      box.append(h('div', { class: 'shead' }, h('h2', {}, 'Analysis')), h('div', { class: 'hint' }, 'Pick what to work out. It runs on this device.'),
         h('div', { class: 'chips', id: 'an-builtin' }, ...BUILT_IN.map((b) => h('button', { class: 'chip', 'data-an': b.kind, title: b.what, onclick: () => env.openAnalysis && env.openAnalysis(b.kind) }, b.name))));
       return;
     }
     const parts = { inner: [] }, main = analysisSection(parts);
-    const more = h('details', { class: 'xlog an-more', id: 'an-more' }, h('summary', { title: 'Conditions, loads, materials and limits' }, 'Settings'), ...parts.inner, conditionsSection(), dur.dutySection(), dur.jointsSection(), materialsSection());
+    const more = h('details', { class: 'xlog an-more', id: 'an-more' }, h('summary', { title: 'Loads, materials and limits' }, 'Settings'), ...parts.inner, conditionsSection(), dur.dutySection(), dur.jointsSection(), materialsSection());
     if (st.moreOpen) more.open = true;
     more.addEventListener('toggle', () => { st.moreOpen = more.open; try { localStorage.setItem(moreKey, more.open ? '1' : '0'); } catch (_) {} });
     regBox = h('div', { id: 'risk-register-wrap' }); box.append(main, regBox, more); paintRegister(); refreshRegister();

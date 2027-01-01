@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { serveDist } from './tools/demo-drive.mjs';
 
-const { chromium } = await import(process.env.PLAYWRIGHT || 'playwright');
+let chromium; try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch (_) { console.log('SKIP test_ui_nographics: Playwright is not available.'); process.exit(0); }
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const { srv, url } = serveDist(), errors = [];
 try {

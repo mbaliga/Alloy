@@ -185,11 +185,11 @@ await page.close(); await ctx.close();
 ({ ctx, page } = await open({ width: 390, height: 844 }, { hasTouch: true, isMobile: true }));
 await page.goto(url + 'index.html'); await ready(page);
 await page.waitForFunction(() => window.__af.offline.state.phase === 'ready', null, { timeout: 180000 });
-// the first-run note is one line with an ellipsis on a phone; a tap on its words opens the whole sentence above the middle of the view, a second tap shortens it (r16 dry1 #3)
+// the first-run note is its first words on a phone; a tap on its words opens the whole sentence above the middle of the view, a second tap shortens it (r16 dry1 #3)
 await page.waitForSelector('#offtoast[data-mode=first]:not([hidden]) .ot-t', { timeout: 15000 });
 const ftOne = await page.$eval('#offtoast .ot-t', (e) => { const p = document.createElement('div'); p.style.cssText = 'position:fixed;height:var(--bar-h)'; document.body.append(p); const bar = p.getBoundingClientRect().height; p.remove(); return { cut: e.scrollWidth > e.clientWidth + 1, h: e.closest('#offtoast').getBoundingClientRect().height, bar }; });
-assert.ok(ftOne.cut && ftOne.h <= ftOne.bar + 0.5, 'the first-run note starts as one cut line, one bar high: ' + JSON.stringify(ftOne));
-{ // r17 dry1: the cut line shows a real ellipsis. text-overflow draws one only on a block (or inline-block) box, never on a flex box, so the words were cut bare
+assert.ok(!ftOne.cut && ftOne.h <= ftOne.bar + 0.5, 'the first-run note starts as one short line, whole, one bar high: ' + JSON.stringify(ftOne)); assert.equal((await page.$eval('#offtoast .ot-t', (e) => e.innerText)).trim(), 'Ready offline');
+{ // on the narrowest phone the line may still be cut: then it shows a real ellipsis. text-overflow draws one only on a block (or inline-block) box, never on a flex box, so the words were cut bare
   const cs = await page.$eval('#offtoast .ot-t', (e) => { const c = getComputedStyle(e); return { display: c.display, to: c.textOverflow, ws: c.whiteSpace, ov: c.overflowX }; });
   assert.ok(['block', 'inline-block'].includes(cs.display) && cs.to === 'ellipsis' && cs.ws === 'nowrap' && cs.ov === 'hidden', 'the shortened banner draws an ellipsis: ' + JSON.stringify(cs));
   const mid = await page.$eval('#offtoast .ot-t', (e) => { const r = e.getBoundingClientRect(), t = e.closest('#offtoast').getBoundingClientRect(); return Math.abs((r.top + r.bottom) / 2 - (t.top + t.bottom) / 2); });

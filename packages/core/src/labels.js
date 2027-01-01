@@ -173,13 +173,13 @@ export function fmtValue(metric, value, unit) {
 
 // The assembly controls of the Layers panel in plain words: [label, explanation for the i tip]. A person sees the label; the tip says the rest.
 export const ASM_WORDS = {
-  onlyUntagged: ['not labelled yet', 'Shows only unlabelled solids (technical name: untagged).'],
+  onlyUntagged: ['No role yet', 'Show only these'],
   space: ['Space around parts (mm)', 'The gap kept between each part and the wall of the case, in millimetres.'],
   wall: ['Wall (mm)', 'Wall thickness in millimetres.'],
   heat: ['Board heat (W)', 'How much heat the board gives off in watts. The heat check and the vents are sized from it.'],
   style: ['Style', 'Plain, tapered, or with a cell pattern in the wall.'],
   turn: ['Turn the board', 'Turns the board 90° about its length, height or width. The case follows the same orientation.'],
-  noRole: ['no role', 'No role has been given to this solid yet.'],
+  noRole: ['No role', 'No role has been given to this solid yet.'],
   roles: { board: 'Board', component: 'Part', keepout: 'Room left free', keep: 'Left as it is', case: 'Original case' },
   axes: { x: 'length', y: 'height', z: 'width' },
 };

@@ -98,7 +98,7 @@ await page.waitForSelector('#pf-chip:not([hidden])');
 assert.equal(await page.textContent('#pf-name'), 'USB data connector', 'the chip says what was picked in plain words');
 assert.equal(await page.evaluate(() => window.__af.S.focus.kind), 'part');
 const labels = await page.$$eval('#pf-acts .pact', (b) => b.map((x) => x.textContent));
-for (const want of ['bigger opening', 'smaller opening', 'move up', 'move down', 'move left', 'move right', 'remove opening', 'more room', 'less room', 'add vents over it']) assert.ok(labels.includes(want), 'chip: ' + want + ' in ' + labels);
+for (const want of ['Bigger opening', 'Smaller opening', 'Move up', 'Move down', 'Move left', 'Move right', 'Remove opening', 'More room', 'Less room', 'Add vents over it']) assert.ok(labels.includes(want), 'chip: ' + want + ' in ' + labels);
 if (shots) await page.screenshot({ path: path.join(shots, 'point-part.png') });
 
 // one tap: bigger opening. The cutout box grows by 0.5 mm on every side and the shell loses material there.
@@ -157,7 +157,7 @@ assert.equal(F.body, 'Shell'); assert.equal(F.face, '+z'); assert.equal(F.point.
 assert.ok(Math.hypot(F.point[0] - hit.point[0], F.point[2] - hit.point[2]) < 0.02, 'the picked point is kept');
 assert.equal(await page.textContent('#pf-name'), 'Shell, right face');
 const labels2 = await page.$$eval('#pf-acts .pact', (b) => b.map((x) => x.textContent));
-for (const want of ['add vents here', 'add a hole here', 'add a boss here', 'thicker here', 'add a rib here']) assert.ok(labels2.includes(want), 'chip: ' + want + ' in ' + labels2);
+for (const want of ['Add vents here', 'Add a hole here', 'Add a boss here', 'Thicker here', 'Add a rib here']) assert.ok(labels2.includes(want), 'chip: ' + want + ' in ' + labels2);
 const vs = await vol();
 await page.click('#pf-acts .pact:has-text("add vents here")');
 await waitReply(/Added 5 vent slots/); await settled();
