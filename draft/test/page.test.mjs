@@ -170,7 +170,7 @@ test('a card opened by touch leaves the keyboard down; with a mouse its first nu
   for (const [o, want] of [[{ coarse: true, w: 390, h: 844 }, null], [{}, '#bx-w']]) { const p = await at(o), id = rect(p); pick(p, id); p.app.runAction('size'); assert.equal(p.$('#boxcard').hidden, false); assert.equal(p.doc.activeElement, want ? p.$(want) : p.doc.body); p.click('#paramsb'); assert.equal(p.doc.activeElement, want ? p.$('#pn-new') : p.doc.body); clean(p); }
 });
 test('cards at the right take turns, and what is picked comes out from under the one that opens', async () => {
-  const p = await at(), id = rect(p, 220, 60, 30, 30); pick(p, id); const x = () => p.spot([p.nodes()[0].x + 30, 0]).clientX; p.click('#paramsb'); assert.equal(p.$('#params').hidden, false); const before = x(); p.app.runAction('size'); assert.equal(p.$('#params').hidden, true); assert.equal(p.$('#boxcard').hidden, false);
+  const p = await at(), id = rect(p, 220, 60, 30, 30); pick(p, id); const x = () => p.spot([p.nodes()[0].x + 30, 0]).clientX; const before = x(); p.click('#paramsb'); assert.equal(p.$('#params').hidden, false); assert.ok(x() < before, 'the first card brings it out'); p.app.runAction('size'); assert.equal(p.$('#params').hidden, true); assert.equal(p.$('#boxcard').hidden, false);
   assert.ok(before > 1280 - 24 - 48 - 320 && x() <= 1280 - 24 - 48 - 320 - 8, `${before} to ${x()}`); assert.equal(p.S.cam.z, 4, 'moved, not zoomed'); p.click('#set'); assert.equal(p.$('#boxcard').hidden, true); assert.equal(p.$('#sheet').hidden, false); clean(p);
 });
 test('on a phone an open card stands in place of the tools, and the tools there is no room for are behind More', async () => {

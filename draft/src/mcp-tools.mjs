@@ -45,23 +45,24 @@ export function createDraftTools({ root = process.cwd() } = {}) {
   const run = {
     read_ops_reference: () => OPS_REFERENCE,
     new_drawing: ({ name, units }) => { if (units !== undefined && !isUnit(units)) throw new Error(`"${units}" is not a unit`); doc = newDoc({ name: name || 'Untitled', units: units || 'mm' }); return { page: doc.pages[0].id, name: doc.name, units: doc.units }; },
-    open_drawing: ({ path }) => { const abs = inRoot(path); doc = fromFile(readFileSync(abs, 'utf8')); return { opened: shown(abs), name: doc.name, pages: doc.pages.map((p) => ({ id: p.id, name: p.name, layers: p.nodes.length })) }; },
+    open_drawing: ({ path }) => { const abs = inRoot(path); doc = fromFile(new TextDecoder().decode(read(abs))); return { opened: shown(abs), name: doc.name, pages: doc.pages.map((p) => ({ id: p.id, name: p.name, layers: p.nodes.length })) }; },
     import_file: async ({ path, page, at }) => {
       const abs = inRoot(path), r = await readAnyFile(abs, read(abs)); if (r.kind === 'drawing') throw new Error('that is a drawing: open it with open_drawing');
       const pg = pageOf(page), nodes = Array.isArray(at) ? placeAt(r.nodes, at) : r.nodes, name = abs.split(/[\\/]/).pop();
-      const res = applyPlan(doc, [{ op: 'import_nodes', page: pg.id, nodes, name }], { page: pg.id, actor: { kind: 'model', name: 'MCP client', request: `import ${name}` } });
-      doc = res.doc; const b = inputsBox(nodes); return { group: res.steps[0].op.id, log: res.log, box: b, notes: r.notes };
+      const res = applyPlan(doc, [{ op: 'import_nodes', page: pg.id, nodes, name, ...(r.layer ? { layer: r.layer } : {}) }], { page: pg.id, actor: { kind: 'model', name: 'MCP client', request: `import ${name}` } });
+      doc = res.doc; const b = inputsBox(nodes); return { group: res.steps[0].op.id, log: res.log, box: b, notes: [...r.notes, ...(r.moved ? ['the file lay far from its origin, so it was brought to the middle'] : [])] };
     },
     read_drawing: ({ page }) => JSON.parse(summary(doc, pageOf(page).id, [], { limit: 2e6 })),
     apply_ops: ({ ops, page, why }) => { const pg = pageOf(page), res = applyPlan(doc, ops, { page: pg.id, actor: { kind: 'model', name: 'MCP client', request: String(why || 'apply_ops from an MCP client').slice(0, 4000) } }); doc = res.doc; return { log: res.log, made: res.steps.map((s) => s.op.id).filter(Boolean) }; },
     save_drawing: ({ path }) => { const abs = inRoot(path, true); writeFileSync(abs, toFile(doc)); return { saved: shown(abs) }; },
     export: ({ format, path, page, dimensions = true }) => {
       const pg = pageOf(page), nodes = dimensions ? withDimensions({ nodes: pg.nodes }, pg, doc.units).nodes : pg.nodes; if (!['svg', 'dxf', 'pdf', 'forge'].includes(format)) throw new Error('format is svg, dxf, pdf or forge');
-      const out = format === 'forge' ? JSON.stringify(toForgeSketch(pg.nodes, { name: doc.name }), null, 1) : format === 'svg' ? toSVG(nodes, { title: doc.name }) : format === 'dxf' ? toDXF(nodes, { name: doc.name }) : toPDF(nodes, { title: doc.name });
+      const words = [], sketch = format === 'forge' && toForgeSketch(pg.nodes, { name: doc.name }); if (sketch) { words.push(...sketch.notes); delete sketch.notes; }
+      const out = sketch ? JSON.stringify(sketch, null, 1) : format === 'svg' ? toSVG(nodes, { title: doc.name }) : format === 'dxf' ? toDXF(nodes, { name: doc.name, notes: words }) : toPDF(nodes, { title: doc.name });
       if (format === 'svg' && !out) throw new Error('there is nothing on that page to export');
-      const data = format === 'pdf' ? Buffer.from(out.bytes) : out;
-      if (path) { const abs = inRoot(path, true); writeFileSync(abs, data); return { written: shown(abs), bytes: Buffer.byteLength(data), ...(format === 'pdf' && out.notes.length ? { notes: out.notes } : {}) }; }
-      return format === 'pdf' ? { base64: data.toString('base64'), notes: out.notes } : { text: data };
+      const data = format === 'pdf' ? Buffer.from(out.bytes) : out, notes = format === 'pdf' ? out.notes : words;
+      if (path) { const abs = inRoot(path, true); writeFileSync(abs, data); return { written: shown(abs), bytes: Buffer.byteLength(data), ...(notes.length ? { notes } : {}) }; }
+      return format === 'pdf' ? { base64: data.toString('base64'), notes } : { text: data, ...(notes.length ? { notes } : {}) };
     },
   };
   return {

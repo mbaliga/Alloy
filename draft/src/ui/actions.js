@@ -2,7 +2,8 @@
 // cursor (right-click, or press and hold), the row of choices beside the selection, the keyboard and the list of shortcuts (?) are
 // all read from here, so a new action shows up in all four. No other code adds key handlers for actions.
 //
-// An action is { id, label, key (shown, and matched by keyOf), row (the icon it has in the row beside the selection), when(c), run(c) }. `native` ones
+// An action is { id, label, key (shown, and matched by keyOf), row (the icon it has in the row beside the selection, where inRow(c) allows it),
+// when(c), run(c) }. `native` ones
 // (copy, cut, paste) are left to the browser's own clipboard events, so they work with every keyboard and ask for no permission.
 // `c` is the context main.js passes: the page, the selection and the functions that make changes.
 
@@ -21,6 +22,7 @@ export const keyWords = (key, mac) => (mac ? key.replace(/Ctrl\+/g, '⌘').repla
 
 export function makeActions() {
   const one = (c) => c.sel.length === 1, any = (c) => c.sel.length > 0;
+  const many = (c) => c.sel.length > 1 || c.nodes[0].type === 'group', styled = (n) => n.type !== 'group' || (n.children || []).some(styled), boxy = (n) => n.type === 'rect' || n.type === 'ellipse';
   const unlocked = (c) => any(c) && c.nodes.every((n) => !c.locked(n.id));
   const shapes = (c) => c.sel.length > 1 && unlocked(c) && c.nodes.every((n) => ['rect', 'ellipse', 'path'].includes(n.type));
   const alignable = (c) => unlocked(c) && (c.sel.length > 1 || c.inFrame());
@@ -41,11 +43,12 @@ export function makeActions() {
     { id: 'save', label: 'Save on this device', key: 'Ctrl+S', group: 'File', when: () => true, run: (c) => c.saveHere() },
     { id: 'save-copy', label: 'Save a copy as a file', key: 'Ctrl+Shift+S', group: 'File', when: () => true, run: (c) => c.saveCopy() },
     { id: 'export', label: 'Export', key: 'Ctrl+Alt+E', group: 'File', when: () => true, run: (c) => c.exportSheet() },
-    { id: 'size', label: 'Position and size', key: 'Enter', group: 'Edit', row: 'size', when: one, run: (c) => c.openBox() },
-    { id: 'style', label: 'Fill and stroke', key: 'Ctrl+Shift+F', group: 'Edit', when: (c) => one(c) && c.nodes[0].type !== 'group' && unlocked(c), run: (c) => c.openBox('fill') },
+    { id: 'size', label: 'Position and size', key: 'Enter', group: 'Edit', row: 'size', when: any, run: (c) => c.openBox() },
+    { id: 'style', label: 'Fill and stroke', key: 'Ctrl+Shift+F', group: 'Edit', row: 'drop', inRow: many, when: (c) => unlocked(c) && c.nodes.some(styled), run: (c) => c.openBox('fill') },
     { id: 'edit', label: 'Edit points or text', key: 'Ctrl+Shift+E', group: 'Edit', row: 'points', when: (c) => one(c) && ['path', 'text'].includes(c.nodes[0].type) && unlocked(c), run: (c) => c.edit() },
-    { id: 'offset', label: 'Offset copy', key: 'Ctrl+Alt+O', group: 'Edit', when: (c) => one(c) && ['rect', 'ellipse', 'path'].includes(c.nodes[0].type) && unlocked(c), run: (c) => c.openBox('off') },
-    { id: 'fillet', label: 'Round this corner', key: 'Ctrl+Alt+F', group: 'Edit', row: 'round', when: (c) => c.anchor() !== null, run: (c) => c.openBox('fil') },
+    { id: 'offset', label: 'Offset copy', key: 'Ctrl+Alt+O', group: 'Shape', when: (c) => one(c) && ['rect', 'ellipse', 'path'].includes(c.nodes[0].type) && unlocked(c), run: (c) => c.openBox('off') },
+    { id: 'to-path', label: 'Turn into a path', key: 'Ctrl+Alt+B', group: 'Shape', when: (c) => unlocked(c) && c.nodes.some(boxy), run: (c) => c.toPath() },
+    { id: 'fillet', label: 'Round this corner', key: 'Ctrl+Alt+F', group: 'Shape', row: 'round', when: (c) => c.anchor() !== null, run: (c) => c.openBox('fil') },
     { id: 'copy', label: 'Copy', key: 'Ctrl+C', group: 'Edit', native: true, when: any, run: (c) => c.copy() },
     { id: 'cut', label: 'Cut', key: 'Ctrl+X', group: 'Edit', native: true, when: unlocked, run: (c) => c.cut() },
     { id: 'paste', label: 'Paste', key: 'Ctrl+V', group: 'Edit', native: true, when: (c) => c.canPaste(), run: (c) => c.paste() },
@@ -56,8 +59,8 @@ export function makeActions() {
     { id: 'turn-right', label: 'Turn a quarter right', key: 'Ctrl+Alt+R', group: 'Turn', when: unlocked, run: (c) => c.turnBy(-90) },
     { id: 'mirror-x', label: 'Mirror left to right', key: 'Ctrl+Alt+M', group: 'Turn', when: unlocked, run: (c) => c.mirror('x') },
     { id: 'mirror-y', label: 'Mirror top to bottom', key: 'Ctrl+Alt+Shift+M', group: 'Turn', when: unlocked, run: (c) => c.mirror('y') },
-    { id: 'landscape', label: 'Swap width and height', key: 'Shift+R', group: 'Edit', row: 'swap', when: (c) => one(c) && c.nodes[0].type === 'frame' && unlocked(c), run: (c) => c.turn() },
-    { id: 'grids', label: 'Layout grid', key: 'Ctrl+Shift+4', group: 'Edit', when: (c) => one(c) && c.nodes[0].type === 'frame' && unlocked(c), run: (c) => c.openBox('grids') },
+    { id: 'landscape', label: 'Swap width and height', key: 'Shift+R', group: 'Shape', row: 'swap', when: (c) => one(c) && c.nodes[0].type === 'frame' && unlocked(c), run: (c) => c.turn() },
+    { id: 'grids', label: 'Layout grid', key: 'Ctrl+Alt+G', group: 'Shape', when: (c) => one(c) && c.nodes[0].type === 'frame' && unlocked(c), run: (c) => c.openBox('grids') },
     { id: 'front', label: 'Bring to front', key: 'Ctrl+]', group: 'Arrange', when: (c) => one(c) && unlocked(c), run: (c) => c.restack('front') },
     { id: 'back', label: 'Send to back', key: 'Ctrl+[', group: 'Arrange', when: (c) => one(c) && unlocked(c), run: (c) => c.restack('back') },
     { id: 'lock', label: 'Lock', key: 'Ctrl+Shift+L', group: 'Layer', when: (c) => any(c) && c.nodes.some((n) => !n.locked), run: (c) => c.lock(true) },
@@ -87,6 +90,7 @@ export function makeActions() {
     { id: 'spread-x', label: 'Space evenly across', key: 'Alt+Shift+H', group: 'Align', when: (c) => c.sel.length > 2 && unlocked(c), run: (c) => c.distribute('x') },
     { id: 'spread-y', label: 'Space evenly down', key: 'Alt+Shift+V', group: 'Align', when: (c) => c.sel.length > 2 && unlocked(c), run: (c) => c.distribute('y') },
     { id: 'select-all', label: 'Select all', key: 'Ctrl+A', group: 'Select', when: (c) => c.list().length > 0, run: (c) => c.selectAll() },
+    { id: 'several', label: 'Pick several', key: 'Shift+S', group: 'Select', row: 'several', inRow: (c) => c.touch && !c.several, when: (c) => c.list().length > 1, run: (c) => c.pickSeveral() },
     { id: 'enter', label: 'Go inside', key: 'Ctrl+Enter', group: 'Select', when: (c) => one(c) && (c.nodes[0].children || []).length > 0, run: (c) => c.enter() },
     { id: 'page-add', label: 'Add a page', key: 'Ctrl+Alt+P', group: 'Page', when: () => true, run: (c) => c.addPage() },
     { id: 'page-rename', label: 'Rename this page', key: 'Ctrl+Alt+Shift+P', group: 'Page', when: () => true, run: (c) => c.renamePage() },

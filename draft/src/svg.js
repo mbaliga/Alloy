@@ -5,7 +5,9 @@
 // this works without a browser. No DOM.
 import { segments, asPath, LINE_HEIGHT, FONTS } from './shapes.js';
 import { readColour, alphaOf } from './colours.js';
-import { boxOf, walk, isEmpty } from './scene.js';
+import { walk, isEmpty } from './scene.js';
+import { inkBoxes, wordsWidth } from './words.js';
+import { evenOdd } from './regions.js';
 import { UNITS } from './units.js';
 
 const n6 = (v) => String(Math.round(v * 1e4) / 1e4);
@@ -43,7 +45,7 @@ function nodeSVG(n, defs, ind) {
   }
   if (n.type === 'rect') return `${ind}<rect${id} x="${n6(n.x)}" y="${n6(n.y)}" width="${n6(n.w)}" height="${n6(n.h)}"${n.radius ? ` rx="${n6(n.radius)}"` : ''} ${styleAttrs(n)}/>\n`;
   if (n.type === 'ellipse') return `${ind}<ellipse${id} cx="${n6(n.x + n.w / 2)}" cy="${n6(n.y + n.h / 2)}" rx="${n6(n.w / 2)}" ry="${n6(n.h / 2)}" ${styleAttrs(n)}/>\n`;
-  if (n.type === 'path') return `${ind}<path${id} d="${pathData(n)}"${n.rings ? ' fill-rule="evenodd"' : ''} ${styleAttrs(n)}/>\n`;
+  if (n.type === 'path') return `${ind}<path${id} d="${pathData(n)}"${n.rings || n.fill && n.closed && n.anchors.length > 3 ? ' fill-rule="evenodd"' : ''} ${styleAttrs(n)}/>\n`;
   if (n.type === 'text') {
     const anchor = { left: 'start', center: 'middle', right: 'end' }[n.align], x = n.align === 'center' ? n.x + n.w / 2 : n.align === 'right' ? n.x + n.w : n.x;
     const lines = String(n.text).split('\n').map((l, i) => `<tspan x="${n6(x)}" y="${n6(n.y + (i * LINE_HEIGHT + 0.5 * (LINE_HEIGHT - 1) + 0.8) * n.size)}">${esc(l)}</tspan>`).join('');
@@ -56,7 +58,7 @@ function nodeSVG(n, defs, ind) {
  * Returns '' when there is nothing to draw.
  */
 export function toSVG(nodes, { box = null, title = 'Alloy Draft' } = {}) {
-  const shown = nodes.filter((n) => !n.hidden), b = box || shown.reduce((acc, n) => { const q = boxOf(n); return isEmpty(q) ? acc : { x0: Math.min(acc.x0, q.x0), y0: Math.min(acc.y0, q.y0), x1: Math.max(acc.x1, q.x1), y1: Math.max(acc.y1, q.y1) }; }, { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+  const shown = nodes.filter((n) => !n.hidden), b = box || inkBoxes(shown);
   if (!shown.length || isEmpty(b)) return '';
   const pad = strokePad(shown); // keep half a stroke on the outside
   const x = b.x0 - (box ? 0 : pad), y = b.y0 - (box ? 0 : pad), w = Math.max(b.x1 - b.x0 + (box ? 0 : 2 * pad), 1e-3), h = Math.max(b.y1 - b.y0 + (box ? 0 : 2 * pad), 1e-3), defs = [];
@@ -221,7 +223,7 @@ export function fromSVG(text) {
     const op = alphaOf(opacity) * (st.op ?? 1); s.op = op;
     const mt = el.attrs.transform ? mul(m, parseTransform(el.attrs.transform)) : m, A = el.attrs, len = (v, def, whole) => userLen(v, def, whole);
     if (el.name === 'g' || el.name === 'svg' || el.name === 'a' || el.name === 'switch') { for (const c of el.kids) walkEl(c, mt, s); return; }
-    if (['image', 'use', 'foreignObject'].includes(el.name)) { note(el.name === 'image' ? 'pictures' : el.name === 'use' ? 'reused symbols (<use>)' : 'embedded HTML'); return; }
+    if (['image', 'use', 'foreignObject'].includes(el.name)) { note(el.name === 'image' ? 'pictures' : el.name === 'use' ? 'reused symbols' : 'embedded HTML'); return; }
     const inked = (v, what) => { const c = paint(v, s.color, lost); if (c && c.url) { note(`gradient or pattern ${what}, drawn as flat grey`); return { color: '#9aa3ad', opacity: 1 }; } return c && c !== 'none' ? c : null; }, r3 = (v) => Math.round(v * 1000) / 1000;
     const fc = inked(s.fill ?? '#000000', 'fills'), sc = inked(s.stroke ?? 'none', 'strokes'), scale = Math.sqrt(Math.abs(mt[0] * mt[3] - mt[1] * mt[2])) || 1;
     const fill = fc ? { color: fc.color, opacity: r3(op * fc.opacity * alphaOf(s['fill-opacity'])) } : null;
@@ -229,7 +231,12 @@ export function fromSVG(text) {
     const stroke = sc && sw > 0 ? { color: sc.color, width: Math.max(sw, 0.001), opacity: r3(op * sc.opacity * alphaOf(s['stroke-opacity'])), cap: ['butt', 'round', 'square'].includes(s['stroke-linecap']) ? s['stroke-linecap'] : 'butt', join: ['miter', 'round', 'bevel'].includes(s['stroke-linejoin']) ? s['stroke-linejoin'] : 'miter', ...(dash && dash.some((v) => v > 0) ? { dash: dash.slice(0, 8) } : {}) } : null;
     const style = { fill, stroke }, axis = Math.abs(mt[1]) < 1e-12 && Math.abs(mt[2]) < 1e-12 && mt[0] > 0 && mt[3] > 0;
     const pushPath = (subs, name) => {
-      const keep = subs.filter((p) => p.anchors.length >= 2); if (!keep.length) return; const mapped = (p) => p.anchors.map((a) => mapAnchor(mt, a)), many = (list, o) => { if (list.length) out.push({ kind: 'path', anchors: mapped(list[0]), closed: true, rings: list.slice(1).map(mapped), ...o, name }); };
+      const keep = subs.filter((p) => p.anchors.length >= 2); if (!keep.length) return; const mapped = (p) => p.anchors.map((a) => mapAnchor(mt, a)), put = (rings, o) => { if (rings.length) out.push({ kind: 'path', anchors: rings[0], closed: true, rings: rings.slice(1), ...o, name }); };
+      // Draft fills even-odd; SVG fills everything an outline goes round unless it says otherwise, so an outline over itself is redrawn to fill the same
+      const many = (list, o) => {
+        if (!list.length) return; const rings = list.map(mapped), same = !o.fill || s['fill-rule'] === 'evenodd' ? null : evenOdd(rings); if (same === undefined) note('outlines over each other, left empty where they overlap');
+        if (!same) put(rings, o); else { put(same, { fill: o.fill, stroke: null }); if (o.stroke) put(rings, { fill: null, stroke: o.stroke }); }
+      };
       const open = keep.filter((p) => !p.closed), closed = keep.filter((p) => p.closed), area = keep.filter((p) => p.closed || p.anchors.length > 2 || p.anchors.some((a) => a.ox !== undefined));
       if (!open.length) { many(closed, style); return; }
       if (fill) many(area, { fill, stroke: null }); // a fill closes an outline that was left open, its stroke does not
@@ -256,11 +263,11 @@ export function fromSVG(text) {
       let several = false; const { lines: words, at } = textLines(el, () => { several = true; }); if (!words.some(Boolean)) return; if (several) note('text in more than one style, given one');
       const size = userLen(s['font-size'], 16) * scale, fam = String(s['font-family'] || '').toLowerCase(), font = /mono|courier|consol/.test(fam) ? 'mono' : /serif|times|georgia/.test(fam) && !/sans/.test(fam) ? 'serif' : 'sans', first = (v, whole) => userLen(String(v ?? '').trim().split(/[\s,]+/)[0] || undefined, 0, whole);
       const own1 = at ? at.attrs : {}, [x, y] = ap(mt, first(A.x ?? own1.x, VW), first(A.y ?? own1.y, VH)); if (!axis) note('turned or slanted text, set straight');
-      const align = { middle: 'center', end: 'right' }[s['text-anchor']] || 'left', w = Math.max(...words.map((l) => l.length)) * size * 0.55;
-      out.push({ kind: 'text', x: align === 'center' ? x - w / 2 : align === 'right' ? x - w : x, y: y - 0.925 * size, w, h: words.length * size * LINE_HEIGHT, size, font, weight: /bold|[6-9]00/.test(String(s['font-weight'] || '')) ? 700 : 400, align, text: words.join('\n'), fill: fill || { color: '#000000', opacity: 1 }, name }); // y is the baseline: the box starts above it
+      const align = { middle: 'center', end: 'right' }[s['text-anchor']] || 'left', weight = /bold|[6-9]00/.test(String(s['font-weight'] || '')) ? 700 : 400, w = wordsWidth({ text: words.join('\n'), size, font, weight });
+      out.push({ kind: 'text', x: align === 'center' ? x - w / 2 : align === 'right' ? x - w : x, y: y - 0.925 * size, w, h: words.length * size * LINE_HEIGHT, size, font, weight, align, text: words.join('\n'), fill: fill || { color: '#000000', opacity: 1 }, name }); // y is the baseline: the box starts above it
       return;
     }
-    if (el.kids.length) for (const c of el.kids) walkEl(c, mt, s); else note(`<${el.name}> elements`);
+    if (el.kids.length) for (const c of el.kids) walkEl(c, mt, s); else note('items of other kinds');
   };
   walkEl(svg, base, {});
   return { nodes: out, notes: [...notes].map(([what, n]) => `${n} × ${what}`) };

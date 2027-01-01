@@ -22,7 +22,7 @@ test('a plain number is read in the unit the field shows', () => {
 
 test('fractions and sums are read the way people type them', () => {
   near(parseLength('1 1/2 in', 'mm').mm, 38.1); near(parseLength('3/4in', 'mm').mm, 19.05); near(parseLength('1in 3mm', 'mm').mm, 28.4);
-  near(parseLength('10mm + 2mm', 'mm').mm, 12); near(parseLength('1in - 4mm', 'mm').mm, 21.4); near(parseLength('1,000', 'mm').mm, 1000);
+  near(parseLength('10mm + 2mm', 'mm').mm, 12); near(parseLength('1in - 4mm', 'mm').mm, 21.4); near(parseLength('1,000', 'mm').mm, 1, 1e-9); near(parseLength('1,000.0', 'mm').mm, 1000);
 });
 
 test('anything that is not a length is an error in words, never NaN', () => {

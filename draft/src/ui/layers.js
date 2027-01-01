@@ -1,6 +1,6 @@
 // The layers panel: the page's layers as a tree, topmost first. A row picks its layer (Shift adds), double-click or F2 renames, the eye
 // shows or hides, the lock locks, the dot soloes (a view setting, not saved), the arrow folds a frame or a group, and dragging a row by its
-// grip reorders it: onto the upper or lower part of a row it goes before or after it, onto the middle of a frame or group it goes inside.
+// grip reorders it (with "Pick several" on, every row has a tick in its place): onto the upper or lower part of a row it goes before or after it, onto the middle of a frame or group it goes inside.
 // From the keyboard: up and down move, left and right fold and unfold, Enter or Space picks. Names and tags are put in as text, never as
 // HTML. Every change is handed back to main.js as an op; this file changes nothing itself.
 import { walk } from '../scene.js';
@@ -41,7 +41,7 @@ const face = (r, solo) => [r.node.name, r.node.type, iconOf(r.node), r.depth, r.
 const button = (what, label, title, ic, cls) => { const b = el('button', cls, icon(ic, 's'), { type: 'button', 'data-l': what, 'aria-label': label, title }); return b; };
 function rowFor(r, { solo, tagRgb }) {
   const n = r.node, row = el('div', 'lrow' + (n.hidden ? ' off' : ''), null, { role: 'treeitem', 'aria-level': r.depth + 1, 'aria-expanded': r.kids ? !r.shut : undefined }); row.dataset.id = n.id; row.style.setProperty('--d', String(r.depth));
-  row.append(button('grip', `Drag to reorder ${n.name}`, 'Drag to reorder', 'grip', 'lgrip'));
+  row.append(button('grip', `Drag to reorder ${n.name}`, 'Drag to reorder', 'grip', 'lgrip'), el('span', 'ltick', icon('tick', 's')));
   if (r.kids) { const f = button('fold', `${r.shut ? 'Unfold' : 'Fold'} ${n.name}`, r.shut ? 'Unfold' : 'Fold', 'right', 'lfold'); f.setAttribute('aria-expanded', String(!r.shut)); row.append(f); } else row.append(el('span', 'lfold'));
   row.append(el('span', 'lic', icon(iconOf(n), 's'))); if (n.tag && tagRgb(n.tag)) { const t = el('span', 'ltag', null, { title: `Tagged ${n.tag}` }); t.style.background = `rgb(${tagRgb(n.tag)})`; row.append(t); }
   const name = el('span', 'lname', n.name, { title: n.name }); name.dataset.l = 'name'; row.append(name);
@@ -49,8 +49,9 @@ function rowFor(r, { solo, tagRgb }) {
   return row;
 }
 
-export function renderLayers(tree, { page, sel, solo, tagRgb, on }) {
-  const again = () => { shown.page = null; renderLayers(tree, { page, sel, solo, tagRgb, on }); };
+/** `several`: every tap on a row adds it or takes it away, and each row shows a tick. */
+export function renderLayers(tree, { page, sel, solo, several = false, tagRgb, on }) {
+  const again = () => { shown.page = null; renderLayers(tree, { page, sel, solo, several, tagRgb, on }); }; tree.classList.toggle('picking', several);
   if (!shown || shown.tree !== tree) shown = { tree, page: null, els: new Map(), faces: new Map(), rows: [], limit: AT_ONCE };
   if (shown.page !== page || shown.solo !== solo) {
     if (shown.id !== page.id) { shown.limit = AT_ONCE; shown.id = page.id; } const had = tree.contains(document.activeElement) ? document.activeElement.closest('.lrow')?.dataset.id : null, rows = rowsOf(page, foldedNow), els = new Map(), faces = new Map();
@@ -63,13 +64,13 @@ export function renderLayers(tree, { page, sel, solo, tagRgb, on }) {
   tree.onscroll = () => { if (shown.limit < rows.length && tree.scrollTop + tree.clientHeight > tree.scrollHeight - 400) { shown.limit += AT_ONCE; again(); } };
   tree.onclick = (e) => {
     const row = e.target.closest('.lrow'); if (!row) return; const id = row.dataset.id, what = e.target.closest('[data-l]')?.dataset.l;
-    if (what === 'fold') { folds.set(id, !rows.find((r) => r.node.id === id).shut); again(); } else if (what === 'eye' || what === 'lock' || what === 'solo') on.toggle(id, what); else if (what !== 'grip') on.pick(id, e.shiftKey || e.metaKey || e.ctrlKey);
+    if (what === 'fold') { folds.set(id, !rows.find((r) => r.node.id === id).shut); again(); } else if (what === 'eye' || what === 'lock' || what === 'solo') on.toggle(id, what); else if (what !== 'grip') on.pick(id, several || e.shiftKey || e.metaKey || e.ctrlKey);
   };
   const startRename = (row) => rename(row.querySelector('[data-l=name]'), (v) => on.rename(row.dataset.id, v));
   tree.ondblclick = (e) => { if (e.target.closest('[data-l=name]')) startRename(e.target.closest('.lrow')); };
   tree.onkeydown = (e) => {
     const row = e.target.closest('.lrow'); if (!row || e.target.matches('input') || e.ctrlKey || e.metaKey || e.altKey) return; const i = rows.findIndex((r) => r.node.id === row.dataset.id), r = rows[i], go = (k) => { if (rows[k] && k >= shown.limit) { shown.limit = k + AT_ONCE; again(); } const t = rows[k] && shown.els.get(rows[k].node.id); if (!t) return; for (const x of shown.els.values()) reach(x, x === t); t.focus(); t.scrollIntoView?.({ block: 'nearest' }); };
-    const does = { ArrowDown: () => go(i + 1), ArrowUp: () => go(i - 1), Home: () => go(0), End: () => go(rows.length - 1), F2: () => startRename(row), ArrowRight: () => { if (r.kids && r.shut) { folds.set(r.node.id, false); again(); } else if (r.kids) go(i + 1); }, ArrowLeft: () => { if (r.kids && !r.shut) { folds.set(r.node.id, true); again(); } else if (r.parent) go(rows.findIndex((x) => x.node.id === r.parent.id)); }, ...(e.target === row ? { Enter: () => on.pick(r.node.id, e.shiftKey), ' ': () => on.pick(r.node.id, e.shiftKey) } : {}) }[e.key];
+    const does = { ArrowDown: () => go(i + 1), ArrowUp: () => go(i - 1), Home: () => go(0), End: () => go(rows.length - 1), F2: () => startRename(row), ArrowRight: () => { if (r.kids && r.shut) { folds.set(r.node.id, false); again(); } else if (r.kids) go(i + 1); }, ArrowLeft: () => { if (r.kids && !r.shut) { folds.set(r.node.id, true); again(); } else if (r.parent) go(rows.findIndex((x) => x.node.id === r.parent.id)); }, ...(e.target === row ? { Enter: () => on.pick(r.node.id, several || e.shiftKey), ' ': () => on.pick(r.node.id, several || e.shiftKey) } : {}) }[e.key];
     if (does) { e.preventDefault(); e.stopPropagation(); does(); }
   };
   tree.onpointerdown = (e) => { // reorder by the grip

@@ -4,14 +4,14 @@ import assert from 'node:assert/strict';
 import { newDoc, act, tryAct, toFile, fromFile } from '../src/doc.js';
 import { boxOf, hitTest } from '../src/scene.js';
 import { alignMoves, distributeMoves } from '../src/geom.js';
-import { area2, snapPointsOf, nearestPoint, outlinesOf, flatten } from '../src/shapes.js';
+import { area2, snapPointsOf, nearestPoint, outlinesOf, flatten, flattenTo } from '../src/shapes.js';
 import { clipReady } from '../src/clip.js';
 
 await clipReady; // the library that combines shapes is fetched on its own
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, `${a} is not ${b}`);
 const grey = { color: '#888888', opacity: 1 };
-const areaOf = (n) => [n.anchors, ...(n.rings || [])].reduce((s, r) => s + Math.abs(area2(r.map((a) => [a.x, a.y]))) / 2 * (r === n.anchors ? 1 : 1), 0);
+const ringArea = (r) => Math.abs(area2(flattenTo(r, true, 0.001))) / 2, areaOf = (n) => [n.anchors, ...(n.rings || [])].reduce((s, r) => s + ringArea(r), 0);
 function two(kind = 'rect', b = { x: 5, y: 5, w: 10, h: 10 }) {
   let d = newDoc(); const pg = d.pages[0].id;
   d = act(d, [{ op: 'add_shape', page: pg, kind: 'rect', x: 0, y: 0, w: 10, h: 10, fill: grey }, { op: 'add_shape', page: pg, kind, ...b, fill: { color: '#ff0000', opacity: 1 } }]).doc;
@@ -28,7 +28,7 @@ test('union, subtract, intersect and exclude give the right areas and keep the b
 
 test('a hole cut through the middle stays a hole: the fill, the tap and the file all know it', () => {
   const { d, pg, ids } = two('ellipse', { x: 3, y: 3, w: 4, h: 4 }), r = act(d, [{ op: 'combine', page: pg, ids, how: 'subtract' }]), n = r.doc.pages[0].nodes[0];
-  assert.equal(n.rings.length, 1); near(areaOf(n) - 2 * Math.abs(area2(n.rings[0].map((a) => [a.x, a.y]))) / 2, 100 - Math.PI * 4, 0.05);
+  assert.equal(n.rings.length, 1); near(areaOf(n) - 2 * ringArea(n.rings[0]), 100 - Math.PI * 4, 0.01);
   assert.equal(hitTest(r.doc.pages[0], [5, 5]), null, 'a tap in the hole misses'); assert.equal(hitTest(r.doc.pages[0], [1, 1]).id, n.id);
   assert.deepEqual(fromFile(toFile(r.doc)), r.doc); assert.equal(r.log[0], 'Rectangle 1 and Ellipse 1 combined (subtract) into Subtract 1');
   const m = act(r.doc, [{ op: 'move_nodes', page: pg, ids: [n.id], dx: 10, dy: 0 }]).doc.pages[0].nodes[0]; near(Math.min(...m.rings[0].map((a) => a.x)), 13, 1e-3, 'the hole moves with it');

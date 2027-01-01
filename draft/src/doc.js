@@ -6,14 +6,16 @@
 import { defineOps, applyOps, newId, stringify, readFile, OpError } from '../../packages/doc/src/index.js';
 import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
 import { TYPES as CON_TYPES, DIM_TYPES, pageGeometry, geometryOf, kindOfRef, refsProblem, measure, signOf, solvePage, constraintWords, nodeOfRef, followRefs, afterTurn } from './constraints.js';
-import { isUnit, formatLength, UNIT_NAMES, UNITS, parseLength } from './units.js';
+import { isUnit, formatLength, UNIT_NAMES, UNITS, parseLength, parseNumber } from './units.js';
+import { inUnits, markLengths } from './exprs.js';
 import { find, walk, indexOf, isLocked, isHidden, boxOf, boxesOf, isEmpty } from './scene.js';
 import { PRESET } from './presets.js';
-import { KINDS, FONTS, isColour, translate, scaleShape } from './shapes.js';
+import { KINDS, FONTS, isColour, translate, scaleShape, dashOf, lineKind, LINES } from './shapes.js';
 import { combine, HOW } from './booleans.js';
-import { offsetClosed, offsetOpen, trimAt, filletAt } from './edit.js';
+import { offsetClosed, offsetOpen, trimAt, filletAt, nearestOn } from './edit.js';
+import { edgesOf, ringsOf, anchorsOf } from './curves.js';
 import { turnShape, turnGuide, turnMap, mirrorMap, quartersOf } from './turn.js';
-import { outlinesOf, flatten, segmentDistance } from './shapes.js';
+import { lightCopy, reshare } from './sharing.js';
 
 export const FORMAT = 'alloy-draft', VERSION = 1;
 const FILE = { format: FORMAT, version: VERSION, name: 'Alloy Draft', thing: 'drawing' };
@@ -46,7 +48,7 @@ function fillOk(f) {
   if (f === null) return null; if (!f || typeof f !== 'object') throw new Error('A fill is a colour, or none.');
   if (!isColour(f.color)) throw new Error('A colour is written #rrggbb.'); return { color: f.color.toLowerCase(), opacity: unit01(f.opacity ?? 1, 'Opacity') };
 }
-/** A stroke { color, width, opacity, cap, join, dash? } or null for none. */
+/** A stroke { color, width, opacity, cap, join, dash? } or null for none. `line` ('solid', 'dashed', 'centre') gives the dashes for its width. */
 function strokeOk(st) {
   if (st === null) return null; if (!st || typeof st !== 'object') throw new Error('A stroke is a colour and a width, or none.');
   if (!isColour(st.color)) throw new Error('A colour is written #rrggbb.');
@@ -54,6 +56,7 @@ function strokeOk(st) {
   const cap = st.cap ?? 'round', join = st.join ?? 'round';
   if (!['butt', 'round', 'square'].includes(cap)) throw new Error('A line end is butt, round or square.'); if (!['miter', 'round', 'bevel'].includes(join)) throw new Error('A corner is miter, round or bevel.');
   const o = { color: st.color.toLowerCase(), width, opacity: unit01(st.opacity ?? 1, 'Opacity'), cap, join };
+  if (st.line !== undefined) { if (st.line !== 'solid' && !LINES[st.line]) throw new Error('A line is solid, dashed or centre.'); const d = dashOf(st.line, width); if (d) o.dash = d; return o; }
   if (st.dash !== undefined && st.dash !== null) { if (!Array.isArray(st.dash) || st.dash.length > 8 || !st.dash.every((v) => Number.isFinite(v) && v >= 0) || !st.dash.some((v) => v > 0)) throw new Error('A dash is a short list of lengths.'); if (st.dash.length) o.dash = st.dash; }
   return o;
 }
@@ -66,7 +69,9 @@ const sizeOk = (v) => { const n = finite(v, 'A text size'); if (!(n >= 0.1 && n 
 const fontOk = (f) => { if (!(f in FONTS)) throw new Error('A font is sans, serif or mono.'); return f; };
 const alignOk = (a) => { if (!['left', 'center', 'right'].includes(a)) throw new Error('Text lines up left, center or right.'); return a; };
 const parentOk = (p, id) => { if (id === undefined) return; const f = find(p, id); if (!f || f.node.type !== 'frame') throw new Error('A layer can go inside a frame, or on the page.'); if (isLocked(p, id)) throw new Error(`${f.node.name} is locked. Unlock it first.`); };
-const freeName = (p, base) => { let n = 1; const names = new Set([...walk(p.nodes)].map(({ node }) => node.name)); while (names.has(`${base} ${n}`)) n++; return `${base} ${n}`; };
+/** Gives free names on a page, "Line 1", "Line 2" and on, having read the names there once. */
+const namer = (p) => { const used = new Set([...walk(p.nodes)].map(({ node }) => node.name)), next = new Map(); return (base) => { let n = next.get(base) || 1; while (used.has(`${base} ${n}`)) n++; next.set(base, n + 1); used.add(`${base} ${n}`); return `${base} ${n}`; }; };
+const freeName = (p, base) => namer(p)(base);
 const KIND_NAME = { rect: 'Rectangle', ellipse: 'Ellipse', path: 'Path', text: 'Text' };
 const gridsOk = (list) => {
   if (!Array.isArray(list) || list.length > 8) throw new Error('A frame takes up to 8 layout grids.');
@@ -78,9 +83,25 @@ const gridsOk = (list) => {
     return { kind: g.kind, count: g.count, gutter, margin };
   });
 };
+/** The name of a CAD layer a group came from, or goes to. */
+const layerOk = (v) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !/[\u0000-\u001f]/.test(v);
 const isShape = (n) => KINDS.includes(n.type);
 /** Move any layer (frame or shape) by dx, dy; groups have no position of their own. */
 const shiftNode = (n, dx, dy) => { if (n.type !== 'group') translate(n, dx, dy); };
+/** Put a layer into the box { x, y, w, h }: a shape is scaled, a frame takes the size, and a group scales what is in it. */
+function fitInto(p, n, op) {
+  const b = boxOf(n), sx = op.w / Math.max(b.x1 - b.x0, 1e-12), sy = op.h / Math.max(b.y1 - b.y0, 1e-12), nb = { x0: op.x, y0: op.y, x1: op.x + op.w, y1: op.y + op.h };
+  if (isShape(n)) { scaleShape(n, b, nb); return; }
+  if (n.type === 'frame') { // what is inside keeps its place against the frame's top left corner, as in Figma
+    const dx = op.x - n.x, dy = op.y - n.y, moved = new Set([n.id]);
+    for (const { node } of walk(n.children)) { moved.add(node.id); shiftNode(node, dx, dy); }
+    for (const g of p.guides) if (g.frame && moved.has(g.frame)) g.pos += g.axis === 'x' ? dx : dy;
+    n.x = op.x; n.y = op.y; n.w = op.w; n.h = op.h; return;
+  }
+  for (const { node } of walk(n.children)) { if (node.type === 'frame') { node.x = op.x + (node.x - b.x0) * sx; node.y = op.y + (node.y - b.y0) * sy; node.w *= sx; node.h *= sy; } else if (isShape(node)) scaleShape(node, b, nb); } // a group scales what is in it
+}
+/** The layers a style step reaches: those picked, and for a group the shapes in it. */
+export const styled = (p, ids) => { const out = new Map(), all = indexOf(p), add = (n) => { if (n.type === 'group') n.children.forEach(add); else out.set(n.id, n); }; for (const id of ids) { const e = all.get(id); if (e) add(e.node); } return [...out.values()]; };
 const guideWords = (doc, g) => `The ${g.axis === 'x' ? 'vertical' : 'horizontal'} guide at ${where(doc, g)}`;
 
 const RESERVED = new Set(['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'abs', 'min', 'max', 'round', 'floor', 'ceil', 'pow', 'hypot', 'pi', 'tau', ...Object.keys(UNITS)]);
@@ -97,19 +118,22 @@ function dimValue(type, v, now) {
   if (!(n > 0)) throw new Error(type === 'radius' ? 'A radius has to be above zero.' : 'A distance has to be above zero. To make two points meet, join them instead.');
   return n;
 }
+/** The drawing's parameters, ready to work out expressions: { ev(text), get(name), values() }. Lengths come out in the unit parameters are written in, whatever unit a number in them carries. */
+export function scopeOf(doc, params = doc.params || []) { const u = exprUnits(doc), s = makeScope(params.map((q) => ({ ...q, expr: inUnits(q.expr, u) }))); return { ev: (t) => s.ev(inUnits(t, u)), get: (n) => s.get(n), values: () => s.values() }; }
 /**
  * A typed value or expression for a dimension: a length with or without a unit ("40", "1.5in", "10 + 2mm"), or an expression with
- * parameters ("width / 2"), whose number is in the drawing's unit for a length and in degrees for an angle. Returns { value, expr? }.
+ * parameters ("width / 2", "width - 5mm"). A plain number is in the drawing's unit for a length and in degrees for an angle. Returns { value, expr? }.
  */
 function valueOf(doc, type, text, now) {
   if (type !== 'angle') { const r = parseLength(text, doc.units); if (!r.error) return { value: dimValue(type, r.mm, now), expr: null }; }
-  else { const n = Number(text.replace(/°\s*$/, '')); if (text.trim() !== '' && Number.isFinite(n)) return { value: dimValue(type, n, now), expr: null }; }
-  let v; try { v = makeScope(doc.params || []).ev(text); } catch (e) { throw new Error(stop(`"${text}": ${exprWords(e)}`)); }
-  return { value: dimValue(type, type === 'angle' ? v : v * UNITS[exprUnits(doc)], now), expr: text.trim() };
+  else { const n = parseNumber(text); if (Number.isFinite(n)) return { value: dimValue(type, n, now), expr: null }; }
+  const expr = type === 'angle' || exprUnits(doc) === doc.units ? text.trim() : markLengths(text.trim(), doc.units); // a bare length is in the unit the drawing shows, as everywhere else: it is kept with that unit beside it, because the parameters are in another
+  let v; try { v = scopeOf(doc).ev(expr); } catch (e) { throw new Error(stop(`"${text}": ${exprWords(e)}`)); }
+  return { value: dimValue(type, type === 'angle' ? v : v * UNITS[exprUnits(doc)], now), expr };
 }
 export { valueOf as dimensionValue };
 /** What an expression kept in the drawing comes to now. Its bare numbers are in the unit expressions are written in, whatever the drawing shows since. */
-const exprValue = (doc, type, expr, now) => { let v; try { v = makeScope(doc.params || []).ev(expr); } catch (e) { throw new Error(stop(`"${expr}": ${exprWords(e)}`)); } return dimValue(type, type === 'angle' ? v : v * UNITS[exprUnits(doc)], now); };
+const exprValue = (doc, type, expr, now) => { let v; try { v = scopeOf(doc).ev(expr); } catch (e) { throw new Error(stop(`"${expr}": ${exprWords(e)}`)); } return dimValue(type, type === 'angle' ? v : v * UNITS[exprUnits(doc)], now); };
 /**
  * The unit of the lengths in parameters and expressions. "width = 40" does not say what it is 40 of, so it keeps the unit it was written in:
  * when the drawing changes its unit, `exprUnits` remembers the old one until no parameter and no expression is left.
@@ -139,14 +163,21 @@ function turnAll(p, ids, f, quarters) {
 }
 const backwards = (nodes, r, was, a, b) => { const n = nodes.find((q) => q.id === nodeOfRef(r)); if (!n || (n.type !== 'rect' && n.type !== 'frame')) return false; const [x0, y0] = was.points[a], [x1, y1] = was.points[b]; return Math.abs(y1 - y0) < 1e-6 ? x1 < x0 : Math.abs(x1 - x0) < 1e-6 ? y1 < y0 : false; };
 
+/** The named parts of a fill or a stroke, for a change that leaves the rest as it is. */
+function partOf(v, keys, what) { const o = {}; if (v && typeof v === 'object') for (const k of keys) if (v[k] !== undefined) o[k] = k === 'color' ? String(v[k]).toLowerCase() : v[k]; if (!Object.keys(o).length) throw new Error(`Say what to change in the ${what}.`); return o; }
+/** Whether a style step changes this of a layer. */
+function takes(n, k, op) {
+  if (!(k in op)) return false; if (k === 'fill') return op.part ? !!n.fill : !(n.type === 'text' && op.fill === null); if (k === 'stroke') return n.type !== 'frame' && n.type !== 'text' && (!op.part || !!n.stroke); return k === 'radius' && n.type === 'rect';
+}
+
 export const OPS = defineOps({
   set_param: {
     clean(op, doc) {
-      const name = String(op.name ?? '').trim(), expr = String(op.expr ?? '').trim();
+      const name = String(op.name ?? '').trim(), expr = String(op.expr ?? '').trim().replace(/^(-?\d+),(\d+)$/, '$1.$2');
       if (!/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(name)) throw new Error('A parameter name starts with a letter and has only letters, digits and _ (such as width or hole_d).');
       if (RESERVED.has(name.toLowerCase())) throw new Error(`"${name}" is a word the expressions use already. Pick another name.`);
       if (!expr) throw new Error(`Give ${name} a value, such as 40 or width / 2.`);
-      try { checkSyntax(expr); const params = [...(doc.params || []).filter((q) => q.name !== name), { name, expr }]; makeScope(params).get(name); } catch (e) { throw new Error(stop(`${name}: ${exprWords(e)}`)); }
+      try { checkSyntax(inUnits(expr, exprUnits(doc))); scopeOf(doc, [...(doc.params || []).filter((q) => q.name !== name), { name, expr }]).get(name); } catch (e) { throw new Error(stop(`${name}: ${exprWords(e)}`)); }
       return { op: 'set_param', name, expr };
     },
     apply(doc, op) { const ps = (doc.params = doc.params || []), q = ps.find((x) => x.name === op.name); if (q) q.expr = op.expr; else ps.push({ name: op.name, expr: op.expr }); },
@@ -323,23 +354,29 @@ export const OPS = defineOps({
       if (f.node.type === 'group' && isEmpty(boxOf(f.node))) throw new Error('An empty group has no size.');
       return { op: 'set_box', page: op.page, id: op.id, x, y, w, h };
     },
-    apply(doc, op) {
-      const p = pageOf(doc, op.page), n = find(p, op.id).node, b = boxOf(n), sx = op.w / Math.max(b.x1 - b.x0, 1e-12), sy = op.h / Math.max(b.y1 - b.y0, 1e-12), nb = { x0: op.x, y0: op.y, x1: op.x + op.w, y1: op.y + op.h };
-      if (isShape(n)) { scaleShape(n, b, nb); return; }
-      if (n.type === 'frame') { // what is inside keeps its place against the frame's top left corner, as in Figma
-        const dx = op.x - n.x, dy = op.y - n.y, moved = new Set([n.id]);
-        for (const { node } of walk(n.children)) { moved.add(node.id); shiftNode(node, dx, dy); }
-        for (const g of p.guides) if (g.frame && moved.has(g.frame)) g.pos += g.axis === 'x' ? dx : dy;
-        n.x = op.x; n.y = op.y; n.w = op.w; n.h = op.h; return;
-      }
-      for (const { node } of walk(n.children)) { if (node.type === 'frame') { node.x = op.x + (node.x - b.x0) * sx; node.y = op.y + (node.y - b.y0) * sy; node.w *= sx; node.h *= sy; } else if (isShape(node)) scaleShape(node, b, nb); } // a group scales what is in it
-    },
+    apply(doc, op) { const p = pageOf(doc, op.page); fitInto(p, find(p, op.id).node, op); },
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} set to ${formatLength(op.w, doc.units, { withUnit: true })} by ${formatLength(op.h, doc.units, { withUnit: true })} at ${formatLength(op.x, doc.units)}, ${formatLength(op.y, doc.units)}`,
     targets: (op, doc) => lockedIn(pageOf(doc, op.page), [op.id]),
   },
+  set_boxes: { // many layers sized in one step: what a drag on the handles of a selection makes
+    clean(op, doc) {
+      const p = pageOf(doc, op.page), list = Array.isArray(op.boxes) ? op.boxes : []; if (!list.length) throw new Error('Pick at least one layer.'); const all = indexOf(p);
+      const boxes = list.map((b) => { const e = all.get(b && b.id); if (!e) throw new Error('That layer is not on this page.'); const o = { id: b.id, x: finite(b.x, 'A position'), y: finite(b.y, 'A position'), w: finite(b.w, 'A width'), h: finite(b.h, 'A height') }; if (e.node.type === 'path' ? !(o.w >= 0 && o.h >= 0 && o.w + o.h > 0) : !(o.w > 0 && o.h > 0)) throw new Error('A width and a height have to be above zero.'); return o; });
+      return { op: 'set_boxes', page: op.page, boxes };
+    },
+    apply(doc, op) { const p = pageOf(doc, op.page), all = indexOf(p); for (const b of op.boxes) fitInto(p, all.get(b.id).node, b); },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.boxes.map((b) => b.id))} sized`,
+    targets: (op, doc) => lockedIn(pageOf(doc, op.page), op.boxes.map((b) => b.id)),
+  },
+  to_path: { // a rectangle or an ellipse as the path that draws the same line, so that its points can be moved and its outline cut
+    clean(op, doc) { const p = pageOf(doc, op.page), ids = idsOk(p, op.ids); for (const id of ids) if (!['rect', 'ellipse'].includes(find(p, id).node.type)) throw new Error('Only a rectangle or an ellipse can be turned into a path.'); return { op: 'to_path', page: op.page, ids }; },
+    apply(doc, op) { const p = pageOf(doc, op.page); for (const id of op.ids) { const n = find(p, id).node, was = geometryOf(n), anchors = anchorsOf(ringsOf(n)[0], true); for (const k of ['x', 'y', 'w', 'h', 'radius']) delete n[k]; Object.assign(n, { type: 'path', anchors, closed: true }); followRefs(p, was, [n]); } },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} turned into ${op.ids.length === 1 ? 'a path' : 'paths'}`,
+    targets: (op) => op.ids,
+  },
   rename_node: {
     clean(op, doc) { const p = pageOf(doc, op.page); if (!find(p, op.id)) throw new Error('That layer is not on this page.'); const name = String(op.name ?? '').trim(); if (!name) throw new Error('A layer needs a name.'); return { op: 'rename_node', page: op.page, id: op.id, name: name.slice(0, 80) }; },
-    apply(doc, op) { find(pageOf(doc, op.page), op.id).node.name = op.name; },
+    apply(doc, op) { const n = find(pageOf(doc, op.page), op.id).node; if (n.layer === n.name && n.layer !== undefined) n.layer = op.name; n.name = op.name; },
     say: (op, doc) => `${find(pageOf(doc, op.page), op.id).node.name} renamed ${op.name}`,
     targets: (op) => [op.id],
   },
@@ -470,7 +507,7 @@ export const OPS = defineOps({
       if (!o.fill && !o.stroke && op.kind !== 'text') throw new Error('A shape needs a fill, a stroke or both, or it cannot be seen.');
       if (op.kind === 'text' && !o.fill) throw new Error('Text needs a colour.');
       const base = op.kind === 'path' ? (o.anchors.length === 2 && !o.anchors.some((a) => a.ox !== undefined || a.ix !== undefined) ? 'Line' : 'Path') : KIND_NAME[op.kind];
-      o.name = String(op.name ?? '').trim().slice(0, 80) || (op.kind === 'text' ? o.text.split('\n')[0].trim().slice(0, 40) || 'Text' : freeName(p, base));
+      o.name = String(op.name ?? '').trim().slice(0, 80) || (op.kind === 'text' ? o.text.split('\n')[0].trim().slice(0, 40) || 'Text' : ctx.name ? ctx.name(base) : freeName(p, base));
       return o;
     },
     apply(doc, op) {
@@ -480,29 +517,33 @@ export const OPS = defineOps({
     },
     say: (op) => `${op.name} added`,
   },
-  set_style: {
+  set_style: { // for one layer or many: in a group it is the shapes in it that change. With `part` only what is named changes, and only where there is a fill or a stroke already
     clean(op, doc) {
-      const p = pageOf(doc, op.page), ids = idsOk(p, op.ids), o = { op: 'set_style', page: op.page, ids };
-      for (const id of ids) { const n = find(p, id).node; if (n.type === 'group') throw new Error('A group has no colour of its own: pick what is in it.'); }
-      if (op.fill !== undefined) o.fill = fillOk(op.fill);
-      if (op.stroke !== undefined) o.stroke = strokeOk(op.stroke);
+      const p = pageOf(doc, op.page), ids = idsOk(p, op.ids), list = styled(p, ids), one = ids.length === 1 && list.length === 1 && list[0].id === ids[0] ? list[0] : null, o = { op: 'set_style', page: op.page, ids, ...(op.part ? { part: true } : {}) };
+      if (!list.length) throw new Error('There is nothing in that group to colour.');
+      if (op.fill !== undefined) { o.fill = op.part ? partOf(op.fill, ['color', 'opacity'], 'fill') : fillOk(op.fill); if (op.part) fillOk({ color: '#000000', ...o.fill }); }
+      if (op.stroke !== undefined) { o.stroke = op.part ? partOf(op.stroke, ['color', 'width', 'opacity', 'cap', 'join', 'line'], 'stroke') : strokeOk(op.stroke); if (op.part) strokeOk({ color: '#000000', ...o.stroke }); }
       if (op.radius !== undefined) { o.radius = finite(op.radius, 'A corner radius'); if (o.radius < 0) throw new Error('A corner radius cannot be negative.'); }
-      if (Object.keys(o).length === 3) throw new Error('Nothing to change in the style.');
-      for (const id of ids) { const n = find(p, id).node; if (n.type === 'text' && o.fill === null) throw new Error('Text needs a colour.'); if (n.type === 'frame' && o.stroke !== undefined) throw new Error('A frame takes a fill, not a stroke.'); }
+      if (!['fill', 'stroke', 'radius'].some((k) => k in o)) throw new Error('Nothing to change in the style.');
+      if (one) { if (one.type === 'text' && o.fill === null) throw new Error('Text needs a colour.'); if (one.type === 'frame' && o.stroke !== undefined) throw new Error('A frame takes a fill, not a stroke.'); }
+      if (!list.some((n) => Object.keys(o).some((k) => takes(n, k, o)))) throw new Error('None of these layers has that to change.');
       return o;
     },
     apply(doc, op) {
-      const p = pageOf(doc, op.page);
-      for (const id of op.ids) { const n = find(p, id).node; if ('fill' in op) n.fill = op.fill; if ('stroke' in op) n.stroke = op.stroke; if ('radius' in op && n.type === 'rect') { if (op.radius) n.radius = op.radius; else delete n.radius; } if (n.type === 'frame' && n.fill === null) delete n.fill; }
+      for (const n of styled(pageOf(doc, op.page), op.ids)) {
+        if (takes(n, 'fill', op)) { n.fill = op.part ? { ...n.fill, ...op.fill } : op.fill; if (n.type === 'frame' && n.fill === null) delete n.fill; }
+        if (takes(n, 'stroke', op)) n.stroke = op.part ? strokeOk({ ...n.stroke, ...(op.stroke.width !== undefined && lineKind(n.stroke) !== 'other' ? { line: lineKind(n.stroke) } : {}), ...op.stroke }) : op.stroke; // dashes keep their look at another width
+        if (takes(n, 'radius', op)) { if (op.radius) n.radius = op.radius; else delete n.radius; }
+      }
     },
     say(op, doc) {
-      const p = [], u = (v) => formatLength(v, doc.units, { withUnit: true });
-      if ('fill' in op) p.push(op.fill ? `fill ${op.fill.color}${op.fill.opacity < 1 ? ` at ${Math.round(op.fill.opacity * 100)}%` : ''}` : 'no fill');
-      if ('stroke' in op) p.push(op.stroke ? `stroke ${op.stroke.color}, ${u(op.stroke.width)}` : 'no stroke');
+      const p = [], u = (v) => formatLength(v, doc.units, { withUnit: true }), f = op.fill, st = op.stroke;
+      if ('fill' in op) p.push(f ? ['fill', f.color, f.opacity < 1 || (op.part && f.opacity !== undefined) ? `at ${Math.round(f.opacity * 100)}%` : ''].filter(Boolean).join(' ') : 'no fill');
+      if ('stroke' in op) p.push(st ? `stroke ${[st.color, st.width !== undefined ? u(st.width) : '', st.line ? `${st.line} line` : ''].filter(Boolean).join(', ') || 'changed'}` : 'no stroke');
       if ('radius' in op) p.push(`corners ${u(op.radius)}`);
       return `${namesOf(pageOf(doc, op.page), op.ids)}: ${p.join(', ')}`;
     },
-    targets: (op) => op.ids,
+    targets: (op, doc) => lockedIn(pageOf(doc, op.page), op.ids),
   },
   set_path: {
     clean(op, doc) { const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'path') throw new Error('Only a path has points to change.'); return { op: 'set_path', page: op.page, id: op.id, anchors: anchorsOk(op.anchors), closed: !!op.closed }; }, // rings stay as they are
@@ -520,7 +561,7 @@ export const OPS = defineOps({
       if (Object.keys(o).length === 5 && o.w === f.node.w && o.h === f.node.h) throw new Error('Nothing to change in the text.');
       return o;
     },
-    apply(doc, op) { const n = find(pageOf(doc, op.page), op.id).node; for (const k of ['text', 'size', 'font', 'weight', 'align', 'w', 'h']) if (op[k] !== undefined) n[k] = op[k]; },
+    apply(doc, op) { const n = find(pageOf(doc, op.page), op.id).node, more = op.w - n.w; n.x -= n.align === 'center' ? more / 2 : n.align === 'right' ? more : 0; for (const k of ['text', 'size', 'font', 'weight', 'align', 'w', 'h']) if (op[k] !== undefined) n[k] = op[k]; }, // centred and right-hand words keep their middle or their right edge
     say: (op, doc) => (op.text !== undefined ? `Text changed to "${op.text.split('\n')[0].slice(0, 40)}"` : `${namesOf(pageOf(doc, op.page), [op.id])}: text style changed`),
     targets: (op) => [op.id],
   },
@@ -550,12 +591,13 @@ export const OPS = defineOps({
       const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || !['rect', 'ellipse', 'path'].includes(f.node.type)) throw new Error('Offset works on rectangles, ellipses and paths.');
       const d = finite(op.by, 'An offset'); if (!d) throw new Error('An offset needs a distance.'); const n = f.node, o = { op: 'offset', page: op.page, id: op.id, by: d, new: ctx.newId('s'), name: freeName(p, 'Offset') };
       if (n.type === 'rect') { const w = n.w + 2 * d, h = n.h + 2 * d; if (!(w > 0 && h > 0)) throw new Error('That shrinks the rectangle to nothing.'); o.rect = { x: n.x - d, y: n.y - d, w, h, radius: Math.max(0, (n.radius || 0) + d) }; return o; } // exact: a rectangle's offset is a rectangle with its corners rounded by the distance
+      if (n.type === 'ellipse' && Math.abs(n.w - n.h) < 1e-9) { const w = n.w + 2 * d; if (!(w > 1e-9)) throw new Error('That shrinks the circle to nothing.'); o.ellipse = { x: n.x - d, y: n.y - d, w, h: w }; return o; } // and a circle's is a circle
       if (n.type === 'path' && !n.closed) { o.anchors = offsetOpen(n.anchors, d); if (o.anchors.length < 2) throw new Error('That path is too short to offset.'); return o; }
       const rings = offsetClosed(n, d); if (!rings.length) throw new Error('That shrinks the shape to nothing.'); o.anchors = rings[0]; o.rings = rings.slice(1); return o;
     },
     apply(doc, op) {
       const p = pageOf(doc, op.page), f = find(p, op.id), n = f.node, base = { id: op.new, name: op.name, fill: n.fill, stroke: n.stroke };
-      const c = op.rect ? { ...base, type: 'rect', ...op.rect } : { ...base, type: 'path', anchors: op.anchors, closed: n.closed || !!op.rings }; if (op.rect && !c.radius) delete c.radius; if (op.rings && op.rings.length) c.rings = op.rings;
+      const c = op.rect ? { ...base, type: 'rect', ...op.rect } : op.ellipse ? { ...base, type: 'ellipse', ...op.ellipse } : { ...base, type: 'path', anchors: op.anchors, closed: n.closed || !!op.rings }; if (op.rect && !c.radius) delete c.radius; if (op.rings && op.rings.length) c.rings = op.rings;
       f.list.splice(f.index + 1, 0, JSON.parse(JSON.stringify(c)));
     },
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} offset ${formatLength(Math.abs(op.by), doc.units, { withUnit: true })} ${op.by > 0 ? 'out' : 'in'} as ${op.name}`,
@@ -566,10 +608,10 @@ export const OPS = defineOps({
       const at = [finite(op.at?.[0], 'A point'), finite(op.at?.[1], 'A point')], cutters = [];
       for (const { node } of walk(p.nodes)) {
         if (node.id === op.id || node.hidden || isHidden(p, node.id) || !['rect', 'ellipse', 'path'].includes(node.type)) continue;
-        if (node.type === 'path' && !node.closed) cutters.push(flatten(node.anchors, false)); else for (const r of outlinesOf(node)) cutters.push([...r, r[0]]);
+        if (node.type === 'path' && !node.closed) cutters.push(edgesOf(node.anchors, false)); else cutters.push(...ringsOf(node));
       }
       // the outline that was tapped is the one that is cut: the outside of a shape, or the edge of one of its holes
-      const n = f.node, outlines = [n.anchors, ...(n.rings || [])], far = outlines.map((a, i) => { const q = flatten(a, i > 0 || n.closed); return q.slice(1).reduce((d, b, k) => Math.min(d, segmentDistance(at, q[k], b)), Infinity); }), which = far.indexOf(Math.min(...far));
+      const n = f.node, outlines = [n.anchors, ...(n.rings || [])], far = outlines.map((a, i) => nearestOn(edgesOf(a, i > 0 || n.closed), at).d), which = far.indexOf(Math.min(...far));
       const pieces = trimAt(outlines[which], which > 0 || n.closed, cutters, at);
       if (pieces === null) throw new Error('Nothing crosses this path there, so there is nothing to cut it back to.');
       return { op: 'trim', page: op.page, id: op.id, at, which, pieces, ids: pieces.slice(which ? 0 : 1).map(() => ctx.newId('s')), ...(which === 0 && n.rings ? { rest: ctx.newId('s') } : {}) };
@@ -600,7 +642,7 @@ export const OPS = defineOps({
     clean(op, doc, ctx) {
       const p = pageOf(doc, op.page); parentOk(p, op.parent);
       if (!Array.isArray(op.nodes) || !op.nodes.length) throw new Error('There is nothing in that file that Draft can draw.');
-      let count = 0, at = 0;
+      let count = 0, at = 0; const named = { ...ctx, name: namer(p) };
       // a file's layers: shapes as add_shape takes them, and frames and groups holding more ({ kind: 'frame' | 'group', name, children, x, y, w, h, fill })
       const one = (n, depth) => {
         if (++count > 50000) throw new Error('That file has more than 50,000 layers, which is more than one drawing should carry.');
@@ -610,12 +652,12 @@ export const OPS = defineOps({
           if (n && (n.kind === 'group' || n.kind === 'frame')) {
             const kids = Array.isArray(n.children) ? n.children.map((k) => one(k, depth + 1)).filter(Boolean) : [];
             const name = String(n.name ?? '').trim().slice(0, 80) || (n.kind === 'frame' ? 'Frame' : 'Group');
-            if (n.kind === 'group') return kids.length ? { id: ctx.newId('gr'), type: 'group', name, ...(n.hidden ? { hidden: true } : {}), children: kids } : null;
+            if (n.kind === 'group') return kids.length ? { id: ctx.newId('gr'), type: 'group', name, ...(layerOk(n.layer) ? { layer: n.layer } : {}), ...(n.hidden ? { hidden: true } : {}), children: kids } : null;
             const w = finite(n.w, 'A frame width'), h = finite(n.h, 'A frame height'); if (!(w > 0 && h > 0)) throw new Error('A frame needs a width and a height above zero.');
             const f = { id: ctx.newId('f'), type: 'frame', name, x: finite(n.x, 'A frame position'), y: finite(n.y, 'A frame position'), w, h, children: kids };
             if (n.fill) f.fill = fillOk(n.fill); return f;
           }
-          const c = OPS.defs.add_shape.clean({ ...n, op: 'add_shape', page: op.page, parent: undefined }, doc, ctx); const { op: _, page, parent, kind, ...rest } = c;
+          const c = OPS.defs.add_shape.clean({ ...n, op: 'add_shape', page: op.page, parent: undefined }, doc, named); const { op: _, page, parent, kind, ...rest } = c;
           for (const k of Object.keys(rest)) if (rest[k] === undefined) delete rest[k];
           if (kind === 'path' && Array.isArray(n.rings) && n.rings.length) rest.rings = n.rings.map(anchorsOk); else delete rest.rings;
           return { ...rest, type: kind };
@@ -623,9 +665,9 @@ export const OPS = defineOps({
       };
       const shapes = op.nodes.map((n) => one(n, 0)).filter(Boolean); if (!shapes.length) throw new Error('There is nothing in that file that Draft can draw.');
       const name = String(op.name ?? '').trim().slice(0, 80) || 'Imported';
-      return { op: 'import_nodes', page: op.page, parent: op.parent, id: ctx.newId('gr'), name, shapes, count };
+      return { op: 'import_nodes', page: op.page, parent: op.parent, id: ctx.newId('gr'), name, shapes, count, ...(layerOk(op.layer) ? { layer: op.layer } : {}) };
     },
-    apply(doc, op) { const p = pageOf(doc, op.page); (op.parent ? find(p, op.parent).node.children : p.nodes).push({ id: op.id, type: 'group', name: op.name, children: JSON.parse(JSON.stringify(op.shapes)) }); },
+    apply(doc, op) { const p = pageOf(doc, op.page); (op.parent ? find(p, op.parent).node.children : p.nodes).push({ id: op.id, type: 'group', name: op.name, ...(op.layer !== undefined ? { layer: op.layer } : {}), children: JSON.parse(JSON.stringify(op.shapes)) }); },
     say: (op) => { const n = op.count ?? op.shapes.length; return `${op.name} brought in: ${n} ${n === 1 ? 'shape' : 'layers'}`.replace(/(\d+) layers$/, (m, k) => (op.shapes.every((x) => x.type !== 'frame' && x.type !== 'group') ? `${k} shapes` : m)); },
   },
   set_layout_grids: {
@@ -639,13 +681,14 @@ export const OPS = defineOps({
     targets: (op) => [op.id],
   },
 }, {
+  copy: lightCopy, // no step writes into a layer's points, fill or stroke: it puts new ones in their place
   locked: (doc, id) => doc.pages.some((p) => p.guides.some((g) => g.id === id && g.locked) || isLocked(p, id)),
   label: (doc, id) => { for (const p of doc.pages) { const f = find(p, id); if (f) return f.node.name; } try { return guideWords(doc, guideOf(doc, id).guide); } catch (_) { return id; } },
 });
 
 /** Apply ops as `actor` ('person' from the UI). Returns { doc, steps, log } or throws an OpError with a plain message; `doc` is untouched. */
 // Ops that move layers hold them where the step put them while the rest of the drawing settles round them.
-const HOLDS = { move_nodes: (op) => op.ids, set_box: (op) => [op.id], set_path: (op) => [op.id], set_text: (op) => [op.id], fillet: (op) => [op.id], turn_nodes: (op) => op.ids, mirror_nodes: (op) => op.ids };
+const HOLDS = { move_nodes: (op) => op.ids, set_box: (op) => [op.id], set_boxes: (op) => op.boxes.map((b) => b.id), set_path: (op) => [op.id], set_text: (op) => [op.id], fillet: (op) => [op.id], turn_nodes: (op) => op.ids, mirror_nodes: (op) => op.ids };
 const SIZES = { add_constraint: (op) => (op.value !== undefined ? op.id : null), set_constraint: (op) => (op.value !== undefined ? op.id : null) };
 /**
  * After the steps: every page with constraints is solved again. Expressions are read with the current parameters, what the steps moved
@@ -658,7 +701,7 @@ function settle(r) {
   for (const st of r.steps) { const p = st.op.page; if (p) touched.add(p); if (st.op.op === 'set_param' || st.op.op === 'remove_param') for (const pg of doc.pages) touched.add(pg.id); if (SIZES[st.op.op]) sized.add(SIZES[st.op.op](st.op)); const h = HOLDS[st.op.op]; if (h && p) { const set = holds.get(p) || new Set(); const pg = doc.pages.find((q) => q.id === p); for (const d of deep(pg, h(st.op))) set.add(d); holds.set(p, set); } }
   let dropped = 0;
   for (const pg of doc.pages) {
-    if (!touched.has(pg.id) || !(pg.constraints || []).length) continue;
+    if (pg.constraints && !pg.constraints.length) delete pg.constraints; if (!touched.has(pg.id) || !pg.constraints) continue;
     const values = {};
     for (const c of pg.constraints) if (c.expr) { try { values[c.id] = exprValue(doc, c.type, c.expr, c.value); if (Math.abs(values[c.id] - c.value) > 1e-9) sized.add(c.id); c.value = values[c.id]; } catch (e) { throw new OpError(`${cap(constraintWords(pg, c, fmtOf(doc)))}: ${e.message}`, { index: r.steps.length - 1 }); } }
     const hold = holds.get(pg.id) || new Set(), pin = new Map(), geo = pageGeometry(pg);
@@ -673,7 +716,8 @@ function settle(r) {
   if (dropped) r.log.push(`${dropped} ${dropped === 1 ? 'constraint' : 'constraints'} on points that are gone ${dropped === 1 ? 'was' : 'were'} taken off`);
   return r;
 }
-export const act = (doc, ops, actor = 'person') => settle(applyOps(OPS, doc, ops, { actor }));
+/** Every layer, guide and page that did not change is the very same object afterwards, so that undo steps share them and what was worked out for a layer still holds. */
+export const act = (doc, ops, actor = 'person') => { const r = settle(applyOps(OPS, doc, ops, { actor })); r.doc = reshare(doc, r.doc); return r; };
 export function tryAct(doc, ops, actor = 'person') {
   try { return { ok: true, ...act(doc, ops, actor) }; }
   catch (e) { if (!(e instanceof OpError)) throw e; return { ok: false, doc, error: e.message, index: e.index, op: e.op }; }
@@ -694,7 +738,7 @@ export function cleanLayers(list, seen = new Set(), depth = 0) {
     if (!node || typeof node !== 'object' || typeof node.id !== 'string' || !['frame', 'group', ...KINDS].includes(node.type)) throw new Error(`layer ${String((node && node.id) ?? '?').slice(0, 40)} is not a frame, a group or a shape`);
     const bare = node.name === undefined || String(node.name).trim() === ''; node.name = nameOk(node.name, { frame: 'Frame', group: 'Group' }[node.type] || KIND_NAME[node.type]); const called = bare ? node.id.slice(0, 40) : node.name, bad = (what) => { throw new Error(what); };
     if (!/^[\w.-]{1,120}$/.test(node.id) || seen.has(node.id)) node.id = newId(node.type === 'group' ? 'gr' : node.type === 'frame' ? 'f' : 's'); seen.add(node.id);
-    for (const k of ['hidden', 'locked']) { if (node[k]) node[k] = true; else delete node[k]; } if (node.tag !== undefined && !TAGS.includes(node.tag)) delete node.tag;
+    for (const k of ['hidden', 'locked']) { if (node[k]) node[k] = true; else delete node[k]; } if (node.tag !== undefined && !TAGS.includes(node.tag)) delete node.tag; if (node.layer !== undefined && !(node.type === 'group' && layerOk(node.layer))) delete node.layer;
     if (['frame', 'rect', 'ellipse', 'text'].includes(node.type) && !([node.x, node.y, node.w, node.h].every(Number.isFinite) && node.w > 0 && node.h > 0)) bad(`${node.type === 'frame' ? 'frame' : 'shape'} ${called} has no size`);
     if (node.type === 'path') { try { node.anchors = anchorsOk(node.anchors); if (node.rings !== undefined) { if (!Array.isArray(node.rings)) throw new Error(); node.rings = node.rings.map(anchorsOk); if (!node.rings.length) delete node.rings; } } catch (_) { bad(`path ${called} has no points`); } node.closed = !!node.closed; }
     if (node.type === 'text') {
@@ -739,14 +783,14 @@ export function fromFile(text) {
 }
 /** A drawing from before `exprUnits` was kept may have changed its unit since its expressions were written. The sizes they came to say which unit it was. */
 function writtenIn(d) {
-  let sc; try { sc = makeScope(d.params || []); } catch (_) { return null; }
-  for (const p of d.pages) for (const c of p.constraints || []) if (c.expr && c.type !== 'angle') { let v; try { v = sc.ev(c.expr); } catch (_) { continue; } const fits = (u) => Math.abs(v * UNITS[u] - c.value) < 1e-6 * Math.max(1, Math.abs(c.value)); return fits(d.units) ? d.units : Object.keys(UNITS).find(fits) || null; }
+  const fits = (c) => (u) => { try { return Math.abs(scopeOf({ units: u, params: d.params }).ev(c.expr) * UNITS[u] - c.value) < 1e-6 * Math.max(1, Math.abs(c.value)); } catch (_) { return false; } };
+  for (const p of d.pages) for (const c of p.constraints || []) if (c.expr && c.type !== 'angle') { const ok = fits(c); if (ok(d.units)) return d.units; const u = Object.keys(UNITS).find(ok); if (u) return u; }
   return null;
 }
 
 /** What a reader found, without the layers Draft could not hold (no size, letters too small to draw): { nodes, left }, so that one bad item does not refuse a whole file. */
 export function usable(nodes) {
-  const doc = newDoc(), page = doc.pages[0].id, ctx = { newId: () => 'x' }; let left = 0;
+  const doc = newDoc(), page = doc.pages[0].id, ctx = { newId: () => 'x', name: (base) => base }; let left = 0;
   const keep = (list) => list.map((n) => {
     if (n.kind === 'group' || n.kind === 'frame') { const children = keep(n.children || []); if (n.kind === 'group') return children.length ? { ...n, children } : null; if ([n.x, n.y, n.w, n.h].every((v) => Number.isFinite(v) && Math.abs(v) <= LIMIT) && n.w > 0 && n.h > 0) return { ...n, children }; left++; return children.length ? { kind: 'group', name: n.name, children } : null; }
     try { OPS.defs.add_shape.clean({ ...n, op: 'add_shape', page, parent: undefined }, doc, ctx); (n.rings || []).forEach(anchorsOk); return n; } catch (_) { left++; return null; }

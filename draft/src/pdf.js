@@ -3,12 +3,12 @@
 // by their own widths, so letters outside Western European ones print as "?" (the notes say so). No DOM, no library.
 import { segments, asPath, LINE_HEIGHT } from './shapes.js';
 import { winAnsi, textWidth } from './pdf-fonts.js';
-import { boxOf, isEmpty } from './scene.js';
+import { isEmpty } from './scene.js';
+import { inkBoxes, pdfFont } from './words.js';
 import { strokePad } from './svg.js';
 
 const PT = 72 / 25.4, f3 = (v) => (Math.round(v * 1000) / 1000).toString();
 const rgb = (hex) => [1, 3, 5].map((i) => f3(parseInt(hex.slice(i, i + 2), 16) / 255)).join(' ');
-const BASE = { sans: ['Helvetica', 'Helvetica-Bold'], serif: ['Times-Roman', 'Times-Bold'], mono: ['Courier', 'Courier-Bold'] };
 /** Text in a PDF string, in the WinAnsi encoding the fonts are set to; a letter they do not have becomes "?". */
 const pdfText = (s, miss) => '(' + [...String(s)].map((c) => { if (c === '\t') return ' '; const k = winAnsi(c); if (!k) { if (c.codePointAt(0) < 32) return ' '; miss.n++; return '?'; } const t = String.fromCharCode(k); return t === '(' || t === ')' || t === '\\' ? '\\' + t : t; }).join('') + ')';
 /** Text outside a page (the title), in any script: UTF-16 as hex. */
@@ -16,12 +16,28 @@ const pdfUnicode = (s) => '<FEFF' + Array.from({ length: String(s).length }, (_,
 const latin1 = (s) => Uint8Array.from([...s].map((c) => c.charCodeAt(0) & 255));
 
 /** A PDF of `nodes` cropped to `box` (their box when not given). Returns { bytes: Uint8Array, notes }. */
-export function toPDF(nodes, { box = null, title = 'Alloy Draft' } = {}) {
-  const shown = nodes.filter((n) => !n.hidden), b = box || shown.reduce((acc, n) => { const q = boxOf(n); return isEmpty(q) ? acc : { x0: Math.min(acc.x0, q.x0), y0: Math.min(acc.y0, q.y0), x1: Math.max(acc.x1, q.x1), y1: Math.max(acc.y1, q.y1) }; }, { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
-  if (!shown.length || isEmpty(b)) throw new Error('There is nothing to put in the PDF.');
+export const toPDF = (nodes, { box = null, title = 'Alloy Draft' } = {}) => toPDFPages([{ nodes, box }], { title });
+/** A PDF with a page for each of `sheets` ({ nodes, box? }), each its own size; sheets with nothing to draw are left out. Returns { bytes, notes }. */
+export function toPDFPages(sheets, { title = 'Alloy Draft' } = {}) {
+  const alphas = new Map(), fonts = new Map(), miss = { n: 0 }, leaves = sheets.map((s) => leaf(s, { alphas, fonts, miss })).filter(Boolean);
+  if (!leaves.length) throw new Error('There is nothing to put in the PDF.');
+  const objs = [], add = (s) => { objs.push(s); return objs.length; }, catalog = add(''), pages = add('');
+  const streams = leaves.map((l) => add(`<< /Length ${latin1(l.content).length} >>\nstream\n${l.content}endstream`));
+  const fontRefs = [...fonts].map(([name, key]) => `/${key} ${add(`<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`)} 0 R`).join(' ');
+  const gsRefs = [...alphas].map(([a, key]) => `/${key} ${add(`<< /Type /ExtGState /ca ${a} /CA ${a} >>`)} 0 R`).join(' ');
+  const kids = leaves.map((l, i) => add(`<< /Type /Page /Parent ${pages} 0 R /MediaBox [0 0 ${f3(l.W)} ${f3(l.H)}] /Contents ${streams[i]} 0 R /Resources << /Font << ${fontRefs} >> /ExtGState << ${gsRefs} >> >> >>`));
+  const info = add(`<< /Title ${pdfUnicode(title)} /Producer (Alloy Draft) >>`);
+  objs[catalog - 1] = `<< /Type /Catalog /Pages ${pages} 0 R >>`; objs[pages - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`;
+  const parts = ['%PDF-1.4\n%\xe2\xe3\xcf\xd3\n'], offs = []; let at = parts[0].length; // every character here is one byte
+  objs.forEach((o, k) => { const t = `${k + 1} 0 obj\n${o}\nendobj\n`; offs.push(at); parts.push(t); at += t.length; });
+  parts.push(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R /Info ${info} 0 R >>\nstartxref\n${at}\n%%EOF\n`);
+  return { bytes: latin1(parts.join('')), notes: miss.n ? [`${miss.n} × letters the PDF's built-in fonts do not have, printed as "?"`] : [] };
+}
+/** One sheet as { content, W, H } in points, or null when there is nothing on it. */
+function leaf({ nodes, box = null }, { alphas, fonts, miss }) {
+  const shown = nodes.filter((n) => !n.hidden), b = box || inkBoxes(shown); if (!shown.length || isEmpty(b)) return null;
   const pad = box ? 0 : strokePad(shown);
-  const X = (x) => f3((x - b.x0 + pad) * PT), H = (b.y1 - b.y0 + 2 * pad) * PT, Y = (y) => f3(H - (y - b.y0 + pad) * PT), W = (b.x1 - b.x0 + 2 * pad) * PT;
-  const alphas = new Map(), fonts = new Map(), miss = { n: 0 };
+  const X = (x) => f3((x - b.x0 + pad) * PT), W = Math.max(0.01, (b.x1 - b.x0 + 2 * pad) * PT), H = Math.max(0.01, (b.y1 - b.y0 + 2 * pad) * PT), Y = (y) => f3(H - (y - b.y0 + pad) * PT);
   const gs = (a) => { if (a >= 1) return ''; const k = f3(a); if (!alphas.has(k)) alphas.set(k, `GA${alphas.size}`); return `/${alphas.get(k)} gs\n`; };
   const pathOps = (n) => {
     if (n.type === 'rect' && !n.radius || n.type === 'frame') return `${X(n.x)} ${Y(n.y + n.h)} ${f3(n.w * PT)} ${f3(n.h * PT)} re\n`;
@@ -39,7 +55,7 @@ export function toPDF(nodes, { box = null, title = 'Alloy Draft' } = {}) {
     if (n.type === 'group') return (n.children || []).map(draw).join('');
     if (n.type === 'frame') return `${n.fill ? `q\n${gs(n.fill.opacity)}${rgb(n.fill.color)} rg\n${pathOps(n)}f\nQ\n` : ''}q\n${pathOps(n)}W n\n${(n.children || []).map(draw).join('')}Q\n`; // the fill keeps its opacity to itself: what is in the frame has its own
     if (n.type === 'text') {
-      const [reg, bold] = BASE[n.font] || BASE.sans, name = n.weight === 700 ? bold : reg; if (!fonts.has(name)) fonts.set(name, `F${fonts.size}`);
+      const name = pdfFont(n); if (!fonts.has(name)) fonts.set(name, `F${fonts.size}`);
       const size = n.size * PT * 0.95; let o = `q\n${gs(n.fill.opacity)}${rgb(n.fill.color)} rg\nBT\n/${fonts.get(name)} ${f3(size)} Tf\n`;
       String(n.text).split('\n').forEach((l, i) => { const room = n.w - (textWidth(l, name) * size) / PT, at = n.x + (n.align === 'center' ? room / 2 : n.align === 'right' ? room : 0); o += `1 0 0 1 ${X(at)} ${Y(n.y + (i * LINE_HEIGHT + 0.5 * (LINE_HEIGHT - 1) + 0.8) * n.size)} Tm ${pdfText(l, miss)} Tj\n`; });
       return o + 'ET\nQ\n';
@@ -50,17 +66,5 @@ export function toPDF(nodes, { box = null, title = 'Alloy Draft' } = {}) {
     if (st) o += `q\n${gs(st.opacity)}${rgb(st.color)} RG\n${f3(st.width * PT)} w\n${{ butt: 0, round: 1, square: 2 }[st.cap]} J\n${{ miter: 0, round: 1, bevel: 2 }[st.join]} j\n[${(st.dash || []).map((v) => f3(v * PT)).join(' ')}] 0 d\n${path}S\nQ\n`;
     return o;
   };
-  const content = shown.map(draw).join('');
-  const objs = [], add = (s) => { objs.push(s); return objs.length; };
-  const catalog = add(''), pages = add(''), stream = add(`<< /Length ${latin1(content).length} >>\nstream\n${content}endstream`);
-  const fontRefs = [...fonts].map(([name, key]) => `/${key} ${add(`<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`)} 0 R`).join(' ');
-  const gsRefs = [...alphas].map(([a, key]) => `/${key} ${add(`<< /Type /ExtGState /ca ${a} /CA ${a} >>`)} 0 R`).join(' ');
-  const page = add(`<< /Type /Page /Parent ${pages} 0 R /MediaBox [0 0 ${f3(W)} ${f3(H)}] /Contents ${stream} 0 R /Resources << /Font << ${fontRefs} >> /ExtGState << ${gsRefs} >> >> >>`);
-  const info = add(`<< /Title ${pdfUnicode(title)} /Producer (Alloy Draft) >>`);
-  objs[catalog - 1] = `<< /Type /Catalog /Pages ${pages} 0 R >>`; objs[pages - 1] = `<< /Type /Pages /Kids [${page} 0 R] /Count 1 >>`;
-  let out = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n'; const offs = [];
-  objs.forEach((o, k) => { offs.push(latin1(out).length); out += `${k + 1} 0 obj\n${o}\nendobj\n`; });
-  const xref = latin1(out).length;
-  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return { bytes: latin1(out), notes: miss.n ? [`${miss.n} × letters the PDF's built-in fonts do not have, printed as "?"`] : [] };
+  return { content: shown.map(draw).join(''), W, H };
 }

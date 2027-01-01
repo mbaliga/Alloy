@@ -145,3 +145,12 @@ test('defineOps refuses an op that cannot work', () => {
   const bug = defineOps({ x: { clean: (op) => op, apply(doc) { doc.a.b.c = 1; }, say: () => '' } });
   assert.throws(() => applyOps(bug, {}, [{ op: 'x' }], person), TypeError, 'a bug in an op shows as the bug, not as a refusal');
 });
+
+test('undo keeps as much as it may weigh, and always the last step', () => {
+  const h = createHistory({ cap: 50, most: 100 }); for (let i = 0; i < 6; i++) h.record({ n: i }, `step ${i}`, { size: 30 }); assert.deepEqual(h.labels(), ['step 3', 'step 4', 'step 5']);
+  h.record({ n: 6 }, 'a large one', { size: 500 }); assert.deepEqual(h.labels(), ['a large one']); assert.deepEqual(h.undo({ n: 7 }), { doc: { n: 6 }, label: 'a large one' }); assert.equal(h.redo({ n: 6 }).doc.n, 7); assert.equal(h.size(), 1);
+});
+test('an app may say how its document is copied before the steps run', () => {
+  const ops = defineOps({ put: { clean: (op) => ({ op: 'put', k: op.k, v: op.v }), apply(doc, op) { doc.things = { ...doc.things, [op.k]: op.v }; }, say: () => 'put' } }, { copy: (d) => ({ ...d }) }), was = { things: { a: { deep: 1 } } }, { doc } = applyOps(ops, was, [{ op: 'put', k: 'b', v: 2 }], { actor: 'person' });
+  assert.equal(doc.things.a, was.things.a, 'what no step touched is the very same'); assert.equal(was.things.b, undefined);
+});

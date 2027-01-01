@@ -5,6 +5,7 @@
 // carry (pictures, gradients, effects, component overrides, FigJam objects) is counted in the notes, never dropped silently.
 // Figma's format is not published; this follows the layout open-source readers have documented. No DOM, no network.
 import { UNITS } from './units.js';
+import { wordsWidth } from './words.js';
 
 const utf8 = new TextDecoder();
 
@@ -165,7 +166,8 @@ export function figToLayers({ message }) {
         if (!axisAligned(m)) note('turned or slanted text, set straight');
         const [x, y] = ap(m, 0, 0), fam = String((n.fontName && n.fontName.family) || '').toLowerCase(), style = String((n.fontName && n.fontName.style) || '');
         const size = Math.max((n.fontSize || 12) * Math.abs(m[4] || 1) * K, 0.1), lines = t.split('\n');
-        return [{ kind: 'text', name, x, y, w: Math.max(w * K, Math.max(...lines.map((l) => l.length)) * size * 0.55), h: Math.max(h * K, lines.length * size * 1.25), size, text: t, font: /mono|code|courier|consol/.test(fam) ? 'mono' : /serif|times|georgia|garamond/.test(fam) && !/sans/.test(fam) ? 'serif' : 'sans', weight: /bold|black|heavy|semibold|extrabold/i.test(style) ? 700 : 400, align: { CENTER: 'center', RIGHT: 'right' }[n.textAlignHorizontal] || 'left', fill: fill || { color: '#000000', opacity: 1 } }];
+        const face = { font: /mono|code|courier|consol/.test(fam) ? 'mono' : /serif|times|georgia|garamond/.test(fam) && !/sans/.test(fam) ? 'serif' : 'sans', weight: /bold|black|heavy|semibold|extrabold/i.test(style) ? 700 : 400 };
+        return [{ kind: 'text', name, x, y, w: Math.max(w * K, wordsWidth({ text: t, size, ...face })), h: Math.max(h * K, lines.length * size * 1.25), size, text: t, ...face, align: { CENTER: 'center', RIGHT: 'right' }[n.textAlignHorizontal] || 'left', fill: fill || { color: '#000000', opacity: 1 } }];
       }
       case 'VECTOR': case 'STAR': case 'REGULAR_POLYGON': case 'POLYGON': break;
       case 'SLICE': return [];

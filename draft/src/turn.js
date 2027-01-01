@@ -1,7 +1,7 @@
 // Turning and mirroring layers, in place, in millimetres with y down. A rectangle or an ellipse that ends up square to the page stays one;
 // at any other angle it becomes the path that draws the same line. Text has no angle in the file: its box is carried along and the words
 // stay level. A frame is always square to the page, so it turns by quarter turns only. No DOM.
-import { asPath } from './shapes.js';
+import { asPath, asLevel } from './shapes.js';
 
 const q9 = (v) => Math.round(v * 1e9) / 1e9 + 0;
 const point = (f, x, y) => { const [a, b] = f(x, y); return [q9(a), q9(b)]; };
@@ -20,7 +20,7 @@ const box = (n, f, swap) => { const w = swap ? n.h : n.w, h = swap ? n.w : n.h, 
 /** Put one shape or frame through the map `f`. `quarters` is 0 to 3 for a turn by quarters or a mirror, null for any other angle. */
 export function turnShape(n, f, quarters) {
   if (n.type === 'group') return;
-  if (n.type === 'path') { n.anchors = anchors(n.anchors, f); if (n.rings) n.rings = n.rings.map((r) => anchors(r, f)); return; }
+  if (n.type === 'path') { n.anchors = anchors(n.anchors, f); if (n.rings) n.rings = n.rings.map((r) => anchors(r, f)); const back = quarters === null ? asLevel(n) : null; if (back) { for (const k of ['anchors', 'closed', 'rings']) delete n[k]; Object.assign(n, back); } return; } // a rectangle turned and turned back is a rectangle again
   if (n.type === 'text') { box(n, f, false); return; }
   if (quarters !== null || (n.type === 'ellipse' && Math.abs(n.w - n.h) < 1e-9)) { box(n, f, quarters !== null && quarters % 2 === 1); if (n.type === 'frame' && quarters % 2) delete n.preset; return; }
   if (n.type === 'frame') throw new Error(`${n.name} is a frame, and a frame turns by quarter turns only.`);

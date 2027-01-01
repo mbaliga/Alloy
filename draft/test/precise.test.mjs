@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { parseLength } from '../src/units.js';
 import { resize, resizeOnGrid } from '../src/geom.js';
 import { offsetOpen } from '../src/edit.js';
-import { segmentDistance } from '../src/shapes.js';
+import { segmentDistance, flattenTo } from '../src/shapes.js';
 import { indexOf, settleInto, hitTest } from '../src/scene.js';
 import { newDoc, act } from '../src/doc.js';
 import { rowsOf, dropTarget, iconOf } from '../src/ui/layers.js';
@@ -12,7 +12,7 @@ import { keyOf, keyWords, makeActions } from '../src/ui/actions.js';
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, `${a} is not ${b}`), grey = { color: '#888888', opacity: 1 };
 test('a length can be a sum, a mixed fraction or several units; anything unclear is refused', () => {
-  for (const [t, mm] of [['12', 12], ['1 1/2 in', 38.1], ['3/4in', 19.05], ['1.5/2in', 19.05], ['1in 3mm', 28.4], ['5mm + 1cm', 15], ['2*(3+4)', 14], ['10 - 2.5', 7.5], ['-3', -3], ['(1in + 2) / 2', 13.7], ['1,5', 1.5], ['1,500', 1500]]) near(parseLength(t, 'mm').mm ?? NaN, mm, 1e-9);
+  for (const [t, mm] of [['12', 12], ['1 1/2 in', 38.1], ['3/4in', 19.05], ['1.5/2in', 19.05], ['1in 3mm', 28.4], ['5mm + 1cm', 15], ['2*(3+4)', 14], ['10 - 2.5', 7.5], ['-3', -3], ['(1in + 2) / 2', 13.7], ['1,5', 1.5], ['1,500', 1.5], ['1,250,000', 1250000], ['1,250.5', 1250.5], ['1.250,5', 1250.5]]) near(parseLength(t, 'mm').mm ?? NaN, mm, 1e-9);
   for (const t of ['1.2.3', '10 20', '2mm*3mm', '5+', '(3', '4)', '3 mm mm', '1e9']) assert.ok(parseLength(t, 'mm').error, `${t} → ${parseLength(t, 'mm').mm}`);
 });
 test('a side that is not dragged keeps its place, however thin the box; the proportions hold on a grid', () => {
@@ -20,7 +20,7 @@ test('a side that is not dragged keeps its place, however thin the box; the prop
   for (const h of ['se', 'ne', 'sw', 'nw', 'e', 's']) { const r = resizeOnGrid(b, h, [63, 47], { grid: 5, ratio: true }); near((r.x1 - r.x0) / (r.y1 - r.y0), 2); near(((r.x1 - r.x0) / 5) % 1, 0, 1e-9); } const r = resizeOnGrid(b, 'se', [63, 47], { grid: 5 }); assert.deepEqual(r, { x0: 0, y0: 0, x1: 65, y1: 45 });
 });
 test('an offset line is never nearer than the distance, however sharp the corner', () => {
-  const line = [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 0, y: 6 }]; for (const d of [2, -2]) { const o = offsetOpen(line, d); let low = Infinity; for (let i = 1; i < o.length; i++) for (let t = 0; t <= 1; t += 0.05) { const q = [o[i - 1].x + (o[i].x - o[i - 1].x) * t, o[i - 1].y + (o[i].y - o[i - 1].y) * t]; low = Math.min(low, segmentDistance(q, [0, 0], [40, 0]), segmentDistance(q, [40, 0], [0, 6])); } assert.ok(low >= 2 - 0.02, `${d}: ${low}`); assert.ok(Math.max(...o.map((q) => q.x)) < 44, 'and the corner does not shoot out'); }
+  const line = [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 0, y: 6 }]; for (const d of [2, -2]) { const o = flattenTo(offsetOpen(line, d), false).map(([x, y]) => ({ x, y })); let low = Infinity; for (let i = 1; i < o.length; i++) for (let t = 0; t <= 1; t += 0.05) { const q = [o[i - 1].x + (o[i].x - o[i - 1].x) * t, o[i - 1].y + (o[i].y - o[i - 1].y) * t]; low = Math.min(low, segmentDistance(q, [0, 0], [40, 0]), segmentDistance(q, [40, 0], [0, 6])); } assert.ok(low >= 2 - 0.02, `${d}: ${low}`); assert.ok(Math.max(...o.map((q) => q.x)) < 44, 'and the corner does not shoot out'); }
 });
 test('a dropped layer goes into the frame under it; a nudged one leaves a frame only when it is out of it', () => {
   let d = newDoc(); const page = d.pages[0].id; d = act(d, [{ op: 'add_frame', page, x: 0, y: 0, w: 100, h: 100, name: 'A' }, { op: 'add_frame', page, x: 200, y: 0, w: 100, h: 100, name: 'B' }, { op: 'add_shape', page, kind: 'rect', x: 120, y: 10, w: 20, h: 20, fill: grey }]).doc; const [a, b, r] = d.pages[0].nodes.map((n) => n.id), p = d.pages[0];

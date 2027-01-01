@@ -8,7 +8,7 @@ import { extractJSON } from '../../packages/core/src/models.js';
 
 /** The ops a model or an agent may use, in the words they read. */
 export const OPS_REFERENCE = /* copy-audit:keep model prompt */ `Coordinates are millimetres, x to the right and y DOWN, as in SVG. Every op that touches layers names its page.
-Colours are "#rrggbb". A fill is {"color","opacity"} or null; a stroke is {"color","width","opacity","cap":"butt|round|square","join":"miter|round|bevel","dash":[on,off]?} or null.
+Colours are "#rrggbb". A fill is {"color","opacity"} or null; a stroke is {"color","width","opacity","cap":"butt|round|square","join":"miter|round|bevel","line":"solid|dashed|centre","dash":[on,off]?} or null.
 Path points are {"x","y"} with optional curve handles "ix","iy" (coming in) and "ox","oy" (going out).
 
 Layers:
@@ -18,15 +18,17 @@ Layers:
  {"op":"add_shape","page":P,"kind":"text","x","y","w","h","text","size":mm,"font":"sans|serif|mono","weight":400|700,"align":"left|center|right","fill"?}
  {"op":"add_frame","page":P,"x","y","w","h" | "preset":"a4|a3|letter|...","name"?,"parent"?}
  {"op":"set_box","page":P,"id","x","y","w","h"}   {"op":"move_nodes","page":P,"ids":[...],"dx","dy"}
- {"op":"set_style","page":P,"ids":[...],"fill"?,"stroke"?,"radius"?}   {"op":"set_path","page":P,"id","anchors","closed"}
+ {"op":"set_boxes","page":P,"boxes":[{"id","x","y","w","h"},...]}
+ {"op":"set_style","page":P,"ids":[layers or groups],"fill"?,"stroke"?,"radius"?,"part"?:true} (with "part":true a fill or stroke may hold only what changes, and layers without one are left alone)   {"op":"set_path","page":P,"id","anchors","closed"}
  {"op":"set_text","page":P,"id","text"?,"size"?,"font"?,"weight"?,"align"?,"w","h"}   {"op":"rename_node","page":P,"id","name"}
  {"op":"duplicate_nodes","page":P,"ids","dx","dy"}   {"op":"remove_nodes","page":P,"ids"}   {"op":"group_nodes","page":P,"ids","name"?}   {"op":"ungroup","page":P,"id"}
  {"op":"combine","page":P,"ids":[two or more shapes],"how":"union|subtract|intersect|exclude"}   {"op":"offset","page":P,"id","by":mm (out +, in -)}
  {"op":"turn_nodes","page":P,"ids","by":degrees counterclockwise,"about"?:[x,y]}   {"op":"mirror_nodes","page":P,"ids","axis":"x (left and right swap)|y (top and bottom swap)","about"?:[x,y]}
+ {"op":"to_path","page":P,"ids"} (a rectangle or an ellipse as a path, to edit its points or trim it)
  {"op":"trim","page":P,"id":path,"at":[x,y]}   {"op":"fillet","page":P,"id":path,"index":point,"radius":mm}
  {"op":"show_nodes","page":P,"ids","hidden":true|false}   {"op":"reorder_node","page":P,"id","parent":frameId|null,"index"}
 Parameters, constraints and dimensions:
- {"op":"set_param","name","expr"}   {"op":"remove_param","name"}   (an expression may use parameters, + - * / ^, sin cos tan sqrt min max round abs; lengths in the drawing's unit, or in expressionUnits when the drawing shows one)
+ {"op":"set_param","name","expr"}   {"op":"remove_param","name"}   (an expression may use parameters, + - * / ^, sin cos tan sqrt min max round abs; a bare number that is a length is in the drawing's unit, or in expressionUnits when the drawing shows one; 5mm or 2in may be written too)
  {"op":"add_constraint","page":P,"type":T,"refs":[...],"value"?|"expr"?,"axis"?:"x|y","diameter"?:true,"dim"?:{"off":mm}}
    T: coincident, parallel, perpendicular, equal, horizontal, vertical, tangent, distance, angle, radius, fixed. Refs name points and sides:
    "<id>:nw|ne|se|sw" a rectangle's or frame's corner, "<id>~n|e|s|w" its side; "<id>:<i>" a path's i-th point, "<id>~<i>" its straight side from point i;
@@ -42,7 +44,7 @@ export function systemPrompt() {
 
 ${OPS_REFERENCE}
 
-Work like a careful draftsperson: put new layers where they make sense next to what is there, keep sizes exact, prefer a dimension or a parameter when the person asks for a size that should stay, and name new layers plainly. When the person gives numbers without a unit, they mean the drawing's unit: convert to millimetres for the steps. Change only what was asked. Locked layers cannot be changed: say so instead of trying.
+Work like a careful draftsperson: put new layers where they make sense next to what is there, keep sizes exact, prefer a dimension or a parameter when the person asks for a size that should stay, and name new layers plainly. When the person gives numbers without a unit, they mean the drawing's unit: convert to millimetres for coordinates and "value", but write "expr" in the drawing's unit. Change only what was asked. Locked layers cannot be changed: say so instead of trying.
 
 Reply with ONE JSON object and nothing else:
 {"explanation":"one or two plain sentences on what you changed","ops":[ ... ]}
@@ -73,7 +75,8 @@ export function summary(doc, pageId, sel = [], { limit = 40000 } = {}) {
 
 /**
  * Apply a model's or an agent's ops to `doc`, in order, as one change: "as" labels name new layers for later ops ("$label"), and a
- * page left out is filled with `page`. Returns { doc, log, steps }; throws an OpError in words naming the step that was refused.
+ * page left out is filled with `page`. Returns { doc, log, steps }; throws an OpError naming the step that was refused, for the model to
+ * put right; its `plain` is the same without the step, for the person to read.
  */
 export function applyPlan(doc, ops, { page, actor }) {
   if (!Array.isArray(ops)) throw new OpError('The steps have to be a list.');
@@ -81,33 +84,36 @@ export function applyPlan(doc, ops, { page, actor }) {
   const labels = new Map(), sub = (v) => (typeof v === 'string' ? v.replace(/\$([A-Za-z_][\w-]*)/g, (m, k) => (labels.has(k) ? labels.get(k) : m)) : Array.isArray(v) ? v.map(sub) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sub(x)])) : v);
   let cur = doc; const log = [], steps = [];
   ops.forEach((raw, i) => {
-    if (!raw || typeof raw !== 'object') throw new OpError(`Step ${i + 1} is not a step.`, { index: i });
+    if (!raw || typeof raw !== 'object') throw Object.assign(new OpError(`Step ${i + 1} is not a step.`, { index: i }), { plain: 'One of the steps could not be read.' });
     const { as, ...rest } = raw, op = sub(rest);
     if (op.page === undefined && !['set_param', 'remove_param', 'set_units', 'add_page', 'rename_drawing', 'rename_page', 'remove_page', 'move_guide', 'remove_guide', 'lock_guide', 'unlock_guide'].includes(op.op)) op.page = page;
-    let r; try { r = act(cur, [op], actor); } catch (e) { if (e instanceof OpError) throw new OpError(`Step ${i + 1} (${op.op}): ${e.message}`, { index: i, op: op.op }); throw e; }
+    let r; try { r = act(cur, [op], actor); } catch (e) { if (e instanceof OpError) throw Object.assign(new OpError(`Step ${i + 1} (${op.op}): ${e.message}`, { index: i, op: op.op }), { plain: e.message }); throw e; }
     cur = r.doc; log.push(...r.log); steps.push(...r.steps);
-    if (as) { const id = r.steps[0] && r.steps[0].op.id; if (!id) throw new OpError(`Step ${i + 1} (${op.op}) makes nothing to label "${as}".`, { index: i }); labels.set(String(as), id); }
+    if (as) { const id = r.steps[0] && r.steps[0].op.id; if (!id) throw Object.assign(new OpError(`Step ${i + 1} (${op.op}) makes nothing to label "${as}".`, { index: i }), { plain: 'One of the steps did not fit this drawing.' }); labels.set(String(as), id); }
   });
   return { doc: cur, log, steps };
 }
 
+/** Tokens an answer may take: a drawing of some hundred layers in one go. */
+const ROOM = 16000;
 /**
  * One request: ask the model, apply what it returns with `apply(ops)` (which reads the drawing as it is when the answer comes), and
  * send a refusal back to the model to fix, up to `retries` times. `call(cfg, messages, signal, system)` is models.js callModel.
+ * An answer that ran out of room is not asked for again, as it would again: it throws with `cut` set.
  * Returns { plan, result } where result is what apply returned (null when the plan has no steps).
  */
 export async function askModel({ cfg, prompt, doc, page, sel = [], history = [], apply, call, signal, retries = 2 }) {
   const msgs = [...history, { role: 'user', content: `THE DRAWING:\n${summary(doc, page, sel)}\n\nREQUEST: ${prompt}` }];
-  let last = null;
+  let last = null; const meta = { maxTokens: ROOM };
   for (let i = 0; i <= retries; i++) {
-    const text = await call(cfg, msgs, signal, systemPrompt());
+    const text = await call(cfg, msgs, signal, systemPrompt(), meta); if (meta.cut) throw Object.assign(new Error('The answer ran out of room.'), { cut: true });
     let plan;
     try {
       plan = extractJSON(text); if (!Array.isArray(plan.ops)) plan.ops = [];
       if (typeof plan.explanation !== 'string') plan.explanation = '';
       return { plan, result: plan.ops.length ? apply(plan.ops) : null, text };
     } catch (e) {
-      if (signal && signal.aborted) throw e;
+      if ((signal && signal.aborted) || e.over) throw e; // `over`: nothing the model could put right
       last = e; msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `That was refused: ${e.message}\nFix it and return the corrected JSON object only.` });
     }
   }

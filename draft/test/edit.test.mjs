@@ -4,18 +4,18 @@ import assert from 'node:assert/strict';
 import { newDoc, act, tryAct, toFile, fromFile } from '../src/doc.js';
 import { boxOf } from '../src/scene.js';
 import { offsetClosed, offsetOpen, trimAt, filletAt } from '../src/edit.js';
-import { pathBox, flatten } from '../src/shapes.js';
+import { pathBox, flatten, flattenTo } from '../src/shapes.js';
 import { clipReady } from '../src/clip.js';
 
 await clipReady; // the library that combines shapes is fetched on its own
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, `${a} is not ${b}`);
-const area = (r) => { let a = 0; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; a += p.x * q.y - q.x * p.y; } return Math.abs(a / 2); };
+const area = (r0) => { const r = flattenTo(r0, true, 0.001).map(([x, y]) => ({ x, y })); let a = 0; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; a += p.x * q.y - q.x * p.y; } return Math.abs(a / 2); };
 const grey = { color: '#888888', opacity: 1 }, ink = { color: '#000000', width: 0.5, opacity: 1 };
 
 test('a closed shape grows with rounded corners, shrinks with sharp ones, and vanishes when shrunk past its middle', () => {
   const sq = { type: 'path', closed: true, anchors: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }] };
-  near(area(offsetClosed(sq, 2)[0]), 100 + 80 + Math.PI * 4, 0.3); near(area(offsetClosed(sq, -2)[0]), 36); assert.deepEqual(offsetClosed(sq, -6), []);
+  near(area(offsetClosed(sq, 2)[0]), 100 + 80 + Math.PI * 4, 0.01); near(area(offsetClosed(sq, -2)[0]), 36); assert.deepEqual(offsetClosed(sq, -6), []);
   const holed = { ...sq, anchors: sq.anchors.map((a) => ({ x: a.x * 3, y: a.y * 3 })), rings: [[{ x: 10, y: 10 }, { x: 20, y: 10 }, { x: 20, y: 20 }, { x: 10, y: 20 }]] };
   const g = offsetClosed(holed, 2); assert.equal(g.length, 2, 'the hole stays'); near(area(g[1]), 36, 1e-6); assert.deepEqual(offsetClosed(holed, -6), [], 'grown hole and shrunk outside meet: nothing left');
   const b = pathBox(offsetClosed({ type: 'ellipse', x: 0, y: 0, w: 30, h: 20 }, 3)[0], true); near(b.x0, -3, 0.05); near(b.y1, 23, 0.05);

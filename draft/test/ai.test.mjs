@@ -35,6 +35,11 @@ test('a refused answer goes back to the model to fix; a question gets words and 
   await assert.rejects(askModel({ cfg: {}, prompt: 'x', doc, page: pg, apply: () => null, call: async () => 'no json here', retries: 1 }), /valid JSON/);
 });
 
+test('an answer that ran out of room is not paid for again, and a refusal has words for the person', async () => {
+  const { d, pg, R } = start(); let calls = 0, room = 0; await assert.rejects(askModel({ cfg: {}, prompt: 'add 60 holes', doc: d, page: pg, apply: () => null, call: async (c, m, s, sys, meta) => { calls++; room = meta.maxTokens; meta.cut = true; return '{"explanation":"Holes","ops":[{"op":"add_sh'; } }), (e) => e.cut === true); assert.equal(calls, 1); assert.ok(room >= 12000);
+  assert.throws(() => applyPlan(d, [{ op: 'set_box', id: 'nope', x: 0, y: 0, w: 1, h: 1 }], { page: pg, actor: model }), (e) => !/Step|set_box/.test(e.plain) && /not on this page/.test(e.plain)); assert.ok(R); assert.match(OPS_REFERENCE, /"op":"to_path"/); assert.match(OPS_REFERENCE, /solid\|dashed\|centre/);
+});
+
 test('the tools for agents open, change, save and export a drawing inside their folder only', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-mcp-')), outside = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-out-'));
   try {

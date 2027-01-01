@@ -1,6 +1,8 @@
 // Files in and out, the parts that need no browser: what a file is, what an export holds, file names, and placing what came in.
 // The browser parts (picking, saving, drawing a PNG) are in ui/main.js.
-import { fromFile, usable, FORMAT } from './doc.js';
+import { fromFile, usable, FORMAT, LIMIT } from './doc.js';
+import { readText } from './decode.js';
+import { inkBoxes } from './words.js';
 import { fromSVG } from './svg.js';
 import { fromDXF } from './dxf.js';
 import { readFig, figToLayers } from './fig.js';
@@ -22,10 +24,25 @@ export function kindOf(name, text) {
   return new Error(`Draft opens .alloy-draft, Figma, SVG and DXF files. "${name}" is none of these.`);
 }
 
+/**
+ * Shapes that lie further out than a drawing reaches, as a survey or a map in national coordinates does, brought to the middle; the same list when
+ * they are near enough. The middle is that of the shapes one by one, so that a stray one far off does not carry the rest away.
+ */
+export function bringNear(nodes) {
+  const boxes = [], look = (list) => { for (const n of list) { if (n.kind === 'group') look(n.children || []); else { const b = inputsBox([n]); if (!isEmpty(b)) boxes.push(b); } } }; look(nodes);
+  if (!boxes.some((b) => b.x0 < -LIMIT || b.y0 < -LIMIT || b.x1 > LIMIT || b.y1 > LIMIT)) return nodes;
+  const mid = (f) => { const v = boxes.map(f).sort((a, b) => a - b); return v[v.length >> 1]; }; return shiftInputs(nodes, -mid((b) => (b.x0 + b.x1) / 2), -mid((b) => (b.y0 + b.y1) / 2));
+}
 /** Leaves out the layers Draft could not hold, and says how many: one letter too small to draw does not refuse a whole file. */
-const sift = (r) => { const { nodes, left } = usable(r.nodes); return { nodes, notes: left ? [...r.notes, `${left} × layers with no size, or too small or too far out to draw`] : r.notes }; };
+function sift(r) {
+  const near = bringNear(r.nodes), { nodes, left } = usable(near), notes = left ? [...r.notes, `${left} × layers with no size, or too small or too far out to draw`] : r.notes;
+  return { nodes, notes, ...(r.layer ? { layer: r.layer } : {}), ...(near !== r.nodes ? { moved: true } : {}) };
+}
 
-/** Read a file: { kind: 'drawing', doc } or { kind: 'shapes', nodes, notes }. Errors are in words. */
+/**
+ * Read a file: { kind: 'drawing', doc } or { kind: 'shapes', nodes, notes, layer?, moved? }. `layer` is the DXF layer everything in it was on, `moved`
+ * says that it lay far out and was brought to the middle. Errors are in words.
+ */
 export function readAny(name, text) {
   if (text.length > MAX_FILE) throw new Error(`"${name}" is larger than 30 MB, which is more than Draft can open on a phone.`);
   const k = kindOf(name, text); if (k instanceof Error) throw k;
@@ -46,7 +63,7 @@ export function kindOfBytes(name, u8) {
 export async function readFile(name, u8) {
   if (u8.length > MAX_FILE) throw new Error(`"${name}" is larger than 30 MB, which is more than Draft can open on a phone.`);
   if (kindOfBytes(name, u8) === 'fig') { const r = sift(figToLayers(await readFig(u8))); if (!r.nodes.length) throw new Error(`"${name}" has nothing in it that Draft can draw.${r.notes.length ? ` It holds ${r.notes.join(', ')}.` : ''}`); return { kind: 'shapes', ...r }; }
-  return readAny(name, new TextDecoder().decode(u8));
+  return readAny(name, readText(u8));
 }
 
 /** The box of add_shape inputs. */
@@ -72,7 +89,7 @@ export function exportSet(pageNodes, picked) {
   const shown = (picked && picked.length ? picked : pageNodes).filter((n) => !n.hidden);
   if (!shown.length) return null;
   if (shown.length === 1 && shown[0].type === 'frame') { const f = shown[0]; return { nodes: shown, box: boxOf(f), what: f.name }; }
-  const b = shown.map(boxOf).reduce((a, q) => (isEmpty(q) ? a : { x0: Math.min(a.x0, q.x0), y0: Math.min(a.y0, q.y0), x1: Math.max(a.x1, q.x1), y1: Math.max(a.y1, q.y1) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+  const b = inkBoxes(shown);
   if (isEmpty(b)) return null;
   return { nodes: shown, box: null, what: picked && picked.length ? (picked.length === 1 ? picked[0].name : `${picked.length} layers`) : 'page' };
 }
@@ -80,6 +97,8 @@ export function exportSet(pageNodes, picked) {
 /** An export with the page's dimensions on it: those whose layers are all in the export. Forge sketches take none. */
 export function withDimensions(set, page, unit) { const g = dimensionGroup(page, set.nodes, unit); return g ? { ...set, nodes: [...set.nodes, g] } : set; }
 
+/** What a file's name says is in it: the page, when a drawing has several, and the layers picked. */
+export const partName = (doc, page, what) => [doc.pages.length > 1 && what !== 'all pages' ? page.name : '', what === 'page' ? '' : what].filter(Boolean).join(' - ') || 'page';
 /** A file name from a drawing's name and what is in the file: letters, digits, spaces and a few marks; never empty. */
 export function fileName(drawing, what, ext) {
   const clean = (s) => String(s || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();

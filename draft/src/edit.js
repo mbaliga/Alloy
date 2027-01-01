@@ -1,109 +1,63 @@
 // Drafting edits on shapes: offset (a copy grown or shrunk by a distance), trim (cut a line back to what crosses it) and fillet
-// (round a sharp corner of a path with an arc). Pure functions in millimetres, no DOM. Offsets of closed shapes use polygon-clipping.
-import { clip } from './clip.js';
-import { outlinesOf, flatten } from './shapes.js';
+// (round a sharp corner of a path with an arc). They work on the curves themselves (curves.js), so a round part stays round and true to a
+// few thousandths of a millimetre. Pure functions in millimetres, no DOM.
+import { edgesOf, anchorsOf, beside, bendable, joined, cut, at, dir, dist, sub, cross, dot, line, arc, crossings, boxOfEdge, near, part, breaks } from './curves.js';
+import { grow } from './regions.js';
+import { segmentDistance } from './shapes.js';
 
-const r6 = (v) => Math.round(v * 1e6) / 1e6, cross = (a, b) => a[0] * b[1] - a[1] * b[0];
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1]], len = (a) => Math.hypot(a[0], a[1]), unit = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l]; };
-const q9 = (v) => Math.round(v * 1e9) / 1e9, ringOf = (pts) => [pts.map(([x, y]) => [q9(x), q9(y)])];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
-const signedArea = (p) => { let a = 0; for (let i = 0; i < p.length; i++) { const q = p[i], w = p[(i + 1) % p.length]; a += q[0] * w[1] - w[0] * q[1]; } return a / 2; };
-const inside = ([x, y], pts) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
-
-/** One closed outline moved out (d > 0) or in by |d|: corners that the move opens up are rounded, the rest meet square-on. */
-function offsetRing(pts, d) {
-  const sgn = Math.sign(signedArea(pts)) || 1, n = pts.length, out = [];
-  const normal = (a, b) => { const t = unit(sub(b, a)); return sgn > 0 ? [t[1], -t[0]] : [-t[1], t[0]]; };
-  for (let i = 0; i < n; i++) {
-    const p = pts[i], a = pts[(i - 1 + n) % n], b = pts[(i + 1) % n], n1 = normal(a, p), n2 = normal(p, b), convex = cross(sub(p, a), sub(b, p)) * sgn > 0;
-    if ((d > 0) === convex && Math.abs(cross(n1, n2)) > 1e-9) { // an opening corner: an arc round it
-      const a0 = Math.atan2(n1[1], n1[0]); let sweep = Math.atan2(n2[1], n2[0]) - a0; while (sweep > Math.PI) sweep -= 2 * Math.PI; while (sweep < -Math.PI) sweep += 2 * Math.PI;
-      const k = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 12)));
-      for (let j = 0; j <= k; j++) { const t = a0 + (sweep * j) / k; out.push([p[0] + Math.abs(d) * Math.cos(t) * Math.sign(d), p[1] + Math.abs(d) * Math.sin(t) * Math.sign(d)]); }
-    } else { const m = unit([n1[0] + n2[0], n1[1] + n2[1]]), c = Math.max(dot(m, n1), 0.25); out.push([p[0] + (m[0] * d) / c, p[1] + (m[1] * d) / c]); }
-  }
-  return out;
-}
+const r6 = (v) => Math.round(v * 1e6) / 1e6, len = (a) => Math.hypot(a[0], a[1]), unit = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l]; };
 
 /**
  * A closed shape grown (d > 0) or shrunk (d < 0) by |d| all round, the way an offset works in a drafting tool: corners that open up are
- * rounded. Returns rings of { x, y } anchors (the first is the main outline, the rest holes), or [] when a shrink leaves nothing.
- * A rectangle is better offset as a rectangle with its corner radius changed; the UI does that.
+ * rounded. Returns rings of { x, y, ... } points (the first is the main outline, the rest holes and other pieces), or [] when a shrink leaves
+ * nothing. A circle or a rectangle is better offset as itself with its size changed; the offset step does that.
  */
 export function offsetClosed(n, d) {
-  const rings = outlinesOf(n, 12); if (!rings.length || !d) return [];
-  const moved = rings.map((r, i) => { const hole = rings.filter((o, j) => j !== i && inside(r[0], o)).length % 2 === 1, m = offsetRing(r, hole ? -d : d); return Math.sign(signedArea(m)) === Math.sign(signedArea(r)) ? m : null; }).filter(Boolean); // a ring that turned inside out has shrunk to nothing
-  if (!moved.length) return []; const pc = clip();
-  const edgeDist = (q) => Math.min(...rings.flatMap((r) => r.map((a, i) => { const b = r[(i + 1) % r.length], t = sub(b, a), l = dot(t, t), u = l ? Math.max(0, Math.min(1, dot(sub(q, a), t) / l)) : 0; return len(sub(q, [a[0] + u * t[0], a[1] + u * t[1]])); })));
-  const tidy = (r) => { try { return pc.union(ringOf(r)); } catch (_) { return [ringOf(r)]; } }; // a union of one ring tidies the loops a tight corner makes
-  const parts = moved.map(tidy); let out = parts[0];
-  if (parts.length > 1) { try { out = pc.xor(...parts); } catch (_) { out = parts.flat(); } } // holes stay holes: rings combine even-odd, as the fill does
-  const res = [];
-  for (const poly of out) for (const ring of poly) {
-    const pts = ring.slice(0, ring.length > 1 && ring[0][0] === ring.at(-1)[0] && ring[0][1] === ring.at(-1)[1] ? -1 : undefined);
-    if (pts.length < 3 || Math.abs(signedArea(pts)) < 1e-9) continue;
-    if (d < 0 && (rings.every((r) => !inside(pts[0], r)) || pts.some((q) => edgeDist(q) < Math.abs(d) * 0.98))) continue; // what a shrink leaves sits inside, a full |d| from the edge
-    res.push(pts.map(([x, y]) => ({ x: r6(x), y: r6(y) })));
-  }
-  return res;
+  if (!d) return []; const r = grow(n, d); if (!r) throw new Error('This outline crosses itself too often to offset. Take it apart into simpler shapes first.'); return r.map((e) => anchorsOf(e, true));
 }
 
 /**
- * An open path moved sideways by d (left of its direction when d > 0, with y down), in straight pieces. Corners meet square-on; the outside
- * of a corner sharper than about 29 degrees is rounded instead of running out to a long spike, so no part is nearer than d.
+ * An open path moved sideways by d (left of its direction when d > 0, with y down): a side as a side, an arc as an arc. Corners meet square-on;
+ * the outside of a corner sharper than about 29 degrees is rounded instead of running out to a long spike, so no part is nearer than d.
  */
 export function offsetOpen(anchors, d) {
-  const pts = flatten(anchors, false, 12).filter((p, i, a) => !i || len(sub(p, a[i - 1])) > 1e-9); if (pts.length < 2) return [];
-  const dirs = pts.slice(1).map((p, i) => unit(sub(p, pts[i]))), normal = (t) => [t[1], -t[0]], out = [], put = (x, y) => out.push({ x: r6(x), y: r6(y) });
-  pts.forEach((p, i) => {
-    const t1 = dirs[Math.max(0, i - 1)], t2 = dirs[Math.min(dirs.length - 1, i)], a = normal(t1), b = normal(t2), m = unit([a[0] + b[0], a[1] + b[1]]), cos = dot(m, b), outer = cross(t1, t2) * d > 0;
-    if (cos >= 0.25 || (!outer && cos > 1e-3)) { put(p[0] + (m[0] * d) / cos, p[1] + (m[1] * d) / cos); return; }
-    const a0 = Math.atan2(a[1] * d, a[0] * d); let sweep = Math.atan2(b[1] * d, b[0] * d) - a0; while (sweep > Math.PI) sweep -= 2 * Math.PI; while (sweep < -Math.PI) sweep += 2 * Math.PI;
-    const k = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 12))); for (let j = 0; j <= k; j++) { const t = a0 + (sweep * j) / k; put(p[0] + Math.abs(d) * Math.cos(t), p[1] + Math.abs(d) * Math.sin(t)); }
+  const was = bendable(edgesOf(anchors, false), d), side = was.map((e) => beside(e, d)), out = []; let started = false;
+  side.forEach((list, i) => {
+    const e = was[i], prev = was[i - 1]; list = [...list]; if (started && prev) {
+      const u = dir(prev, 1), v = dir(e, 0), turn = Math.atan2(cross(u, v), dot(u, v)), half = Math.cos(turn / 2), m = unit([u[1] + v[1], -u[0] - v[0]]), square = [e.p[0] + (m[0] * d) / half, e.p[1] + (m[1] * d) / half], a = out.at(-1), b = list[0];
+      if (b && dist(a.q, b.p) < 1e-3) list[0] = { ...b, p: a.q };
+      else if (turn * d > 0 && half < 0.25) out.push(arc(e.p, Math.abs(d), Math.atan2(a.q[1] - e.p[1], a.q[0] - e.p[0]), turn)); // the outside of a sharp corner
+      else if (turn * d > 0) out.push(line(a.q, square), line(square, b ? b.p : square));
+      else { const x = b ? crossings(a, b).sort((p, q) => q[0] - p[0])[0] : null; if (x) { out[out.length - 1] = cut(a, 0, x[0]); list[0] = cut(b, x[1], 1); } else if (half > 1e-3 && a.k === 'l' && b && b.k === 'l') { out[out.length - 1] = line(a.p, square); list[0] = line(square, b.q); } else if (b) out.push(line(a.q, b.p)); }
+    }
+    if (list.length) { out.push(...list); started = true; }
   });
-  return out;
+  return anchorsOf(joined(out.filter((e) => dist(e.p, e.q) > 1e-9)), false);
 }
 
-/** Where segment p→q meets segment a→b: the fraction along p→q, or null. */
-function meet(p, q, a, b) {
-  const r = sub(q, p), s = sub(b, a), den = cross(r, s); if (Math.abs(den) < 1e-12) return null;
-  const t = cross(sub(a, p), s) / den, u = cross(sub(a, p), r) / den;
-  return t >= -1e-9 && t <= 1 + 1e-9 && u >= -1e-9 && u <= 1 + 1e-9 ? Math.max(0, Math.min(1, t)) : null;
+const edgesFrom = (c) => (Array.isArray(c[0]) ? c.slice(1).map((q, i) => line(c[i], q)) : c);
+/** How near a point comes to a run of edges: { d, u } with u the edge's number plus how far along it. */
+export function nearestOn(edges, pt) {
+  let best = { d: Infinity, u: 0 };
+  edges.forEach((e, i) => { const B = breaks(e, 0.005); for (let k = 1; k < B.length; k++) { const a = at(e, B[k - 1]), b = at(e, B[k]), d = segmentDistance(pt, a, b); if (d < best.d) { const v = sub(b, a), l = dot(v, v); best = { d, u: i + B[k - 1] + (B[k] - B[k - 1]) * (l ? Math.max(0, Math.min(1, dot(sub(pt, a), v) / l)) : 0) }; } } }); return best;
 }
-
 /**
- * Trim a path at `pt`: the piece between the nearest crossings on either side of the tap is cut away, the way TRIM works in a
- * drafting tool. `cutters` are polylines [[x, y], ...] of everything else that crosses it. Returns the pieces left as lists of
- * { x, y } (straight sides), [] when nothing is left, or null when nothing crosses the path there.
+ * Trim a path at `pt`: the piece between the nearest crossings on either side of the tap is cut away, the way TRIM works in a drafting tool.
+ * `cutters` are what crosses it: runs of edges, or lines of points [[x, y], ...]. Returns the pieces left as lists of path points, which keep the
+ * path's arcs and curves, [] when nothing is left, or null when nothing crosses the path there.
  */
 export function trimAt(anchors, closed, cutters, pt) {
-  const pts = flatten(anchors, closed, 16), segs = [];
-  let at = 0; for (let i = 0; i + 1 < pts.length; i++) { const l = len(sub(pts[i + 1], pts[i])); segs.push({ a: pts[i], b: pts[i + 1], s: at, l }); at += l; }
-  const total = at; if (!(total > 0)) return null;
-  const cuts = [];
-  for (const g of segs) for (const c of cutters) for (let j = 0; j + 1 < c.length; j++) { const t = meet(g.a, g.b, c[j], c[j + 1]); if (t !== null) cuts.push(g.s + t * g.l); }
-  let best = Infinity, s0 = 0; // where along the path the tap is
-  for (const g of segs) { const d = sub(g.b, g.a), t = g.l ? Math.max(0, Math.min(1, ((pt[0] - g.a[0]) * d[0] + (pt[1] - g.a[1]) * d[1]) / (g.l * g.l))) : 0, e = len(sub(pt, [g.a[0] + t * d[0], g.a[1] + t * d[1]])); if (e < best) { best = e; s0 = g.s + t * g.l; } }
-  const inner = [...new Set(cuts.map((v) => Math.round(v * 1e9) / 1e9))].filter((v) => v > 1e-9 && v < total - 1e-9).sort((a, b) => a - b);
+  const edges = edgesOf(anchors, closed), n = edges.length; if (!n) return null; const cuts = [], boxes = edges.map(boxOfEdge), spot = (u) => { const i = Math.min(n - 1, Math.floor(u)); return at(edges[i], u - i); };
+  for (const c of cutters) for (const f of edgesFrom(c)) { const b = boxOfEdge(f); edges.forEach((e, i) => { if (near(boxes[i], b)) for (const [t] of crossings(e, f, 0.002)) cuts.push(i + t); }); }
+  const s0 = nearestOn(edges, pt).u, at0 = spot(0), at1 = spot(n), all = cuts.sort((a, b) => a - b).filter((u, i, a) => !i || dist(spot(u), spot(a[i - 1])) > 1e-5 || u - a[i - 1] > 0.5);
+  const piece = (from, to) => { const out = []; for (let i = Math.floor(from); i < to; i++) { const a = Math.max(0, from - i), b = Math.min(1, to - i); if (b - a > 1e-9) out.push(part(edges[i % n], a, b)); } return anchorsOf(out.filter((e) => dist(e.p, e.q) > 1e-9 || e.k === 'c'), false); };
   if (closed) {
-    const all = [...new Set(cuts.map((v) => { const w = Math.round(v * 1e9) / 1e9; return w >= total - 1e-9 ? 0 : w; }))].sort((a, b) => a - b);
-    if (all.length < 2) return null;
-    const lo = [...all].reverse().find((v) => v <= s0) ?? all.at(-1) - total, hi = all.find((v) => v > s0) ?? all[0] + total;
-    return [piece(segs, total, hi, lo + total)];
+    const u = all.map((v) => (dist(spot(v), at0) < 1e-5 && (v < 0.5 || v > n - 0.5) ? 0 : v)).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b); if (u.length < 2) return null;
+    const lo = [...u].reverse().find((v) => v <= s0) ?? u.at(-1) - n, hi = u.find((v) => v > s0) ?? u[0] + n; return [piece(hi, lo + n)];
   }
-  const lo = [0, ...inner].filter((v) => v <= s0).at(-1), hi = [...inner, total].find((v) => v > s0);
-  if (lo === 0 && hi === total) return null;
-  return [lo > 0 ? piece(segs, total, 0, lo) : null, hi < total ? piece(segs, total, hi, total) : null].filter(Boolean);
+  const inner = all.filter((v) => dist(spot(v), at0) > 1e-5 && dist(spot(v), at1) > 1e-5), lo = [0, ...inner].filter((v) => v <= s0).at(-1), hi = [...inner, n].find((v) => v > s0) ?? n; if (lo === 0 && hi === n) return null;
+  return [lo > 0 ? piece(0, lo) : null, hi < n ? piece(hi, n) : null].filter((p) => p && p.length > 1);
 }
-/** The stretch of a flattened path from length `from` to `to` (which may run past the end of a closed path), as anchors. */
-function piece(segs, total, from, to) {
-  const pos = (s) => { if (s > total + 1e-12) s -= total; if (s < 0) s += total; for (const g of segs) if (s <= g.s + g.l + 1e-12) { const t = g.l ? (s - g.s) / g.l : 0; return [g.a[0] + t * (g.b[0] - g.a[0]), g.a[1] + t * (g.b[1] - g.a[1])]; } return segs.at(-1).b; };
-  const out = [pos(from)];
-  for (let k = 0; k < 2; k++) for (const g of segs) { const s = g.s + g.l + k * total; if (s > from + 1e-9 && s < to - 1e-9) out.push(g.b); }
-  out.push(pos(to));
-  return out.filter((p, i, a) => !i || len(sub(p, a[i - 1])) > 1e-9).map(([x, y]) => ({ x: r6(x), y: r6(y) }));
-}
-
 /**
  * Round the corner at anchor `i` of a path with an arc of radius r. Both sides of the corner must be straight and long enough.
  * Returns the new anchors, or throws an Error in words.

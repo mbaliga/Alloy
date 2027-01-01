@@ -24,14 +24,24 @@ function tokens(s) {
 }
 
 /**
+ * Numbers the way people write them, with a point for the decimals: 0,125 is an eighth and 2,5 two and a half, as many keypads have only a comma.
+ * A comma is read between thousands only when that is plain: 1,250,000 or 1,250.5. 1.250,5 is read the same way.
+ */
+const plainNumbers = (s) => s.replace(/\d[\d.,]*/g, (n) => (/^\d{1,3}(,\d{3})+\.\d*$|^\d{1,3}(,\d{3}){2,}$/.test(n) ? n.replace(/,/g, '') : /^\d{1,3}(\.\d{3})+,\d+$/.test(n) ? n.replace(/\./g, '').replace(',', '.') : /^\d+,\d+$/.test(n) ? n.replace(',', '.') : n));
+/** When a typed comma may have been meant for thousands ("1,500"), how it was read; else ''. */
+export function readAs(text) { const m = String(text ?? '').match(/(?<![\d.,])([1-9]\d{0,2}),(\d{3})(?![\d.,])/); return m ? `"${m[0]}" was read as ${Number(`${m[1]}.${m[2]}`)}. If you meant ${m[1]}${m[2]}, type it without the comma.` : ''; }
+/** A plain number typed into a field (an angle, a share), with a comma or a point; NaN when it is none. `marks` is what may stand after it. */
+export const parseNumber = (text, marks = /[°%\s]|deg(rees)?$/g) => { const s = plainNumbers(String(text ?? '').replace(/−/g, '-').replace(marks, '')); return s === '' ? NaN : Number(s); };
+
+/**
  * A length typed into a field, in millimetres. `unit` is the unit the field shows, used for a bare number. Sums, products and brackets
  * work as people type them ("10mm + 2pt", "1in 3mm", "(10 + 5) / 2"). Returns { mm } or { error } with a sentence, never NaN.
  */
 export function parseLength(text, unit = 'mm') {
   if (!isUnit(unit)) return { error: `Unknown unit "${unit}".` };
-  const s = String(text ?? '').trim().replace(/,(?=\d{3}\b)/g, '').replace(/(\d),(?=\d)/g, '$1.'); // 1,500 is one thousand five hundred; 1,5 is one and a half: many phones have only the comma
+  const s = String(text ?? '').trim(), plain = plainNumbers(s);
   if (!s) return { error: 'Type a length, such as 12 or 12mm.' };
-  const no = { error: `"${String(text).trim()}" is not a length. Try 12, 12mm or 0.5in.` }, t = tokens(s); if (!t) return no;
+  const no = { error: `"${String(text).trim()}" is not a length. Try 12, 12mm or 0.5in.` }, t = tokens(plain); if (!t) return no;
   let i = 0; const is = (c) => t[i] && t[i].s === c, stop = (e = no) => { throw e; };
   // a value is { v, len }: millimetres when len is true, a plain number when it is not
   const mm = (a) => (a.len ? a.v : a.v * UNITS[unit]);

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { newDoc, act } from '../src/doc.js';
 import { toForgeSketch, arcBulge } from '../src/forge-sketch.js';
 import { fromSVG } from '../src/svg.js';
+import { segmentDistance } from '../src/shapes.js';
 
 const ink = { color: '#000000', width: 0.25, opacity: 1, cap: 'round', join: 'round' }, grey = { color: '#888888', opacity: 1 };
 const near = (a, b, e = 1e-4, m = '') => assert.ok(Math.abs(a - b) <= e, `${m} ${a} is not ${b}`);
@@ -26,7 +27,7 @@ test('a rounded corner and an SVG arc become true arcs; other curves become shor
   assert.equal(out.sketches[0].closed, 'open'); assert.equal(pts.length, 4); near(Number(pts[1][2]), Math.tan(Math.PI / 8) * -1, 1e-4, 'a quarter circle, turning clockwise once y is up');
   const svg = fromSVG('<svg width="20mm" height="20mm" viewBox="0 0 20 20"><path d="M0 10 A10 10 0 0 1 20 10 Z" fill="#000"/></svg>').nodes[0];
   const half = toForgeSketch([{ ...svg, type: 'path', id: 's', name: 'Dome' }]).sketches[0].pts; assert.equal(half.filter((p) => p[2]).length, 2, 'a half circle is two quarter arcs');
-  const wave = toForgeSketch([{ type: 'path', id: 'w', name: 'Wave', closed: false, anchors: [{ x: 0, y: 0, ox: 5, oy: 10 }, { x: 20, y: 0, ix: 15, iy: -10 }] }]); assert.equal(wave.sketches[0].pts.length, 13); assert.match(wave.notes[0], /short straight pieces/);
+  const wave = toForgeSketch([{ type: 'path', id: 'w', name: 'Wave', closed: false, anchors: [{ x: 0, y: 0, ox: 5, oy: 10 }, { x: 20, y: 0, ix: 15, iy: -10 }] }]); const C = [[0, 0], [5, 10], [15, -10], [20, 0]], on = (t) => [0, 1].map((k) => (1 - t) ** 3 * C[0][k] + 3 * (1 - t) ** 2 * t * C[1][k] + 3 * (1 - t) * t * t * C[2][k] + t ** 3 * C[3][k]), line = wave.sketches[0].pts.map(([x, y], _, a) => [Number(x) - Number(a[0][0]), Number(a[0][1]) - Number(y)]); assert.ok(Math.max(...Array.from({ length: 501 }, (_, i) => Math.min(...line.slice(1).map((q, j) => segmentDistance(on(i / 500), line[j], q))))) < 0.011, 'the straight pieces stay within a hundredth of a millimetre of the curve'); assert.match(wave.notes[0], /short straight pieces/);
   assert.equal(arcBulge([0, 0], [1, 0], [2, 0], [3, 0]), null);
   assert.throws(() => toForgeSketch([{ type: 'text', id: 't', name: 'T', x: 0, y: 0, w: 1, h: 1, text: 'a', size: 1 }]), /none here/);
 });

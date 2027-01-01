@@ -82,7 +82,7 @@ test('DXF in: units, bulges as true arcs, arcs, and unknown entities counted', (
     '0', 'INSERT', '8', '0', '2', 'BLOCK1', '0', 'ENDSEC', '0', 'EOF'].join('\n');
   const { nodes, notes } = fromDXF(dx);
   const semi = pathBox(nodes[0].anchors, false); near(semi.x1, 25.4, 1e-9); near(semi.y1, 12.7, 1e-6, 'a bulge of 1 is a half circle, below the chord once y points down'); near(semi.y0, 0, 1e-9);
-  const q = nodes[1].anchors; near(q[0].x, 25.4); near(q.at(-1).y, -25.4, 1e-9); assert.deepEqual(notes, ['1 × INSERT entities']);
+  const q = nodes[1].anchors; near(q[0].x, 25.4); near(q.at(-1).y, -25.4, 1e-9); assert.deepEqual(notes, ['1 × blocks that are kept in another file']);
   assert.throws(() => fromDXF('0\nEOF\n'), /no drawing/);
 });
 

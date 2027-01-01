@@ -2,14 +2,14 @@
 
 The document base every Alloy app can share: typed ops with locks and authorship, undo and redo, ids that stay unique across branches, and files that diff cleanly in git. Plain ES modules with no dependencies and no imports from outside this folder (`packages/core/test/boundary.test.mjs` keeps it so). It knows nothing about enclosures, streets or walls: each app brings its own ops. Licensed under the [Alloy Paid Commercial Licence](LICENSE).
 
-Nothing uses it yet. Plan, Build and Forge each still have their own `applyOps`; this package is what they can move onto, one at a time (see "Adopting it" below).
+Alloy Draft is built on it. Plan, Build and Forge each still have their own `applyOps`; this package is what they can move onto, one at a time (see "Adopting it" below).
 
 ## What is in it
 
 | Module | Exports | What for |
 | --- | --- | --- |
 | `src/ops.js` | `defineOps(defs, options)`, `applyOps(registry, doc, ops, { actor, now, random })`, `tryOps(...)`, `OpError`, `actorOf`, `ACTORS` | The op registry and the one way a document changes. |
-| `src/history.js` | `createHistory({ cap })` | Undo and redo for the open document (snapshots with labels, a cap, merged typing). |
+| `src/history.js` | `createHistory({ cap, most })` | Undo and redo for the open document (snapshots with labels, a cap by number and by weight, merged typing). |
 | `src/ids.js` | `newId(prefix)`, `isId`, `nextMark(counters, prefix)`, `seedMarks(marks)` | Permanent random ids, and the short marks people read ("n16"). |
 | `src/serialise.js` | `stringify(doc, { first, lines, indent })`, `canonical`, `readFile(text, opts)`, `checkFormat(data, opts)` | Stable text for git, and the "is this our file" checks. |
 | `src/index.js` | all of the above | One import. |
@@ -43,7 +43,9 @@ const { doc, steps, log } = applyOps(OPS, current, ops, { actor: { kind: 'model'
 
 ### Undo and redo
 
-`const h = createHistory({ cap: 120 })`; before a change, `h.record(before, 'Wall w3 moved', { merge })`; `h.undo(current)` and `h.redo(current)` give `{ doc, label }` or `null`. A record with the same `merge` key straight after the last one is folded into it, so typing a name is one undo.
+`const h = createHistory({ cap: 120 })`; before a change, `h.record(before, 'Wall w3 moved', { merge })`; `h.undo(current)` and `h.redo(current)` give `{ doc, label }` or `null`. A record with the same `merge` key straight after the last one is folded into it, so typing a name is one undo. With `most`, each record says what it costs to keep (`size`) and the oldest go when all of them weigh more.
+
+For large documents, `defineOps(defs, { copy })` takes the app's own way to copy the document before the steps run. An app whose ops replace values and never write into them can copy only the lists and the things in them; Alloy Draft does, and afterwards puts the untouched layers of the old document back into the new one, so an undo step holds only what changed.
 
 ### Files
 

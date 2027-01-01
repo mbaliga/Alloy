@@ -91,22 +91,42 @@ export function resize(start, h, [px, py], { ratio = false, centre = false, min 
   return { x0, y0, x1: x0 + w, y1: y0 + hh };
 }
 
+const nearest = (list, v, tol) => { let best = null, d = tol; for (const q of list) { const e = Math.abs(q - v); if (e <= d && (best === null || e < d)) { best = q; d = e; } } return best; };
+/** Where a side can come to rest: the guides first, then the sides and middles of other things, then the grid. { at, line } where line says that it is not just the grid. */
+function restAt(v, axis, { guides = [], others = [], tol = 0, grid = 0 }) {
+  const g = tol > 0 ? nearest(guides.filter((q) => q.axis === axis).map((q) => q.pos), v, tol) : null; if (g !== null) return { at: g, line: true };
+  const o = tol > 0 ? nearest(others.flatMap((b) => (axis === 'x' ? [b.x0, (b.x0 + b.x1) / 2, b.x1] : [b.y0, (b.y0 + b.y1) / 2, b.y1])), v, tol) : null; if (o !== null) return { at: o, line: true };
+  return { at: grid > 0 ? Math.round(v / grid) * grid : v, line: false };
+}
 /**
- * resize() with the dragged edges on the grid. With `ratio` the longer side goes to the grid and the other follows from the proportions,
- * so they stay exact. `grid` is the spacing in mm, 0 for none.
+ * resize() with the dragged edges on a guide, on a side or the middle of something else, or on the grid, in that order: { box, lines }. With
+ * `ratio` the longer side goes there and the other follows from the proportions, so they stay exact. `grid` is the spacing in mm, 0 for none;
+ * `tol` is how near a guide or a side has to be.
  */
-export function resizeOnGrid(start, h, pt, { grid = 0, ratio = false, centre = false, min = 0.01 } = {}) {
-  const free = resize(start, h, pt, { ratio, centre, min }); if (!(grid > 0) || centre) return free;
-  const on = (v) => Math.round(v / grid) * grid, w0 = start.x1 - start.x0, h0 = start.y1 - start.y0, sx = /[ew]/.test(h), sy = /[ns]/.test(h);
+export function resizeTo(start, h, pt, { grid = 0, guides = [], others = [], tol = 0, ratio = false, centre = false, min = 0.01 } = {}) {
+  const free = resize(start, h, pt, { ratio, centre, min }), to = { guides, others, tol, grid }, lines = [], rest = (v, axis) => { const r = restAt(v, axis, to); if (r.line) lines.push({ axis, at: r.at }); return r.at; }, done = (box) => ({ box, lines }); if (centre) return done(free);
+  const w0 = start.x1 - start.x0, h0 = start.y1 - start.y0, sx = /[ew]/.test(h), sy = /[ns]/.test(h);
   if (ratio && w0 > 0 && h0 > 0) {
     const byX = sx && (!sy || w0 >= h0), ax = h.includes('w') ? start.x1 : start.x0, ay = h.includes('n') ? start.y1 : start.y0;
-    const at = byX ? on(Math.abs(free.x0 - ax) > Math.abs(free.x1 - ax) ? free.x0 : free.x1) : on(Math.abs(free.y0 - ay) > Math.abs(free.y1 - ay) ? free.y0 : free.y1);
-    const k = byX ? Math.abs(at - ax) / w0 : Math.abs(at - ay) / h0; if (!(k > 0)) return free;
+    const at = byX ? rest(Math.abs(free.x0 - ax) > Math.abs(free.x1 - ax) ? free.x0 : free.x1, 'x') : rest(Math.abs(free.y0 - ay) > Math.abs(free.y1 - ay) ? free.y0 : free.y1, 'y');
+    const k = byX ? Math.abs(at - ax) / w0 : Math.abs(at - ay) / h0; if (!(k > 0)) return { box: free, lines: [] };
     const w = w0 * k, hh = h0 * k, left = sx ? free.x1 - ax <= ax - free.x0 : false, up = sy ? free.y1 - ay <= ay - free.y0 : false, [cx, cy] = mids(start);
-    const x0 = !sx ? cx - w / 2 : left ? ax - w : ax, y0 = !sy ? cy - hh / 2 : up ? ay - hh : ay; return { x0, y0, x1: x0 + w, y1: y0 + hh };
+    const x0 = !sx ? cx - w / 2 : left ? ax - w : ax, y0 = !sy ? cy - hh / 2 : up ? ay - hh : ay; return done({ x0, y0, x1: x0 + w, y1: y0 + hh });
   }
-  const b = { ...free }; if (h.includes('w')) b.x0 = on(b.x0); if (h.includes('e')) b.x1 = on(b.x1); if (h.includes('n')) b.y0 = on(b.y0); if (h.includes('s')) b.y1 = on(b.y1);
-  return (sx && !(b.x1 > b.x0)) || (sy && !(b.y1 > b.y0)) ? free : b;
+  const b = { ...free }; if (h.includes('w')) b.x0 = rest(b.x0, 'x'); if (h.includes('e')) b.x1 = rest(b.x1, 'x'); if (h.includes('n')) b.y0 = rest(b.y0, 'y'); if (h.includes('s')) b.y1 = rest(b.y1, 'y');
+  return (sx && !(b.x1 > b.x0)) || (sy && !(b.y1 > b.y0)) ? { box: free, lines: [] } : done(b);
+}
+/** resizeTo() with the grid alone. */
+export const resizeOnGrid = (start, h, pt, o = {}) => resizeTo(start, h, pt, o).box;
+
+/**
+ * Where drawing near `w` lands: the crossing of two guides, else the nearest of `points` (corners, middles, ends), else a guide in one
+ * direction, and the grid for what is left. Returns { at: [x, y], mark, lines }: `mark` when it is a point worth showing, `lines` the guides met.
+ */
+export function snapPoint(w, { tol, guides = [], points = [], grid = 0 }) {
+  const on = ['x', 'y'].map((axis, i) => nearest(guides.filter((g) => g.axis === axis).map((g) => g.pos), w[i], tol)), lines = on.map((at, i) => ({ axis: 'xy'[i], at })).filter((l) => l.at !== null); if (lines.length === 2) return { at: on, mark: true, lines };
+  let best = null, d = tol; for (const q of points) { const e = Math.hypot(q[0] - w[0], q[1] - w[1]); if (e <= d) { d = e; best = q; } } if (best) return { at: [best[0], best[1]], mark: true, lines: [] };
+  return { at: on.map((v, i) => (v !== null ? v : grid > 0 ? Math.round(w[i] / grid) * grid : w[i])), mark: false, lines };
 }
 
 /**

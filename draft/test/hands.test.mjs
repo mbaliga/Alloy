@@ -1,0 +1,83 @@
+// What the page does with fingers, keys and fields (see page.mjs): picking several, guides, sizes typed over dimensions, styles for many layers,
+// pages that were left, cards and the keyboard's place.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openPage, makeStores, shelf } from './page.mjs';
+
+const TOUCH = { pointerType: 'touch' }, near = (a, b, d = 1e-6, m = '') => assert.ok(Math.abs(a - b) <= d, `${m} ${a} is not ${b}`), PHONE = { coarse: true, w: 390, h: 844 };
+async function at(o = {}) { const p = await openPage(o); p.S.cam = { x: 0, y: 0, z: 4 }; if (!o.snap) p.app.change([{ op: 'set_grid', snap: false }], { quiet: true }); return p; }
+const add = (p, o) => p.app.change([{ op: 'add_shape', page: p.S.page, kind: 'rect', fill: { color: '#c9ced4', opacity: 1 }, ...o }], { quiet: true }).steps[0].op.id, rect = (p, x = 20, y = 30, w = 20, h = 20, o = {}) => add(p, { x, y, w, h, ...o });
+const pick = (p, ...ids) => { p.S.sel = new Set(ids); }, clean = (p) => { assert.deepEqual(p.errors.map((e) => e.stack), []); p.close(); };
+/** Type in a field and press Enter, as a browser does it: the change is told when the field is left. */
+const type = (p, q, text) => { const f = p.$(q); f.focus(); if (text !== undefined) f.value = text; p.key('Enter'); p.fire(f, 'change'); if (p.doc.activeElement === f) f.blur(); };
+const ink = { color: '#000000', width: 0.25, opacity: 1 };
+
+test('fingers pick several shapes: a tap adds or takes away, until Done', async () => {
+  const p = await at(PHONE), [a, b, c] = [rect(p, 10, 40), rect(p, 40, 40), rect(p, 70, 40)]; pick(p); p.tap([15, 45], TOUCH); assert.deepEqual([...p.S.sel], [a]); const b1 = p.$('#selrow [data-action=several]'); assert.ok(b1, 'the row offers it on a touch screen'); p.click(b1); assert.equal(p.S.several, true); assert.equal(p.$('#scope').hidden, false); assert.equal(p.text('#scope-n'), '1 picked'); assert.equal(p.text('#scope button'), 'Done');
+  p.tap([45, 45], TOUCH); p.tap([75, 45], TOUCH); assert.deepEqual([...p.S.sel], [a, b, c]); p.tap([45, 45], TOUCH); assert.deepEqual([...p.S.sel], [a, c]); p.tap([15, 120], TOUCH); assert.equal(p.S.sel.size, 2, 'a tap beside them lets nothing go'); assert.equal(p.text('#scope-n'), '2 picked');
+  p.drag([45, 45], [45, 60], TOUCH); near(p.S.cam.y, -15, 1e-6, 'a drag on what is not picked moves the page'); p.S.cam = { x: 0, y: 0, z: 4 }; p.drag([15, 45], [15, 55], TOUCH); assert.deepEqual([...p.nodes()].map((n) => n.y), [50, 40, 50], 'and on what is picked moves all of it');
+  p.app.runAction('group'); assert.equal(p.S.several, false, 'done with the first thing that is done to them'); assert.equal(p.nodes().length, 2); assert.equal(p.$('#scope').hidden, true); clean(p);
+  const m = await at(PHONE), x = rect(m, 10, 40); rect(m, 40, 40); m.press('down', [15, 45], TOUCH); await m.sleep(600); const it = m.$('#cmenu [data-action=several]'); assert.ok(it, 'and so does the menu'); m.press('up', [15, 45], TOUCH); m.fire(it, 'pointerdown', TOUCH); m.fire(it, 'pointerup', TOUCH); m.click(it); m.tap([45, 45], TOUCH); assert.equal(m.S.sel.size, 2); m.click('#scope button'); assert.equal(m.S.several, false); assert.equal(m.S.sel.size, 2, 'what was picked stays picked'); assert.ok(x); clean(m);
+});
+test('the Layers list has a tick for each layer while several are picked', async () => {
+  const p = await at(PHONE), [a, b] = [rect(p, 10), rect(p, 40)]; pick(p); p.click('#layersb'); p.click('#lpick'); assert.equal(p.$('#lpick').getAttribute('aria-pressed'), 'true'); assert.ok(p.$('#ltree').classList.contains('picking')); for (const id of [a, b]) p.click(p.$(`#ltree [data-id="${id}"]`)); assert.equal(p.S.sel.size, 2); p.click(p.$(`#ltree [data-id="${a}"]`)); assert.deepEqual([...p.S.sel], [b]); assert.ok(p.$(`#ltree [data-id="${b}"] .ltick`)); p.click('#lpick'); p.click(p.$(`#ltree [data-id="${a}"]`)); assert.deepEqual([...p.S.sel], [a]); clean(p);
+});
+
+test('a guide is met before the grid, while drawing and while sizing', async () => {
+  const p = await at({ snap: true }); p.app.change([{ op: 'set_grid', size: 10, snap: true }, { op: 'add_guide', page: p.S.page, axis: 'x', pos: 53.7 }, { op: 'add_guide', page: p.S.page, axis: 'y', pos: 61.3 }], { quiet: true }); p.app.setTool('rect'); p.drag([54.2, 60.8], [91, 99]); let n = p.nodes()[0]; near(n.x, 53.7); near(n.y, 61.3); near(n.x + n.w, 90); near(n.y + n.h, 100);
+  p.app.change([{ op: 'add_guide', page: p.S.page, axis: 'x', pos: 117.3 }], { quiet: true }); pick(p, n.id); p.drag([90, (n.y + 100) / 2], [117.9, 80]); n = p.nodes()[0]; near(n.x + n.w, 117.3); assert.equal(p.S.snapLines.length, 0); clean(p);
+});
+test('a thin drag makes a thin shape; only a tap gives the size used last', async () => {
+  const p = await at({ snap: true }); p.app.change([{ op: 'set_grid', size: 5, snap: true }], { quiet: true }); p.S.cam = { x: 0, y: 0, z: 1 }; p.app.setTool('rect'); p.drag([20, 100], [220, 103]); let n = p.nodes()[0]; near(n.w, 200); assert.ok(n.h > 0.5 && n.h <= 5, `${n.h} high`); p.app.setTool('rect'); p.tap([300, 300]); n = p.nodes()[1]; near(n.w, 200); clean(p);
+});
+
+test('Enter in a size that was not changed changes nothing; a typed one is taken exactly', async () => {
+  const p = await at(), id = rect(p, 0, 0, 100 / 3, 20); pick(p, id); p.app.runAction('size'); const was = p.app.toFile(); for (const q of ['#bx-w', '#bx-x', '#bx-h', '#bx-rad', '#bx-fillop']) type(p, q); assert.equal(p.app.toFile(), was); type(p, '#bx-w', '33,5'); near(p.nodes()[0].w, 33.5); assert.equal(p.$('#bx-w').value, '33.5'); p.$('#bx-w').focus(); p.$('#bx-w').value = '99'; p.key('Escape'); near(p.nodes()[0].w, 33.5, 1e-9, 'Esc puts it back');
+  const l = add(p, { kind: 'path', anchors: [{ x: 0, y: 60 }, { x: 1000 / 3, y: 60 }], closed: false, fill: undefined, stroke: ink }); pick(p, l); p.app.runAction('size'); type(p, '#bx-ang', '30'); let a = p.nodes()[1].anchors; near(Math.hypot(a[1].x - a[0].x, a[1].y - a[0].y), 1000 / 3, 1e-9); type(p, '#bx-len', '50'); a = p.nodes()[1].anchors; near(Math.atan2(a[0].y - a[1].y, a[1].x - a[0].x) * 180 / Math.PI, 30, 1e-9); type(p, '#bx-len', '1,500'); assert.match(p.text('#note'), /1\.5/, 'how it was read is said'); clean(p);
+});
+test('a size that a dimension holds is changed through it; one that follows a parameter says so', async () => {
+  const p = await at(), id = rect(p, 20, 30, 40, 20); p.app.change([{ op: 'add_constraint', page: p.S.page, type: 'distance', refs: [`${id}:nw`, `${id}:ne`], axis: 'x', dim: { off: 5 } }], { quiet: true }); pick(p, id); p.app.runAction('size'); type(p, '#bx-w', '60'); near(p.nodes()[0].w, 60); near(p.page().constraints[0].value, 60); type(p, '#bx-h', '25'); near(p.nodes()[0].h, 25);
+  p.app.change([{ op: 'set_param', name: 'w', expr: '70' }, { op: 'set_constraint', page: p.S.page, id: p.page().constraints[0].id, expr: 'w' }], { quiet: true }); type(p, '#bx-w', '90'); near(p.nodes()[0].w, 70); assert.equal(p.$('#bx-w').value, '70', 'the field shows what is so'); assert.match(p.text('#note'), /follows w/); p.click(p.button('Change the dimension', '#note')); assert.equal(p.$('#dpop').hidden, false); assert.equal(p.$('#dp-val').value, 'w'); clean(p);
+});
+test('the dimension card reads a plain number in the drawing\'s unit, and says which unit parameters are in', async () => {
+  const p = await at(), id = rect(p, 20, 30, 40, 20); p.app.change([{ op: 'set_param', name: 'w', expr: '10' }], { quiet: true }); pick(p, id); p.app.runAction('dimension'); assert.equal(p.$('#dpop').hidden, false); p.app.change([{ op: 'set_units', units: 'in' }], { quiet: true }); assert.equal(p.$('#dp-u').hidden, false); assert.equal(p.text('#dp-u'), 'Parameters are in millimetres.'); const f = p.$('#dp-val'); f.focus(); p.key('Enter'); near(p.nodes()[0].w, 40, 1e-9, 'untouched, it stays exact'); f.value = '2'; p.key('Enter'); near(p.nodes()[0].w, 50.8); clean(p);
+});
+
+test('the card of many layers shows what they share, and changes all of them', async () => {
+  const p = await at(), a = rect(p, 10, 30, 20, 20, { stroke: ink }), b = rect(p, 50, 30, 20, 20, { stroke: { ...ink, width: 1 }, fill: { color: '#ff0000', opacity: 1 } }), t = add(p, { kind: 'text', x: 10, y: 80, w: 20, h: 5, size: 4, text: 'Hi' }); pick(p, a, b); assert.ok(p.app.runAction('style')); assert.equal(p.$('#boxcard').hidden, false); assert.equal(p.text('#bx-t'), '2 layers'); assert.equal(p.$('#bx-fillhex').value, ''); assert.equal(p.$('#bx-fillhex').placeholder, 'Mixed'); assert.equal(p.$('#bx-sw').placeholder, 'Mixed'); assert.equal(p.$('#bx-strokehex').value, '#000000');
+  type(p, '#bx-sw', '0.5'); assert.deepEqual([...p.nodes()].slice(0, 2).map((n) => [n.stroke.width, n.fill.color]), [[0.5, '#c9ced4'], [0.5, '#ff0000']]); p.$('#bx-dash').value = 'dashed'; p.fire(p.$('#bx-dash'), 'change'); assert.ok([...p.nodes()].slice(0, 2).every((n) => n.stroke.dash.length === 2)); assert.equal(p.$('#bx-dash').value, 'dashed'); type(p, '#bx-w', '120'); near(p.nodes()[1].x + p.nodes()[1].w, 130); near(p.nodes()[0].w, 40);
+  p.app.runAction('group'); p.app.runAction('style'); assert.equal(p.$('#bx-style').hidden, false, 'a group too'); type(p, '#bx-fillhex', 'teal'); assert.ok(p.nodes().find((n) => n.children).children.every((n) => n.fill.color === '#008080')); p.click('#bx-strokeon'); assert.ok(p.nodes().find((n) => n.children).children.every((n) => !n.stroke)); p.app.undo(); assert.ok(p.nodes().find((n) => n.children).children.every((n) => n.stroke), 'in one step'); assert.ok(t); clean(p);
+});
+test('a rectangle can be trimmed, and a double tap offers to make a path of it', async () => {
+  const p = await at(), r = rect(p, 20, 30, 40, 20); add(p, { kind: 'path', anchors: [{ x: 40, y: 20 }, { x: 40, y: 60 }], closed: false, fill: undefined, stroke: ink }); p.app.setTool('trim'); p.tap([50, 30]); const n = p.nodes()[0]; assert.equal(n.type, 'path'); assert.equal(n.closed, false); assert.equal(n.id, r); p.app.undo(); assert.equal(p.nodes()[0].type, 'rect', 'one step');
+  p.app.setTool('select'); p.tap([30, 40]); p.tap([30, 40]); assert.match(p.text('#note'), /sizes, not points/); p.click(p.button('Turn into a path', '#note')); assert.equal(p.nodes()[0].type, 'path'); assert.equal(p.S.edit, r, 'and its points are there to move'); clean(p);
+});
+
+test('undo goes to the page it changed', async () => {
+  const p = await at(), first = p.S.page; rect(p); p.app.runAction('page-add'); assert.notEqual(p.S.page, first); rect(p, 50); p.app.undo(); assert.notEqual(p.S.page, first); p.S.page = first; p.app.undo(); assert.equal(p.S.doc.pages.length, 1); p.app.redo(); const second = p.S.doc.pages[1].id; assert.equal(p.S.page, second); p.app.change([{ op: 'move_nodes', page: first, ids: [p.S.doc.pages[0].nodes[0].id], dx: 5, dy: 0 }], { quiet: true }); p.app.undo(); assert.equal(p.S.page, first); assert.match(p.text('#note'), /on Page 1/); clean(p);
+});
+test('the text being typed stays over its place when the view moves', async () => {
+  const p = await at(); p.app.setTool('text'); p.tap([40, 40]); const ted = p.$('#ted'); assert.equal(ted.hidden, false); ted.value = 'Hole'; await p.sleep(20); const x = parseFloat(ted.style.left); near(x, 22 + 160, 1); p.S.cam = { x: 10, y: 0, z: 8 }; p.app.zoomFit(); p.S.cam = { x: 10, y: 0, z: 8 }; await p.sleep(20); near(parseFloat(ted.style.left), 22 + 240, 1); ted.blur(); near(p.nodes()[0].x, 40, 0.5); clean(p);
+});
+test('the keyboard keeps its place: in the row, in the card it opened, and on the drawing', async () => {
+  const p = await at(), id = rect(p); pick(p, id); p.app.setTool('select'); p.key('Tab'); const dup = p.$('#selrow [data-action=duplicate]'); dup.focus(); p.click(dup, 0); assert.equal(p.nodes().length, 2); assert.equal(p.doc.activeElement.dataset.action, 'duplicate'); assert.ok(p.doc.activeElement.isConnected); const bin = p.$('#selrow [data-action=delete]'); bin.focus(); p.click(bin, 0); assert.equal(p.doc.activeElement, p.$('#cv'), 'with nothing picked the drawing has it');
+  p.$('#set').focus(); p.key('Enter'); p.click('#set', 0); assert.ok(p.$('#sheet').contains(p.doc.activeElement), 'a card opened with a key takes it'); p.key('Escape'); assert.equal(p.$('#sheet').hidden, true); assert.equal(p.doc.activeElement, p.$('#set'), 'and gives it back');
+  assert.equal(p.$('#cv').getAttribute('tabindex'), '0'); p.$('#cv').focus(); p.key('o', { code: 'KeyO' }); p.key('Enter'); const n = p.nodes().at(-1); assert.equal(n.type, 'ellipse'); assert.equal(p.S.tool, 'select'); const x = n.x; p.key('ArrowRight'); near(p.nodes().at(-1).x, x + 1); clean(p);
+});
+
+test('a parameter\'s name is not taken twice without a word', async () => {
+  const p = await at(); p.click('#paramsb'); const put = (n, v) => { p.$('#pn-new').value = n; p.$('#pe-new').value = v; p.click(p.$('#params [data-act=p-add]')); }; put('w', '40'); put('w', '90'); assert.equal(p.S.doc.params.length, 1); assert.equal(p.S.doc.params[0].expr, '40'); assert.match(p.text('#note'), /already/); clean(p);
+});
+test('two drawings taken in turns leave one of each in Recent drawings', async () => {
+  const stores = makeStores(), p = await at({ stores }); rect(p); p.click('#pn'); p.click(p.button('New', '#files')); await p.sleep(100); rect(p, 90); for (let i = 0; i < 4; i++) { rect(p, 30 + i * 9); p.click('#pn'); await p.sleep(60); const other = p.$('#f-list').querySelectorAll('.open'); p.click(other[0]); await p.sleep(150); } assert.equal(shelf(stores).length, 2, shelf(stores).join()); clean(p);
+});
+test('the steps of an answer land on the page that was asked about', async () => {
+  const p = await at({}), first = p.S.page, id = rect(p); let go = null; p.g.fetch = () => new Promise((r) => { go = () => r({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ content: [{ type: 'text', text: JSON.stringify({ explanation: 'Wider.', ops: [{ op: 'set_box', id, x: 20, y: 30, w: 60, h: 20 }] }) }], stop_reason: 'end_turn' }), text: async () => '' }); }); p.stores.ls.set('alloy.draft.ai', JSON.stringify({ provider: 'anthropic', key: 'k', model: 'm', base: '' }));
+  p.click('#askb'); p.$('#askin').value = 'wider'; p.key('Enter'); await p.sleep(20); assert.ok(go, 'the model is asked'); p.app.change([{ op: 'add_page' }], { quiet: true }); p.S.page = p.S.doc.pages[1].id; go(); await p.sleep(60); assert.equal(p.S.page, first, 'and it is shown'); near(p.S.doc.pages[0].nodes[0].w, 60); clean(p);
+});
+test('a card opened with nothing picked leaves the drawing in sight, and gives the view back', async () => {
+  const p = await at({ w: 1280, h: 720 }); rect(p, 200, 60, 60, 30); pick(p); p.app.setTool('select'); const was = { ...p.S.cam }, right = () => p.spot([260, 0]).clientX; assert.ok(right() > 1280 - 24 - 48 - 320); p.click('#paramsb'); assert.ok(right() <= 1280 - 24 - 48 - 320, `${right()}`); p.click('#paramsb'); assert.deepEqual({ ...p.S.cam }, was); clean(p);
+});
+test('the colour tags are one row, and the menu keeps rare things behind a name', async () => {
+  const p = await at(PHONE), id = rect(p); pick(p, id); p.fire(p.$('#cv'), 'contextmenu', p.spot([30, 40])); const m = p.$('#cmenu'), open = m.querySelectorAll('button').filter((b) => b.getAttribute('role') && !b.closest('.mbox')); assert.equal(m.querySelectorAll('.mtags button').length, 8); assert.ok(open.length <= 12, `${open.length} stand open: ${open.map((b) => b.textContent).join()}`); assert.ok(m.querySelector('.mbox [data-action=to-path]')); assert.ok(m.querySelector('.mbox [data-action=lock]')); clean(p);
+});
