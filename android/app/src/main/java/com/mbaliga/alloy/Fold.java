@@ -23,6 +23,10 @@ final class Fold extends LinearLayout {
         arrow = look.icon(R.drawable.ic_chevron_right, look.ink);
         arrow.setBounds(0, 0, look.dp(18), look.dp(18));
         head.setCompoundDrawables(null, null, arrow, null);
+        // A line of the page like its headings, not one more box.
+        head.setBackground(look.tappable(0, Look.CONTROL));
+        head.setPadding(0, look.dp(6), 0, look.dp(6));
+        head.setTextSize(Look.NAME);
         head.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         addView(head, new LayoutParams(-1, -2));
         inside = new LinearLayout(context);

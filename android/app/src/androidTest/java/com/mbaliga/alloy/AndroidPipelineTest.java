@@ -1352,7 +1352,7 @@ public final class AndroidPipelineTest {
         Assert.assertNotNull(plate);
         Assert.assertFalse(plate.serviceDue);
         Assert.assertFalse(plate.serviceHistoryConfirmed);
-        Assert.assertEquals("Service history not recorded", plate.serviceLabel());
+        Assert.assertEquals("No service noted yet", plate.serviceLabel());
         inventory.markServiced(plate);
         InventoryStore.Item reloaded = null;
         for (InventoryStore.Item item : new InventoryStore(inventoryPreferences).items()) if ("pei-plate".equals(item.id)) reloaded = item;
@@ -1558,12 +1558,12 @@ public final class AndroidPipelineTest {
                 false, "Inspect", now, now + 7L * 24L * 60L * 60L * 1000L, 30, false);
         Assert.assertTrue(soon.serviceSoon());
         Assert.assertTrue(soon.needsServiceAttention());
-        Assert.assertEquals("SERVICE SOON", soon.statusLabel());
+        Assert.assertEquals("Service soon", soon.statusLabel());
 
         InventoryStore.Item overdue = new InventoryStore.Item("overdue", "Plate", "Build surface", "each", 1, 0,
                 false, "Clean", now - 60L * 24L * 60L * 60L * 1000L, now - 1L, 30, false);
         Assert.assertTrue(overdue.serviceOverdue());
-        Assert.assertEquals("SERVICE OVERDUE", overdue.statusLabel());
+        Assert.assertEquals("Service overdue", overdue.statusLabel());
     }
 
     @Test

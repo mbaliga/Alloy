@@ -30,6 +30,16 @@ class CapabilityCatalogValidationTests(unittest.TestCase):
     def test_current_catalog_is_a_valid_fail_closed_initial_cohort(self):
         self.validate(self.current_catalog())
 
+    def test_the_line_on_the_page_agrees_with_the_source(self):
+        for material, change, expected in (("abs", {"fit": "good"}, "only where the source says ideal"), ("pla", {"fit": "care"}, "only where the source says ideal"),
+                                           ("abs", {"fit": "unknown"}, "only where the source advises against it"), ("tpu", {"plain": "From any feeder"}, "stays out of the AMS lite"),
+                                           ("pla", {"fit": "fine"}, "unknown fit"), ("pla", {"plain": "Exact route qualification is required"}, "not a short plain line"),
+                                           ("pla", {"plain": ""}, "non-empty text")):
+            value = self.current_catalog()
+            next(each for each in value["printers"][0]["materials"] if each["id"] == material).update(change)
+            with self.subTest(change):
+                self.assert_rejected(value, expected)
+
     def test_rejects_non_official_capability_source(self):
         value = self.current_catalog()
         value["printers"][0]["source_url"] = "https://example.test/a1-mini"

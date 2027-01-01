@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.io.File;
@@ -95,6 +96,12 @@ public final class LookCheck {
             refresh.invoke(activity);
             screen(theme, "main-sliced");
         }
+        LearningCatalog guide = LearningCatalog.load(activity.getAssets());
+        pressed("showLearnArticles", new Class<?>[]{java.util.List.class, String.class}, theme, "learn-start", guide.ofKind("start"), "Start here");
+        pressed("showTroubleshooting", new Class<?>[]{LearningCatalog.class}, theme, "learn-trouble", guide);
+        pressed("showInventoryItem", new Class<?>[]{InventoryStore.Item.class}, theme, "inventory-item", ((InventoryStore) field("inventoryStore")).items().get(9));
+        pressed("forgetPrinter", new Class<?>[]{AlertDialog.class}, theme, "forget-printer", (Object) null);
+        opened += 4;
         for (String id : new String[]{"materials", "supports", "layers", "orientation", "hard-stop", "connection", "model"}) {
             View diagram = new LearningIllustrationView(activity, new Look(activity), id, id);
             lay(diagram, dp(320), dp(144));
@@ -111,7 +118,24 @@ public final class LookCheck {
         screen(theme, "main-after-the-theme-changed");
         if (field("model") != before || field("slice") == null) FAULTS.add("the theme changed, and the model or its slice is gone");
         Resources.night = night;
-        return opened + 1;
+        activity.onConfigurationChanged(activity.getResources().getConfiguration());
+        Method more = MainActivity.class.getDeclaredMethod("createPlate");
+        more.setAccessible(true);
+        more.invoke(activity);
+        settle();
+        screen(theme, "main-empty");
+        // On a low stage the line above it says so alone.
+        if (Resources.heightDp >= 740 && Resources.fontScale == 1 && !shown(activity.content, "Nothing on this plate")) FAULTS.add(page + ": an empty plate does not say what to do");
+        return opened + 2;
+    }
+
+    private static void pressed(String method, Class<?>[] types, String theme, String name, Object... values) throws Exception {
+        Method open = MainActivity.class.getDeclaredMethod(method, types);
+        open.setAccessible(true);
+        Dialog.OPENED.clear();
+        open.invoke(activity, values);
+        settle();
+        for (Dialog dialog : new ArrayList<>(Dialog.OPENED)) { dialog(dialog, theme, name); dialog.dismiss(); }
     }
 
     private static void screen(String theme, String name) throws Exception {
@@ -131,10 +155,30 @@ public final class LookCheck {
             draw(content, width, height, theme, name, 0);
             return;
         }
-        int width = dp(Resources.widthDp - 32), most = dp(Resources.heightDp - 48 - 32 - 52);
-        content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(most, View.MeasureSpec.AT_MOST));
+        // The platform gives a window most of an upright screen and two thirds of one that lies on its side.
+        int width = dp(Resources.widthDp * (Resources.widthDp < Resources.heightDp ? 0.95f : 0.65f) - 32), most = dp(Resources.heightDp - 48 - 32), below = 0;
+        View bar = dialog instanceof AlertDialog ? ((AlertDialog) dialog).bar : null;
+        if (bar != null) {
+            bar.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), 0);
+            bar.layout(0, 0, width, below = bar.getMeasuredHeight());
+        }
+        content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(most - below, View.MeasureSpec.AT_MOST));
         content.layout(0, 0, width, content.getMeasuredHeight());
-        draw(content, width, content.getMeasuredHeight(), theme, name, activity.getColor(R.color.look_panel));
+        LinearLayout window = new LinearLayout(activity);
+        window.setOrientation(LinearLayout.VERTICAL);
+        window.addView(new Shown(content), new LinearLayout.LayoutParams(-1, content.getMeasuredHeight()));
+        if (bar != null) window.addView(new Shown(bar), new LinearLayout.LayoutParams(-1, below));
+        lay(window, width, content.getMeasuredHeight() + below);
+        draw(window, width, content.getMeasuredHeight() + below, theme, name, activity.getColor(R.color.look_panel));
+        walk(content, activity.getColor(R.color.look_panel));
+        if (bar != null) walk(bar, activity.getColor(R.color.look_panel));
+    }
+
+    /** Draws something that has its place in a window already. */
+    private static final class Shown extends View {
+        final View view;
+        Shown(View view) { super(view.getContext()); this.view = view; }
+        @Override protected void onDraw(Canvas c) { view.draw(c); }
     }
 
     private static void lay(View view, int width, int height) {
@@ -181,6 +225,13 @@ public final class LookCheck {
         if (view instanceof TextView) all.append(((TextView) view).getText()).append(((TextView) view).getHint());
         if (view instanceof ViewGroup) for (int index = 0; index < ((ViewGroup) view).getChildCount(); index++) all.append(words(((ViewGroup) view).getChildAt(index)));
         return all.toString();
+    }
+
+    private static boolean shown(View view, String text) {
+        if (view.getVisibility() != View.VISIBLE) return false;
+        if (view instanceof TextView && ((TextView) view).getText().toString().equals(text)) return true;
+        if (view instanceof ViewGroup) for (int index = 0; index < ((ViewGroup) view).getChildCount(); index++) if (shown(((ViewGroup) view).getChildAt(index), text)) return true;
+        return false;
     }
 
     private static double contrast(int one, int other) {

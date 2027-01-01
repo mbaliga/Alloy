@@ -16,7 +16,7 @@ public final class PrintPlanEstimateTest {
                 "native", false, 120f, Slicer.Result.PRINT_TIME_SOURCE_ESTIMATED, 0f);
         PrintPlanEstimate estimate = PrintPlanEstimate.from(slice, config);
         Assert.assertEquals(3.03f, estimate.approximateReportedFilamentGrams, 0.02f);
-        Assert.assertEquals("FILAMENT", estimate.filamentScope);
+        Assert.assertEquals("Filament", estimate.filamentScope);
         Assert.assertEquals("Off", estimate.supportMaterial);
         Assert.assertEquals("2m 00s  ·  an estimate", estimate.time);
     }
@@ -38,7 +38,7 @@ public final class PrintPlanEstimateTest {
         PrintPlanEstimate estimate = PrintPlanEstimate.from(slice, config);
         Assert.assertEquals(0f, estimate.approximateReportedFilamentGrams, 0f);
         Assert.assertTrue(estimate.supportMaterial.equals("Part of the filament above"));
-        Assert.assertEquals("FILAMENT, WITH SUPPORTS", estimate.filamentScope);
+        Assert.assertEquals("Filament, with supports", estimate.filamentScope);
         Assert.assertTrue(estimate.primePurgeCleaning.startsWith("Not counted"));
         Assert.assertTrue(estimate.primePurgeCleaning.contains("at the start and for cleaning"));
         Assert.assertEquals("Time not known", estimate.time);
@@ -72,6 +72,6 @@ public final class PrintPlanEstimateTest {
         PrintPlanEstimate estimate = PrintPlanEstimate.from(slice, config);
 
         Assert.assertTrue(estimate.supportMaterial.startsWith("20.0 mm"));
-        Assert.assertEquals("FILAMENT, WITH SUPPORTS", estimate.filamentScope);
+        Assert.assertEquals("Filament, with supports", estimate.filamentScope);
     }
 }

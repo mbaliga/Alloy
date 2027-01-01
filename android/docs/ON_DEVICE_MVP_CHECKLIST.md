@@ -155,7 +155,7 @@ Expected: learning is readable offline and is never a gate-bypass path.
   PC, PA/Nylon, PET, Bambu PLA-CF, PETG-CF, other CF/GF-filled polymers,
   BVOH, PP, POM, HIPS, Bambu PAHT-CF, PLA Glow, PET-CF, PA6-CF, TPU 95A and
   TPE. Every row marked not recommended for A1 Mini must say **Track only**,
-  and unrated rows must remain explicitly review-required; none may create
+  and rows that the printer's own list leaves out must say so; none may create
   default reorder alerts. Every unmeasured built-in quantity should read
   **Not recorded**, not zero, stocked, or loaded;
   unknown quantities must not generate reorder alerts or display an empty

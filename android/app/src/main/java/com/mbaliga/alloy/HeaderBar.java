@@ -26,11 +26,19 @@ final class HeaderBar extends LinearLayout {
         LinearLayout words = new LinearLayout(context);
         words.setOrientation(VERTICAL);
         words.setPadding(look.dp(10), 0, look.dp(4), 0);
-        TextView app = look.mark("Alloy Slicer");
-        app.setSingleLine(true);
-        app.setEllipsize(TextUtils.TruncateAt.END);
-        words.addView(app);
-        name = look.title("", 15);
+        // The family in the accent, the product beside it.
+        LinearLayout brand = new LinearLayout(context);
+        TextView family = look.mark("Alloy"), product = look.mark("Slicer");
+        family.setTextColor(look.accent);
+        product.setPadding(look.dp(7), 0, 0, 0);
+        for (TextView each : new TextView[]{family, product}) {
+            each.setSingleLine(true);
+            each.setEllipsize(TextUtils.TruncateAt.END);
+        }
+        brand.addView(family, new LayoutParams(-2, -2));
+        brand.addView(product, new LayoutParams(0, -2, 1));
+        words.addView(brand, new LayoutParams(-1, -2));
+        name = look.title("", Look.NAME);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
         Look.heading(name);

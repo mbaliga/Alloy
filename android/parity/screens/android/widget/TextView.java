@@ -43,6 +43,8 @@ public class TextView extends android.view.View {
 
     /** Room beside the text that belongs to the control, like the box of a check box. */
     protected int beside() { return 0; }
+    /** The same at the end of the text, like a switch. */
+    protected int after() { return 0; }
     protected boolean scrollsItsText() { return false; }
 
     private float letter() { return size * getResources().getDisplayMetrics().scaledDensity; }
@@ -72,7 +74,7 @@ public class TextView extends android.view.View {
         paint.setTypeface(face);
         paint.setTextSize(letter());
         paint.setColor(text.length() == 0 ? hintColor : getCurrentTextColor());
-        int left = getPaddingLeft() + wideOf(0) + beside(), right = getMeasuredWidth() - getPaddingRight() - wideOf(2);
+        int left = getPaddingLeft() + wideOf(0) + beside(), right = getMeasuredWidth() - getPaddingRight() - wideOf(2) - after();
         int top = getPaddingTop() + highOf(1), bottom = getMeasuredHeight() - getPaddingBottom() - highOf(3);
         float line = letter() * 1.17f * lineTimes + lineExtra, all = Math.min(broken.size(), maxLines) * line;
         float y = (gravity & 0x70) == android.view.Gravity.CENTER_VERTICAL ? top + Math.max(0, (bottom - top - all) / 2) : (gravity & 0x70) == android.view.Gravity.BOTTOM ? bottom - all : top;
@@ -116,7 +118,7 @@ public class TextView extends android.view.View {
         String shown = (text.length() == 0 ? hint : text).toString();
         if (capitals) shown = shown.toUpperCase(java.util.Locale.ROOT);
         broken.clear();
-        int across = getPaddingLeft() + getPaddingRight() + beside() + wideOf(0) + wideOf(2);
+        int across = getPaddingLeft() + getPaddingRight() + beside() + after() + wideOf(0) + wideOf(2);
         int mode = MeasureSpec.getMode(w), most = mode == MeasureSpec.UNSPECIFIED ? Integer.MAX_VALUE : MeasureSpec.getSize(w);
         if (mode != MeasureSpec.EXACTLY) most = Math.min(most, maxWidth);
         float room = Math.max(0, most - across), widest = 0;

@@ -176,6 +176,13 @@ public final class ArcNavigationBar extends FrameLayout {
         canvas.drawTextOnPath(shown, band, Math.max(0f, (length - step.measureText(shown)) / 2f), (step.descent() + step.ascent()) / -2f, step);
     }
 
+    /** Broken at the space that leaves both halves about as long. */
+    static String[] inTwo(String words) {
+        int best = -1;
+        for (int at = words.indexOf(' '); at > 0; at = words.indexOf(' ', at + 1)) if (best < 0 || Math.abs(2 * at - words.length()) < Math.abs(2 * best - words.length())) best = at;
+        return best < 0 ? new String[]{words, ""} : new String[]{words.substring(0, best), words.substring(best + 1)};
+    }
+
     private void drawFlat(Canvas canvas) {
         int high = getHeight(), step = context.getWidth();
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -184,10 +191,18 @@ public final class ArcNavigationBar extends FrameLayout {
         paint.setColor(ready ? look.accent : look.control);
         canvas.drawRoundRect(new RectF(look.dp(6), look.dp(6), step - look.dp(2), high - look.dp(6)), look.dp(Look.CONTROL), look.dp(Look.CONTROL), paint);
         String shown = displayedContextLabel();
+        String[] lines = {shown};
         Paint words = words(ready ? look.onAccent : look.ink, 13f, shown, high * 0.4f, step - look.dp(20));
+        if (words.getTextSize() < 11f * getResources().getDisplayMetrics().scaledDensity && shown.indexOf(' ') > 0) {
+            // Two lines that can be read rather than one that cannot.
+            lines = inTwo(shown);
+            String longer = lines[0].length() > lines[1].length() ? lines[0] : lines[1];
+            words = words(ready ? look.onAccent : look.ink, 12f, longer, high * 0.27f, step - look.dp(16));
+        }
         words.setTypeface(Typeface.DEFAULT_BOLD);
         words.setTextAlign(Paint.Align.CENTER);
-        canvas.drawText(shown, (look.dp(6) + step - look.dp(2)) / 2f, high / 2f - (words.descent() + words.ascent()) / 2f, words);
+        float line = words.descent() - words.ascent(), y = high / 2f - line * lines.length / 2f - words.ascent();
+        for (String each : lines) { canvas.drawText(each, (look.dp(6) + step - look.dp(2)) / 2f, y, words); y += line; }
         for (int i = 0; i < destinations.length; i++)
             drawDestination(canvas, i, destinations[i].getLeft() + destinations[i].getWidth() / 2f, high / 2f, high, destinations[i].getWidth());
     }
@@ -233,7 +248,7 @@ public final class ArcNavigationBar extends FrameLayout {
         int beside = flat ? GONE : VISIBLE;
         if (search.getVisibility() != beside) { search.setVisibility(beside); alerts.setVisibility(beside); }
         if (flat) {
-            int place = Math.min(look.dp(64), (getWidth() - look.dp(68)) / destinations.length), start = getWidth() - place * destinations.length - look.dp(4);
+            int place = Math.min(look.dp(58), (getWidth() - look.dp(68)) / destinations.length), start = getWidth() - place * destinations.length - look.dp(4);
             context.layout(0, 0, start, getHeight());
             for (int i = 0; i < destinations.length; i++) destinations[i].layout(start + place * i, 0, start + place * (i + 1), getHeight());
             return;

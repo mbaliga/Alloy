@@ -49,8 +49,8 @@ public final class PrintPlanEstimate {
             support = "Part of the filament above";
         }
         String scope = config.supports || slice.supportFilamentMm > 0f
-                ? "FILAMENT, WITH SUPPORTS"
-                : "FILAMENT";
+                ? "Filament, with supports"
+                : "Filament";
         String time = formatTime(slice);
         String startup;
         if (slice.startupFilamentMm >= 0f) {

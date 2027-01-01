@@ -11,10 +11,13 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.Switch;
 import android.widget.TextView;
 
 /**
- * How everything on screen looks: the colours of the theme that is on, two corner sizes, and the few kinds of text and button there are.
+ * How everything on screen looks: the colours of the theme that is on, two corner sizes, one scale of text and of room, and the few kinds
+ * of row, field and button there are. Pages put these together and set no sizes of their own.
  * The colours come from the family's tokens by way of res/values/colors.xml, which has the light ones, and res/values-night/colors.xml.
  */
 final class Look {
@@ -23,6 +26,12 @@ final class Look {
     /** The smallest side of anything to tap, in dp, and the smallest text, in sp. */
     static final int TOUCH = 48;
     static final float SMALLEST_TEXT = 10f;
+    /** Text in sp: the name of a page, of a thing on it, what is read, and what stands beside it. */
+    static final float TITLE = 20f, NAME = 15f, BODY = 14f, SMALL = 12.5f;
+    /** Room in dp: from the edge of a page, inside a row that can be tapped, between things that belong together, and between groups; INSET is from the side of a button to its words. */
+    static final int EDGE = 20, ROW = 12, INSET = 16, GAP = 8, GROUP = 24;
+    /** A page of text is no wider than this, in dp, however wide the screen is. */
+    static final int WIDEST = 640;
 
     final Context context;
     final float density;
@@ -106,6 +115,13 @@ final class Look {
         return view;
     }
 
+    /** Sentences, with room between their lines. */
+    TextView words(CharSequence words, int color) {
+        TextView view = text(words, BODY, color);
+        view.setLineSpacing(dp(3), 1f);
+        return view;
+    }
+
     TextView title(CharSequence words, float size) {
         TextView view = text(words, size, ink);
         view.setTypeface(null, Typeface.BOLD);
@@ -126,23 +142,146 @@ final class Look {
     private Button button(CharSequence words, int ground, int color, View.OnClickListener tapped) {
         Button button = new Button(context);
         button.setText(words);
-        button.setTextSize(13);
+        dress(button, ground, color);
+        button.setOnClickListener(tapped);
+        return button;
+    }
+
+    /** Makes a button of the platform one of these. */
+    void dress(Button button, int ground, int color) {
+        button.setTextSize(BODY);
         button.setTextColor(offPaler(color));
         button.setAllCaps(false);
         button.setStateListAnimator(null);
         button.setMinHeight(dp(TOUCH));
         button.setMinWidth(dp(TOUCH));
-        button.setPadding(dp(14), dp(6), dp(14), dp(6));
+        button.setPadding(dp(INSET), dp(6), dp(INSET), dp(6));
         button.setBackground(tappable(ground, CONTROL));
-        button.setOnClickListener(tapped);
-        return button;
     }
 
-    /** One of several that are on or off: the chosen one is filled, says so to a screen reader, and keeps its place. */
-    void choose(Button button, boolean chosen) {
+    /** What the accent looks like as a ground that text still reads on. */
+    int tint() { return over(faint(accent, 0x24), ground); }
+
+    private static int over(int color, int ground) {
+        int part = color >>> 24, mixed = 0xFF;
+        for (int shift = 16; shift >= 0; shift -= 8) mixed = mixed << 8 | ((color >> shift & 0xFF) * part + (ground >> shift & 0xFF) * (255 - part) + 127) / 255;
+        return mixed;
+    }
+
+    /** One of several that are on or off: the chosen one has the accent and a ground of it, says so to a screen reader, and keeps its place. */
+    void choose(Button button, boolean chosen) { choose(button, chosen, control); }
+
+    /** @param rest the ground of those that are not chosen, or 0 for none */
+    void choose(Button button, boolean chosen, int rest) {
         button.setSelected(chosen);
-        button.setBackground(tappable(chosen ? accent : control, CONTROL));
-        button.setTextColor(offPaler(chosen ? onAccent : ink));
+        button.setBackground(tappable(chosen ? tint() : rest, CONTROL));
+        button.setTextColor(offPaler(chosen ? accent : ink));
+    }
+
+    /** On or off: its words at the left, the switch at the right, and the whole line to tap. */
+    Switch toggle(CharSequence words, boolean on) {
+        Switch view = new Switch(context);
+        view.setText(words);
+        view.setTextSize(NAME);
+        view.setTextColor(offPaler(ink));
+        view.setChecked(on);
+        view.setMinHeight(dp(TOUCH));
+        view.setSwitchPadding(dp(16));
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        view.setThumbTintList(new ColorStateList(states, new int[]{accent, dim}));
+        view.setTrackTintList(new ColorStateList(states, new int[]{faint(accent, 0x80), faint(dim, 0x80)}));
+        return view;
+    }
+
+    // ---- lines of a page
+
+    /** An icon that nobody taps and a screen reader passes over. */
+    TextView sign(int which, int color) {
+        TextView view = text("", SMALLEST_TEXT, color);
+        Drawable drawn = icon(which, color);
+        drawn.setBounds(0, 0, dp(18), dp(18));
+        view.setCompoundDrawables(drawn, null, null, null);
+        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        view.setMinWidth(dp(18));
+        view.setMinHeight(dp(18));
+        return view;
+    }
+
+    /** A name with a few words under it and, at the end, a mark or a word; the whole line is one thing to tap and to say. */
+    LinearLayout row(CharSequence name, CharSequence beside, int color, View end, View.OnClickListener tapped) {
+        LinearLayout row = new LinearLayout(context);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(ROW), dp(8), dp(ROW), dp(8));
+        row.setMinimumHeight(dp(TOUCH));
+        LinearLayout words = new LinearLayout(context);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.addView(text(name, NAME, color));
+        if (beside != null && beside.length() > 0) {
+            TextView more = text(beside, SMALL, dim);
+            more.setPadding(0, dp(2), 0, 0);
+            words.addView(more);
+        }
+        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        if (end != null) {
+            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-2, -2);
+            place.leftMargin = dp(12);
+            row.addView(end, place);
+        }
+        row.setContentDescription(beside == null || beside.length() == 0 ? name : name + ". " + beside);
+        if (tapped != null) {
+            row.setFocusable(true);
+            row.setBackground(tappable(0, CONTROL));
+            row.setOnClickListener(tapped);
+        }
+        return row;
+    }
+
+    /** As above, for what opens a page of its own. */
+    LinearLayout opens(CharSequence name, CharSequence beside, View.OnClickListener tapped) {
+        return row(name, beside, ink, sign(R.drawable.ic_chevron_right, dim), tapped);
+    }
+
+    /** What is not needed to go on, behind an i. */
+    TextView tip(String about, String more) {
+        TextView info = text("", SMALLEST_TEXT, dim);
+        Drawable drawn = icon(R.drawable.ic_info, dim);
+        drawn.setBounds(0, 0, dp(20), dp(20));
+        info.setCompoundDrawables(drawn, null, null, null);
+        info.setPadding(dp(14), dp(14), dp(14), dp(14));
+        info.setMinWidth(dp(TOUCH));
+        info.setMinHeight(dp(TOUCH));
+        info.setContentDescription(about);
+        info.setBackground(tappable(0, CONTROL));
+        info.setFocusable(true);
+        info.setOnClickListener(view -> new Sheet(context, this).setTitle(about).setMessage(more).setNegativeButton("Close", null).show());
+        return info;
+    }
+
+    /** What stands where something will be: what is missing, what to do, and a button for it. */
+    LinearLayout empty(String what, String next, String word, View.OnClickListener tapped) {
+        LinearLayout middle = new LinearLayout(context);
+        middle.setOrientation(LinearLayout.VERTICAL);
+        middle.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView name = title(what, NAME), more = words(next, dim);
+        name.setGravity(Gravity.CENTER);
+        more.setGravity(Gravity.CENTER);
+        more.setMaxWidth(dp(208));
+        more.setPadding(0, dp(4), 0, dp(14));
+        middle.addView(name, new LinearLayout.LayoutParams(-2, -2));
+        middle.addView(more, new LinearLayout.LayoutParams(-2, -2));
+        middle.addView(button(word, tapped), new LinearLayout.LayoutParams(-2, -2));
+        return middle;
+    }
+
+    /** The name of a page that fills the screen, with the way out beside it. */
+    LinearLayout head(String name, int icon, String word, String said, Runnable leave) {
+        LinearLayout head = new LinearLayout(context);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = title(name, TITLE);
+        heading(title);
+        head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        head.addView(control(icon, word, said, view -> leave.run()), new LinearLayout.LayoutParams(-2, -2));
+        return head;
     }
 
     Drawable icon(int which, int color) { return icon(which, offPaler(color)); }
@@ -172,11 +311,13 @@ final class Look {
         return view;
     }
 
-    /** What a field of a page stands on; the fields of a dialog have the platform's line. */
+    /** What is typed into. */
     void field(EditText field) {
+        field.setTextSize(NAME);
+        field.setMinHeight(dp(TOUCH));
         field.setTextColor(ink);
         field.setHintTextColor(dim);
         field.setBackground(tappable(control, CONTROL));
-        field.setPadding(dp(14), 0, dp(14), 0);
+        field.setPadding(dp(14), dp(8), dp(14), dp(8));
     }
 }

@@ -4,13 +4,14 @@ import QtQuick.Controls 2.12
 import QtQuick.Layouts 1.12
 
 Page {
+    Look { id: look }
     ColumnLayout {
         anchors.fill: parent
-        spacing: 8
+        anchors.margins: look.edge
+        spacing: look.edge
         HonestyBanner { Layout.fillWidth: true }
         FilePicker {
             Layout.fillWidth: true
-            Layout.leftMargin: 8; Layout.rightMargin: 8
             pickerId: "model"
             buttonText: qsTr("Import STL")
             onPicked: backend.importModels(urls)
@@ -20,19 +21,19 @@ Page {
             objectName: "importError"
             visible: backend.importError.length > 0
             Layout.fillWidth: true
-            Layout.leftMargin: 8; Layout.rightMargin: 8
             wrapMode: Text.WordWrap
             // Colour never carries meaning alone: the text itself says it is an error.
-            text: qsTr("Import problem: ") + backend.importError
-            font.bold: true
+            text: qsTr("Not opened: ") + backend.importError
+            font.pixelSize: look.body
             Accessible.role: Accessible.AlertMessage
         }
         Label {
             visible: backend.models.length === 0 && !backend.importing
             Layout.fillWidth: true
-            Layout.leftMargin: 8; Layout.rightMargin: 8
             wrapMode: Text.WordWrap
-            text: qsTr("No models yet. STL (binary or ASCII) is the only supported format in this build; OBJ, 3MF and STEP are Android-only.")
+            font.pixelSize: look.body
+            opacity: 0.8
+            text: qsTr("No models yet. Add an STL file to see how it fits the plate.")
         }
         ListView {
             id: list
@@ -43,18 +44,24 @@ Page {
             model: backend.models
             delegate: ItemDelegate {
                 width: list.width
+                padding: 0
                 contentItem: RowLayout {
+                    spacing: look.gap
                     ColumnLayout {
                         Layout.fillWidth: true
-                        Label { text: modelData.title; font.bold: true; elide: Text.ElideMiddle; Layout.fillWidth: true }
+                        spacing: 2
+                        Label { text: modelData.title; font.pixelSize: look.body; elide: Text.ElideMiddle; Layout.fillWidth: true }
                         Label {
-                            text: qsTr("%1 x %2 x %3 mm, %4 triangles")
+                            text: qsTr("%1 × %2 × %3 mm  ·  %4 triangles")
                                 .arg(modelData.width.toFixed(1)).arg(modelData.depth.toFixed(1))
                                 .arg(modelData.height.toFixed(1)).arg(modelData.triangles)
-                            font.pixelSize: 12
+                            font.pixelSize: look.small
+                            opacity: 0.8
                         }
                     }
-                    Button {
+                    ToolButton {
+                        implicitHeight: look.touch
+                        font.pixelSize: look.body
                         text: qsTr("Remove")
                         onClicked: backend.removeModel(modelData.id)
                         Accessible.name: qsTr("Remove %1").arg(modelData.name)

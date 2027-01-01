@@ -1,6 +1,5 @@
 package com.mbaliga.alloy;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.drawable.Drawable;
 import android.view.Gravity;
@@ -12,14 +11,17 @@ import android.widget.LinearLayout;
 final class Pick extends LinearLayout {
     interface Changed { void to(String value); }
 
+    private final Look look;
     private final Button button;
     private final String[] words, values;
+    private String name = "";
     private int chosen;
     private Changed changed;
 
     /** @param options a label, the value, and other names for it; a value that is none of them stays a choice of its own */
     Pick(Context context, Look look, String[][] options, String selected) {
         super(context);
+        this.look = look;
         int found = FieldValues.choice(options, selected), count = options.length + (found < 0 ? 1 : 0);
         words = new String[count];
         values = new String[count];
@@ -36,6 +38,8 @@ final class Pick extends LinearLayout {
         Drawable arrow = look.icon(R.drawable.ic_chevron_down, look.ink);
         arrow.setBounds(0, 0, look.dp(18), look.dp(18));
         button.setCompoundDrawables(null, null, arrow, null);
+        button.setTextSize(Look.NAME);
+        button.setPadding(look.dp(14), look.dp(6), look.dp(14), look.dp(6));
         button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         button.setId(View.generateViewId());
         addView(button, new LayoutParams(-1, -2));
@@ -43,11 +47,12 @@ final class Pick extends LinearLayout {
     }
 
     private void open() {
-        final AlertDialog[] list = new AlertDialog[1];
-        list[0] = new AlertDialog.Builder(getContext()).setSingleChoiceItems(words, chosen, (dialog, which) -> {
-            choose(which);
-            list[0].dismiss();
-        }).setNegativeButton("Cancel", null).show();
+        Choices list = new Choices(getContext(), look, name);
+        for (int index = 0; index < words.length; index++) {
+            final int which = index;
+            if (index == chosen) list.now(words[index], null, () -> choose(which)); else list.add(words[index], () -> choose(which));
+        }
+        list.show("Cancel");
     }
 
     void choose(int which) {
@@ -60,6 +65,9 @@ final class Pick extends LinearLayout {
     String value() { return values[chosen]; }
 
     void onChange(Changed listener) { changed = listener; }
+
+    /** What is asked; the list of answers has it above it. */
+    void called(String question) { name = question; }
 
     /** The view that a name above it belongs to. */
     int labelled() { return button.getId(); }

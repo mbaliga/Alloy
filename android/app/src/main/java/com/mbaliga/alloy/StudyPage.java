@@ -35,18 +35,19 @@ final class StudyPage extends Dialog {
         stage.addView(scene, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout top = new LinearLayout(activity);
-        top.setPadding(look.dp(18), look.dp(14), look.dp(14), 0);
+        top.setPadding(look.dp(Look.EDGE), look.dp(14), look.dp(14), 0);
         LinearLayout words = new LinearLayout(activity);
         words.setOrientation(LinearLayout.VERTICAL);
-        TextView title = look.title(name, 17);
+        TextView title = look.title(name, 18);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         Look.heading(title);
         words.addView(title);
-        TextView caption = look.text(about, 12, look.dim);
+        TextView caption = look.text(about, Look.SMALL, look.dim);
         caption.setMaxLines(2);
         caption.setEllipsize(TextUtils.TruncateAt.END);
         words.addView(caption);
+        words.setPadding(0, look.dp(4), look.dp(12), 0);
         top.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout tools = new LinearLayout(activity);
         tools.setBackground(look.glass());
@@ -57,7 +58,7 @@ final class StudyPage extends Dialog {
         page.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
 
         ways = new LinearLayout(activity);
-        ways.setPadding(look.dp(14), look.dp(8), look.dp(14), look.dp(12));
+        ways.setPadding(look.dp(Look.EDGE), look.dp(8), look.dp(Look.EDGE - 8), look.dp(14));
         HorizontalScrollView aside = new HorizontalScrollView(activity);
         aside.setHorizontalScrollBarEnabled(false);
         aside.addView(ways, new HorizontalScrollView.LayoutParams(-2, -2));

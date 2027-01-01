@@ -24,6 +24,7 @@ public class Dialog implements android.content.DialogInterface {
     public void setContentView(View v) { content = v; }
     public View content() { return content; }
     public android.view.Window getWindow() { return window; }
+    public void create() { }
     public void show() { showing = true; OPENED.add(this); if (shown != null) shown.onShow(this); }
     public void dismiss() { if (!showing) return; showing = false; if (dismissed != null) dismissed.onDismiss(this); }
     public void cancel() { if (cancelled != null) cancelled.onCancel(this); dismiss(); }

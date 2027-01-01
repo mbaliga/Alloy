@@ -5,22 +5,26 @@ import QtQuick.Layouts 1.12
 
 Page {
     id: page
+    Look { id: look }
     Flickable {
         id: scroll
         objectName: "plateScroll"
         anchors.fill: parent
-        contentHeight: column.implicitHeight + 8
+        // The height the column has, not the one it would like: asking a layout for that one lays it out again.
+        contentHeight: column.height + 2 * look.edge
         clip: true
         ScrollBar.vertical: ScrollBar {}
         ColumnLayout {
             id: column
-            width: parent.width
-            spacing: 8
+            x: look.edge; y: look.edge
+            width: parent.width - 2 * look.edge
+            spacing: look.edge
             HonestyBanner { Layout.fillWidth: true }
             ComboBox {
                 objectName: "printerChoice"
+                implicitHeight: look.touch
+                font.pixelSize: look.body
                 Layout.fillWidth: true
-                Layout.leftMargin: 8; Layout.rightMargin: 8
                 model: backend.printers
                 currentIndex: backend.printer
                 onActivated: backend.choosePrinter(index)
@@ -30,8 +34,8 @@ Page {
                 objectName: "plateError"
                 visible: backend.plateError.length > 0
                 Layout.fillWidth: true
-                Layout.leftMargin: 8; Layout.rightMargin: 8
                 wrapMode: Text.WordWrap
+                font.pixelSize: look.body
                 text: backend.plateError
             }
             Canvas {
@@ -39,8 +43,7 @@ Page {
                 objectName: "plateCanvas"
                 Layout.fillWidth: true
                 // The whole plate shows at once, also when the screen lies on its side.
-                Layout.preferredHeight: Math.min(width * backend.bedY / backend.bedX, Math.max(160, scroll.height - 16))
-                Layout.margins: 8
+                Layout.preferredHeight: Math.min(width * backend.bedY / backend.bedX, Math.max(160, scroll.height - 2 * look.edge))
                 Accessible.name: qsTr("Plate preview: %1 part(s) on the build plate").arg(backend.placements.length)
                 property var parts: backend.placements
                 property real bedX: backend.bedX
@@ -58,7 +61,9 @@ Page {
                     ctx.strokeStyle = String(page.palette.windowText)
                     ctx.fillStyle = String(page.palette.windowText)
                     ctx.setLineDash([])
+                    ctx.globalAlpha = 0.4
                     ctx.strokeRect(1, 1, frameW - 2, frameH - 2)
+                    ctx.globalAlpha = 1
                     ctx.font = "14px sans-serif"
                     ctx.textAlign = "center"
                     ctx.textBaseline = "middle"
@@ -75,21 +80,30 @@ Page {
                     }
                 }
             }
-            Label {
+            RowLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: 8; Layout.rightMargin: 8
-                wrapMode: Text.WordWrap
-                font.pixelSize: 12
-                text: qsTr("Packing is a footprint check. It never tilts or stands a part up. Dashed outline and (90°) mean the part is turned 90° on the plate.")
+                visible: backend.placements.length > 0
+                spacing: look.gap
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    font.pixelSize: look.body
+                    opacity: 0.8
+                    text: backend.placements.length === 1 ? qsTr("The part fits") : qsTr("All %1 parts fit").arg(backend.placements.length)
+                }
+                Tip {
+                    about: qsTr("How parts are laid out")
+                    words: qsTr("By the room they take on the plate. They are never tilted or stood up. A dashed outline and (90°) mean that a part is turned on the plate.")
+                }
             }
             Repeater {
                 model: backend.placements
                 Label {
-                    Layout.leftMargin: 8
                     Layout.fillWidth: true
                     elide: Text.ElideMiddle
                     text: modelData.label + ": " + modelData.name
-                    font.pixelSize: 12
+                    font.pixelSize: look.small
+                    opacity: 0.8
                 }
             }
         }

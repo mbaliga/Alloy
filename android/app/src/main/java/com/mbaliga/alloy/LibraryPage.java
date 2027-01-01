@@ -82,36 +82,30 @@ final class LibraryPage extends Dialog {
         for (ImportedModelStore.Entry each : saved) all.add(new One(null, each));
         for (ModelCatalog.Entry each : examples) all.add(new One(each, null));
         requestWindowFeature(Window.FEATURE_NO_TITLE);
+        android.content.res.Configuration screen = activity.getResources().getConfiguration();
+        final boolean wide = screen.screenWidthDp >= Look.WIDEST && screen.fontScale < 1.5f;
         LinearLayout page = column();
         page.setBackgroundColor(look.ground);
-        page.setPadding(look.dp(16), look.dp(8), look.dp(16), look.dp(12));
-        LinearLayout head = new LinearLayout(activity);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = look.title("Library", 22);
-        Look.heading(title);
-        head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        head.addView(look.control(R.drawable.ic_close, "Close", "Close the Library", view -> dismiss()), new LinearLayout.LayoutParams(-2, -2));
-        page.addView(head, new LinearLayout.LayoutParams(-1, -2));
+        page.setPadding(look.dp(Look.EDGE), look.dp(8), look.dp(Look.EDGE), look.dp(14));
+        page.addView(look.head("Library", R.drawable.ic_close, "Close", "Close the Library", this::dismiss), new LinearLayout.LayoutParams(-1, -2));
 
         // Everything between the name and the buttons scrolls when it does not fit; on a tall screen the 3D view takes what is left.
         LinearLayout content = column();
         search = new EditText(activity);
         look.field(search);
         search.setSingleLine(true);
-        search.setTextSize(14);
         search.setHint("Find a model");
         search.setContentDescription("Find a model by its name");
         Drawable glass = look.icon(R.drawable.ic_search, look.dim);
         glass.setBounds(0, 0, look.dp(18), look.dp(18));
         search.setCompoundDrawables(glass, null, null, null);
         search.setCompoundDrawablePadding(look.dp(10));
-        search.setMinHeight(look.dp(Look.TOUCH));
         search.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) { filter(); }
             @Override public void afterTextChanged(android.text.Editable text) { }
         });
-        content.addView(search, new LinearLayout.LayoutParams(-1, -2));
+        content.addView(search, new LinearLayout.LayoutParams(wide ? look.dp(408) : -1, -2));
 
         LinearLayout ways = new LinearLayout(activity);
         for (Shown each : Shown.values()) {
@@ -119,9 +113,10 @@ final class LibraryPage extends Dialog {
             ways.addView(button, beside(ways));
         }
         Button sort = look.button("A to Z", null);
+        look.choose(sort, false, 0);
         sort.setOnClickListener(view -> {
             byName = !byName;
-            look.choose(sort, byName);
+            look.choose(sort, byName, 0);
             order();
         });
         ways.addView(sort, beside(ways));
@@ -132,10 +127,10 @@ final class LibraryPage extends Dialog {
             each.chip = look.button(each.name, view -> choose(each));
             each.chip.setSingleLine(true);
             each.chip.setEllipsize(TextUtils.TruncateAt.END);
-            each.chip.setMaxWidth(look.dp(180));
+            each.chip.setMaxWidth(look.dp(wide ? 260 : 200));
             each.chip.setContentDescription(each.name + (each.saved == null ? "" : ", opened on this phone"));
         }
-        nothing = look.text("", 13, look.dim);
+        nothing = look.words("", look.dim);
         nothing.setPadding(0, look.dp(14), 0, look.dp(14));
         nothing.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         content.addView(aside(chips), top(8));
@@ -156,8 +151,8 @@ final class LibraryPage extends Dialog {
         LinearLayout below = new LinearLayout(activity);
         below.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout words = column();
-        name = look.title("", 15);
-        about = look.text("", 12, look.dim);
+        name = look.title("", Look.NAME);
+        about = look.text("", Look.SMALL, look.dim);
         words.addView(name);
         words.addView(about);
         below.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
@@ -180,14 +175,17 @@ final class LibraryPage extends Dialog {
         page.addView(scroll, scrollPlace);
 
         LinearLayout foot = new LinearLayout(activity);
-        foot.addView(look.button("Add a file", view -> { dismiss(); host.addFile(); }), new LinearLayout.LayoutParams(0, -2, 1));
+        foot.setGravity(Gravity.END);
+        // Two halves on a phone; on a wide screen buttons of an ordinary size at the end.
+        int width = wide ? look.dp(200) : 0, share = wide ? 0 : 1;
+        foot.addView(look.button("Add a file", view -> { dismiss(); host.addFile(); }), new LinearLayout.LayoutParams(width, -2, share));
         open = look.main("Open", view -> {
             One one = chosen;
             dismiss();
             if (one.example != null) host.open(one.example); else host.open(one.saved);
         });
-        LinearLayout.LayoutParams openPlace = new LinearLayout.LayoutParams(0, -2, 1);
-        openPlace.leftMargin = look.dp(8);
+        LinearLayout.LayoutParams openPlace = new LinearLayout.LayoutParams(width, -2, share);
+        openPlace.leftMargin = look.dp(Look.GAP);
         foot.addView(open, openPlace);
         page.addView(foot, top(12));
         MainActivity.clearOfBars(page, true);
@@ -259,7 +257,7 @@ final class LibraryPage extends Dialog {
             for (One one : all) if (belongs(one, each)) count++;
             Button button = filters[each.ordinal()];
             button.setText(each.words + " " + count);
-            look.choose(button, each == shown);
+            look.choose(button, each == shown, 0);
         }
         nothing.setVisibility(found == 0 ? View.VISIBLE : View.GONE);
         nothing.setText(found > 0 ? "" : !wanted.isEmpty() ? "No model is called “" + search.getText().toString().trim() + "”" + (shown == Shown.ALL ? ". Try fewer letters." : " here. Look under All.")

@@ -56,19 +56,18 @@ public class AlertDialog extends Dialog {
             if (items != null) { made.list = new ListView(c); made.list.setAdapter(items); all.addView(made.list); }
             if (view != null) all.addView(view);
             boolean any = false;
-            android.widget.HorizontalScrollView bar = new android.widget.HorizontalScrollView(c);
-            LinearLayout row = new LinearLayout(c);
-            for (int index = 0; index < 3; index++) {
-                if (words[index] == null) continue;
+            Bar bar = new Bar(c);
+            for (int index : new int[]{2, 1, 0}) {
+                if (words[index] == null) { if (index == 2) bar.addView(new View(c), new LinearLayout.LayoutParams(0, 0, 1)); continue; }
                 any = true;
                 Button button = made.buttons[index] = new Button(c);
                 button.setText(words[index]);
                 final int which = -1 - index;
                 final OnClickListener action = actions[index];
                 button.setOnClickListener(v -> { if (action != null) action.onClick(made, which); made.dismiss(); });
-                row.addView(button);
+                bar.addView(button, new LinearLayout.LayoutParams(-2, -2));
+                if (index == 2) bar.addView(new View(c), new LinearLayout.LayoutParams(0, 0, 1));
             }
-            bar.addView(row);
             made.setContentView(all);
             made.bar = any ? bar : null;
             return made;
@@ -82,6 +81,19 @@ public class AlertDialog extends Dialog {
             view.setTextColor(android.content.res.Resources.night ? 0xffffffff : 0xff202124);
             view.setPadding(Math.round(24 * dp), Math.round(18 * dp), Math.round(24 * dp), 0);
             return view;
+        }
+    }
+
+    /** Side by side at the right, the neutral one at the left, and below each other where they do not fit. */
+    private static final class Bar extends LinearLayout {
+        Bar(android.content.Context c) { super(c); }
+        @Override protected void onMeasure(int w, int h) {
+            int wanted = getPaddingLeft() + getPaddingRight();
+            for (int index = 0; index < getChildCount(); index++) { getChildAt(index).measure(0, 0); wanted += getChildAt(index).getMeasuredWidth(); }
+            boolean below = wanted > MeasureSpec.getSize(w);
+            setOrientation(below ? VERTICAL : HORIZONTAL);
+            setGravity(below ? android.view.Gravity.RIGHT : android.view.Gravity.BOTTOM);
+            super.onMeasure(w, h);
         }
     }
 

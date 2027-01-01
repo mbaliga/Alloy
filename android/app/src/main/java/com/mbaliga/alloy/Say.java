@@ -34,8 +34,8 @@ final class Say {
             if (text.equals(said)) return;
         }
         String[] parts = split(text);
-        AlertDialog.Builder window = new AlertDialog.Builder(activity).setMessage(parts[1]).setPositiveButton("OK", null);
-        if (parts[0] != null) window.setTitle(parts[0]);
+        Sheet window = new Sheet(activity, new Look(activity));
+        window.setTitle(parts[0]).setMessage(parts[1]).setNegativeButton("OK", null);
         said = text;
         open = window.show();
     }

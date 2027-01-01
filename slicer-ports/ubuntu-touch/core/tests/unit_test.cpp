@@ -293,6 +293,17 @@ static void printerTests() {
     CHECK_EQ(most.review().error, std::string("most.stl reaches into the corner that this printer keeps free"));
 }
 
+/// What fits one by one still has to fit together, and a larger plate has room that a smaller one has not.
+static void togetherTests() {
+    PreparationSession s;
+    for (float side : {40.0f, 60.0f, 170.0f}) CHECK(s.importModel("part.stl", tri(side)).ok);
+    CHECK_EQ(s.review().error, std::string("The parts do not fit together on the build plate"));
+    s.choosePrinter(1);
+    CHECK_MSG(s.review().ok(), s.review().error);
+    CHECK(s.importModel("large.stl", tri(200)).ok);
+    CHECK(!s.review().ok() && s.review().placements.empty());
+}
+
 /// Reading needs no session, so another thread can do it; what it found is added later, in order.
 static void readTests() {
     ReadModel good = PreparationSession::read("good.stl", tri(40)), bad = PreparationSession::read("x.3mf", {});
@@ -306,7 +317,7 @@ static void readTests() {
 }
 
 int main() {
-    gcodeTests(); stlTests(); planTests(); sessionTests(); printerTests(); readTests();
+    gcodeTests(); stlTests(); planTests(); sessionTests(); printerTests(); togetherTests(); readTests();
     std::printf("unit_test: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

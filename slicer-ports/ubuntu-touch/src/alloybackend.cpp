@@ -16,20 +16,17 @@ AlloyBackend::AlloyBackend(QObject* parent) : QObject(parent) {
 }
 
 QString AlloyBackend::notice() const {
-    return tr("Preparation and inspection only. This build does not slice and its output is not print-qualified.");
+    return tr("This app looks at files and does not slice. What it shows is not approved for printing.");
 }
 
 QString AlloyBackend::privacyText() const {
-    return tr("No network access, no telemetry, no analytics, no accounts. The app's AppArmor policy requests no "
-              "networking permission, so the system would block a connection even if the code tried one. Files you "
-              "pick are read once and never leave the device.");
+    return tr("This app has no networking, no accounts and counts nothing. The system would block a connection even if it "
+              "tried one. The files you choose stay on this device.");
 }
 
 QString AlloyBackend::aboutText() const {
-    return tr("A companion for preparing and inspecting 3D-print files on Ubuntu Touch. It is not a port of the "
-              "Android slicer: the slicing engine (libslic3r/Orca through JNI) exists only for Android and has no "
-              "verified Linux arm64 build, so this app never slices. G-code safety rules and plate arrangement are "
-              "the same logic as the Android app, ported to C++ and checked against the Java classes on a test corpus. "
+    return tr("Looks at models and sliced files before you print them. It is not a port of the Android app: the engine that "
+              "slices runs only there. The checks of a file and the way parts are laid out are the same as on Android.\n\n"
               "Licence: GNU AGPL-3.0. Source: github.com/mbaliga/Alloy");
 }
 
@@ -139,7 +136,7 @@ std::vector<alloy::ReadModel> AlloyBackend::readFiles(const QStringList& paths) 
         QString problem;
         QByteArray bytes;
         QFile f(path);
-        if (!info.isFile()) problem = name + ": file not found or not readable";
+        if (!info.isFile()) problem = name + ": not found, or it cannot be read";
         else if (info.size() > kMaxModelBytes) problem = name + ": larger than the 200 MB limit";
         else if (!f.open(QIODevice::ReadOnly)) problem = name + ": " + f.errorString();
         else bytes = f.readAll();
@@ -177,7 +174,7 @@ AlloyBackend::GcodeOutcome AlloyBackend::scanFile(const QString& path, alloy::Bu
     GcodeOutcome out;
     QFileInfo info(path);
     out.name = info.fileName();
-    if (!info.isFile()) { out.readError = out.name + ": file not found or not readable"; return out; }
+    if (!info.isFile()) { out.readError = out.name + ": not found, or it cannot be read"; return out; }
     if (info.size() > kMaxGcodeBytes) { out.readError = out.name + ": larger than the 128 MB limit"; return out; }
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) { out.readError = out.name + ": " + f.errorString(); return out; }

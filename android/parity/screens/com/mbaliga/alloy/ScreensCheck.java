@@ -84,6 +84,11 @@ public final class ScreensCheck {
         pages.put("showImportFailure", () -> call("showImportFailure", new Class<?>[]{Throwable.class}, new java.io.IOException(ModelFormats.NO_STEP)));
         pages.put("showSliceProgressLoader", () -> call("showSliceProgressLoader", new Class<?>[]{int.class, String.class}, 40, "Drawing the walls of layer 40"));
         pages.put("explainUnsupported", () -> call("explainUnsupported", new Class<?>[]{String.class}, "Tree supports"));
+        LearningCatalog guide = LearningCatalog.load(activity.getAssets());
+        for (String kind : new String[]{"start", "cheatsheet", "faq"}) pages.put("showLearnArticles " + kind, () -> call("showLearnArticles", new Class<?>[]{java.util.List.class, String.class}, guide.ofKind(kind), "Questions"));
+        pages.put("showTroubleshooting", () -> call("showTroubleshooting", new Class<?>[]{LearningCatalog.class}, guide));
+        pages.put("showInventoryItem", () -> call("showInventoryItem", new Class<?>[]{InventoryStore.Item.class}, ((InventoryStore) field("inventoryStore")).items().get(9)));
+        for (PrinterCapabilityCatalog.Printer printer : PrinterCapabilityCatalog.load(activity.getAssets()).printers) pages.put("what fits the " + printer.name, () -> everyRow(printer));
         int opened = 0;
         for (int round = 0; round < 2; round++) {
             for (Map.Entry<String, Runnable> each : pages.entrySet()) {
@@ -111,10 +116,19 @@ public final class ScreensCheck {
         return opened;
     }
 
-    private static Object field(String name) throws Exception {
-        java.lang.reflect.Field field = MainActivity.class.getDeclaredField(name);
-        field.setAccessible(true);
-        return field.get(activity);
+    /** What Bambu Lab says about each material, feeder and spool opens from the row that says it in short. */
+    private static void everyRow(PrinterCapabilityCatalog.Printer printer) {
+        android.widget.LinearLayout page = new Column(activity, new Look(activity));
+        new WhatFits(activity, new Look(activity), page, address -> { }).add(printer, true);
+        for (int index = 0; index < page.getChildCount(); index++) page.getChildAt(index).performClick();
+    }
+
+    private static Object field(String name) {
+        try {
+            java.lang.reflect.Field field = MainActivity.class.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(activity);
+        } catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }
     }
 
     private static void set(String name, Object value) throws Exception {
@@ -143,7 +157,13 @@ public final class ScreensCheck {
         boolean upright = Resources.widthDp < Resources.heightDp;
         int width = dp(Resources.widthDp * (upright ? 0.95f : 0.65f) - 32), height = dp(Resources.heightDp - (upright ? 48 : 24) - 32);
         View bar = dialog instanceof AlertDialog ? ((AlertDialog) dialog).bar : null;
-        dialog.content().measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height - (bar == null ? 0 : dp(52)), View.MeasureSpec.AT_MOST));
+        int below = 0;
+        if (bar != null) {
+            bar.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), 0);
+            bar.layout(0, 0, width, below = bar.getMeasuredHeight());
+            walk(bar, false, false);
+        }
+        dialog.content().measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height - below, View.MeasureSpec.AT_MOST));
         dialog.content().layout(0, 0, width, dialog.content().getMeasuredHeight());
         walk(dialog.content(), false, false);
     }

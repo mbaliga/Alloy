@@ -23,6 +23,10 @@ public abstract class CompoundButton extends Button {
     public void setButtonTintList(android.content.res.ColorStateList c) { tint = c; }
     @Override protected void onDraw(android.graphics.Canvas c) {
         super.onDraw(c);
+        mark(c);
+    }
+    /** The box, the dot or the switch. */
+    protected void mark(android.graphics.Canvas c) {
         float dp = getResources().getDisplayMetrics().density, middle = getMeasuredHeight() / 2f, left = getPaddingLeft() + 6 * dp;
         android.graphics.Paint paint = new android.graphics.Paint();
         paint.setColor(tint.getColorForState(checked ? new int[]{android.R.attr.state_enabled, android.R.attr.state_checked} : getDrawableState(), 0xff888888));

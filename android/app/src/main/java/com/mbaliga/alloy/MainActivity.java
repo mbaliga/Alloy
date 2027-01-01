@@ -24,15 +24,13 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
@@ -87,6 +85,9 @@ public final class MainActivity extends Activity {
     private LinearLayout root, layerInspector, topRows, lowerColumn, rows;
     private RowsView rowsView;
     private FrameLayout workspace;
+    /** What an empty plate says in the middle of the view, and whether the plate is known to be empty. */
+    private LinearLayout emptyHint;
+    private boolean plateIsEmpty;
     private HeaderBar headerView;
     private View inventoryView;
     private ScreenLayout screenLayout;
@@ -684,9 +685,9 @@ public final class MainActivity extends Activity {
                     lastBatchJobId = jobId;
                     openFinishedSlice(true, false);
                     status.setText("Sliced  ·  " + restored.plates.size() + " plates ready");
-                    details.setText(String.format(Locale.US, "%d plates  ·  %d layers  ·  %.0f mm of filament  ·  %s",
-                            restored.plates.size(), restored.totalLayers(), restored.totalFilamentMm(),
-                            restored.totalPrintTimeSeconds() > 0f ? formatDuration(restored.totalPrintTimeSeconds()) : "time pending"));
+                    details.setText(String.format(Locale.US, "%d plates  ·  %d layers  ·  %.1f m of filament  ·  %s",
+                            restored.plates.size(), restored.totalLayers(), restored.totalFilamentMm() / 1000f,
+                            restored.totalPrintTimeSeconds() > 0f ? formatDuration(restored.totalPrintTimeSeconds()) : "time not known"));
                     refreshActions();
                     if (showSummary) showBatchSummary(restored);
                 });
@@ -868,7 +869,7 @@ public final class MainActivity extends Activity {
         viewport.setResult(slice);
         headerView.show(model.displayName);
         status.setText("Sliced  ·  " + slice.layers.size() + " layers");
-        details.setText(String.format(Locale.US, resultMark(slice) + "%.0f mm of filament  ·  %s%s", slice.filamentMm,
+        details.setText(String.format(Locale.US, resultMark(slice) + "%.1f m of filament  ·  %s%s", slice.filamentMm / 1000f,
                 slice.printTimeSeconds < 0f ? "time not known" : formatDuration(slice.printTimeSeconds), slice.warnings == 0 ? "" : "  ·  " + slice.warnings + (slice.warnings == 1 ? " warning" : " warnings")));
         refreshActions();
     }
@@ -1082,6 +1083,14 @@ public final class MainActivity extends Activity {
         plateMarker = marker(R.drawable.ic_plate, "Plate", Integer.toString(activePlateIndex + 1), v -> showPlates(), Gravity.TOP | Gravity.START, 10);
         new StagePills(this, workspace, new View[]{tools}, plateMarker, qualityMarker, supportsMarker, materialMarker, printerMarker);
 
+        emptyHint = look.empty("Nothing on this plate", "Open a file, or take a model from the Library.", "Open the Library", v -> showModelLibrary());
+        emptyHint.setVisibility(View.GONE);
+        workspace.addView(emptyHint, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        // The pills need the whole of a low stage.
+        workspace.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (bottom - top != oldBottom - oldTop) view.post(this::showEmptyHint);
+        });
+
         inventoryView = buildInventoryStrip();
 
         details = label(emptyPlateDetails(), 12, look.dim);
@@ -1153,6 +1162,7 @@ public final class MainActivity extends Activity {
 
     private Button layerStep(String sign, String said, int layers) {
         Button button = look.button(sign, v -> changeLayer(layers));
+        look.dress(button, 0, look.ink);
         button.setTextSize(18);
         button.setPadding(0, 0, 0, 0);
         button.setContentDescription(said);
@@ -1317,18 +1327,9 @@ public final class MainActivity extends Activity {
     private int dp(float value) { return look.dp(value); }
 
 
-    private String profilePrinterLabel() {
-        if (profile == null) return "A1 Mini";
-        String label = profile.name == null ? "A1 Mini" : profile.name;
-        int separator = label.indexOf(" · ");
-        if (separator > 0) label = label.substring(0, separator);
-        if (label.toLowerCase(Locale.US).contains("a1 mini")) return "A1 Mini";
-        return label.length() > 24 ? label.substring(0, 24).trim() + "…" : label;
-    }
+    private String profilePrinterLabel() { return MaterialWords.printer(profile == null ? null : profile.name); }
 
-    private String profileMaterialLabel() {
-        return profile == null ? "PLA Basic" : profile.filamentName.replace("Bambu ", "");
-    }
+    private String profileMaterialLabel() { return profile == null ? "PLA Basic" : MaterialWords.name(profile.filamentName); }
 
     private String profileBuildVolumeLabel() {
         return profile == null ? "180 × 180 × 180 mm" : profile.buildVolumeLabel();
@@ -1385,32 +1386,31 @@ public final class MainActivity extends Activity {
 
     private void showPrinterStatus() {
         PrinterCredentialStore.Credentials credentials = savedCredentials();
-        String statusTitle = profilePrinterLabel();
-        String pairing = credentials == null ? "No printer is connected." : credentials.name + " at " + credentials.host
-                + "\nModel code: " + (credentials.model.length() == 0 ? "not known" : credentials.model)
-                + (credentials.certificateFingerprint.length() > 0 ? "\nIts certificate is saved on this phone" : "\nIts certificate is not saved yet");
+        Facts facts = new Facts(this, look);
+        if (credentials == null) facts.say("No printer is connected.");
+        else facts.add(credentials.name, credentials.host)
+                .add("Model code", credentials.model.length() == 0 ? "Not known" : credentials.model)
+                .add("Certificate", credentials.certificateFingerprint.length() > 0 ? "Saved on this phone" : "Not saved yet");
         PrinterJobStore.Job previousJob = printerJobStore.load();
-        if (previousJob != null && previousJob.state == PrinterTransport.State.RECOVERY_REQUIRED) {
-            pairing += "\n\nA JOB WITHOUT AN ANSWER\n" + previousJob.summary() + "\n" + previousJob.detail
-                    + "\n\n" + (recoveredArtifact == null
-                    ? "The file that was sent is no longer on this phone, so nothing can be sent."
-                    : "The file that was sent is still on this phone and has not changed.")
-                    + "\nLook at the printer itself, or in its own app, before you dismiss this.";
-        }
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
-                .setTitle(statusTitle)
-                .setMessage(pairing
-                        + "\n\nPROFILE\n" + (profile == null ? "Built in, with careful values" : profile.name)
-                        + "\n" + (profile != null && profile.verified ? "Checked" : "Not checked for printing")
-                        + "\n\nReading the status does not start a print.")
+        final boolean unanswered = previousJob != null && previousJob.state == PrinterTransport.State.RECOVERY_REQUIRED;
+        if (unanswered) facts.group("A job without an answer").say(previousJob.summary() + "\n" + previousJob.detail)
+                .say((recoveredArtifact == null
+                        ? "The file that was sent is no longer on this phone, so nothing can be sent."
+                        : "The file that was sent is still on this phone and has not changed.")
+                        + " Look at the printer itself, or in its own app, before you dismiss this.");
+        facts.add("Profile", profile == null ? "Built in, with careful values" : profilePrinterLabel() + "  ·  " + FieldValues.text(profile.nozzle, 2) + " mm  ·  " + profileMaterialLabel())
+                .add("Approved for printing", profile != null && profile.verified ? "Yes" : "Not yet");
+        AlertDialog.Builder dialog = new Sheet(this, look)
+                .setTitle(profilePrinterLabel())
+                .tip("About the status", "Reading the status only asks the printer how it is. It does not start a print.")
+                .setView(facts.scrolling())
                 .setNegativeButton("Close", null)
                 .setPositiveButton(credentials == null ? "Connect a printer" : "Read the status", (ignored, which) -> {
                     if (credentials == null) showPrinterPairing();
                     else refreshPrinterStatus();
                 });
-        if (credentials != null && (previousJob == null || previousJob.state != PrinterTransport.State.RECOVERY_REQUIRED))
-            dialog.setNeutralButton("Change connection", (ignored, which) -> showPrinterPairing());
-        if (previousJob != null && previousJob.state == PrinterTransport.State.RECOVERY_REQUIRED) {
+        if (credentials != null && !unanswered) dialog.setNeutralButton("Change", (ignored, which) -> showPrinterPairing());
+        if (unanswered) {
             dialog.setNeutralButton("Dismiss", (ignored, which) -> {
                 printerJobStore.clear();
                 recoveredArtifact = null;
@@ -1461,20 +1461,16 @@ public final class MainActivity extends Activity {
             sayWait();
             return;
         }
-        LinearLayout fields = new LinearLayout(this);
-        fields.setOrientation(LinearLayout.VERTICAL);
-        fields.setPadding(dp(24), dp(4), dp(24), 0);
+        LinearLayout fields = form();
         PrinterCredentialStore.Credentials current = savedCredentials();
         EditText name = textField(current == null ? profilePrinterLabel() : current.name, "Printer name");
-        EditText host = textField(current == null ? "" : current.host, "Address on your Wi-Fi, like 192.168.1.20");
+        EditText host = textField(current == null ? "" : current.host, "Address, like 192.168.1.20");
         EditText serial = textField(current == null ? "" : current.serial, "Serial number");
         EditText modelCode = textField(current == null ? "" : current.model,
-                "Model code (N1 is the A1 mini)");
-        EditText accessCode = textField(current == null ? "" : current.accessCode, "Access code, from the printer's own screen");
+                "Model code, N1 for an A1 mini");
+        EditText accessCode = textField(current == null ? "" : current.accessCode, "Access code, from the printer's screen");
         accessCode.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         EditText fingerprint = textField(current == null ? "" : current.certificateFingerprint, "Certificate fingerprint");
-        addField(fields, name); addField(fields, host); addField(fields, serial); addField(fields, modelCode);
-        addField(fields, accessCode); addField(fields, fingerprint);
         final AlertDialog[] pairingDialogRef = new AlertDialog[1];
         Button findPrinter = dialogButton("Find a printer on Wi-Fi", null);
         findPrinter.setOnClickListener(view -> {
@@ -1505,11 +1501,9 @@ public final class MainActivity extends Activity {
                 }
             });
         });
-        fields.addView(findPrinter, below(10));
-        fields.addView(explain("The access code stays on this phone, encrypted.", "About connecting a printer",
-                "Finding a printer only listens, and fills in its name, address, serial number and model code. The access code is never sent out while looking.\n\n"
-                        + "Reading the certificate is the one step without a check, so compare it when you can. After that Alloy talks only to the printer with exactly this certificate.\n\n"
-                        + "Profiles for the A1 mini, A1 and P1S can be used for planning. Sending is not approved for printing yet: the physical pilot is deliberately restricted to model N1 (A1 mini), with a certificate you saved."));
+        fields.addView(findPrinter, below(Look.GAP));
+        addField(fields, name); addField(fields, host); addFields(fields, 140, serial, modelCode);
+        addField(fields, accessCode); addField(fields, fingerprint);
         Button inspectCertificate = dialogButton("Read the printer's certificate", null);
         inspectCertificate.setOnClickListener(view -> {
             String hostValue = host.getText().toString().trim();
@@ -1538,14 +1532,15 @@ public final class MainActivity extends Activity {
                 }
             });
         });
-        fields.addView(inspectCertificate);
+        fields.addView(inspectCertificate, below(Look.GAP));
         if (credentialStore.isSaved()) {
-            Button forget = dialogButton("Forget this printer", view -> forgetPrinter(pairingDialogRef[0]));
-            forget.setTextColor(look.bad);
-            fields.addView(forget);
+            fields.addView(takesAway("Forget this printer", view -> forgetPrinter(pairingDialogRef[0])), below(Look.GAP));
         }
-        AlertDialog pairingDialog = showForm(new AlertDialog.Builder(this)
+        AlertDialog pairingDialog = showForm(new Sheet(this, look)
                 .setTitle("Connect a printer")
+                .tip("About connecting a printer", "The access code stays on this phone, encrypted, and is never sent out while looking for a printer. Finding one only listens, and fills in its name, address, serial number and model code.\n\n"
+                        + "Reading the certificate is the one step without a check, so compare it when you can. After that Alloy talks only to the printer with exactly this certificate.\n\n"
+                        + "Sending is not approved for printing yet. The pilot version sends to an A1 mini only.")
                 .setView(scrolling(fields))
                 .setNegativeButton("Cancel", null), "Save and test", "The printer could not be connected", () -> {
             check(name, () -> PrinterCredentialStore.Credentials.requireName(name.getText().toString()));
@@ -1584,30 +1579,23 @@ public final class MainActivity extends Activity {
                                         EditText name, EditText host, EditText serial, EditText modelCode,
                                         EditText accessCode, EditText fingerprint) {
         if (printers == null || printers.isEmpty()) return;
-        String[] labels = new String[printers.size()];
-        for (int index = 0; index < printers.size(); index++) {
-            BambuPrinterDiscovery.Printer printer = printers.get(index);
-            labels[index] = printer.summary() + (printer.isA1Mini() ? "" : "  ·  check its profile");
+        Choices found = new Choices(this, look, "Found on your Wi-Fi");
+        for (BambuPrinterDiscovery.Printer printer : printers) {
+            found.add(printer.name, printer.host + (printer.isLanMode() ? "" : "  ·  LAN mode is off") + (printer.isA1Mini() ? "" : "  ·  check its profile"), look.ink, () -> {
+            if (!printer.serial.equals(serial.getText().toString().trim())) {
+                // These belong to the printer that was here before.
+                accessCode.setText("");
+                fingerprint.setText("");
+            }
+            name.setText(printer.name);
+            host.setText(printer.host);
+            serial.setText(printer.serial);
+            modelCode.setText(printer.model);
+            say.briefly(printer.isLanMode() ? "Filled in. Now type its access code."
+                            : "This printer does not say that LAN mode is on. Switch it on at the printer first.");
+            });
         }
-        new AlertDialog.Builder(this)
-                .setTitle("Found on your Wi-Fi")
-                .setItems(labels, (dialog, which) -> {
-                    if (which < 0 || which >= printers.size()) return;
-                    BambuPrinterDiscovery.Printer printer = printers.get(which);
-                    if (!printer.serial.equals(serial.getText().toString().trim())) {
-                        // These belong to the printer that was here before.
-                        accessCode.setText("");
-                        fingerprint.setText("");
-                    }
-                    name.setText(printer.name);
-                    host.setText(printer.host);
-                    serial.setText(printer.serial);
-                    modelCode.setText(printer.model);
-                    say.briefly(printer.isLanMode() ? "Filled in. Now type its access code."
-                                    : "This printer does not say that LAN mode is on. Switch it on at the printer first.");
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+        found.show("Cancel");
     }
 
     /** Takes the access code and the other pairing details off this phone. */
@@ -1616,8 +1604,8 @@ public final class MainActivity extends Activity {
             say.stays("Alloy is still following a print on this printer. Finish it, or dismiss it under Printer, first.");
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle("Forget this printer?")
+        new Sheet(this, look)
+                .setTitle("Forget this printer?").danger(AlertDialog.BUTTON_POSITIVE)
                 .setMessage("Its address, access code and certificate fingerprint are removed from this phone. Nothing changes on the printer. To use it again, pair it again.")
                 .setNegativeButton("Keep it", null)
                 .setPositiveButton("Forget printer", (dialog, which) -> {
@@ -1658,27 +1646,15 @@ public final class MainActivity extends Activity {
     }
 
     private void showInventory() {
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(16), dp(6), dp(16), dp(4));
-        content.addView(explain("Tools, spares and spools you have.", "About the inventory",
-                "It is kept on this phone only. Alloy cannot see what is on your shelf or on the printer, so an amount is unknown until you count it, and a service counts only once you have noted it."));
-        Button add = dialogButton("Add something", v -> showAddInventoryItem());
-        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(-1, -2);
-        addLp.setMargins(0, 0, 0, dp(10));
-        content.addView(add, addLp);
         LinearLayout rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
-        content.addView(rows, new LinearLayout.LayoutParams(-1, -2));
+        rows.setPadding(dp(Look.EDGE - Look.ROW), 0, dp(Look.EDGE - Look.ROW), dp(Look.GAP));
         inventoryRows = rows;
         fillInventoryRows();
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.addView(content);
-        new AlertDialog.Builder(this)
+        new Sheet(this, look)
                 .setTitle("Inventory")
-                .setView(scroll)
+                .tip("About the inventory", "Tools, spares and spools you have. It is kept on this phone only. Alloy cannot see what is on your shelf or on the printer, so an amount is unknown until you count it, and a service counts only once you have noted it.")
+                .setView(scrolling(rows))
                 .setNegativeButton("Close", null)
                 .setOnDismissListener(closed -> { if (inventoryRows == rows) inventoryRows = null; })
                 .show();
@@ -1687,23 +1663,24 @@ public final class MainActivity extends Activity {
     private void fillInventoryRows() {
         if (inventoryRows == null) return;
         inventoryRows.removeAllViews();
-        for (InventoryStore.Item item : InventoryStore.orderedForAttention(inventoryStore.items())) inventoryRows.addView(inventoryRow(item));
+        inventoryRows.addView(look.row("Add something", null, look.accent, null, v -> showAddInventoryItem()), new LinearLayout.LayoutParams(-1, -2));
+        for (InventoryStore.Item item : InventoryStore.orderedForAttention(inventoryStore.items())) inventoryRows.addView(inventoryRow(item), new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void showAddInventoryItem() {
-        LinearLayout fields = new LinearLayout(this);
-        fields.setOrientation(LinearLayout.VERTICAL);
-        fields.setPadding(dp(24), dp(4), dp(24), 0);
+        LinearLayout fields = form();
         EditText name = textField("", "Item name");
-        EditText category = textField("Tool", "Kind: tool, spare, spool…");
-        EditText unit = textField("each", "Counted in: each, spools, g…");
+        EditText category = textField("Tool", "Kind, like tool or spool");
+        EditText unit = textField("each", "Counted in, like g");
         EditText quantity = field("", "How many you have");
-        EditText minimum = field("0", "Tell me below this amount");
+        EditText minimum = field("0", "Say when below");
         EditText interval = field("0", "Days between services, 0 for none");
         EditText care = textField("", "Care");
-        addField(fields, name); addField(fields, category); addField(fields, unit);
-        addField(fields, quantity); addField(fields, minimum); addField(fields, interval); addField(fields, care);
-        showForm(new AlertDialog.Builder(this)
+        addField(fields, name);
+        addFields(fields, 130, category, unit);
+        addFields(fields, 130, quantity, minimum);
+        addField(fields, interval); addField(fields, care);
+        showForm(new Sheet(this, look)
                 .setTitle("Add to the inventory")
                 .setView(scrolling(fields))
                 .setNegativeButton("Cancel", null), "Add", "The item could not be added", () -> {
@@ -1718,28 +1695,15 @@ public final class MainActivity extends Activity {
     }
 
     private View inventoryRow(InventoryStore.Item item) {
-        int color = inventoryStatusColor(item);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding(dp(8), dp(10), dp(8), dp(10));
-        row.setBackground(look.tappable(0, Look.CONTROL));
-        LinearLayout first = new LinearLayout(this);
-        first.setGravity(Gravity.CENTER_VERTICAL);
-        first.addView(look.title(item.name, 14), new LinearLayout.LayoutParams(0, -2, 1));
-        TextView state = look.title(item.statusLabel(), 12);
-        state.setTextColor(color);
-        state.setPadding(dp(10), 0, 0, 0);
+        String usage = item.usageLabel(), state = item.statusLabel();
+        // What was never counted says so once, in the line below the name.
+        boolean known = item.quantityConfirmed || item.needsServiceAttention();
+        TextView end = known ? label(state, Look.SMALL, inventoryStatusColor(item)) : null;
         // With large letters the state stands under the name, which needs the width.
         boolean large = getResources().getConfiguration().fontScale > 1.4f;
-        if (!large) first.addView(state);
-        row.addView(first);
-        if (large) { state.setPadding(0, 0, 0, 0); row.addView(state); }
-        String usage = item.usageLabel();
-        row.addView(label(item.quantityLabel() + (usage.length() == 0 ? "" : "  ·  " + usage), 12, look.dim));
-        if (item.needsServiceAttention()) row.addView(label(item.serviceLabel(), 12, color));
-        row.setOnClickListener(v -> showInventoryItem(item));
-        row.setContentDescription(item.name + ". " + item.statusLabel() + ". " + item.quantityLabel());
-        row.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        String beside = item.quantityLabel() + (usage.length() == 0 ? "" : "  ·  " + usage) + (item.needsServiceAttention() ? "  ·  " + item.serviceLabel() : "") + (known && large ? "\n" + state : "");
+        LinearLayout row = look.row(item.name, beside, look.ink, large ? null : end, v -> showInventoryItem(item));
+        row.setContentDescription(item.name + ". " + state + ". " + item.quantityLabel());
         return row;
     }
 
@@ -1751,70 +1715,62 @@ public final class MainActivity extends Activity {
     }
 
     private void showInventoryItem(InventoryStore.Item item) {
-        boolean grams = item.usesGrams();
-        ArrayList<String> actionList = new ArrayList<>();
-        actionList.add(item.quantityConfirmed ? "Set the amount" : "Count it");
+        final boolean grams = item.usesGrams();
+        Facts facts = new Facts(this, look).add(item.category, item.quantityLabel() + (item.usageLabel().length() == 0 ? "" : "  ·  " + item.usageLabel()));
+        if (item.care.length() > 0) facts.add("Care", item.care);
+        facts.add("Service", item.serviceLabel());
+        final AlertDialog[] page = new AlertDialog[1];
+        LinearLayout todo = new LinearLayout(this);
+        todo.setOrientation(LinearLayout.VERTICAL);
+        todo.setPadding(dp(Look.EDGE - Look.ROW), dp(Look.GAP), dp(Look.EDGE - Look.ROW), 0);
+        addStep(todo, page, item.quantityConfirmed ? "Set the amount" : "Count it", look.ink, () -> showSetInventoryQuantity(item));
         if (item.quantityConfirmed) {
-            actionList.add(grams ? "Add 100 g" : "Add one");
-            actionList.add(grams ? "Use 100 g" : "Use one");
+            addStep(todo, page, grams ? "Add 100 g" : "Add one", look.ink, () -> { if (grams) inventoryStore.addQuantity(item, 100); else inventoryStore.addOne(item); sayStock(item); });
+            addStep(todo, page, grams ? "Use 100 g" : "Use one", look.ink, () -> { if (grams) inventoryStore.useQuantity(item, 100); else inventoryStore.useOne(item); sayStock(item); });
         }
-        actionList.add(item.serviceHistoryConfirmed ? "Serviced today" : "Note a service");
-        if (item.isCustom()) actionList.add("Remove item");
-        String[] actions = actionList.toArray(new String[0]);
-        follow(new ListDialog(this, item.name, item.category + "\n" + item.quantityLabel()
-                        + (item.usageLabel().length() == 0 ? "" : "\n" + item.usageLabel())
-                        + "\n\n" + item.care + "\n" + item.serviceLabel()
-                        + "\n\n" + item.statusLabel())
-                .setItems(actions, (dialog, which) -> {
-                    String selected = actions[which];
-                    if ("Set the amount".equals(selected) || "Count it".equals(selected)) {
-                        showSetInventoryQuantity(item, dialog);
-                        return;
-                    }
-                    if (selected.equals(grams ? "Add 100 g" : "Add one")) {
-                        if (grams) inventoryStore.addQuantity(item, 100); else inventoryStore.addOne(item);
-                    } else if (selected.equals(grams ? "Use 100 g" : "Use one")) {
-                        if (grams) inventoryStore.useQuantity(item, 100); else inventoryStore.useOne(item);
-                    } else if ("Serviced today".equals(selected) || "Note a service".equals(selected)) {
-                        inventoryStore.markServiced(item);
-                    } else if ("Remove item".equals(selected) && item.isCustom()) {
-                        follow(new AlertDialog.Builder(this)
-                                .setTitle("Remove " + item.name + "?")
-                                .setMessage("It leaves the inventory on this phone.")
-                                .setNegativeButton("Keep", null)
-                                .setPositiveButton("Remove", (ignored, confirmed) -> {
-                                    inventoryStore.delete(item);
-                                    updateInventorySummary();
-                                    say.briefly(item.name + " removed");
-                                })
-                                .show(), OpenForms.About.STOCK);
-                        return;
-                    }
+        addStep(todo, page, item.serviceHistoryConfirmed ? "Serviced today" : "Note a service", look.ink, () -> { inventoryStore.markServiced(item); sayStock(item); });
+        if (item.isCustom()) addStep(todo, page, "Remove item", look.bad, () -> follow(new Sheet(this, look)
+                .setTitle("Remove " + item.name + "?").danger(AlertDialog.BUTTON_POSITIVE)
+                .setMessage("It leaves the inventory on this phone.")
+                .setNegativeButton("Keep", null)
+                .setPositiveButton("Remove", (ignored, confirmed) -> {
+                    inventoryStore.delete(item);
                     updateInventorySummary();
-                    InventoryStore.Item now = item;
-                    for (InventoryStore.Item other : inventoryStore.items()) if (other.id.equals(item.id)) now = other;
-                    say.briefly(item.name + "  ·  " + now.quantityLabel());
+                    say.briefly(item.name + " removed");
                 })
-                .setNegativeButton("Close", null)
-                .show(), OpenForms.About.STOCK);
+                .show(), OpenForms.About.STOCK));
+        LinearLayout both = new LinearLayout(this);
+        both.setOrientation(LinearLayout.VERTICAL);
+        both.addView(facts, new LinearLayout.LayoutParams(-1, -2));
+        both.addView(todo, new LinearLayout.LayoutParams(-1, -2));
+        page[0] = follow(new Sheet(this, look).setTitle(item.name).setView(scrolling(both)).setNegativeButton("Close", null).show(), OpenForms.About.STOCK);
     }
 
-    private void showSetInventoryQuantity(InventoryStore.Item item, android.content.DialogInterface itemDialog) {
+    /** One thing to do on a page that also tells something; the page closes for it. */
+    private void addStep(LinearLayout page, AlertDialog[] window, String words, int color, Runnable step) {
+        page.addView(look.row(words, null, color, null, v -> { window[0].dismiss(); step.run(); }), new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void sayStock(InventoryStore.Item item) {
+        updateInventorySummary();
+        InventoryStore.Item now = item;
+        for (InventoryStore.Item other : inventoryStore.items()) if (other.id.equals(item.id)) now = other;
+        say.briefly(item.name + "  ·  " + now.quantityLabel());
+    }
+
+    private void showSetInventoryQuantity(InventoryStore.Item item) {
         EditText quantity = field(item.quantityConfirmed ? String.valueOf(item.quantity) : "",
                 item.unit.equalsIgnoreCase("g") ? "Grams left" : "How many, in " + item.unit);
         quantity.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        LinearLayout form = new LinearLayout(this);
-        form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(24), dp(4), dp(24), 0);
+        LinearLayout form = form();
         addField(form, quantity);
-        showForm(new AlertDialog.Builder(this)
+        showForm(new Sheet(this, look)
                 .setTitle(item.quantityConfirmed ? "Set the amount" : "Count it")
-                .setMessage("Type what you counted. Alloy cannot read this from the printer.")
+                .setMessage("Type what you counted.")
                 .setView(scrolling(form))
                 .setNegativeButton("Cancel", null), "Save", "The amount could not be saved", () -> {
             inventoryStore.setExactQuantity(item, typedWhole(quantity, 0, InventoryStore.MAX_QUANTITY));
             updateInventorySummary();
-            itemDialog.dismiss();
         }, OpenForms.About.STOCK);
     }
 
@@ -1827,21 +1783,16 @@ public final class MainActivity extends Activity {
             say.briefly("Add a model first");
             return;
         }
-        String[] labels = new String[model.parts.length];
+        Choices parts = new Choices(this, look, "Parts");
         for (int index = 0; index < model.parts.length; index++) {
+            final int part = index;
             MeshModel.PartBounds bounds = model.partBounds(index);
-            labels[index] = String.format(Locale.US, "%s\n%.1f × %.1f × %.1f mm", model.parts[index].name, bounds.width(), bounds.depth(), bounds.height());
+            parts.add(model.parts[index].name, String.format(Locale.US, "%.1f × %.1f × %.1f mm", bounds.width(), bounds.depth(), bounds.height()), look.ink, () -> showPart(part));
         }
-        follow(new ListDialog(this, "Parts", "Choose one to move, turn or remove it.  ·  " + model.geometryReport().summary()
-                        + (geometryRepairEnabled ? "\n\nThis is the repaired model." : ""))
-                .setItems(labels, (dialog, which) -> showPart(which))
-                .setNegativeButton(geometryRepairEnabled ? "Undo the repair" : "Repair the model",
-                        (dialog, which) -> {
-                            if (geometryRepairEnabled) restoreOriginalGeometry();
-                            else repairGeometry();
-                        })
-                .setPositiveButton("Close", null)
-                .show(), OpenForms.About.MODEL);
+        String found = model.geometryReport().summary();
+        parts.group("The whole model").add(geometryRepairEnabled ? "Undo the repair" : "Repair the model",
+                geometryRepairEnabled ? "This is the repaired model" : Character.toUpperCase(found.charAt(0)) + found.substring(1), look.ink, geometryRepairEnabled ? this::restoreOriginalGeometry : this::repairGeometry);
+        follow(parts.show(), OpenForms.About.MODEL);
     }
 
     private void choosePart(int part) {
@@ -1885,30 +1836,26 @@ public final class MainActivity extends Activity {
             return;
         }
         MeshModel.PartTransform current = partTransformAt(partIndex);
-        LinearLayout fields = new LinearLayout(this);
-        fields.setOrientation(LinearLayout.VERTICAL);
-        fields.setPadding(dp(24), dp(4), dp(24), 0);
+        LinearLayout fields = form();
         final String shownScale = FieldValues.text(current.scale * 100f, 2), shownRotation = FieldValues.text(current.rotationDegrees, 2);
         final String shownTiltX = FieldValues.text(current.tiltXDegrees, 2), shownTiltY = FieldValues.text(current.tiltYDegrees, 2);
         final String shownOffsetX = FieldValues.text(current.offsetX, 2), shownOffsetY = FieldValues.text(current.offsetY, 2);
         EditText scale = field(shownScale, "Size (%)");
-        EditText rotation = field(shownRotation, "Turn (degrees)", true);
-        EditText tiltX = field(shownTiltX, "Tilt forwards (degrees)", true);
-        EditText tiltY = field(shownTiltY, "Tilt sideways (degrees)", true);
+        EditText rotation = field(shownRotation, "Turn (°)", true);
+        EditText tiltX = field(shownTiltX, "Tilt forwards (°)", true);
+        EditText tiltY = field(shownTiltY, "Tilt sideways (°)", true);
         EditText offsetX = field(shownOffsetX, "Move right (mm)", true);
         EditText offsetY = field(shownOffsetY, "Move back (mm)", true);
-        addField(fields, scale); addField(fields, rotation); addField(fields, tiltX); addField(fields, tiltY);
+        addFields(fields, 130, scale, rotation); addFields(fields, 130, tiltX, tiltY);
         // One part alone always ends up in the middle of the plate, so there is nothing to type where it goes.
         final boolean movable = PartPlacement.canMove(model);
-        if (movable) { addField(fields, offsetX); addField(fields, offsetY); }
+        if (movable) addFields(fields, 130, offsetX, offsetY);
         final boolean piece = PartBodies.pieces(PartBodies.of(sourceModel), partIndex) > 1;
-        TextView note = label((piece ? "This part is a piece of a solid that is made of several parts, and turns around the middle of that solid. Changed by itself it comes loose, and the solid is open there.\n\n" : "")
-                + (movable ? "The other parts stay as they are. A part with nothing under it comes down to the bed. Any earlier slice is dropped."
-                : "The part is printed in the middle of the plate, wherever its file has it. Any earlier slice is dropped."), 13, look.dim);
-        note.setPadding(0, dp(12), 0, 0);
-        fields.addView(note);
-        showForm(new AlertDialog.Builder(this)
+        showForm(new Sheet(this, look)
                 .setTitle(model.parts[partIndex].name)
+                .tip("What moves", (piece ? "This part is a piece of a solid that is made of several parts, and turns around the middle of that solid. Changed by itself it comes loose, and the solid is open there.\n\n" : "")
+                        + (movable ? "The other parts stay as they are. A part with nothing under it comes down to the plate."
+                        : "The part is printed in the middle of the plate, wherever its file has it.") + " What was sliced before is put away.")
                 .setView(scrolling(fields))
                 .setNegativeButton("Cancel", null), "Apply", "The part could not be changed", () -> {
             // Percentages over an exact scale: an untouched box must not round it.
@@ -2231,6 +2178,7 @@ public final class MainActivity extends Activity {
         if (status != null) status.setAccessibilityLiveRegion(why == null ? View.ACCESSIBILITY_LIVE_REGION_POLITE : View.ACCESSIBILITY_LIVE_REGION_NONE);
         if (why == null && stopQuestion != null) { stopQuestion.dismiss(); stopQuestion = null; }
         updateLayerInspector();
+        showEmptyHint();
     }
 
     private void addPrinterActions() {
@@ -2276,7 +2224,7 @@ public final class MainActivity extends Activity {
         final String why = underWay();
         if (why == null) return;
         Actions.One cancel = actions.find("Cancel");
-        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(why)
+        AlertDialog.Builder builder = new Sheet(this, look).setTitle(why)
                 .setMessage(status.getText())
                 .setPositiveButton("Keep going", null);
         if (cancel != null) builder.setNegativeButton("Stop it", (dialog, which) -> askToStop(cancel.run));
@@ -2288,7 +2236,7 @@ public final class MainActivity extends Activity {
     private void askToStop(Runnable stop) {
         final String why = underWay();
         if (why == null) return;
-        stopQuestion = new AlertDialog.Builder(this).setTitle("Stop this?")
+        stopQuestion = new Sheet(this, look).setTitle("Stop this?").danger(AlertDialog.BUTTON_NEGATIVE)
                 .setMessage(why + ". What is done so far is not kept; the plate stays as it is.")
                 .setPositiveButton("Keep going", null)
                 .setNegativeButton("Stop", (dialog, which) -> { if (underWay() != null) stop.run(); })
@@ -2370,7 +2318,7 @@ public final class MainActivity extends Activity {
         // A slice can finish while nothing is on screen, so its package may still lack the picture a Bambu printer shows.
         withPackage("Checking the file…", "The file cannot be sent", null, artifact -> {
             if (BuildConfig.PHYSICAL_PILOT_ENABLED) {
-                follow(new AlertDialog.Builder(this)
+                follow(new Sheet(this, look)
                         .setTitle("Send the pilot print?")
                         .setMessage("This is a pilot version. It sends only the pilot model that comes with it, in PLA and without supports, to an A1 mini. It does not approve anything else for printing.")
                         .setNegativeButton("Cancel", null)
@@ -2477,24 +2425,18 @@ public final class MainActivity extends Activity {
 
     private void showPrinterReadiness() {
         PrinterReadiness.Report report = printerReadinessReport();
-        StringBuilder message = new StringBuilder(report.summary()).append("\n\n");
-        for (PrinterReadiness.Check check : report.checks()) {
-            message.append(check.passed() ? "✓ " : "! ")
-                    .append(check.label).append("  ·  ")
-                    .append(check.detail).append('\n');
-        }
-        message.append(BuildConfig.PHYSICAL_PILOT_ENABLED
-                ? "\nThis is a pilot version. It is only for test prints of the pilot models on an A1 mini, and it does not approve anything else for printing."
-                : "\nNo printer is approved for sending from Alloy yet. The profiles for the A1 mini, A1 and P1S are for planning. Until test prints have passed, sending stays locked, even when everything else here is ready.");
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+        Facts facts = new Facts(this, look).say(report.summary());
+        // What is missing comes first.
+        for (int round = 0; round < 2; round++) for (PrinterReadiness.Check check : report.checks()) if (check.passed() == (round > 0)) facts.check(check.passed(), check.label, check.detail);
+        AlertDialog.Builder dialog = new Sheet(this, look)
                 .setTitle("Printer check")
-                .setMessage(message.toString())
+                .tip("About sending", BuildConfig.PHYSICAL_PILOT_ENABLED
+                        ? "This is a pilot version. It is only for test prints of the pilot models on an A1 mini, and it does not approve anything else for printing."
+                        : "No printer is approved for sending from Alloy yet. The profiles for the A1 mini, A1 and P1S are for planning. Until test prints have passed, sending stays locked, even when everything here is ready.")
+                .setView(facts.scrolling())
                 .setNegativeButton("Close", null);
-        if (savedCredentials() == null) {
-            dialog.setPositiveButton("Connect a printer", (ignored, which) -> showPrinterPairing());
-        } else {
-            dialog.setPositiveButton("Printer", (ignored, which) -> showPrinterStatus());
-        }
+        if (savedCredentials() == null) dialog.setPositiveButton("Connect a printer", (ignored, which) -> showPrinterPairing());
+        else dialog.setPositiveButton("Printer", (ignored, which) -> showPrinterStatus());
         follow(dialog.show(), OpenForms.About.SLICE, OpenForms.About.RECIPE);
     }
 
@@ -2526,7 +2468,7 @@ public final class MainActivity extends Activity {
             showPrinterReadiness();
             return;
         }
-        new AlertDialog.Builder(this)
+        new Sheet(this, look)
                 .setTitle("Start print?")
                 .setMessage((BuildConfig.PHYSICAL_PILOT_ENABLED
                         ? "This is a pilot print. It does not approve anything else for printing.\n\n" : "")
@@ -2570,7 +2512,7 @@ public final class MainActivity extends Activity {
     }
 
     private void askToCancelPrint() {
-        new AlertDialog.Builder(this).setTitle("Cancel the print?")
+        new Sheet(this, look).setTitle("Cancel the print?").danger(AlertDialog.BUTTON_NEGATIVE)
                 .setMessage("The printer stops, and a print that was stopped cannot go on later.")
                 .setPositiveButton("Keep printing", null)
                 .setNegativeButton("Cancel print", (dialog, which) -> cancelPrint())
@@ -2741,9 +2683,9 @@ public final class MainActivity extends Activity {
                     refreshActions();
                     StringBuilder text = new StringBuilder(imported.name);
                     for (String note : recipe.notes) text.append("\n\n").append(note);
-                    new AlertDialog.Builder(this).setTitle("Recipe imported")
+                    new Sheet(this, look).setTitle("Recipe imported")
                             .setMessage(text.append("\n\nLook the recipe over before you slice."))
-                            .setPositiveButton("Done", null).show();
+                            .setNegativeButton("Done", null).show();
                 });
             } catch (Exception error) {
                 mainHandler.post(() -> {
@@ -2767,8 +2709,8 @@ public final class MainActivity extends Activity {
 
     /** In a window and not a passing note: it may name a preset to look for. */
     private void showProfileImportFailure(Exception error) {
-        new AlertDialog.Builder(this).setTitle("The recipe could not be imported")
-                .setMessage(JobFailure.reason(error) + "\n\nYour recipe stays as it is.").setPositiveButton("Done", null).show();
+        new Sheet(this, look).setTitle("The recipe could not be imported")
+                .setMessage(JobFailure.reason(error) + "\n\nYour recipe stays as it is.").setNegativeButton("Done", null).show();
     }
 
     private synchronized void cancelProfileImport() {
@@ -2823,15 +2765,14 @@ public final class MainActivity extends Activity {
         }
         try {
             List<ProfileCatalog.Profile> choices = ProfileCatalog.loadInitial(getAssets());
-            String[] labels = new String[choices.size()];
-            for (int index = 0; index < choices.size(); index++) {
-                ProfileCatalog.Profile choice = choices.get(index);
-                labels[index] = choice.name + "\nFor planning, not approved for printing";
+            Choices printers = new Choices(this, look, "Printer").tip("About the printer",
+                    "The plate takes the size of this printer, and the recipe starts again from its profile for PLA. The profiles are for planning and not approved for printing.");
+            for (ProfileCatalog.Profile choice : choices) {
+                String size = choice.buildVolumeLabel() + "  ·  " + FieldValues.text(choice.nozzle, 2) + " mm nozzle";
+                if (choice.printerId.equals(profile == null ? "" : profile.printerId)) printers.now(MaterialWords.printer(choice.name), size, () -> applyBundledProfile(choice));
+                else printers.add(MaterialWords.printer(choice.name), size, look.ink, () -> applyBundledProfile(choice));
             }
-            follow(new ListDialog(this, "Printer", "The plate takes the size of this printer, and the recipe starts again from its profile for PLA.")
-                    .setItems(labels, (ignored, which) -> applyBundledProfile(choices.get(which)))
-                    .setNegativeButton("Cancel", null)
-                    .show(), OpenForms.About.RECIPE);
+            follow(printers.show("Cancel"), OpenForms.About.RECIPE);
         } catch (Exception error) {
             say.stays("The profiles cannot be opened: " + error.getMessage());
         }
@@ -2848,72 +2789,16 @@ public final class MainActivity extends Activity {
         }
         try {
             List<ProfileCatalog.Profile> choices = ProfileCatalog.loadMaterialProfiles(getAssets(), profile.printerId);
-            String[] labels = new String[choices.size()];
-            for (int index = 0; index < choices.size(); index++) {
-                labels[index] = materialRecipePickerLabel(choices.get(index));
+            Choices materials = new Choices(this, look, "Material").tip("Materials for the " + profilePrinterLabel(), MaterialWords.guidance(profile.printerId));
+            for (ProfileCatalog.Profile choice : choices) {
+                String name = MaterialWords.name(choice.filamentName), feeding = MaterialWords.feeding(choice.printerId, choice.material, choice.filamentName);
+                if (choice.id.equals(profile.id)) materials.now(name, feeding, () -> applyBundledProfile(choice));
+                else materials.add(name, feeding, look.ink, () -> applyBundledProfile(choice));
             }
-            String printerName = profile.printerId.equals("bambu.a1-mini") ? "A1 Mini"
-                    : profile.printerId.equals("bambu.a1") ? "A1" : "P1S";
-            follow(new ListDialog(this, "Material for the " + printerName, materialRecipePickerGuidance(profile.printerId))
-                    .setItems(labels, (ignored, which) -> {
-                        if (which >= 0 && which < choices.size()) applyBundledProfile(choices.get(which));
-                    })
-                    .setNegativeButton("Cancel", null)
-                    .show(), OpenForms.About.RECIPE);
+            follow(materials.show("Cancel"), OpenForms.About.RECIPE);
         } catch (Exception error) {
             say.stays("The materials cannot be opened: " + error.getMessage());
         }
-    }
-
-    static String materialRecipePickerLabel(ProfileCatalog.Profile choice) {
-        if (choice != null && "bambu.a1-mini".equals(choice.printerId))
-            return a1MiniMaterialPickerLabel(choice);
-        if (choice == null) return "Unknown recipe · planning only";
-        String routeNote = "TPU".equalsIgnoreCase(choice.material)
-                ? "external/direct feed only · do not infer AMS compatibility"
-                : "check material route and spool compatibility";
-        if (isTpu95aHf(choice)) routeNote += " · dry before use";
-        return choice.filamentName + "\n" + choice.material
-                + " · " + routeNote + " · 0.4 mm nozzle · planning only";
-    }
-
-    static String materialRecipePickerGuidance(String printerId) {
-        if ("bambu.a1-mini".equals(printerId)) return a1MiniMaterialPickerGuidance();
-        String guidance = "Choose a source-backed 0.4 mm starter recipe for the selected printer. "
-                + "Material suitability does not confirm the exact spool, feeder route, temperature, or printer condition. "
-                + "Flexible TPU recipes require external/direct feed; do not infer powered-AMS compatibility. "
-                + "Review material and feed route before slicing. These recipes are for planning and inspection only; "
-                + "Alloy print/send actions remain unqualified.";
-        if ("bambu.p1s".equals(printerId)) {
-            guidance += " Bambu TPU 95A HF should be dried before use (70 °C for 8 hours); "
-                    + "that advice is specific to the HF recipe, not a generic TPU preset.";
-        }
-        return guidance;
-    }
-
-    static String a1MiniMaterialPickerLabel(ProfileCatalog.Profile choice) {
-        if (choice == null) return "Unknown recipe · planning only";
-        String feedNote;
-        if ("TPU".equalsIgnoreCase(choice.material)) {
-            feedNote = "external/direct feed only";
-            if (isTpu95aHf(choice)) feedNote += " · dry before use";
-        } else if ("PVA".equalsIgnoreCase(choice.material)) {
-            feedNote = "dry PVA only in AMS Lite; otherwise external";
-        } else {
-            feedNote = "AMS Lite-compatible spool (check fit) or external";
-        }
-        return choice.filamentName + "\n" + choice.material + " · " + feedNote
-                + " · 0.4 mm nozzle · planning only";
-    }
-
-    static String a1MiniMaterialPickerGuidance() {
-        return "Choose a source-backed 0.4 mm recipe. Bambu lists PLA, PETG, TPU and PVA as ideal for A1 Mini; ABS, ASA, PC, PA, PET and fiber-reinforced materials are not recommended. AMS Lite does not support TPU or wet/absorbent PVA; dry PVA is listed as compatible, but keep it dry. Check that every spool physically fits the AMS Lite. The bundled TPU recipe is specifically Bambu TPU 95A HF for A1 Mini and requires external/direct feed; it is not a generic TPU profile. Bambu says TPU 95A HF should be dried before use (70 °C for 8 hours). Choosing a recipe replaces the active recipe and clears the current slice. Alloy print/send actions remain unqualified.";
-    }
-
-    private static boolean isTpu95aHf(ProfileCatalog.Profile choice) {
-        return choice != null && "TPU".equalsIgnoreCase(choice.material)
-                && choice.filamentName != null
-                && choice.filamentName.toUpperCase(java.util.Locale.ROOT).contains("95A HF");
     }
 
     /** The profile the app opens with from now on: one of its own by name, any other as a private copy. */
@@ -2965,15 +2850,15 @@ public final class MainActivity extends Activity {
         }
         boolean imported = importedProfileActive();
         Choices page = new Choices(this, look, "Printer profile")
-                .add("Printer", profilePrinterLabel() + "  ·  " + profile.buildVolumeLabel() + "  ·  " + FieldValues.text(profile.nozzle, 2) + " mm nozzle", look.ink, this::showBundledProfilePicker)
-                .add("Material", profile.filamentName + "  ·  " + profile.material, look.ink, this::showMaterialRecipePicker)
+                .add("Printer", profilePrinterLabel() + "  ·  " + FieldValues.text(profile.nozzle, 2) + " mm nozzle", look.ink, this::showBundledProfilePicker)
+                .add("Material", profileMaterialLabel(), look.ink, this::showMaterialRecipePicker)
                 .add("What fits this printer", "Materials, feeders and spools", look.ink, this::showMaterialScopeReview)
                 .group("Files")
                 .add("Import a Bambu profile", this::openBambuProfile)
                 .add("Export this profile", this::openProfileExport);
         if (imported) page.add("Back to the built-in profile", null, look.bad, this::resetImportedProfile);
-        page.note((profile.verified ? "Approved for printing." : "For planning. Not approved for printing yet.") + "\nFrom " + profile.sourceName()
-                + "\nScripts and unknown settings of a profile are never used.");
+        page.tip("About this profile", (profile.verified ? "Approved for printing." : "For planning. Not approved for printing yet.") + "\n\nFrom " + profile.sourceName()
+                + ". Scripts and unknown settings of a profile are never used.");
         follow(page.show(), OpenForms.About.RECIPE);
     }
 
@@ -3006,7 +2891,7 @@ public final class MainActivity extends Activity {
             say.briefly("The built-in profile is in use already");
             return;
         }
-        follow(new AlertDialog.Builder(this)
+        follow(new Sheet(this, look)
                 .setTitle("Go back to the built-in profile?")
                     .setMessage("The imported profile leaves this phone, and the recipe starts again from the built-in one. Models and plates stay.")
                 .setNegativeButton("Keep it", null)
@@ -3287,10 +3172,10 @@ public final class MainActivity extends Activity {
         }
         if (review.isEmpty()) return false;
         final ProfileCatalog.Profile offered = review.profile;
-        AlertDialog.Builder question = new AlertDialog.Builder(this).setTitle(review.title())
+        AlertDialog.Builder question = new Sheet(this, look).setTitle(review.title())
                 .setMessage(review.message(profile == null ? "the built-in recipe" : profile.name))
                 .setOnDismissListener(dialog -> then.run());
-        if (offered == null) question.setPositiveButton("Done", null);
+        if (offered == null) question.setNegativeButton("Done", null);
         else question.setNegativeButton("Keep mine", null).setPositiveButton("Use the file's", (dialog, which) -> {
             try {
                 rememberProfile(offered);
@@ -3308,10 +3193,10 @@ public final class MainActivity extends Activity {
     /** Says what went wrong and what to do about it, for as long as it takes to read. */
     private void showImportFailure(Throwable error) {
         String reason = error instanceof OutOfMemoryError ? MeshModel.tooLarge(0) : error.getMessage();
-        new AlertDialog.Builder(this)
+        new Sheet(this, look)
                 .setTitle("The file could not be opened")
                 .setMessage(reason == null || reason.length() == 0 ? "It may be damaged. Try saving it again." : reason)
-                .setPositiveButton("Done", null)
+                .setNegativeButton("Done", null)
                 .show();
     }
 
@@ -3386,18 +3271,18 @@ public final class MainActivity extends Activity {
         final int last = 2, safeStep = Math.max(0, Math.min(last, step));
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout page = learnPage();
+        LinearLayout page = new Column(this, look);
         page.addView(look.mark("Welcome  ·  " + (safeStep + 1) + " of " + (last + 1)));
         String title = safeStep == 0 ? "From a model to a sliced file, on your phone"
                 : safeStep == 1 ? "Tell Alloy what you have" : "Look first, print later";
         String body = safeStep == 0 ? "Open a file (" + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED) + ") or take a model from the Library. Turn it, put it on the plate, and tap Slice. Everything stays on this phone."
                 : safeStep == 1 ? "Choose your printer, nozzle, plate and filament in the recipe. Alloy cannot see them, so what you choose is what it slices for."
                 : "Sliced files are for planning and for looking through the layers. They are not approved for printing yet, and sending to a printer stays locked until they are.";
-        TextView heading = look.title(title, 24);
+        TextView heading = look.title(title, 26);
         heading.setPadding(0, dp(8), 0, 0);
         Look.heading(heading);
         page.addView(heading, new LinearLayout.LayoutParams(-1, -2));
-        TextView intro = label(body, 15, look.dim);
+        TextView intro = label(body, Look.NAME, look.dim);
         intro.setLineSpacing(dp(4), 1f);
         LinearLayout.LayoutParams introLp = new LinearLayout.LayoutParams(-1, -2);
         introLp.topMargin = dp(12);
@@ -3412,7 +3297,7 @@ public final class MainActivity extends Activity {
             finishFirstRunOnboarding();
             dialog.dismiss();
         });
-        actions.addView(skip, atLeast(skip, 0, 50, 1f));
+        actions.addView(skip, new LinearLayout.LayoutParams(0, -2, 1));
         Button next = look.main(safeStep == last ? "Open the Library" : "Next", v -> {
             if (safeStep < last) {
                 dialog.dismiss();
@@ -3431,7 +3316,9 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(0, -2, 1);
         nextLp.leftMargin = dp(8);
         actions.addView(next, nextLp);
-        page.addView(actions, atLeast(actions, -1, 70));
+        // The buttons stand where a thumb is, whatever is above them.
+        page.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1));
+        page.addView(actions, new LinearLayout.LayoutParams(-1, -2));
         setDialogPage(dialog, page);
     }
 
@@ -3441,18 +3328,19 @@ public final class MainActivity extends Activity {
             LearningCatalog catalog = LearningCatalog.load(getAssets());
             final Dialog dialog = new Dialog(this);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-            LinearLayout page = learnPage();
-            addPageHead(page, "Learn", dialog::dismiss);
-            page.addView(label("Short help for your first prints. It works without the internet.", 14, look.dim), new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout page = new Column(this, look);
+            page.addView(look.head("Learn", R.drawable.ic_close, "Close", "Close Learn", dialog::dismiss));
             addLearnArtwork(page, LINE_PICTURE, "A nozzle laying down a line");
-            addLearnButton(page, "Start here", "What to check before the first print", v -> showLearnArticles(dialog, catalog.ofKind("start"), "Start here"));
-            addLearnButton(page, "The basics", "Layers, materials, supports and the first layer", v -> showLearnArticles(dialog, catalog.ofKind("cheatsheet"), "The basics"));
-            addLearnButton(page, "Questions", "Files, slicing, materials and sending", v -> showLearnArticles(dialog, catalog.ofKind("faq"), "Questions"));
-            addLearnButton(page, "Materials", "What the A1 mini, A1 and P1S can take", v -> showMaterials(dialog));
-            addLearnButton(page, "Something went wrong", "Find it by what you see", v -> showTroubleshooting(dialog, catalog));
-            addLearnButton(page, "See the welcome again", "Three short pages", v -> { dialog.dismiss(); showFirstRunOnboarding(0); });
-            TextView boundary = label("If a printer smokes, grinds or smells burnt, switch it off at the wall first. Its maker's own guidance comes before anything here.", 13, look.bad);
-            boundary.setPadding(0, dp(20), 0, 0);
+            LinearLayout.LayoutParams first = Column.wide(look);
+            first.topMargin = dp(Look.GAP);
+            page.addView(look.opens("Start here", "What to check before the first print", v -> showLearnArticles(catalog.ofKind("start"), "Start here")), first);
+            page.addView(look.opens("The basics", "Layers, materials, supports", v -> showLearnArticles(catalog.ofKind("cheatsheet"), "The basics")), Column.wide(look));
+            page.addView(look.opens("Questions", "Files, slicing and sending", v -> showLearnArticles(catalog.ofKind("faq"), "Questions")), Column.wide(look));
+            page.addView(look.opens("Materials", "What each printer takes", v -> showMaterials()), Column.wide(look));
+            page.addView(look.opens("Something went wrong", "Find it by what you see", v -> showTroubleshooting(catalog)), Column.wide(look));
+            page.addView(look.opens("The welcome", "Three short pages", v -> { dialog.dismiss(); showFirstRunOnboarding(0); }), Column.wide(look));
+            TextView boundary = look.words("If a printer smokes, grinds or smells burnt, switch it off at the wall first.", look.bad);
+            boundary.setPadding(0, dp(Look.GROUP), 0, 0);
             page.addView(boundary, new LinearLayout.LayoutParams(-1, -2));
             setDialogPage(dialog, page);
         } catch (IOException error) {
@@ -3462,23 +3350,12 @@ public final class MainActivity extends Activity {
 
     private static final String LINE_PICTURE = "learn/first-layer-hotend-v1.webp", FEED_PICTURE = "learn/material-feed-route-v1.webp";
 
-    /** The name of a page that fills the screen, with the way out beside it. */
-    private void addPageHead(LinearLayout page, String name, Runnable leave) {
-        LinearLayout head = new LinearLayout(this);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = look.title(name, 22);
-        Look.heading(title);
-        head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        head.addView(look.control(R.drawable.ic_close, "Close", "Close " + name, v -> leave.run()), new LinearLayout.LayoutParams(-2, -2));
-        page.addView(head, new LinearLayout.LayoutParams(-1, -2));
-    }
-
-    private LinearLayout learnPage() {
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(20), dp(10), dp(20), dp(24));
-        content.setBackgroundColor(look.ground);
-        return content;
+    /** A page that opens over another one; Back and its own button both return there. */
+    private LinearLayout pageOver(Dialog dialog, String name) {
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout page = new Column(this, look);
+        page.addView(look.head(name, R.drawable.ic_back, "Back", "Back from " + name, dialog::dismiss));
+        return page;
     }
 
     // Dialog accepts the content root directly; wrapping makes long articles
@@ -3486,7 +3363,7 @@ public final class MainActivity extends Activity {
     private void setDialogPage(Dialog dialog, LinearLayout content) {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        scroll.addView(content, new ScrollView.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL));
         scroll.setBackgroundColor(look.ground);
         clearOfBars(scroll, true);
         dialog.setContentView(scroll);
@@ -3496,30 +3373,6 @@ public final class MainActivity extends Activity {
             window.setBackgroundDrawableResource(android.R.color.transparent);
             window.setLayout(-1, -1);
         }
-    }
-
-    private void addLearnButton(LinearLayout page, String title, String detail, View.OnClickListener listener) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(16), dp(10), dp(12), dp(10));
-        row.setMinimumHeight(dp(64));
-        row.setBackground(look.tappable(look.panel, Look.CARD));
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(look.title(title, 15));
-        words.addView(label(detail, 13, look.dim));
-        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView arrow = label("", 10, look.dim);
-        android.graphics.drawable.Drawable icon = look.icon(R.drawable.ic_chevron_right, look.dim);
-        icon.setBounds(0, 0, dp(18), dp(18));
-        arrow.setCompoundDrawables(icon, null, null, null);
-        row.addView(arrow, new LinearLayout.LayoutParams(dp(18), dp(18)));
-        row.setContentDescription(title + ". " + detail);
-        row.setFocusable(true);
-        row.setOnClickListener(listener);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(10);
-        page.addView(row, lp);
     }
 
     /** The few pictures of the field guide. One of them stands on many pages, and a search shows new pages with every letter. */
@@ -3559,49 +3412,41 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void showLearnArticles(Dialog parent, List<LearningCatalog.Article> articles, String heading) {
-        parent.dismiss();
+    private void showLearnArticles(List<LearningCatalog.Article> articles, String heading) {
         final Dialog dialog = new Dialog(this);
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout page = learnPage();
-        addPageHead(page, heading, dialog::dismiss);
+        LinearLayout page = pageOver(dialog, heading);
         for (LearningCatalog.Article article : articles) addLearnArticle(page, article);
-        Button back = dialogButton("Back to Learn", v -> { dialog.dismiss(); showLearnHub(); });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(12); page.addView(back, lp);
         setDialogPage(dialog, page);
     }
 
     private void addLearnArticle(LinearLayout page, LearningCatalog.Article article) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(16), dp(16), dp(16), dp(16));
-        card.setBackground(look.card());
         TextView safety = look.mark(article.safety);
         safety.setTextColor("Hard stop".equals(article.safety) ? look.bad : look.warn);
         card.addView(safety);
-        TextView title = look.title(article.title, 17);
+        TextView title = look.title(article.title, 18);
         title.setPadding(0, dp(4), 0, 0);
         Look.heading(title);
         card.addView(title);
-        addFact(card, null, article.summary);
+        addFact(card, article.summary);
         if (article.artwork.length() > 0) {
             addLearnArtwork(card, article.artwork, article.title + ". " + article.summary
                     + (article.visualNote.isEmpty() ? "" : ". " + article.visualNote));
-            if (!article.visualNote.isEmpty()) addFact(card, null, article.visualNote);
+            if (!article.visualNote.isEmpty()) addFact(card, article.visualNote);
         } else addLearnDiagram(card, article);
-        card.addView(sectionLabel("WHAT TO DO"));
+        card.addView(sectionLabel("What to do"));
         for (int i = 0; i < article.steps.size(); i++) {
-            TextView step = label((i + 1) + ". " + article.steps.get(i), 14, look.ink);
-            step.setPadding(0, dp(6), 0, 0);
-            step.setLineSpacing(dp(2), 1f);
+            TextView step = look.words((i + 1) + ". " + article.steps.get(i), look.ink);
+            step.setPadding(0, dp(Look.GAP), 0, 0);
             card.addView(step);
         }
-        TextView scope = label("For " + article.scope + "\nFrom " + article.source, 12, look.dim);
+        TextView scope = label(article.scope + (article.source.startsWith("Alloy") ? "" : "\nFrom " + article.source), Look.SMALL, look.dim);
         scope.setPadding(0, dp(14), 0, 0);
         scope.setLineSpacing(dp(2), 1f);
         card.addView(scope);
         LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-1, -2);
-        place.topMargin = dp(12);
+        place.topMargin = dp(page.getChildCount() < 2 ? Look.GAP : 2 * Look.GROUP);
         page.addView(card, place);
     }
 
@@ -3614,19 +3459,16 @@ public final class MainActivity extends Activity {
         page.addView(illustration, lp);
     }
 
-    private void showTroubleshooting(Dialog parent, LearningCatalog catalog) {
-        parent.dismiss();
-        final Dialog dialog = new Dialog(this); dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout page = learnPage();
-        addPageHead(page, "What do you see?", dialog::dismiss);
+    private void showTroubleshooting(LearningCatalog catalog) {
+        final Dialog dialog = new Dialog(this);
+        LinearLayout page = pageOver(dialog, "What do you see?");
         EditText search = new EditText(this);
         look.field(search);
         search.setSingleLine(true);
-        search.setTextSize(14);
         search.setHint("Like lifting, strings, noise");
         search.setContentDescription("Find help by what you see");
         page.addView(search, atLeast(search, -1, Look.TOUCH));
-        TextView resultStatus = label("", 11, look.dim);
+        TextView resultStatus = label("", Look.SMALL, look.dim);
         resultStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         resultStatus.setPadding(dp(2), dp(10), dp(2), dp(2));
         page.addView(resultStatus, new LinearLayout.LayoutParams(-1, -2));
@@ -3639,7 +3481,6 @@ public final class MainActivity extends Activity {
             }
             @Override public void afterTextChanged(android.text.Editable editable) { }
         });
-        Button back = dialogButton("Back to Learn", v -> { dialog.dismiss(); showLearnHub(); }); LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(-1, -2); backLp.topMargin = dp(12); page.addView(back, backLp);
         setDialogPage(dialog, page);
     }
 
@@ -3655,71 +3496,27 @@ public final class MainActivity extends Activity {
         }
         for (LearningCatalog.Article article : matches) addLearnArticle(results, article);
         if (!trimmed.isEmpty() && matches.isEmpty()) {
-            TextView empty = label("Nothing here under these words. If the printer smokes, grinds, hits something or has a damaged cable, switch it off and ask its maker.", 13, look.bad);
+            TextView empty = look.words("Nothing here under these words. If the printer smokes, grinds, hits something or has a damaged cable, switch it off and ask its maker.", look.bad);
             empty.setPadding(0, dp(14), 0, 0); results.addView(empty);
         }
     }
 
-    private void showMaterials(Dialog parent) {
-        parent.dismiss();
+    private void showMaterials() {
         try {
             PrinterCapabilityCatalog catalog = PrinterCapabilityCatalog.load(getAssets());
-            final Dialog dialog = new Dialog(this); dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-            LinearLayout page = learnPage();
-            addPageHead(page, "Materials", dialog::dismiss);
-            page.addView(label("What Bambu Lab says each printer can take. Sending from Alloy is not approved for any of them yet.", 14, look.dim), new LinearLayout.LayoutParams(-1, -2));
+            final Dialog dialog = new Dialog(this);
+            LinearLayout page = pageOver(dialog, "Materials");
             addLearnArtwork(page, FEED_PICTURE, "A spool and the way of its filament to the printer");
-            for (PrinterCapabilityCatalog.Printer printer : catalog.printers) addPrinterCapability(page, printer);
-            Button back = dialogButton("Back to Learn", v -> { dialog.dismiss(); showLearnHub(); }); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(12); page.addView(back, lp);
+            WhatFits fits = new WhatFits(this, look, page, this::openCapabilitySource);
+            for (PrinterCapabilityCatalog.Printer printer : catalog.printers) fits.add(printer, true);
             setDialogPage(dialog, page);
         } catch (IOException error) { say.stays("The list of materials cannot be opened: " + error.getMessage()); }
     }
 
-    private void addPrinterCapability(LinearLayout page, PrinterCapabilityCatalog.Printer printer) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(16), dp(16), dp(16), dp(16));
-        card.setBackground(look.card());
-        card.addView(look.title(printer.name, 18));
-        addFact(card, null, printer.buildVolume + "  ·  " + printer.nozzle + "  ·  Plate " + printer.bed);
-        addFact(card, null, PrinterCapabilityCatalog.unavailable(printer.directSendState) ? "Alloy cannot send to this printer yet." : "Sending from Alloy: " + printer.directSendState);
-        card.addView(sectionLabel("MATERIALS"));
-        for (PrinterCapabilityCatalog.Material material : printer.materials)
-            addFact(card, material.name, material.bambuStatus + (material.amsLiteStatus.isEmpty() ? "" : "  ·  AMS Lite: " + material.amsLiteStatus) + "\n" + material.note);
-        addSource(card, "Bambu Lab's list for the AMS Lite", printer.materials.isEmpty() ? "" : printer.materials.get(0).amsLiteSourceUrl);
-        card.addView(sectionLabel("FEEDING"));
-        for (PrinterCapabilityCatalog.FeedRoute route : printer.feedRoutes) {
-            addFact(card, route.title, route.state + "\n" + route.note);
-            addSource(card, "Bambu Lab on " + route.title, route.sourceUrl);
-        }
-        card.addView(sectionLabel("SPOOLS"));
-        for (PrinterCapabilityCatalog.SpoolForm form : printer.spoolForms)
-            addFact(card, form.title, form.state + "  ·  " + form.form + "  ·  " + form.compatibleRoutes + "\n" + form.geometry + "\n" + form.note);
-        for (String guidance : printer.spoolGuidance) addFact(card, null, guidance);
-        addFact(card, null, "From " + printer.source + ", read " + printer.reviewed);
-        addSource(card, "Open it at Bambu Lab", printer.sourceUrl);
-        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-1, -2);
-        place.topMargin = dp(12);
-        page.addView(card, place);
-    }
-
-    private void addFact(LinearLayout card, String name, String text) {
-        if (name != null) {
-            TextView head = look.title(name, 14);
-            head.setPadding(0, dp(10), 0, 0);
-            card.addView(head);
-        }
-        TextView words = label(text, 13, look.dim);
-        words.setPadding(0, dp(name == null ? 6 : 2), 0, 0);
-        words.setLineSpacing(dp(2), 1f);
-        card.addView(words);
-    }
-
-    private void addSource(LinearLayout card, String words, String address) {
-        if (address == null || address.isEmpty()) return;
-        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-1, -2);
-        place.topMargin = dp(8);
-        card.addView(dialogButton(words, v -> openCapabilitySource(address)), place);
+    private void addFact(LinearLayout page, String text) {
+        TextView words = look.words(text, look.dim);
+        words.setPadding(0, dp(6), 0, 0);
+        page.addView(words);
     }
 
     private void showModelLibrary() {
@@ -3809,13 +3606,11 @@ public final class MainActivity extends Activity {
             say.briefly("Add a model first");
             return;
         }
-        LinearLayout fields = new LinearLayout(this);
-        fields.setOrientation(LinearLayout.VERTICAL); fields.setPadding(dp(24), dp(4), dp(24), 0);
+        LinearLayout fields = form();
         EditText copies = field("2", "How many, 2 to 32");
         addField(fields, copies);
-        TextView note = label("They stand 5 mm apart and have to fit on the plate, " + profileBuildVolumeLabel() + ".", 12, look.dim);
-        note.setPadding(0, dp(12), 0, 0); fields.addView(note);
-        showForm(new AlertDialog.Builder(this).setTitle("Copies in rows").setView(scrolling(fields))
+        addNote(fields, "They stand 5 mm apart and have to fit on the plate, " + profileBuildVolumeLabel() + ".");
+        showForm(new Sheet(this, look).setTitle("Copies in rows").setView(scrolling(fields))
                 .setNegativeButton("Cancel", null), "Make copies", "The copies could not be made", () -> {
             int count = typedWhole(copies, 2, 32);
             final MeshModel source = model;
@@ -3835,8 +3630,7 @@ public final class MainActivity extends Activity {
             say.briefly("Add a model first");
             return;
         }
-        LinearLayout fields = new LinearLayout(this);
-        fields.setOrientation(LinearLayout.VERTICAL); fields.setPadding(dp(24), dp(4), dp(24), 0);
+        LinearLayout fields = form();
 
         Pick operations = choiceGroup(new String[][]{{"Cut the shape out", String.valueOf(NativeGeometry.CUT)}, {"Add the shape", "0"}, {"Keep only what both share", "2"}}, String.valueOf(NativeGeometry.CUT));
         addPick(fields, "What to do", operations);
@@ -3845,13 +3639,12 @@ public final class MainActivity extends Activity {
         for (int index = 0; index < available.length; index++) shapes[index] = new String[]{available[index].label, String.valueOf(index)};
         Pick primitives = choiceGroup(shapes, "0");
         addPick(fields, "Shape", primitives);
-        EditText width = field("30", "Width, or how wide it is across (mm)");
+        EditText width = field("30", "Width (mm)");
         EditText depth = field("30", "Depth (mm)");
         EditText height = field("20", "Height (mm)");
-        addField(fields, width); addField(fields, depth); addField(fields, height);
-        TextView note = label("The model has to be one closed solid for this. Undo brings it back.", 12, look.dim);
-        note.setPadding(0, dp(12), 0, 0); fields.addView(note);
-        showForm(new AlertDialog.Builder(this).setTitle("Join or cut").setView(scrolling(fields))
+        addFields(fields, 80, width, depth, height);
+        addNote(fields, "The model has to be one closed solid for this. Undo brings it back.");
+        showForm(new Sheet(this, look).setTitle("Join or cut").setView(scrolling(fields))
                 .setNegativeButton("Cancel", null), "Apply", "This could not be started", () -> {
             int operation = Integer.parseInt(operations.value());
             int primitiveIndex = Integer.parseInt(primitives.value());
@@ -4022,19 +3815,17 @@ public final class MainActivity extends Activity {
     }
 
     private void showSketchExtrusion() {
-        LinearLayout fields = new LinearLayout(this);
-        fields.setOrientation(LinearLayout.VERTICAL); fields.setPadding(dp(24), dp(4), dp(24), 0);
+        LinearLayout fields = form();
         EditText sketch = textField("-20,-15\n20,-15\n20,15\n-20,15", "Corners, one x,y in mm on each line");
         severalLines(sketch);
         sketch.setMinLines(4); sketch.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
         EditText height = field("25", "Height (mm)");
-        CheckBox addToAssembly = new CheckBox(dialogContext());
-        addToAssembly.setText("Put it beside what is on the plate"); addToAssembly.setTextColor(look.ink);
-        addToAssembly.setChecked(model != null); addToAssembly.setEnabled(model != null);
-        addField(fields, sketch); addField(fields, height); fields.addView(addToAssembly);
-        TextView note = label("3 to 16 corners in order around the shape, without dents.", 12, look.dim);
-        note.setPadding(0, dp(12), 0, 0); fields.addView(note);
-        showForm(new AlertDialog.Builder(this).setTitle("From a drawn outline").setView(scrolling(fields))
+        Switch addToAssembly = look.toggle("Put it beside what is there", model != null);
+        addField(fields, sketch);
+        addNote(fields, "3 to 16 corners in order around the shape, without dents.");
+        addField(fields, height);
+        if (model != null) fields.addView(addToAssembly, below(Look.GAP));
+        showForm(new Sheet(this, look).setTitle("From a drawn outline").setView(scrolling(fields))
                 .setNegativeButton("Cancel", null), "Create", "The shape could not be made", () -> {
             float[][] points;
             try { points = parseSketchPoints(sketch.getText().toString()); }
@@ -4064,13 +3855,11 @@ public final class MainActivity extends Activity {
         float defaultWidth = primitive == ModelWorkbench.Primitive.CYLINDER || primitive == ModelWorkbench.Primitive.SPHERE ? 30f : 40f;
         float defaultDepth = primitive == ModelWorkbench.Primitive.SPHERE ? 30f : 40f;
         float defaultHeight = primitive == ModelWorkbench.Primitive.SPHERE ? 30f : 25f;
-        LinearLayout fields = new LinearLayout(this);
-        fields.setOrientation(LinearLayout.VERTICAL);
-        fields.setPadding(dp(24), dp(4), dp(24), 0);
-        EditText width = field(String.format(Locale.US, "%.1f", defaultWidth), "Width, or how wide it is across (mm)");
+        LinearLayout fields = form();
+        EditText width = field(String.format(Locale.US, "%.1f", defaultWidth), "Width (mm)");
         EditText depth = field(String.format(Locale.US, "%.1f", defaultDepth), "Depth (mm)");
         EditText height = field(String.format(Locale.US, "%.1f", defaultHeight), "Height (mm)");
-        addField(fields, width); addField(fields, depth); addField(fields, height);
+        addFields(fields, 80, width, depth, height);
         EditText bevel = null;
         EditText wall = null;
         EditText bottom = null;
@@ -4080,23 +3869,16 @@ public final class MainActivity extends Activity {
         } else if (primitive == ModelWorkbench.Primitive.HOLLOW_BOX) {
             wall = field("2.0", "Walls (mm)");
             bottom = field("2.0", "Floor (mm)");
-            addField(fields, wall); addField(fields, bottom);
+            addFields(fields, 80, wall, bottom);
         }
         final EditText bevelField = bevel;
         final EditText wallField = wall;
         final EditText bottomField = bottom;
-        CheckBox addToAssembly = new CheckBox(dialogContext());
-        addToAssembly.setText("Put it beside what is on the plate");
-        addToAssembly.setTextColor(look.ink);
-        addToAssembly.setChecked(model != null);
-        addToAssembly.setEnabled(model != null);
-        fields.addView(addToAssembly);
-        if (primitive == ModelWorkbench.Primitive.TUBE || primitive == ModelWorkbench.Primitive.HOLLOW_BOX) {
-            TextView note = label(primitive == ModelWorkbench.Primitive.TUBE ? "The hole is a little over half as wide as the tube." : "Open at the top.", 13, look.dim);
-            note.setPadding(0, dp(12), 0, 0);
-            fields.addView(note);
-        }
-        showForm(new AlertDialog.Builder(this)
+        Switch addToAssembly = look.toggle("Put it beside what is there", model != null);
+        if (model != null) fields.addView(addToAssembly, below(Look.GAP));
+        if (primitive == ModelWorkbench.Primitive.TUBE) addNote(fields, "The hole is a little over half as wide as the tube.");
+        if (primitive == ModelWorkbench.Primitive.HOLLOW_BOX) addNote(fields, "Open at the top.");
+        showForm(new Sheet(this, look)
                 .setTitle(primitive.label)
                 .setView(scrolling(fields))
                 .setNegativeButton("Cancel", null), "Create", "The shape could not be made", () -> {
@@ -4137,22 +3919,16 @@ public final class MainActivity extends Activity {
     /** Let the user preview a bounded finish and environment locally without misrepresenting it as generative AI. */
     private void showOnDevicePreview(byte[] thumbnail) {
         StudioPreviewRenderer.Finish[] finishes = StudioPreviewRenderer.Finish.values();
-        String[] labels = new String[finishes.length];
-        for (int index = 0; index < finishes.length; index++) labels[index] = finishes[index].label;
-        new ListDialog(this, "Finish", "Only the picture changes, not the model.")
-                .setItems(labels, (dialog, which) -> showLocalEnvironmentPreview(thumbnail, finishes[which]))
-                .setNegativeButton("Cancel", null)
-                .show();
+        Choices menu = new Choices(this, look, "Finish").tip("About the finish", "Only the picture changes, not the model.");
+        for (StudioPreviewRenderer.Finish finish : finishes) menu.add(finish.label, () -> showLocalEnvironmentPreview(thumbnail, finish));
+        menu.show("Cancel");
     }
 
     private void showLocalEnvironmentPreview(byte[] thumbnail, StudioPreviewRenderer.Finish finish) {
         StudioPreviewRenderer.Environment[] environments = StudioPreviewRenderer.Environment.values();
-        String[] labels = new String[environments.length];
-        for (int index = 0; index < environments.length; index++) labels[index] = environments[index].label;
-        new ListDialog(this, "Scene", "What stands around the model in the picture.")
-                .setItems(labels, (dialog, which) -> showStyledLocalPreview(thumbnail, finish, environments[which]))
-                .setNegativeButton("Back", null)
-                .show();
+        Choices menu = new Choices(this, look, "Scene").tip("About the scene", "What stands around the model in the picture.");
+        for (StudioPreviewRenderer.Environment environment : environments) menu.add(environment.label, () -> showStyledLocalPreview(thumbnail, finish, environment));
+        menu.show("Cancel");
     }
 
     private void showStyledLocalPreview(byte[] thumbnail, StudioPreviewRenderer.Finish finish,
@@ -4163,9 +3939,9 @@ public final class MainActivity extends Activity {
             Bitmap bitmap = BitmapFactory.decodeByteArray(result.imagePng, 0, result.imagePng.length);
             if (bitmap == null) throw new IOException("the picture is damaged");
             ImageView image = new ImageView(this);
-            image.setAdjustViewBounds(true); image.setPadding(dp(12), dp(12), dp(12), dp(12)); image.setImageBitmap(bitmap);
+            image.setAdjustViewBounds(true); image.setPadding(dp(Look.EDGE), dp(Look.GAP), dp(Look.EDGE), dp(Look.GAP)); image.setImageBitmap(bitmap);
             pendingVisualizationPng = result.imagePng.clone();
-            new AlertDialog.Builder(this).setTitle("Picture")
+            new Sheet(this, look).setTitle("Picture")
                     .setMessage(result.providerLabel + " · " + finish.label + " · " + environment.label
                             + "\nDrawn on this phone from the model itself.")
                     .setView(image).setNegativeButton("Done", null)
@@ -4191,9 +3967,8 @@ public final class MainActivity extends Activity {
         }
         VisualizationCredentialStore.Credentials current = null;
         try { current = visualizationCredentialStore.load(); } catch (Exception ignored) { }
-        LinearLayout fields = new LinearLayout(this);
-        fields.setOrientation(LinearLayout.VERTICAL); fields.setPadding(dp(24), dp(4), dp(24), 0);
-        EditText endpoint = textField(current == null ? "" : current.endpoint, "Address of your image service (https)");
+        LinearLayout fields = form();
+        EditText endpoint = textField(current == null ? "" : current.endpoint, "Address of your image service");
         EditText modelName = textField(current == null ? "" : current.model, "Name of its image model");
         EditText apiKey = textField("", current == null ? "Your key for it" : "Your key, empty for the one saved for " + current.host());
         apiKey.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -4201,10 +3976,9 @@ public final class MainActivity extends Activity {
         severalLines(prompt);
         addField(fields, endpoint); addField(fields, modelName); addField(fields, apiKey); addField(fields, prompt);
         if (visualizationCredentialStore.isSaved()) {
-            final Button remove = dialogButton("Remove saved key", null);
-            remove.setTextColor(look.bad);
-            remove.setOnClickListener(view -> new AlertDialog.Builder(this)
-                    .setTitle("Remove the saved key?")
+            final Button remove = takesAway("Remove saved key", null);
+            remove.setOnClickListener(view -> new Sheet(this, look)
+                    .setTitle("Remove the saved key?").danger(AlertDialog.BUTTON_POSITIVE)
                     .setMessage("The key, its address and the model name are removed from this phone. The key itself keeps working; withdraw it with your provider if you no longer want it.")
                     .setNegativeButton("Keep it", null)
                     .setPositiveButton("Remove key", (dialog, which) -> {
@@ -4218,11 +3992,11 @@ public final class MainActivity extends Activity {
                         
                         say.briefly("The key is removed");
                     }).show());
-            fields.addView(remove);
+            fields.addView(remove, below(Look.GAP));
         }
-        fields.addView(explain("Your key stays on this phone.", "What is sent", "One small picture of the model and your words go to the address above, and to nobody else. The model, the project, the printer and the inventory are never sent.\n\n"
-                + "A picture made on this phone needs no key and sends nothing."));
-        showForm(new AlertDialog.Builder(this).setTitle("Make a picture")
+        showForm(new Sheet(this, look).setTitle("Make a picture")
+                .tip("What is sent", "One small picture of the model and your words go to the address you type, and to nobody else. Your key stays on this phone. The model, the project, the printer and the inventory are never sent.\n\n"
+                        + "A picture made on this phone needs no key and sends nothing.")
                 .setView(scrolling(fields))
                 .setNeutralButton("On this phone", (dialog, which) -> showOnDevicePreview(thumbnail))
                 .setNegativeButton("Cancel", null), "Send", "The picture could not be made", () -> {
@@ -4280,10 +4054,10 @@ public final class MainActivity extends Activity {
             return;
         }
         ImageView image = new ImageView(this);
-        image.setAdjustViewBounds(true); image.setPadding(dp(12), dp(12), dp(12), dp(12)); image.setImageBitmap(bitmap);
+        image.setAdjustViewBounds(true); image.setPadding(dp(Look.EDGE), dp(Look.GAP), dp(Look.EDGE), dp(Look.GAP)); image.setImageBitmap(bitmap);
         ScrollView scroll = new ScrollView(this); scroll.addView(image);
         pendingVisualizationPng = result.imagePng.clone();
-        new AlertDialog.Builder(this).setTitle("Picture")
+        new Sheet(this, look).setTitle("Picture")
                 .setMessage("From " + result.providerLabel + ". It can differ from the model.")
                 .setView(scroll).setNegativeButton("Done", null)
                 .setPositiveButton("Save", (dialog, which) -> openVisualizationExport()).show();
@@ -4541,37 +4315,25 @@ public final class MainActivity extends Activity {
             say.briefly("Add a model first");
             return;
         }
-        LinearLayout fields = new LinearLayout(this);
-        fields.setOrientation(LinearLayout.VERTICAL);
-        fields.setPadding(dp(24), dp(4), dp(24), 0);
+        LinearLayout fields = form();
         final AlertDialog[] prepare = new AlertDialog[1];
-        LinearLayout quick = new LinearLayout(this);
-        addQuickStep(quick, prepare, "Lay flat", this::layCurrentModelFlat);
-        addQuickStep(quick, prepare, "Best side down", this::autoOrientCurrentModel);
-        if (model.parts != null && model.parts.length > 1) addQuickStep(quick, prepare, "Arrange parts", this::autoArrangeParts);
-        addQuickStep(quick, prepare, "Recipe", () -> showRecipe(null));
-        HorizontalScrollView aside = new HorizontalScrollView(this);
-        aside.setHorizontalScrollBarEnabled(false);
-        aside.addView(quick, new HorizontalScrollView.LayoutParams(-2, -2));
-        fields.addView(aside, new LinearLayout.LayoutParams(-1, -2));
         final String shownScale = FieldValues.text(modelScale * 100f, 2), shownRotation = FieldValues.text(modelRotationDegrees, 2);
         final String shownTiltX = FieldValues.text(modelTiltXDegrees, 2), shownTiltY = FieldValues.text(modelTiltYDegrees, 2);
         EditText scale = field(shownScale, "Size (%)");
-        EditText rotation = field(shownRotation, "Turn (degrees)", true);
-        EditText tiltX = field(shownTiltX, "Tilt forwards (degrees)", true);
-        EditText tiltY = field(shownTiltY, "Tilt sideways (degrees)", true);
-        addField(fields, scale);
-        addField(fields, rotation);
-        addField(fields, tiltX);
-        addField(fields, tiltY);
-        Button scaleHelper = dialogButton("Size by a measure", null);
-        scaleHelper.setOnClickListener(v -> showScaleToKnownDimension(scale));
-        fields.addView(scaleHelper, below(10));
-        TextView note = label("The model always stands on the plate.", 13, look.dim);
-        note.setPadding(0, dp(12), 0, 0);
-        fields.addView(note);
-        prepare[0] = showForm(new AlertDialog.Builder(this)
+        EditText rotation = field(shownRotation, "Turn (°)", true);
+        EditText tiltX = field(shownTiltX, "Tilt forwards (°)", true);
+        EditText tiltY = field(shownTiltY, "Tilt sideways (°)", true);
+        ArrayList<View> quick = new ArrayList<>();
+        quick.add(quickStep(prepare, "Lay flat", this::layCurrentModelFlat));
+        quick.add(quickStep(prepare, "Best side down", this::autoOrientCurrentModel));
+        if (model.parts != null && model.parts.length > 1) quick.add(quickStep(prepare, "Arrange parts", this::autoArrangeParts));
+        quick.add(dialogButton("Size by a measure", v -> showScaleToKnownDimension(scale)));
+        addBeside(fields, 130, Look.GAP, quick.toArray(new View[0]));
+        addFields(fields, 130, scale, rotation);
+        addFields(fields, 130, tiltX, tiltY);
+        prepare[0] = showForm(new Sheet(this, look)
                 .setTitle("Prepare")
+                .tip("How the model stands", "Whatever you turn, the model always stands on the plate, in its middle.\n\nLay flat puts it on its widest flat side. Best side down finds the side that needs the least support.")
                 .setView(scrolling(fields))
                 .setNegativeButton("Cancel", null), "Apply", "The model could not be changed", () -> {
             float nextScale = scale.getText().toString().trim().equals(shownScale) ? modelScale
@@ -4583,11 +4345,8 @@ public final class MainActivity extends Activity {
     }
 
     /** A step that needs no typing. It closes the form, which would show the sizes from before. */
-    private void addQuickStep(LinearLayout row, AlertDialog[] form, String words, Runnable step) {
-        Button button = look.button(words, v -> { form[0].dismiss(); step.run(); });
-        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-2, -2);
-        if (row.getChildCount() > 0) place.leftMargin = dp(8);
-        row.addView(button, place);
+    private Button quickStep(AlertDialog[] form, String words, Runnable step) {
+        return look.button(words, v -> { form[0].dismiss(); step.run(); });
     }
 
     /** Scales and turns the whole model. When that cannot be done the model stays as it was. */
@@ -4613,35 +4372,21 @@ public final class MainActivity extends Activity {
             sayWait();
             return;
         }
-        final String[] axes = {"Width (X)", "Depth (Y)", "Height (Z)"};
-        final RadioGroup axis = new RadioGroup(dialogContext());
-        axis.setOrientation(RadioGroup.VERTICAL);
-        for (String label : axes) {
-            RadioButton button = new RadioButton(dialogContext());
-            button.setText(label);
-            button.setMinHeight(dp(48));
-            button.setTextColor(look.ink);
-            axis.addView(button, new RadioGroup.LayoutParams(-1, -2));
-        }
-        ((RadioButton) axis.getChildAt(0)).setChecked(true);
+        final Pick axis = choiceGroup(new String[][]{{"Width", "0"}, {"Depth", "1"}, {"Height", "2"}}, "0");
         EditText target = field(FieldValues.size(model.maxX - model.minX),
                 "Real size (mm)");
-        LinearLayout fields = new LinearLayout(this);
-        fields.setOrientation(LinearLayout.VERTICAL);
-        fields.setPadding(dp(24), dp(4), dp(24), 0);
-        fields.addView(axis);
+        LinearLayout fields = form();
+        addPick(fields, "Which side", axis);
         addField(fields, target);
         String current = "Now " + FieldValues.size(model.maxX - model.minX) + " × " + FieldValues.size(model.maxY - model.minY)
                 + " × " + FieldValues.size(model.maxZ - model.minZ) + " mm";
-        TextView note = label(current + "\nEverything on the plate grows or shrinks together.", 12, look.dim);
-        note.setPadding(0, dp(12), 0, 0);
-        fields.addView(note);
-        showForm(new AlertDialog.Builder(this)
+        addNote(fields, current + ". Everything on the plate grows or shrinks together.");
+        showForm(new Sheet(this, look)
                 .setTitle("Size by a measure")
                 .setView(scrolling(fields))
                 .setNegativeButton("Cancel", null), scaleField == null ? "Apply" : "Use this", "The size could not be changed", () -> {
             float targetMm = typedNumber(target, 0.001f, 10_000f);
-            int selected = axis.indexOfChild(axis.findViewById(axis.getCheckedRadioButtonId()));
+            int selected = Integer.parseInt(axis.value());
             float currentMm = selected == 1 ? model.maxY - model.minY
                     : selected == 2 ? model.maxZ - model.minZ : model.maxX - model.minX;
             if (!finite(currentMm) || currentMm <= 0f) throw new IOException("the model has no size in this direction");
@@ -4688,16 +4433,16 @@ public final class MainActivity extends Activity {
 
     private void reviewBeforeSlicing(PreparationValidator.Report preflight) {
         if (!preflight.isReady()) {
-            follow(new AlertDialog.Builder(this)
+            follow(new Sheet(this, look)
                     .setTitle("This cannot be sliced yet")
                     .setMessage(preflight.message())
-                    .setPositiveButton("Done", null)
+                    .setNegativeButton("Done", null)
                     .show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
             return;
         }
         Runnable slice = () -> requestNotificationPermissionIfNeeded(this::beginSlice);
         if (!preflight.warnings.isEmpty()) {
-            follow(new AlertDialog.Builder(this)
+            follow(new Sheet(this, look)
                     .setTitle("Look at this first")
                     .setMessage(preflight.message())
                     .setNegativeButton("Cancel", null)
@@ -4708,7 +4453,7 @@ public final class MainActivity extends Activity {
         }
         // What is the same for every model of this recipe is said once. That files are not for printing is said again on the result and at every export.
         if (rememberNotes(preflight)) {
-            follow(new AlertDialog.Builder(this)
+            follow(new Sheet(this, look)
                     .setTitle("Good to know")
                     .setMessage(preflight.message())
                     .setNegativeButton("Cancel", null)
@@ -4838,16 +4583,20 @@ public final class MainActivity extends Activity {
         }
         int selected = viewport.getSelectedLayer() < 0 ? slice.layers.size() - 1 : viewport.getSelectedLayer();
         Slicer.Layer layer = slice.layers.get(Math.max(0, Math.min(slice.layers.size() - 1, selected)));
-        String time = PrintPlanEstimate.formatTime(slice);
-        String message = String.format(Locale.US, "%s\n%d lines\n\nWHOLE PRINT\n%.1f m of filament\n%s\n%s", ViewWords.layer(slice, selected), layer.segments.size(), slice.filamentMm / 1000f, time,
-                slice.travelMm < 0f ? "Way without printing not known" : String.format(Locale.US, "%.1f m of way without printing", slice.travelMm / 1000f))
-                + (slice.warnings == 0 ? "" : "\n" + slice.warnings + (slice.warnings == 1 ? " warning" : " warnings"))
-                + (slice.engineVerified ? "" : "\n\nThe engine that made this is not approved for printing.")
-                + engineLimits(slice);
-        follow(new AlertDialog.Builder(this)
+        String[] time = PrintPlanEstimate.formatTime(slice).split("  ·  ", 2);
+        String[] where = ViewWords.layer(slice, selected).split("  ·  ", 2);
+        Facts facts = new Facts(this, look).first(where[0], (where.length > 1 ? where[1] + "  ·  " : "") + layer.segments.size() + " lines")
+                .group("Whole print")
+                .add("Time", time.length > 1 ? time[0] + ", " + time[1] : time[0])
+                .add("Filament", String.format(Locale.US, "%.1f m", slice.filamentMm / 1000f))
+                .add("Way without printing", slice.travelMm < 0f ? "Not known" : String.format(Locale.US, "%.1f m", slice.travelMm / 1000f));
+        if (slice.warnings > 0) facts.add("Warnings", Integer.toString(slice.warnings));
+        if (!slice.engineVerified) facts.note("The engine that made this is not approved for printing.");
+        addEngineLimits(facts);
+        follow(new Sheet(this, look)
                 .setTitle("About this layer")
-                .setMessage(message)
-                .setPositiveButton("Done", null)
+                .setView(facts.scrolling())
+                .setNegativeButton("Close", null)
                 .show(), OpenForms.About.SLICE);
     }
 
@@ -4863,32 +4612,32 @@ public final class MainActivity extends Activity {
             return;
         }
         PrintPlanEstimate estimate = PrintPlanEstimate.from(slice, config);
-        String message = String.format(Locale.US,
-                "TIME\n%s\n\n%s\n%.1f m, about %.0f g of %s\n\nSUPPORTS\n%s\n\nSTART AND CLEANING\n%s\n\nRECIPE\nNozzle %.0f °C, first layer %.0f °C\nPlate %.0f °C, first layer %.0f °C\n%s mm layers, %.0f%% infill, %d walls",
-                estimate.time, estimate.filamentScope, estimate.reportedFilamentMm / 1000f, estimate.approximateReportedFilamentGrams, config.filament,
-                estimate.supportMaterial, estimate.primePurgeCleaning,
-                config.nozzleTemperature, config.firstLayerNozzleTemperature, config.bedTemperature, config.firstLayerBedTemperature,
-                FieldValues.text(config.layerHeight, 3), config.infill * 100f, config.perimeters)
-                + (canPrint(slice) ? "" : "\n\n" + PrintMark.RESULT.toUpperCase(Locale.US) + "\nThis is a plan to look at. The file is not approved for printing.")
-                + engineLimits(slice);
-        follow(new AlertDialog.Builder(this)
+        String[] time = estimate.time.split("  ·  ", 2);
+        Facts facts = new Facts(this, look).first(time[0], time.length > 1 ? Character.toUpperCase(time[1].charAt(0)) + time[1].substring(1) : null)
+                .add(estimate.filamentScope, String.format(Locale.US, "%.1f m, about %.0f g of %s", estimate.reportedFilamentMm / 1000f, estimate.approximateReportedFilamentGrams, config.filament))
+                .add("Supports", estimate.supportMaterial)
+                .add("Start and cleaning", estimate.primePurgeCleaning)
+                .group("Recipe")
+                .add("Nozzle", String.format(Locale.US, "%.0f °C, first layer %.0f °C", config.nozzleTemperature, config.firstLayerNozzleTemperature))
+                .add("Plate", String.format(Locale.US, "%.0f °C, first layer %.0f °C", config.bedTemperature, config.firstLayerBedTemperature))
+                .add("Layers", String.format(Locale.US, "%s mm, %.0f%% infill, %d walls", FieldValues.text(config.layerHeight, 3), config.infill * 100f, config.perimeters));
+        if (!canPrint(slice)) facts.group(PrintMark.RESULT).say("This is a plan to look at. The file is not approved for printing.");
+        addEngineLimits(facts);
+        follow(new Sheet(this, look)
                 .setTitle("Print plan")
-                .setMessage(message)
+                .setView(facts.scrolling())
                 .setNeutralButton("Turn the model", (dialog, which) -> showPrepare())
-                .setPositiveButton("Close", null)
+                .setNegativeButton("Close", null)
                 .show(), OpenForms.About.SLICE);
     }
 
     /** What the file leaves out: places of this model, and recipe settings the engine that made it does not follow. */
-    private String engineLimits(Slicer.Result result) {
-        StringBuilder text = new StringBuilder();
-        for (String note : Slicer.notes(result)) text.append(text.length() == 0 ? "\n\nIN THIS MODEL\n" : "\n").append(note);
-        String heading = "\n\nIN THE RECIPE, BUT NOT IN THE FILE";
-        for (String setting : Slicer.unusedSettings(config, result)) {
-            text.append(heading).append("\n• ").append(setting);
-            heading = "";
-        }
-        return text.toString();
+    private void addEngineLimits(Facts facts) {
+        List<String> notes = Slicer.notes(slice), unused = Slicer.unusedSettings(config, slice);
+        if (!notes.isEmpty()) facts.group("In this model");
+        for (String note : notes) facts.say(note);
+        if (!unused.isEmpty()) facts.group("In the recipe, not in the file");
+        for (String setting : unused) facts.say(setting);
     }
 
     private static String formatDuration(float seconds) {
@@ -4935,7 +4684,7 @@ public final class MainActivity extends Activity {
     /** Goes on at once with a file that may be printed; says what the other kind is before it is saved. */
     private void askIfNotPrintable(boolean printable, Runnable save) {
         if (printable) { save.run(); return; }
-        follow(new AlertDialog.Builder(this)
+        follow(new Sheet(this, look)
                 .setTitle(PrintMark.TITLE)
                 .setMessage(PrintMark.MESSAGE)
                 .setNegativeButton("Cancel", null)
@@ -4965,10 +4714,10 @@ public final class MainActivity extends Activity {
                 true, slice.engineVerified, profile != null && profile.verified,
                 SupportEngineStatus.physicalPrintReady(config, slice));
         if (handoffBlock != null) {
-            new AlertDialog.Builder(this)
+            new Sheet(this, look)
                     .setTitle(preferBambuHandy ? "Not ready for Bambu Handy" : "Not ready to share")
                     .setMessage(handoffBlock + "\n\nAlloy does not hand a file that is not approved for printing to another app. You can save it to look at; its name then says that it is not for printing.")
-                    .setPositiveButton("Close", null)
+                    .setNegativeButton("Close", null)
                     .show();
             return;
         }
@@ -5075,9 +4824,7 @@ public final class MainActivity extends Activity {
             sayWait();
             return;
         }
-        LinearLayout fields = new LinearLayout(this);
-        fields.setOrientation(LinearLayout.VERTICAL);
-        fields.setPadding(dp(24), dp(4), dp(24), 0);
+        LinearLayout fields = form();
         EditText layer = field(FieldValues.text(config.layerHeight, 3), "Layer height (mm)");
         EditText firstLayer = field(FieldValues.text(config.firstLayerHeight, 3), "First layer (mm)");
         EditText infill = field(FieldValues.text(config.infill * 100, 3), "Infill (%)");
@@ -5100,7 +4847,7 @@ public final class MainActivity extends Activity {
         EditText initialLayerSpeed = field(FieldValues.text(config.initialLayerSpeed, 3), "First layer speed (mm/s)");
         EditText fanMin = field(FieldValues.text(config.fanMinPercent, 3), "Fan at least (%)");
         EditText fanMax = field(FieldValues.text(config.fanMaxPercent, 3), "Fan at most (%)");
-        EditText threshold = field(FieldValues.text(config.supportAngle(), 3), "Support what hangs lower than (degrees)");
+        EditText threshold = field(FieldValues.text(config.supportAngle(), 3), "Support what hangs lower than (°)");
         Pick buildPlateTypes = choiceGroup(new String[][]{
                 {"Cool Plate", "Cool Plate"},
                 {"Textured Cool Plate", "Textured Cool Plate"},
@@ -5110,7 +4857,8 @@ public final class MainActivity extends Activity {
                 {"Hot Plate", BuildPlate.DEFAULT, "High Temp Plate", "Smooth PEI Plate / High Temp Plate"}
         }, currentBuildPlate);
         // Every plate wants a temperature of its own. Choosing another plate brings along what the recipe has for it, or asks.
-        TextView plateNote = label("Check that this plate is on the printer.", 12, look.dim);
+        TextView plateNote = label("Check that this plate is on the printer.", Look.SMALL, look.dim);
+        plateNote.setPadding(0, dp(6), 0, 0);
         plateNote.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         String plateWords = plateNote.getText().toString();
         if (BuildPlate.borrowed(config.nativeSettings)) plateNote.setText(BuildPlate.ask(currentBuildPlate));
@@ -5135,17 +4883,11 @@ public final class MainActivity extends Activity {
         Pick seamPositions = choiceGroup(new String[][]{
                 {"Aligned", "aligned", "aligned_back"}, {"Nearest", "nearest"}, {"Rear", "back", "rear"}, {"Random", "random"}
         }, nativeSetting(config, "seam_position", "aligned"));
-        CheckBox ironing = new CheckBox(dialogContext());
-        ironing.setText("Iron the top");
-        ironing.setTextColor(look.ink);
-        ironing.setChecked(!"no ironing".equals(EngineChoices.used("ironing", config.nativeSettings.get("ironing"))));
+        Switch ironing = look.toggle("Iron the top", !"no ironing".equals(EngineChoices.used("ironing", config.nativeSettings.get("ironing"))));
         EditText ironingFlow = field(RecipeNumber.IRONING_FLOW.shown(config.nativeSettings), "Ironing flow (%)");
         EditText bridgeSpeed = field(RecipeNumber.BRIDGE_SPEED.shown(config.nativeSettings), "Bridge speed (mm/s)");
         EditText defaultAcceleration = field(RecipeNumber.DEFAULT_ACCELERATION.shown(config.nativeSettings), "Acceleration (mm/s²)");
-        CheckBox supports = new CheckBox(dialogContext());
-        supports.setText("Hold up what hangs over");
-        supports.setTextColor(look.ink);
-        supports.setChecked(config.supports);
+        Switch supports = look.toggle("Hold up what hangs over", config.supports);
 
         // Keep the common tree-support controls in the recipe surface instead
         // of forcing phone users to edit a project file. These values travel
@@ -5168,7 +4910,7 @@ public final class MainActivity extends Activity {
         EditText supportSpacing = field(RecipeNumber.SUPPORT_SPACING.shown(config.nativeSettings), "Distance between lines (mm)");
         EditText supportSpeed = field(RecipeNumber.SUPPORT_SPEED.shown(config.nativeSettings), "Support speed (mm/s)");
         EditText supportInterfaceSpeed = field(RecipeNumber.SUPPORT_INTERFACE_SPEED.shown(config.nativeSettings), "Speed of dense layers (mm/s)");
-        EditText treeAngle = field(RecipeNumber.TREE_ANGLE.shown(config.nativeSettings), "Branch angle (degrees)");
+        EditText treeAngle = field(RecipeNumber.TREE_ANGLE.shown(config.nativeSettings), "Branch angle (°)");
         EditText treeDistance = field(RecipeNumber.treeDistance(supportStyleValue).shown(config.nativeSettings), "Branch distance (mm)");
         EditText treeDiameter = field(RecipeNumber.treeDiameter(supportStyleValue).shown(config.nativeSettings), "Branch width (mm)");
         Map<String, String> treeGeometryValues = new HashMap<>();
@@ -5185,61 +4927,58 @@ public final class MainActivity extends Activity {
                     RecipeNumber.treeDiameter(nextStyle).shown(config.nativeSettings)));
             displayedTreeStyle[0] = nextStyle;
         });
-        EditText treeDiameterAngle = field(RecipeNumber.TREE_THICKENING.shown(config.nativeSettings), "Branches widen by (degrees)");
-        EditText treeWallCount = field(RecipeNumber.TREE_WALLS.shown(config.nativeSettings), "Branch walls, 0 to 4, -1 for automatic", true);
+        EditText treeDiameterAngle = field(RecipeNumber.TREE_THICKENING.shown(config.nativeSettings), "Branches widen by (°)");
+        EditText treeWallCount = field(RecipeNumber.TREE_WALLS.shown(config.nativeSettings), "Branch walls, 0 to 4, or -1 to let Alloy choose", true);
         // What most prints need stands open; the rest is one tap away. Settings that the engine of this version does not follow are not
         // offered: the recipe keeps them as they are.
         final boolean all = BuildConfig.NATIVE_ENGINE_ENABLED;
-        final TextView quality = sectionLabel("QUALITY"), material = sectionLabel("MATERIAL"), supportsHead = sectionLabel("SUPPORTS");
+        final TextView quality = sectionLabel("Quality"), material = sectionLabel("Material"), supportsHead = sectionLabel("Supports");
+        quality.setPadding(0, dp(Look.GAP), 0, 0);
         fields.addView(quality);
-        addField(fields, layer); addField(fields, infill); addField(fields, perimeters);
+        addFields(fields, 80, layer, infill, perimeters);
         fields.addView(material);
-        fields.addView(explain(profileMaterialLabel() + "  ·  " + profilePrinterLabel(), "About this material", "The material and the printer come from the printer profile, which is in the menu. Another material brings its own temperatures and speeds.\n\nWhat fits which spool and feeder is under Learn, in Materials."));
-        fields.addView(dialogButton("Change the material", v -> showMaterialRecipePicker()), below(4));
-        addField(fields, nozzleTemperature);
+        LinearLayout change = look.opens(profileMaterialLabel(), "For the " + profilePrinterLabel(), v -> showMaterialRecipePicker());
+        change.setBackground(look.tappable(look.control, Look.CONTROL));
+        fields.addView(change, below(Look.GAP));
         addPick(fields, "Build plate", buildPlateTypes);
         fields.addView(plateNote);
-        addField(fields, bedTemperature);
+        addFields(fields, 130, nozzleTemperature, bedTemperature);
         fields.addView(supportsHead);
-        fields.addView(supports);
+        fields.addView(supports, new LinearLayout.LayoutParams(-1, -2));
         addField(fields, threshold);
         Fold more = new Fold(this, look, "All settings", "Fewer settings");
-        LinearLayout.LayoutParams morePlace = new LinearLayout.LayoutParams(-1, -2);
-        morePlace.topMargin = dp(16);
-        fields.addView(more, morePlace);
+        fields.addView(more, below(Look.GROUP));
         LinearLayout rest = more.inside;
-        rest.addView(sectionLabel("FIRST LAYER"));
-        addField(rest, firstLayer); addField(rest, firstLayerNozzleTemperature); addField(rest, firstLayerBedTemperature); addField(rest, initialLayerSpeed);
-        rest.addView(sectionLabel("SURFACES"));
-        addField(rest, topLayers); addField(rest, bottomLayers);
+        rest.addView(sectionLabel("First layer"));
+        addFields(rest, 130, firstLayer, initialLayerSpeed);
+        addFields(rest, 130, firstLayerNozzleTemperature, firstLayerBedTemperature);
+        rest.addView(sectionLabel("Surfaces"));
+        addFields(rest, 130, topLayers, bottomLayers);
         if (all) {
             addPick(rest, "Pattern at the top", topSurfacePatterns);
             addPick(rest, "Pattern at the bottom", bottomSurfacePatterns);
             addPick(rest, "Seam", seamPositions);
-            rest.addView(ironing); addField(rest, ironingFlow);
+            rest.addView(ironing, new LinearLayout.LayoutParams(-1, -2)); addField(rest, ironingFlow);
         }
-        rest.addView(sectionLabel("SPEED"));
-        addField(rest, outerWallSpeed); addField(rest, innerWallSpeed); addField(rest, infillSpeed); addField(rest, travelSpeed);
-        if (all) { addField(rest, bridgeSpeed); addField(rest, defaultAcceleration); }
-        rest.addView(sectionLabel("PLASTIC AND FAN"));
-        addField(rest, extrusionMultiplier); addField(rest, maxVolumetricSpeed);
-        if (all) addField(rest, fanMin);
-        addField(rest, fanMax);
+        rest.addView(sectionLabel("Speed"));
+        addFields(rest, 130, outerWallSpeed, innerWallSpeed);
+        addFields(rest, 130, infillSpeed, travelSpeed);
+        if (all) addFields(rest, 130, bridgeSpeed, defaultAcceleration);
+        rest.addView(sectionLabel("Plastic and fan"));
+        addFields(rest, 130, extrusionMultiplier, maxVolumetricSpeed);
+        if (all) addFields(rest, 130, fanMin, fanMax); else addField(rest, fanMax);
         if (all) {
-            rest.addView(sectionLabel("HOW SUPPORTS ARE BUILT"));
+            rest.addView(sectionLabel("How supports are built"));
             addPick(rest, "Kind", supportStyles);
-            addField(rest, supportTopLayers); addField(rest, supportBottomLayers);
-            addField(rest, supportXyDistance); addField(rest, supportContactDistance); addField(rest, supportBottomContactDistance);
-            addField(rest, supportSpacing); addField(rest, supportSpeed); addField(rest, supportInterfaceSpeed);
-            addField(rest, treeAngle); addField(rest, treeDistance); addField(rest, treeDiameter);
-            addField(rest, treeDiameterAngle); addField(rest, treeWallCount);
-        } else rest.addView(explain("Some settings are not here.", "Settings this version does not follow",
-                "This version slices on the phone with a simple engine. It does not follow surface patterns, the seam, ironing, bridge speed, acceleration, the lowest fan speed or the details of supports, so they are not offered. "
-                        + "If your profile sets them, they stay in it, and the print plan lists them after slicing."));
-        fields.addView(explain(profile != null && profile.verified ? "Files of this recipe can be looked at and checked." : "For planning. Not approved for printing yet.", "About this recipe",
-                (profile == null ? "The built-in recipe is for an A1 mini with a 0.4 mm nozzle and PLA." : "It starts from " + profile.name + ".")
-                        + (all ? "\n\nTree supports are made by this engine's own method, not by Bambu Studio's." : "\n\nSupports are straight lines under simple overhangs.")
-                        + (profile == null || !profile.verified ? "\n\nThis profile is not approved for physical printing. The files are for looking and planning." : "")));
+            addFields(rest, 130, supportTopLayers, supportBottomLayers);
+            addField(rest, supportXyDistance);
+            addFields(rest, 130, supportContactDistance, supportBottomContactDistance);
+            addFields(rest, 130, supportSpacing, supportSpeed);
+            addField(rest, supportInterfaceSpeed);
+            addFields(rest, 130, treeAngle, treeDistance);
+            addFields(rest, 130, treeDiameter, treeDiameterAngle);
+            addField(rest, treeWallCount);
+        }
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.addView(fields);
@@ -5249,7 +4988,12 @@ public final class MainActivity extends Activity {
         final String topShown = topSurfacePatterns.value(), bottomShown = bottomSurfacePatterns.value();
         final String seamShown = seamPositions.value();
         final boolean ironingShown = ironing.isChecked();
-        showForm(new AlertDialog.Builder(this).setTitle("Recipe").setView(scroll).setNegativeButton("Cancel", null),
+        showForm(new Sheet(this, look).setTitle("Recipe")
+                .tip("About this recipe", (profile == null ? "The built-in recipe is for an A1 mini with a 0.4 mm nozzle and PLA." : "It starts from the profile of the " + profilePrinterLabel() + " for " + profileMaterialLabel() + ". Another material brings its own temperatures and speeds.")
+                        + (all ? "\n\nTree supports are made by this engine's own method, not by Bambu Studio's."
+                        : "\n\nThis version slices on the phone with a simple engine. Supports are straight lines under simple overhangs. Surface patterns, the seam, ironing, bridge speed, acceleration and the lowest fan speed are not offered, because it does not follow them. If your profile sets them, they stay in it, and the print plan lists them after slicing.")
+                        + (profile == null || !profile.verified ? "\n\nThis recipe is for planning. It is not approved for printing yet." : ""))
+                .setView(scroll).setNegativeButton("Cancel", null),
                 "Apply", "The recipe could not be applied", () -> {
             // Boxes nobody touched keep the profile's own value, also where that is a list or has more decimals than the box shows.
             Slicer.Config next = opened.copy();
@@ -5345,10 +5089,8 @@ public final class MainActivity extends Activity {
                 return;
             }
             final Dialog dialog = new Dialog(this);
-            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-            LinearLayout page = learnPage();
-            addPageHead(page, "What fits", dialog::dismiss);
-            addPrinterCapability(page, printer);
+            LinearLayout page = pageOver(dialog, "What fits the " + profilePrinterLabel());
+            new WhatFits(this, look, page, this::openCapabilitySource).add(printer, false);
             setDialogPage(dialog, page);
         } catch (IOException error) {
             say.stays("The list of materials cannot be opened: " + error.getMessage());
@@ -5361,10 +5103,10 @@ public final class MainActivity extends Activity {
             if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
                     || !(uri.getHost().equalsIgnoreCase("bambulab.com")
                     || uri.getHost().toLowerCase(Locale.US).endsWith(".bambulab.com")))
-                throw new IllegalArgumentException("The capability source is not an official HTTPS URL");
+                throw new IllegalArgumentException("the address is not one of Bambu Lab's");
             startActivity(new Intent(Intent.ACTION_VIEW, uri));
         } catch (Exception error) {
-            say.stays("Could not open the official source: " + error.getMessage());
+            say.stays("The page could not be opened: " + error.getMessage());
         }
     }
 
@@ -5382,11 +5124,12 @@ public final class MainActivity extends Activity {
         Choices menu = new Choices(this, look, "Plates");
         for (PlateStore.Plate plate : entries) {
             int files = plate.uris.size();
-            menu.add(plate.summary(), plate.index == activePlateIndex ? "Open now" : files > 1 ? files + " models" : null,
-                    plate.index == activePlateIndex ? look.accent : look.ink, () -> switchPlate(plate.index));
+            String beside = files > 1 ? files + " models" : null;
+            if (plate.index == activePlateIndex) menu.now(plate.summary(), beside, () -> switchPlate(plate.index));
+            else menu.add(plate.summary(), beside, look.ink, () -> switchPlate(plate.index));
         }
         boolean full = entries.size() >= PlateStore.MAX_PLATES, filled = populatedPlateCount(entries) > 0;
-        menu.group("Do")
+        menu.group("Change")
                 .add("New plate", full ? "A project holds up to " + PlateStore.MAX_PLATES : null, look.ink, full ? null : this::createPlate)
                 .add("Slice all plates", filled ? null : "All plates are empty", look.ink, filled ? this::beginBatchSlice : null);
         if (lastBatch != null && !lastBatch.plates.isEmpty()) menu.add("Export all plates", this::exportBatchArchive);
@@ -5484,13 +5227,13 @@ public final class MainActivity extends Activity {
                     if (!jobId.equals(activeBatchSliceJobId) || isFinishing()) return;
                     stopBatchPreparation(model == null ? "Add a model to begin" : READY);
                     if (!review.isReady()) {
-                        follow(new AlertDialog.Builder(this)
+                        follow(new Sheet(this, look)
                                 .setTitle("This cannot be sliced yet")
                                 .setMessage(review.message())
-                                .setPositiveButton("Done", null)
+                                .setNegativeButton("Done", null)
                                 .show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
                     } else if (!review.warnings.isEmpty() | rememberNotes(review)) {
-                        follow(new AlertDialog.Builder(this)
+                        follow(new Sheet(this, look)
                                 .setTitle("Look at this first")
                                 .setMessage(review.message())
                                 .setNegativeButton("Cancel", null)
@@ -5600,18 +5343,14 @@ public final class MainActivity extends Activity {
 
     private void showBatchSummary(BatchSliceJobController.BatchResult result) {
         if (result == null || result.plates.isEmpty()) return;
-        StringBuilder message = new StringBuilder("");
-        for (BatchSliceJobController.PlateResult plate : result.plates) {
-            Slicer.Result slice = plate.slice;
-            message.append("Plate ").append(plate.plate.index + 1).append("  ·  ").append(plate.plate.name)
-                    .append("\n").append(plate.layers).append(" layers  ·  ")
-                    .append(String.format(Locale.US, "%.0f mm", slice.filamentMm));
-            if (slice.printTimeSeconds >= 0f) message.append("  ·  ").append(formatDuration(slice.printTimeSeconds));
-            message.append("\n");
-        }
-        follow(new AlertDialog.Builder(this)
-                .setTitle(batchPrintable() ? "All plates sliced" : "All plates sliced, not for printing")
-                .setMessage(message.toString().trim())
+        Facts facts = new Facts(this, look);
+        if (!batchPrintable()) facts.say("These files are not for printing.");
+        for (BatchSliceJobController.PlateResult plate : result.plates)
+            facts.add("Plate " + (plate.plate.index + 1) + "  ·  " + plate.plate.name, plate.layers + " layers  ·  " + String.format(Locale.US, "%.1f m", plate.slice.filamentMm / 1000f)
+                    + (plate.slice.printTimeSeconds >= 0f ? "  ·  " + formatDuration(plate.slice.printTimeSeconds) : ""));
+        follow(new Sheet(this, look)
+                .setTitle("All plates are sliced")
+                .setView(facts.scrolling())
                 .setNegativeButton("Done", null)
                 .setPositiveButton("Export all", (dialog, which) -> exportBatchArchive())
                 .show(), OpenForms.About.SLICE);
@@ -5896,10 +5635,10 @@ public final class MainActivity extends Activity {
         // The last step first. A tap goes straight to it, back or forth.
         for (int index = labels.size() - 1; index >= 0; index--) {
             final int step = index;
-            steps.add(labels.get(index), index == now ? "On the plate now" : index > now ? "Undone" : null,
-                    index == now ? look.accent : index > now ? look.dim : look.ink, index == now ? () -> {} : () -> goToStep(step));
+            if (index == now) steps.now(labels.get(index), null, () -> { });
+            else steps.add(labels.get(index), index > now ? "Undone" : null, index > now ? look.dim : look.ink, () -> goToStep(step));
         }
-        if (labels.size() < 2) steps.note("What you do to this plate is listed here, and a tap goes back to it.");
+        if (labels.size() < 2) steps.note("Every step on this plate is listed here. Tap one to go back to it.");
         follow(steps.show(), OpenForms.About.MODEL);
     }
 
@@ -5954,7 +5693,15 @@ public final class MainActivity extends Activity {
         sayPlateIsEmpty();
     }
 
+    private void showEmptyHint() {
+        if (emptyHint == null) return;
+        boolean room = workspace.getHeight() >= dp(380 * Math.max(1f, getResources().getConfiguration().fontScale)) && workspace.getWidth() >= dp(300);
+        int shown = plateIsEmpty && model == null && underWay() == null && room ? View.VISIBLE : View.GONE;
+        if (emptyHint.getVisibility() != shown) emptyHint.setVisibility(shown);
+    }
+
     private void sayPlateIsEmpty() {
+        plateIsEmpty = true;
         headerView.show("New plate");
         status.setText(currentPlateLabel() + "  ·  Add a model to begin");
         details.setText(emptyPlateDetails());
@@ -6131,19 +5878,16 @@ public final class MainActivity extends Activity {
             openImportedProject(imported, name, source, false);
             return;
         }
-        AlertDialog.Builder question = new AlertDialog.Builder(this)
+        AlertDialog.Builder question = new Sheet(this, look)
                 .setTitle("Open " + name + "?")
                 .setMessage(work ? "It takes the place of all plates, the printer and recipe, and the undo steps that are open now. "
                         + "Bring back the previous project, in the menu, returns them." + keptProjectWarning()
                         : "This project was saved with a workshop inventory of its own.");
-        final CheckBox inventory = new CheckBox(dialogContext());
+        final Switch inventory = look.toggle("Replace the inventory on this phone with the project's", !inventoryHasRecords());
         if (otherInventory) {
-            inventory.setText("Also replace the workshop inventory on this phone with the one in the project");
-            inventory.setTextColor(look.ink);
             // Counts someone made on this phone stay unless they ask; a phone without any has nothing to lose.
-            inventory.setChecked(!inventoryHasRecords());
             LinearLayout page = new LinearLayout(this);
-            page.setPadding(dp(20), dp(4), dp(20), 0);
+            page.setPadding(dp(Look.EDGE), dp(4), dp(Look.EDGE), 0);
             page.addView(inventory, new LinearLayout.LayoutParams(-1, -2));
             question.setView(page);
         }
@@ -6221,7 +5965,7 @@ public final class MainActivity extends Activity {
             return;
         }
         final boolean withInventory = previous.inventorySnapshot != null;
-        new AlertDialog.Builder(this)
+        new Sheet(this, look)
                 .setTitle("Bring back " + name + "?")
                 .setMessage((projectHasWork() ? "What is open now is kept in its place, so you can go back to it the same way." : "Its plates, recipe and undo steps return.")
                         + (withInventory ? " The workshop inventory goes back to what it was then." : ""))
@@ -6364,11 +6108,13 @@ public final class MainActivity extends Activity {
             return;
         }
         Choices menu = new Choices(this, look, "Light or dark");
-        for (ThemeChoice choice : ThemeChoice.values()) menu.add(choice.words, null, choice == ThemeChoice.of(this) ? look.accent : look.ink, () -> {
-            if (choice == ThemeChoice.of(this)) return;
-            choice.keep(this);
-            recreate();
-        });
+        for (ThemeChoice choice : ThemeChoice.values()) {
+            if (choice == ThemeChoice.of(this)) menu.now(choice.words, null, () -> { });
+            else menu.add(choice.words, () -> {
+                choice.keep(this);
+                recreate();
+            });
+        }
         menu.show();
     }
 
@@ -6378,30 +6124,23 @@ public final class MainActivity extends Activity {
             return;
         }
         ArrayList<ProjectHistoryStore.Record> records = projectHistoryStore.records();
-        if (records.isEmpty()) {
-            new AlertDialog.Builder(this).setTitle("Recent projects")
-                    .setMessage("Projects you save or open are listed here.")
-                    .setPositiveButton("Close", null).show();
-            return;
+        Choices recent = new Choices(this, look, "Recent projects");
+        if (records.isEmpty()) recent.note("Projects you save or open are listed here.");
+        for (ProjectHistoryStore.Record record : records) {
+            String[] words = record.summary().split("\n", 2);
+            // One that was never saved to a file cannot be opened again.
+            boolean saved = record.archiveUri.length() > 0;
+            recent.add(words[0], (words.length > 1 ? words[1] : "") + (saved ? "" : "  ·  not saved to a file"), look.ink, !saved ? null : () -> {
+                Uri archive = Uri.parse(record.archiveUri);
+                rememberUriPermission(archive, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                readProjectArchive(archive);
+            });
         }
-        String[] labels = new String[records.size()];
-        for (int index = 0; index < records.size(); index++) labels[index] = records.get(index).summary();
-        new ListDialog(this, "Recent projects", "Tap one to open it again.")
-                .setItems(labels, (dialog, which) -> {
-                    ProjectHistoryStore.Record record = records.get(which);
-                    if (record.archiveUri.length() == 0) {
-                        say.stays("This one was not saved to a file, so it cannot be opened again.");
-                        return;
-                    }
-                    Uri archive = Uri.parse(record.archiveUri);
-                    rememberUriPermission(archive, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    readProjectArchive(archive);
-                })
-                .setNeutralButton("Clear the list", (dialog, which) -> {
-                    projectHistoryStore.clear();
-                    say.briefly("List cleared");
-                })
-                .setNegativeButton("Close", null).show();
+        if (!records.isEmpty()) recent.group("List").add("Clear the list", null, look.bad, () -> {
+            projectHistoryStore.clear();
+            say.briefly("List cleared");
+        });
+        recent.show();
     }
 
     private String keptProjectWarning() {
@@ -6421,7 +6160,7 @@ public final class MainActivity extends Activity {
             clearProject();
             return;
         }
-        new AlertDialog.Builder(this)
+        new Sheet(this, look)
                 .setTitle("Start a new project?")
                 .setMessage("All plates and their undo steps leave the screen. Bring back the previous project, in the menu, returns them."
                         + keptProjectWarning())
@@ -6461,6 +6200,7 @@ public final class MainActivity extends Activity {
         pruneModelCache();
         viewport.setModel(null);
         viewport.setResult(null);
+        plateIsEmpty = true;
         headerView.show("New project");
         status.setText(currentPlateLabel() + "  ·  Add a model to begin");
         details.setText(emptyPlateDetails());
@@ -6474,34 +6214,66 @@ public final class MainActivity extends Activity {
         return dialogContext;
     }
 
-    /** A few words that stay in sight, and the rest behind an i. */
-    private View explain(String words, String title, String more) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.addView(label(words, 13, look.dim), new LinearLayout.LayoutParams(0, -2, 1));
-        TextView info = label("", 10, look.dim);
-        android.graphics.drawable.Drawable icon = look.icon(R.drawable.ic_info, look.accent);
-        icon.setBounds(0, 0, dp(20), dp(20));
-        info.setCompoundDrawables(icon, null, null, null);
-        info.setPadding(dp(14), dp(14), dp(14), dp(14));
-        info.setContentDescription(title);
-        info.setBackground(look.tappable(0, Look.CONTROL));
-        info.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(title).setMessage(more).setPositiveButton("Close", null).show());
-        row.addView(info, new LinearLayout.LayoutParams(dp(Look.TOUCH), dp(Look.TOUCH)));
-        return row;
+    /** What goes into a form, below each other. */
+    private LinearLayout form() {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(Look.EDGE), 0, dp(Look.EDGE), dp(Look.GAP));
+        return page;
     }
 
     /** A box with its name above it, where it can still be read once the box is filled. */
-    private void addField(LinearLayout page, EditText field) {
-        TextView name = label(String.valueOf(field.getHint()), 12, look.dim);
-        name.setPadding(dp(4), dp(10), dp(4), 0);
+    private void addField(LinearLayout page, EditText field) { page.addView(named(field), below(14)); }
+
+    private LinearLayout named(EditText field) {
+        LinearLayout both = new LinearLayout(this);
+        both.setOrientation(LinearLayout.VERTICAL);
+        TextView name = label(String.valueOf(field.getHint()), Look.SMALL, look.dim);
+        name.setPadding(0, 0, 0, dp(6));
         field.setId(View.generateViewId());
         field.setHint(null);
-        field.setMinHeight(dp(48));
         name.setLabelFor(field.getId());
         look.field(field);
-        page.addView(name, new LinearLayout.LayoutParams(-1, -2));
-        page.addView(field, new LinearLayout.LayoutParams(-1, -2));
+        both.addView(name, new LinearLayout.LayoutParams(-1, -2));
+        both.addView(field, new LinearLayout.LayoutParams(-1, -2));
+        return both;
+    }
+
+    /** Boxes for numbers that belong together, side by side where each has this much room in dp. */
+    private void addFields(LinearLayout page, int least, EditText... fields) {
+        View[] named = new View[fields.length];
+        for (int index = 0; index < fields.length; index++) named[index] = named(fields[index]);
+        addBeside(page, least, 14, named);
+    }
+
+    /** As many beside each other as fit; the others go below, in the same columns. */
+    private void addBeside(LinearLayout page, int least, int gap, View... views) {
+        android.content.res.Configuration screen = getResources().getConfiguration();
+        // The platform gives a window most of an upright screen and two thirds of one that lies on its side.
+        float room = screen.screenWidthDp * (screen.screenWidthDp < screen.screenHeightDp ? 0.95f : 0.65f) - 32 - 2 * Look.EDGE;
+        int columns = Math.max(1, Math.min(views.length == 4 ? 2 : views.length, (int) ((room + Look.GAP) / (least * screen.fontScale + Look.GAP))));
+        for (int first = 0; first < views.length; first += columns) {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.BOTTOM);
+            // A name of two lines pushes its box down; the boxes still stand on one line.
+            row.setBaselineAligned(false);
+            for (int index = first; index < first + columns; index++) {
+                LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(0, index < views.length ? -2 : 0, 1);
+                if (index > first) place.leftMargin = dp(Look.GAP);
+                row.addView(index < views.length ? views[index] : new View(this), place);
+            }
+            page.addView(row, below(first == 0 ? gap : least > 100 && gap > Look.GAP ? gap : Look.GAP));
+        }
+    }
+
+    /** A few words below the boxes of a form, for what somebody has to know to fill it in. */
+    private void addNote(LinearLayout page, String words) { page.addView(label(words, Look.SMALL, look.dim), below(Look.GAP)); }
+
+    /** A button that removes something: words alone, in the colour for that. */
+    private Button takesAway(String words, View.OnClickListener tapped) {
+        Button button = look.button(words, tapped);
+        look.dress(button, 0, look.bad);
+        return button;
     }
 
     /** What a form's button does. It may say which box is wrong. */
@@ -6532,7 +6304,7 @@ public final class MainActivity extends Activity {
         dialog.setOnCancelListener(cancelled -> {
             if (isFinishing() || entered(dialog.getWindow().getDecorView()).equals(opened)) return;
             dialog.show();
-            follow(new AlertDialog.Builder(this).setTitle("Leave without your changes?").setMessage("What you entered here is not kept.")
+            follow(new Sheet(this, look).setTitle("Leave without your changes?").setMessage("What you entered here is not kept.")
                     .setNegativeButton("Keep editing", null).setPositiveButton("Leave", (question, which) -> dialog.dismiss()).show(), about);
         });
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
@@ -6628,8 +6400,6 @@ public final class MainActivity extends Activity {
         EditText field = new EditText(dialogContext());
         field.setText(value);
         field.setHint(hint);
-        field.setTextColor(look.ink);
-        field.setHintTextColor(look.dim);
         field.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
         return field;
     }
@@ -6641,13 +6411,13 @@ public final class MainActivity extends Activity {
 
     private TextView sectionLabel(String text) {
         TextView view = look.mark(text);
-        view.setPadding(dp(4), dp(20), dp(4), 0);
+        view.setPadding(0, dp(Look.GROUP), 0, 0);
         Look.heading(view);
         return view;
     }
 
     private EditText field(String value, String hint) { return field(value, hint, false); }
-    private EditText field(String value, String hint, boolean signed) { EditText field = new EditText(dialogContext()); field.setText(value); field.setHint(hint); field.setTextColor(look.ink); field.setHintTextColor(look.dim); field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL | (signed ? android.text.InputType.TYPE_NUMBER_FLAG_SIGNED : 0)); return field; }
+    private EditText field(String value, String hint, boolean signed) { EditText field = new EditText(dialogContext()); field.setText(value); field.setHint(hint); field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL | (signed ? android.text.InputType.TYPE_NUMBER_FLAG_SIGNED : 0)); return field; }
     private static String nativeSetting(Slicer.Config config, String key, String fallback) {
         if (config == null || key == null) return fallback;
         String value = config.nativeSettings.get(key);
@@ -6657,10 +6427,11 @@ public final class MainActivity extends Activity {
     private Pick choiceGroup(String[][] options, String selected) { return new Pick(this, look, options, selected); }
 
     private void addPick(LinearLayout page, String name, Pick pick) {
-        TextView words = label(name, 12, look.dim);
-        words.setPadding(dp(4), dp(10), dp(4), dp(4));
+        TextView words = label(name, Look.SMALL, look.dim);
+        words.setPadding(0, 0, 0, dp(6));
         words.setLabelFor(pick.labelled());
-        page.addView(words, new LinearLayout.LayoutParams(-1, -2));
+        pick.called(name);
+        page.addView(words, below(14));
         page.addView(pick, new LinearLayout.LayoutParams(-1, -2));
     }
 

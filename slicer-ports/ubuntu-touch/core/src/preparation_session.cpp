@@ -47,7 +47,7 @@ ReadModel PreparationSession::read(const std::string& name, const std::vector<st
     std::string lower = name;
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
     if (lower.size() < 4 || lower.compare(lower.size() - 4, 4, ".stl") != 0) {
-        r.error = name + ": only STL import is supported on Ubuntu Touch (OBJ, 3MF and STEP are Android-only)";
+        r.error = name + ": only STL files open here. OBJ, 3MF and STEP open in the Android app.";
         return r;
     }
     StlResult stl = readStl(data);

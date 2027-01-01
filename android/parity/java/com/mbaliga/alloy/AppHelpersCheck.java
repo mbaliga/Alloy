@@ -28,6 +28,19 @@ public final class AppHelpersCheck {
         require(FieldValues.read("137.4", shown, exact) == 137.4f, "an edited box is read as typed");
     }
 
+    static void aMaterialIsCalledWhatPeopleCallIt() throws Exception {
+        for (String[] each : new String[][]{{"Bambu PETG HF @BBL A1M 0.4 nozzle", "PETG HF"}, {"Bambu PLA Basic", "PLA Basic"}, {"Generic PLA", "Generic PLA"}, {"@BBL A1", "@BBL A1"}, {null, "Unknown material"}})
+            require(each[1].equals(MaterialWords.name(each[0])), each[0] + " reads " + MaterialWords.name(each[0]));
+        for (String[] each : new String[][]{{"Bambu Lab A1 Mini · 0.4 mm · PLA Basic", "A1 mini"}, {"Bambu Lab A1 · 0.4 mm · PLA Basic", "A1"}, {"Bambu Lab P1S · 0.4 mm · PLA Basic", "P1S"}, {null, "A1 mini"}, {"A printer with a name that never ends", "A printer with a name th…"}})
+            require(each[1].equals(MaterialWords.printer(each[0])), each[0] + " reads " + MaterialWords.printer(each[0]));
+        // Flexible material never goes through a feeder, and nobody is told otherwise.
+        for (String printer : new String[]{"bambu.a1-mini", "bambu.a1", "bambu.p1s"}) {
+            require(MaterialWords.feeding(printer, "TPU", "Bambu TPU 95A").equals("From the holder only"), printer);
+            require(MaterialWords.feeding(printer, "TPU", "Bambu TPU 95A HF").endsWith("dry it first"), printer);
+            require(MaterialWords.guidance(printer).contains("not approved for printing"), printer);
+        }
+    }
+
     static void stepIsNamedOnlyWhereItOpens() throws Exception {
         require(ModelFormats.list(true).contains("STEP") && !ModelFormats.list(false).contains("STEP"), "file types");
         require(ModelFormats.isStep("Part.STP") && ModelFormats.isStep("part.step") && !ModelFormats.isStep("part.stl"), "endings");

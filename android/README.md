@@ -112,8 +112,17 @@ for printing, is said before the first slice and again at every export; what is 
 stops every slice until it is answered. None of the gates on sending depends on those notes.
 
 The app follows the light or dark theme of the phone, or the one chosen in the menu. The colours
-come from `packages/tokens/theme.json` by way of `ci/generate_android_colors.py`; every view takes
-them from `Look.java`. Whatever goes wrong is said in a window that stays until it is closed.
+come from `packages/tokens/theme.json` by way of `ci/generate_android_colors.py`. `Look.java` has them,
+the sizes of text and the room between things, and the one kind of row, field, switch, button, i tip and
+empty place there is. `Sheet.java` is every window over a page, `Choices.java` every list to choose from,
+`Facts.java` every page that only tells something, and `Column.java` the pages that fill the screen; no
+page sets a look of its own. What has to be explained stands behind an i. Whatever goes wrong is said in a
+window that stays until it is closed.
+
+**What fits** lists the materials of a printer by how well they print, the ways to feed them and the
+spools, each with one plain line. A tap shows what Bambu Lab says to the letter and opens its page. The
+plain lines are the `plain` and `fit` fields of `assets/capabilities/bambu-initial-v1.json`;
+`ci/validate_capability_catalog.py` holds them to the source.
 
 On a phone held sideways the rows of the main screen move beside the 3D view and scroll. On half a
 screen the bar becomes one row, so that the model keeps its room.
@@ -258,7 +267,8 @@ python3 -m unittest -v parity/test_app_files.py parity/test_offline_slice.py par
 ```
 
 `test_screens.py` lays out every page of the app on small, large and sideways screens and with large letters, on stand-ins for the Android
-classes in `parity/screens`, and names what is cut off, covered or too small to tap. Archives are also read with a stand-in for the `ZipFile`
+classes in `parity/screens`, and names what is cut off, covered or too small to tap. `LookCheck` writes a picture of each page when it is given a
+folder for them. Archives are also read with a stand-in for the `ZipFile`
 of Android 8 to 13 (`parity/android8`), which looks for names in another way than newer versions.
 
 The Android workflow also runs `AndroidPipelineTest` on an API-35 emulator. It

@@ -3,7 +3,6 @@ package com.mbaliga.alloy;
 import android.content.Context;
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.TextView;
 
 /**
  * Product viewport container. The Stage 2 renderer lives behind this stable
@@ -23,9 +22,7 @@ public final class ViewportView extends FrameLayout {
     }
 
     private final GlesViewportSurface surface;
-    private final TextView emptyHint;
     private boolean machineStudy;
-    private boolean hasModel;
     private MeshModel shownModel;
     private Slicer.Result shownResult;
 
@@ -36,14 +33,6 @@ public final class ViewportView extends FrameLayout {
         setClipChildren(true);
         surface = new GlesViewportSurface(context, MAX_DRAW_TRIANGLES);
         addView(surface, new FrameLayout.LayoutParams(-1, -1));
-        emptyHint = new TextView(context);
-        emptyHint.setText("Add a model to begin  ·  " + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED));
-        emptyHint.setTextColor(look.dim);
-        emptyHint.setTextSize(15f);
-        emptyHint.setGravity(android.view.Gravity.CENTER);
-        emptyHint.setPadding(look.dp(24), look.dp(18), look.dp(24), look.dp(18));
-        emptyHint.setContentDescription("Add a model to begin  ·  " + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED));
-        addView(emptyHint, new FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER));
         describe();
     }
 
@@ -54,12 +43,10 @@ public final class ViewportView extends FrameLayout {
     }
 
     public void setModel(MeshModel model) {
-        hasModel = model != null;
         shownModel = model;
         shownResult = null;
         surface.setModel(model);
         describe();
-        emptyHint.setVisibility(model == null && !machineStudy ? VISIBLE : GONE);
     }
     public void setBuildVolume(float x, float y, float z) { surface.setBuildVolume(x, y, z); }
     public void setResult(Slicer.Result result) { shownResult = result; surface.setResult(result); describe(); }
@@ -78,7 +65,6 @@ public final class ViewportView extends FrameLayout {
         machineStudy = value;
         surface.setMachineStudy(value);
         describe();
-        emptyHint.setVisibility(value || hasModel ? GONE : VISIBLE);
     }
     public boolean isMachineStudy() { return machineStudy; }
     public boolean isToolpathOnly() { return surface.isToolpathOnly(); }

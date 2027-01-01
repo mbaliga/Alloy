@@ -121,19 +121,26 @@ def own_calls(chain):
     return calls
 
 
-LISTS = {"setItems", "setSingleChoiceItems", "setMultiChoiceItems", "setAdapter", "setCursor"}
-
-
 class SourceRulesTest(unittest.TestCase):
-    def test_no_dialog_has_both_a_message_and_a_list(self):
-        # AlertDialog shows only one of the two, and the list is the one that goes missing.
-        checked = 0
+    def test_every_window_is_a_sheet(self):
+        # One look for all of them: the name, the i, the text and the buttons come from Sheet. The platform's own rows and lists do not.
+        sheets = 0
         for path in JAVA.glob("*.java"):
-            for line, chain in chains(path.read_text(encoding="utf-8"), "new AlertDialog.Builder("):
-                calls = set(own_calls(chain))
-                checked += 1
-                self.assertFalse("setMessage" in calls and calls & LISTS, f"{path.name}:{line}: use ListDialog for text with a list")
-        self.assertGreater(checked, 20)
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn("new AlertDialog.Builder(", text, path.name)
+            self.assertNotRegex(text, r"new (?:CheckBox|RadioButton|RadioGroup|ListView|Spinner|ToggleButton)\(", path.name)
+            for line, chain in chains(text, "new Sheet("):
+                calls = own_calls(chain)
+                sheets += 1
+                self.assertFalse({"setItems", "setSingleChoiceItems", "setMultiChoiceItems", "setAdapter"} & set(calls), f"{path.name}:{line}: use Choices for a list")
+                # A filled button goes on. A window with nothing to go on to has a quiet one.
+                self.assertNotRegex(chain, r'setPositiveButton\("(?:Close|Done|OK|Cancel)"', f"{path.name}:{line}")
+        self.assertGreater(sheets, 20)
+        # Text comes in the sizes that Look names, apart from the few large ones of a page.
+        for path in JAVA.glob("*.java"):
+            if path.name not in {"Look.java", "LearningIllustrationView.java"}:
+                for size in re.findall(r"(?:look\.text|[^.\w]label)\([^;]*?, (\d+(?:\.\d+)?)f?, look\.", path.read_text(encoding="utf-8")):
+                    self.assertIn(float(size), {10, 12, 13}, f"{path.name}: a text of {size} sp")
 
     def test_saving_over_a_file_empties_it_first(self):
         opened = 0
@@ -269,10 +276,10 @@ class SourceRulesTest(unittest.TestCase):
         self.assertEqual(text.count("ViewCamera.fileToModel("), 2)
         self.assertIn("getScaledTouchSlop()", text)
 
-    def test_the_dialog_rule_sees_what_it_should(self):
-        bad = 'new AlertDialog.Builder(this).setTitle("a;b").setMessage(text(1)).setItems(x, (d, w) -> { go(); }).show();'
-        good = 'new AlertDialog.Builder(this).setMessage("a").setPositiveButton("b", (d, w) -> { new ListDialog(c).setItems(x, y).show(); }).show();'
-        calls = lambda text: set(own_calls(next(chains(text, "new AlertDialog.Builder("))[1]))
+    def test_the_rule_for_windows_sees_what_it_should(self):
+        bad = 'new Sheet(this, look).setTitle("a;b").setMessage(text(1)).setItems(x, (d, w) -> { go(); }).show();'
+        good = 'new Sheet(this, look).setMessage("a").setPositiveButton("b", (d, w) -> { new Other(c).setItems(x, y).show(); }).show();'
+        calls = lambda text: set(own_calls(next(chains(text, "new Sheet("))[1]))
         self.assertTrue(calls(bad) >= {"setMessage", "setItems"})
         self.assertNotIn("setItems", calls(good))
 
@@ -326,11 +333,11 @@ class SourceRulesTest(unittest.TestCase):
             self.assertIn(what, dropped)
 
     def test_forms_read_their_boxes_through_showForm(self):
-        # The button of an AlertDialog closes it whatever its listener finds, and everything typed is gone.
+        # The button of a window closes it whatever its listener finds, and everything typed is gone.
         text = (JAVA / "MainActivity.java").read_text(encoding="utf-8")
-        for line, chain in chains(text, "new AlertDialog.Builder("):
+        for line, chain in chains(text, "new Sheet("):
             if "setPositiveButton" in own_calls(chain): self.assertNotRegex(chain, r"typedNumber|typedWhole|typedText|parseFloat|parseInt|new FormMistake", f"MainActivity.java:{line}")
-        self.assertGreaterEqual(text.count("showForm(new AlertDialog.Builder(this)"), 11)
+        self.assertGreaterEqual(text.count("showForm(new Sheet(this, look)"), 11)
         self.assertNotIn("Optional SHA-256", text)
 
     def test_forms_close_when_what_they_show_changes(self):
@@ -361,7 +368,7 @@ class SourceRulesTest(unittest.TestCase):
                      "reviewBeforeSlicing", "beginBatchSliceAfterPermission", "showPlates", "showMirrorModel", "showModelHistory", "showMoreActions", "showPrintPlan",
                      "showInspection", "askIfNotPrintable", "showInventoryItem"):
             body = methods[name]
-            self.assertEqual(body.count(".show()"), body.count("follow(") + body.count("Toast.makeText(") + body.count("bundled fallback profile is unavailable"), name)
+            self.assertEqual(len(re.findall(r'\.show\((?:"\w+")?\)', body)), body.count("follow(") + body.count("Toast.makeText(") + body.count("bundled fallback profile is unavailable"), name)
 
     def test_back_gives_up_what_is_short_and_keeps_what_is_long(self):
         methods = dict(java_methods(JAVA / "MainActivity.java"))

@@ -231,6 +231,8 @@ public final class UseCheck {
         same(false, Say.passes("A text that is longer than the two lines a phone shows for a moment", 1f), "a long text");
         same(false, Say.passes("Saved on this phone, in Downloads", 2f), "large letters take more room");
         same(true, Say.passes("Saved", 1f), "a word");
+        same("Add a|model", String.join("|", ArcNavigationBar.inTwo("Add a model")), "a step in two lines");
+        same("Stop|it", String.join("|", ArcNavigationBar.inTwo("Stop it")), "a short one");
     }
 
     // ---- help

@@ -94,7 +94,10 @@ public class LinearLayout extends android.view.ViewGroup {
             MarginLayoutParams p = margins(child);
             int x = getPaddingLeft() + p.leftMargin, y = getPaddingTop() + p.topMargin;
             if (down) y = at + p.topMargin; else x = at + p.leftMargin;
+            if (down && (gravity & 7) == Gravity.CENTER_HORIZONTAL) x += Math.max(0, (getMeasuredWidth() - getPaddingLeft() - getPaddingRight() - child.getMeasuredWidth() - p.leftMargin - p.rightMargin) / 2);
+            if (down && (gravity & 7) == Gravity.RIGHT) x = getMeasuredWidth() - getPaddingRight() - p.rightMargin - child.getMeasuredWidth();
             if (!down && (gravity & 0x70) == Gravity.CENTER_VERTICAL) y += Math.max(0, (getMeasuredHeight() - getPaddingTop() - getPaddingBottom() - child.getMeasuredHeight() - p.topMargin - p.bottomMargin) / 2);
+            if (!down && (gravity & 0x70) == Gravity.BOTTOM) y = getMeasuredHeight() - getPaddingBottom() - p.bottomMargin - child.getMeasuredHeight();
             child.layout(x, y, x + child.getMeasuredWidth(), y + child.getMeasuredHeight());
             at += down ? child.getMeasuredHeight() + p.topMargin + p.bottomMargin : child.getMeasuredWidth() + p.leftMargin + p.rightMargin;
         }
