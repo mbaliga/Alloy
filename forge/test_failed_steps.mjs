@@ -41,6 +41,6 @@ test('the same for a request about what was pointed at', async () => {
   assert.equal(await runFocusPrompt(e, 'make this opening bigger'), 'applied'); assert.match(e.said.at(-1), /^✕ This step did not build\. .*it does not close\. .*Undo/); assert.equal(e.S.undo.length, 1);
 });
 test('both ways a prompt is run ask for the verdict before they report', () => {
-  const m = readFileSync(new URL('./src/main.js', import.meta.url), 'utf8'), local = m.slice(m.indexOf('async function runLocalPlan'), m.indexOf('function makeFlush')), model = m.slice(m.indexOf('async function sendPrompt'));
+  const m = readFileSync(new URL('./src/ask.js', import.meta.url), 'utf8'), local = m.slice(m.indexOf('async function runLocalPlan'), m.indexOf('async function readByRules')), model = m.slice(m.indexOf('async function modelTurn'));
   assert.match(local, /else if \(r\) \{[\s\S]{0,200}await afterEdit\(env, \{ was: steps, rows, ops: lp\.ops \}\)/); assert.ok(model.indexOf('await afterEdit(env') < model.indexOf("|| 'Done.')") && model.includes('await afterEdit(env'));
 });

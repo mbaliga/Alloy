@@ -1,0 +1,173 @@
+// What happens when a request is sent: by the box, a chip or a button. One way in (send), one place that empties the box, one that says how it went.
+//   - The box is emptied only when it still holds the words that were sent, and only when something came of them: a request typed meanwhile, or one that was refused, stays to be changed.
+//   - A chip sends its own words and never touches the box.
+//   - A reply carries its outcome (done, answer, refused, failed), so the card never guesses it from the words.
+//   - An empty project that is asked for the built-in board gets that board, with a model or without, with a connection or without.
+// E is what the page gives: see main.js createAsk(). Every function of E is called late, so the page can make its parts in any order.
+import { askModel, awayPlan, awayNote, AWAY_TAG } from './model-ask.js';
+import { localPlan, takeMade } from './local-prompt.js';
+import { nothingYet, namesStarter } from './start-words.js';
+import { starterProject } from './starter.js';
+import { readSentence } from './direct-words.js';
+import { isUndoText, plainLabel } from './local-focus.js';
+import { runFocusPrompt, failingRows, landed, stepState, afterEdit, reshapes } from './focus-run.js';
+import { stepMark, undoLink } from './undo-link.js';
+import { focusForAI, focusFromSelection, selectionKey } from './ask-focus.js';
+import { asksEnclosure, stepModelImport, assemblyId } from './import-review.js';
+import { applyOps, usesOcct, bodyLocked } from '../../packages/core/src/model.js';
+import { kernelNote } from '../../packages/core/src/offline-msg.js';
+import { depthText } from '../../packages/core/src/connector-depth.js';
+
+const r2 = (v) => String(+v.toFixed(2)), r3 = (v) => +(+v).toFixed(3);
+const QUIET = / ?\(Read by rules: no AI model was used\.\)/;
+
+/** How a plan came out: 'done' when it changes or runs something, 'answer' to a question or a request to leave things, else 'refused'. */
+export function outcomeOf(lp, text = '') {
+  if ((lp.ops || []).length || lp.run || lp.start) return 'done';
+  if (lp.refused || lp.understood === false) return 'refused';
+  return /^(?:Nothing to change\b|Nothing changed, as you asked)/.test(lp.say || '') || text && readSentence(text).question ? 'answer' : 'refused';
+}
+
+export function createAsk(E) {
+  const { S, $, h, say, UNDO } = E, frame = E.frame || (() => new Promise((go) => { const t = setTimeout(go, 120); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); go(); }, 0)); })); // the timer: a page in the background draws no frames
+  const tagAway = (away) => (away ? h('span', { class: 'tag', title: awayNote(away) }, AWAY_TAG) : null);
+  /** The box is emptied when it still holds what was sent. */
+  const emptied = (sent) => () => { const inp = $('#ask'); if (sent == null || inp.value.trim() !== sent) return; inp.value = ''; E.sync(); };
+  /** The ways to begin, as chips: each one does it. */
+  const wayChips = (ways) => h('div', { class: 'chips' }, ways.map((w) => h('button', { class: 'chip', type: 'button', 'data-act': `start-${w.act}`, onclick: () => (w.text ? send(w.text) : E.ways[w.act]()) }, w.label)));
+
+  /** Apply a plan the rules made (or a chip made) as typed ops, say what was done, check the design on the exact scorecard, then run the analysis it asked for. */
+  async function runLocalPlan(lp, { before, away = '', text = '', done = () => {} } = {}) { // away: why the model did not answer, when the rules stood in for it
+    try {
+      const base = lp.start ? E.keepUnits(lp.start) : S.project, outcome = outcomeOf(lp, text);
+      const env = { S, rebuildDone: E.rebuildDone }, check = reshapes(base, lp.ops), rows = check && !lp.start ? await failingRows(env) : null, steps = stepState(S); // a case made taller or wider, or given a hole: no design guard follows, so the fit is compared with what it was
+      const r = lp.ops.length ? takeMade(base, lp.ops) || applyOps(base, lp.ops, { actor: 'user' }) : lp.start ? { project: base, log: [] } : null;
+      if (lp.start) { E.forget(); S.start = false; }
+      if (r) { S.fitted = false; S.solo = null; E.commit(r.project); E.blip(980); } const step = stepMark(S); // the step the Undo of these replies is for
+      if (outcome !== 'refused') done();
+      const designed = lp.ops.some((o) => o.op === 'design_enclosure');
+      const log = r ? r.log.filter((l) => !(designed && /^! the enclosure was designed with the old roles/.test(l))) : []; // a role changed and the design ran again in the same step: it is not out of date
+      const reply = (words, how = outcome) => say(words, h('div', { class: 'log' }, log.map((l) => h('code', {}, l.replace(/^~ /, ''))), log.length || lp.start ? undoLink(UNDO, step) : null, tagAway(away), lp.choices ? wayChips(lp.choices) : null, designed && !lp.run ? E.nextStrip() : null), { outcome: how, own: !!lp.choices });
+      reply(lp.say); if (away) E.addNote(awayNote(away)); const card = () => E.card(), mine = card() ? card().id() : 0;
+      if (lp.note) E.addNote(lp.note);
+      if (designed) await E.designGuard({ before, lead: lp.lead });
+      else if (r) { // with or without a case, on either kernel: a step that did not build is never reported as done
+        const v = await afterEdit(env, { was: steps, rows, ops: lp.ops }); if (v && (!card() || card().id() === mine)) reply(v.failed ? '✕ ' + v.text : `${lp.say} ${v.text}`, v.failed ? 'failed' : 'done'); if (v.failed) return;
+      }
+      const kf = designed ? kernelNote(S) : null; // designGuard has waited for the build: if the kernel failed, say so (the ops stay undoable)
+      if (kf) { say('✕ ' + kf, h('div', { class: 'log' }, undoLink(UNDO, step))); return; }
+      if (lp.run) { await E.rebuildDone(); await E.openAnalysis(lp.run, { run: true }); }
+    } catch (e) { say('✕ ' + String(e.message || e)); }
+  }
+
+  /** Reads a request with the rules. It can take a moment on a phone, so the card says so and the page draws it first; nothing else is sent meanwhile. */
+  async function readByRules(prompt, away) {
+    const was = S.busy; S.busy = true;
+    try { say('Working…'); await frame(); return (away ? awayPlan : localPlan)(prompt, S.project, { bodies: E.usedBodies() }); } finally { S.busy = was; }
+  }
+
+  /**
+   * A request read by rules (no model is set up, a chip of the pointer asked, or the model is away): about what is pointed at first (src/local-focus.js), then about the whole case
+   * (src/local-prompt.js). The words become the same typed ops a model would give. True when it was answered. `chip`: only what is pointed at is tried, the rest is the model's.
+   */
+  async function rulesTurn(prompt, { convNote = '', chip = false, away = '', done = () => {} } = {}) {
+    const pointed = S.focus ? plainLabel(S.project, S.focus) : '';
+    if (S.focus) { // typed ops, never a silent redesign
+      S.focusChip = false; const told = (text, ...rest) => { say(text, ...rest); if (away) E.addNote(awayNote(away)); };
+      const fr = await runFocusPrompt({ S, commit: E.commit, rebuildDone: E.rebuildDone, say: told, undo: E.undo, blip: E.blip, h, setFocus: (f) => E.focus().set(f), pick: E.startPick, send: (t) => { S.focusChip = true; send(t); }, collapse: () => { const c = $('#pclose'); if (c) c.click(); }, runAnalysis: async (k) => { await E.rebuildDone(); await E.openAnalysis(k, { run: true }); } }, prompt);
+      if (fr) { if (fr === 'applied') done(); return true; }
+    }
+    if (chip) return false;
+    const lp = await readByRules(prompt, away);
+    if (convNote) { lp.say = convNote + ' ' + lp.say; lp.lead = convNote; }
+    if (!lp.understood) {
+      const point = !S.focus && /\b(this|these|that|here|it)\b/i.test(prompt); // about one thing, and nothing is pointed at yet
+      say(point ? `"${prompt}" is about one thing, and nothing is pointed at yet. Tap a part in the view (or a row in Layers) first, then say it again.` : lp.say, h('div', { class: 'chips' }, tagAway(away), point ? h('button', { class: 'chip', type: 'button', 'data-act': 'point', onclick: E.startPick }, 'Point at a part') : null), { outcome: 'refused', own: point });
+      if (away) E.addNote(awayNote(away)); return true;
+    }
+    if (S.focus) { lp.say += ` (Read as a whole-case request, not about ${pointed}: the pointer was cleared.)`; E.focus().set(null); } // a leftover focus never reaches the next whole-case request
+    await runLocalPlan(lp, { away, text: prompt, done });
+    return true;
+  }
+
+  /** While a request is with the model, Send is Stop. */
+  function thinking(ac) {
+    S.busy = !!ac; S.asking = ac || null; document.body.classList.toggle('thinking', !!ac);
+    const b = $('#send'); E.setIcon(b, ac ? 'stop' : 'arrow-up', 18); E.setTip(b, ac ? 'Stop' : 'Send'); E.sync();
+  }
+
+  /** Sends a request: `given` by a chip, else what is in the box. */
+  async function send(given = null) {
+    const typed = typeof given !== 'string', prompt = (typed ? $('#ask').value : given).trim(), done = emptied(typed ? prompt : null);
+    if (!prompt) return;
+    if (matchMedia('(max-width:899px)').matches && $('#left').classList.contains('show') && E.pageOf(S.pane) === 'design') E.showSheet('none'); // a phone: sending steps the sheet aside
+    if (S.busy) { const kept = typed ? ' Your text is kept:' : ''; say(`Still working on your last request.${S.asking ? `${kept} press Stop to end that one, or wait.`.replace(/^ press/, ' Press') : `${kept} ${typed ? 'send it again' : 'Try again'} in a moment.`}`); return; } // never a silent nothing
+    if (isUndoText(prompt)) { done(); if (!S.undo.length) say('Nothing to undo yet: no change has been made in this session.'); else { E.undo(); say('Undid the last change.'); } return; }
+    if (asksEnclosure(prompt) && stepModelImport(S.project) && !assemblyId(S.project)) { // a STEP model imported as a model: read it as an assembly first, then design around it
+      S.busy = true; // set before the read starts: a second Send while the file is being read gets "Still working", not a second read
+      try { if (E.focus()) E.focus().set(null); await E.modelAsAssembly(); S.focusSelKey = selectionKey(S); } catch (e) { say('✕ Could not read the model as an assembly: ' + String(e.message || e)); return; } finally { S.busy = false; }
+    }
+    // a part or body selected since the focus was last set is what "this" means: adopt it (a stale selection that was already used or cleared is not brought back)
+    if (E.focus() && selectionKey(S) && selectionKey(S) !== S.focusSelKey) { const sf = focusFromSelection(S); if (sf) E.focus().set(sf); else S.focusSelKey = selectionKey(S); }
+    const convNote = S.convertNote || ''; S.convertNote = '';
+    if (E.noModel() || S.focus && S.focusChip) { const answered = await rulesTurn(prompt, { convNote, chip: !E.noModel(), done }); if (answered || E.noModel()) return; }
+    if (nothingYet(S.project) && namesStarter(prompt)) { // the board that comes with Forge needs no model and no connection; a wish the rules do not know goes to the model with the board in place
+      const lp = await readByRules(prompt, ''); if (lp.start && !/Not used:|Not done:/.test(lp.say)) { await runLocalPlan({ ...lp, say: lp.say.replace(QUIET, '') }, { text: prompt, done }); return; }
+      E.forget(); S.start = false; E.commit(E.keepUnits(starterProject()));
+    }
+    await modelTurn(prompt, { convNote, done });
+  }
+
+  async function modelTurn(prompt, { convNote, done }) {
+    const ac = new AbortController(); thinking(ac); say('Thinking…');
+    const pre = Object.entries(S.result?.status || {}).filter(([, v]) => v.ok === false).map(([k]) => k), f = E.selFeature();
+    const box = (b) => ({ name: b.name, size_mm: b.bbox.max.map((v, i) => r3(v - b.bbox.min[i])), min: b.bbox.min.map(r3), max: b.bbox.max.map(r3) });
+    const summary = {
+      bodies: (S.result?.bodies || []).map((b) => ({ ...box(b), volume_mm3: Math.round(b.volume), locked: bodyLocked(S.project, b.name) || undefined })),
+      refs: E.realRefs(S.result).filter((b) => b.bbox).map(box), // reference bodies: what an enclosure must contain
+      errors: Object.entries(S.result?.status || {}).filter(([, v]) => v.ok === false).map(([k, v]) => ({ feature: S.project.features.find((x) => x.id === k)?.name, error: v.error })),
+      param_values: S.result?.params,
+    };
+    try {
+      let base = S.project;
+      const ans = await (E.askModel || askModel)({
+        signal: ac.signal, cfg: S.cfg, history: S.chat, prompt, project: S.project, summary,
+        selection: { focus: focusForAI(S.focus, S.project), selected_feature: f ? f.id : null, selected_body: S.selBody, picked: S.pick ? { point: S.pick.point.map(r2), normal_axis: E.axisOf(S.pick.normal), body: S.pick.body } : null },
+        tools: E.agentTools(),
+        afterApply: (r) => {
+          base = S.project; // what these ops were applied to
+          if (usesOcct(r.project)) return r; // the B-rep build is async in a worker; the result is checked after it is applied
+          const res = E.buildNow(r.project), newBad = Object.entries(res.status).filter(([k, v]) => v.ok === false && !pre.includes(k)), msg = newBad.map(([k, v]) => `"${r.project.features.find((x) => x.id === k)?.name}": ${v.error}`).join('; ');
+          res.dispose();
+          if (newBad.length) throw new Error('Build errors after applying: ' + msg);
+          return r;
+        },
+      });
+      thinking(null);
+      if (ans.stopped) { say('Stopped. Nothing was changed.', null, { outcome: 'answer' }); return; }
+      if (ans.away) { S.busy = true; try { await rulesTurn(prompt, { convNote, away: ans.why, done }); } finally { S.busy = false; } return; }
+      if (!ans.out) { E.blip(150, 0.15); const lp = awayPlan(prompt, S.project, { bodies: E.usedBodies() }); say('✕ ' + ans.why, lp.understood && !lp.refused ? h('div', { class: 'chips' }, h('button', { class: 'chip', type: 'button', 'data-act': 'rules', title: 'Read it without the AI', onclick: () => rulesTurn(prompt, { convNote, away: ans.why, done }) }, 'Use rules instead')) : undefined); return; }
+      const out = ans.out; S.busy = true;
+      S.chat.push({ role: 'user', content: 'REQUEST: ' + prompt }, { role: 'assistant', content: out.assistantText });
+      S.chat = S.chat.slice(-8);
+      const env = { S, rebuildDone: E.rebuildDone }, check = out.res.log.length > 0 && reshapes(S.project, out.plan.ops), was = check ? await failingRows(env) : null, steps = stepState(S);
+      if (out.res.log.length) { out.res = landed(S.project, base, out.res, out.plan.ops, 'ai'); E.commit(out.res.project); E.blip(980); } const step = stepMark(S);
+      const undoBtn = out.res.log.length ? undoLink(UNDO, step) : null, log = () => out.res.log.map((l) => h('code', {}, l));
+      const want = ['thermal', 'airflow', 'structural'].includes(out.plan.run) ? out.plan.run : null;
+      const bad = out.res.log.length ? await E.containmentVerdict() : null; // bodies made around the device must contain it: say so instead of "Designed…"
+      const guarded = out.res.log.some((l) => /enclosure/.test(l)) && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly'), v = !bad && !guarded && out.res.log.length ? await afterEdit(env, { was: steps, rows: was, ops: out.plan.ops }) : '';
+      const depth = out.res.log.length ? depthText(base, out.res.project) : '', lead = convNote ? convNote + ' ' : '';
+      if (bad) say(lead + bad, h('div', { class: 'log' }, log(), undoBtn));
+      else if (v.failed) say(lead + '✕ ' + v.text, h('div', { class: 'log' }, log(), undoBtn));
+      else say(lead + (out.plan.explanation || 'Done.') + (depth ? ' ' + depth : '') + (want ? ` Running ${want === 'thermal' ? 'the heat' : want} analysis…` : ''), h('div', { class: 'log' }, log(), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? E.nextStrip() : null), { outcome: out.res.log.length || want ? 'done' : 'answer' });
+      done();
+      if (bad || v.failed) return;
+      if (guarded) await E.designGuard({ lead: convNote }); else if (v) E.addNote(v.text, null, E.card() ? E.card().id() : 0);
+      const kf = guarded ? kernelNote(S) : null; // the kernel could not build it: say so, the ops stay undoable
+      if (kf) say('✕ ' + kf, h('div', { class: 'log' }, undoLink(UNDO, step)));
+      else if (want) { await E.rebuildDone(); await E.openAnalysis(want, { run: true }); }
+    } catch (e) { say('✕ ' + String(e.message || e)); E.blip(150, 0.15); }
+    finally { thinking(null); }
+  }
+  return { send, rulesTurn, runLocalPlan };
+}

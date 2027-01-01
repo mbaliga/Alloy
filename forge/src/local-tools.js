@@ -2,7 +2,7 @@
 // extrude it 10 mm", "round the top edges 2 mm", "hollow it 2 mm open top", "subtract Hole from Body", "mirror it across x".
 // It returns typed ops (the same ones the copilot writes) or null when the words are not about these tools. It never invents geometry
 // it was not told: a missing size takes the default said in the reply.
-import { toolGap } from '../../packages/core/src/kernel-tools.js';
+import { toolGap, heldTo } from '../../packages/core/src/kernel-tools.js';
 import { FACE_UV, dot3 } from '../../packages/kernel/src/profile.js';
 import { inMm, SIDE_AXES, frameOfProject, findNamed, sideOf, sideWord } from './read-words.js';
 import { bodyCalled, caseBodies } from './direct-words.js';
@@ -70,7 +70,10 @@ export function planTools(text, project, { bodies: built = [] } = {}) {
     return { names: [all.slice(-1)[0] || 'Body'] };
   };
   const unknown = (w) => refuse(w ? `There is no body called "${w}": there is ${every().join(', ') || 'none yet'}. Nothing was changed.` : 'Which part, the base or the lid? Say it like "round the edges of the lid 1 mm". Nothing was changed.');
-  const noExact = (type) => ((toolGap(P, type) || {}).why ? 'That needs exact curves. A twisted, scaled or flowing step in this design only works without them. Nothing was changed.' : '');
+  const noExact = (type) => { // the step that stands in the way is named, with the way round it
+    if (!(toolGap(P, type) || {}).why) return ''; const held = heldTo(P, 'occt'), file = held.find((f) => f.type === 'import'), did = type === 'hollow' ? 'hollowed' : 'given round or bevelled edges';
+    return `${file ? `An imported STL can't be ${did}. Import it as STEP.` : held.length ? `The body can't be ${did} while "${held[0].name || held[0].type}" is in the design: that step only works without exact curves. Hide it in Layers and try again.` : `The body can't be ${did} here: that needs exact curves.`} Nothing was changed.`;
+  };
   const needBrep = () => { if (P.settings?.kernel !== 'occt' && !ops.some((o) => o.op === 'set_setting')) { ops.unshift({ op: 'set_setting', key: 'kernel', value: 'occt' }); said.push('switched to exact curves (needed for this)'); } };
 
   /** Where a sketch goes: { plane } a work plane, { body, dir } a face of a body ("on the lid", "on top", "on the left side of the base"), or { ask }. */

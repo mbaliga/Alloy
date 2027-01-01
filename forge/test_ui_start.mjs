@@ -54,7 +54,7 @@ async function visit(vp, touch, full) {
   assert.equal(rip.left, 0, T + ': nothing is left behind');
   // the first screen is empty: the grid and one card that asks for a board; the Pi Zero 2 W example is the second button on it
   { const e = await page.evaluate(() => ({ f: window.__af.S.project.features.length, a: Object.keys(window.__af.S.project.assets).length, name: window.__af.S.project.name, box: !!window.__af.view.asmBox(), card: !document.querySelector('#startcard').hidden, ph: document.querySelector('#ask').placeholder }));
-    assert.deepEqual([e.f, e.a, e.name, e.box, e.card], [0, 0, 'Untitled', false, true], T + ': the first visit is an empty project with the start card'); assert.match(e.ph, /Upload a PCB first/, T + ': the prompt asks for the board first'); assert.ok(await page.isVisible('#sc-upload') && await page.isVisible('#sc-example'), T + ': Upload a PCB and the example are on the card'); }
+    assert.deepEqual([e.f, e.a, e.name, e.box, e.card], [0, 0, 'Untitled', false, true], T + ': the first visit is an empty project with the start card'); assert.match(e.ph, /Describe your case, or upload a PCB/, T + ': the prompt asks for the board first'); assert.ok(await page.isVisible('#sc-upload') && await page.isVisible('#sc-example'), T + ': Upload a PCB and the example are on the card'); }
   await page.click('#sc-example'); await page.waitForFunction(() => Object.keys(window.__af.S.project.assets).length === 1 && !!window.__af.view.asmBox(), null, { timeout: 30000 });
   assert.equal(await page.evaluate(() => document.querySelector('#startcard').hidden), true, T + ': the card is gone once the example is loaded');
   // the board is there, with no enclosure and no box and lid

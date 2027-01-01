@@ -33,7 +33,7 @@ html body #inspsec.sec.show>.ptabs{flex:none}
 #left #p-layers[hidden]{display:none}
 #left .lhd{margin:0 0 4px;min-height:32px;gap:8px}
 #left .sub{margin:14px 0 6px}
-#left #p-layers .asmhd{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin:4px 0 8px}
+#left #p-layers .asmhd{display:flex;flex-wrap:nowrap;align-items:baseline;gap:8px;flex:1 1 0;min-width:0;margin:0 10px 0 0} /* the board's name, its solids and the fold of its tools are one row */
 #left #p-layers .asmhd .asmname{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #left #p-layers .asmhd .asmcount{flex:none;white-space:nowrap}
 #left #p-layers .asmctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:0 0 8px;padding:0}
@@ -45,6 +45,7 @@ html body #inspsec.sec.show>.ptabs{flex:none}
 #left #p-layers .legend.asmlegend{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:2px 0 8px;padding:0}
 #left #p-layers .legend.asmlegend>span{white-space:nowrap}
 #left #p-layers .legend.asmlegend>.tag{margin-left:auto}
+#left #p-layers .asmq{margin:0 0 8px}#p-layers #asm-board[open]~.asmq{display:none} /* the filter box itself is in view then */
 #left #p-layers .asmfilter{width:100%;box-sizing:border-box;margin:0 0 8px;height:var(--lp-hit)}
 
 /* ── parts rows: one grid for every row. line 1 swatch, name, size; line 2 role select (left), the x N chip, the cluster (right) ── */

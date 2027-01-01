@@ -43,7 +43,7 @@ test(`${TABLE.length} sentences: only the change that was asked for, nothing on 
     const r = say(t); if (ops !== null) { assert.equal(kinds(r), ops, `${t}: ${r.say}`); assert.equal(r.run, run, t); }
     if (re) assert.match(r.say, re, t);
     if (!r.ops.length && !r.run) assert.doesNotMatch(r.say, /Designed|^Done/, t);
-    if (!r.understood) assert.match(r.say, /Nothing changed/, t);
+    if (!r.understood) assert.match(r.say, /Nothing changed|^The simple rules (?:found nothing to do with|cannot answer)/, t);
     if (r.ops.length) apply(P, r.ops); // every op it makes is one the document takes
   }
 });

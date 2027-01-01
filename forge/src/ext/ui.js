@@ -174,13 +174,13 @@ export function mountExtensions(env) {
       const hid = !layers.isOn(o.key), ov = o.ov, gk = ov.group ? `${o.extId}:${ov.group}` : null;
       if (gk) { if (drawn.has(gk)) continue; drawn.add(gk); }
       const row = h('div', { class: 'lg' + (hid ? ' off' : ''), 'data-overlay': o.key },
-        h('div', { class: 'lgh' }, h('b', { title: ov.label }, fieldLabel(ov.label)), h('span', { class: 'tag' }, ov.validity), h('span', { class: 'tag' }, o.name),
-          h('button', { class: 'g lgbtn', 'aria-label': hid ? 'Show the colours' : 'Hide the colours', title: hid ? 'Show overlay' : 'Hide overlay', onclick: () => { layers.set(o.key, { on: hid }); applyOverlays(); } }, hid ? '○ Show' : '● Hide'),
-          h('button', { class: 'g lgbtn', 'aria-label': 'Close legend', title: 'Remove overlay', onclick: () => { overlays.delete(o.key); applyOverlays(); } }, '✕ Close')));
+        h('div', { class: 'lgh' }, h('b', { title: ov.label }, fieldLabel(ov.label)), h('span', { class: 'tag' }, ov.validity),
+          h('button', { class: 'g lgbtn', 'aria-label': hid ? 'Show the colours' : 'Hide the colours', title: hid ? 'Show overlay' : 'Hide overlay', onclick: () => { layers.set(o.key, { on: hid }); applyOverlays(); } }, hid ? 'Show' : 'Hide'),
+          h('button', { class: 'g lgbtn', 'aria-label': 'Close legend', title: 'Remove overlay', onclick: () => { overlays.delete(o.key); applyOverlays(); } }, 'Close')));
       if (ov.brief) row.append(h('div', { class: 'lgbrief' }, ov.brief)); // the note in one line, under the title: shown where the note itself is hidden (the phone legend)
       if (ov.kind === 'points' || ov.kind === 'vectors' || ov.kind === 'surface' || ov.kind === 'slice') {
         row.append(h('div', { class: 'lgbar', style: `background:${cssGradient()}` }), h('div', { class: 'lgt' }, legendTicks(o.range).map((t) => h('span', {}, String(t)))));
-        const what = ov.kind === 'points' ? `${ov.values.length} points · tap a point to read it` : ov.kind === 'vectors' ? `${ov.values.length} samples drawn as ${ov.lines ? 'streamlines' : `arrows, longest ${+vectorScale(ov).maxLen.toFixed(1)} mm for the top of the range`} · colour is the speed · tap one to read it` : ov.kind === 'surface' ? `one value per vertex on ${ov.body} · tap the surface to read it` : `${gridText(ov.field.grid)} · tap the slice to read it`;
+        const what = ov.kind === 'points' ? `${ov.values.length} points · tap a point to read it` : ov.kind === 'vectors' ? `${ov.values.length} samples drawn as ${ov.lines ? 'streamlines' : `arrows, longest ${+vectorScale(ov).maxLen.toFixed(1)} mm for the top of the range`} · colour is the speed · tap one to read it` : ov.kind === 'surface' ? 'tap the surface to read it' : `${gridText(ov.field.grid)} · tap the slice to read it`;
         row.append(h('div', { class: 'tag' }, `${ov.unit ? 'unit ' + ov.unit + ' · ' : ''}${what}${gk && grouped.get(gk) > 1 ? ` · all ${grouped.get(gk)} bodies` : ''}${ov.note ? ' · ' + ov.note : ''}`));
         if (ov.kind === 'slice' && ov.onSlice) {
           const n = sliceCount(ov.field, ov.axis);

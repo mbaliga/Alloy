@@ -29,7 +29,8 @@ export function describeOffline(st, { app = 'Forge', holds = 'The kernel, STEP r
 /** What the browser's storage promise means, in plain words (null when unknown, or when the app is installed on an iPhone or iPad, where it adds nothing). */
 export function describePersist(st, { installed = false } = {}) {
   if (st.persisted === true) return 'Kept: your browser has agreed not to clear it when space runs low.';
-  if (st.persisted === false && (st.phase === 'ready' || st.phase === 'incomplete')) return installed ? 'Not guaranteed: it may be cleared when this device runs out of space. Try again restores it.' : 'Not guaranteed: a browser may clear it (Safari after about 7 days). Check offline finds gaps; Try again restores them.';
+  const again = st.phase === 'ready' ? 'Save again' : 'Try again'; // the button's own words (the app's offline card)
+  if (st.persisted === false && (st.phase === 'ready' || st.phase === 'incomplete')) return installed ? `Not guaranteed: it may be cleared when this device runs out of space. ${again} restores it.` : `Not guaranteed: a browser may clear it (Safari after about 7 days). Check offline finds gaps; ${again} restores them.`;
   return null;
 }
 /** The result of "Check offline now", in plain words. */

@@ -58,13 +58,13 @@ export function plainRow(c) {
 }
 
 /**
- * env = { S, commit, rebuildDone, say, undo, blip, h }.
+ * env = { S, commit, rebuildDone, say, undo, blip, h, send }.
  * Returns false when the request is not about the focus (the caller goes on to the global planner), 'applied' when the project changed,
  * or 'said' when the answer was only words (help, or "Nothing changed: ...").
  */
 export async function runFocusPrompt(env, prompt) {
   const { S, commit, say, undo, blip, h } = env;
-  const read = () => planFocus(prompt, S.focus, S.project, { bodies: ((S.result && S.result.bodies) || []).map((b) => ({ name: b.name, bbox: b.bbox })) });
+  const read = () => planFocus(prompt, S.focus, S.project, { bodies: ((S.result && S.result.bodies) || []).map((b) => ({ name: b.name, bbox: b.bbox, mesh: b.mesh || b.view })) }); // the triangles say how thick it is under the spot
   let plan = read();
   if (!plan.handled) return false;
   const who = plainLabel(S.project, S.focus), used = (txt) => (txt && who && !txt.includes(who) ? `${txt} (About: ${who}.)` : txt); // the reply always says which thing it used
@@ -76,7 +76,7 @@ export async function runFocusPrompt(env, prompt) {
     const chips = plan.choices && plan.choices.length && h('div', { class: 'chips' }, plan.choices.map((c) => h('button', { class: 'chip', type: 'button', onclick: () => {
       if (c.pick) { env.pick && env.pick(); return; }
       if (c.focus && env.setFocus) env.setFocus(c.focus); // "which one?": the answer is the new focus
-      S.focusChip = true; const a = document.querySelector('#ask'); a.value = c.text; a.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#send').click();
+      env.send(c.text);
     } }, c.label)));
     say(used(plan.say), chips || undefined); blip(200, 0.08);
     if (chips && env.collapse) env.collapse(); // the reply card hides its chips while the prompt panel is open: fold the panel so the answers can be tapped

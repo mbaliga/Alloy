@@ -138,7 +138,7 @@ test('rules planner: plain sentences become typed ops that apply and build', asy
   say('sketch a 40 by 20 rectangle and extrude it 10 mm');
   say('extrude it 6 mm symmetric');
   let r = build(P, wasm); assert.equal(bad(r).length, 0); near(r.bodies[0].volume, 8000 + 40 * 20 * 3, 1e-6, 'union of the 10 mm block and the symmetric 6 mm one'); r.dispose();
-  const rr = say('round the top edges 2 mm'); assert.ok(rr.ops.some((o) => o.op === 'set_setting' && o.value === 'occt'), 'switches to B-rep and says so'); assert.match(rr.say, /B-rep/);
+  const rr = say('round the top edges 2 mm'); assert.ok(rr.ops.some((o) => o.op === 'set_setting' && o.value === 'occt'), 'switches to exact curves and says so'); assert.match(rr.say, /^Switched to exact curves \(needed for this\)/);
   say('hollow it 1.5 mm open top');
   const o = await S.build(P); assert.equal(bad(o).length, 0, JSON.stringify(bad(o))); assert.ok(o.bodies[0].volume < 6000 && o.bodies[0].volume > 2000, "hollowed: " + o.bodies[0].volume); S.dispose(o.id);
   say('mirror it across y'); say('array 3 copies 60 mm apart');

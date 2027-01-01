@@ -25,8 +25,17 @@ test('a side with no vents, or a shape vents do not have: nothing changes, and t
   assert.match(say('can the vents be round?', P).say, /^Vents are straight slots/); assert.equal(say('can the vents be round?', P).run, null);
   const mixed = say('snap fit case, round vents', P); assert.equal(mixed.run, null); assert.match(mixed.say, /Vents are straight slots/); assert.equal(mixed.P.features.find((f) => f.type === 'enclosure').architecture, 'snap');
 });
+test('a first design makes the one row that was asked for, and it stays so at the next design', () => {
+  const P = starterProject();
+  for (const [t, on, re] of [['design a case with no vents at the bottom', '+y 6', /Vents in the top only/], ['a case with vents only on top', '+y 6', /Vents in the top only/], ['vents only on top', '+y 6', /Vents in the top only/], ['two-part case, 2.5 mm walls, vents on the bottom only', '-y', /two-part clamshell.*wall 2\.5 mm.*Vents in the bottom only/]]) {
+    const r = say(t, P), now = rows(r.P); assert.match(r.say, re, t); assert.doesNotMatch(r.say, /Not done|Not used|The first design/, t); assert.equal(now.length, 1, t); assert.ok(now[0].startsWith(on), `${t}: ${now}`);
+    const again = say('3 mm walls', r.P); assert.deepEqual(rows(again.P).map((x) => x.slice(0, 2)), [on.slice(0, 2)], `${t}, then 3 mm walls`);
+  }
+  const one = say('a case with vents only on top', P).P, other = say('a case with vents only at the bottom', one); assert.deepEqual(rows(other.P), ['-y 6'], 'the other side instead'); assert.match(other.say, /bottom only/);
+  assert.match(say('a case with vents only on the left', P).say, /The first design puts vents in the top and the bottom\. For another side, tap that side/);
+});
 test('a first design says what it does with such a wish', () => {
-  const P = starterProject(); for (const [t, re] of [['design a case with no vents at the bottom', /The first design puts vents in the top and the bottom/], ['a case with vents only on top', /The first design puts vents in the top and the bottom/], ['a case with round vents', /Vents are straight slots/]]) { const r = say(t, P); assert.match(r.say, re, t); assert.equal(r.run, null, t); assert.deepEqual(rows(r.P), ['+y 6', '-y 6'], t); }
+  const P = starterProject(); for (const [t, re] of [['a case with round vents', /Vents are straight slots/]]) { const r = say(t, P); assert.match(r.say, re, t); assert.equal(r.run, null, t); assert.deepEqual(rows(r.P), ['+y 6', '-y 6'], t); }
 });
 test('a request that names a run, and a question about the vents, still runs the airflow', () => {
   for (const t of ['check the vents', 'are the vents enough', 'run airflow through the vents', 'is the airflow through the vents ok']) assert.equal(say(t, CASE.sleeve).run, 'airflow', t);

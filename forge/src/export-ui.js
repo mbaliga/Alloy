@@ -123,8 +123,8 @@ export function mountExports(env) {
     const cur = ((S.project.bodies || {})[name] || {}).print, val = cur && typeof cur.orient === 'string' ? cur.orient : '';
     const dflt = caseOrient(S.project, name) || { label: ORIENT_LABEL.auto };
     const sel = h('select', { id: 'print-orient', 'aria-label': 'Print orientation of ' + name, title: 'Orientation on the 3MF plate', onchange: (e) => setBodyMeta(name, { print: e.target.value ? { orient: e.target.value } : undefined }) },
-      h('option', { value: '', selected: !val }, `default (${dflt.label})`), ...ORIENTS.map((k) => h('option', { value: k, selected: val === k }, ORIENT_LABEL[k])));
-    return h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'print')), sel);
+      h('option', { value: '', selected: !val }, `Default (${dflt.label})`), ...ORIENTS.map((k) => h('option', { value: k, selected: val === k }, ORIENT_LABEL[k])));
+    return h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'Print side')), sel);
   }
   return { report, reportHtml, threeMF, printField };
 }

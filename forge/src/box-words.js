@@ -5,6 +5,7 @@ import { makeScope, isLinked } from '../../packages/core/src/expr.js';
 import { wizardProblems, roomOps } from '../../packages/core/src/box-lid.js';
 import { amountIn, changeIn, applyChange, clauseAt, sizesIn, fitRow, limitAlone } from './read-words.js';
 import { readWall, cornerWords, caseTalk, heldText } from './case-words.js';
+import { sizedThing } from './size-subject.js';
 
 const NEED = ['outL', 'outW', 'baseH', 'lidT', 'cornerR', 'wall', 'innerH', 'pcbL', 'pcbW'], S = (v) => String(Math.round(v * 100) / 100);
 /** The project is the wizard's box and lid: its two bodies and the parameters they are made from. */
@@ -22,6 +23,8 @@ function sizesOf(P) {
 }
 /** The openings of the box, each with its name and its size: { name, w, h } in mm. */
 export const boxPorts = (P) => sizesOf(P).w.ports;
+/** Its outside size with the lid on: { length, width, height } in mm. */
+export const boxSizes = (P) => sizesOf(P).out;
 const PARAM = { length: 'roomL', width: 'roomW', height: 'innerH' }, BOARD = { length: 'pcbL', width: 'pcbW', height: 'pcbT' };
 const AROUND = { '-y': ['roomW', 'front'], '+y': ['roomW', 'back'], '-x': ['roomL', 'left'], '+x': ['roomL', 'right'] };
 
@@ -40,6 +43,11 @@ export function planBox(text, P) {
     Q = R; ops.push(...list); said.push(done); return true;
   };
   const w = readWall(t, now.w.wall); if (w) { t = w.rest; hit = true; if (w.no) notes.push(w.no); else if (Math.abs(w.wall - now.w.wall) < 0.005) said.push(`the walls are ${S(w.wall)} mm already`); else put({ wall: w.wall }, `walls ${S(w.wall)} mm (was ${S(now.w.wall)})`, `The walls stay ${S(now.w.wall)} mm`); }
+  const plate = /\b(?:make |set |change |give )?(?:the |its |my )?(lid|cap|cover|floor|base|bottom)\b(?! (?:corners?|edges?))[^,;]*?\b(?:(thicker|thinner|sturdier|stronger)|thick|thickness)\b[^,;]*|\b(thicker|thinner|sturdier|stronger) (lid|cap|cover|floor|base|bottom)\b|\b[\d.]+ ?mm (?:thick )?(lid|cap|cover|floor)\b/.exec(t); // the plates have a thickness of their own
+  if (plate && !/\bwalls?\b/.test(plate[0])) {
+    const key = /^(?:lid|cap|cover)$/.test(plate[1] || plate[4] || plate[5]) ? 'lidT' : 'floorT', what = key === 'lidT' ? 'lid' : 'floor', was = key === 'lidT' ? now.w.lidT : now.w.floor, c = changeIn(plate[0]), to = Math.round((!c || c.how === 'dir' ? was + (/thinner/.test(plate[0]) ? -0.5 : 1) : applyChange(c, was, 1)) * 100) / 100; t = t.replace(plate[0], ' '); hit = true;
+    if (to < 1.2) notes.push(`The ${what} stays ${S(was)} mm. The thinnest that prints well is 1.2 mm.`); else if (Math.abs(to - was) < 0.005) said.push(`the ${what} is ${S(was)} mm thick already`); else put({ [key]: to }, `the ${what} is ${S(to)} mm thick (was ${S(was)})`, `The ${what} stays ${S(was)} mm`);
+  }
   const cuts = now.w.ports, p = cuts.length && /\b(?:openings?|ports?|cut-?outs?|connectors?|sockets?|usb(?:[- ]?c)?|hdmi)\b/.exec(t); // a port is a cut of its own here
   if (p) { const [a, b] = clauseAt(t, p.index, p.index + p[0].length); t = `${t.slice(0, a)} ${(/\sin\s.*$/.exec(t.slice(p.index, b)) || [''])[0]} ${t.slice(b)}`; hit = true; notes.push(`Tap "${cuts[0].name}" in Layers to change an opening.`); }
   const odd = caseTalk(t); // a snap fit, vents, a pattern
@@ -53,7 +61,7 @@ export function planBox(text, P) {
     else put({ cornerR: to }, `corners of the box and the lid rounded to ${S(to)} mm (was ${S(r)})`, `The corners stay ${S(r)} mm`);
   }
   // each size belongs to what its own part of the sentence names: "the box 100 mm long and the board 80 mm long", "80 x 60 x 30 mm, black with a white lid"
-  const OTHER = /\b(?:lid|cap|cover|standoffs?|posts?|holes?|port|opening|usb[\w-]*|lip|floor)\b/, about = (q) => { if (new RegExp(`\\b(?:for|around|round|fits?|holds?|takes?)\\s+(?:an?|my|the|this|our)\\s+(?:circuit\\s+)?(?:pcb|board)\\s*(?:that is|which is|that's|of|with|measuring|,)?\\s*$`).test(t.slice(0, q.index)) && !(q.axis === 'height' && q.mm > 5)) return 'board'; const [i, j] = clauseAt(t, q.index, q.index + q.text.length), x = t.slice(i, j); return OTHER.test(x) ? '' : /\b(?:fits?|for|round|around|holds?|takes?)\s+(?:(?:a|an|my|the)\s+)?\d[\d.\s×xbym]*(?:circuit )?(?:pcb|board)\b/.test(x) || /\b(?:pcb|board)\b/.test(x) && !/\b(?:box|case|enclosure|housing)\b/.test(x) ? 'board' : /\b(?:pcb|board)\b/.test(x) ? '' : 'box'; };
+  const OTHER = /\b(?:lid|cap|cover|standoffs?|posts?|holes?|port|opening|usb[\w-]*|lip|floor)\b/, about = (q) => { if (new RegExp(`\\b(?:for|around|round|fits?|holds?|takes?)\\s+(?:an?|my|the|this|our)\\s+(?:circuit\\s+)?(?:pcb|board)\\s*(?:that is|which is|that's|of|with|measuring|,)?\\s*$`).test(t.slice(0, q.index)) && !(q.axis === 'height' && q.mm > 5)) return 'board'; if (!/\b(?:pcb|board)\b/.test(t) && sizedThing(t, q, P)) return ''; const [i, j] = clauseAt(t, q.index, q.index + q.text.length), x = t.slice(i, j); return OTHER.test(x) ? '' : /\b(?:fits?|for|round|around|holds?|takes?)\s+(?:(?:a|an|my|the)\s+)?\d[\d.\s×xbym]*(?:circuit )?(?:pcb|board)\b/.test(x) || /\b(?:pcb|board)\b/.test(x) && !/\b(?:box|case|enclosure|housing)\b/.test(x) ? 'board' : /\b(?:pcb|board)\b/.test(x) ? '' : 'box'; };
   const alone = limitAlone(t); if (alone) { const o = now.out, long = Math.max(o.length, o.width, o.height); hit = true; t = ' '; notes.push(alone.bound === 'most' && long <= alone.mm + 0.005 ? `The box is ${S(long)} mm at its longest, within the ${S(alone.mm)} mm asked, so it stays.` : `Which size should be at ${alone.bound} ${S(alone.mm)} mm? The box is ${S(o.length)} mm long, ${S(o.width)} mm wide and ${S(o.height)} mm high. Say it like "at ${alone.bound} ${S(alone.mm)} mm long".`); }
   const read = sizesIn(t).map((q) => ({ ...q, about: about(q) })); for (let i = 1; i < read.length; i++) { const a = read[i - 1], b = read[i]; if (a.about === 'board' && !(b.axis === 'height' && b.mm > 5) && /^\s*(?:,|and|by|x|×|&)*\s*(?:and\s*)?$/.test(t.slice(a.index + a.text.length, b.index))) b.about = 'board'; } // "for this board that is 90 mm long, 50 mm wide"
   const sizes = read.every((q) => q.about === 'box') ? fitRow(read, now.out) : read, ofBoard = sizes.filter((q) => q.about === 'board'), list = sizes.filter((q) => q.about === 'box');

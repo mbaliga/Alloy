@@ -1,6 +1,6 @@
 // Interface chrome: icons, tooltips with shortcuts, the tool dock (views split button with cube, projection, section),
 // popovers, the kernel chip, the import sheet, the shortcut sheet and the prompt box. Behaviour that edits the project stays in main.js.
-import { secLink } from './section-link.js';
+import { cutRange, secLink } from './section-link.js';
 import { bloomOn } from './loop-activity.js';
 import { iconSvg } from './icons.js';
 import { keymap, keyLabel, tipText } from './shortcuts.js';
@@ -43,6 +43,8 @@ export function buildToggles(root = document) {
 }
 // Popover helper: opens above/below an anchor, closes on outside click and Escape.
 const pops = new Set();
+/** Something lies open over the page that Escape closes: a menu, the phone's sheets of icons, the tool tray. */
+export const popIsOpen = () => [...pops].some((p) => !p.hidden) || !!document.querySelector('#hsec.open,#sbview.open,#sbitems.open,#dock.tools-open,#expm:not([hidden]),#ctxmenu:not([hidden])');
 export function closePops(except) { for (const p of pops) if (p !== except && !p.hidden) { p.hidden = true; p._anchor?.setAttribute('aria-expanded', 'false'); } }
 export function placePop(pop, anchor, where = 'above') {
   if (pop.parentElement !== document.body) document.body.append(pop); pop._anchor = anchor; pops.add(pop); pop.hidden = false; anchor.setAttribute?.('aria-expanded', 'true');
@@ -60,7 +62,7 @@ export const togglePop = (pop, anchor, where) => { if (!pop.hidden) { closePops(
 export function mountChrome(env) {
   const { S, view, h, blip, setMode, openKernel, store } = env;
   hydrate();
-  addEventListener('click', (e) => { for (const p of pops) if (!p.hidden && !p.contains(e.target) && !p._anchor?.contains(e.target)) { p.hidden = true; p._anchor?.setAttribute?.('aria-expanded', 'false'); } if (!e.target.closest('#hsec,#hmore')) $('#hsec').classList.remove('open'); });
+  addEventListener('click', (e) => { for (const p of pops) if (!p.hidden && !p.contains(e.target) && !p._anchor?.contains(e.target)) { p.hidden = true; p._anchor?.setAttribute?.('aria-expanded', 'false'); } if (!e.target.closest('#hsec,#hmore') || e.target.closest('#hsec button')) { $('#hsec').classList.remove('open'); $('#hmore').setAttribute('aria-expanded', 'false'); } }); // also once something in it was chosen: a dialog that is cancelled does not come back to an open menu
   addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePops(); $('#hsec').classList.remove('open'); } });
 
   // ── labels
@@ -102,7 +104,9 @@ export function mountChrome(env) {
     secBtn.checked = S.sec.on; secCtl.hidden = !S.sec.on;
     if (!S.sec.on) { view.setSection(null); secLink.current = null; secLink.notify(null); return; }
     const bb = view.getBounds(), i = 'xyz'.indexOf(S.sec.axis);
-    if (reset) { secPos.min = Math.floor(bb.min[i]); secPos.max = Math.ceil(bb.max[i]); secPos.value = (+secPos.min + +secPos.max) / 2; }
+    if (reset === 'model') { // another shape is on the screen: the slider runs over what is there now, and the plane stays where it was while it still meets it
+      const r = cutRange(bb.min[i], bb.max[i], { min: +secPos.min, max: +secPos.max, at: +secPos.value }); if (!r) return; secPos.min = r.min; secPos.max = r.max; secPos.value = r.at;
+    } else if (reset) { secPos.min = Math.floor(bb.min[i]); secPos.max = Math.ceil(bb.max[i]); secPos.value = (+secPos.min + +secPos.max) / 2; }
     secVal.textContent = `${S.sec.axis.toUpperCase()} ${(+secPos.value).toFixed(1)}`;
     view.setSection(S.sec.axis, +secPos.value);
     secLink.current = { axis: S.sec.axis, at: +secPos.value }; secLink.notify(secLink.current); // a Heat 3D slice follows the plane

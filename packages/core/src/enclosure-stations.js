@@ -5,11 +5,13 @@
 //   op set_enclosure_stations { style?, stations:[{ i, half_width_bottom_mm?, half_width_top_mm?, y_bottom_mm?, y_top_mm?, radius_bottom_mm?, radius_top_mm?, x_mm?, center_z_mm? }] }
 // The op checks, before anything is built, that the wall stays at least `wall` (never under 1.2 mm) and the clearance around every part along
 // the edited segments; the exact check after the build is still the judge (the enclosure's own scorecard).
-import { coord, frameOf, componentBox } from '../templates/pcb-enclosure/generate.js';
+import { coord, frameOf, componentBox, stationsFor } from '../templates/pcb-enclosure/generate.js';
 import { fieldValue } from './expr.js';
 import { autoRows } from './vent-rows.js';
 import { caseFaces, followFaces, followLines } from './on-face.js';
 import { SLIDE } from '../templates/pcb-enclosure/slide.js';
+import { boardOf, lipWhole } from '../templates/pcb-enclosure/clamshell.js';
+import { snapPlan } from '../templates/pcb-enclosure/snapfit.js';
 
 export const MIN_WALL = 1.2;
 const COLS = [['x_mm', 0], ['half_width_bottom_mm', 1], ['half_width_top_mm', 2], ['y_bottom_mm', 3], ['y_top_mm', 4], ['radius_bottom_mm', 5], ['radius_top_mm', 6], ['center_z_mm', 7]];
@@ -50,6 +52,12 @@ export function caseSize(P) {
   const s = st.stations; // the rear cap sits flush inside the opening, so it adds no length
   return { length: r2(s[s.length - 1].x_mm - s[0].x_mm), width: r2(2 * Math.max(...s.map((q) => Math.max(q.half_width_bottom_mm, q.half_width_top_mm)))), height: r2(Math.max(...s.map((q) => q.y_top_mm)) - Math.min(...s.map((q) => q.y_bottom_mm))), stations: s };
 }
+/** The length the parts and the walls need, in mm: the length of the same case without a length asked for. `design(P)` makes the case of a project again; null when it cannot. */
+export function fittedLength(P, design) {
+  const f = encOf(P); if (!f) return null; if (!(f.spec.asked || {}).length) return caseSize(P).length;
+  const Q = JSON.parse(JSON.stringify(P)); delete encOf(Q).spec.asked.length;
+  try { return caseSize(design(Q)).length; } catch (_) { return null; }
+}
 /** A sliding lid holds the board down, so it stays close above the parts: a taller case gets its room under the board, and gives it back first. */
 export const lowers = (P, by) => { const f = encOf(P); return f.architecture === 'slide' && (by > 0 || ((f.spec.asked || {}).floor || 0) >= -by - 1e-6); };
 /** The edit that makes one size of the case `by` mm larger (axis 'length' | 'width' | 'height' | 'floor'): stations for set_enclosure_stations. */
@@ -65,6 +73,23 @@ export function sizeEdit(P, axis, by, size = caseSize(P)) {
 /** The edit that rounds the corners by `mm`, as far as each section has room. keys: 'radius_top_mm' and/or 'radius_bottom_mm'. */
 export const cornerEdit = (stations, keys, mm) => stations.map((q) => ({ i: q.i, ...Object.fromEntries(keys.map((k) => [k, roomFor(mm, q)])) }));
 const roomFor = (mm, q) => +Math.max(0.3, Math.min(mm, Math.min(q.half_width_bottom_mm, q.half_width_top_mm, (q.y_top_mm - q.y_bottom_mm) / 2) - 0.2)).toFixed(2);
+/** True when the two halves of a case still close with their corners rounded by this edit: the lip goes all the way round, and a snap-fit keeps its snaps and the room over them. */
+function joins(P, stations) {
+  const f = encOf(P); if (f.architecture !== 'clamshell' && f.architecture !== 'snap') return true;
+  const board = boardOf(P.pcb || {}); if (!board) return true;
+  const sp = f.spec, { ref, wall, clearance } = refOf(P, f), now = stationsFor({ stations: sp.stations }, ref, f.style), st = now.map((s, i) => { const e = stations.find((q) => q.i === i) || {}; return { ...s, rb: e.radius_bottom_mm ?? s.rb, rt: e.radius_top_mm ?? s.rt }; });
+  const yp = board.box[3], lip = (l) => lipWhole(l, wall, yp); if (!lip(st) && lip(now)) return false;
+  if (f.architecture !== 'snap') return true;
+  const snaps = (l) => snapPlan(P.pcb, { wall, clearance, clamshell: sp.clamshell, snap: sp.snap, stations: sp.stations }, l, ref), a = snaps(now), b = snaps(st);
+  return b.snaps.length >= a.snaps.length && b.need.dyTop <= Math.max(0.01, a.need.dyTop);
+}
+/** The same edit, no rounder than the joint between the halves allows: { stations, joint: true when the joint is what stopped it }. */
+export function cornersThatJoin(P, stations, keys, mm) {
+  const edit = (r) => cornerEdit(stations, keys, r); if (joins(P, edit(mm))) return { stations: edit(mm), joint: false };
+  const most = Math.max(...edit(mm).flatMap((q) => keys.map((k) => q[k])));
+  for (let r = Math.floor(Math.min(mm, most) * 4) / 4; r > 0.3; r -= 0.25) if (joins(P, edit(r))) return { stations: edit(r), joint: true };
+  return { stations: edit(0.3), joint: true };
+}
 
 /**
  * What an edit of the table asked for in terms of the whole case, on top of what was asked before: { length?, width?, height?, floor?, top?, bottom? } in mm (floor: how far the
@@ -102,7 +127,7 @@ export function applyAsked(P, asked, locked = () => false) {
   if (bits.length) kept.push(`the case ${bits.length > 1 ? bits.slice(0, -1).join(', ') + ' and ' + bits[bits.length - 1] : bits[0]}`);
   for (const [name, key] of [['bottom', 'radius_bottom_mm'], ['top', 'radius_top_mm']]) {
     if (keep[name] == null) continue;
-    try { run(cornerEdit(caseSize(P).stations, [key], keep[name])); kept.push(`${name} corners rounded ${keep[name]} mm`); } catch (e) { cannot(name, `the ${name} corners are not ${keep[name]} mm round now: ${why(e)}`); }
+    try { const c = cornersThatJoin(P, caseSize(P).stations, [key], keep[name]); if (c.joint) throw new Error('the joint between the halves needs straighter walls'); run(c.stations); kept.push(`${name} corners rounded ${keep[name]} mm`); } catch (e) { cannot(name, `the ${name} corners are not ${keep[name]} mm round now: ${why(e)}`); }
   }
   if (Object.keys(keep).length) f.spec.asked = { ...keep, ...(waits.length ? { unmet: waits } : {}) }; else delete f.spec.asked;
   return { kept, dropped };

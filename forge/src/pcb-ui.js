@@ -4,7 +4,6 @@ import { unitWord, showMm, readMm, lengthBox } from './fields.js';
 import { formNow, formOp } from './enclosure-form.js';
 import { TAGS, setTag, setTagMany, setOrient, pcbFromTags } from '../../packages/core/src/pcb-tags.js';
 import { renderParts } from './parts-panel.js';
-import { live } from '../../packages/core/src/part-ops.js';
 import { originalCase } from '../../packages/core/src/assembly-design.js';
 import { clone, applyOps, COMPONENT_STIFFNESS } from '../../packages/core/src/model.js';
 import { renderKeepRegions } from './keep-region-ui.js';
@@ -85,7 +84,6 @@ const dims = (p) => [0, 1, 2].map((k) => (p.bbox.max[k] - p.bbox.min[k]).toFixed
 function renderAssembly(box, host, id, a) {
   const { h, S, commit, blip, view, tip, syncAssemblies } = host;
   const v = S.asmView[id] || (S.asmView[id] = { hidden: false, onlyUntagged: false });
-  box.append(h('div', { class: 'sub asmhd' }, h('span', { class: 'asmname', title: a.name }, `Assembly: ${a.name}`), h('span', { class: 'tag asmcount' }, `${a.parts.filter(live).length} solids`)));
   const [ib, it] = tip ? tip('Turn the board until its length, height and width are right. Then give each part its role.') : [null, null];
   const tools = [];
   const tog = (key, label, title) => h('button', { class: 'chip tg' + (v[key] ? ' on' : ''), type: 'button', 'aria-pressed': String(!!v[key]), title, 'data-act': key,
@@ -117,7 +115,7 @@ function renderAssembly(box, host, id, a) {
   det.append(designPanel(host, id, a));
   det.append(h('div', { class: 'chips', style: 'margin-top:8px' },
     h('button', { class: 'chip', disabled: !nTagged, id: 'gen-keepouts', onclick: () => {
-      try { const r = pcbFromTags(S.project, id); commit(r.project); blip(980); host.say(`Generated ${r.components} keep-out${r.components === 1 ? '' : 's'}${r.keeps ? ` and ${r.keeps} kept region${r.keeps === 1 ? '' : 's'}` : ''} from the tagged solids${r.addedFeature ? '; added a PCB enclosure feature on the OCCT kernel' : ''}.`); }
+      try { const r = pcbFromTags(S.project, id); commit(r.project); blip(980); host.say(`Generated ${r.components} keep-out${r.components === 1 ? '' : 's'}${r.keeps ? ` and ${r.keeps} kept region${r.keeps === 1 ? '' : 's'}` : ''} from the tagged solids${r.addedFeature ? ', and a case is made round them' : ''}.`); }
       catch (e) { host.say('✕ ' + e.message); }
     } , title: 'Keep-outs from tagged parts, then enclosure' }, 'Fit the case')));
   box.append(det);

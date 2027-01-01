@@ -93,9 +93,9 @@ export function planMeaning(text, project, { part = null } = {}) {
   // a button cap over a switch
   if (/\bbutton(?:\s*cap)?\b/.test(t) && /\b(add|put|make|give|place|want|need|fit|create)\b|^\s*button/.test(t) && !/\b(remove|delete|drop|no|without)\s+(?:the\s+|a\s+)?button/.test(t) && !/\b(bigger|smaller|larger|taller|shorter|wider|narrower|more|less|thicker|thinner)\b/.test(t)) {
     const mm = t.match(/\b(?:over|on|for|above|onto|to|at)\s+(?:the\s+)?(?:switch\s+)?([a-z][\w.-]*)/);
-    let c = mm && !/^(this|it|here|that|the|top|case)$/.test(mm[1]) ? partNamed(project, mm[1]) : null;
+    let c = mm && !/^(this|it|here|that|the|top|case|an?|some|any|each|every|one|my|switch)$/.test(mm[1]) ? partNamed(project, mm[1]) : null;
     if (!c && (/\b(this|here|it|that)\b/.test(t) || !mm)) c = pointed;
-    if (!c && mm && !/^(this|it|here|that|the|top|case)$/.test(mm[1])) return { ops: [], run: null, say: `Nothing changed: no part is called "${mm[1]}".${RULES}`, understood: true };
+    if (!c && mm && !/^(this|it|here|that|the|top|case|an?|some|any|each|every|one|my|switch)$/.test(mm[1])) return { ops: [], run: null, say: `Nothing changed: no part is called "${mm[1]}".${RULES}`, understood: true };
     if (!c) { const sw = comps(project).filter((x) => (partTypeOf(project.pcb, x.name) || {}).kind === 'switch'); if (sw.length === 1) c = sw[0]; }
     if (!c) return { ops: [], run: null, say: `Nothing changed: which switch? Say "add a button over SW1", or point at the switch.${RULES}`, understood: true };
     return tryOps(project, [{ op: 'add_button', part: c.name }], (Q, log) => { const f = Q.features.filter((x) => x.type === 'button_cap' && x.part === c.name).pop(), pt = partTypeOf(Q.pcb, c.name), g = log.some((l) => /guessed/.test(l)); return `Added a button cap over ${c.name} (${g ? 'guessed ' : ''}${an(pt.label)}${g ? ' from its name and size' : ''}): ${f.d} mm across, ${f.proud} mm proud for the switch's ${pt.req.travel} mm of travel, through the ${f.wall}. It prints as its own part ("${f.body}"); it goes in from inside before ${f.wall === 'Shell' ? 'the board slides in' : 'the lid goes on'}.`; });
@@ -104,7 +104,7 @@ export function planMeaning(text, project, { part = null } = {}) {
   // a light pipe over an LED
   if (/\blight[\s-]?pipe\b/.test(t) && !/\b(remove|delete|drop)\b/.test(t)) {
     const mm = t.match(/\b(?:over|on|for|above|onto|to|at)\s+(?:the\s+)?(?:led\s+)?([a-z][\w.-]*)/);
-    let c = mm && !/^(this|it|here|that|the)$/.test(mm[1]) ? partNamed(project, mm[1]) : null;
+    let c = mm && !/^(this|it|here|that|the|an?|some|any|each|every|one|my|led)$/.test(mm[1]) ? partNamed(project, mm[1]) : null;
     if (!c) c = pointed;
     if (!c) { const leds = comps(project).filter((x) => (partTypeOf(project.pcb, x.name) || {}).kind === 'led'); if (leds.length === 1) c = leds[0]; }
     if (!c) return { ops: [], run: null, say: `Nothing changed: which LED? Say "light pipe for LED1", or point at it.${RULES}`, understood: true };

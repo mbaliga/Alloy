@@ -25,7 +25,7 @@ test('offline, with a key set, "design an enclosure" around a Pi Zero board: the
     const Q = applyOps(P, lp.ops, { actor: 'user' }).project, b = await S.build(Q), c = S.check(b.id); assert.deepEqual(b.bodies.map((x) => x.name), ['Shell', 'Cap']); assert.equal(c.passed, true, JSON.stringify(c.checks.filter((x) => !x.pass))); S.dispose(b.id); }
 });
 test('what the rules cannot read is said as such, without telling someone who has a key to add one', () => {
-  const r = awayPlan('write me a poem about hinges', starterProject()); assert.equal(r.understood, false); assert.match(r.say, /^Forge's own rules found nothing to do/); assert.doesNotMatch(r.say, /AI key|No AI model/); assert.match(localPlan('write me a poem about hinges', starterProject()).say, /^No AI model is set up.*Add an AI key/);
+  const r = awayPlan('write me a poem about hinges', starterProject()); assert.equal(r.understood, false); assert.match(r.say, /^Forge's own rules found nothing to do/); assert.doesNotMatch(r.say, /AI key|No AI model/); assert.match(localPlan('write me a poem about hinges', starterProject()).say, /^The simple rules found nothing to do with .*Add an AI key/);
 });
 test('a service that is down or too busy, and a local server that is not running, are away; a refused key is not', async () => {
   for (const [status, away, say] of [[529, true, /is having trouble\. Try again in a minute/], [503, true, /having trouble/], [429, true, /busy, or your plan's limit/], [401, false, /refused the key/], [404, false, /Anthropic said: no such model/]]) {
@@ -47,5 +47,5 @@ test('an answer that ran out of room is said as that, and is not asked for again
   answer(() => json(200, { stop_reason: 'end_turn', content: [{ text: '{"ops":[{"op":"fly"}]}' }] })); const c = await turn(emptyProject(), 'x'); assert.equal(calls, 3); assert.match(c.why, /^Anthropic's changes did not fit this design: /);
 });
 test('the page: every request goes through askModel, Send stops a running one, and a model that is away leads to the rules', () => {
-  const s = fs.readFileSync('src/main.js', 'utf8'); assert.match(s, /const ans = await askModel\(\{\s*signal: ac\.signal/); assert.match(s, /if \(S\.asking\) \{ S\.asking\.abort\(\)/); assert.match(s, /if \(ans\.away\)[^\n]*rulesTurn\(prompt, \{ convNote, away: ans\.why \}\)/); assert.doesNotMatch(s, /\bassist\(/);
+  const s = fs.readFileSync('src/main.js', 'utf8'), a = fs.readFileSync('src/ask.js', 'utf8'); assert.match(a, /const ans = await \(E\.askModel \|\| askModel\)\(\{\s*signal: ac\.signal/); assert.match(s, /if \(S\.asking\) \{ S\.asking\.abort\(\)/); assert.match(a, /if \(ans\.away\)[^\n]*rulesTurn\(prompt, \{ convNote, away: ans\.why, done \}\)/); assert.doesNotMatch(s + a, /\bassist\(/);
 });

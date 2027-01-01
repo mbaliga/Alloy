@@ -26,6 +26,7 @@ import { planMeaning } from './meaning-words.js'; // E7
 import { portCutouts } from '../../packages/core/src/assembly-design.js';
 import { readWall, heldText } from './case-words.js';
 import { caseFaces } from '../../packages/core/src/on-face.js';
+import { materialUnder } from '../../packages/core/src/material-under.js';
 import { headDepth, headCone } from '../../packages/core/src/hole-types.js';
 import { topBody } from '../../packages/core/src/meaning-types.js';
 import { openingsOf, nearestOpening, nearestOpenings, sizeNote, boxSize } from './focus-open.js';
@@ -38,6 +39,14 @@ const enc = (P) => (P.features || []).find((f) => f.type === 'enclosure');
 const asmOf = (P) => Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly');
 const wallOf = (P) => { const f = enc(P); return f ? fieldValue(P, f.wall, 1.6) : 1.6; };
 const clrOf = (P) => { const f = enc(P); return f ? fieldValue(P, f.clearance, 0.3) : 0.3; };
+const caseBody = (P, name) => { const f = enc(P); return !!f && (name === (f.body || 'Shell') || name === (f.capBody || 'Cap')); };
+/** The size of a cut as it lies on a face across axis a: w along axis a + 1, h along axis a + 2 (the cutter's own X lies along x, and along z on a face across x). */
+const cutBox = (kind, x, a) => { const [X, Y] = (kind === 'hole' ? [x.d, x.d] : kind === 'rect_hole' ? [x.w, x.h] : [x.length, x.width]).map(Number); return a === 2 ? { w: X, h: Y } : { w: Y, h: X }; };
+/** What is under the spot of a focus: { thick, through } mm as it is built, the wall number of a case that is not built yet, or null when nobody can say. `size`: { w, h } of the cut. */
+function underSpot(project, ctx, body, point, face, size) {
+  const b = ((ctx && ctx.bodies) || []).find((x) => x.name === body), m = materialUnder(b, point, face, size); if (m) return { thick: r2(m.thick), through: r2(m.through) };
+  return caseBody(project, body) ? { thick: wallOf(project), through: wallOf(project) } : null;
+}
 const mmIn = (t) => { const m = t.match(/(\d+(?:\.\d+)?)\s*(?:mm|millimet\w+)\b/); return m ? parseFloat(m[1]) : null; };
 const faceOf = (n) => { const a = n.map(Math.abs), i = a.indexOf(Math.max(...a)); return (n[i] >= 0 ? '+' : '-') + 'xyz'[i]; };
 const flip = (d) => (d[0] === '+' ? '-' : '+') + d[1];
@@ -350,16 +359,17 @@ const nearWhere = (moved) => (moved > 0.05 ? 'near' : 'on');
 
 /** Vents centred on a point of a face. `pt` = [x,y,z], `face` = '+y' etc. `slide` = how far (mm) the row may be nudged inward to keep clear of an edge. */
 function ventsAt(project, ctx, body, pt, face, count, label, slide = 4, want = {}) {
-  const a = face[1], s = face[0] === '+' ? 1 : -1, wall = wallOf(project), bb = bodyBox(ctx, body), width = r2(Math.min(12, Math.max(1.2, want.width ?? 2.4))), pitch = r2(Math.max(width + 1.2, want.pitch ?? Math.max(4.6, width + 2.2))), margin = 3;
+  const a = face[1], s = face[0] === '+' ? 1 : -1, under = underSpot(project, ctx, body, pt, face), bb = bodyBox(ctx, body), width = r2(Math.min(12, Math.max(1.2, want.width ?? 2.4))), pitch = r2(Math.max(width + 1.2, want.pitch ?? Math.max(4.6, width + 2.2))), margin = 3;
   const [longA, rowA] = TANGENTS[a], ai = AXI[a];
   let n = Math.max(1, Math.min(12, count));
   if (bb) n = Math.min(n, Math.max(0, Math.floor((bb.max[AXI[rowA]] - bb.min[AXI[rowA]] - 2 * margin - width) / pitch) + 1));
   const fit = n >= 1 && fitOnFace(bb, pt, face, Math.max(width, want.length ?? 16), pitch * (n - 1) + width, { margin, slide, minLong: Math.min(6, want.length ?? 6), minRow: width });
   if (!fit) return tooClose('vents', label);
   const { c, L, moved, ri } = fit;
+  const wall = under ? under.thick : 0, all = bb ? 2 * (bb.max[ai] - bb.min[ai]) + 2 : 1000, tall = under ? wall + 2 * Math.min(1.5 * wall, caseBody(project, body) ? 9 : 3) : all; // past the wall on both sides, and no further than that
   const pos = [...c]; pos[ai] = pt[ai] - s * wall / 2; pos[ri] = c[ri] - pitch * (n - 1) / 2;
   const d = [0, 0, 0]; d[ri] = pitch;
-  const op = { op: 'add_feature', feature: { type: 'slot', name: `${NAMES.vents} (${faceWord(face, project)})`, body, op: 'cut', length: S2(L), width: String(width), h: S2(wall * 4), anchor: 'center', pos: pos.map(S2), rot: slotRotation(a, longA).map(String), pat: n > 1 ? 'linear' : 'none', patN: String(n), patD: d.map(S2) } };
+  const op = { op: 'add_feature', feature: { type: 'slot', name: `${NAMES.vents} (${faceWord(face, project)})`, body, op: 'cut', length: S2(L), width: String(width), h: S2(tall), anchor: 'center', pos: pos.map(S2), rot: slotRotation(a, longA).map(String), pat: n > 1 ? 'linear' : 'none', patN: String(n), patD: d.map(S2) } };
   const area = Math.round(n * ((L - width) * width + Math.PI * (width / 2) ** 2));
   const fewer = n < count ? ` (fewer than the ${count} asked: narrow face)` : '', nudged = moved > 0.05 ? ` Nudged ${S2(moved)} mm inward, ${margin} mm clear of the edge.` : '';
   return plan([op], `Added ${n} vent slot${n > 1 ? 's' : ''} on the ${faceWord(face, project)} of ${body}. Each ${S2(L)} x ${width} mm, ${pitch} mm apart, about ${area} mm² open. Centred ${nearWhere(moved)} your spot${fewer}.${nudged}`);
@@ -648,19 +658,19 @@ function planPointOwn(t, f, project, ctx, raw) {
   }
   const plate = capUnder(project, f, VENTY.test(t)); if (plate) return planPointOwn(t, { ...f, body: plate }, project, ctx, raw);
   if (q.away && !/\b(?:move|shift|nudge)\b/.test(t)) return nothing(`things go where you point on ${label}, and I cannot measure "${q.away}" from there. Tap the spot itself, or add it here and then change its position in its fields.`);
-  const ai = AXI[face[1]], s = face[0] === '+' ? 1 : -1, wall = wallOf(project), bb = bodyBox(ctx, body);
+  const ai = AXI[face[1]], s = face[0] === '+' ? 1 : -1, under = underSpot(project, ctx, body, f.point, face), wall = under ? under.thick : null, bb = bodyBox(ctx, body); // null: nobody can say how thick it is there
   const at = (outward, p0 = f.point) => { const p = [...p0]; p[ai] = p0[ai] + s * outward; return p.map(S2); };
   const bossy = /\b(boss|bosses|standoffs?|posts?|pillars?)\b/.test(t) || (/\bmount\b/.test(t) && !/\bhole\b/.test(t));
   if (/\bvent|\bgrille|\bventilat|\bslots\b|\bair ?holes?\b/.test(t) || /\bslots?\b/.test(t) && !q.kind) return withSpare(ventsAt(project, ctx, body, f.point, face, q.count || 5, label, 4, { width: d.wide ?? (d.pair ? Math.min(...d.pair) : undefined), length: d.long ?? (d.pair ? Math.max(...d.pair) : undefined), pitch: q.apart }), spare(q.left, usedOf(d, ['pair', 'wide', 'long'])));
   if (TEXTY.test(t) && !bossy) {
     if (!/\b(?:recess|pocket|blank)\b/.test(t)) { const r = lettersAt(t, raw, f, project, ctx, label); if (r) return r; }
-    const L0 = d.pair ? Math.max(...d.pair) : d.long ?? d.wide ?? 20, W0 = d.pair ? Math.min(...d.pair) : d.tall ?? 8, dep0 = d.deep ?? 0.6, dep = Math.min(dep0, r2(wall / 2));
+    const L0 = d.pair ? Math.max(...d.pair) : d.long ?? d.wide ?? 20, W0 = d.pair ? Math.min(...d.pair) : d.tall ?? 8, dep0 = d.deep ?? 0.6, dep = wall == null ? dep0 : Math.min(dep0, r2(wall / 2));
     const fit = fitOnFace(bb, f.point, face, L0, W0, { margin: 3, slide: 4, minLong: Math.min(8, L0), minRow: Math.min(4, W0) });
     if (!fit) return tooClose('a label recess', label);
     const size = [0, 0, 0]; size[ai] = dep + 0.4; size[fit.li] = fit.L; size[fit.ri] = fit.W;
     const c = [...fit.c]; c[ai] = f.point[ai] - s * (dep / 2 - 0.2);
     const less = [...(fit.L < L0 - 0.05 || fit.W < W0 - 0.05 ? [`${S2(L0)} x ${S2(W0)} mm does not fit there, so it is as large as the face allows`] : []), ...(dep < dep0 && d.deep != null ? [`no deeper than half the wall`] : [])];
-    return withSpare(plan([{ op: 'add_feature', feature: { type: 'box', name: NAMES.label, body, op: 'cut', size: size.map(S2), anchor: 'center', pos: c.map(S2) } }], `Cut a blank label recess in the ${side} of ${body}. ${S2(fit.L)} x ${S2(fit.W)} mm, ${S2(dep)} mm deep (wall ${S2(wall)} mm)${less.length ? `; ${less.join('; ')}` : ''}. A flat pocket for a sticker; a recess cannot engrave letters: say what to write, like engrave "ON" here.`), spare(q.left, usedOf(d, d.pair ? ['pair', 'deep'] : ['long', d.long == null ? 'wide' : '', 'tall', 'deep'])));
+    return withSpare(plan([{ op: 'add_feature', feature: { type: 'box', name: NAMES.label, body, op: 'cut', size: size.map(S2), anchor: 'center', pos: c.map(S2) } }], `Cut a blank label recess in the ${side} of ${body}. ${S2(fit.L)} x ${S2(fit.W)} mm, ${S2(dep)} mm deep${wall == null ? '' : ` (wall ${S2(wall)} mm)`}${less.length ? `; ${less.join('; ')}` : ''}. A flat pocket for a sticker; a recess cannot engrave letters: say what to write, like engrave "ON" here.`), spare(q.left, usedOf(d, d.pair ? ['pair', 'deep'] : ['long', d.long == null ? 'wide' : '', 'tall', 'deep'])));
   }
   if ((/\bhole|\bdrill|\bscrew\b|\bwindow|\bcut-?out|\bcountersink/.test(t) || q.kind === 'slot_hole') && !bossy) {
     const kind = q.kind || 'hole', n = Math.min(12, q.count || 1), spec = { type: kind, name: '', body, op: 'cut' }; let keys, wide, row, what;
@@ -668,8 +678,8 @@ function planPointOwn(t, f, project, ctx, raw) {
       const dia = d.dia ?? d.wide ?? d.any ?? (q.screw ? SCREW[q.screw] : 3.4); keys = [d.dia != null ? 'dia' : d.wide != null ? 'wide' : 'any', 'deep'];
       if (dia < 0.8 || dia > 30) return nothing(`${an(S2(dia))} mm hole is outside what I place (0.8 to 30 mm).`);
       spec.d = S2(dia); spec.name = `${NAMES.hole} (${S2(dia)} mm)`; wide = row = dia; what = `${S2(dia)} mm hole`;
-      if (/\bcountersink|\bcountersunk/.test(t)) { const head = q.screw ? HEAD[q.screw] : dia * 1.8; spec.cskD = S2(headCone(wall, dia, head)); what = `countersunk ${what} (${spec.cskD} mm at the surface${+spec.cskD < head - 0.05 ? `, not the ${S2(head)} mm of the head, which would go right through this wall` : ''})`; }
-      else if (/\bcounterbore/.test(t)) { spec.cboreD = S2(q.screw ? HEAD[q.screw] + 0.5 : dia * 1.9); spec.cboreDepth = S2(headDepth(wall, Math.max(0.4, wall / 2))); what = `counterbored ${what} (${spec.cboreD} mm at the surface)`; }
+      if (/\bcountersink|\bcountersunk/.test(t)) { const head = q.screw ? HEAD[q.screw] : dia * 1.8; spec.cskD = S2(headCone(wall ?? 100, dia, head)); what = `countersunk ${what} (${spec.cskD} mm at the surface${+spec.cskD < head - 0.05 ? `, not the ${S2(head)} mm of the head, which would go right through this wall` : ''})`; }
+      else if (/\bcounterbore/.test(t)) { spec.cboreD = S2(q.screw ? HEAD[q.screw] + 0.5 : dia * 1.9); spec.cboreDepth = S2(wall == null ? (q.screw ?? dia) : headDepth(wall, Math.max(0.4, Math.min(wall / 2, Math.max(2, dia))))); what = `counterbored ${what} (${spec.cboreD} mm at the surface)`; }
     } else if (kind === 'rect_hole') {
       const w = d.pair ? d.pair[0] : d.wide ?? d.long ?? d.any ?? 6, h = q.square ? w : d.pair ? d.pair[1] : d.tall ?? (d.wide != null ? d.long : null) ?? 3; keys = d.pair ? ['pair', 'deep'] : ['wide', 'long', 'tall', 'deep', ...(d.wide == null && d.long == null ? ['any'] : [])];
       spec.w = S2(w); spec.h = S2(h); spec.name = 'Rect hole'; wide = w; row = h; what = `${S2(w)} by ${S2(h)} mm rectangular hole`;
@@ -677,14 +687,17 @@ function planPointOwn(t, f, project, ctx, raw) {
       const L = d.pair ? d.pair[0] : d.long ?? d.any ?? 10, w = d.pair ? d.pair[1] : d.wide ?? d.dia ?? 3; keys = d.pair ? ['pair', 'deep'] : ['long', 'wide', 'dia', 'deep', ...(d.long == null ? ['any'] : [])];
       spec.length = S2(Math.max(L, w)); spec.width = S2(Math.min(L, w)); spec.name = 'Slot'; wide = Math.max(L, w); row = Math.min(L, w); what = `${spec.length} by ${spec.width} mm slot`;
     }
-    const deep = d.deep, blind = deep != null && deep < wall; Object.assign(spec, { depth: S2(deep != null ? deep + 0.2 : wall + 0.8), dir: flip(face), pos: at(0.2) });
+    const deep = d.deep, blind = deep != null && (wall == null || deep < wall), cutAt = (p) => underSpot(project, ctx, body, p, face, cutBox(kind, spec, AXI[face[1]])), reach = (p) => (cutAt(p) || { through: null }).through;
+    let go = reach(f.point); Object.assign(spec, { dir: flip(face), pos: at(0.2) });
     let many = '';
     if (n > 1) {
       const pitch = q.apart ?? r2(Math.max(row, kind === 'hole' ? wide : row) * 2.5), [longA, rowA] = TANGENTS[face[1]], along = kind === 'hole' ? AXI[longA] : AXI[rowA], span = pitch * (n - 1), c = [...f.point], half = span / 2 + row / 2 + 1.5;
       if (bb) { const lo = bb.min[along] + half, hi = bb.max[along] - half; if (lo > hi) return tooClose(`${n} holes ${S2(pitch)} mm apart`, label); c[along] = Math.min(hi, Math.max(lo, c[along])); if (Math.abs(c[along] - f.point[along]) > 6) return tooClose(`${n} holes ${S2(pitch)} mm apart`, label); }
-      c[along] -= span / 2; const pd = [0, 0, 0]; pd[along] = pitch; Object.assign(spec, { pos: at(0.2, c), pat: 'linear', patN: String(n), patD: pd.map(S2) }); many = `${n} of them in a row, ${S2(pitch)} mm apart. `;
+      c[along] -= span / 2; for (let i = 0; go != null && i < n; i++) { const p = [...c]; p[along] += pitch * i; const g = reach(p); if (g != null) go = Math.max(go, g); } const pd = [0, 0, 0]; pd[along] = pitch; Object.assign(spec, { pos: at(0.2, c), pat: 'linear', patN: String(n), patD: pd.map(S2) }); many = `${n} of them in a row, ${S2(pitch)} mm apart. `;
     }
-    return withSpare(plan([{ op: 'add_feature', feature: spec }], kind === 'hole' ? `Added ${an(what)} ${blind ? `${S2(deep)} mm deep into` : 'through'} the ${side} wall of ${body}. ${many}The wall there is ${S2(wall)} mm.` : `Added ${HKIND[kind]} on the ${side} of ${body}, ${what.replace(/ mm .*$/, '')} mm${blind ? `, ${S2(deep)} mm deep` : ''}.${many ? ` ${many.trim()}` : ''}`), spare(q.left, usedOf(d, keys), q.apart != null ? /^apart$/ : null));
+    spec.depth = S2(deep != null ? deep + 0.2 : go == null ? 0 : go + 0.8); // 0: right through everything, when how thick it is cannot be read
+    const block = wall != null && wall > 6, there = wall == null ? (blind ? '' : `How thick ${body} is there could not be measured, so it goes through everything behind that spot.`) : block ? `${body} is ${S2(wall)} mm thick there.` : `The wall there is ${S2(wall)} mm.`;
+    return withSpare(plan([{ op: 'add_feature', feature: spec }], `${kind === 'hole' ? `Added ${an(what)} ${blind ? `${S2(deep)} mm deep into` : 'through'} the ${side}${block || wall == null ? '' : ' wall'} of ${body}.` : `Added ${HKIND[kind]} on the ${side} of ${body}, ${what.replace(/ mm .*$/, '')} mm${blind ? `, ${S2(deep)} mm deep` : ', right through'}.`} ${many}${there}`.trim()), spare(q.left, usedOf(d, keys), q.apart != null ? /^apart$/ : null));
   }
   if (bossy) {
     const dia = d.dia ?? d.wide ?? d.any ?? 6, h = d.tall ?? d.long ?? 4, pilot = q.pilot ?? (/\b(?:no hole|solid|without a hole)\b/.test(t) ? 0 : q.screw ? r2(q.screw * 0.83) : 2.5);
@@ -695,8 +708,8 @@ function planPointOwn(t, f, project, ctx, raw) {
   const rib = /\brib\b|\bribs\b|\bridge\b/.test(t), pad = /\b(thick\w*|reinforce\w*|stiffer|stronger|sturdier|pad|beef)\b|\bwall\b[^,]*\d/.test(t) && !rib;
   if (rib || pad) {
     let t0 = rib ? d.tall ?? d.any ?? 2 : 1.2; const c0 = pad && changeIn(q.left.replace(new RegExp(`${N}\\s*(?:mm\\s*)?(?:x|by)\\s*${N}\\s*(?:mm)?`), ' '));
-    if (c0 && c0.how !== 'dir') t0 = r2(applyChange(c0, wall, 1.2) - wall); // "3 mm thick" is what the wall ends at there; "3 mm thicker" is what is added
-    if (/\b(?:thinner|thin)\b/.test(t) || t0 <= 0.05) return nothing(`the wall there is ${S2(wall)} mm and one spot cannot go ${t0 < -0.05 || /\bthin/.test(t) ? 'thinner' : 'to what it already is'}. For the whole case say "${S2(Math.max(1.2, c0 && c0.how === 'set' ? c0.mm : wall - 0.4))} mm walls".`);
+    if (c0 && c0.how !== 'dir') { if (wall == null && c0.how !== 'by') return nothing(`how thick ${body} is there could not be measured. Say how much to add, like "2 mm thicker here".`); t0 = r2(applyChange(c0, wall ?? 0, 1.2) - (wall ?? 0)); } // "3 mm thick" is what the wall ends at there; "3 mm thicker" is what is added
+    if (/\b(?:thinner|thin)\b/.test(t) || t0 <= 0.05) return nothing(`${wall == null ? 'it' : `the wall there is ${S2(wall)} mm and`} one spot cannot go ${t0 < -0.05 || /\bthin/.test(t) ? 'thinner' : 'to what it already is'}.${e && wall != null ? ` For the whole case say "${S2(Math.max(1.2, c0 && c0.how === 'set' ? c0.mm : wall - 0.4))} mm walls".` : ''}`);
     const LW = pad ? (d.pair ? [Math.max(...d.pair), Math.min(...d.pair)] : [24, 24]) : [d.long ?? 24, d.wide ?? d.thick ?? 1.6], fit = fitOnFace(bb, f.point, face, LW[0], LW[1], { margin: 3, slide: 4, minLong: 6, minRow: pad ? 6 : Math.min(1.2, LW[1]) });
     if (!fit) return tooClose(pad ? 'a patch' : 'a rib', label);
     const size = [0, 0, 0]; size[ai] = t0 + 0.4; size[fit.li] = fit.L; size[fit.ri] = fit.W;

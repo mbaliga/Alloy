@@ -7,7 +7,7 @@ import { idFor } from '../../packages/core/src/file-name.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { bodyNames, madeBodies } from '../../packages/core/src/bodies.js';
 import { makeScope, fieldValue, isLinked } from '../../packages/core/src/expr.js';
-import { caseSize, lowers, sizeEdit } from '../../packages/core/src/enclosure-stations.js';
+import { caseSize, fittedLength, lowers, sizeEdit } from '../../packages/core/src/enclosure-stations.js';
 import { boardPart } from '../../packages/core/src/analysis/defaults.js';
 import { autoRows } from '../../packages/core/src/vent-rows.js';
 import { canBeName } from './everyday-asks.js';
@@ -16,9 +16,10 @@ import { findPartIn, manyParts } from './part-words.js';
 import { MOVE_WORDS } from '../../packages/core/src/sides.js';
 import { isBoxLid, boxPorts } from './box-words.js';
 import { boardSize } from './whose-words.js';
+import { sizedThing } from './size-subject.js';
 import { kindOfPart } from '../../packages/core/src/device.js';
 import { N, LEN, TO_MM, clauseAt, MORE, LESS, sizesIn, applyChange, fitRow, limitAlone, findNamed, flat, CASE, sideOf, sideWord, frameOfProject } from './read-words.js';
-import { coloursIn, saidOf } from './case-words.js';
+import { coloursIn, saidOf, noSuchPart } from './case-words.js';
 import { COMPACT_ANY } from './compact-words.js';
 import { FIRST_VENTS } from './negated-words.js';
 import { ventCount, ventEdit, limitBefore, joinSizes, sizesRound } from './vent-words.js';
@@ -80,14 +81,6 @@ const OUT_OF = '(?:is|are|be|to be|in|to|as|should be|must be|a|an|all|completel
 
 // ───────── sizes: x = length, z = width, y = height of the enclosure frame
 export { caseSize };
-// "the antenna is 20 mm long", "add a cylinder 20 mm tall": the size of something else is never put on the case
-const WHOLE = new RegExp(`^(?:it|this|that|everything|whole|entire|overall|total|outer|outside|thing|design|size|body|dimensions?|length|width|height|depth|new|make|want|need|be|is|to|at|by|of|about|around|exactly|least|most|sure|certain|more|than|less|no|not|up|max|maximum|min|minimum|under|below|another|extra|bit|little|so|now|and|with|but|also|then|just|set|change|increase|decrease|reduce|raise|lower|extend|shrink|grow|stretch|widen|lengthen|shorten|the|a|an|my|its|keep|get|have|has|give|i|we|us|me|should|must|would|like|enclosure|case|casing|housing|box|shell|pcb|lid|cap|cover|bottom|top|floor|cut|trim|take|add|from|off|on|in|for|which|x|mm|long|wide|high|tall|deep|if|possible|please|again|\\d+(?:\\.\\d+)?|front|back|rear|left|right|side|end)$`);
-function sizedThing(t, q, P) {
-  const before = t.slice(0, q.index).split(/[,;]|\b(?:and|but|with|then)\b/).pop().trim().split(/\s+/).filter(Boolean), after = /^\s+(?!and\b|or\b)([a-z][\w-]*)/.exec(t.slice(q.index + q.text.length)), names = [...bodyNames(P)].map((n) => flat(n)), strange = (w) => !WHOLE.test(w) && !names.includes(flat(w)) && !/^qz[a-z]$/.test(w) && !COMPACT_ANY.test(w) && !/^(?:rugged|sturdy|roomy|snap|fit|snap-?fit|snap-on|clip-on|clip-together|one-piece|two-piece|sliding|slide|compact|plain|square|honeycomb|organic|smooth|tapered|red|black|white|blue|green|clamshell|sleeve|two-part|design|redesign|build|create|enclosures?|at)$/.test(w);
-  if (/^add\b/.test(before.join(' ')) && !/\b(?:to|from)\b/.test(q.text)) { const w = before.slice(1).filter(strange); return w.join(' ') || (after && !WHOLE.test(after[1]) ? after[1] : after ? after[1] : 'a new thing'); }
-  const w = before.filter(strange); if (w.length) return w.join(' ');
-  return after && strange(after[1]) ? after[1] : null;
-}
 /** The body a name in a request means: its own name, or "the lid", "the case". */
 export function bodyCalled(P, name) {
   const n = String(name || '').toLowerCase().trim(), cb = caseBodies(P);
@@ -118,7 +111,7 @@ function sizeOfNamed(t, P) {
   const b = c.box; return `${c.name} is ${S(b[1] - b[0])} × ${S(b[5] - b[4])} mm on the board and ${S(b[3] - b[2])} mm high.`;
 }
 /** The one box a body is made of, when it is that simple: its size can be set directly. */
-function plainBox(P, t) {
+export function plainBox(P, t) {
   const [b, ...more] = targets(t, P); if (!b || more.length) return null;
   const add = P.features.filter((f) => f.body === b && f.op === 'add' && !f.suppressed), change = P.features.some((f) => f.body === b && ['transform', 'split', 'pattern_body', 'mirror_body', 'align', 'offset_body'].includes(f.type));
   return !change && add.length === 1 && /^(box|shell_box)$/.test(add[0].type) ? add[0] : null;
@@ -270,7 +263,7 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
       if (f.i != null) { const r = focus(/\bopen\b/.test(near[0]) ? 'restore the opening' : t.replace(near[0], near[0].replace(/\s+(?:around|round|about|for|near|by|at)\s+.*$/, ' around this')).trim(), { kind: 'part', asset: f.id, i: f.i, name: f.name }, P); if (r && r.handled) { hit = true; ops.push(...(r.ops || [])); notes.push(r.say); t = ' '; } }
       else if (f.many) no(`Which one? ${manyParts(who, f.many)}. Nothing was changed.`, true);
       else if (/^(?:all )?(?:the )?(?:parts?|components?|board|pcb|electronics|everything|it)$/.test(who) && !/\bopen\b/.test(near[0])) { const r = focus(t.replace(near[0], /\b(?:less|smaller|tighter)\b/.test(near[0]) ? 'less room inside' : 'more room inside').trim(), { kind: 'body', name: shell }, P); if (r && r.handled) { hit = true; ops.push(...(r.ops || [])); notes.push(r.say); t = ' '; } }
-      else if (!/^(?:it|this|that|all|every\w*|(?:all )?the parts?|parts?|everything|board|components?|inside|electronics)\b/.test(who) && !/\bopen\b/.test(near[0])) no(canBeName(who) ? `There is no part called "${who}", so the space was not changed.` : 'The space was not changed. Say a part by its name, like "more room around J1".', near[0]);
+      else if (!/^(?:it|this|that|all|every\w*|(?:all )?the parts?|parts?|everything|board|components?|inside|electronics)\b/.test(who) && !/\bopen\b/.test(near[0])) no(canBeName(who) ? noSuchPart(who) : 'The space was not changed. Say a part by its name, like "more room around J1".', near[0]);
     }
     t = `${beforeIt} ${t} ${afterIt}`;
     // the vents, thicker or thinner walls: as if the case were pointed at
@@ -309,8 +302,8 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
     if (!subject.test(t)) {
       const alone = (e || box) && limitAlone(t), whole = alone && (e ? caseSize(P) : null), long = whole && Math.max(whole.length, whole.width, whole.height);
       if (alone) { cut(alone.text); if (long && alone.bound === 'most' && long <= alone.mm + 0.05) said.push(`the case is ${S(long)} mm at its longest, within the ${S(alone.mm)} mm asked`); else no(`Which size should be at ${alone.bound} ${S(alone.mm)} mm${whole ? `? The case is ${S(whole.length)} mm long, ${S(whole.width)} mm wide and ${S(whole.height)} mm high` : ''}${whole ? '.' : '?'} Say it like "at ${alone.bound} ${S(alone.mm)} mm long".`); }
-      const list = fitRow(sizesIn(t), e && caseSize(P)), other = !box && list.map((q) => sizedThing(t, q, P)).find(Boolean), ofLid = e && /\b(?:lid|cap|cover)\b/.test(t) && !new RegExp(`\\b${CASE}\\b|\\bit\\b`).test(t);
-      if (other) no(`Sizes in words are for the whole case, so nothing was changed for ${other === 'a new thing' ? 'what is added' : `"${other}"`}.`, (list.find((q) => sizedThing(t, q, P)) || {}).text || true);
+      const list = fitRow(sizesIn(t), e && caseSize(P)), whoseSize = (q) => sizedThing(t, q, P, { single: !!box }), other = list.map(whoseSize).find(Boolean), ofLid = e && /\b(?:lid|cap|cover)\b/.test(t) && !new RegExp(`\\b${CASE}\\b|\\bit\\b`).test(t);
+      if (other) no(`${e ? 'Sizes in words are for the whole case' : isBoxLid(P) ? 'Sizes in words are for the whole box' : `Sizes in words change ${box ? box.body : 'one plain box'}`}, so ${other === 'a new thing' ? `no "${(/\b(?:box|block|cube|plate|slab|body|case|enclosure|housing)\b/.exec(t) || ['part'])[0]}" was added` : `nothing was changed for "${other}"`}.${box ? ` To resize ${box.body}, say "make it 80 mm long".` : ''}`, (list.find(whoseSize) || {}).text || true);
       else if (list.length && ofLid) { for (const q of list) cut(q.text); no('The lid follows the case, so it has no size of its own. Say the size of the case, like "make the case 2 mm wider".'); t = t.replace(LID, ' '); }
       else for (const q of list) {
         const { axis } = q, end = axis === 'height' && /(?:^\s*|\b(?:at|on|from) (?:the )?|\bthe )(bottom|top|underside)\b/.exec(t), odd = !box && /\b(?:at|on|from) (?:the )?(left|right|back|rear|front)(?: side| end)?\b/.exec(t); cut(q.text);
@@ -325,7 +318,10 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
         const size = e && caseSize(P); if (!size) { no(e ? 'This case has no size table, so its size cannot be set in words.' : `There is no case or single box yet for "${q.text.trim()}".`); continue; }
         const cur = size[axis], to = applyChange(q, cur, 0), by = to - cur, word2 = { length: 'long', width: 'wide', height: 'high' }[axis];
         if (Math.abs(by) < 0.05) { if (/^\s*(?:it|this|the \w+)\s*$/.test(t)) t = ' '; said.push(q.bound ? `the case is ${S(cur)} mm ${word2}, ${q.bound === 'least' ? 'at least' : 'within'} the ${S(q.mm)} mm asked` : `already ${S(cur)} mm ${word2}`); continue; }
-        if (axis === 'length' && by < 0) { no(`The parts set the length, ${S(cur)} mm now. Say "smaller" to fit closer around them.`); continue; }
+        if (axis === 'length' && by < 0) {
+          const fit = fittedLength(P, (Q) => applyOps(Q, [{ op: 'design_enclosure', asset: e.asset }], { actor: 'user' }).project) ?? cur;
+          if (to < fit - 0.05) { no(fit < cur - 0.05 ? `The parts need a case ${S(fit)} mm long, so it cannot be ${S(to)} mm. Say "make it ${S(fit)} mm long" for the shortest.` : `The parts set the length, ${S(cur)} mm now. Say "smaller" to fit closer around them.`); continue; }
+        }
         const low = end && end[1] !== 'top' && q.how === 'by' ? (/\bhigher\b/.test(q.text) ? -1 : 1) * Math.abs(q.mm) : 0; // "2 mm deeper at the bottom": the floor goes down, the top stays
         const op = { op: 'set_enclosure_stations', stations: sizeEdit(P, low ? 'floor' : axis, low || by, size) };
         try { applyOps(P, [op], { actor: 'user' }); ops.push(op); said.push(`the case is ${S(low ? cur + low : to)} mm ${word2} (was ${S(cur)})${low || (axis === 'height' && lowers(P, by)) ? ', the floor moved' : ''}`); } catch (x) { no(`The case stays ${S(cur)} mm ${word2}: ${plainErr(x)}.`); }

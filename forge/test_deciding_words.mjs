@@ -16,7 +16,7 @@ use 4 screws instead of 2|use 6 screws|more screws|fewer screws|use countersunk 
 use heat set inserts|use brass heat-set inserts|use a thermal pad on the chip|hot swap the battery|airflow holes on top|square holes for the vents|simulate wood|analysis paralysis|fit a fan|i need a fan`.split(/[|\n]/);
 test('a request that turns on a word nobody knows changes nothing and runs nothing', () => {
   const bad = ASK.filter((t) => acts(plan(t))).map((t) => `${t}: ${plan(t).say}`); assert.deepEqual(bad, []);
-  for (const t of ASK) assert.match(plan(t).say, /Nothing changed/, t);
+  for (const t of ASK) assert.match(plan(t).say, /Nothing changed|^The simple rules found nothing to do with /, t);
   for (const t of ['use heat set inserts', 'use a thermal pad on the chip', 'simulate wood']) assert.equal(acts(plan(t, board)), false, `${t}, before there is a case`);
 });
 test('the question names the word and gives words that do work', () => {

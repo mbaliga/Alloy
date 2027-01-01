@@ -28,7 +28,7 @@ import { seedOps, assumedOf, assumedFor, ASSUMED_FOR } from '../../../packages/c
 import { detailLabel, metricLabel, rowLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, fmtRow, fmtWatts, TERMS } from '../../../packages/core/src/labels.js';
 
 const notConverged = (r) => ((r.summary || []).find((x) => x.metric === 'converged') || {}).value === 0; // a run that has not settled says so on its badge, a refused one too (r15: a refusal with Converged no read only "experimental")
-const BADGE = { validated: '▮ validated', estimate: '◆ estimate', experimental: '◇ experimental' };
+const BADGE = { validated: 'validated', estimate: 'estimate', experimental: 'experimental' }; // the mark in front comes from .vbadge
 // The analyses that ship with Forge, always offered by plain name (a pick installs and switches one on from the app's own files: no Settings step).
 export const BUILT_IN = [
   { kind: 'thermal', ext: 'xyz.mdhv.thermal-estimate', item: 'thermal-estimate', name: 'Heat (estimate)', what: 'Quick heat estimate' },
@@ -115,10 +115,10 @@ export function mountAnalyze(env) {
   // the verdict: the sentence that answers, in ink with one mark before it; what stands behind it is folded under "Why" when it is long (open when the numbers are no answer)
   function verdictWords(level, label, text, ids = {}) {
     const [lead, rest] = leadOf(text), more = rest ? h('span', { class: 'vrest' }, ' ' + rest) : null, long = rest.length > 90;
-    const body = h('span', { class: 'txt vt', ...(ids.text ? { id: ids.text } : {}) }, h('b', {}, lead), more), line = h('div', { class: 'vl' }, h('span', { class: 'ico' }, ICON[level] || 'ℹ'), label ? h('span', { class: 'tag an-vlabel', ...(ids.label ? { id: ids.label } : {}) }, label) : null, body);
-    if (!long) return [line];
+    const body = h('span', { class: 'txt vt', ...(ids.text ? { id: ids.text } : {}) }, h('b', {}, lead), more), ico = h('span', { class: 'ico' }, ICON[level] || 'ℹ'), name = label ? h('div', { class: 'vhd' }, ico, h('span', { class: 'tag an-vlabel', ...(ids.label ? { id: ids.label } : {}) }, label)) : null, line = h('div', { class: 'vl' }, name ? null : ico, body); // what was worked out on a line of its own, the answer under it over the whole width
+    const lines = name ? [name, line] : [line]; if (!long) return lines;
     let on = isOpen('verdict', level === 'invalid'); const why = h('button', { class: 'vmore', type: 'button', onclick: () => { on = !on; keepOpen('verdict', on); paint(); } }, 'Why'), paint = () => { more.hidden = !on; why.setAttribute('aria-expanded', String(on)); };
-    paint(); return [line, why];
+    paint(); return [...lines, why];
   }
   function verdictBlock(r) {
     const vd = verdictData(r); if (!vd) return null;
@@ -355,8 +355,8 @@ export function mountAnalyze(env) {
     sec.append(pickerSelect(l, d), h('div', { class: 'hint', id: 'an-what' }, whatText(d)));
     if (d && (d.item.settings || []).length) parts.inner.push(settingsBlock(d)); // behind "Settings"
     sec.append(h('div', { class: 'chips' },
-      st.running ? h('button', { class: 'chip', id: 'an-cancel', onclick: cancel }, 'Cancel') : h('button', { class: 'chip on', id: 'an-run', disabled: (!S.result || !S.result.bodies.length) && !(env.noEnclosure && env.noEnclosure()), title: !S.result || !S.result.bodies.length ? 'Nothing to analyse yet' : 'Run this analysis', onclick: run }, 'Run')));
-    if (d && !st.running) { const e = etaOf(d); if (e.seconds) sec.append(h('div', { class: 'eta', id: 'an-eta' }, etaText(e.seconds, e.measured))); }
+      st.running ? h('button', { class: 'chip', id: 'an-cancel', onclick: cancel }, 'Cancel') : h('button', { class: 'chip on', id: 'an-run', disabled: (!S.result || !S.result.bodies.length) && !(env.noEnclosure && env.noEnclosure()), title: !S.result || !S.result.bodies.length ? 'Nothing to analyse yet' : 'Run this analysis', onclick: run }, 'Run'),
+      (() => { const e = d && !st.running ? etaOf(d) : {}; return e.seconds ? h('span', { class: 'eta', id: 'an-eta' }, etaText(e.seconds, e.measured)) : null; })()));
     if (d && !st.running && d.item.id === 'airflow') { // say before running that it cannot, and offer the one change that lets it
       const pf = airflowPreflight({ bodies: S.result ? S.result.bodies : [], project: S.project, settings: (((S.project.ext || {})[d.ext] || {}).settings) || {}, gpu: hasGpu() });
       if (pf) sec.append(h('div', { class: 'errbox warn', id: 'an-preflight' }, pf.text, pf.capNeed ? h('div', { class: 'chips' }, h('button', { class: 'chip on', id: 'an-preflight-fix', onclick: () => applyFix(d, { label: 'Allow more time and run', settings: { max_seconds: pf.capNeed } }) }, `Allow ${pf.capNeed >= 90 ? Math.round(pf.capNeed / 60) + ' min' : pf.capNeed + ' s'} and run`)) : null));

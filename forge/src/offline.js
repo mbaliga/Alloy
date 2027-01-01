@@ -53,7 +53,7 @@ export function mountOffline(env) {
   // r18 dry1: a tap elsewhere (the no-key line, the model, the example) no longer puts the note away: it fades by itself after about 15 s, or on OK
   function firstRun(s, d) {
     if (seen || s.update || s.replaced || !(s.phase === 'saving' || s.phase === 'ready' || s.phase === 'unsupported')) { if (!s.update && !s.replaced && toast.dataset.mode === 'first' && seen) toast.hidden = true; return; }
-    const msg = s.phase === 'ready' ? `${d.line}. The first visit has to be online, and a browser may clear stored data (Safari after about 7 days unused).` : s.phase === 'saving' ? `${d.line}. The first visit has to be online. ${s.done} of ${s.total || '…'} files saved.` : d.detail;
+    const msg = s.phase === 'ready' ? `${d.line}. The first visit has to be online, and a browser may clear stored data (Safari after about 7 days unused).` : s.phase === 'saving' ? `${d.line}. The first visit has to be online. ${s.done} of ${s.total || '…'} files saved.` : `No offline copy: ${d.detail[0].toLowerCase()}${d.detail.slice(1)}`;
     // on a phone the note is its first words ("Ready offline"); a tap on them opens the whole sentence (wrapped, still above the middle of the view) and a second tap shortens it again: there is no hover there
     const shortFirst = (t) => { const i = t.indexOf(': '); return i < 0 ? [t] : [t.slice(0, i), h('span', { class: 'rest' }, t.slice(i))]; };
     const offer = install && install.offer({ mobile: true }); // a phone or tablet that can install Forge: that button takes the place of Check offline, which stays in the menu and in Settings

@@ -3,6 +3,7 @@
 // only the scene around it; the composite puts every object pixel back, so the object is exact. Creative: the render, depth and edge maps go to the model,
 // which redraws the object (its shape may drift). Nothing is sent before the user presses Generate, and the first send to a provider asks first.
 // The gallery lives in this browser (src/render/gallery.js), never in the project. Looks and tab settings are a per-browser convenience (af.render).
+import { icon } from '../icons.js';
 import { fileName } from '../../../packages/core/src/file-name.js';
 import { outSize, frameRect, alphaOf, withAlpha, providerMask, flatten, depthMap, edgeMap, resampleCover, composite, coverage, bytesToB64, b64ToBytes } from './pixels.js';
 import { modelContext, buildImagePrompt, rewriteMessages, parseRewrite, REWRITE_SYSTEM, FINISHES, MOODS, MODES } from './prompt.js';
@@ -42,7 +43,7 @@ export const RENDER_CSS = `
 #p-render .rgal img{display:block;width:100%;height:100%;object-fit:cover}
 @media(pointer:coarse){#p-render .seg button,#p-render select,#p-render .chip,#p-render .btn,#p-render .rgal button,#p-render .look input[type=color]{min-height:44px}#p-render select,#p-render textarea{font-size:16px}}
 /* the framing guide: the picture is exactly what is inside it */
-#rframe{position:fixed;z-index:4;pointer-events:none;box-sizing:border-box;border:1px dashed color-mix(in srgb,var(--acc) 70%,transparent);border-radius:var(--r-sm);box-shadow:0 0 0 100vmax rgba(0,0,0,.28)}
+#rframe{position:fixed;z-index:1;pointer-events:none;box-sizing:border-box;border:1px dashed color-mix(in srgb,var(--acc) 70%,transparent);border-radius:var(--r-sm);box-shadow:0 0 0 100vmax rgba(0,0,0,.28)}
 body.light #rframe{box-shadow:0 0 0 100vmax rgba(255,255,255,.35)}
 #rframe[hidden]{display:none}
 #rframe .rf-l{position:absolute;left:6px;top:6px;font-family:var(--mono);font-size:var(--t-1);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
@@ -82,7 +83,7 @@ body[data-page=render] #bottom,body[data-page=render] #gzhint,body[data-page=ren
  #p-render.peek #r-status:empty{display:none}
  #p-render .rpeek input{flex:1 1 0;min-width:0;min-height:44px;background:var(--glass2);border:1px solid transparent;border-radius:var(--item-r);color:var(--ink);font:inherit;font-size:16px;padding:6px 10px;box-sizing:border-box}
  #p-render .rpeek .btn{flex:none;min-height:44px}
- #p-render .rpeek #r-expand,#p-render #r-fold{min-width:44px;min-height:44px}
+ #p-render .rpeek #r-expand,#p-render #r-fold{flex:none;min-width:44px;min-height:44px}
  #p-render:not(.peek) #r-fold{display:inline-flex;align-items:center;justify-content:center} /* left of the sheet × */
  html body[data-page=render] #left.sec.show:has(#p-render.peek):not(#_){top:auto;height:auto;max-height:calc(var(--vh,100vh) * .25);overflow:hidden}
  html body[data-page=render] #left.sec.show:has(#p-render.peek) #p-render{flex:none}
@@ -184,8 +185,8 @@ export function mountRender(deps) {
   const peekAsk = h('input', { type: 'text', id: 'r-ask-peek', placeholder: 'Describe the scene', 'aria-label': 'Describe the scene', oninput: (e) => { st.prompt = e.target.value; ask.value = st.prompt; save(); } }); peekAsk.value = st.prompt || '';
   ask.addEventListener('input', () => { peekAsk.value = ask.value; });
   const setPeek = (on) => { root.classList.toggle('peek', !!on); expandB.setAttribute('aria-expanded', String(!on)); requestAnimationFrame(place); };
-  const expandB = h('button', { type: 'button', class: 'chip', id: 'r-expand', 'aria-expanded': 'false', 'aria-label': 'Show all render settings', title: 'Show all render settings', onclick: () => { setPeek(false); blip(700); } }, '⌃');
-  const foldB = h('button', { type: 'button', class: 'chip', id: 'r-fold', 'aria-label': 'Fold to pose the model', title: 'Fold to pose the model', onclick: () => { setPeek(true); blip(700); } }, '⌄');
+  const expandB = h('button', { type: 'button', class: 'ib', id: 'r-expand', 'aria-expanded': 'false', 'aria-label': 'Show all render settings', title: 'Show all render settings', onclick: () => { setPeek(false); blip(700); } }, icon('chevron-up', 18));
+  const foldB = h('button', { type: 'button', class: 'ib', id: 'r-fold', 'aria-label': 'Fold to pose the model', title: 'Fold to pose the model', onclick: () => { setPeek(true); blip(700); } }, icon('chevron-down', 18));
   const genPeek = h('button', { type: 'button', class: 'btn', id: 'r-gen-peek', onclick: () => generate() }, 'Generate'), peekRow = h('div', { class: 'rpeek' }, peekAsk, genPeek, expandB);
   const [gi, gt] = tip('Kept in this browser only, never in the project file.');
   root.append(peekRow,

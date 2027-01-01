@@ -5,7 +5,7 @@ import { findPartIn, manyParts } from './part-words.js';
 import { canBeName } from './everyday-asks.js';
 
 const WALL = /\b(?:wall thickness(?:es)?|walls?(?![- ]?(?:mount|bracket|hook|plate|hang)))\b/, CMP = '(?:thicker|thinner|thick|thin|more|less|heavier)';
-const SIDE = /\b(top|bottom|front|back|rear|left|right|side|one|inner|outer|this|that|lid|cap|base)\s+walls?\b|\bwalls?\s+(?:at|on|around|round|near|of|by|under|over|behind)\s+(?:the\s+)?(?!(?:case|enclosure|housing|box|shell|most|least|about|exactly)\b|\d)([a-z][\w-]*(?:\s+[\w-]+)?)/;
+const SIDE = /\b(top|bottom|front|back|rear|left|right|side|one|inner|outer|this|that|lid|cap|base)\s+walls?\b|\bwalls?\s+(?:at|on|around|round|near|of|by|under|over|behind)\s+(?:the\s+)?(?!(?:case|enclosure|housing|box|shell|most|least|about|exactly|it|this|that|them|all|a|an|half)\b|\d)([a-z][\w-]*(?:\s+(?!(?:thick\w*|thin\w*|to|by|be|is|are|and|with|more|less|at)\b|\d)[\w-]+)?)/;
 /** The piece of a sentence round `re` that holds its number: up to a comma, "with", "and". */
 function piece(t, re) {
   let at = 0, best = null;
@@ -45,12 +45,19 @@ export function readWall(t, now) {
 
 const GAP = /\b(?:clearance|gap|space|spacing|room|headroom|breathing room)\b/;
 const ALL = /^(?:the |all |every |each |all the |its |any )*(?:parts?|components?|board|pcb|electronics|everything|it|them|inside|circuit|device|sides?)\b(?:\s+(?:inside|everywhere|in the \w+))?$/;
+const SIZED = /\b\d+(?:\.\d+)?\s*(?:mm)?(?:\s*(?:x|×|by)\s*\d+(?:\.\d+)?\s*(?:mm)?)*\s*/g;
+/** Why no space was made round something the board does not hold. `said` as typed ("a 50 mm x 30 mm x 8 mm battery"): an article or a size is never part of a name. */
+export function noSuchPart(said) {
+  const s = String(said).trim(), some = /^(?:an?|another|some|\d+|two|three|four)\b/i.test(s), name = s.replace(/^(?:an?|another|some|the|my|its|two|three|four)\s+/i, '').replace(SIZED, '').trim() || 'part', sizes = (s.match(/\d+(?:\.\d+)?/g) || []).map(Number), high = some && /\bmm\b/.test(s) && sizes.length ? Math.min(...sizes) : 10;
+  return some ? `The board has no ${name}, so there is nothing to leave space round. For room over the board, say "add ${high} mm space above the board".` : `There is no part called "${name}", so the space was not changed.`;
+}
 /**
  * The space round the parts a sentence asks for: { gap } for all of them, { part, gap | by } for the one it names, { above: mm } for the room over the board, { no: why }; each with
  * `rest`, the text without it. null when no number is said of a space.
  */
 export function readGap(t, now, project) {
   let p = piece(t, GAP); if (!p) return null;
+  const wish = /\b(?:space|room)\s+for\s+((?:an?|another|some|\d+|two|three|four)\s+(?!(?:mm|cm)\b)[a-z\d][\w .-]*?)\s*$/.exec(p.text); if (wish && !/\b(?:more|extra|less)\s+(?:space|room)\b/.test(p.text) && !/^\d+(?:\.\d+)?\s*(?:mm|cm)/.test(wish[1]) && findPartIn(project, wish[1]).none) return { no: noSuchPart(wish[1]), rest: without(t, p) }; // "leave room for a battery"
   const a = amountIn(p.text); if (!a && !/\b(?:twice|double|half)\b/.test(p.text)) return null;
   const g = GAP.exec(p.text), whereRe = /\b(?!(?:by|about|around|round|at|on)\s+(?:about\s+|around\s+)?\d)(around|round|about|on|for|near|at(?!\s+(?:most|least))|by|beside|behind|next to|above|over|below|under|underneath|between)\s+(.+)$/.exec(p.text.slice(g.index)) || /\b(around|round|above|over|below|under|underneath|on|for)\s+(.+?)\s*(?=$)/.exec(p.text.slice(Math.max(g.index, a ? a.index + a.text.length : 0)));
   const from = Math.min(g.index, a ? a.index : g.index), lead = /(?:\b(?:increase|decrease|reduce|raise|lower|add|set|make|change|use|leave|give(?: it)?|have|want|keep|another|extra|at least|at most|up to|about)\s+)*(?:(?:the|its|a|an)\s+)*$/.exec(p.text.slice(0, from))[0].length;
@@ -67,7 +74,7 @@ export function readGap(t, now, project) {
   if (/^(?:above|over)$/.test(whereRe[1]) && ALL.test(name) || /\bheadroom\b/.test(g[0]) && ALL.test(name)) return { above: c, text: p.text, rest };
   if (/^(?:below|under|underneath)$/.test(whereRe[1]) && ALL.test(name)) return { no: 'The space under the board was not changed. It is the same as round the other parts.', rest };
   const f = findPartIn(project, name);
-  if (f.i == null) return { no: f.many ? `Space round which part? ${manyParts(name, f.many)}. Nothing was changed for it.` : canBeName(name) ? `There is no part called "${name}" to leave space round, so the space was not changed.` : 'The space was not changed. Say a part by its name, like "1 mm more room around J1", or "0.5 mm clearance" for all of them.', rest };
+  if (f.i == null) return { no: f.many ? `Space round which part? ${manyParts(name, f.many)}. Nothing was changed for it.` : canBeName(name) ? noSuchPart(name) : 'The space was not changed. Say a part by its name, like "1 mm more room around J1", or "0.5 mm clearance" for all of them.', rest };
   return { part: f, change: c, text: p.text, rest };
 }
 

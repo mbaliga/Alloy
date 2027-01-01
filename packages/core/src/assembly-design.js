@@ -2,6 +2,7 @@
 // generate the keep-outs and the enclosure feature. Pure functions over the document (Node-testable). Every guess is a normal
 // edit of the document (orientation on the asset, tags on the parts, a pcb block, an enclosure feature), so it can be undone and
 // corrected by hand; nothing here is hidden state. It is a heuristic and says what it decided.
+import { sideWord } from './sides.js';
 import { clone, emptyAnalysis, defaultFeature, featureLocked, newId } from './model.js';
 import { orientOf, orientBox, turn, IDENTITY } from './assembly.js';
 import { pcbFromTags } from './pcb-tags.js';
@@ -343,7 +344,7 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
     const auto0 = openingDirs(P.pcb), alt = openingDirs(P.pcb, { avoid: ['+y'] });
     for (const cp of P.pcb.components) {
       if (!cp.stick || cp.openDir || auto0[cp.name] !== '+y') continue;
-      if (alt[cp.name]) { cp.openDir = alt[cp.name]; log.push(`slide lid: ${cp.name} opens on ${alt[cp.name]}, not through the top: the lid slides over it`); }
+      if (alt[cp.name]) { cp.openDir = alt[cp.name]; log.push(`slide lid: ${cp.name} opens at the ${sideWord(alt[cp.name], 'case')}, not through the top: the lid slides over it`); }
       else { delete cp.stick; delete cp.stickAuto; cp.noOpen = true; log.push(`slide lid: ${cp.name} stays inside: the lid slides over the top and no other face is near it`); }
     }
   }
@@ -410,7 +411,7 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
     const holdParts = [...new Set(group.filter((x) => x.role !== 'board').flatMap(partsOf))];
     for (const x of list) { const cp = P.pcb.components.find((q) => q.name === x.name); if (cp && slid) { cp.tipRecess = r2(T.rec.per[x.name]); cp.recessPast = arch === 'slide' ? 'drops in' : 'slides in'; } else if (cp) { cp.tipRecess = r2(T.rec.per[x.name]); cp.recessBy = nm; cp.recessN = many ? 2 : 1; cp.recessParts = holdParts; if (isBoard) cp.recessBoard = true; if (!reaches) cp.recessGap = gap; } }
     const why = slid ? `the board ${arch === 'slide' ? 'drops in from above' : 'slides in from the rear'} and the part has to pass behind the wall${arch === 'sleeve' ? ' (a two-part case, say "make it a clamshell", has it at the face)' : ''}` : reaches ? `${nm} (inside) ${many ? 'reach' : 'reaches'} that far` : `${nm} (inside) ${many ? 'end' : 'ends'} ${gap} mm short of the outer face: ${many ? 'their' : 'its'} space and the wall`;
-    log.push(`${list.length === 1 ? partLabel(list[0].name).text : list.length + ' parts that stick out'} on ${d}: the tip${list.length === 1 ? ' sits' : 's sit'} ${r2(r)} mm inside the outer face, because ${why}; the opening${list.length === 1 ? ' stays' : 's stay'} open`);
+    log.push(`${list.length === 1 ? partLabel(list[0].name).text : list.length + ' parts that stick out'} at the ${sideWord(d, 'case')}: the tip${list.length === 1 ? ' sits' : 's sit'} ${r2(r)} mm inside the outer face, because ${why}; the opening${list.length === 1 ? ' stays' : 's stay'} open`);
   }
   // A contact on a side wall of a sleeve ends in the plane of that wall, so it can only slide in along a slot in it, open from the contact to the rear. Every part keeps its way in
   // from the rear (the board's own cradle would stand in it); one that ends in a wall has no cradle of its own, and the cap no plug for it.
@@ -480,14 +481,17 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
   const seed = seedOps(P, null); if (seed.ops.some((o) => o.op === 'set_ambient')) log.push('gravity: the board lies flat (down is -y in the enclosure frame)');
   const keep = seed.ops.filter((o) => !(o.op === 'set_condition' && o.list === 'heat')); applySeed(P, keep); for (const n of seed.notes) if (n.kind !== 'heat') log.push(`${n.kind === 'airflow' ? 'airflow' : n.kind === 'duty' ? 'fatigue' : 'strength'}: ${n.text}, ASSUMED`);
   // 6. vents: a row of slots through the top, over the board, sized from the board heat (the heat analysis then has an opening to report)
-  const rec0 = ventRec0, old = autoRows(P), keptOff = opts.vents == null && !!(rec0 && rec0.off), fresh = opts.vents != null; // asked for vents, or none: the rows are made as asked
+  const rec0 = ventRec0, old = autoRows(P), keptOff = opts.vents == null && opts.vents_on == null && !!(rec0 && rec0.off), fresh = opts.vents != null; // asked for vents, or none: the rows are made as asked
   P.features = P.features.filter((x) => featureLocked(P, x) || !old.some((o) => o.f === x)); // a locked row is not touched
   const watts = (cond.heat || []).reduce((t, x) => t + (x.power_W || 0), 0);
   // a count that was asked for is remembered (spec.vents.asked) and holds at every later step; "vents" with no number, or none, lets go of it
   const ventsAsked = typeof opts.vents !== 'boolean' && Number.isFinite(+opts.vents) && +opts.vents > 0 ? Math.max(1, Math.min(12, Math.round(+opts.vents))) : opts.vents == null && rec0 && rec0.asked > 0 ? Math.min(12, Math.round(+rec0.asked) || 1) : 0;
-  const wantVents = opts.vents === false || keptOff ? 0 : opts.vents === true ? Math.max(5, Math.min(12, Math.round(watts * 4) || 6)) : ventsAsked || (opts.vents == null && watts > 0 ? Math.max(5, Math.min(12, Math.round(watts * 4))) : 0);
+  const wantVents = opts.vents === false || keptOff ? 0 : opts.vents === true ? Math.max(5, Math.min(12, Math.round(watts * 4) || 6)) : ventsAsked || (opts.vents == null && watts > 0 ? Math.max(5, Math.min(12, Math.round(watts * 4))) : opts.vents_on != null ? 6 : 0);
+  const side = { top: 'top', bottom: 'low' }[opts.vents_on] || null, half = { top: 'top', low: 'bottom' }; if (opts.vents_on != null && !side) throw new Error('vents_on is "top" or "bottom"');
   let made = [], gone = {};
-  const putRows = (rows) => { const k = fresh ? { rows: rows.filter((r) => !old.some((o) => o.key === r.key && featureLocked(P, o.f))).map((r) => ({ ...r, gen: r.f })), said: [] } : keepRows(P, rows, old, rec0, (x) => featureLocked(P, x)); made = k.rows; gone = k.gone; for (const r of made) r.f.row = r.key; P.features.push(...made.map((r) => r.f).filter((x) => !P.features.includes(x))); kept.push(...k.said); };
+  const putRows = (all) => { const rows = side ? all.filter((r) => r.key === side) : all, out = side ? all.filter((r) => r.key !== side && !old.some((o) => o.key === r.key && featureLocked(P, o.f))) : []; if (side && !rows.length) throw new Error(`there is no room for vents in the ${opts.vents_on}: parts sit against that wall`); // one side only: the other row stays out at every later design, like one a person deleted
+    if (side && rec0 && rec0.rows && !old.some((o) => o.key === side)) delete rec0.rows[side]; putThese(rows); if (out.length) Object.assign(gone, recordRows(out.map((r) => ({ ...r, gen: r.f }))).rows); };
+  const putThese = (rows) => { const k = fresh ? { rows: rows.filter((r) => !old.some((o) => o.key === r.key && featureLocked(P, o.f))).map((r) => ({ ...r, gen: r.f })), said: [] } : keepRows(P, rows, old, rec0, (x) => featureLocked(P, x)); made = k.rows; gone = k.gone; for (const r of made) r.f.row = r.key; P.features.push(...made.map((r) => r.f).filter((x) => !P.features.includes(x))); kept.push(...k.said); };
   if (P.ext && P.ext[TE_ID]) { delete P.ext[TE_ID].vents; delete P.ext[TE_ID].vents_source; } // a new design resets the list; it is then measured from the features (src/vents.js)
   if (wantVents) {
     // the rows sit on the body that wraps the parts (not on the old case that may be in the same file): the envelope of the wrapped parts, or for the organic body the
@@ -521,7 +525,7 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
       else {
         putRows([{ key: 'top', f: v }, { key: 'low', f: vl }]); if (fit) log.push(fit);
         const sv = syncVents(P, null), rowMm2 = Math.round(sv.total_mm2 / 2);
-        log.push(`vents: ${+v.patN} slots through the top and ${+v.patN} through the bottom, ${pitch} mm apart (${rowMm2} mm² each row); the heat analysis uses them`);
+        log.push(side ? `vents: ${+v.patN} slots through the ${half[side]} only, ${pitch} mm apart; the heat analysis uses them` : `vents: ${+v.patN} slots through the top and ${+v.patN} through the bottom, ${pitch} mm apart (${rowMm2} mm² each row); the heat analysis uses them`);
       }
     } else {
       const rows = [{ key: 'top', f: v }];
@@ -536,7 +540,7 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
       if (low) { const { id: _id, ...rest } = v; const vl = defaultFeature('slot', { ...rest, name: 'Vents low', patN: String(low.n), pos: [String(+(cx + low.off - pitch * (low.n - 1) / 2).toFixed(2)), String(+(botY + shellWall / 2).toFixed(2)), v.pos[2]] }); vl.auto = true; rows.push({ key: 'low', f: vl }); }
       putRows(rows);
       const sv = syncVents(P, null), rowMm2 = Math.round(sv.total_mm2 * wantVents / (wantVents + (low ? low.n : 0)));
-      log.push(low ? `vents: ${wantVents} slots through the top and ${low.n} through the bottom, ${pitch} mm apart (${rowMm2} mm² ${low.n === wantVents ? 'each' : 'top'} row); the heat analysis uses them` : `vents: ${wantVents} slots through the top, ${pitch} mm apart (${rowMm2} mm²), none through the bottom: parts sit on the bottom wall there; the heat analysis uses them`);
+      log.push(side ? `vents: ${side === 'low' ? low.n : wantVents} slots through the ${half[side]} only, ${pitch} mm apart; the heat analysis uses them` : low ? `vents: ${wantVents} slots through the top and ${low.n} through the bottom, ${pitch} mm apart (${rowMm2} mm² ${low.n === wantVents ? 'each' : 'top'} row); the heat analysis uses them` : `vents: ${wantVents} slots through the top, ${pitch} mm apart (${rowMm2} mm²), none through the bottom: parts sit on the bottom wall there; the heat analysis uses them`);
     }
   }
   f.spec.vents = recordRows(made, !wantVents && (opts.vents === false || keptOff), gone);

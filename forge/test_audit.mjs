@@ -99,7 +99,7 @@ test('every icon the page asks for is in the inlined Lucide set', () => {
 test('OBJ import: vertices and faces, polygons fanned, negative indices', () => {
   const o = parseOBJ('v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\nf -4 -3 -2/1/1\n');
   assert.equal(o.pos.length, 12); assert.equal(o.idx.length, 9);
-  assert.throws(() => parseOBJ('v 0 0 0\nf 1 2 3'), /missing vertex/); assert.throws(() => parseOBJ('v 1 1 1'), /no faces/);
+  assert.throws(() => parseOBJ('v 0 0 0\nf 1 2 3'), /a face uses a point that is not in the file/); assert.throws(() => parseOBJ('v 1 1 1'), /no faces/);
 });
 
 // ── contrast: 4.5:1 for text, 3:1 for icons and focus rings, in both themes (tokens read from the page CSS)

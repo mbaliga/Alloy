@@ -13,6 +13,7 @@ import { bedSize } from '../../packages/core/src/tokens.js';
 import { weightOf } from '../../packages/core/src/weight.js';
 import { meshVolume } from '../../packages/core/src/assembly.js';
 import { designKey } from './design-key.js';
+import { icon } from './icons.js';
 
 export const REPORT_ANALYSES = [
   { kind: 'thermal', name: 'Heat', id: 'thermal-estimate', on: true },
@@ -66,7 +67,7 @@ export const REPORTS_CSS = `
  #left #p-reports.peek>:not(.rppeek){display:none}
  #p-reports .rppeek .rp-pt{flex:1 1 0;min-width:0;font-size:var(--t-4);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  #p-reports .rppeek .chip{flex:none;min-height:44px}
- #p-reports #rp-expand,#p-reports #rp-fold{min-width:44px;min-height:44px;justify-content:center}
+ #p-reports #rp-expand,#p-reports #rp-fold{flex:none;min-width:44px;min-height:44px;justify-content:center}
  html body[data-page=reports] #left #p-reports:not(.peek) #rp-fold{display:inline-flex;align-items:center;margin:0 0 0 auto} /* left of the sheet × */
  html body[data-page=reports] #left.sec.show:has(#p-reports.peek):not(#_){top:auto;height:auto;max-height:calc(var(--vh,100vh) * .25);overflow:hidden}
  html body[data-page=reports] #left.sec.show:has(#p-reports.peek) #p-reports{flex:none}
@@ -168,8 +169,8 @@ export function mountReports(env) {
     peekTxt = h('span', { class: 'rp-pt', id: 'rp-peek-t', 'aria-live': 'polite' }, peekText(kind));
     const peekAct = st.running ? h('button', { class: 'chip', id: 'rp-cancel-peek', type: 'button', onclick: cancel }, 'Cancel')
       : h('button', { class: 'chip on', id: 'rp-run-peek', type: 'button', disabled: !kind, title: 'Measure and run the picked analyses', onclick: run }, st.report ? 'Run again' : 'Run report');
-    root.append(h('div', { class: 'rppeek' }, peekTxt, peekAct, h('button', { class: 'chip', id: 'rp-expand', type: 'button', 'aria-expanded': String(!st.peek), 'aria-label': 'Show the whole report', title: 'Show the whole report', onclick: () => { setPeek(false); blip(700); } }, '⌃')));
-    const foldB = h('button', { class: 'chip', id: 'rp-fold', type: 'button', 'aria-label': 'Fold to see the model', title: 'Fold to see the model', onclick: () => { setPeek(true); blip(700); } }, '⌄');
+    root.append(h('div', { class: 'rppeek' }, peekTxt, peekAct, h('button', { class: 'ib', id: 'rp-expand', type: 'button', 'aria-expanded': String(!st.peek), 'aria-label': 'Show the whole report', title: 'Show the whole report', onclick: () => { setPeek(false); blip(700); } }, icon('chevron-up', 18))));
+    const foldB = h('button', { class: 'ib', id: 'rp-fold', type: 'button', 'aria-label': 'Fold to see the model', title: 'Fold to see the model', onclick: () => { setPeek(true); blip(700); } }, icon('chevron-down', 18));
     const [ib, it] = tip('Space, clearances and analyses of the enclosure in one report. Exact where curves are exact, sampled elsewhere, and labelled.');
     root.append(h('div', { class: 'shead' }, h('h2', {}, 'Report'), ib, foldB), it);
     if (!kind) { root.append(h('div', { class: 'empty', id: 'rp-empty' }, 'No enclosure yet: import a model with its case, or design one.')); return; }

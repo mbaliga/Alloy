@@ -67,7 +67,7 @@ test('an opening beside a well-rounded corner goes right through the wall', () =
 test('"how big is it" measures the box shut, however far its lid is drawn up', () => {
   const P = wizardProject(), b = build(P, wasm), H = WIZARD_DEFAULTS.floor + WIZARD_DEFAULTS.innerH + WIZARD_DEFAULTS.lidT, r1 = (v) => Math.round(v * 10) / 10;
   assert.match(say(P, 'how big is it', asUsed(P, b).bodies).r.say, new RegExp(`× ${String(r1(H)).replace('.', '\\.')} mm`));
-  const main = readFileSync('src/main.js', 'utf8'); assert.match(main, /usedBodies = \(\) => \(S\.result && asUsed\(S\.project, S\.result\)\.bodies\)/); assert.match(main, /\(away \? awayPlan : localPlan\)\(prompt, S\.project, \{ bodies: usedBodies\(\) \}\)/);
+  const main = readFileSync('src/main.js', 'utf8'); assert.match(main, /usedBodies = \(\) => \(S\.result && asUsed\(S\.project, S\.result\)\.bodies\)/); assert.match(main, /createAsk\(\{[^}]*\busedBodies\b/); assert.match(readFileSync('src/ask.js', 'utf8'), /\(away \? awayPlan : localPlan\)\(prompt, S\.project, \{ bodies: E\.usedBodies\(\) \}\)/);
 });
 
 // ───────── words

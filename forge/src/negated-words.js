@@ -14,7 +14,17 @@ const LEAD = "(?:(?:please|make|put|have|keep|leave|with|the|some|all|i (?:want|
 const NONE = [new RegExp(`^(?:with\\s+)?(?:no|without|leave out|skip|omit|close|block|shut|cover)\\s+(?:up\\s+)?(?:any\\s+|the\\s+|all\\s+)*${V}\\s+${AT}$`), new RegExp(`^(?:with\\s+)?(?:no|without|leave out|skip|omit|close|block|shut|cover)\\s+(?:up\\s+)?(?:any\\s+|the\\s+|all\\s+)*${SIDE}\\s+${V}$`)];
 const ONLY = [new RegExp(`^${LEAD}(?:only|just)\\s+(?:the\\s+)?${V}\\s+${AT}$`), new RegExp(`^${LEAD}(?:only|just)\\s+(?:the\\s+)?${SIDE}\\s+${V}$`), new RegExp(`^${LEAD}${V}${BE}\\s+(?:only|just)\\s+${AT}$`), new RegExp(`^${LEAD}${V}${BE}\\s+${AT}\\s+only$`)];
 const hit = (list, t) => { for (const re of list) { const m = re.exec(t); if (m) return m[1]; } return null; };
-export const FIRST_VENTS = 'The first design puts vents in the top and the bottom. Once it is there, say "remove the vents from the bottom" or "from the top".';
+export const FIRST_VENTS = 'The first design puts vents in the top and the bottom. For another side, tap that side of the case and say "add vents here".';
+const PLACED = [[`(?:only|just)\\s+(?:the\\s+)?${V}\\s+${AT}`, 1], [`(?:only|just)\\s+(?:the\\s+)?${SIDE}\\s+${V}`, 1], [`${V}${BE}\\s+(?:only|just)\\s+${AT}`, 1], [`${V}${BE}\\s+${AT}\\s+only`, 1], [`(?:no|without)\\s+(?:any\\s+|the\\s+)?${V}\\s+${AT}`, 0], [`(?:no|without)\\s+(?:any\\s+|the\\s+)?${SIDE}\\s+${V}`, 0]]
+  .map(([re, only]) => [new RegExp(`(?:(?:^|,|\\band|\\bwith|\\bbut|\\bhave|\\bhas|\\bput|\\bkeep)\\s*)*(?<![\\w-])(?:${re})(?![\\w-])`, 'i'), only]);
+/** "a case with vents only on top", "no vents at the bottom": { on: 'top' | 'bottom', rest: the sentence without those words } | null. Only the two sides a design makes vents in. */
+export function oneVentSide(text) {
+  for (const [re, only] of PLACED) {
+    const m = re.exec(text); if (!m) continue; const w = m.slice(1).find(Boolean).toLowerCase(), at = /^(?:top|lid|cover)$/.test(w) ? 'top' : /^(?:bottom|underside|base)$/.test(w) ? 'bottom' : null; if (!at) return null;
+    return { on: only ? at : at === 'top' ? 'bottom' : 'top', rest: `${text.slice(0, m.index)}, ${text.slice(m.index + m[0].length)}`.replace(/^[\s,]+|[\s,.!]+$/g, '').replace(/(?:\s*,)+/g, ',') };
+  }
+  return null;
+}
 /** "no vents at the bottom", "vents only on the lid": the rows that go, as the requests that take them away; or what to say when words cannot do it. null when the clause says neither. */
 export function ventSides(t, P) {
   const none = hit(NONE, t), only = none ? null : hit(ONLY, t), word = none || only; if (!word) return null;

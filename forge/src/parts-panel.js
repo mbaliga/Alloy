@@ -17,6 +17,7 @@ import { keyLabel } from './shortcuts.js';
 import { tagLabel } from '../../packages/core/src/labels.js';
 import { renderFamilies, FAMILIES_FROM, LIST_COLLAPSE } from './families-panel.js';
 import { fold } from './fold.js';
+import { pressKeys, keepFocus, inQuotes } from './row-keys.js';
 
 const TAG_LABEL = Object.fromEntries(TAGS);
 // 'W x H x D mm' in the current unit (plain x, so it reads the same everywhere); the unit is appended by fmtLens
@@ -24,7 +25,7 @@ const dims = (p) => fmtLens([0, 1, 2].map((k) => p.bbox.max[k] - p.bbox.min[k]),
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const AX = [['x', 'length', 'Along the length of the board (x). The front of the enclosure is at −x.'], ['y', 'up', 'Up, away from the board (y).'], ['z', 'width', 'Across the width of the board (z).']];
 
-let hostRef = null; // the newest host the panel was drawn with: the selection bar and the Delete key use it
+let hostRef = null; // the newest host the panel was drawn with: the selection bar uses it, and the Delete key through it (main.js keymap, which knows about open dialogs and the other pages)
 const CSS = `
 .asmrow{flex-wrap:wrap}.asmrow .nm{flex:1 1 90px}.asmrow.hid .nm{opacity:.55;font-style:italic}.asmrow.gone .nm{text-decoration:line-through}
 .asmrow .rcl{display:flex;gap:2px;margin-left:auto;flex:none}
@@ -134,21 +135,9 @@ export function attachPartGizmo(ctx) {
   return null;
 }
 
-let keysOn = false;
-function installKeys() {
-  if (keysOn || typeof document === 'undefined') return; keysOn = true;
-  document.addEventListener('keydown', (e) => {
-    if (!hostRef || (e.key !== 'Delete' && e.key !== 'Backspace') || e.defaultPrevented) return;
-    const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
-    const S = hostRef.S; if (!S.asmSel || S.sel || S.selBody) return;
-    const sp = partOf(S, S.asmSel); if (!sp) return;
-    e.preventDefault(); deletePart(hostRef, sp.id, sp.i);
-  });
-}
-
 /** The parts block of one assembly: what is out of date, the Board row (`tools`, the review, the legend and the filter, folded until asked for), then the parts. Returns nothing; appends to box. */
 export function renderParts(box, host, id, a, tools = []) {
-  const { h, S } = host; hostRef = host; ensureCss(); installKeys();
+  const { h, S } = host; hostRef = host; ensureCss();
   partSelection.cur = S.asmSel ? { ...S.asmSel } : null;
   const stale = S.project.pcb && S.project.pcb.stale;
   if (stale && S.project.features.some((f) => f.type === 'enclosure')) {
@@ -171,14 +160,15 @@ export function renderParts(box, host, id, a, tools = []) {
   tools.push(h('div', { class: 'legend asmlegend' }, ['board', 'component', 'keepout', 'keep', ''].map((t) => h('span', {}, h('i', { class: 'sw t-' + (t || 'none') }), t ? tagLabel(t).text : 'no role')),
     h('span', { class: 'tag' }, `${nTagged} of ${lv.length} have a role`)));
   const list = h('div', { class: 'asmlist', 'data-asm': id });
+  const on = h('button', { class: 'chip asmq', type: 'button', id: 'asm-filter-on', title: 'Show every part again', onclick: () => { S.asmFilter = ''; const f = box.querySelector('.asmfilter'); if (f) f.value = ''; told(); fillList(list, host, id, a); } }), told = () => { const q = (S.asmFilter || '').trim(); on.hidden = !q; on.textContent = `Filter: ${q} ×`; on.setAttribute('aria-label', `Filter: ${q}. Press to clear it`); }; told(); // the box it is typed in folds away with the Board: the list says why it is short
   const filter = lv.length >= 4 ? (() => {
     const inp = h('input', { type: 'search', class: 'asmfilter', placeholder: 'Filter parts', 'aria-label': 'Filter parts by name', value: S.asmFilter || '', spellcheck: 'false',
-      oninput: (e) => { S.asmFilter = e.target.value; fillList(list, host, id, a); } });
+      oninput: (e) => { S.asmFilter = e.target.value; told(); fillList(list, host, id, a); } });
     inp.addEventListener('keydown', (e) => e.stopPropagation()); // typing here never triggers editor shortcuts
     return inp;
   })() : null;
   if (filter && lv.length <= LIST_COLLAPSE) tools.push(filter);
-  box.append(fold(h, 'board', 'Board', tools, { id: 'asm-board', cls: 'asmdet' }));
+  box.append(fold(h, 'board', h('span', { class: 'asmhd' }, h('span', { class: 'asmname', title: a.name }, a.name), h('span', { class: 'tag asmcount' }, `${lv.length} solids`)), tools, { id: 'asm-board', cls: 'asmdet' }));
   if (lv.length > FAMILIES_FROM) renderFamilies(box, host, id, a); // one role per family, in one tap (src/families-panel.js)
   if (lv.length > LIST_COLLAPSE) {
     // a big assembly: the per-solid list is drawn when it is opened (and in windows of 80 rows), so the panel stays fast with hundreds of solids
@@ -189,7 +179,7 @@ export function renderParts(box, host, id, a, tools = []) {
     return;
   }
   fillList(list, host, id, a);
-  box.append(list);
+  box.append(on, list);
 }
 
 function fillList(list, host, id, a) {
@@ -212,14 +202,14 @@ function fillList(list, host, id, a) {
     const isSel = S.asmSel && S.asmSel.id === id && S.asmSel.i === i;
     const moved = offOf(p).some((x) => x);
     const pb = (cls, ic, label, fn, extra = {}) => h('button', { class: 'pbtn ' + cls + (extra.on ? ' on' : ''), type: 'button', title: label, 'aria-label': `${label}: ${p.name}`, ...extra.attrs, disabled: !!extra.disabled, onclick: (e) => { e.stopPropagation(); fn(); } }, icon(ic, 18));
-    const row = h('div', { class: 'row asmrow' + (isSel ? ' sel' : '') + (p.hidden ? ' hid' : '') + (p.locked ? ' locked' : ''), tabindex: '0', 'data-asm': id, 'data-part': i, title: `${p.name}\n${dims(p)} · ${p.tris} triangles${moved ? `\nmoved ${offOf(p).join(', ')} mm` : ''}`,
+    const pick = () => { S.asmSel = isSel ? null : { id, i }; S.partUi = null; S.sel = null; S.selBody = null; syncAssemblies(); host.updateGizmo && host.updateGizmo(); blip(740); host.renderPanes(); };
+    const row = h('div', { class: 'row asmrow' + (isSel ? ' sel' : '') + (p.hidden ? ' hid' : '') + (p.locked ? ' locked' : ''), tabindex: '0', role: 'button', 'aria-pressed': String(!!isSel), 'aria-label': `${p.name}${p.what ? `, ${p.what}` : ''}, ${p.tag ? tagLabel(p.tag).text : 'no role'}`, 'data-asm': id, 'data-part': i, title: `${p.name}\n${dims(p)} · ${p.tris} triangles${moved ? `\nmoved ${offOf(p).join(', ')} mm` : ''}`,
       onmouseenter: () => view.hoverPart(id, i), onmouseleave: () => view.hoverPart(null, null),
       onfocusin: () => view.hoverPart(id, i), onfocusout: () => view.hoverPart(null, null),
       onclick: (e) => {
         if (e.target.closest('select,button,input')) return;
-        S.asmSel = isSel ? null : { id, i }; S.partUi = null; S.sel = null; S.selBody = null; syncAssemblies(); host.updateGizmo && host.updateGizmo(); blip(740);
-        host.renderPanes();
-      } },
+        pick();
+      }, onkeydown: (e) => { if (pressKeys(pick)(e)) keepFocus(`#p-layers .asmrow[data-asm="${inQuotes(id)}"][data-part="${i}"]`); } },
       h('i', { class: 'sw t-' + (p.tag || 'none'), 'aria-hidden': 'true' }),
       h('span', { class: 'nm', title: p.name }, h('span', { class: 'nt' }, p.name), p.what ? h('span', { class: 'tag', title: `${p.what}: its name in the board file's library` }, p.what) : null, moved ? h('span', { class: 'tag', title: 'Moved from the file position' }, 'moved') : null, p.locked ? h('span', { class: 'tag' }, 'locked') : null),
       h('span', { class: 'tag dims', title: 'Size (x, y, z)' }, dims(p)));

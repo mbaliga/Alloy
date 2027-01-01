@@ -278,7 +278,8 @@ html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .txt>span{displa
 html body #bottom>#reply[data-passive="1"]:not(#_) .txt>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;font-size:var(--t-3);line-height:1.3}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .chips{display:flex;flex-wrap:nowrap;gap:8px;margin:0}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts>*{flex:none}
-@media(max-width:599px){html body #bottom>#reply[data-slim="1"] .txt{max-width:30%}html body #bottom>#reply[data-passive="1"]:not(#_) .txt{max-width:136px}html body #nokey.inrow .nk-t{max-width:none}}
+@media(max-width:599px){html body #bottom>#reply[data-slim="1"] .txt{max-width:30%}html body #bottom>#reply[data-passive="1"]:not(#_) .txt{max-width:148px}html body #nokey.inrow .nk-t{max-width:none}
+ html body #bottom>#reply[data-passive="1"]:not(#_) .rc-acts .chip{padding:0 10px;font-size:var(--t-3)}html body #bottom>#reply[data-passive="1"] #nokey.inrow{order:9}html body #bottom>#reply[data-passive="1"] .rc-acts .chips.starter{flex:none}} /* a phone: an example is whole beside the words; the no-key chip comes after the examples in the same sliding row */
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts{flex:1 1 0;min-width:0;padding:0;order:2;align-items:center}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .chip{min-height:var(--hint-h);white-space:nowrap}
 /* the words give way, the buttons do not: Undo comes first in the row and keeps its whole width; the chips after it scroll sideways */
@@ -320,6 +321,7 @@ html body #bottom>#reply[data-slim="1"].wrap2 .rc-acts{order:4;flex:1 1 100%;min
  html body #bottom>#reply[data-passive="1"] #nokey.inrow .nk-b{display:none}
  html body #bottom>#reply[data-passive="1"] .rc-x{display:none} /* the hint folds away by itself on the first press elsewhere or after 15 s (src/hint-row.js): its room goes to the prompts */
 }
+@media(min-width:1200px){html body #bottom>#reply[data-passive="1"]:not(#_) .txt{max-width:164px}} /* the whole sentence on its two lines, in any system font */
 /* an import's headline (r18 Q7: the solid count and the board) is read whole: on a phone it takes the first line across the card, two lines at most, and the chips,
    DETAILS and the x share the 44 px line under it, so the card still ends below the middle of the view */
 @media(max-width:599px){
@@ -329,6 +331,19 @@ html body #bottom>#reply[data-slim="1"].wrap2 .rc-acts{order:4;flex:1 1 100%;min
  html body #bottom>#reply[data-slim="1"][data-head="1"].wrap2:not(#_) .rc-x{order:4}
 }
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-x{order:3;flex:none;width:var(--hint-h);height:var(--hint-h);min-width:var(--hint-h);min-height:var(--hint-h)}
+/* what could not be done is said whole, with the way to do it: the words wrap over the card's width and the chips stand under them. It stays until it is closed or answered */
+html body #bottom>#reply[data-slim="1"][data-tell="1"]:not(#_){flex-wrap:wrap;height:auto;max-height:min(30vh,240px);align-items:center;gap:0 var(--gap);padding-block:0;overflow-y:auto}
+html body #bottom>#reply[data-slim="1"][data-tell="1"]:not(#_) .txt{order:1;flex:1 1 0;min-width:0;max-width:none;align-self:center;padding-block:10px;min-height:var(--hint-h);box-sizing:border-box}
+html body #bottom>#reply[data-slim="1"][data-tell="1"]:not(#_) .txt>span{display:block;-webkit-line-clamp:unset;white-space:normal;overflow:visible;font-size:var(--t-4);line-height:1.4}
+html body #bottom>#reply[data-slim="1"][data-tell="1"]:not(#_) .rc-det{order:2;align-self:start}
+html body #bottom>#reply[data-slim="1"][data-tell="1"]:not(#_) .rc-x{order:3;align-self:start}
+html body #bottom>#reply[data-slim="1"][data-tell="1"]:not(#_) .rc-acts{order:4;flex:1 1 100%;min-width:0;margin:-4px 0 4px;padding:0}
+/* the words of a request that were not used, on a quiet line of their own under what was done */
+#reply .rc-miss{font-size:var(--t-3);line-height:1.35;color:var(--dim)}#reply.mini .rc-miss{display:none}
+html body #bottom>#reply[data-slim="1"]:has(>.rc-miss):not(.mini,#_){flex-wrap:wrap;height:auto;max-height:none}
+html body #bottom>#reply[data-slim="1"]>.rc-miss{order:5;flex:1 1 100%;padding:0 var(--ctl) 8px 0;overflow-wrap:anywhere}
+html body #bottom>#reply[data-sheet="1"]>.rc-miss{grid-column:1 / -1}
+@media(max-width:899px){html body.hasfocus:not(.pbopen) #reply .rc-miss,html body #bottom:has(#barrow.askopen) #reply .rc-miss{display:none}} /* one row while a spot is held or the prompt is open: the words are under Details then */
 /* point at a part: after a pick the panel folds to the compact bar (the chip stays) and the one-tap actions run along ONE row above it, never taller than 44 px */
 html body #bottom>#pf-acts{display:none;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-height:44px;gap:6px;padding:0;scrollbar-width:none;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
 html body #bottom>#pf-acts::-webkit-scrollbar{display:none}

@@ -40,6 +40,7 @@ html body .sec.show::before{display:none!important}
 /* ── words that explain: plain, no box ── */
 html body .tip,html body .tipbox{background:none;padding:2px 0 8px;margin:0;font-size:var(--t-4);line-height:1.45;color:var(--dim)}
 .hint,.rnote,.note,.empty{font-size:var(--t-4);line-height:1.45}
+.averdict .vhd{display:flex;gap:10px;align-items:baseline;margin:0 0 4px}.averdict .vhd+.vl~.vmore,.averdict .vhd~.assume{margin-left:0!important}html body .vbadge:not(#_){border-width:1px;padding:3px 8px;font-weight:500}
 .averdict .vl{display:flex;gap:10px;align-items:baseline}.averdict .vt{flex:1;min-width:0}.averdict .vt b{font-weight:600;color:var(--ink)}
 html body .averdict:not(#_){display:block;background:none;padding:0;margin:8px 0 12px;font-size:var(--t-5);line-height:1.45;font-weight:400;color:var(--ink)}
 .vrest{color:var(--dim)}.vrest[hidden]{display:none}.averdict .ico{width:12px;flex:none}.averdict .assume{margin:8px 0 0 22px}
@@ -77,14 +78,17 @@ html body #statusbar #sbview :is(.itog.on,.sbi[aria-pressed=true]){color:var(--a
  html body #sbitems.open .sbread{margin-left:auto;color:var(--dim)}
  html body #sbitems.open #kchip .kdot{margin:0 5px}
  html body #sbitems.open #kstate:not(:empty){order:9;grid-column:1 / -1;padding:6px 10px;text-align:left;max-width:none}
+ html body #sbitems.open #kstate[data-at=ready]{display:none} /* the green dot beside Exact says it */
 }
+@media(max-width:520px){html body #sbitems.open:not(#_){width:auto;left:calc(var(--edge) + var(--sal))}} /* edge to edge, as the bar under it: nothing of the reply peeks out beside it */
+@media(max-height:520px) and (max-width:899px),(pointer:coarse) and (max-height:520px) and (max-width:979px){html body #sbitems.open:not(#_){grid-template-columns:repeat(3,1fr);width:min(540px,calc(100vw - 2 * var(--edge) - var(--sal) - var(--sar)))}} /* a phone on its side: three columns, so the top row ends below the header */
 
 /* ── a phone's header: the mark and FORGE small on the first line, the project on the line under it ── */
 @media(max-width:899px){
- html body header .hgrp.hl:not(#_){display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:18px 26px;align-content:center;align-items:center;gap:0 6px;padding:0 var(--bar-pad) 0 8px}
- html body header .hgrp.hl .logo{grid-area:1 / 1;width:31px;height:18px;margin-left:-3px}
+ html body header .hgrp.hl:not(#_){display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:20px 24px;align-content:center;align-items:center;gap:0 6px;padding:0 var(--bar-pad) 0 8px}
+ html body header .hgrp.hl .logo{grid-area:1 / 1;width:41px;height:24px;margin:-4px 0 0 -3px}
  html body header .hgrp.hl .brand{grid-area:1 / 2;font-size:var(--t-1);line-height:1}
- html body header .hgrp.hl #pname:not(#_){grid-area:1 / 1 / 3 / 3;width:100%;height:44px;min-height:44px;margin:0;padding:18px 0 0;line-height:26px;font-weight:600;border:0}
+ html body header .hgrp.hl #pname:not(#_){grid-area:1 / 1 / 3 / 3;width:100%;height:44px;min-height:44px;margin:0;padding:20px 0 0;line-height:24px;font-weight:600;border:0}
 }
 #pname{text-overflow:ellipsis}
 
@@ -92,7 +96,7 @@ html body #statusbar #sbview :is(.itog.on,.sbi[aria-pressed=true]){color:var(--a
 html body #rcol #stats:not(#_){align-items:stretch;gap:0;background:var(--panel);max-height:180px;max-width:240px;padding:0 12px;border-radius:var(--tab-r);font-family:var(--sans);font-size:var(--t-3);text-align:left;color:var(--ink);filter:none}
 .sthead{display:flex;flex:none;align-items:center;gap:8px;min-height:36px;padding:0;pointer-events:auto;font:500 var(--t-3)/1.2 var(--sans);color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
 .sthead .stn{color:var(--dim);font-weight:400}.sthead:hover{color:var(--acc)}
-#stats .stb{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:0 10px;min-height:0;overflow:hidden auto;padding-bottom:4px;pointer-events:auto}
+#stats .stb{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:0 10px;min-height:0;overflow:hidden auto;padding-bottom:10px;pointer-events:auto;-webkit-mask-image:linear-gradient(#000 calc(100% - 14px),transparent);mask-image:linear-gradient(#000 calc(100% - 14px),transparent)} /* more below: the last line fades, it is never cut in half */
 #stats .stat{display:grid;grid-template-columns:subgrid;grid-column:1 / -1;align-items:center;gap:1px 10px;max-width:none;padding-bottom:8px}
 #stats .stat b{grid-column:2;max-width:none;font-weight:500}#stats .stat.cur b{color:var(--acc)}
 #stats .stat>span{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--dim)}
@@ -106,6 +110,7 @@ html body #rcol #stats:not(#_){align-items:stretch;gap:0;background:var(--panel)
 @media(min-width:600px) and (max-width:1199px),(min-width:600px) and (max-height:859px){html body #rcol #stats.tall:not(#_){margin-right:calc(var(--rcol-w) + var(--gap))}}
 @media(min-width:1200px) and (max-height:859px){html body #rcol #stats.tall:not(#_){max-width:min(240px,calc(50vw - var(--stack-w) / 2 - var(--edge) - var(--rcol-w) - 3 * var(--gap)))}}
 @media(max-width:599px){html body #rcol #stats:not(#_){right:auto;max-width:calc(100vw - 2 * var(--edge) - var(--rcol-w) - var(--gap));max-height:max(44px,calc(var(--vh,100vh) * .25 - var(--top) - 6px))}
+ html body #rcol #stats:not(.folded,#_){max-height:calc(var(--vh,100vh) * .38 - var(--top))} /* opened by hand: two parts and the note under them fit whole */
  html body:has(#offtoast[data-mode=first]:not([hidden])) #rcol #stats:not(#_){max-height:max(44px,calc(var(--vh,100vh) * .25 - var(--top) - var(--bar-h) - var(--gap) - 6px))}}
 
 /* ── a reply, opened: the sentence on a line of its own, what can be done about it under it, then what was changed, line by line ── */
@@ -132,6 +137,17 @@ html body #reply .rc-note,html body #reply .rc-rest{font-family:var(--sans);font
 
 /* ── Inspector: fields have room for their focus ring, and nothing is drawn while nothing is picked ── */
 #inspsec>.sbody{margin:0 calc(-1 * var(--lp-pad));padding:0 var(--lp-pad)}
+@media(max-width:899px){ /* a phone: one header row: the name, the buttons, the close cross */
+ html body #inspsec.sec.show .ihead{position:sticky;top:0;z-index:2;flex-wrap:wrap;min-height:44px;gap:0 8px;margin:0 calc(-1 * var(--lp-pad)) 4px;padding:0 48px 0 var(--lp-pad);background:var(--panel)} /* it stays while the card scrolls, so nothing runs under the cross */
+ html body #inspsec.sec.show:has(>.ptabs) .sheet-close:not(#_){top:var(--lp-pad);right:8px}
+ html body #inspsec.sec.show .ihead .acts{flex-wrap:nowrap;gap:0}
+}
+html body #legend .lgbtn{width:auto;padding:0 8px;font-family:var(--sans);font-size:var(--t-3);color:var(--dim)}html body #legend .lgbtn:hover{color:var(--acc)}html body #legend .lgh>.tag{margin-right:auto}html body #legend .lg>.tag{font-family:var(--sans);font-size:var(--t-3);letter-spacing:0;text-transform:none}
+.toolpop .mrow{background:none}.toolpop .mrow>.mi:hover{background:var(--glass2)} /* menu items are parted by space alone: no box of their own */
+.crow .nm::first-letter{text-transform:uppercase}
+html body #bottom>#reply[data-slim="1"] .ns-note{display:none} /* a sentence has no room in the one-line row; the opened card has it */
+html body #bottom>#reply[data-sheet="1"] .rc-acts>.lnk,html body #bottom>#reply[data-sheet="1"] .log>.lnk{margin-left:-4px}
+input[type=checkbox]{color-scheme:dark;accent-color:var(--acc)}body.light input[type=checkbox]{color-scheme:light}
 #insp .ihead b{font-family:var(--sans);font-size:var(--t-5);letter-spacing:0;text-transform:none}
 #inspsec .sbody>h3{display:none}
 #inspsec.slim .sbody>h3{display:block}

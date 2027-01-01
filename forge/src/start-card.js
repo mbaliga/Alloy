@@ -33,7 +33,7 @@ export const START_COPY = {
   recent: 'Recent projects',
   example: 'Try the Pi Zero 2 W example',
   exampleTip: 'Outline and ports are from the official drawing. Heights, chip and power are assumed.',
-  placeholder: 'Upload a PCB first…',
+  placeholder: 'Describe your case, or upload a PCB…',
 };
 
 const CSS = `

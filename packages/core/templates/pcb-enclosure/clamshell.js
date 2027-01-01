@@ -250,6 +250,11 @@ export function straightLip(st, inner, xa, xb, yp, h) {
   return out;
 }
 
+/** True when the lip goes all the way round under this table: nowhere does the wall lean out so far over the parting plane that straightLip leaves it off. */
+export function lipWhole(st, wall, yp, { h = CLAM.lipH, g = CLAM.lipGap } = {}) {
+  const reach = wall / 2 + g / 2, slack = lipSlack(st, wall, g), n = st.length;
+  return straightLip(st.map((s, i) => shrink(s, reach + slack[i])), st.map((s) => shrink(s, wall)), st[0].x + reach, st[n - 1].x - reach, yp, h).every((q) => q.pts);
+}
 /** `top`: the space over a part ends there (the underside of a lid that slides). Cavities as the sleeve's, but closed: nothing runs out of the rear, and the board's cavity has no clearance in y (it rests on the supports). */
 export function clamCavities(k, pcb, enc, ref, top = Infinity) {
   const c = enc.clearance, yB = enc.yBottom, out = [];
