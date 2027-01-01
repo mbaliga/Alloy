@@ -1,11 +1,11 @@
 {
   "id": "xyz.mdhv.component-library",
   "name": "Component library",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",
-  "description": "A plugin. Part types for tagging the parts of a board (USB-C, micro-USB, JST-PH, barrel jack, tactile switches, LEDs, coin cells, LiPo pouches), each with the requirement the scorecard checks. Typical values, not one maker's drawing.",
+  "description": "Tells Forge what a part on the board is: USB-C, micro-USB, JST-PH, barrel jack, tactile switch, LED, coin cell or LiPo pouch. Each brings a check, such as room for the plug. Typical sizes, not one maker's drawing.",
   "main": "main.js",
   "permissions": ["doc.ops"],
   "contributes": {

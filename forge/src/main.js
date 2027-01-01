@@ -375,7 +375,7 @@ function refreshAddMenu() { if (tools) tools.refresh(); }
 // Built-in analyses: the four packages that ship with Forge (own code, same origin, listed in build.mjs) install and switch on with one
 // press, with no consent dialog (that is for packages from elsewhere). They run in their own Worker like any package. Switched on with
 // no scorecard checks, so they never change a pass or fail until the user adds them. The Alloy Runner is not built in: it sends geometry out.
-const BUILTIN = { thermal: ['thermal-estimate', 'xyz.mdhv.thermal-estimate', 'thermal-estimate', 'Heat'], thermal3d: ['thermal-3d', 'xyz.mdhv.thermal-3d', 'thermal-3d', 'Heat 3D'], airflow: ['airflow', 'xyz.mdhv.airflow', 'airflow', 'Airflow'], structural: ['structural', 'xyz.mdhv.structural', 'structural', 'Strength'], fatigue: ['fatigue', 'xyz.mdhv.fatigue', 'fatigue', 'Fatigue'] };
+const BUILTIN = { thermal: ['thermal-estimate', 'xyz.mdhv.thermal-estimate', 'thermal-estimate', 'Heat'], thermal3d: ['thermal-3d', 'xyz.mdhv.thermal-3d', 'thermal-3d', 'Heat 3D'], airflow: ['airflow', 'xyz.mdhv.airflow', 'airflow', 'Airflow'], structural: ['structural', 'xyz.mdhv.structural', 'structural', 'Strength'], fatigue: ['fatigue', 'xyz.mdhv.fatigue', 'fatigue', 'Fatigue'], cost: ['print-cost', 'xyz.mdhv.print-cost', 'print-cost', 'Print cost'] };
 // Once an enclosure exists the heat package is fetched (same origin) and installed in the background, so its first tap does not wait for the download. It is not switched on and nothing in the project changes.
 let heatTries = 0;
 async function prewarmHeat() {
@@ -1576,11 +1576,11 @@ async function sendPrompt() {
     const env = { S, rebuildDone }, check = out.res.log.length > 0 && reshapes(S.project, out.plan.ops), was = check ? await failingRows(env) : null;
     if (out.res.log.length) { out.res = landed(S.project, base, out.res, out.plan.ops, 'ai'); commit(out.res.project); blip(980); } const step = stepMark(S);
     const undoBtn = out.res.log.length ? undoLink(UNDO, step) : null;
-    const want = ['thermal', 'airflow', 'structural'].includes(out.plan.run) ? out.plan.run : null;
+    const want = ['thermal', 'airflow', 'structural', 'cost'].includes(out.plan.run) ? out.plan.run : null;
     const bad = out.res.log.length ? await containmentVerdict() : null; // bodies made around the device must contain it: say so instead of "Designed…"
     const depth = out.res.log.length ? depthText(base, out.res.project) : '';
     if (bad) say(convNote ? convNote + ' ' + bad : bad, h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn));
-    else say((convNote ? convNote + ' ' : '') + (out.plan.explanation || 'Done.') + (depth ? ' ' + depth : '') + (want ? ` Running ${want === 'thermal' ? 'the heat' : want} analysis…` : ''), h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? nextStrip() : null));
+    else say((convNote ? convNote + ' ' : '') + (out.plan.explanation || 'Done.') + (depth ? ' ' + depth : '') + (want ? ` Running ${want === 'thermal' ? 'the heat' : want === 'cost' ? 'the print cost' : want} analysis…` : ''), h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? nextStrip() : null));
     inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
     if (bad) { S.busy = false; document.body.classList.remove('thinking'); return; }
     const guarded = out.res.log.some((l) => /enclosure/.test(l)) && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly');

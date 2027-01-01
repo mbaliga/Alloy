@@ -14,7 +14,7 @@ import { inputsHash, validateResult, finalizeResult, compare } from './src/analy
 import { createResultCache, memoryStore as memResults } from './src/analysis/cache.js';
 import { createAnalysisRunner } from './src/analysis/runner.js';
 import { buildReport } from './src/analysis/report.js';
-import { fieldRange, interpolateSurface, sampleVoxel, sliceImage } from '../packages/core/src/ext/overlay.js';
+import { fieldRange, interpolateSurface, flatSurface, sampleVoxel, sliceImage } from '../packages/core/src/ext/overlay.js';
 import { ExtRegistry, memoryStore } from '../packages/core/src/ext/registry.js';
 import { ExtHost } from '../packages/core/src/ext/host.js';
 import { ExtApi } from '../packages/core/src/ext/api.js';
@@ -114,6 +114,9 @@ test('result: validation rejects malformed results; validity defaults to experim
   const r = finalizeResult(good, { id: 'x/y', version: '1.0.0', inputsHash: 'h' }); assert.equal(r.validity, 'experimental'); validateResult(r, {});
   assert.throws(() => validateResult({ ...r, summary: [{ metric: 'a', value: NaN, unit: 'mm' }] }, {}), /finite|value/);
   assert.throws(() => validateResult({ ...r, validity: 'great' }, {}), /validity/);
+  const face = (n, per) => ({ ...r, fields: [{ name: 'f', kind: 'surface', per, unit: 'K', body: 'B', data: new Float32Array(n) }] }), size = { B: { vertices: 4, triangles: 2 } };
+  validateResult(face(4), size); validateResult(face(2, 'triangle'), size); assert.throws(() => validateResult(face(4, 'triangle'), size), /2 triangles/); assert.throws(() => validateResult(face(2, 'edge'), size), /per must be/);
+  const flat = flatSurface([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0], [0, 1, 2, 1, 3, 2], [5, 7]); assert.deepEqual([...flat.values], [5, 5, 5, 7, 7, 7]); assert.deepEqual([...flat.positions.slice(12, 15)], [1, 1, 0]);
   assert.throws(() => validateResult({ ...r, fields: [{ name: 'f', kind: 'surface', unit: 'K', body: 'B', data: new Float32Array(3) }] }, { B: 5 }), /vertex|value/);
   const a = await inputsHash({ ext: 'e', version: '1', analysis: 'a', setup: { x: 1, y: [2] }, bodies: [] }), b = await inputsHash({ ext: 'e', version: '1', analysis: 'a', setup: { y: [2], x: 1 }, bodies: [] });
   assert.equal(a, b, 'key order does not matter');

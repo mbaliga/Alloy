@@ -11,7 +11,7 @@ import { fromModel, sideWord } from '../../../packages/core/src/sides.js';
 import { unusedText } from './result.js';
 import { rowLabel, fmtWatts } from '../../../packages/core/src/labels.js';
 
-const BY_ID = { 'thermal-estimate': 'heat', 'thermal-3d': 'heat3d', airflow: 'airflow', structural: 'strength', fatigue: 'fatigue', modal: 'modes', shock: 'shock', 'joint-creep': 'joints' };
+const BY_ID = { 'thermal-estimate': 'heat', 'thermal-3d': 'heat3d', airflow: 'airflow', structural: 'strength', fatigue: 'fatigue', modal: 'modes', shock: 'shock', 'joint-creep': 'joints', 'print-cost': 'cost' };
 export const analysisKind = (idOrExt) => { const s = String(idOrExt || ''); const k = s.split('/').pop().split('.').pop(); return BY_ID[s] || BY_ID[k] || BY_ID[s.split('/').pop()] || null; };
 
 const rowOf = (r, m) => { const x = ((r && r.summary) || []).find((s) => s.metric === m); return x && Number.isFinite(x.value) ? x.value : null; };
@@ -256,13 +256,27 @@ function shockVerdict({ result: r }) {
 }
 /** Joint creep: does every screwed joint keep its grip. */
 function jointsVerdict({ result: r, setup }) {
-  const flags = r.flags || [], none = flags.some((f) => f.id === 'joints:none'), w = worstFlag(r), g = gapOf(r), nameOf = (f) => { const id = (/^joint:([^:]+):/.exec(f.id || '') || [])[1], j = ((setup && setup.joints) || []).find((x) => x.id === id); return j && j.name ? `"${j.name}"` : id || 'A joint'; };
+  const flags = r.flags || [], none = flags.some((f) => f.id === 'joints:none'), w = worstFlag(r, (f) => f.severity === 'high') || worstFlag(r), g = gapOf(r), nameOf = (f) => { const id = (/^joint:([^:]+):/.exec(f.id || '') || [])[1], j = ((setup && setup.joints) || []).find((x) => x.id === id); return j && j.name ? `"${j.name}"` : id || 'A joint'; };
   if (none) return { level: 'info', headline: 'There are no joints to check yet.', text: 'There are no joints to check yet. Add one under Analyze > Joints.' };
   if (!w) return { level: 'warn', headline: 'Joints: cannot say whether they hold.', text: `Joints: cannot say whether they hold. ${g ? sentence(g.why) : ''}`.trim() };
-  const does = { preload_loss: 'loses the grip it needs', self_loosening: 'can work loose', creep: 'loses its grip as the plastic gives way over time', thermal_cycling: 'strains its screw when hot' }[w.mechanism] || 'is at risk', lv = riskLevel(w);
-  const head = lv === 'bad' ? `${nameOf(w)} ${does} (margin ${times(w.margin)}, below 1 is a failure).` : lv === 'warn' ? `${nameOf(w)} holds with little to spare (margin ${times(w.margin)}).` : flags.some((f) => f.id === 'duty:missing') ? 'Every joint grips when it is new. How it ages is not known: set a duty profile.' : `Every joint keeps its grip for the life that is set (smallest margin ${times(w.margin)}), by this estimate.`;
+  const crush = /:bearing/.test(w.id || ''); // the head, not the grip
+  const does = crush ? 'presses too hard on the plastic under its head' : { preload_loss: 'loses the grip it needs', self_loosening: 'can work loose', creep: 'loses its grip as the plastic gives way over time', thermal_cycling: 'strains its screw when hot' }[w.mechanism] || 'is at risk', lv = riskLevel(w);
+  const head = lv === 'bad' ? `${nameOf(w)} ${does} (margin ${times(w.margin)}, below 1 is a failure).` : lv === 'warn' ? (w.margin < 1 ? `${nameOf(w)} may not hold (margin ${times(w.margin)}, below 1 is a failure).` : `${nameOf(w)} holds with little to spare (margin ${times(w.margin)}).`) : flags.some((f) => f.id === 'duty:missing') ? 'Every joint grips when it is new. How it ages is not known: set a duty profile.' : `Every joint keeps its grip for the life that is set (smallest margin ${times(w.margin)}), by this estimate.`;
   const low = flags.filter((f) => f.mechanism !== 'data_gap').every((f) => f.confidence === 'low');
   return { level: lv || (/not known/.test(head) ? 'info' : 'ok'), headline: head, text: `${head}${low ? ' Low confidence: typical or assumed data.' : ''}` };
+}
+
+/** "About 0.62 EUR and 2.4 h to print: 21 g of filament, 4 g of it supports." Good or bad only when the person set a limit; a price is nobody's failure. */
+function costVerdict(o) {
+  const r = o.result, cost = rowOf(r, 'print_cost'), h = rowOf(r, 'print_time'), g = rowOf(r, 'filament_g'), sup = rowOf(r, 'support_g');
+  if (cost === null || h === null || g === null) return { level: 'warn', label: 'Print cost', headline: 'No print cost came back.', text: 'No print cost came back.', notes: [], assumed: null };
+  const cur = ((r.summary || []).find((x) => x.metric === 'print_cost') || {}).unit || '', time = h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : `${+h.toFixed(1)} h`;
+  const maxC = lim(o.limits, 'print-cost', null), maxH = lim(o.limits, 'print-time', null), over = [];
+  if (maxC !== null && cost > maxC) over.push(`over your limit of ${sig(maxC)} ${cur}`);
+  if (maxH !== null && h > maxH) over.push(`longer than your limit of ${sig(maxH)} h`);
+  const head = `About ${cost < 100 ? cost.toFixed(2) : Math.round(cost)} ${cur} and ${time} to print`;
+  const text = `${head}${over.length ? `, ${over.join(' and ')}` : ''}: ${sig(g, 3)} g of filament${sup > 0.05 ? `, ${sig(sup)} g of it supports` : ', no supports'}.`;
+  return { level: over.length ? 'bad' : 'info', label: 'Print cost', headline: `${head}.`, text, notes: [], assumed: null };
 }
 
 /** The one sentence for a result. `id` is the analysis id ('thermal-estimate', 'thermal-3d', 'airflow', 'structural') or the package id. */
@@ -274,6 +288,7 @@ export function verdictFor(o) {
   else if (kind === 'airflow') v = leftOut('airflow', airflowVerdict(o), o.result);
   else if (kind === 'strength') v = leftOut('strength', strengthVerdict(o), o.result);
   else if (kind === 'fatigue') v = leftOut('fatigue', fatigueVerdict(o), o.result);
+  else if (kind === 'cost') v = costVerdict(o);
   else if (kind === 'modes' || kind === 'shock' || kind === 'joints') v = leftOut('other', { notes: [], assumed: null, ...(kind === 'modes' ? modesVerdict : kind === 'shock' ? shockVerdict : jointsVerdict)(o) }, o.result);
   else {
     const m = (o.result.summary || []).filter((s) => Number.isFinite(s.value)).slice(0, 3).map((s) => `${midText(rowLabel(o.id, s.metric, !!o.result.use))} ${sig(s.value, 3)}${s.unit ? ' ' + s.unit : ''}`).join(', ');

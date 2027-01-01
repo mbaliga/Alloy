@@ -59,6 +59,15 @@ for (const style of ['monolith', 'bullet', 'cell']) {
   });
 }
 
+test('a small wall still gets a full pattern: fewer, larger cells instead of none or a few stray ones', () => {
+  const small = { window: [-12, 12, 0, 5], nx: 10, ny: 3, seed: 11 }, many = 0.7 * 30;
+  const L = cellLayout(small); assert.ok(L.cells.length >= 4 && L.cells.length < many, `${L.cells.length} cells`);
+  assert.ok(L.cells.every((c) => c.area >= 4), 'no cell is smaller than the smallest one allowed');
+  assert.ok(Math.max(...L.cells.flatMap((c) => c.core.map((p) => p[0]))) > 6 && Math.min(...L.cells.flatMap((c) => c.core.map((p) => p[0]))) < -6, 'the cells reach both ends');
+  assert.deepEqual(cellLayout(small), L, 'the same every time');
+  const big = { window: [-41, 6, -1.6, 15.4], seed: 11 }; assert.ok(cellLayout(big).cells.length >= many, 'a wall with room keeps the grid asked for');
+});
+
 test('template: styles differ in shape (bullet is narrower at the front, cell removes material)', async () => {
   const vol = async (style) => { const r = await S.build(pcbEnclosureProject({ enclosure: { style } })); const v = r.bodies.find((b) => b.name === 'Shell').volume; S.dispose(r.id); return v; };
   const m = await vol('monolith'), b = await vol('bullet');

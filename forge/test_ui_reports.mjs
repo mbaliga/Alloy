@@ -45,7 +45,7 @@ async function template(page) {
   await page.waitForSelector('dialog.confirm[open]', { timeout: 5000 }).then(() => page.click('dialog.confirm [data-act=confirm]')).catch(() => {});
   await page.waitForFunction(() => { const A = window.__af; return A.S.result && A.S.result.bodies.some((b) => b.name === 'Shell') && A.S.result.bodies.some((b) => b.name === 'Cap'); }, null, { timeout: 300000 });
 }
-async function pick(page, kinds) { for (const k of ['thermal', 'thermal3d', 'structural', 'fatigue', 'airflow']) { const on = kinds.includes(k), box = page.locator(`#p-reports input[data-an=${k}]`); if ((await box.isChecked()) !== on) await box.click(); } }
+async function pick(page, kinds) { for (const k of ['thermal', 'thermal3d', 'structural', 'fatigue', 'cost', 'airflow']) { const on = kinds.includes(k), box = page.locator(`#p-reports input[data-an=${k}]`); if ((await box.isChecked()) !== on) await box.click(); } }
 async function runReport(page, timeout = 900000) {
   await page.click('#rp-run');
   await page.waitForSelector('#rp-progress', { timeout: 20000 }).catch(() => {});
@@ -77,7 +77,7 @@ if (!ONLY || ONLY === 'template') {
   assert.equal(await page.evaluate(() => document.body.dataset.page), 'reports');
   assert.equal(await page.getAttribute('#pt-reports', 'aria-selected'), 'true');
   assert.equal(await page.locator('#rp-subj-shell').getAttribute('aria-pressed'), 'true'); assert.equal(await page.locator('#rp-subj-case').count(), 0, 'no original case in the template');
-  assert.deepEqual(await page.$$eval('#p-reports input[data-an]', (b) => b.map((x) => [x.dataset.an, x.checked])), [['thermal', true], ['thermal3d', true], ['structural', true], ['fatigue', true], ['airflow', false]], 'airflow off by default');
+  assert.deepEqual(await page.$$eval('#p-reports input[data-an]', (b) => b.map((x) => [x.dataset.an, x.checked])), [['thermal', true], ['thermal3d', true], ['structural', true], ['fatigue', true], ['cost', true], ['airflow', false]], 'airflow off by default');
   assert.ok(await page.evaluate(() => [...document.querySelectorAll('#p-reports .rp-an .eta')].every((e) => /s|min/.test(e.textContent))), 'a time estimate on each analysis');
   await pick(page, ['thermal', 'structural']);
   const t0 = Date.now(); await runReport(page);
@@ -120,10 +120,10 @@ if (!ONLY || ONLY === 'defaults') {
     assert.equal(await page.locator('#an-error').count(), 0, k + ': no error');
   }
   await page.click('#pt-reports');
-  assert.deepEqual(await page.$$eval('#p-reports input[data-an]', (b) => b.filter((x) => x.checked).map((x) => x.dataset.an)), ['thermal', 'thermal3d', 'structural', 'fatigue'], 'the default picks');
+  assert.deepEqual(await page.$$eval('#p-reports input[data-an]', (b) => b.filter((x) => x.checked).map((x) => x.dataset.an)), ['thermal', 'thermal3d', 'structural', 'fatigue', 'cost'], 'the default picks');
   await runReport(page);
   const shown = await page.$$eval('#rp-analyses [data-analysis]', (d) => d.map((x) => x.dataset.analysis.split('/')[1]));
-  assert.deepEqual(shown.sort(), ['fatigue', 'structural', 'thermal-3d', 'thermal-estimate'], 'four results on the page');
+  assert.deepEqual(shown.sort(), ['fatigue', 'print-cost', 'structural', 'thermal-3d', 'thermal-estimate'], 'five results on the page');
   const { html } = await exports(page, 'defaults');
   assert.match(html, /data-analysis="[^"]*\/fatigue"/, 'the Fatigue result is in the export');
   assert.doesNotMatch(html, /NOT RUN/, 'no NOT RUN row next to the results');

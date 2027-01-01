@@ -1,11 +1,11 @@
 {
   "id": "xyz.mdhv.structural",
-  "name": "Structural",
-  "version": "0.1.0",
+  "name": "Strength",
+  "version": "0.1.1",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",
-  "description": "Linear elastic stress and deflection on a voxel grid, with drop and recoil presets. An estimate.",
+  "description": "Stress, bending and safety factor in 3D, for a drop, a recoil or your own loads. Colors the weak spots on the model. An estimate for comparing designs.",
   "main": "main.js",
   "permissions": [
     "doc.read",

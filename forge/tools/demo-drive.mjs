@@ -199,13 +199,13 @@ export async function driveScript(opts) {
   await press('#sc-example'); await page.waitForFunction(() => Object.keys(window.__af.S.project.assets).length === 1, null, { timeout: 30000 }); await settle(800); await ready(); await harvest('1 example');
   if (!(await page.evaluate(() => document.querySelector('#startcard').hidden))) bad('the start card is still there after the example loaded');
   if (phone) {
-    // "tap Model to see 'Assembly: Raspberry Pi Zero 2 W' and '6 solids'; the line is then a short chip in the hint row: tap it once (the hint row folds away and the line takes its own row), tap again to shorten it"
+    // "tap Model to see 'Assembly: Raspberry Pi Zero 2 W' and '10 solids'; the line is then a short chip in the hint row: tap it once (the hint row folds away and the line takes its own row), tap again to shorten it"
     const chip = () => page.evaluate(() => { const e = document.querySelector('#nokey'), t = e && e.querySelector('.nk-t'), rp = document.querySelector('#reply'); if (!e || e.hidden || !t) return null; const r = t.getBoundingClientRect(); return { inrow: e.classList.contains('inrow') && !!e.closest('#reply') && !rp.hidden && rp.dataset.passive === '1', xp: e.classList.contains('xp'), x: r.left + r.width / 2, y: r.top + r.height / 2, hit: (() => { const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!h && !!h.closest('#nokey'); })() }; });
     const c0 = await chip(); // null when step 0's Done already put the line away (the script's order); test_ui_newproject checks a fresh load
     await press('#pt-design'); await settle(600); await harvest('1 example sheet');
     const lay = await page.evaluate(() => document.querySelector('#p-layers').textContent);
     if (!/Assembly: Raspberry Pi Zero 2 W/.test(lay)) bad('phone: Model does not show the example\'s "Assembly: Raspberry Pi Zero 2 W"');
-    if (!/6 solids/i.test(lay)) bad('phone: Model does not show the example\'s "6 solids"');
+    if (!/10 solids/i.test(lay)) bad('phone: Model does not show the example\'s "10 solids"');
     const c1 = c0 && await chip(); if (c0 && (!c1 || !c1.inrow || !c1.hit)) bad('phone: after tapping Model the no-key line is not a short chip in the hint row: ' + JSON.stringify(c1));
     await press('#pt-design'); await settle(400);
     const c2 = c0 && await chip(); if (!c0) { /* the line was put away in step 0 */ } else if (!c2 || !c2.inrow || !c2.hit) bad('phone: after closing the sheet the no-key chip is not back in the hint row: ' + JSON.stringify(c2));

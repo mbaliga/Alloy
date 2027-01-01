@@ -61,7 +61,7 @@ test('library: the package installs as a plugin, carries all eight kinds of part
     assert.ok(e.source.length > 20 && !/https?:/.test(e.source), `${e.id} names the kind of source in words, no link`);
   }
   const files = fs.readdirSync('examples/ext/component-library').sort();
-  assert.deepEqual(files, ['alloy-extension.json', 'main.js'], 'no third-party files in the package');
+  assert.deepEqual(files, ['alloy-extension.json', 'icon.svg', 'main.js'], 'no third-party files in the package');
 });
 
 test('library: every entry makes a sane requirement in words, with the numbers from the entry', () => {

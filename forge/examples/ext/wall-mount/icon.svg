@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 550 550">
+  <defs><clipPath id="cell"><path transform="translate(-24.15 -6) scale(9.87)" d="M39.33 2.49Q53.65 6.91 57.16 21.30T49.99 45.61T28.06 54.46T8.62 43.75T3.46 21.73T15.75 3.72T39.33 2.49Z"/></clipPath></defs>
+  <g clip-path="url(#cell)">
+    <rect width="550" height="550" fill="#C9E4C5"/>
+    <path fill-rule="evenodd" d="M150 108H400A42 42 0 0 1 442 150V400A42 42 0 0 1 400 442H150A42 42 0 0 1 108 400V150A42 42 0 0 1 150 108ZM247 262V368A28 28 0 0 0 303 368V262A60 60 0 1 0 247 262Z" fill="#1E6B2A"/>
+  </g>
+</svg>

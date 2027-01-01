@@ -185,6 +185,7 @@ function measure(project, build, final) {
     const body = f.body && f.body !== '*' ? f.body : (enc && enc.body) || 'Shell';
     if (enc && !walls.includes(body)) continue; // with an enclosure feature the shell is its body (and its lid); cuts in other bodies are not its vents
     if (f.type === 'box' && !/vent|grille|louver|slot|air/i.test(f.name || '')) { out.skipped.push(`${f.name}: a box cut is read as a window or a port; put "vent" in its name to count it`); continue; }
+    if (/\b(?:cable|wire) hole\b/i.test(f.name || '') && !/vent/i.test(f.name)) { out.skipped.push(`${f.name}: the ${/cable/i.test(f.name) ? 'cable' : 'wire'} fills it, so no air is counted through it; put "vent" in its name to count it`); continue; }
     const shell = shellBox(project, build, body); if (!shell) { out.skipped.push(`${f.name}: the shell's size is not known yet`); continue; }
     out.shell = out.shell || shell;
     const wall = enc ? safe(() => sc.ev(enc.wall), 1.6) : 1.2;

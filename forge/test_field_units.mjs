@@ -65,7 +65,7 @@ test('fields of a package\'s own type: the tip says the unit; every bundled one 
   let n = 0;
   for (const d of fs.readdirSync('examples/ext', { withFileTypes: true })) if (d.isDirectory()) {
     const m = JSON.parse(fs.readFileSync(`examples/ext/${d.name}/alloy-extension.json`, 'utf8')), defs = (m.contributes || {}).featureTypes || []; if (!defs.length) continue;
-    registerExtTypes(m.id, defs); for (const x of defs) for (const fd of typeDef(`${m.id}/${x.id}`).fields) if (['num', 'vec3'].includes(fd.kind)) { n++; assert.equal(fd.unit, fd.k === 'tilt' ? 'deg' : 'mm', `${m.id} ${fd.k}`); } unregisterExtTypes(m.id);
+    registerExtTypes(m.id, defs); for (const x of defs) for (const fd of typeDef(`${m.id}/${x.id}`).fields) if (['num', 'vec3'].includes(fd.kind)) { n++; assert.equal(fd.unit, fd.k === 'tilt' ? 'deg' : fd.k === 'count' ? '' : 'mm', `${m.id} ${fd.k}`); } unregisterExtTypes(m.id);
   }
   assert.ok(n >= 12);
 });

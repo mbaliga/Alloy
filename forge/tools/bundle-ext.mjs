@@ -1,7 +1,7 @@
 // Builds a package's main.js from the shared voxel core and the package's own source, because a package Worker loads ONE file:
-//   node tools/bundle-ext.mjs            writes examples/ext/{thermal-3d,structural,airflow,runner}/main.js   (npm run build:ext)
+//   node tools/bundle-ext.mjs            writes examples/ext/<package>/main.js for every entry of TARGETS   (npm run build:ext)
 //   node tools/bundle-ext.mjs --check    exits 1 if a committed main.js is stale (run by test_thermal3d.mjs and test_structural.mjs)
-// The core files have no imports between them; `export ` is stripped so everything lands in the package function's scope.
+// The voxel core files have no imports between them; `export ` is stripped so everything lands in the package function's scope.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +10,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CORE = ['correlations.js', 'grid.js', 'cg.js', 'gpu.js'];
 const CORE_STRUCTURAL = ['grid.js', 'cg.js', 'elastic.js', 'gpu-elastic.js'];
 const CORE_AIRFLOW = ['grid.js', 'lbm.js', 'gpu-lbm.js'];
-const strip = (s) => s.replace(/^export (async function|function\*|function|const|let|class)/gm, '$1');
+const strip = (s) => s.replace(/^import \{[^}]*\} from '\.\/[\w-]+\.js';\n/gm, '').replace(/^export (async function|function\*|function|const|let|class)/gm, '$1'); // a file from the same folder is bundled before the one that imports it
 
 // Files outside voxel-core that a package bundles: shared by the Runner server and the Forge client (one parser for both sides).
 const VENT_SHARED = ['analysis/shared/vent-account.js'];
@@ -23,6 +23,7 @@ export const TARGETS = {
   'structural': { src: 'analysis/structural/package-main.js', out: 'examples/ext/structural/main.js', core: CORE_STRUCTURAL },
   'airflow': { src: 'analysis/airflow/package-main.js', out: 'examples/ext/airflow/main.js', core: CORE_AIRFLOW, extra: VENT_SHARED },
   'thermal-estimate': { src: 'analysis/thermal-estimate/package-main.js', out: 'examples/ext/thermal-estimate/main.js', core: [], extra: [...VENT_SHARED, ...USE_SHARED] },
+  'print-cost': { src: 'analysis/print-cost/package-main.js', out: 'examples/ext/print-cost/main.js', core: [], extra: ['../packages/core/src/sides.js', '../packages/core/src/print-orient.js', 'analysis/shared/print-orient.js'] },
   'runner': { src: 'analysis/runner/package-main.js', out: 'examples/ext/runner/main.js', core: [], extra: RUNNER_SHARED },
   // A6b: the joint model of the A6a package (everything above its end-of-library marker) plus the fatigue code
   'fatigue': { src: 'analysis/fatigue/package-main.js', out: 'examples/ext/fatigue/main.js', core: [], lib: 'examples/ext/joint-creep/main.js', extra: NAME_SHARED },

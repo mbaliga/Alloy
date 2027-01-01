@@ -1,11 +1,11 @@
 {
   "id": "xyz.mdhv.thermal-estimate",
-  "name": "Thermal estimate",
-  "version": "0.1.0",
+  "name": "Heat",
+  "version": "0.1.1",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",
-  "description": "A steady-state thermal resistance network for hand-held enclosures. An estimate, not a simulation; assumptions are listed in every result.",
+  "description": "How hot the board, the air inside and the outside of the case get, in a few seconds. Sizes the vents too. Every result lists what it assumed. An estimate.",
   "main": "main.js",
   "permissions": ["doc.read", "geometry.read", "storage", "agent.tools"],
   "contributes": {

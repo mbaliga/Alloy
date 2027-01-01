@@ -44,7 +44,7 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
       for (const j of P.joints || []) for (const f of res.fields) if (f.kind === 'voxel' && f.grid) { const v = probeVoxel({ data: f.data, grid: f.grid }, j.where); if (v !== null) probes.push({ joint: j.id, field: f.name, value: +v.toFixed(3), unit: f.unit }); }
       // with `upstreamFields: true` in the manifest the surface fields come too (one Float32Array per body vertex, the body's own order): the fatigue
       // analysis (A6b) reads the stress and temperature of the results it builds on. `hash` is the upstream result's inputs hash, so the answer changes with it.
-      const fields = item.upstreamFields ? res.fields.filter((f) => f.kind === 'surface').map((f) => ({ name: f.name, unit: f.unit, body: f.body, data: f.data })) : undefined;
+      const fields = item.upstreamFields ? res.fields.filter((f) => f.kind === 'surface' && f.per !== 'triangle').map((f) => ({ name: f.name, unit: f.unit, body: f.body, data: f.data })) : undefined;
       // load blocks (A6c vibration): each names a surface field of the upstream result; the analysis gets { id, label, cycles, amplitude: { [body]: Float32Array } } with the field times the block's scale
       const blocks = item.upstreamFields && (res.blocks || []).length ? res.blocks.map((b) => ({ id: b.id, label: b.label, cycles: b.cycles, amplitude: Object.fromEntries(res.fields.filter((f) => f.kind === 'surface' && f.name === `${b.field}:${f.body}`).map((f) => [f.body, Float32Array.from(f.data, (v) => v * b.scale)])) })) : null;
       out[id] = { validity: res.validity, hash: res.inputsHash, ...(res.unused ? { unused: res.unused } : {}), summary: res.summary.map((r) => ({ metric: r.metric, value: r.value, unit: r.unit })), probes, ...(fields ? { fields } : {}), ...(blocks ? { blocks } : {}) };
@@ -87,7 +87,7 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
     const raw = await host.invoke(pkg, 'analysis', analysisId, input, { signal, onProgress, timeoutMs });
     const res = finalizeResult(raw, { id: key, version: pkg.manifest.version, inputsHash: hash, unused: [...(input.setup.unused || []).filter((u) => analysisId !== 'airflow' || ((raw && raw.summary) || []).some((s) => s.metric === 'max_air_temperature_rise')), // forced air reads no heat
       ...Object.values(input.upstream || {}).flatMap((u) => u.unused || [])], warnings: [...assumedFor(analysisId, input.setup.assumed).map((a) => `ASSUMED: ${a.text}`), ...input.setup.warnings] });
-    validateResult(res, Object.fromEntries(input.bodies.map((b) => [b.name, b.positions.length / 3])));
+    validateResult(res, Object.fromEntries(input.bodies.map((b) => [b.name, { vertices: b.positions.length / 3, triangles: b.indices.length / 3 }])));
     await cache.put(hash, res);
     return { ...res, cached: false, seconds: (Date.now() - t0) / 1000 };
   }

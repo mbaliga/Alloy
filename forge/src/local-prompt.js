@@ -126,7 +126,7 @@ function clamshellNote(project, asm, o) {
   } catch (e) { return ''; }
 }
 
-/** localPlan(text, project, { bodies }) -> { ops, run, say, understood }. `bodies`: the built ones, for questions about weight and size. `run` is 'thermal' | 'thermal3d' | 'airflow' | 'structural' | null. */
+/** localPlan(text, project, { bodies }) -> { ops, run, say, understood }. `bodies`: the built ones, for questions about weight and size. `run` is 'thermal' | 'thermal3d' | 'airflow' | 'structural' | 'cost' | null. */
 export function localPlan(text0, project, ctx = {}) { return ctx.nested ? planText(text0, project, ctx) : plainPlan(planText(text0, project, ctx)); } // src/plain-reply.js
 function planText(text0, project, ctx) {
   const num = sentenceNumbers(text0); if (num.ask) return { ops: [], run: null, say: `${num.ask} Nothing changed.${RULED}`, understood: true };
@@ -155,7 +155,7 @@ function planAll(text, project, ctx = {}) {
   const ops = r.understood ? [...r.ops] : [];
   const needsEnc = pt.ops.some((o) => o.op === 'apply_template' || o.op === 'apply_style');
   if (needsEnc && !enc && !ops.some((o) => o.op === 'design_enclosure')) {
-    if (!asm) return { ops: [], run: null, say: `${pt.said.join(', ')} goes on an enclosure: import a board first (Import, PCB assembly).${RULED}`, understood: true };
+    if (!asm) return { ops: [], run: null, say: `${pt.said.join(', ').replace(/^./, (c) => c.toUpperCase())} goes on an enclosure: import a board first (Import, PCB assembly).${RULED}`, understood: true };
     ops.push({ op: 'design_enclosure', asset: asm });
   }
   ops.push(...pt.ops);
@@ -187,6 +187,9 @@ function keptNote(project, asm, o, typed = { wall: true, clearance: true }) {
   } catch (e) { return ''; }
 }
 const quoted = (l) => l.map((x) => `"${x}"`).join(', ');
+
+// "how much will this cost to print", "print time", "how much filament": the Print cost analysis
+const COST_WORDS = /\b(?:print(?:ing)?\s+(?:costs?|price|times?)|(?:costs?|price|how long|how much|time)\b[^.;]*\b(?:to\s+)?(?:3d[- ]?)?print(?:ing)?|how much (?:filament|plastic)|filament (?:cost|use|needed|weight))\b/;
 
 // ───────── a sentence can hold several requests: each is read by itself, on the design the ones before it left
 const TOOL = /\b(?:sketch|draw|extrude|revolve|lathe|loft|sweep|hollow|combine|union|merge|subtract|intersect|mirror|array|align|stack)\b|^pattern (?:the|it|this)\b|^(?:round|fillet|chamfer|bevel)\b/i, OWN = /^(?:please\s+)?(?:delete|remove|get rid of|discard|scrap|take|turn off|switch off|leave out|skip|ignore|omit|rename|move|nudge|shift|hide|show|unhide|engrave|emboss|write|label|tag|mark|close|open|seal|reopen|restore|add an? (?:button|light))\b/i, WATTS = /^(?:the |my )?[\w -]+? (?:draws?|uses?|consumes?|dissipates?|gives? off)\s+(?:about )?[\d.]+\s*(?:mw|w|watts?|milliwatts?)\b/i;
@@ -283,7 +286,7 @@ function readPlan(text, project, sen, ctx) {
     for (let k = 0; k < 2 && now; k++) { const g = readGap(t, cs ? cs.clearance : null, base); if (!g) break; t = g.rest; if (g.no) early.push(g.no); else if (g.gap != null) { clr = g.gap; whole = true; } else after.push(g); }
   }
   const dr0 = base ? planDirect(t, base, { bodies: ctx.bodies, focus: focusOf, question: sen.question, fresh: !!design0 }) : null;
-  if (dr0 && dr0.answer) return { ops: [], run: null, say: dr0.answer + RULED, understood: true };
+  if (dr0 && dr0.answer) return { ops: [], run: dr0.run || null, say: dr0.answer + RULED, understood: true };
   let dr = dr0; const asSaid = t; if (dr) t = ` ${dr.rest} `;
   const apart = cs || design0 ? setAside(t) : { rest: t, away: [] }; t = apart.rest; // "a thicker lid", "bigger screws": said of one thing, so never done to the whole case
   early.push(...apart.away.map((x) => x.why).filter(Boolean));
@@ -301,7 +304,8 @@ function readPlan(text, project, sen, ctx) {
   const wantsDesign = !sen.question && (rc.words || (cs ? again : (baseWords && !onto) || !!design0) || lever || hasNeg);
   const negOnly = !design0 && !rc.words && !(cs ? again : baseWords) && !lever;
   const adding = has(t, /^\s*(?:add|put|attach|install|include|fit|mount|build|i (?:want|need)|give (?:it|me))\b/) && !has(t, /\b(?:run|analy[sz]e|simulate|check|test)\b/); // "add a fan" asks for a part, not for an analysis
-  const wantsRun = !adding && has(t, /\b(analy[sz]e|analysis|simulate|run|check|test|how hot|heat|thermal|temperature|hot|airflow|air flow|flow|fan|strength|structural|stress|drop|overheat\w*)\b/) || sen.question && has(t, /\b(?:strong|survive|break|hold|stiff|vents?|ventilation)\b/); // a word about the vents is a wish about them, not a run
+  const wantsCost = !adding && has(t, COST_WORDS); // a price is an answer, not a wish about the case
+  const wantsRun = wantsCost || !adding && has(t, /\b(analy[sz]e|analysis|simulate|run|check|test|how hot|heat|thermal|temperature|hot|airflow|air flow|flow|fan|strength|structural|stress|drop|overheat\w*)\b/) || sen.question && has(t, /\b(?:strong|survive|break|hold|stiff|vents?|ventilation)\b/); // a word about the vents is a wish about them, not a run
   let made = null; // the design as this sentence leaves it, for what is set on top of it
   if (asm && wantsDesign && !has(t, /^\s*(run|analy[sz]e|how hot)/)) {
     const o = { op: 'design_enclosure', asset: asm }; if (shaped) t = t.replace(SHAPED, noThing); if (rc.words) use(SIZE_WORDS); if (thinWalls) use(THIN);
@@ -424,8 +428,9 @@ function readPlan(text, project, sen, ctx) {
   const fan = num(t, /(\d+(?:\.\d+)?)\s*m\/s/);
   if (fan != null && fan >= 0 && fan <= 100) { use(/\b(?:air|wind|airflow|fan|airspeed|speed)\b/); ops.push({ op: 'set_ambient', ambient: { airspeed_ms: fan } }); said.push(`${fan} m/s air`); }
 
-  if (wantsRun && (!ops.some((o) => o.op === 'design_enclosure') || has(t, /\b(then|and then|and run|and analy[sz]e|and check|run|analy[sz]e|how hot)\b/))) {
+  if (wantsRun && (!ops.some((o) => o.op === 'design_enclosure') || has(t, /\b(then|and then|and run|and analy[sz]e|and check|run|analy[sz]e|how hot)\b/) || wantsCost)) {
     if (dr && dr.run) run = dr.run;
+    else if (wantsCost) { use(COST_WORDS); run = 'cost'; }
     else if (has(t, /\b(3d heat|thermal 3d|heat 3d|voxel)\b/)) run = 'thermal3d';
     else if (has(t, /\b(airflow|air flow|flow|vents?|fan|convection|cfd)\b/)) run = 'airflow';
     else if (has(t, /\b(strength|structural|stress|drop|load|stiff\w*)\b/) || sen.question && has(t, /\b(?:strong|survive|break|hold)\b/)) run = 'structural';
@@ -455,7 +460,7 @@ function readPlan(text, project, sen, ctx) {
   } else if (floorMsg && !ops.length && !run) msg = floorMsg + RULED;
   else {
     const des = ops.some((o) => o.op === 'design_enclosure'), list = said.join(', ');
-    msg = (floorMsg ? floorMsg + ' ' : '') + (des && !list && dr && dr.ops.some((o) => o.op === 'design_enclosure') ? '' : des ? `Designed a fitted enclosure (${list || 'default settings'}).` : (dr && dr.said.length) || later.length ? `Done: ${list}.` : said.length ? `Set ${list}.` : '') + (run ? ` Running the ${run === 'thermal3d' ? 'heat 3D' : run === 'thermal' ? 'heat' : run} analysis.` : ''); msg = msg.trim() + RULED;
+    msg = (floorMsg ? floorMsg + ' ' : '') + (des && !list && dr && dr.ops.some((o) => o.op === 'design_enclosure') ? '' : des ? `Designed a fitted enclosure (${list || 'default settings'}).` : (dr && dr.said.length) || later.length ? `Done: ${list}.` : said.length ? `Set ${list}.` : '') + (run ? ` Running the ${run === 'thermal3d' ? 'heat 3D' : run === 'thermal' ? 'heat' : run === 'cost' ? 'print cost' : run} analysis.` : ''); msg = msg.trim() + RULED;
     if (!ops.length && !run) msg = (floorMsg ? floorMsg : said.length ? `Nothing to change: ${list}.` : 'Nothing changed.') + RULED;
   }
   if (understood) {

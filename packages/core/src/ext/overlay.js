@@ -21,6 +21,13 @@ export function rangeOf(ov) {
   if (!Number.isFinite(lo)) return [0, 1];
   return hi > lo ? [lo, hi] : [lo - 0.5, hi + 0.5];
 }
+/** Overlays of one group (the mode shape of every body) get one range; on its own range a body that hardly moves would look as if it moved most. Sets `range` on each { extId, ov }. */
+export function shareRanges(list) {
+  const of = new Map(), key = (o) => (o.ov.group ? `${o.extId}:${o.ov.group}` : null);
+  for (const o of list) { const [lo, hi] = rangeOf(o.ov), k = key(o), r = of.get(k); o.range = [lo, hi]; if (k) of.set(k, r ? [Math.min(r[0], lo), Math.max(r[1], hi)] : [lo, hi]); }
+  for (const o of list) if (key(o)) o.range = of.get(key(o));
+  return list;
+}
 
 /** RGB float array (3 per point) for an overlay's values. */
 export function colorsFor(ov, [lo, hi] = rangeOf(ov)) {
@@ -69,6 +76,13 @@ export function interpolateSurface(pos, idx, values, face, point) {
   if (Math.abs(den) < 1e-18) return values[a];
   const vb = (d11 * d20 - d01 * d21) / den, vc = (d00 * d21 - d01 * d20) / den, va = 1 - vb - vc;
   return va * values[a] + vb * values[b] + vc * values[c];
+}
+
+/** A mesh with one value per triangle, unrolled for drawing: each triangle gets its own three corners, all three with its value. */
+export function flatSurface(pos, idx, values) {
+  const positions = new Float32Array(idx.length * 3), out = new Float32Array(idx.length);
+  for (let i = 0; i < idx.length; i++) { const v = idx[i] * 3; positions[i * 3] = pos[v]; positions[i * 3 + 1] = pos[v + 1]; positions[i * 3 + 2] = pos[v + 2]; out[i] = values[(i / 3) | 0]; }
+  return { positions, values: out };
 }
 
 /** Value of a voxel field at a point (mm), or null outside the grid. Cell (i,j,k) covers origin + [i, i+1) h. Data order: i fastest, then j, then k. */

@@ -1,11 +1,11 @@
 {
   "id": "xyz.mdhv.desk-stand",
   "name": "Desk stand",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",
-  "description": "A template. Puts four round feet under the enclosure's base so it stands on a desk with air under it, or tilts it toward you with taller rear feet. Feet are placed clear of the bottom openings; with the foot size left blank (auto) it uses 8 mm feet, or the largest from 8 down to 4 mm that has a clear place, and says which.",
+  "description": "Four round feet under the case, so it stands on a desk with air below it. Taller rear feet tilt it toward you. The feet keep clear of the vents, and shrink from 8 mm to 4 mm where room is short.",
   "main": "main.js",
   "permissions": ["doc.ops", "checks"],
   "contributes": {

@@ -1,0 +1,56 @@
+{
+  "id": "xyz.mdhv.battery-bay",
+  "name": "Battery bay",
+  "version": "0.1.0",
+  "forgeApi": "^1.0",
+  "author": "Madhav Baliga",
+  "licence": "Alloy Paid Commercial Licence",
+  "description": "A holder under the case for one to four round cells: AAA, AA, CR123A, 18650 or 21700. They snap in from below. Slots take ordinary contact plates, and a hole takes the wires into the case.",
+  "main": "main.js",
+  "permissions": ["doc.ops", "checks"],
+  "contributes": {
+    "featureTypes": [
+      {
+        "id": "cell-bay", "label": "Battery bay", "icon": "⊟", "frame": "enclosure",
+        "desc": "A holder for round cells under the enclosure's base, with contact slots and a wire hole",
+        "fields": [
+          { "k": "cell", "kind": "enum", "opts": ["AAA", "AA", "CR123A", "18650", "18650-protected", "21700"], "def": "AA", "tip": "The cell. 18650-protected is the longer one with a protection circuit on its end" },
+          { "k": "count", "kind": "num", "def": "2", "tip": "How many cells lie side by side (1 to 4)" },
+          { "k": "wiring", "kind": "enum", "opts": ["series", "parallel"], "def": "series", "tip": "series = every second cell is turned round and the volts add up; parallel = all point the same way. Only the + and - marks change" },
+          { "k": "axis", "kind": "enum", "opts": ["auto", "x", "z"], "def": "auto", "tip": "Which way the cells lie under the case. auto = whichever stands out least" },
+          { "k": "contactRoom", "kind": "num", "def": "4", "tip": "Room for the two contacts and their spring beyond the cell's length (mm)" },
+          { "k": "arm", "kind": "num", "def": "1.6", "tip": "Thickness of the arms that hold a cell (mm); thinner bends more easily" }
+        ]
+      }
+    ],
+    "checks": [
+      { "id": "bay-cells", "label": "Cells and contacts fit (typical sizes)" },
+      { "id": "bay-grip", "label": "Arms bend within the material's strain (estimate)" },
+      { "id": "bay-fused", "label": "Bay is fused to the base and leaves the openings clear" }
+    ],
+    "templates": [
+      {
+        "id": "battery-bay", "label": "Battery bay", "kind": "mount", "featureType": "cell-bay",
+        "checks": ["bay-cells", "bay-grip", "bay-fused"],
+        "words": ["battery bay", "battery holder", "battery box", "battery compartment", "cell holder", "aa batteries", "aaa batteries", "aa cells", "aaa cells", "18650", "21700", "cr123a", "cr123"],
+        "options": [
+          { "words": ["aaa", "aaa batteries", "aaa cells"], "set": { "cell": "AAA" } },
+          { "words": ["18650", "18650 cells"], "set": { "cell": "18650" } },
+          { "words": ["protected"], "set": { "cell": "18650-protected" } },
+          { "words": ["21700", "21700 cells"], "set": { "cell": "21700" } },
+          { "words": ["cr123a", "cr123"], "set": { "cell": "CR123A" } },
+          { "words": ["one cell", "single cell", "1 cell", "one battery", "1 battery"], "set": { "count": 1 } },
+          { "words": ["two cells", "2 cells", "two batteries", "2 batteries", "two aa", "2 aa", "two aaa", "2 aaa", "two 18650", "2 18650"], "set": { "count": 2 } },
+          { "words": ["three cells", "3 cells", "three batteries", "3 batteries", "three aa", "3 aa", "three aaa", "3 aaa", "three 18650", "3 18650"], "set": { "count": 3 } },
+          { "words": ["four cells", "4 cells", "four batteries", "4 batteries", "four aa", "4 aa", "four aaa", "4 aaa", "four 18650", "4 18650"], "set": { "count": 4 } },
+          { "words": ["in parallel", "parallel"], "set": { "wiring": "parallel" } },
+          { "words": ["in series", "series"], "set": { "wiring": "series" } }
+        ],
+        "architectures": ["sleeve", "clamshell", "snap", "slide"],
+        "quality": "typical",
+        "source": "IEC 60086 outlines of AA, AAA and CR123A cells, and makers' data sheets for 18650 and 21700 cells: the largest diameter and length. Typical values, not one maker's drawing.",
+        "ai": "A holder for round cells under the case; they snap in from below, with slots for contact plates and a wire hole. Fields: cell AAA|AA|CR123A|18650|18650-protected|21700, count 1 to 4, wiring series|parallel (turns the + and - marks), axis auto|x|z, contactRoom mm (spring room), arm mm. It adds height and can stand out past a small case. It has no fuse or charger: say so when lithium cells are asked for."
+      }
+    ]
+  }
+}

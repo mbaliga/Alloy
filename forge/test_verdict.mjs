@@ -2,6 +2,7 @@
 // (invalid, na) through the result model and the check rows. Pure, headless.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { shareRanges } from '../packages/core/src/ext/overlay.js';
 import { verdictFor, analysisKind, assumedPower } from './src/analysis/verdict.js';
 import { etaSeconds, etaText, autoQuality, loadHistory, remember } from './src/analysis/eta.js';
 import { finalizeResult, validateResult } from './src/analysis/result.js';
@@ -167,4 +168,10 @@ test('heat: the assumed-power words follow its basis (an imported file, the temp
   assert.match(v('file'), /\(the imported file has no power information\)/);
   assert.match(v('template'), /\(the template's board power is assumed\)/); assert.ok(!/file/.test(v('template')));
   assert.match(v(null), /\(nothing sets the board power\)/);
+});
+
+test('overlays of one group share one color scale, others keep their own', () => {
+  const o = (values, group, extId = 'a') => ({ extId, ov: { kind: 'surface', values: Float32Array.from(values), group } });
+  const [shell, cap, alone, other] = shareRanges([o([0, 0.98], 'm1'), o([0.01, 0.03], 'm1'), o([5, 9], null), o([2, 3], 'm1', 'b')]);
+  assert.deepEqual(shell.range, cap.range); assert.ok(Math.abs(cap.range[1] - 0.98) < 1e-6 && cap.range[0] === 0); assert.deepEqual(alone.range, [5, 9]); assert.deepEqual(other.range, [2, 3]);
 });

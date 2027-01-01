@@ -169,7 +169,7 @@ export function enclosureFrame(P) {
     let box; try { box = c.box.map((v) => coord(v, ref)); } catch (_) { continue; }
     const part = String(c.name || '').replace(/^port:\s*/, ''), pt = partTypeOf(P.pcb, part);
     const path = pt && pt.req && fin(pt.req.path) ? pt.req.path : PLUG_PATH;
-    open.push({ name: c.name || 'opening', kind: /^port:/.test(c.name || '') ? 'port' : 'cutout', box: grow(box, path) });
+    open.push({ name: c.name || 'opening', kind: /^port:/.test(c.name || '') ? 'port' : 'cutout', ...(pt && pt.kind ? { part: pt.kind } : {}), box: grow(box, path) });
   }
   const body = f.body || 'Shell';
   for (const g of cutBoxes(P)) {
@@ -187,6 +187,8 @@ export function enclosureFrame(P) {
       }
     } catch (_) { /* no plan: nothing more to keep open */ }
   }
+  // what is in the case, as boxes: a mount that lets something in through a wall (a cable) must miss them
+  const inside = ((P.pcb && P.pcb.components) || []).filter((c) => Array.isArray(c.box) && c.box.length === 6 && c.box.every(fin)).map((c) => ({ name: c.name || 'part', kind: c.role === 'board' ? 'board' : 'part', box: c.box.map(r2) }));
   let material = null;
   try { const m = snapStrainOf(P, body); material = { name: m.material.name, allowableStrain: m.value, quality: m.quality, assumed: !!m.assumed }; } catch (_) { material = null; }
   return {
@@ -194,7 +196,7 @@ export function enclosureFrame(P) {
     outer: { min: outer.min.map(r2), max: outer.max.map(r2) }, zc: r2(zc), hb: r2(hbMax), rb: r2(rb), rt: r2(rt), baseTop: r2(baseTop),
     bottom: { y: r2(ybMin), x: [r2(xa), r2(xb)], z: [r2(zc - (hbMax - rb)), r2(zc + (hbMax - rb))] },
     side: { y: [r2(ybMin + rb), r2(Math.min(ytMax - rt, baseTop))], x: [r2(xa), r2(xb)] },
-    open, material,
+    open, inside, material,
   };
 }
 
@@ -258,8 +260,9 @@ export function templateOp(P, op, h) {
     if (h.featureLocked(P, f)) throw new Error(`"${f.name}" is locked by the user — cannot change its style`);
     const body = f.body || 'Shell';
     if (p.color) h.guardBody(P, body, 'add');
+    let lid = f.capBody || 'Cap'; try { h.guardBody(P, lid, 'add'); } catch (_) { lid = null; } // a lid the person locked keeps its colour
     if (f.stylePack) restoreStyle(P, f); // a second pack replaces the first: start from what was there before any pack
-    const before = { fields: Object.fromEntries(Object.keys(STYLE_FIELDS).map((k) => [k, f[k] ?? null])), radii: radiiOf(f), color: (P.bodies && P.bodies[body] && P.bodies[body].color) || null };
+    const before = { fields: Object.fromEntries(Object.keys(STYLE_FIELDS).map((k) => [k, f[k] ?? null])), radii: radiiOf(f), color: (P.bodies && P.bodies[body] && P.bodies[body].color) || null, ...(p.color && lid ? { lid: { name: lid, color: (P.bodies && P.bodies[lid] && P.bodies[lid].color) || null } } : {}) };
     const values = { set: { ...(p.set || {}) }, radiusScale: p.radiusScale ?? null, color: p.color || null };
     const depthCap = f.spec && f.spec.compact && f.spec.compact.level > 0 && fin(f.spec.compact.textureDepth) ? f.spec.compact.textureDepth : null;
     for (const [k, v] of Object.entries(values.set)) {
@@ -268,7 +271,9 @@ export function templateOp(P, op, h) {
       f[k] = STYLE_FIELDS[k].kind === 'num' ? String(val) : val;
     }
     if (values.radiusScale != null) scaleRadii(f, values.radiusScale);
-    if (values.color) { P.bodies = P.bodies || {}; P.bodies[body] = { ...(P.bodies[body] || {}), color: values.color }; }
+    if (values.radiusScale > 1 && archOf(f) === 'snap') log.push('the corners stay as they were: fuller ones would touch the snap hooks');
+    if (values.radiusScale > 1 && archOf(f) === 'slide') log.push('the top corners stay as they were: the rails of the lid need them; the bottom ones are fuller');
+    if (values.color) { P.bodies = P.bodies || {}; for (const n of [body, lid]) if (n) P.bodies[n] = { ...(P.bodies[n] || {}), color: values.color }; }
     f.stylePack = { ext: p.ext, id: p.id, label: p.label, name: p.extName, version: p.extVersion, values, ...(p.rubric ? { rubric: p.rubric } : {}), before };
     log.unshift(`~ style pack "${p.label}" on "${f.name}": ${describeStyle(values)}`);
     return log;
@@ -294,13 +299,17 @@ function radiiOf(f) {
   for (const k of ['monolith', 'bullet']) if (Array.isArray(f.spec && f.spec.stations && f.spec.stations[k])) out[k] = f.spec.stations[k].map((r) => [r[5], r[6]]);
   return out;
 }
-/** Scale the corner radii, never below 0.4 mm nor past what the section can take. */
+/**
+ * Scale the corner radii, never below 0.4 mm nor past what the section can take. A fuller corner would run into the rails of a sliding lid
+ * (they need the top corners at 1 mm or less) or the hooks of a snap-fit, so there the corners that hold them grow no further than they are.
+ */
 function scaleRadii(f, s) {
+  const arch = archOf(f), sb = arch === 'snap' ? Math.min(s, 1) : s, st = arch === 'snap' || arch === 'slide' ? Math.min(s, 1) : s;
   for (const k of ['monolith', 'bullet']) {
     const tab = f.spec && f.spec.stations && f.spec.stations[k]; if (!Array.isArray(tab)) continue;
     for (const r of tab) {
       const lim = Math.max(0.4, Math.min(+r[1], +r[2], (+r[4] - +r[3]) / 2) - 0.2);
-      r[5] = r2(Math.max(0.4, Math.min(lim, +r[5] * s))); r[6] = r2(Math.max(0.4, Math.min(lim, +r[6] * s)));
+      r[5] = r2(Math.max(0.4, Math.min(lim, +r[5] * sb))); r[6] = r2(Math.max(0.4, Math.min(lim, +r[6] * st)));
     }
   }
 }
@@ -313,7 +322,7 @@ function restoreStyle(P, f) {
     if (Array.isArray(tab) && tab.length === list.length) tab.forEach((r, i) => { r[5] = list[i][0]; r[6] = list[i][1]; });
   }
   const body = f.body || 'Shell';
-  if (P.bodies && P.bodies[body]) { if (b.color) P.bodies[body].color = b.color; else delete P.bodies[body].color; }
+  for (const [n, c] of [[body, b.color], ...(b.lid ? [[b.lid.name, b.lid.color]] : [])]) if (P.bodies && P.bodies[n]) { if (c) P.bodies[n].color = c; else delete P.bodies[n].color; }
   delete f.stylePack;
 }
 

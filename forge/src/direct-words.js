@@ -135,7 +135,7 @@ function heatOf(t, pw, P) {
   return next || last ? { odd: next || last } : {};
 }
 /**
- * planDirect(text, project, { bodies, focus, question, fresh }) -> { ops, said: [..], notes: [..], run, rest } | null. `rest` is the text without what was read here (the design and analysis
+ * planDirect(text, project, { bodies, focus, question, fresh }) -> { ops, said: [..], notes: [..], run, rest } | { answer, run } | null. `rest` is the text without what was read here (the design and analysis
  * rules get it). bodies: the built bodies [{ name, volume, bbox }] for the questions; focus(text, focus): local-focus.js planFocus, for one opening and the vents. fresh: the case is made by this very sentence.
  */
 export function planDirect(text, P, { bodies = [], focus = null, question = false, fresh = false } = {}) {
@@ -145,9 +145,10 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
 
   if (question) {
     const tg = targets(t, P), bs = bodies.filter((b) => !b.ghost && (!tg.length || tg.includes(b.name)));
-    // how long a print takes, how much filament or money: Forge does not slice, so it says who knows and what it does know
+    // how long a print takes, how much filament or money: Forge does not slice, so Print cost estimates it, and with nothing built it says who knows
     if (/\bprint(?:ing|ed|er|s)?\b/.test(t) && /\b(?:how long|how quickly|how fast|how many (?:hours?|minutes?|days?)|time|hours?|minutes?|finish\w*|take|duration|cost|price)\b/.test(t) || /\bfilament\b|\b(?:how much|cost|price)\b.*\b(?:plastic|material|cost)\b/.test(t)) {
       const g = bs.reduce((a, b) => a + massOf(P, b.name, b.volume), 0), cm = bs.reduce((a, b) => a + (b.volume || 0), 0) / 1000, know = bs.length ? `The ${bs.length > 1 ? 'bodies hold' : 'body holds'} ${r1(cm)} cm³ of plastic, about ${g < 10 ? r1(g) : Math.round(g)} g printed solid (${densityText(P, bs.map((b) => b.name))}).` : 'Nothing is built yet, so there is no volume to give either.';
+      if (bs.length) return { answer: `An estimate: your slicer has the last word. ${know}`, run: 'cost' }; // the Print cost package works it out from the built bodies
       return { answer: `${/\bfilament\b|\b(?:cost|price|plastic|material)\b/.test(t) && !/\b(?:how long|time|hours?|minutes?)\b/.test(t) ? 'What a print really uses' : 'The print time'} comes from your slicer, for your printer, layers and infill. ${know}` };
     }
     if (/\b(?:weigh\w*|weight|heavy|mass|grams?)\b/.test(t)) {

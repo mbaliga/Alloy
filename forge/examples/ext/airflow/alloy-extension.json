@@ -1,11 +1,11 @@
 {
  "id": "xyz.mdhv.airflow",
  "name": "Airflow",
- "version": "0.3.0",
+ "version": "0.3.1",
  "forgeApi": "^1.0",
  "author": "Madhav Baliga",
  "licence": "Alloy Paid Commercial Licence",
- "description": "Airflow through your design: free stream or fans, flow per vent, dead zones. An estimate; natural convection is experimental.",
+ "description": "Shows how air moves through and around the design: the flow through each vent, still corners, and streamlines from a fan or a breeze. An estimate; natural convection is experimental.",
  "main": "main.js",
  "permissions": [
   "doc.read",
