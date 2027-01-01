@@ -16,12 +16,20 @@ on:
       - '.github/workflows/forge-browser-smoke*.mjs'
   pull_request:
   workflow_dispatch:
+    inputs:
+      pictures:
+        description: 'Only print pictures of every main screen in the log (page-pictures.mjs), and run nothing else'
+        type: boolean
+        default: false
+      picture_words:
+        description: 'With pictures: just the screens whose name holds these words, such as "phone dark, tablet"'
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: forge-${{ github.ref }}
+  group: forge-${{ github.ref }}${{ inputs.pictures && '-pictures' || '' }} # pictures and checks do not stop each other
   cancel-in-progress: true
 
 defaults:
@@ -31,6 +39,7 @@ defaults:
 jobs:
   # The tests take over 40 minutes on one slow runner, so they run in three shares side by side (forge/tools/test-share.mjs).
   headless-tests:
+    if: ${{ !inputs.pictures }}
     name: Headless tests (${{ matrix.share }} of 3)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -54,7 +63,7 @@ jobs:
   test-and-build:
     name: npm test and npm run build
     needs: headless-tests
-    if: always()
+    if: ${{ always() && !inputs.pictures }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -81,6 +90,7 @@ jobs:
 
   # On its own: on a slow runner the tests alone take 33 minutes, and the two together ran into the 40-minute limit.
   analysis-validation:
+    if: ${{ !inputs.pictures }}
     name: Analysis validation suite
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -97,6 +107,7 @@ jobs:
         run: npm run test:analysis
 
   browser-smoke:
+    if: ${{ !inputs.pictures }}
     name: Forge browser smoke
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -129,6 +140,7 @@ jobs:
   # Forge as an app on iPhone, iPad and Android: the engines those devices use (WebKit, Chromium) with their screens, touch and names.
   # Not the devices themselves: docs/APPS.md has the list to try by hand.
   devices:
+    if: ${{ !inputs.pictures }}
     name: Forge on phones and tablets (WebKit, Chromium)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -172,6 +184,7 @@ jobs:
   # The Alloy Runner (runner/): its tests use the real gmsh from Ubuntu's archive for meshing and a simulated solver for the protocol.
   # No Elmer is installed here, so the real-Elmer cases skip; they run in runner-elmer.yml ("Runner with real Elmer").
   runner:
+    if: ${{ !inputs.pictures }}
     name: Alloy Runner tests (gmsh, simulated solver)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -187,3 +200,35 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gmsh
       - name: Runner tests
         run: npm test
+
+  # By hand only: the other jobs are skipped then. What it prints, and how to turn a log back into pictures, is at the top of page-pictures.mjs.
+  pictures:
+    if: ${{ inputs.pictures }}
+    name: Pictures of every main screen
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: forge/package-lock.json
+      - run: node --test ../.github/workflows/page-pictures.test.mjs
+      - run: npm ci && npm run build
+      - name: Install Playwright and select the runner's Chrome
+        run: |
+          tools_dir="$RUNNER_TEMP/playwright"
+          npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
+          printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
+      - name: Print the pictures
+        env:
+          WORDS: ${{ inputs.picture_words }}
+        run: node ../.github/workflows/page-pictures.mjs --app forge --dist dist --only "$WORDS" --out "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: forge-pictures
+          retention-days: 5
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore

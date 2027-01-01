@@ -55,6 +55,12 @@ Neither is needed to install the apps. Each is the owner's choice.
 - Tested in CI, in Chromium: load once, network off, reload, design, analyse and export; and an update that waits until it is asked for (`forge/test_ui_offline.mjs`).
 - **Not tested on any real iPhone, iPad or Android device.** One phone, a Redmagic 11 Pro, was timed on 19 December ([FORGE_ROADMAP.md](FORGE_ROADMAP.md)): the starter board built in about 2.4 s in Chrome.
 
+## Look at every screen
+
+Each web app can be looked at screen by screen from the log of a GitHub job. In Actions, start `Forge`, `Alloy Build`, `Alloy Plan` or `Alloy Draft` by hand and tick `pictures`; `picture_words` picks some of them ("phone dark, tablet"). Only that job runs then. It opens the built app on a desktop, a phone and a tablet screen of Chromium, in the light and dark themes, and prints every main screen as text, with a line for each screen it could not reach. `node .github/workflows/page-pictures.mjs --from job.log --out folder` turns a saved log back into pictures. The screens, the format of the lines and how to add a screen are at the top of that script.
+
+Start it on a branch whose own checks are not being waited for: the jobs it skips are reported on that commit too.
+
 ## Try it on real devices
 
 Ten minutes per device. Note the model and the system version.

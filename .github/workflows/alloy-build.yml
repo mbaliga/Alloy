@@ -16,12 +16,19 @@ on:
         description: 'Print small pictures of the page in the log'
         type: boolean
         default: false
+      pictures:
+        description: 'Only print pictures of every main screen in the log (page-pictures.mjs), and run nothing else'
+        type: boolean
+        default: false
+      picture_words:
+        description: 'With pictures: just the screens whose name holds these words, such as "phone dark, tablet"'
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: alloy-build-${{ github.ref }}
+  group: alloy-build-${{ github.ref }}${{ inputs.pictures && '-pictures' || '' }} # pictures and checks do not stop each other
   cancel-in-progress: true
 
 defaults:
@@ -30,6 +37,7 @@ defaults:
 
 jobs:
   test:
+    if: ${{ !inputs.pictures }}
     name: Model, drawings, files and browser checks
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -68,3 +76,35 @@ jobs:
             (cd "$RUNNER_TEMP/base/alloy-build" && npm ci && npm run build)
             node test/jobs.mjs --dist "$RUNNER_TEMP/base/alloy-build/dist" $SHOTS
           fi
+
+  # By hand only: the other jobs are skipped then. What it prints, and how to turn a log back into pictures, is at the top of page-pictures.mjs.
+  pictures:
+    if: ${{ inputs.pictures }}
+    name: Pictures of every main screen
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: alloy-build/package-lock.json
+      - run: node --test ../.github/workflows/page-pictures.test.mjs
+      - run: npm ci && npm run build
+      - name: Install Playwright and select the runner's Chrome
+        run: |
+          tools_dir="$RUNNER_TEMP/playwright"
+          npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
+          printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
+      - name: Print the pictures
+        env:
+          WORDS: ${{ inputs.picture_words }}
+        run: node ../.github/workflows/page-pictures.mjs --app alloy-build --dist dist --only "$WORDS" --out "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alloy-build-pictures
+          retention-days: 5
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore
