@@ -99,7 +99,7 @@ Toggles come in two forms (`forge/src/toggles.js`). The **icon toggle** sits on 
 
 ## Confirmations
 
-Destructive actions (delete step, delete body or layer group, New, template, open project, remove package, revert a loop result) open a styled dialog, never `window.confirm`. It names exactly what will be lost, puts focus on Cancel, closes on Esc, and has a danger-styled confirm button with an icon and a word. "Don't ask again this session" is offered for deletes only (undo exists), never for New, template or open project. The Delete key asks the same way.
+Destructive actions (delete step, delete body or layer group, New, template, open project, remove package, revert a loop result) open a styled dialog, never `window.confirm`. It names exactly what will be lost, puts focus on Cancel, closes on Esc, and has a danger-styled confirm button with an icon and a word. "Don't ask again this session" is offered for deletes only (undo exists), never for New, template or open project. The Delete key asks the same way. Alloy Build does it the other way for parts of a building: they go at once and the note offers **Undo**, because removing a wall or a door is an everyday step there.
 
 ## Icons and Hyle
 

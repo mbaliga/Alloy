@@ -3,6 +3,7 @@
 import { CLASSES, TURNS } from './osm.js';
 import { USES } from './zoning.js';
 import { PRESETS, TYPES, MOODS } from './sim.js';
+import { readHeights } from './ground.js';
 
 const ID = /^[\w.:~@ -]{1,160}$/, LINK = /^[\w.:~@, <>|-]{1,400}$/, OPS = new Set(['set_street', 'add_street', 'remove_street', 'set_junction', 'add_plot', 'update_plot', 'remove_plot', 'remove_building', 'add_place', 'remove_place']);
 const bad = (what) => { throw Object.assign(new Error(`This plan file is damaged: ${what}.`), { what }); }, obj = (v, what) => (v && typeof v === 'object' && !Array.isArray(v) ? v : bad(`${what} is missing`)), list = (v, what) => (Array.isArray(v) ? v : bad(`${what} is missing`));
@@ -25,9 +26,13 @@ const drivers = (d) => { obj(d, 'the drivers'); delete d.label; if (d.preset !==
 /** Inside a tuning: numbers, with ids only where Plan puts them. */
 const tuned = (v, k) => { if (v == null || typeof v === 'boolean') return; if (typeof v === 'number') return void num(v, 'the tuning'); if (typeof v === 'string') return void (['at', 'ats', 'id', 'road', 'node', 'key', 'from', 'ways'].includes(k) ? id(v, 'the tuning', LINK) : bad('the tuning has a wrong value')); for (const [q, w] of Object.entries(v)) { if (!Array.isArray(v)) id(q, 'the tuning', LINK); tuned(w, Array.isArray(v) ? k : q); } };
 
+/** The heights under a plan: free ones and surveys, each checked as a file with heights is. */
+const heights = (g) => { const one = (r, what) => { try { const out = { ...readHeights(obj(r, what)), ...(r.cell == null ? {} : { cell: num(r.cell, what) }) }; return Object.assign(Object.fromEntries(Object.keys(r).filter((k) => k in out).map((k) => [k, out[k]])), out); } catch (e) { return bad(`${what} cannot be read${e.what ? '' : ` (${e.message.replace(/\.$/, '')})`}`); } }, seen = new Set(), surveys = list(g.surveys || [], 'the list of surveys').map((r) => one(r, 'a survey')); for (const s of surveys) { if (seen.has(s.id)) bad('two surveys have one id'); seen.add(s.id); } return { ...(g.free ? { free: one(g.free, 'the ground') } : {}), ...(g.surveys ? { surveys } : {}) }; };
+
 /** Returns the plan with what older files lack filled in, or throws saying what is wrong with it. */
 export function vet(p) {
   const b = obj(p.base, 'the map'); text(b.name ?? '', 'the map'); if (list(b.origin, 'the map').length !== 2 || list(b.box, 'the map').length !== 4) bad('the map has no place'); [...b.origin, ...b.box].forEach((v) => num(v, 'the map'));
+  if (b.city != null) text(b.city, 'the map'); if (b.outline != null) line(b.outline, 3, 'the region'); if (b.ground != null) b.ground = heights(obj(b.ground, 'the ground')); for (const w of b.walks || []) if (Array.isArray(w?.nodes)) w.nodes = w.nodes.map((q) => (typeof q === 'string' ? q.replace('<', '~').replace('>', '~~') : q)); // how cut paths were named at first
   for (const r of b.roads) { record(r, 'a street', ['id', 'cls', 'f', 'b', 'speed', 'laneW', 'nodes', 'pts']); if (r.nodes.length !== r.pts.length) bad('a street has a wrong point'); } b.rails = b.rails || []; b.signals = b.signals || [];
   for (const [k, what, must] of [['walks', 'a path', ['nodes', 'pts']], ['buildings', 'a building', ['id', 'ring', 'levels', 'h']], ['areas', 'an area', ['id', 'kind']], ['places', 'a place', ['id', 'kind', 'x', 'y']], ['rails', 'a railway', ['pts']]]) for (const r of list(b[k], what)) record(r, what, must); for (const a of b.areas) if (!a.ring && !a.line) bad('an area has no outline'); ids(b.signals, 'the map');
   if (b.turns) for (const t of list(b.turns, 'the turns')) { record(t, 'a turn', ['id', 'kind', 'from', 'via', 'to']); one(t.kind, SIGNS, 'a turn'); }

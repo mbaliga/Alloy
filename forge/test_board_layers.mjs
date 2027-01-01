@@ -10,7 +10,8 @@ import { advises } from '../packages/core/src/labels.js';
 import { gatherSubject } from './src/report-subject.js';
 import { previewCache } from '../packages/core/src/assembly.js';
 import { projectFromParts } from './tools/synth-boards.mjs'; import { standInSession } from './tools/standin/kernel.mjs';
-import { starterProject } from './src/starter.js';
+import { starterProject } from './src/starter.js'; import { syntheticDeviceAsset } from './tools/synth-device.mjs'; import { assemblyFromMeshes } from '../packages/core/src/assembly.js'; import { applyGuess, guessOrient } from '../packages/core/src/assembly-design.js';
+import Module from 'manifold-3d';
 
 const BOARD = [0, 60, -40, 0, 0, 1.51], J1 = ['J1_USB_C_Receptacle', [25, 34, -7, 1.5, 1.6, 4.8]], U1 = ['U1_ESP32', [10, 28, -35, -15, 1.6, 4.7]], CORNERS = [[4, -4], [56, -4], [4, -36], [56, -36]].map(([x, y]) => [x, y, 3.2]);
 const LAYERS = [[1, 59, -39, -1, 1.51, 1.545], [1, 59, -39, -1, -0.035, 0], [0, 60, -40, 0, 1.545, 1.555], [0, 60, -40, 0, -0.045, -0.035], [3, 50, -30, -3, 1.555, 1.565]];
@@ -31,6 +32,10 @@ for (const [what, names] of Object.entries(NAMES)) test(`layers called by ${what
 test('pads, contacts and small parts lying flat on the board stay parts', () => {
   const P = starterProject(), id = Object.keys(P.assets)[0], a = P.assets[id], g = guessTags(a); a.parts.forEach((p, i) => { if (/PADS/.test(p.name)) assert.equal(g.tags[i], 'component', p.name); }); assert.ok(!a.parts.some(isLayer), 'the starter board has no layers');
   const Q = design(make([], [['TOUCH_PAD', [40, 50, -30, -20, 1.51, 1.6]], ['U7', [40, 42, -12, -10, 1.51, 1.9]], ['Test point', [50, 51, -30, -29, 1.51, 1.55]]]), 'snap'); assert.ok(['TOUCH_PAD', 'U7', 'Test point'].every((n) => Q.pcb.components.some((c) => c.name === n || (c.members || []).length && c.members.some((m) => m === n || (m || {}).name === n)) || Q.assets.a1.parts.some((p) => p.name === n && p.tag === 'component')), comps(Q).join());
+});
+test('small parts with names that say nothing, lying in the thickness of the board or flat on it, are wrapped, every one of them', async () => {
+  const wasm = await Module(); wasm.setup(); const a = syntheticDeviceAsset(wasm, assemblyFromMeshes, { smalls: 40 }); a.orient = guessOrient(a); const g = guessTags(a); applyGuess(a, g);
+  assert.deepEqual(a.parts.filter(isLayer).map((p) => p.name), []); assert.equal(g.components, a.parts.length - 1 - g.cases, 'all but the board and the old case');
 });
 test('a layer that a saved design called a part is the board again; one that someone tagged stays what they said', () => {
   const old = make(NAMES.words); old.assets.a1.parts.forEach((p, i) => { p.tag = i ? 'component' : 'board'; if (i) p.role = 'inside'; });

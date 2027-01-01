@@ -4,6 +4,7 @@ import { compass, missing, lights, OPEN } from './resolve.js';
 import { mul } from './geom.js';
 import { dormerPane } from './parts.js';
 import { isBulk, volumes, sharedNote } from './volumes.js';
+import { plotRows } from './land.js';
 
 export function rooms(model) {
   const T = model.doc.targets, out = [];
@@ -38,5 +39,6 @@ export function csv(model, bodies) {
     ['Windows'], ['Mark', 'Count', 'Width mm', 'Height mm', 'Sill mm', 'Faces', 'Ids'], ...openings(model, 'window').map((d) => [d.mark, d.count, Math.round(d.w), Math.round(d.h), d.sill == null ? 'in a dormer' : Math.round(d.sill), d.faces.join(' '), d.ids.join(' ')]), [],
     ['Materials'], ['Element', 'Material', 'Volume m3'], ...materials(bodies).map((m) => [m.role, m.label, m.volume.toFixed(3)]),
     ...[sharedNote(bodies), missing(model)].filter(Boolean).flatMap((n) => [[], [n]])];
+  const P = plotRows(model); if (P) L.unshift(['Plot'], ['What', 'Used', 'Limit', 'Inside the limit'], ['Area m2', P.area.toFixed(2), '', ''], ...P.rows.map((x) => [{ coverage: 'Ground covered', far: 'Floor space ratio', height: 'Height m', setbacks: 'Corners in the setback' }[x.what], Number(x.value.toFixed(3)), x.limit ?? '', x.ok == null ? '' : x.ok ? 'yes' : 'no']), ...(P.dig && !P.dig.why ? [['Dug out m3', P.dig.cut.toFixed(1), '', ''], ['Filled m3', P.dig.fill.toFixed(1), '', '']] : []), []);
   return L.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n';
 }

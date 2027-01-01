@@ -1,6 +1,14 @@
 // Starting points. Each is a list of ops, so a sample goes through the same checks as anything a person or a model does.
 import { emptyDoc, applyOps } from './doc.js';
 
+/** A made-up hillside round the two-storey house, in millimetres: level where the house stands, rising behind it to a knoll, a dip to the west. */
+function hillside() {
+  const pts = []; for (let x = -26; x <= 38; x += 2) for (let y = -24; y <= 36; y += 2) {
+    const d = Math.hypot(Math.max(0, -x - 1.5, x - 12.5), Math.max(0, -y - 1.5, y - 10.9)), k = Math.min(1, d / 7), z = 0.07 * (y - 4) + 2.2 * Math.exp(-((x - 26) ** 2 + (y - 26) ** 2) / 160) - 1.7 * Math.exp(-((x + 15) ** 2 + (y - 14) ** 2) / 45);
+    pts.push([x * 1000, y * 1000, Math.round(1000 * z * k * k * (3 - 2 * k)) - 150]);
+  } return pts;
+}
+
 export const SAMPLES = {
   house: { label: 'Two-storey house', name: 'Two-storey house', ops: [
     { op: 'add_walls', closed: true, pts: [[0, 0], [11000, 0], [11000, 5200], [6200, 5200], [6200, 9400], [0, 9400]] }, // w1..w6
@@ -25,4 +33,5 @@ export const SAMPLES = {
     { op: 'name_room', at: [2000, 2500], name: 'Living' }, { op: 'name_room', at: [5200, 900], name: 'Bath' }, { op: 'set_project', name: 'Studio' },
   ] },
 };
+SAMPLES.slope = { label: 'House on a slope', name: 'House on a slope', ops: [...SAMPLES.house.ops, { op: 'set_ground', grade: 'A', points: hillside(), source: 'a made-up survey' }, { op: 'set_project', name: 'House on a slope' }] };
 export function sample(key) { const s = SAMPLES[key]; return applyOps(emptyDoc(s.name), s.ops, { actor: 'user' }).doc; }

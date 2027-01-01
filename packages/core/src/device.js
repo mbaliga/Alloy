@@ -58,7 +58,7 @@ export const looksLikeBoard = (name) => BOARDWORD.test(words(name)) && !LAYERWOR
 const LAYERWORD = /\b(?:copper|cu|solder ?(?:mask|resist|paste)|mask|silk(?: ?screen)?|paste ?mask|stencil|court ?yard|overlay|legend|tracks?|traces?|vias?|zones?|fills?|(?:top|bottom|inner|mid|signal|power|ground|gnd)(?: \d+)? (?:layer|plane)|(?:f|b|in \d) (?:cu|mask|silks?|paste|fab|crtyd|courtyard|adhes?))\b/;
 /** A name a board file gives to a layer of the board ("proj_copper", "F.Mask", "Top Layer"). */
 export const looksLikeLayer = (name) => LAYERWORD.test(words(name));
-const LAYER_NAMED = 0.3, LAYER_MUTE = 0.12, LAYER_SHARE = 0.25; // mm over a face of the board: a sheet called copper or mask, and one whose name says nothing; the share of the board an unknown thin sheet covers
+const LAYER_NAMED = 0.3, LAYER_MUTE = 0.12, LAYER_SHARE = 0.25; // mm over a face of the board: a sheet called copper or mask, and one whose name says nothing; the share of the board an unknown thin sheet covers: anything smaller is a small part
 /**
  * Copper, solder mask, silkscreen and paste come out of a board file as solids of their own: sheets on the faces of the board, or tracks and barrels in its thickness. They are the board,
  * not parts on it: nothing is wrapped, kept clear or heated for them. True when `p` is one. Both boxes stand as the case does (y up).
@@ -67,7 +67,7 @@ export function isBoardLayer(p, board) {
   if (!board || !p || !p.bbox) return false; const b = arr(p.bbox), e = arr(board), named = looksLikeLayer(p.name) || looksLikeLayer(p.what || ''), over = Math.max(b[3] - e[3], e[2] - b[2]);
   if (over > (named ? LAYER_NAMED : LAYER_MUTE) + 1e-6 || b[0] < e[0] - 0.5 || b[1] > e[1] + 0.5 || b[4] < e[4] - 0.5 || b[5] > e[5] + 0.5) return false;
   if (named) return true; const kind = kindOfPart(p); if (kind !== 'part' && kind !== 'small' || /\b(?:pads?|contacts?|test ?points?|antenna|keys?|sensor|fingers?)\b/.test(words(p.name))) return false; // pads and contacts are reached by a finger or a pin
-  return isGeneric(p.name) && !p.what || (b[1] - b[0]) * (b[5] - b[4]) >= LAYER_SHARE * (e[1] - e[0]) * (e[5] - e[4]);
+  return (b[1] - b[0]) * (b[5] - b[4]) >= LAYER_SHARE * (e[1] - e[0]) * (e[5] - e[4]);
 }
 
 /** What a solid is, from its name and size: 'battery' | 'magnet' | 'hardware' | 'switch' | 'pin' | 'usb' | 'led' | 'connector' | 'small' | 'part'. */

@@ -4,7 +4,10 @@ import { makeScope, checkSyntax, ExprError } from '../../packages/core/src/expr.
 import { ccw, tidy, area, crossesItself, dist, len, sub, add, unit, left, along, dot, cross, meet, onSegment, mul, rot, inside } from './geom.js';
 import { pathOf } from './path.js';
 import { zoneAt } from './sun.js';
-import { pinNames, wallMarks, followNames, carryNames, wallsRound, openSides } from './names.js';
+import { pinNames, wallMarks, followNames, relearnNames, carryNames, wallsRound, openSides } from './names.js';
+import { splitWall, cutWall, trimWalls, healWalls, joinWalls as joinTwo, slice } from './edits.js';
+import { landOp, LAND_OPS } from './land.js';
+import { readSite } from '../../packages/site/src/index.js';
 
 export const APP = 'alloy-build', VERSION = 3;
 export const clone = (d) => JSON.parse(JSON.stringify(d));
@@ -94,7 +97,7 @@ export function emptyDoc(name = 'Untitled') {
     app: APP, v: VERSION, uid: newUid(), name, units: 'm', params: [],
     site: { place: 'Hyderabad', lat: 17.385, lon: 78.487, tz: 5.5, north: 0, ground: 0 }, // ground: height of the ground outside, against level 0
     levels: [{ id: 'L0', name: 'Ground', elev: 0, height: 3000 }],
-    elements: [], rooms: [], builds: [], underlays: [], targets: { habitable: 9.5, kitchen: 5, glazing: 0.1 },
+    elements: [], rooms: [], builds: [], underlays: [], land: null, targets: { habitable: 9.5, kitchen: 5, glazing: 0.1 },
   };
 }
 /** What a file must hold for anything to be drawn from it. Refused here, before it takes the place of another building. */
@@ -107,12 +110,15 @@ function sound(d) {
   for (const u of d.underlays) { if (!obj(u) || !u.id) fail('A drawing in the file has no id'); if (!known.has(u.level)) u.level = d.levels[0].id; if (!at(u.at)) u.at = [0, 0]; if (!(num(u.scale) && u.scale > 0)) u.scale = 1; if (!num(u.turn)) u.turn = 0; if (!num(u.fade)) u.fade = 0.5; if (!Array.isArray(u.off)) u.off = []; }
   const fix = (o, was) => { for (const k of Object.keys(was)) if (typeof was[k] === 'number' && !num(o[k])) o[k] = was[k]; }, e = emptyDoc(); fix(d.site, e.site); fix(d.targets, e.targets); if (!['m', 'mm', 'ft'].includes(d.units)) d.units = 'm'; for (const x of d.elements) if (!obj(x) || x.id == null) fail('A part in the file has no id');
 }
+/** The night sky a site has until somebody sets it: a usual haze for Hyderabad, between its clear and its hazy season (Kaskaoutis et al. 2009: 0.46 and 0.65), and the sky of a city. Not a reading. */
+export const SKY_START = { haze: 0.45, mag: 18.5 };
 /** Any saved file brought up to this version, or a plain error. Never changes its input. */
 export function migrate(d) { try { return upToDate(d); } catch (e) { if (e instanceof ExprError) fail(`${plainExpr(e)}, and the file uses it`); throw e; } }
 function upToDate(d) {
   if (!d || typeof d !== 'object' || d.app !== APP) fail('This is not an Alloy Build file');
   if (!(d.v <= VERSION)) fail('This file was made by a newer Alloy Build');
   const e = emptyDoc(), out = { ...e, ...clone(d) };
+  if (d.land) try { out.land = readSite(d.land); } catch (e) { fail(e.message); }
   out.uid = String(d.uid || d.name || 'Untitled'); // a file from before had only its name: what was exported under it keeps its ids
   out.site = { ...e.site, ...(d.site || {}) }; out.targets = { ...e.targets, ...(d.targets || {}) };
   if (!Array.isArray(out.levels) || !out.levels.length) out.levels = e.levels;
@@ -363,17 +369,17 @@ function keepLocked(was, d) {
   }
 }
 /** Ops that can put walls up, move them or take them away. */
-const WALLS = new Set(['add', 'add_walls', 'set', 'remove', 'move', 'move_corner', 'push', 'copy', 'explode', 'set_param', 'copy_level']), MOVES = new Set(['set', 'move', 'move_corner', 'push', 'set_param']);
+const WALLS = new Set(['add', 'add_walls', 'set', 'remove', 'move', 'move_corner', 'push', 'copy', 'explode', 'set_param', 'copy_level', 'paste', 'turn', 'split_wall', 'cut_wall', 'trim_walls', 'heal_walls', 'join_walls', 'slice']), MOVES = new Set(['set', 'move', 'move_corner', 'push', 'set_param', 'turn', 'join_walls']), CUTS = new Set(['split_wall', 'cut_wall', 'trim_walls', 'heal_walls', 'join_walls', 'slice']);
 
 /**
  * Apply ops to a copy. Returns { doc, log, ids, changed } (ids = elements added; changed is false when a model's ops leave everything as it was). Throws OpError with a plain message; then nothing has changed.
  * actor 'user' may lock and unlock; anyone else ('ai') may not.
  */
 export function applyOps(doc, ops, more) { try { return runOps(doc, ops, more); } catch (e) { if (e instanceof ExprError) fail(plainExpr(e)); throw e; } }
-/** A building as text, without what is only kept to help: the count of ids given out, and the walls a name knows. */
-const asKept = ({ last, ...d }) => JSON.stringify({ ...d, rooms: d.rooms.map(({ walls, ...r }) => r).sort((a, b) => (a.id < b.id ? -1 : 1)) });
+/** A building as text, without what is only kept to help: the count of ids given out, and the walls a name knows. The site, which may hold a large survey, is compared by itself. */
+const asKept = ({ last, land, ...d }) => JSON.stringify({ ...d, rooms: d.rooms.map(({ walls, ...r }) => r).sort((a, b) => (a.id < b.id ? -1 : 1)) });
 function runOps(doc, ops, { actor = 'ai' } = {}) {
-  const d = clone(doc), log = [], ids = [];
+  const d = clone({ ...doc, land: null }), log = [], ids = []; d.land = doc.land ?? null; // the site is only ever replaced whole, so a survey of thousands of points is worked out once and not at every step
   if (!Array.isArray(ops)) fail('ops must be a list');
   const touch = (e) => { if (e.locked) fail(`${e.name || e.id} is locked. Unlock it first`); };
   const need = (id) => byId(d, id) || d.elements.find((e) => e.name && e.name === id) || fail(`There is no element "${id}"`);
@@ -399,9 +405,11 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
   const inRoom = (lv, at) => { const w = wallsRound(d, lv, at)?.join(), all = w ? d.rooms.filter((r) => r.level === lv && wallsRound(d, lv, r.at)?.join() === w) : []; return all.find((r) => r.walls?.join() === w) || all[0]; };
   const level = (ref) => d.levels.find((l) => l.id === ref || l.name === ref) || fail(`There is no level "${ref}"`);
   const mm = (v, k) => { const x = typeof v === 'string' ? scopeOf(d).ev(v) : v; if (!Number.isFinite(x)) fail(`${k} must be a number`); return x; };
-  faceOut(d); const plain = () => (actor === 'user' ? '' : asKept(d)), start = plain(); let is = start; // what a model did is compared, so that a step without effect is not told as a change
+  faceOut(d); const plain = () => (actor === 'user' ? '' : asKept(d)), start = plain(), sameLand = (l) => l === d.land || JSON.stringify(l) === JSON.stringify(d.land); let is = start; // what a model did is compared, so that a step without effect is not told as a change
+  const said = { gone: [], moved: [] }, tell = (s) => { say(s + (said.gone.length ? `. ${said.gone.join(', ')} went with it` : '') + (said.moved.length ? `. ${said.moved.join(', ')} moved clear` : '')); said.gone = []; said.moved = []; };
+  const kit = { d, put, drop, touch, fail, clone, said, val: (e, k) => val(d, e, k), path: (e) => wallPath(d, e), settle: (m) => settleOpenings(d, m) }, wallOf = (id) => { const w = need(id); if (w.type !== 'wall') fail(`${w.id} is not a wall`); return w; }, ring = (v) => outline(v, 'pts');
   for (const op of ops) {
-    if (!op || typeof op !== 'object') fail('An op must be an object'); if (WALLS.has(op.op)) pinNames(d); const was = d.rooms.length && MOVES.has(op.op) ? wallMarks(d) : null;
+    if (!op || typeof op !== 'object') fail('An op must be an object'); const told = log.length, land = d.land; if (WALLS.has(op.op)) pinNames(d); const was = d.rooms.length && MOVES.has(op.op) ? wallMarks(d) : null;
     switch (op.op) {
       case 'add': { const { op: _, ...spec } = op; const e = put(spec); say(`Added ${TYPES[e.type].label.toLowerCase()} ${e.id}`); break; }
       case 'add_walls': { // a chain of walls through points
@@ -441,6 +449,12 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
         if (!done.size) fail('No wall ends at that point'); for (const w of done.keys()) if (dist(w.a, w.b) < 50) fail(`That would close ${w.id} up`);
         settleOpenings(d, done); say('Moved a corner'); break;
       }
+      case 'split_wall': { const w = wallOf(op.id), n = splitWall(kit, w, mm(op.at, 'at')); say(`Cut ${w.name || w.id} in two. The new part is ${n.id}`); break; }
+      case 'cut_wall': { const w = wallOf(op.id), name = w.name || w.id; cutWall(kit, w, mm(op.from, 'from'), mm(op.to, 'to')); tell(`Took a stretch out of ${name}`); break; }
+      case 'trim_walls': { const l = level(op.level ?? sortedLevels(d)[0].id), n = trimWalls(kit, l.id, ring(op.pts), { only: op.only, not: op.not }); if (n) tell('Trimmed the walls inside an outline'); break; }
+      case 'heal_walls': { const l = level(op.level ?? sortedLevels(d)[0].id); healWalls(kit, op.ids || d.elements.filter((e) => e.type === 'wall' && e.level === l.id).map((e) => e.id)); break; }
+      case 'join_walls': { const [x, y] = [].concat(op.ids || []).map(wallOf); if (!y || x === y) fail('Joining takes two walls'); joinTwo(kit, x, y); say(`Joined ${x.name || x.id} and ${y.name || y.id}`); break; }
+      case 'slice': { const l = level(op.level ?? sortedLevels(d)[0].id), made = slice(kit, l.id, P(op.a, 'a'), P(op.b, 'b')); say(`Sliced. The new parts are ${made.join(', ')}`); break; }
       case 'push': { const e = need(op.id); touch(e); push(d, e, String(op.face), mm(op.by, 'by'), touch, op.stack === true); if (TYPES[e.type].host) checkHosted(d, e); say(`Pushed ${e.name || e.id} ${op.face} by ${Math.round(op.by)} mm`); break; }
       case 'lock': { if (actor !== 'user') fail('Only the person can lock or unlock'); const e = need(op.id); if (op.locked) e.locked = true; else delete e.locked; say(`${op.locked ? 'Locked' : 'Unlocked'} ${e.name || e.id}`); break; }
       case 'group': { const list = pick(op); if (list.length < 2) fail('A group needs two or more elements'); let n = 1; while (d.elements.some((e) => e.group === 'Group ' + n)) n++; const name = String(op.name || 'Group ' + n).trim().slice(0, 60); if (byId(d, name)) fail(`"${name}" is the id of an element`); for (const e of list) { touch(e); e.group = name; } say(`Grouped ${list.length} parts as ${name}`); break; }
@@ -450,6 +464,16 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
         if (!flip && !deg && !by[0] && !by[1] && !lv) fail('A copy needs by, turn, mirror or level'); const at0 = ids.length;
         for (let i = 1; i <= times; i++) { const made = cloneAll(d, list, spin({ by: mul(by, i), deg: deg * i, about, flip: flip && i % 2 ? flip : null }), sc), map = new Map(); let g = null; for (const [src, spec] of made) { if (spec.wallOf) { const h = map.get(spec.wallOf); if (!h) continue; spec.wall = h; delete spec.wallOf; } if (lv && 'level' in spec) spec.level = lv; if (src.group) { if (!g) g = nextGroup(d, src.group); spec.group = g; } if (spec.type === 'wall' && d.elements.some((x) => sameWall(x, spec))) continue; map.set(src.id, put(spec).id); } }
         if (ids.length === at0) fail('There is nothing to copy there'); say(`Copied ${list.length} ${list.length > 1 ? 'parts' : 'part'}${times > 1 ? ` ${times} times` : ''}`); break;
+      }
+      case 'paste': { // parts that were copied or cut, from here or from another building
+        const list = Array.isArray(op.parts) ? op.parts : fail('There is nothing to paste'), by = op.by ? P(op.by, 'by') : [0, 0], lv = op.level != null ? level(op.level).id : null, map = new Map(), at0 = ids.length, host = (x) => (TYPES[x?.type]?.host ? 1 : 0);
+        for (const b of op.builds || []) if (!d.builds.some((x) => x.id === b.id)) d.builds.push(clone(b));
+        for (const x of [...list].sort((a, b) => host(a) - host(b))) { const { id, locked, group, mark, ...c } = clone(x || {}); if (c.type === 'repeat' || c.type === 'dormer' || c.around || ('pts' in c && !c.pts)) continue; for (const k of ['a', 'b', 'at']) if (Array.isArray(c[k])) c[k] = add(c[k], by); if (Array.isArray(c.pts)) c.pts = c.pts.map((p) => add(p, by)); if (c.level != null) c.level = lv ?? (d.levels.some((l) => l.id === c.level) ? c.level : sortedLevels(d)[0].id); if (host(c)) { if (map.has(c.wall)) c.wall = map.get(c.wall); else if (op.wall) { c.wall = op.wall; c.at = mm(op.at, 'at'); } } if (c.type === 'wall' && d.elements.some((y) => sameWall(y, c))) continue; map.set(id, put(c).id); }
+        if (ids.length === at0) fail('There is nothing to paste here'); say(`Pasted ${ids.length - at0} ${ids.length - at0 > 1 ? 'parts' : 'part'}`); break;
+      }
+      case 'turn': { // the parts themselves turned or mirrored where they stand; they keep their names, ids and openings
+        const list = pick(op), deg = op.turn == null ? 0 : mm(op.turn, 'turn'), flip = op.mirror, sc = scopeOf(d); if (flip != null && flip !== 'x' && flip !== 'y') fail('mirror is x or y'); if (!deg && !flip) fail('turn needs turn or mirror'); const about = op.about ? P(op.about, 'about') : middleOf(d, list).map((v) => Math.round(v * 100) / 100), made = cloneAll(d, list.filter((e) => !TYPES[e.type].host), spin({ deg, about, flip }), sc); if (!made.length) fail('These parts cannot be turned this way');
+        for (const [e, spec] of made) { touch(e); const { wallOf, type, level: _l, ...rest } = spec; for (const [k, v] of Object.entries(rest)) if (k in TYPES[e.type].fields && k !== 'wall') e[k] = Array.isArray(v) && v.every(Number.isFinite) ? P(v, k) : v; Object.assign(e, normal(d, e, true)); } say(`${flip ? 'Mirrored' : 'Turned'} ${list.map((e) => e.name || e.id).join(', ')}`); break;
       }
       case 'explode': { const e = need(op.id); if (e.type !== 'repeat') fail('Only a repeat can be turned into parts'); touch(e); const all = copiesOf(d, e); retire(d, e.id); d.elements.splice(d.elements.indexOf(e), 1); const map = new Map(); for (const c of all) { const { id, of, ...spec } = c.e; if (map.has(spec.wall)) spec.wall = map.get(spec.wall); map.set(id, put(spec).id); } for (const t of d.rooms) if (t.walls) t.walls = t.walls.map((i) => map.get(i) || i).sort(); say(`Turned ${e.id} into ${all.length} parts`); break; }
       case 'set_build': { // a wall type: layers from the outside in
@@ -499,19 +523,24 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
       case 'set_param': { if (!/^[A-Za-z_]\w*$/.test(op.name || '')) fail('A parameter name is letters, digits and _'); const expr = String(op.expr); checkSyntax(expr); const p = d.params.find((x) => x.name === op.name); if (p) p.expr = expr; else d.params.push({ name: op.name, expr }); makeScope(d.params).get(op.name); for (const e of d.elements) normal(d, e, true); say(`${op.name} = ${expr}`); break; }
       case 'remove_param': { if (!d.params.some((p) => p.name === op.name)) fail(`There is no parameter called "${op.name}"`); d.params = d.params.filter((p) => p.name !== op.name); try { for (const e of d.elements) normal(d, e, true); const s = makeScope(d.params); for (const p of d.params) s.get(p.name); } catch (x) { fail(`${op.name} is still used`); } say(`Removed ${op.name}`); break; }
       case 'set_site': { const s = d.site, lon0 = s.lon; for (const [k, lo, hi] of [['lat', -90, 90], ['lon', -180, 180], ['tz', -12, 14], ['north', -360, 360], ['ground', -1e6, 1e6]]) if (op[k] != null) { const x = mm(op[k], k); if (x < lo || x > hi) fail(`${k} must be ${lo} to ${hi}`); s[k] = x; } if (op.place != null) s.place = String(op.place).slice(0, 80); const far = op.tz == null && Math.abs(s.lon - lon0) > 2 && Math.abs(s.tz - s.lon / 15) > 0.75; if (far) s.tz = zoneAt(s.lon); say(`Changed the site${far ? `. ${zoneWords(s)}` : ''}`); break; }
+      case 'set_sky': { // the air over the site, and the lamps round it: a reading of the sky overhead, or a city nearby
+        const s = d.site, take = (k, to, lo, hi, what) => { if (op[k] == null) return false; const x = Number(op[k]); if (!Number.isFinite(x) || x < lo || x > hi) fail(`${what} must be ${lo} to ${hi}`); s[to] = x; return true; };
+        take('haze', 'haze', 0, 2, 'Haze'); if (take('mag', 'skyMag', 14, 22, 'The sky overhead')) { s.skyMagAt = s.haze ?? SKY_START.haze; for (const k of ['town', 'townKm', 'townDir']) delete s[k]; }
+        if (take('people', 'town', 100, 5e7, 'The people of the city')) { s.townKm = s.townKm ?? 0; s.townDir = s.townDir ?? 0; } if (op.km != null || op.dir != null) { if (!s.town) fail('Say how many people the city has first'); take('km', 'townKm', 0, 200, 'The way to the city, in km,'); take('dir', 'townDir', -360, 360, 'The direction of the city'); } say('Changed the air and city light'); break;
+      }
       case 'set_targets': { for (const k of ['habitable', 'kitchen', 'glazing']) if (op[k] != null) { const x = mm(op[k], k); if (x < 0) fail(`${k} must be 0 or more`); d.targets[k] = x; } say('Changed the room targets'); break; }
       case 'set_project': { if (op.name != null) d.name = String(op.name).slice(0, 80) || 'Untitled'; if (op.units != null) { if (!['m', 'mm', 'ft'].includes(op.units)) fail('units is m, mm or ft'); d.units = op.units; } say('Changed the project'); break; }
-      default: fail(`Unknown op "${op.op}"`);
+      default: if (LAND_OPS.includes(op.op)) { say(landOp(d, op, { P, mm, fail, actor })); break; } fail(`Unknown op "${op.op}"`);
     }
-    if (was) followNames(d, was);
-    if (actor !== 'user') { const now = plain(); if (now === is) log[log.length - 1] = `${op.op}${op.id || op.name ? ` ${op.id || op.name}` : ''}: it was so already, nothing changed`; is = now; }
+    if (was) followNames(d, was); if (CUTS.has(op.op) && d.rooms.length) relearnNames(d);
+    if (actor !== 'user') { const now = plain(); if (now === is && sameLand(land)) log[told] = `${op.op}${op.id || op.name ? ` ${op.id || op.name}` : ''}: it was so already, nothing changed`; is = now; }
   }
   trueHeights(d); if (ops.length) faceOut(d); keepLocked(doc, d);
   const sc = scopeOf(d); for (const e of d.elements) if (TYPES[e.type].host) checkHosted(d, e, sc);
   if (d.elements.some((e) => e.type === 'dormer' && !d.elements.some((x) => x.id === e.roof))) fail('A dormer lost its roof');
   for (const e of d.elements) if (e.type === 'wall' && e.bow) { const L = dist(e.a, e.b); if (Math.abs(val(d, e, 'bow', sc)) > L / 2 + 0.5) fail(`${e.name || e.id} would be too short for its curve. ${tooBowed(L)}`); } // its ends came closer, or a parameter changed
   remark(d, doc);
-  return { doc: d, log, ids, changed: actor === 'user' || asKept(d) !== start };
+  return { doc: d, log, ids, changed: actor === 'user' || asKept(d) !== start || !sameLand(doc.land ?? null) };
 }
 
 // ── copies: one way to clone parts, used by copy, by repeats and when a repeat is turned into parts

@@ -37,6 +37,11 @@ export function followNames(d, was) {
     const ends = t.walls.flatMap((i) => { const e = d.elements.find((x) => x.id === i); return e ? [mid(e.a, e.b)] : []; }), tries = [...by.flatMap((v) => [add(t.at, v), add(t.at, mul(v, 0.5))]), ...ends.flatMap((p, i) => ends.slice(i + 1).map((q) => mid(p, q)))], p = tries.find(fits); if (p) t.at = p.map(Math.round);
   }
 }
+/** After walls were cut, joined or trimmed: a name still closed in learns the walls round it as they are now. Two names in one space keep the walls they knew, which settle whose room it is. */
+export function relearnNames(d) {
+  const sc = scopeOf(d), S = new Map(), now = d.rooms.map((t) => { if (!S.has(t.level)) S.set(t.level, sights(d, t.level, sc)); return wallsRound(d, t.level, t.at, sc, S.get(t.level)); });
+  d.rooms.forEach((t, i) => { const w = now[i]; if (w && !now.some((v, j) => j !== i && v && d.rooms[j].level === t.level && same(v, w))) t.walls = w; });
+}
 /** Names whose walls all move take the same step. */
 export function carryNames(d, ids, by) { const on = new Set(ids); for (const t of d.rooms) if (t.walls?.length && t.walls.every((i) => on.has(first(i)))) t.at = add(t.at, by); }
 /** Gives each room of a level its name: a name just given first, then by the walls round the room, then by the point alone. rooms: { poly, walls, at }, largest first. */

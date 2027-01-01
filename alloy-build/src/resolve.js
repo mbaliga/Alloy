@@ -3,6 +3,7 @@
 import { TYPES, scopeOf, val, sortedLevels, nextLevel, wallHeight, floorOver, buildOf, copiesOf } from './doc.js';
 import { pathOf } from './path.js';
 import { ENCLOSES, matchNames, wallsOf } from './names.js';
+import { landOf } from './land.js';
 import { topAt, roofAt, roofPlanes, falls, pieceOf } from './parts.js';
 import { crossesItself, unjog, sub, add, mul, dot, cross, len, dist, unit, left, along, mid, meet, area, ccw, tidy, inside, onSegment, bounds, labelPoint, offset, perimeter } from './geom.js';
 
@@ -238,9 +239,11 @@ export function resolve(doc, wasm) {
     const q = w.path.at(w.len / 2); w.mid = q.p; const open = (s, x) => { const p = along(x.p, x.n, s * (w.t / 2 + 30)); return !w.lv.tops.some((o) => inside(p, o)) || w.lv.rooms.some((r) => r.open === 'sky' && inside(p, r.poly) && !r.holes.some((h) => inside(p, h))); }; w.outer = w.lv.outline ? [1, -1].filter((s) => open(s, q)) : [];
     if (w.lv.outline && !w.outer.length) { const n = (s) => [0.1, 0.2, 0.3, 0.4, 0.6, 0.7, 0.8, 0.9].filter((k) => open(s, w.path.at(w.len * k))).length, a = n(1), b = n(-1); if (a || b) w.outer = [a >= b ? 1 : -1]; } // indoors at its middle, out in the open further along
     const [c0, c1] = clearOf(w); for (const o of w.openings) if (o.at - o.w / 2 < c0 - 2 || o.at + o.w / 2 > c1 + 2) note(`${o.id} runs into the wall at the corner of ${w.id}`, [o.id, w.id]); }
-  const ground = doc.site.ground || 0, low = levels.find((l) => l.walls.length), rise = low ? low.elev - ground : 0; // the outside walls of a raised floor, and columns outside them, go down to the ground: the plinth
-  if (rise > 1 && rise <= PLINTH) { for (const w of low.walls) if (w.outer.length && !w.base) w.down = Math.max(rise, w.down || 0); for (const c of items) if (c.type === 'column' && c.lv === low && !low.outlines.some((o) => inside(c.at, o))) c.down = rise; } else if (rise > PLINTH) { const ids = low.walls.filter((w) => w.outer.length && !w.of).map((w) => w.id), more = ids.length - 6; note(`${low.name} stands ${(rise / 1000).toFixed(2)} m above the ground with nothing under it: ${ids.slice(0, 6).join(', ')}${more > 0 ? ` and ${more} more` : ''}`, ids); }
-  return { doc, levels, items, byId, notes, about, ground, level: (id) => L.get(id) };
+  const flat = doc.site.ground || 0, land = landOf(doc), groundAt = (p) => land?.heightAt(p) ?? flat, low = levels.find((l) => l.walls.length), hs = low && land?.surface ? low.outlines.flat().map(groundAt) : [flat], ground = Math.max(...hs), rise = low ? low.elev - ground : 0, deep = (pts) => low.elev - Math.min(...pts.map(groundAt)); // the outside walls of a raised floor, and columns outside them, go down to the ground: the plinth
+  if (low && (land?.surface ? deep(low.outlines.flat()) : rise) > 1 && rise <= PLINTH) { for (const w of low.walls) if (w.outer.length && !w.base) w.down = Math.max(0, deep(w.poly), w.down || 0); for (const c of items) if (c.type === 'column' && c.lv === low && !low.outlines.some((o) => inside(c.at, o))) c.down = Math.max(0, deep([c.at]), c.down || 0); } else if (rise > PLINTH) { const ids = low.walls.filter((w) => w.outer.length && !w.of).map((w) => w.id), more = ids.length - 6; note(`${low.name} stands ${(rise / 1000).toFixed(2)} m above the ground with nothing under it: ${ids.slice(0, 6).join(', ')}${more > 0 ? ` and ${more} more` : ''}`, ids); }
+  if (land?.surface && low && rise < -1 && rise > -low.height / 2) notes.push(`The ground stands up to ${(-rise / 1000).toFixed(2)} m above the ${low.name} floor at its walls. Raise the floor, or keep the earth off the wall`);
+  if (land?.plot?.none) notes.push('The setbacks leave nothing of the plot to build on');
+  return { doc, levels, items, byId, notes, about, ground, groundAt, land, level: (id) => L.get(id) };
 }
 /** One line that names the parts that are not in a file or a drawing because they cannot be built, or ''. solids.js finds them. */
 export const missing = (model) => (model.unbuilt?.length ? `Not included, because it cannot be built: ${model.unbuilt.map((u) => `${u.label} (${u.why})`).join('; ')}` : '');

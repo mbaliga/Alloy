@@ -125,7 +125,8 @@ export function buildNetwork(roads, opt = {}) {
   const tight = new Set(), rs = ext.filter((s) => s.road.round); for (const s of rs) { if (tight.has(s)) continue; const g = [s], at = new Set([jOf(s.a), jOf(s.b)]); for (let k = -1; k !== g.length;) { k = g.length; for (const t of rs) if (!g.includes(t) && (at.has(jOf(t.a)) || at.has(jOf(t.b)))) { g.push(t); at.add(jOf(t.a)); at.add(jOf(t.b)); } } if (g.reduce((a, t) => a + t.len, 0) < 220) for (const t of g) tight.add(t); }
   const links = [];
   const width = (s) => (s.road.f + s.road.b) * s.road.laneW;
-  const trimAt = (s, j) => { if (j.ways <= 1) return 0; if (j.ways === 2) return 0.4; let w = 0; for (const t of ext) if (t !== s && (jOf(t.a) === j || jOf(t.b) === j)) w = Math.max(w, width(t)); return Math.max(4, w / 2 + 2.5); };
+  const byJ = new Map(); for (const t of ext) for (const j of new Set([jOf(t.a), jOf(t.b)])) { const l = byJ.get(j); if (l) l.push(t); else byJ.set(j, [t]); }
+  const trimAt = (s, j) => { if (j.ways <= 1) return 0; if (j.ways === 2) return 0.4; let w = 0; for (const t of byJ.get(j)) if (t !== s) w = Math.max(w, width(t)); return Math.max(4, w / 2 + 2.5); };
   for (const s of ext) {
     const ja = jOf(s.a), jb = jOf(s.b); let ta = Math.min(trimAt(s, ja), s.len * 0.38), tb = Math.min(trimAt(s, jb), s.len * 0.38);
     const pts = slice(s.pts, ta, s.len - tb), C = CLASSES[s.road.cls], W = width(s), one = tight.has(s) && f(s) + b(s) > 1 && !(f(s) && b(s)), n1 = one ? +!!f(s) : f(s), n2 = one ? +!!b(s) : b(s), laneW = one ? W : s.road.laneW;

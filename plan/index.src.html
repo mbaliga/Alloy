@@ -44,7 +44,7 @@ a{color:var(--acc)}h2,h3,p{margin:0}
 @media(max-width:899px),(pointer:coarse){#ask input,input[type=text],input[type=number],input[type=password],textarea,select{font-size:16px!important}}
 #tools{display:flex;gap:2px;padding:var(--pad);height:var(--barh)}
 #bar{display:flex;align-items:center;gap:2px;padding:var(--pad);height:var(--barh)}#bar .tab{display:flex;align-items:center;gap:8px}#live{margin-left:auto;display:flex;align-items:center;gap:14px;padding-right:12px;color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}#live b{color:var(--ink);font-weight:600}
-#play{background:var(--acc);color:var(--pal-mint-ink);border-radius:14px}#play:hover{background:var(--acc)!important;color:var(--pal-mint-ink)!important;filter:brightness(1.06)}body.light #play,body.light #play:hover,body.light .btn{color:#fff!important}
+#play{background:var(--acc);color:var(--pal-mint-ink);border-radius:14px}#play:hover{background:var(--acc)!important;color:var(--pal-mint-ink)!important;filter:brightness(1.06)}body.light #play,body.light #play:hover,body.light .btn:not(.quiet){color:#fff!important}
 #note{align-self:center;padding:9px 16px;border-radius:999px;max-width:min(640px,100%);display:flex;gap:12px;align-items:center}#note button{color:var(--acc);font-weight:600;min-height:28px;white-space:nowrap}@media(pointer:coarse){#note{padding-block:2px}#note button{min-height:44px;min-width:44px}}#note.bad{color:var(--bad)}
 #tip{position:fixed;z-index:60;max-width:270px;padding:10px 14px;border-radius:14px;font-size:12.5px;color:var(--ink);background:var(--pal-pop-light);box-shadow:0 8px 30px rgba(0,0,0,.18)}body:not(.light) #tip{background:var(--pal-head-dark)}
 /* right card */
@@ -84,6 +84,12 @@ dialog.wide{width:min(620px,calc(100vw - 20px))}a.big{color:inherit;text-decorat
 #legend .k{display:flex;align-items:center;gap:10px;color:var(--dim)}#legend svg{flex:none}
 #sunbar{position:fixed;z-index:11;left:calc(var(--edge) + var(--sal));top:calc(var(--edge) + var(--sat) + var(--barh) + var(--gap));padding:12px 18px;width:min(320px,calc(100vw - 2*var(--edge)))}
 #drawbar{align-self:center;display:flex;gap:4px;align-items:center;padding:var(--pad) var(--pad) var(--pad) 16px;border-radius:999px}
+/* the ground: two switches at the lower left, their card above them */
+#gnd{align-self:flex-start;display:flex;flex-direction:column;gap:var(--gap);align-items:flex-start;max-width:100%}#gpill{display:flex;gap:2px;padding:var(--pad);height:var(--barh)}#gpill .tab{display:flex;align-items:center;gap:8px;padding:0 13px}
+#gcard{width:min(330px,calc(100vw - 2*var(--edge) - var(--sal) - var(--sar)));padding:10px 16px 12px;display:grid;gap:8px}#gcard .gz{display:flex;align-items:center;gap:10px;min-height:var(--ctl)}#gcard .gz b{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}#gcard .gz b:empty{display:none}#gcard .gz span{flex:1;color:var(--dim);font-size:12.5px;line-height:1.3}#gcard .gz .ib{margin-right:-10px}
+#gcard .scale{display:grid;grid-template-columns:1fr 1fr 1fr;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}#gcard .scale i{grid-column:1/-1;height:12px;border-radius:12px;position:relative;margin-bottom:5px}#gcard .scale span:nth-of-type(2){text-align:center}#gcard .scale span:nth-of-type(3){text-align:right}#gm{position:absolute;top:-4px;width:4px;height:20px;margin-left:-2px;border-radius:4px;background:var(--ink);box-shadow:0 0 0 2px var(--ground)}
+#gcard .k{display:flex;align-items:center;gap:8px;color:var(--dim)}#gcard .k>svg{flex:none}#gcard .k:has(.step)>span{white-space:nowrap}#gcard .k:has(.step+.chip)>svg{display:none}#gcard .k .step{margin-left:auto}#gcard .k .step .n{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}#gcard .k .i{margin-left:2px}#gcard .more{display:grid;gap:8px;max-height:34dvh;overflow-y:auto;overscroll-behavior:contain}#gcard .more .k .ib{margin-left:auto}#gcard .warnline{margin:0}#gcard .sub{margin:0}#gcard .cut{width:100%;height:56px;display:block}
+body.sheeton #gnd{display:none}@media(min-width:1100px){#bot:has(#note:not([hidden]),#drawbar:not([hidden])) #gnd{margin-bottom:calc(-1*var(--barh))}}@media(min-width:900px){#credit{left:calc(var(--edge) + 252px + var(--sal));bottom:calc(var(--edge) + var(--sab) + 2*var(--barh) + 2*var(--gap) + 16px)}}
 /* phone and small tablet: the card becomes a sheet above the bars */
 @media(max-width:899px){
 #side{left:calc(var(--edge) + var(--sal));top:auto;bottom:calc(var(--edge) + var(--sab) + 2*var(--barh) + 2*var(--gap));width:auto;max-height:min(46dvh,430px)}
@@ -92,10 +98,13 @@ dialog.wide{width:min(620px,calc(100vw - 20px))}a.big{color:inherit;text-decorat
 #row{flex-wrap:nowrap}#tools .ib{min-width:40px;padding:0 6px}
 #legend,#sunbar{width:min(230px,calc(100vw - 2*var(--edge) - 64px));top:calc(var(--edge) + var(--sat) + var(--barh) + 26px)}#credit{bottom:auto;top:calc(var(--edge) + var(--sat) + var(--barh) + 4px)}
 }
-@media(max-width:560px){#row{flex-direction:column-reverse}#row #tools{align-self:stretch;justify-content:space-between}#side{bottom:calc(var(--edge) + var(--sab) + 3*var(--barh) + 3*var(--gap));max-height:42dvh}body.sheeton #row #ask{display:none}body.sheeton #side{bottom:calc(var(--edge) + var(--sab) + 2*var(--barh) + 2*var(--gap))}#pn b{max-width:120px}}
+@media(max-width:560px){#row{flex-direction:column-reverse}#row #tools{align-self:stretch;justify-content:space-between}#side{bottom:calc(var(--edge) + var(--sab) + 3*var(--barh) + 3*var(--gap));max-height:42dvh}body.sheeton #row #ask{display:none}body.sheeton #side{bottom:calc(var(--edge) + var(--sab) + 2*var(--barh) + 2*var(--gap))}#pn b{max-width:120px}#credit{max-width:calc(100vw - 2*var(--edge) - var(--ctl) - 34px)}}
+@media(max-width:420px){#bar{gap:0}#bar .tab{padding:0 11px}#live{gap:5px;padding-right:0;font-size:12.5px}#live .ib{flex:none}}
 /* a phone on its side */
 @media(max-height:520px) and (max-width:1000px){#hl{max-width:calc(100vw - 2*var(--edge) - var(--sal) - var(--sar) - 316px)}#hr{flex-direction:row;height:var(--barh);top:calc(var(--edge) + var(--sat))}
-#bot{display:grid;grid-template-columns:auto minmax(0,1fr)}#row{display:contents}#note,#drawbar,#ask{grid-column:1/-1}#note,#drawbar{justify-self:center}#tools{grid-column:1}#bar{grid-column:2}body.sheeton #ask{display:none}#live .opt,#bar .tab span{display:none}
+#bot{display:grid;grid-template-columns:auto minmax(0,1fr)}#row{display:contents}#note,#drawbar,#ask{grid-column:1/-1}#note,#drawbar{justify-self:center}#tools{grid-column:1}#bar{grid-column:2}body.sheeton #ask{display:none}#live .opt,#bar .tab span,#gpill .tab span{display:none}
+/* the two switches of the ground share the row of the prompt, and their card lies over the map beside what is at the upper left */
+#note{grid-row:1}#drawbar{grid-row:2}#gnd,#ask{grid-row:3}#tools,#bar{grid-row:4}#gnd{grid-column:1;justify-self:start;position:relative}#gnd:not([hidden])+#note+#drawbar+#row #ask{grid-column:2}#gcard{position:absolute;left:0;bottom:calc(100% + var(--gap));max-height:calc(100dvh - 2*var(--edge) - var(--sat) - var(--sab) - 3*var(--barh) - 3*var(--gap) - 18px);overflow-y:auto}body:has(#legend:not([hidden]),#sunbar:not([hidden])) #gcard{left:calc(230px + var(--gap))}#credit{left:calc(var(--edge) + 14px + var(--sal));top:calc(var(--edge) + var(--sat) + var(--barh) + 4px);bottom:auto}
 #side{left:auto;right:calc(var(--edge) + var(--sar));width:320px;top:calc(var(--edge) + var(--sat) + var(--barh) + var(--gap));bottom:auto;max-height:calc(100dvh - 2*var(--edge) - var(--sat) - var(--sab) - 2*var(--barh) - 2*var(--gap))}}
 @media(max-height:520px) and (max-width:760px){#lv>span:nth-child(n+3){display:none}#bar .tab{padding:0 10px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -116,6 +125,7 @@ body.ah-on #side{display:none!important}
 <aside id="side" class="glass" hidden><div id="st"></div><div id="sb" tabindex="-1" role="region" aria-label="What is selected"></div></aside>
 <div id="credit"></div>
 <div id="bot">
+  <div id="gnd" hidden><div id="gcard" class="glass" hidden></div><div id="gpill" class="glass" role="group" aria-label="Ground"></div></div>
   <div id="note" class="glass" role="status" hidden></div>
   <div id="drawbar" class="glass" hidden></div>
   <div id="row"><form id="ask" class="glass"><button type="button" class="ib" data-act="ai" aria-label="AI model">✦</button><input id="q" autocomplete="off" enterkeyhint="send" aria-label="Say what to change"><button class="ib" aria-label="Send" id="send"></button></form><div id="tools" class="glass" role="toolbar" aria-label="Tools"></div></div>

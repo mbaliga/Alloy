@@ -10,13 +10,14 @@ import { utf8 } from './bytes.js';
 import { differ, merge, lines } from './doc.js';
 import { MARK, KIND, KINDS, HEAD, TAG, slug, label, free } from './names.js';
 import { writeBundle, readBundle, readPack } from './pack.js';
+import { held } from './store.js';
 
 const now = () => Math.floor(Date.now() / 1000), uid = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 /** When a version is kept by itself: after this much quiet, this long since the last one, or this many steps. */
 export const AUTO = { quiet: 45, every: 600, steps: 80 };
 
 /** What the store holds of a record: what this window compares with before it writes. */
-const seenNow = (r) => ({ id: r.id, head: r.head, refs: { ...r.refs }, remote: lines(r.remote || {}) });
+const seenNow = (r) => ({ id: r.id, head: r.head, refs: { ...r.refs }, remote: lines(r.remote || {}), seen: lines(r.seen || {}), held: held(r), all: lines(r) });
 
 export class Session {
   constructor({ app, host, store }) { this.app = app; this.host = host; this.store = store; this.g = new Graph(store); this.rec = null; this.saw = null; this.last = 0; this.words = { one: 'design', many: 'designs', a: `a ${app.words?.one || 'design'}`, ...app.words }; this.line = Promise.resolve(); this.looking = null; }
@@ -33,32 +34,34 @@ export class Session {
    *  a sample. Work from before there was a history is one version with no past, and this is its only other copy, so it is never taken for untouched. */
   open(id, brought = true) { return this.turn(async () => { this.rec = id ? await this.store.repo(id) : null; if (this.rec?.app !== this.app.id) this.rec = null; this.saw = this.rec && seenNow(this.rec); if (!this.rec) await this.fresh(brought); this.last = Date.now(); this.host.changed(); return this.rec.id; }); }
   /** The app has opened something else (a new design, a file, a sample): it gets a history of its own. Steps not yet in a version of the old one go in first. */
-  begin(before) { return this.turn(async () => { const old = this.rec; if (old && before) await this.write({ design: before }); const idle = old && !old.brought && !old.remote && Object.keys(old.refs).length === 1 && !(await this.g.commit(this.tip)).parents.length; await this.fresh(); if (idle) await this.store.forget(old.id); // a design nothing was done to leaves no trace
-    this.host.changed(); return this.rec.id; }); }
+  begin(before) { const opened = this.host.get(), early = (this.early = []); return this.turn(async () => { try { const old = this.rec; if (old && before) await this.write({ design: before }); const was = old && (await this.store.repo(old.id)), refs = Object.values(was?.refs || {}), idle = was && !was.brought && !was.remote && !was.steps.length && refs.length === 1 && !(await this.g.commit(refs[0])).parents.length; await this.fresh(false, opened); if (idle) await this.store.forget(old.id); // a design nothing was done to, here or in another window, leaves no trace
+    } finally { const next = this.early === early ? null : this.early; this.early = null; for (const f of early) f(); this.early = next; } this.host.changed(); return this.rec.id; }); }
   /** The design as it is goes into its history and stays there, also when nothing was done to it. */
   park() { return this.turn(async () => { this.leave(); await this.write({}); this.rec.brought = true; await this.keep(); }); }
-  async fresh(brought = false) { this.looking = null; this.past = false; const t = Date.now(); this.rec = { id: uid(), app: this.app.id, title: this.app.titleOf(this.host.get()), made: t, used: t, head: HEAD + 'main', refs: {}, steps: [], remote: null, seen: {}, ...(brought ? { brought } : {}) }; await this.write({ subject: 'Start', kind: 'start', force: true }); }
+  async fresh(brought = false, design = this.host.get()) { this.looking = null; this.past = false; const t = Date.now(); this.rec = { id: uid(), app: this.app.id, title: this.app.titleOf(design), made: t, used: t, head: HEAD + 'main', refs: {}, steps: [], remote: null, seen: {}, ...(brought ? { brought } : {}) }; await this.write({ design, subject: 'Start', kind: 'start', force: true }); }
 
   // ── steps, as the app makes them
   /** One change was made. text: what it did, in the app's words. by: 'you' or 'ai'. over: it goes on from the last one, as a slider does, and takes its place. */
-  step(text, by = 'you', over = false) { if (!this.rec) return; if (over && this.count?.length) { const n = this.count.pop(); if (n) this.rec.steps.splice(-n); } for (const t of [].concat(text).filter(Boolean)) this.rec.steps.push({ text: String(t).replace(/\s+/g, ' ').slice(0, 200), by, at: Date.now() }); this.undone = []; this.count = [...(this.count || []), [].concat(text).filter(Boolean).length].slice(-300); this.moved(); }
-  back() { if (!this.rec) return; const n = this.count?.pop() ?? 1; if (n && this.rec.steps.length < n) this.past = true; (this.undone = this.undone || []).push({ n, list: n && this.rec.steps.length >= n ? this.rec.steps.splice(-n) : [] }); this.moved(); } // past: undone into what the last version holds, so the design is another one with no step to show for it
-  again() { if (!this.rec) return; const u = this.undone?.pop(); if (!u) return; this.rec.steps.push(...u.list); (this.count = this.count || []).push(u.n); this.moved(); }
+  step(text, by = 'you', over = false) { if (this.early) return void this.early.push(() => this.step(text, by, over)); /* made while begin is still at it, so it is a step of the new design and not of the old one */ if (!this.rec) return; if (over && this.count?.length) { const n = this.count.pop(); if (n) this.rec.steps.splice(-n); } for (const t of [].concat(text).filter(Boolean)) this.rec.steps.push({ text: String(t).replace(/\s+/g, ' ').slice(0, 200), by, at: Date.now() }); this.undone = []; this.count = [...(this.count || []), [].concat(text).filter(Boolean).length].slice(-300); this.moved(); }
+  back() { if (this.early) return void this.early.push(() => this.back()); if (!this.rec) return; const n = this.count?.pop() ?? 1; if (n && this.rec.steps.length < n) this.past = true; (this.undone = this.undone || []).push({ n, list: n && this.rec.steps.length >= n ? this.rec.steps.splice(-n) : [] }); this.moved(); } // past: undone into what the last version holds, so the design is another one with no step to show for it
+  again() { if (this.early) return void this.early.push(() => this.again()); if (!this.rec) return; const u = this.undone?.pop(); if (!u) return; this.rec.steps.push(...u.list); (this.count = this.count || []).push(u.n); this.moved(); }
   moved() { this.touched = Date.now(); this.host.changed('steps'); clearTimeout(this.kt); this.kt = setTimeout(() => this.turn(() => this.keep()), 1500); this.kt.unref?.(); }
   /** Writes the record of this design, unless another window has moved something in it since: false. */
-  async put(repo, objects) { if (!(await this.store.write({ objects, repo, expect: this.saw?.id === repo.id ? this.saw.refs : undefined }))) return false; this.saw = seenNow(repo); return true; }
+  async put(repo, objects) { if (!(await this.store.write({ objects, repo, expect: this.saw?.id === repo.id ? this.saw.held : undefined }))) return false; this.saw = seenNow(repo); return true; }
   /** Whether this window did something to the branches, names or connection that is not stored yet. */
-  get own() { const { rec, saw } = this; return saw?.id !== rec.id || rec.head !== saw.head || lines(rec.remote || {}) !== saw.remote || lines(rec.refs) !== lines(saw.refs); }
+  get own() { const { rec, saw } = this; return saw?.id !== rec.id || rec.head !== saw.head || lines(rec.remote || {}) !== saw.remote || lines(rec.seen || {}) !== saw.seen || lines(rec.refs) !== lines(saw.refs); }
   async keep(objects = []) {
     if (!this.rec || (this.host.mine?.() === false && !objects.length && !this.own)) return;
+    if (!objects.length && this.saw?.id === this.rec.id && lines(this.rec) === this.saw.all) return; // nothing was done here, so nothing is written: the other window may have gone on
     for (let i = 0; i < 5; i++) { if (await this.put(this.rec, objects)) return; if (!objects.length && !this.own) return; /* only steps: they go in with the next version */ if (!(await this.rejoin())) return; }
   }
   /** Another window has changed this design's history. What it did stays, what this one did is added, and where both moved the open branch this one goes on beside it. False: it was removed there, contents and all. */
   async rejoin() {
     const { rec, saw } = this, there = await this.store.repo(rec.id), mine = rec.refs[rec.head]; if (!there) { this.saw = null; return (await this.store.has([mine])).size > 0; }
     const refs = {}, was = saw?.refs || {}; for (const r of new Set([...Object.keys(there.refs), ...Object.keys(rec.refs)])) { const v = there.refs[r] === was[r] ? rec.refs[r] : there.refs[r]; if (v) refs[r] = v; }
+    for (const [r, s] of Object.entries(rec.refs)) if (r.startsWith(TAG) && s !== was[r] && refs[r] !== s) refs[TAG + free(r.slice(TAG.length), new Set(Object.keys(refs).filter((x) => x.startsWith(TAG)).map((x) => x.slice(TAG.length))))] = s; // the same name given in both, to two versions: both keep it
     if (mine && refs[rec.head] !== mine) { if (refs[rec.head]) { const side = HEAD + free(rec.head.slice(HEAD.length) + '-other-window', new Set(Object.keys(refs).map((r) => r.slice(HEAD.length)))); rec.head = side; this.host.say?.(`This ${this.words.one} is open in another window. What you do here now goes on the branch ${label(side)}.`); } refs[rec.head] = mine; }
-    if (lines(rec.remote || {}) === saw?.remote) Object.assign(rec, { remote: there.remote, seen: there.seen }); rec.refs = refs; this.saw = seenNow(there); return true;
+    if (lines(rec.remote || {}) === saw?.remote) { if (lines(there.remote || {}) !== saw.remote || lines(rec.seen || {}) === saw.seen) rec.seen = there.seen; rec.remote = there.remote; } rec.refs = refs; this.saw = seenNow(there); return true;
   }
   /** Called now and then by the page. Keeps a version when the work has gone quiet or has gone on for long. */
   tick() { if (!this.rec || this.looking || !(this.steps.length || this.past) || this.held) return; const t = Date.now(), quiet = (t - (this.touched || 0)) / 1000, since = (t - this.last) / 1000; if ((since > AUTO.every && quiet > AUTO.quiet) || since > AUTO.every * 2 || this.steps.length >= AUTO.steps) return this.save(); }

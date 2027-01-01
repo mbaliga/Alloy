@@ -70,6 +70,7 @@ import { createSnapshots } from './snapshots.js';
 import { createKeep, createStartGuard } from '../../packages/pwa/src/keep.js';
 import { saveFile } from '../../packages/pwa/src/save-file.js';
 import { openFilePickers } from '../../packages/pwa/src/platform.js';
+import { sketchFeatures, isDraftSketch } from './draft-sketch.js';
 import { createBack } from '../../packages/pwa/src/back.js';
 import { NEEDS_FILE, isFetchFailure, kernelNote } from '../../packages/core/src/offline-msg.js';
 import { localPlan } from './local-prompt.js';
@@ -1097,7 +1098,7 @@ function uploadFiles(files) {
   S.asmReplace = null; // a new file, not the same board read again for its preview
   if (list.some(isIdfFile)) return readIdfFiles(list).then(openIdf).catch((e) => say(String(e.message || e)));
   const k = uploadKind(list[0].name);
-  if (!k) { say('Not a file Forge reads. Use STEP, an IDF .emn and .emp pair, STL or OBJ (or an Alloy .json project).'); return; }
+  if (!k) { say('Not a file Forge reads. Use STEP, an IDF .emn and .emp pair, STL or OBJ (or an Alloy .json project, or sketches from Alloy Draft).'); return; }
   if (list.length > 1) { say(`Drop one file at a time: ${list.length} came at once, so none was opened. Only an IDF board is two files, .emn and .emp.`); return; }
   return k === 'step' ? doImportAssembly(list[0]) : doImport(list[0]);
 }
@@ -1353,12 +1354,19 @@ async function doImportAssembly(file) {
     if (reviewUi) reviewUi.start({ kind: 'review', auto: true, importText: said, head: true, lead: () => [mk(invite), ...partsChip()] }); // in the background: the model's review (one call) or the rules' card with checked quick-links
   } catch (e) { say(String(e.message || e)); }
 }
+/** Sketches sent from Alloy Draft join the project beside what is there, as one change that Undo takes back. */
+function addDraftSketches(j, from) {
+  const { features, names } = sketchFeatures(j, { makeFeature: (over) => defaultFeature('sketch', over), taken: new Set(S.project.features.map((f) => f.name)) });
+  const np = clone(S.project); np.features.push(...features); S.sel = features[0].id; commit(np); blip(900);
+  say(`Added ${names.length === 1 ? `the sketch ${names[0]}` : `${names.length} sketches`} from ${from}. Extrude, revolve or sweep ${names.length === 1 ? 'it' : 'them'} by name.`);
+}
 async function doImport(file) {
   if (!file) return;
   if (S.startPick) { S.startPick = false; return uploadFiles([file]); }
   if (S.asmPending) { S.asmPending = false; return doImportAssembly(file); }
+  if (/\.alloy-sketch$/i.test(file.name)) { try { addDraftSketches(JSON.parse(await file.text()), file.name); } catch (e) { say('Could not open: ' + e.message); } return; }
   if (file.name.endsWith('.json')) {
-    try { const p = JSON.parse(await file.text()); if (!p.features) throw new Error('not an Alloy Forge project'); if (!isEmptyProject(S.project) && !await confirmReplace('Open project', [`It is replaced by "${p.name || 'Untitled'}" from ${file.name}`])) return; const np = openUnits(migrate(p)); forget(S, askFocus); commit(np); } catch (e) { say('Could not open: ' + e.message); }
+    try { const p = JSON.parse(await file.text()); if (isDraftSketch(p)) { addDraftSketches(p, file.name); return; } if (!p.features) throw new Error('not an Alloy Forge project'); if (!isEmptyProject(S.project) && !await confirmReplace('Open project', [`It is replaced by "${p.name || 'Untitled'}" from ${file.name}`])) return; const np = openUnits(migrate(p)); forget(S, askFocus); commit(np); } catch (e) { say('Could not open: ' + e.message); }
     return;
   }
   say('Reading ' + file.name + '…');

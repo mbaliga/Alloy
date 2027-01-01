@@ -4,7 +4,7 @@ import { vetSteps } from './vet.js';
 
 /** True when the plan holds something a person would miss: any area of their own, or a sample with anything changed in it. */
 export function hasWork(p) {
-  if (!p) return false; if (!p.base.sample) return true;
+  if (!p) return false; if (!p.base.sample || p.base.ground?.surveys?.length || p.base.source?.more?.length) return true; // a survey and added buildings are in the map itself
   const bare = (q) => { const { active, ...rest } = q; return JSON.stringify(rest, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((n) => [n, v[n]])) : v)); };
   return bare(p) !== bare(newProject(p.base));
 }

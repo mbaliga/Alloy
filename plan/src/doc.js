@@ -12,6 +12,7 @@ import { driversFor } from './where.js';
 import { vet, vetSteps } from './vet.js';
 import { headingOf } from './street.js';
 import { wayOf } from './place.js';
+import { GROUND_OPS } from './ground.js';
 
 export const FORMAT = 'alloy-plan', VERSION = 1;
 const usual = (s) => ((s.like ?? (s.left ? 'mixed' : 'lanes')) === 'mixed' ? { preset: 'mixed', phasing: 'split' } : { preset: 'lanes', phasing: 'paired' }); // what Plan starts with: by the side of the road, unless the place says otherwise (settings.like)
@@ -134,6 +135,7 @@ const SHARED = {
     const t = optionOf(p, 'today'), ids = op.at == null ? op.ids || [op.id] : [], v = op.at == null ? null : resolve(p, 'today'), at = v ? cornersOf(v, buildNetwork(v.roads, netOpts(v)), String(op.at)) : [], touched = t.ops.some((q) => (op.at == null ? q.ids?.some((id) => ids.includes(id)) : at.includes(q.at))); if (!touched) throw new Error('Nothing was corrected there.'); for (const id of ids.length ? ids : at.map((q) => 'j' + q)) if (p.locks.includes(id)) throw new Error('That is locked. Unlock it first.');
     t.ops = t.ops.map((q) => (q.ids ? { ...q, ids: q.ids.filter((id) => !ids.includes(id)) } : q)).filter((q) => (q.ids ? q.ids.length : op.at == null || !at.includes(q.at))); lanesLeft(p); return "Back to the map";
   },
+  ...GROUND_OPS,
   lock(p, op) { if (!p.locks.includes(op.id)) p.locks.push(op.id); return 'Locked'; },
   unlock(p, op) { p.locks = p.locks.filter((q) => q !== op.id); return 'Unlocked'; },
 };
@@ -149,7 +151,7 @@ export const FIXES = new Set(['set_street', 'set_junction']);
 /** A correction holds under every option, so it must not leave a street there with no lane at all. */
 function lanesLeft(p) { for (const o of p.options) { const r = resolve(p, o.id).source.find((q) => q.f + q.b < 1); if (r) throw new Error(`That would leave ${r.name || 'a street'} with no lane in ${o.name}.`); } }
 /** Only the user may do these. A count is a fact about a street, so no model may write one. */
-const USER_ONLY = new Set(['back_to_map', 'lock', 'unlock', 'remove_option', 'set_count', 'set_fit', 'add_buildings']);
+const USER_ONLY = new Set(['back_to_map', 'lock', 'unlock', 'remove_option', 'set_count', 'set_fit', 'add_buildings', 'add_ground', 'remove_ground']);
 
 /** Applies ops to a copy of the project. Changes to streets and plots go into the open option; on Today a new option is started first, unless the person says it corrects the map (fix: true), which then holds in Today and every option. whole: all of them or, when one fails, none. */
 export function applyOps(project, ops, { by = 'user', whole = false } = {}) {
@@ -184,7 +186,7 @@ function say(o, view) {
 
 /** The plan as it stands in one option: the map, the corrections kept under Today, then that option's own steps. */
 export function resolve(project, id = project.active) {
-  const b = project.base, o = optionOf(project, id), v = { roads: b.roads.map((r) => ({ ...r })), walks: b.walks, buildings: b.buildings, areas: b.areas, places: b.places, rails: b.rails || [], signals: b.signals, signs: b.signs || [], turns: b.turns || [], control: {}, seen: {}, set: new Set(), plots: [], left: project.settings.left, phasing: project.settings.phasing, box: b.box, origin: b.origin, touched: new Set(), fixed: new Set() }, fixes = optionOf(project, 'today')?.ops || [];
+  const b = project.base, o = optionOf(project, id), v = { roads: b.roads.map((r) => ({ ...r })), walks: b.walks, buildings: b.buildings, areas: b.areas, places: b.places, rails: b.rails || [], signals: b.signals, signs: b.signs || [], turns: b.turns || [], control: {}, seen: {}, set: new Set(), plots: [], left: project.settings.left, phasing: project.settings.phasing, box: b.box, origin: b.origin, outline: b.outline || null, touched: new Set(), fixed: new Set() }, fixes = optionOf(project, 'today')?.ops || [];
   for (const [at, c] of Object.entries(project.counts || {})) if (c.green || c.phasing) v.seen[at] = { ...(c.green ? { type: 'signal', green: c.green } : {}), ...(c.phasing ? { phasing: c.phasing } : {}) }; // signal times seen on the street hold in every option until one changes them
   for (const at in v.seen) v.control[at] = { ...v.seen[at] };
   const rebase = () => { // from here on the corrected map is what there is: a junction goes back to it, and only what an option does is marked as changed

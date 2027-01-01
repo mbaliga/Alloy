@@ -30,7 +30,7 @@ export const pageSvg = (pg) => svgDoc(...pg.size, svgMarks(pg.items, pg.size[1])
 export const sheets = (...a) => [...eachSheet(...a)].filter(Boolean);
 /** The same, a step at a time, so a page can stay alive while a large set is drawn: null after each drawing, then the finished sheet. */
 export function* eachSheet(model, bodies, wasm, { size = 'A2', rows = null, date = '' } = {}) {
-  const [W, H] = SIZES[size], m = 12, N = [missing(model), sharedNote(bodies)].flatMap((t) => wrap(t, W - 2 * m, 2.2)), foot = 16 + N.length * 3.4, list = drawingList(model), set = [['Plans', list.filter((x) => x.id.startsWith('plan'))], ['Elevations', list.filter((x) => x.id.startsWith('elev'))], ['Sections', list.filter((x) => x.id.startsWith('sect'))]].filter(([, l]) => l.length); let count = 0, more = [];
+  const [W, H] = SIZES[size], m = 12, N = [missing(model), sharedNote(bodies)].flatMap((t) => wrap(t, W - 2 * m, 2.2)), foot = 16 + N.length * 3.4, list = drawingList(model), set = [['Site', list.filter((x) => x.id === 'site')], ['Plans', list.filter((x) => x.id.startsWith('plan'))], ['Elevations', list.filter((x) => x.id.startsWith('elev'))], ['Sections', list.filter((x) => x.id.startsWith('sect'))]].filter(([, l]) => l.length); let count = 0, more = [];
   const block = (title) => [{ k: 'line', pts: [[m, m + foot - 4], [W - m, m + foot - 4]], w: 0.25 }, ...N.map((s, i) => ({ k: 'text', at: [m, m + foot - 7.2 - 3.4 * i], s, size: 2.2 })), { k: 'text', at: [m, m + 3], s: model.doc.name, size: 5, bold: true }, { k: 'text', at: [W / 2, m + 3], s: title, size: 3.4, align: 'middle' }, { k: 'text', at: [W - m, m + 3], s: [`Sheet ${++count}`, size, date].filter(Boolean).join('  /  '), size: 2.8, align: 'end' }];
   const table = (list, x, y, title) => [{ k: 'text', at: [x, y], s: title, size: 3.4, bold: true }, ...list.flatMap((r, j) => r.map((c, i) => ({ k: 'text', at: [x + [0, 48, 78][i], y - 7 - 4.6 * j], s: c, size: 2.4 })))];
   for (const [title, all] of set) for (let at = 0; at < all.length; at += 4) {
@@ -83,7 +83,7 @@ export function pdf(pages, title = '', { ink = null } = {}) {
   out += `xref\n0 ${obj.length + 1}\n0000000000 65535 f \n${off.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${obj.length + 1} /Root 1 0 R /Info ${info} 0 R >>\nstartxref\n${x}\n%%EOF\n`; return out;
 }
 
-const ACI = { WALL: 7, FLOOR: 8, ROOF: 30, STAIR: 4, COLUMN: 7, VOLUME: 9, WINDOW: 5, GLASS: 151, DOOR: 3, HATCH: 8, DIM: 1, ROOM: 6, TEXT: 6, LEVEL: 1, GROUND: 7, MARK: 2, SECTION: 1 };
+const ACI = { WALL: 7, FLOOR: 8, ROOF: 30, STAIR: 4, COLUMN: 7, VOLUME: 9, WINDOW: 5, GLASS: 151, DOOR: 3, HATCH: 8, DIM: 1, ROOM: 6, TEXT: 6, LEVEL: 1, GROUND: 7, MARK: 2, SECTION: 1, PLOT: 1, SETBACK: 1, CONTOUR: 32, NEIGHBOUR: 8 };
 /** Drawings as DXF R12, full size in millimetres, side by side, one layer per kind of thing. Letters outside ASCII are written as \\U+ codes, in a text style with a real font. */
 export function dxf(drawings) {
   const o = [], g = (c, v) => o.push(c, v), all = drawings.flatMap((d) => d.items), layers = [...new Set(['TEXT', ...all.map((i) => i.layer || 'TEXT')])], N = (v) => (Math.round(v * 1000) / 1000).toFixed(3), txt = (s) => String(s).replace(/[\x00-\x1f\x7f]/g, ' ').replace(/[^\x20-\x7e]/g, (c) => ({ '×': 'x', '°': '%%d' })[c] ?? '\\U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0'));

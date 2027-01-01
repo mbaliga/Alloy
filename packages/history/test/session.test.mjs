@@ -42,6 +42,13 @@ test('work from before there was a history stays when something else is opened, 
   }
   const h = open(memoryStore(), sample), { s } = h; await s.open(null, false); h.doc = old; await s.begin(sample); assert.deepEqual(await titles(s), ['Work of a year']);
 });
+test('a change made the moment a design is opened, before its history is ready, is a change to it and not where it started', async () => {
+  const h = open(), { s } = h; await s.open(null, false); const before = h.doc; h.doc = { title: 'Site A', scale: 1, notes: [] }; const ready = s.begin(before); h.put({ id: 'n1', at: 1 }); await ready; assert.equal((await s.design(s.tip)).notes.length, 0);
+  const a = h.doc; h.doc = { title: 'Site B', scale: 1, notes: [] }; await s.begin(a); assert.deepEqual((await s.designs()).map((d) => d.title).sort(), ['Site A', 'Site B']);
+});
+test('a step made while the last design is still being put away belongs to the new one, whenever it comes', async () => {
+  for (let k = 0; k < 60; k += 3) { const h = open(), { s } = h; await s.open(null, false); const before = h.doc; h.doc = { title: 'Site A', scale: 1, notes: [] }; const ready = s.begin(before); for (let i = 0; i < k; i++) await null; h.put({ id: 'n1', at: 1 }); h.put({ id: 'n2', at: 1 }); s.back(); await ready; assert.deepEqual(s.steps.map((x) => x.text), ['Put n1'], `after ${k}`); assert.deepEqual((await s.designs()).map((d) => d.title), ['Site A'], 'and the untouched one leaves no trace'); }
+});
 test('two windows on one design never write over each other', async () => {
   const store = memoryStore(), a = open(store), id = await a.s.open(); a.put({ id: 'n1', at: 1 }); await a.s.save('A'); const b = open(store, structuredClone(a.doc)); await b.s.open(id); a.put({ id: 'n2', at: 2 }); await a.s.save('From A'); b.put({ id: 'n3', at: 3 }); await b.s.save('From B');
   const refs = (await store.repo(id)).refs; assert.equal(Object.keys(refs).length, 2); assert.equal(b.said.length, 1); assert.deepEqual(await names(a.s), ['From A', 'A', 'Start']); assert.deepEqual(await names(b.s), ['From B', 'A', 'Start']);
@@ -91,4 +98,22 @@ test('an app puts one question about several things, and one about a thing of wh
   const rename = (T, set, id, to = 'n9') => { const x = T.notes.get(id); T.notes.delete(id); T.notes.set(to, { ...x, id: to }); return to; }, app = { sets: { notes: { fields: { at: ({ ask }) => ask({ key: 'moved' }) } } }, rename, twin(T, set, id, o, b, renamed) { if (!T.notes.get(id).top) return null; if (T.notes.has('n1')) renamed.push([set, 'n1', rename(T, set, 'n1')]); return rename(T, set, id, 'n1'); } };
   const r = merge(base, ours, theirs, app, { moved: 'theirs' }); assert.deepEqual(r.clashes.map((c) => [c.key, c.id, c.also, c.twin]), [['moved', 'a', ['b'], undefined], ['notes/n1', 'n1', undefined, true]]); assert.deepEqual([...r.model.notes.values()].map((x) => [x.id, x.at ?? x.text]), [['a', 3], ['b', 3], ['n1', 'red'], ['n9', 'x']]); assert.deepEqual(r.renamed, [['notes', 'n1', 'n9'], ['notes', 'n2', 'n1']]);
   assert.equal(merge(base, ours, theirs, app, { 'notes/n1': 'theirs' }).model.notes.get('n1').text, 'blue'); assert.deepEqual([...theirs.notes.keys()], ['a', 'b', 'n1', 'n2'], 'and changes none of its inputs');
+});
+/** One design open in two windows, a and b, with a version in it. */
+async function two() { const store = memoryStore(), a = open(store), id = await a.s.open(); a.put({ id: 'n1', at: 1 }); await a.s.save('A'); const b = open(store, structuredClone(a.doc)); await b.s.open(id); return { store, a, b, id, rec: () => store.repo(id), hide: (w) => w.s.turn(() => w.s.keep()) }; }
+test('a window left open does not undo the connection to Git, the open branch or the steps of the other one', async () => {
+  const { a, b, id, rec, hide } = await two(), git = { kind: 'github', label: 'me/repo' }; await a.s.connect(git); await hide(b); assert.deepEqual((await rec()).remote, git); b.put({ id: 'n2', at: 2 }); await b.s.save('B'); assert.deepEqual((await rec()).remote, git); assert.deepEqual(b.s.rec.remote, git);
+  await a.s.open(id); await a.s.disconnect(); await hide(b); assert.equal((await rec()).remote, null); await b.s.name(b.s.tip, 'Sent'); assert.equal((await rec()).remote, null);
+  await a.s.open(id); await a.s.start('Side'); await b.s.open(id); await a.s.go('refs/heads/main'); a.s.step('Moved n1'); await hide(a); await hide(b); assert.equal((await rec()).head, 'refs/heads/main'); assert.equal((await rec()).steps.length, 1);
+});
+test('what a sync saw in one window is still there after the other one keeps something', async () => {
+  const { a, b, rec } = await two(); await a.s.connect({ kind: 'github', label: 'me/repo' }); await b.s.open(a.s.rec.id); const there = { 'refs/heads/main': a.s.tip }; await a.s.sync({ list: async () => ({ refs: there }) }); b.put({ id: 'n2', at: 2 }); await b.s.save('B'); assert.deepEqual((await rec()).seen, there); assert.equal(b.s.there, there['refs/heads/main']);
+});
+test('opening something else in a window where nothing was done leaves the design the other window works on', async () => {
+  const store = memoryStore(), a = open(store), id = await a.s.open(null, false), b = open(store, structuredClone(a.doc)); await b.s.open(id); b.put({ id: 'n1', at: 1 }); const tip = await b.s.save('An hour of work');
+  const before = a.doc; a.doc = { title: 'Another', scale: 1, notes: [] }; await a.s.begin(before); assert.equal((await store.repo(id)).refs['refs/heads/main'], tip);
+  const c = open(store), idle = await c.s.open(null, false); const was = c.doc; c.doc = { title: 'Third', scale: 1, notes: [] }; await c.s.begin(was); assert.equal(await store.repo(idle), null); // and one nobody touched still leaves no trace
+});
+test('one name given in two windows to two versions stays on both', async () => {
+  const { a, b, rec } = await two(), all = await a.s.versions(); await a.s.name(all[0].sha, 'Sent'); await b.s.name(all[1].sha, 'Sent'); assert.equal(Object.keys((await rec()).refs).filter((r) => r.startsWith('refs/tags/')).length, 2); assert.deepEqual((await b.s.versions()).map((v) => v.names), [['Sent'], ['Sent']]);
 });

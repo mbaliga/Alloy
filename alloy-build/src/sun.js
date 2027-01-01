@@ -2,6 +2,7 @@
 import { along } from './geom.js';
 import { topAt, dormerPane } from './parts.js';
 import { lights } from './resolve.js';
+import { massMesh } from './land.js';
 const R = Math.PI / 180;
 /** date: { y, m, d }, hour: local clock time in hours, site: { lat, lon, tz }. Returns altitude and azimuth in degrees (azimuth clockwise from north). */
 export function sunAt({ y, m, d }, hour, { lat, lon, tz }) {
@@ -54,9 +55,11 @@ export function shadower(bodies) {
     return false;
   };
 }
-/** Hours of direct sun on each outside window over one day, 0 when the sun stays down; [] means there are no windows to the outside: nine points on the glass, every `step` minutes. The building shades itself; neighbours are not in the model. */
+/** All that casts a shadow here: the building and the neighbours of its site. */
+export const casters = (model, bodies) => [...bodies, ...(model.land?.neighbours || []).map(massMesh)];
+/** Hours of direct sun on each outside window over one day, 0 when the sun stays down; [] means there are no windows to the outside: nine points on the glass, every `step` minutes. The building shades itself, and so do the neighbours of its site. */
 export function sunHours(model, bodies, date, step = 10) {
-  const day = daylight(date, model.doc.site) || { rise: 0, set: 0 }, hit = shadower(bodies), out = [];
+  const day = daylight(date, model.doc.site) || { rise: 0, set: 0 }, hit = shadower(casters(model, bodies)), out = [];
   const glass = model.items.flatMap((o) => { // windows, sliding doors, and each room's stretch of a glass wall
     if ((o.type === 'window' || o.type === 'door' && o.kind === 'sliding') && o.out) return o.lit.map((k) => { const q = along(o.c, o.u, (k.s0 + k.s1) / 2); return { id: o.id, lv: o.lv, c: q, u: o.u, n: o.n, out: k.out, w: k.s1 - k.s0, h: () => o.h, z0: o.z0, wall: o.host, room: lights(k.room).name }; }); // each room's stretch of the glass
     if (o.type === 'wall' && o.kind === 'curtain') return [...o.rooms].map(([r, k]) => { const a = o.path.at(o.len * k.s0).p, b = o.path.at(o.len * k.s1).p, q = o.path.at(o.len * (k.s0 + k.s1) / 2), w = Math.hypot(b[0] - a[0], b[1] - a[1]); return { id: o.id, lv: o.lv, c: q.p, u: q.u, n: q.n, out: k.out, w: o.path.arc ? w * 0.5 : w, h: (x) => topAt(o, Math.min(o.len, Math.max(0, o.len * (k.s0 + k.s1) / 2 + x))) - o.z0, z0: o.z0, wall: o, room: lights(r).name }; });
@@ -69,7 +72,7 @@ export function sunHours(model, bodies, date, step = 10) {
       for (const p of at) if (!hit(p, v, skip)) lit++;
       hours += lit / 9 * step / 60;
     }
-    out.push({ id: o.id, room: o.room || '', level: o.lv.name, hours });
+    out.push({ id: o.id, room: o.room || '', level: o.lv.name, hours, pane: { n, at } }); // pane: which way the glass faces and nine points on it, for the light of the night
   }
   return out;
 }
