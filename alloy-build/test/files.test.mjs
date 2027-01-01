@@ -20,7 +20,7 @@ test('every block has its floor and its roof, and the walls under them stay whol
 const nine = () => { const ops = []; for (let i = 0; i < 12; i++) for (let j = 0; j < 8; j++) ops.push(box(i * 3000, j * 3000, 3000, 3000)); return make(run(emptyDoc(), ...ops)); };
 test('a long room list goes on to more sheets, with every room once and inside the paper', () => {
   const r = nine(), rows = rooms(r.model).map((x, i) => [`Room no ${i + 1}`, '8.0 m²', 'Ground']); assert.equal(rows.length, 96); for (const size of ['A3', 'A2', 'A1']) { const P = sheets(r.model, r.bodies, wasm, { size, rows }), T = P.flatMap((p) => p.items.filter((i) => i.k === 'text' && /^Room no/.test(i.s)).map((i) => i.s)); assert.deepEqual([...T].sort(), rows.map((x) => x[0]).sort(), size); assert.equal(P.at(-1).title, 'Rooms'); assert.ok(P.at(-1).items.some((i) => i.s?.startsWith(`Sheet ${P.length}`))); for (const p of P) for (const i of p.items) if (i.k === 'text') assert.ok(i.at[1] > 5 && i.at[1] < p.size[1] && i.at[0] < p.size[0]); }
-  assert.equal(sheets(r.model, r.bodies, wasm, { size: 'A2', rows: rows.slice(0, 40) }).length, 3);
+  assert.ok(!sheets(r.model, r.bodies, wasm, { size: 'A2', rows: rows.slice(0, 40) }).some((p) => p.title === 'Rooms'), 'forty stand beside the sections');
 });
 test('a part that cannot be built is named in every file', () => {
   const r = make(run(emptyDoc(), { op: 'add_walls', closed: true, pts: [[0, 0], [8000, 0], [5000, 3000], [8000, 7000], [0, 7000]] }, { op: 'add', type: 'roof', kind: 'hip' })); assert.deepEqual(r.model.unbuilt.map((u) => u.label), ['Roof 1']); const has = (s) => assert.ok(/Not included, because it cannot be built: Roof 1/.test(s), String(s).slice(0, 80));

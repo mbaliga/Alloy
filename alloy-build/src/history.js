@@ -11,7 +11,7 @@ const FILES = { levels: 'levels.json', elements: 'elements.json', rooms: 'rooms.
 const OWN = new RegExp(`^(building\\.json|${Object.values(FILES).join('|').replace(/\./g, '\\.')}|site\\.json|neighbours\\.json|(drawings|ground)/[\\w-]+\\.json)$`);
 const isPt = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite), num = (v) => (typeof v === 'number' ? String(Math.round(v * 100) / 100) : v), show = (v) => (v === undefined || v === '' || v === null ? 'auto' : v === true ? 'on' : isPt(v) ? `${num(v[0])}, ${num(v[1])}` : typeof v === 'object' ? 'changed' : String(num(v)));
 const nameOf = (e) => (e.name && e.name !== e.id ? e.name : plainName(e.type, e.id)), levelId = (d, e) => e.level || levelOfHost(d, e), levelOfHost = (d, e) => d.elements.find((x) => x.id === (e.wall || e.roof || e.ids?.[0]))?.level, levelName = (d, e) => d.levels.find((l) => l.id === levelId(d, e))?.name || 'Building';
-/** A step as the history says it: “Wall w1: thickness”, where the building's own log has “Changed w1: t”. */
+/** A step as the history says it: “Wall 1: thickness”, where the building's own log has “Changed w1: t”. */
 export function plainStep(text, d) { const m = /^Changed (.+): ([\w, ]+)$/.exec(text), e = m && d.elements.find((x) => x.name === m[1] || x.id === m[1]); return e ? `${nameOf(e)}: ${m[2].split(', ').map((k) => NAME[k] || k).join(', ')}` : inWords(text, d); }
 /** Two people may name one room: its name stands at the same place on the same level. */
 const sameRoom = (a, b) => a.level === b.level && dist(a.at, b.at) < 500;
@@ -96,7 +96,7 @@ export const buildHistory = {
     const x = c.b || c.a, D = c.kind === 'removed' ? A : B, t = (group, text, ids) => ({ group, text, ids }), say = (e, k) => `${NAME[k] || k} ${show(c.a[k])} to ${show(c.b[k])}`;
     switch (c.set) {
       case 'elements': {
-        const g = levelName(D, x), n = nameOf(x), host = x.wall ? ` in ${x.wall}` : ''; if (c.kind !== 'changed') return t(g, `${n} ${c.kind}${c.kind === 'added' ? host : ''}`, [x.id]); const v = shift(c.a, c.b), bits = [], left = c.keys.filter((k) => !(v && ['a', 'b', 'at', 'pts'].includes(k)));
+        const g = levelName(D, x), n = nameOf(x), of = x.wall && D.elements.find((e) => e.id === x.wall), host = of ? ` in ${nameOf(of).replace(/^Wall(?= \d)/, 'wall')}` : ''; if (c.kind !== 'changed') return t(g, `${n} ${c.kind}${c.kind === 'added' ? host : ''}`, [x.id]); const v = shift(c.a, c.b), bits = [], left = c.keys.filter((k) => !(v && ['a', 'b', 'at', 'pts'].includes(k)));
         if (v) bits.push(`moved ${Math.round(Math.hypot(...v))}`); else if (left.includes('a') || left.includes('b')) { const l0 = dist(c.a.a, c.a.b), l1 = dist(c.b.a, c.b.b); bits.push(Math.abs(l0 - l1) > 1 ? `length ${Math.round(l0)} to ${Math.round(l1)}` : 'an end moved'); } else if (left.includes('pts')) bits.push('outline changed');
         for (const k of left) if (!['a', 'b', 'pts', 'locked', 'group'].includes(k)) bits.push(k === 'name' ? 'renamed' : say(x, k)); if (left.includes('locked')) bits.push(c.b.locked ? 'locked' : 'unlocked'); if (left.includes('group')) bits.push(c.b.group ? `in ${c.b.group}` : 'ungrouped'); return t(g, `${n}: ${bits.join(', ')}`, [x.id]);
       }

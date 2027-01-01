@@ -1,5 +1,5 @@
 // Display lists to files: SVG, PDF and DXF (R12), and the A-size sheets. Every mark is a vector.
-import { fmtLen, pickScale, drawingList, draw } from './drawings.js';
+import { fmtLen, pickScale, drawingList, draw, SCALES } from './drawings.js';
 import { MATERIALS } from './doc.js';
 import { missing } from './resolve.js';
 import { sharedNote } from './volumes.js';
@@ -31,22 +31,30 @@ export const sheets = (...a) => [...eachSheet(...a)].filter(Boolean);
 /** The same, a step at a time, so a page can stay alive while a large set is drawn: null after each drawing, then the finished sheet. */
 export function* eachSheet(model, bodies, wasm, { size = 'A2', rows = null, date = '' } = {}) {
   const [W, H] = SIZES[size], m = 12, N = [missing(model), sharedNote(bodies)].flatMap((t) => wrap(t, W - 2 * m, 2.2)), foot = 16 + N.length * 3.4, list = drawingList(model), set = [['Site', list.filter((x) => x.id === 'site')], ['Plans', list.filter((x) => x.id.startsWith('plan'))], ['Elevations', list.filter((x) => x.id.startsWith('elev'))], ['Sections', list.filter((x) => x.id.startsWith('sect'))]].filter(([, l]) => l.length); let count = 0, more = [];
-  const block = (title) => [{ k: 'line', pts: [[m, m + foot - 4], [W - m, m + foot - 4]], w: 0.25 }, ...N.map((s, i) => ({ k: 'text', at: [m, m + foot - 7.2 - 3.4 * i], s, size: 2.2 })), { k: 'text', at: [m, m + 3], s: model.doc.name, size: 5, bold: true }, { k: 'text', at: [W / 2, m + 3], s: title, size: 3.4, align: 'middle' }, { k: 'text', at: [W - m, m + 3], s: [`Sheet ${++count}`, size, date].filter(Boolean).join('  /  '), size: 2.8, align: 'end' }];
-  const table = (list, x, y, title) => [{ k: 'text', at: [x, y], s: title, size: 3.4, bold: true }, ...list.flatMap((r, j) => r.map((c, i) => ({ k: 'text', at: [x + [0, 48, 78][i], y - 7 - 4.6 * j], s: c, size: 2.4 })))];
-  for (const [title, all] of set) for (let at = 0; at < all.length; at += 4) {
-    const l = all.slice(at, at + 4), n = l.length + (title === 'Sections' && rows ? 1 : 0), cols = n === 1 ? 1 : n <= 2 ? 2 : title === 'Sections' ? 3 : 2, rws = Math.ceil(n / cols), cw = (W - 2 * m) / cols, ch = (H - 2 * m - foot) / rws, items = [];
-    const first = []; for (const x of l) { first.push(draw(model, bodies, wasm, x.id, { scale: 100 })); yield null; } // notes take room on paper, so the scale is settled in a second pass
-    const fit = (ds) => Math.max(...ds.map((d) => pickScale(d.box.max[0] - d.box.min[0], d.box.max[1] - d.box.min[1], cw - 10, ch - 16)));
-    let s = fit(first), ds = first; for (let k = 0; k < 4; k++) { ds = s === ds[0].scale ? ds : l.map((x) => draw(model, bodies, wasm, x.id, { scale: s })); const t = fit(ds); if (t <= s) break; s = t; }
-    ds.forEach((d, i) => { const c = i % cols, r = Math.floor(i / cols), x0 = m + c * cw, y0 = H - m - (r + 1) * ch, w = (d.box.max[0] - d.box.min[0]) / d.scale, h = (d.box.max[1] - d.box.min[1]) / d.scale; items.push(...place(d, x0 + (cw - w) / 2, y0 + 10 + (ch - 10 - h) / 2), { k: 'text', at: [x0 + 4, y0 + 3], s: d.title, size: 3.4, bold: true }, { k: 'text', at: [x0 + cw - 4, y0 + 3], s: `1:${d.scale}`, size: 2.6, align: 'end' }); if (d.kind === 'plan') items.push(...northMark([x0 + cw - 12, y0 + ch - 12], d.north)); });
-    if (title === 'Sections' && rows) { const fits = Math.min(40, Math.floor((ch - 20) / 4.6)); more = rows.slice(fits); items.push(...table(rows.slice(0, fits), m + (l.length % cols) * cw + 6, H - m - 10, more.length ? 'Rooms, continued on the next sheet' : 'Rooms')); }
-    items.push(...block(title));
-    yield { title, size: [W, H], scale: ds[0].scale, items };
+  const block = (title) => [{ k: 'line', pts: [[m, m + foot - 4], [W - m, m + foot - 4]], w: 0.25 }, ...N.map((s, i) => ({ k: 'text', at: [m, m + foot - 7.2 - 3.4 * i], s, size: 2.2 })), { k: 'text', at: [m, m + 3], s: model.doc.name, size: 5, bold: true }, { k: 'text', at: [W / 2, m + 3], s: title, size: 3.4, align: 'middle' }, { k: 'text', at: [W - m, m + 3], s: [`Sheet ${++count}`, size, date].filter(Boolean).join('  /  '), size: 3.4, align: 'end' }];
+  const table = (list, x, y, title) => [{ k: 'text', at: [x, y], s: title, size: 3.4, bold: true }, ...list.flatMap((r, j) => r.map((c, i) => ({ k: 'text', at: [x + [0, 48, 78][i], y - 7 - 4.6 * j], s: c, size: 2.8 })))];
+  const seen = new Map(), at1 = function* (l, s) { const out = []; for (const x of l) { const k = `${x.id} ${s}`; if (!seen.has(k)) { seen.set(k, draw(model, bodies, wasm, x.id, { scale: s })); yield null; } out.push(seen.get(k)); } return out; }; // each drawing once at each scale
+  const wide = (d) => (d.box.max[0] - d.box.min[0]) / d.scale, high = (d) => (d.box.max[1] - d.box.min[1]) / d.scale;
+  /** Sizes and names take the same room on paper at every scale, so what fits is known only once it is drawn: smaller until it fits, then larger while it does. */
+  const largest = function* (l, cw, ch) { const fit = (ds) => Math.max(...ds.map((d) => pickScale(wide(d) * d.scale, high(d) * d.scale, cw, ch))); let ds = yield* at1(l, 100); for (let k = 0; k < 4 && fit(ds) > ds[0].scale; k++) ds = yield* at1(l, fit(ds)); for (let i = SCALES.indexOf(ds[0].scale) - 1; i >= 0; i--) { const big = yield* at1(l, SCALES[i]); if (fit(big) > SCALES[i]) break; ds = big; } return ds; };
+  for (const [title, all] of set) {
+    const list2 = title === 'Sections' && rows ? 110 : 0, AW = W - 2 * m - list2, AH = H - 2 * m - foot, low = title === 'Site' || title === 'Plans' ? 22 : 12; let best = null; // list2: the column of the rooms; low: the strip under a drawing for its name and its north
+    for (const per of list2 ? [Math.min(4, all.length)] : [...new Set([4, 2, 1].map((n) => Math.min(n, all.length)))]) { // as many on a sheet as there is a use for: fewer only when most of the sheet stays white and they can be larger, up to 1:50
+      let here = null; for (const cols of per === 1 ? [1] : per === 2 ? [2, 1] : [2]) { const cw = AW / cols, ch = AH / Math.ceil(per / cols), ds = yield* largest(all, cw - 10, ch - low - 4); if (!here || ds[0].scale < here.scale) here = { per, cols, cw, ch, ds, scale: ds[0].scale }; }
+      if (!best || (here.scale < best.scale && here.scale >= 50)) best = here; if (best.ds.slice(0, best.per).reduce((s, d) => s + wide(d) * high(d), 0) > 0.4 * AW * AH) break;
+    }
+    const { per, cols, cw, ch, ds, scale } = best; for (let at = 0; at < all.length; at += per) {
+      const l = ds.slice(at, at + per), items = [], name = all.length <= per ? title : per === 1 ? l[0].title : `${title} ${at / per + 1}`;
+      l.forEach((d, i) => { const c = i % cols, r = Math.floor(i / cols), x0 = m + c * cw, y0 = H - m - (r + 1) * ch; items.push(...place(d, x0 + (cw - wide(d)) / 2, y0 + low + (ch - low - high(d)) / 2), { k: 'text', at: [x0 + 4, y0 + 8], s: d.title, size: 4.2, bold: true }, { k: 'text', at: [x0 + 4, y0 + 3], s: `1:${d.scale}`, size: 3.4 }); if (d.kind === 'plan') items.push(...northMark([x0 + cw - 12, y0 + 8.5], d.north)); });
+      if (list2 && !at) { const fits = Math.min(40, Math.floor((AH - 20) / 4.6)); more = rows.slice(fits); items.push(...table(rows.slice(0, fits), W - m - list2 + 6, H - m - 10, more.length ? 'Rooms, continued on the next sheet' : 'Rooms')); }
+      items.push(...block(name)); yield { title: name, size: [W, H], scale, items };
+    }
   }
   const cols = Math.floor((W - 2 * m) / 125), deep = Math.floor((H - 2 * m - foot - 20) / 4.6); // the rooms that did not fit beside the sections
   for (let at = 0; at < more.length; at += cols * deep) { const items = []; for (let c = 0; c < cols; c++) { const part = more.slice(at + c * deep, Math.min(more.length, at + (c + 1) * deep)); if (part.length) items.push(...table(part, m + 6 + c * (W - 2 * m) / cols, H - m - 10, c ? '' : 'Rooms, continued')); } yield { title: 'Rooms', size: [W, H], scale: null, items: [...items.filter((i) => i.s !== ''), ...block('Rooms')] }; }
 }
-function northMark(c, north) { const r = -north * Math.PI / 180, q = (x, y) => [c[0] + x * Math.cos(r) - y * Math.sin(r), c[1] + x * Math.sin(r) + y * Math.cos(r)]; return [{ k: 'line', pts: [q(0, -5), q(0, 5)], w: 0.18 }, { k: 'fill', loops: [[q(-2, -2), q(0, 5), q(0, -0.8)]], color: INK }, { k: 'line', pts: [q(-2, -2), q(0, 5), q(2, -2), q(0, -0.8)], closed: true, w: 0.18 }, { k: 'text', at: q(0, 6.4), s: 'N', size: 2.6, align: 'middle', bold: true }]; }
+/** North: a ring with a solid arrow through it, and its letter at the tip. */
+function northMark(c, north) { const r = -north * Math.PI / 180, q = (x, y) => [c[0] + x * Math.cos(r) - y * Math.sin(r), c[1] + x * Math.sin(r) + y * Math.cos(r)], ring = Array.from({ length: 48 }, (_, i) => q(5 * Math.cos(i * Math.PI / 24), 5 * Math.sin(i * Math.PI / 24))), n = q(0, 7.6); return [{ k: 'line', pts: ring, closed: true, w: 0.25 }, { k: 'fill', loops: [[q(0, 5), q(3, -4), q(0, -2), q(-3, -4)]], color: INK }, { k: 'text', at: [n[0], n[1] - 1.3], s: 'N', size: 3.6, align: 'middle', bold: true }]; }
 
 const WIN = { '€': 128, '‚': 130, 'ƒ': 131, '„': 132, '…': 133, '†': 134, '‡': 135, 'ˆ': 136, '‰': 137, 'Š': 138, '‹': 139, 'Œ': 140, 'Ž': 142, '‘': 145, '’': 146, '“': 147, '”': 148, '•': 149, '–': 150, '—': 151, '˜': 152, '™': 153, 'š': 154, '›': 155, 'œ': 156, 'ž': 158, 'Ÿ': 159 };
 const inHelvetica = (c) => { const x = c.codePointAt(0); return (x > 31 && x < 127) || (x >= 160 && x < 256) || c in WIN; };

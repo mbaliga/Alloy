@@ -30,7 +30,7 @@ npm run serve      # then open http://localhost:8766
 | Move a wall, a door, a stair | Drag it. It catches on corners, middles and what it lines up with; Ctrl lets go of that |
 | Join, cut or part rooms that overlap | Draw one over the other and choose. The mark on the plan opens the choices again |
 | Cut a wall in two, or open a gap | Point at the wall and use the small row, or `S` and `Shift+S` |
-| Find a tool | **More**, or `/`, and type a few letters. `?` lists every shortcut |
+| Find a tool | **More**, or `/`, and type a few letters. `?` lists every shortcut; on a screen without keys Settings has **Gestures** instead |
 | Undo by touch | Tap with two fingers; three to do it again |
 | Go on with one tool | Tap it twice. Otherwise it goes back to Select after one use |
 | See what it has learned | Settings, **What Build has learned**: change a line, forget it, or switch learning off |
@@ -46,7 +46,7 @@ npm run serve      # then open http://localhost:8766
 | See the night | **Sky**, then Next full moon or Next dark night. Set the haze and the city light of the place lower down |
 | Set up the site | File, **Site and plot**: draw the plot or type `12x18`, set its setbacks and limits, open a survey (lines of east, north, height). Draw a volume next door, right-click it and choose **Make it a neighbour** |
 | Bring two branches together | History, **Bring in**. Walls that met still meet, doors and windows stay where they stand in the building, and a room that opened is named |
-| Get drawings out | Export: PDF set, IFC4, DXF, SVG, CSV, OBJ with its materials, STL. Parts that cannot be built are named first, and in the file |
+| Get drawings out | Export: PDF set (each sheet at the largest usual scale that fits), IFC4, DXF, SVG, CSV, OBJ with its materials, STL. Parts that cannot be built are named first, and in the file |
 
 A named size (Settings, Parameters: `bay = 3600` in mm, or `bay = 3.6m`) works in any size box and while drawing, also in a formula. A bare number in a formula is in the building's unit where it is a length: in metres `bay-0.5` is half a metre less, and `bay*2` is twice. The box shows what it comes to. A parameter under 10 counts as a plain number. In the file, formulas are in mm.
 
@@ -79,6 +79,8 @@ Build installs from the browser on a phone, a tablet or a computer, and then ope
 | `src/ifc.js`, `src/meshfile.js`, `src/schedule.js`, `src/sun.js` | IFC4, OBJ and STL, lists, sun |
 | `src/skylight.js`, `src/skypanel.js`, `src/skyview.js` | The night: light on each window, the Sky page, and moonlight and stars in the 3D view. The sky itself is [packages/sky](../packages/sky/README.md) |
 | `src/ai.js` | What the model is told, and the retry when a change is refused. The model only sends typed steps |
+| `src/fit.js` | Where the camera stands so that a picked part is in the part of the window a card leaves free |
+| `src/fades.js` | Rows that scroll sideways fade out at the end that goes on |
 | `src/relief.js` | Contours and ground shading in the 3D and plan view: the survey's own, or free satellite heights as surroundings ([notes](../docs/PLAN_GROUND.md)). Fetched only when switched on |
 | `src/flatview.js` | What stands in for the 3D view where the browser has none |
 | `tools/app-files.mjs`, `brand/` | The page, icons, manifest and service worker of the installed app, from [packages/pwa](../packages/pwa/README.md) |

@@ -7,5 +7,9 @@ export function h(tag, props = {}, ...kids) {
     if (v == null) continue; if (v === false) { if (k.startsWith('aria-')) e.setAttribute(k, 'false'); else if (typeof e[k] === 'boolean') e[k] = false; continue; }
     if (k === 'on') for (const [n, f] of Object.entries(v)) e.addEventListener(n, f); else if (k === 'html') e.innerHTML = v; else if (k === 'text') e.textContent = v; else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v);
   }
-  e.append(...kids.flat().filter((x) => x != null && x !== false)); return e;
+  e.append(...real(kids)); return e;
 }
+/** A kid that is not there, written as `test && element`, is left out and not put in as the word "false". */
+const real = (kids) => kids.flat().filter((x) => x != null && x !== false);
+/** What is in e gives way to kids. */
+export const fill = (e, ...kids) => { e.replaceChildren(...real(kids)); return e; };
