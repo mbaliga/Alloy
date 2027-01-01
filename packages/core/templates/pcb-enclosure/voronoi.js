@@ -76,7 +76,7 @@ export function insetConvex(poly, d) {
 export function cellLayout(opts) {
   const { window: [x0, x1, y0, y1], nx = 10, ny = 3, gap = 1.1, minArea = 4, density = 1 } = opts;
   const cols = Math.max(1, Math.round(nx * density)), rows = Math.max(1, Math.round(ny * density)), asked = layCells(opts, cols, rows);
-  if (asked.cells.length >= 0.7 * cols * rows) return asked;
+  if (density >= 3 || asked.cells.length >= 0.7 * cols * rows) return asked; // 3 is the densest there is (cells.js): that is a choice, so it is said and not mended
   // A low case: the grid asked for makes cells too small to keep, and the few that stay look like damage. Fewer, larger cells fill the
   // same window: at most as many as fit at the pitch of the smallest cell that is kept.
   const pitch = Math.sqrt(minArea) + gap + 0.5, fit = layCells(opts, Math.max(1, Math.min(cols, Math.floor((x1 - x0) / pitch))), Math.max(1, Math.min(rows, Math.floor((y1 - y0) / pitch))));
