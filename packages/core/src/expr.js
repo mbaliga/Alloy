@@ -45,7 +45,7 @@ function parse(src) {
   const peek = () => toks[p];
   const eat = (v) => {
     const k = toks[p];
-    if (!k || k.t !== 'o' || (v && k.v !== v)) throw new ExprError(`expected ${v || 'operator'} in "${src}"`);
+    if (!k || k.t !== 'o' || (v && k.v !== v)) throw new ExprError(v === ')' ? `A bracket is not closed in "${src}"` : `Something is missing in "${src}"`);
     p++;
     return k;
   };
@@ -72,7 +72,7 @@ function parse(src) {
   }
   function atom() {
     const k = peek();
-    if (!k) throw new ExprError(`unexpected end of "${src}"`);
+    if (!k) throw new ExprError(`"${src.trim()}" stops halfway: a number is missing at the end`);
     if (k.t === 'n') { p++; return { n: k.v }; }
     if (k.t === 'i') {
       p++;
@@ -86,13 +86,13 @@ function parse(src) {
       return { id: k.v };
     }
     if (isOp('(')) { p++; const e = expr(); eat(')'); return e; }
-    throw new ExprError(`unexpected "${k.v}" in "${src}"`);
+    throw new ExprError(`"${k.v}" does not belong there in "${src}"`);
   }
-  if (!toks.length) throw new ExprError('empty expression');
+  if (!toks.length) throw new ExprError('This needs a number');
   const ast = expr();
   if (p < toks.length) { // a comma for a point: say what to write
     const n = toks[p].v === ',' ? fieldNumbers(src) : null; if (n && (n.ask || n.text !== src.trim())) throw new ExprError(n.ask || `"${src}": write a part of a number with a point, ${n.text}`);
-    throw new ExprError(`unexpected "${toks[p].v}" in "${src}"`);
+    throw new ExprError(`"${toks[p].v}" does not belong there in "${src}"`);
   }
   astCache.set(src, ast);
   return ast;
@@ -106,7 +106,7 @@ function run(n, get) {
   }
   if (n.f !== undefined) {
     const f = FN[n.f];
-    if (!f) throw new ExprError(`unknown function ${n.f}`);
+    if (!f) throw new ExprError(`There is no function called "${n.f}"`);
     return f(...n.args.map((a) => run(a, get)));
   }
   if (n.o === 'neg') return -run(n.l, get);
@@ -115,9 +115,14 @@ function run(n, get) {
     case '+': return a + b; case '-': return a - b; case '*': return a * b;
     case '/': return a / b; case '%': return a % b; case '^': return Math.pow(a, b);
   }
-  throw new ExprError('bad node');
+  throw new ExprError('This cannot be worked out');
 }
 
+/** `: did you mean "wall"?` for a name one letter away from one that is there. */
+function nearest(name, names) {
+  const near = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0, x = a.length - 1, y = b.length - 1; while (i < a.length && a[i] === b[i]) i++; while (x >= i && y >= i && a[x] === b[y]) { x--; y--; } return x - i < 1 && y - i < 1 || x - i === 1 && y - i === 1 && a[i] === b[y] && a[x] === b[i]; };
+  const low = name.toLowerCase(), hit = [...names].find((n) => near(low, n.toLowerCase())); return hit ? `: did you mean "${hit}"?` : '';
+}
 /** Build an evaluation scope from [{name, expr}] parameters (later params may use earlier ones, any order works). */
 export function makeScope(params) {
   const defs = new Map();
@@ -126,12 +131,12 @@ export function makeScope(params) {
   const stack = new Set();
   const get = (name) => {
     if (memo.has(name)) return memo.get(name);
-    if (!defs.has(name)) throw new ExprError(`unknown parameter "${name}"`);
-    if (stack.has(name)) throw new ExprError(`parameter cycle at "${name}"`);
+    if (!defs.has(name)) throw new ExprError(`There is no parameter called "${name}"${nearest(name, defs.keys())}`);
+    if (stack.has(name)) throw new ExprError(`"${name}" is worked out from itself`);
     stack.add(name);
     try {
       const v = run(parse(String(defs.get(name))), get);
-      if (!Number.isFinite(v)) throw new ExprError(`"${name}" is not a finite number`);
+      if (!Number.isFinite(v)) throw new ExprError(`"${name}" does not come to a number`);
       memo.set(name, v);
       return v;
     } finally { stack.delete(name); }
@@ -139,7 +144,7 @@ export function makeScope(params) {
   const ev = (e) => {
     if (typeof e === 'number') return e;
     const v = run(parse(String(e)), get);
-    if (!Number.isFinite(v)) throw new ExprError(`"${e}" is not a finite number`);
+    if (!Number.isFinite(v)) throw new ExprError(`"${e}" does not come to a number`);
     return v;
   };
   const values = () => {

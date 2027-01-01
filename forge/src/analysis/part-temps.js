@@ -18,10 +18,10 @@ export function partTempTable(result, h) {
   const rows = partTempRows(result); if (!rows.length) return null;
   const use = !!(result && result.use); // with a use profile the two columns are over time: the average and the peak during use
   const cell = (t, o = {}) => h('td', { style: 'padding:3px 6px;' + (o.right ? 'text-align:right;white-space:nowrap;' : 'overflow-wrap:anywhere;') + (o.style || '') }, t);
-  const th = (t, right) => h('th', { style: 'padding:3px 6px;font-weight:500;color:var(--faint);text-transform:uppercase;letter-spacing:.06em;font-size:10px;text-align:' + (right ? 'right' : 'left') }, t);
+  const th = (t, right) => h('th', { style: 'padding:3px 6px;font-weight:500;color:var(--quiet);text-transform:uppercase;letter-spacing:.06em;font-size:var(--t-1);text-align:' + (right ? 'right' : 'left') }, t);
   return h('div', { class: 'part-temps', 'data-part-temps': '' },
     h('div', { class: 'sub' }, 'Part temperatures'),
-    h('table', { style: 'width:100%;border-collapse:collapse;font-family:var(--mono);font-size:11px' },
+    h('table', { style: 'width:100%;border-collapse:collapse;font-family:var(--mono);font-size:var(--t-2)' },
       h('thead', {}, h('tr', {}, th('Part'), th(use ? 'Avg °C' : 'Mean °C', true), th('Peak °C', true), th('Limit °C', true))),
       h('tbody', {}, rows.map((r) => h('tr', { 'data-part': r.name, 'data-over': r.over ? '1' : '0' },
         cell(`${r.name}${r.power_W ? ` · ${+r.power_W.toPrecision(3)} W${use ? ' on' : ''}${r.assumed ? ' assumed' : ''}` : ''}`),

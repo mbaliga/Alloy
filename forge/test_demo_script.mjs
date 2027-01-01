@@ -233,7 +233,7 @@ test('every UI phrase the script quotes is in the built app (desktop and phone, 
       assert.equal(r.facts.shellTop0, 8.4); assert.equal(r.facts.shellTop1, 13);
       assert.equal(r.facts.verdict.verdict, '1 failing'); assert.equal(r.facts.verdict.gap, 0.32);
       assert.ok(r.facts.voxelNormal < r.facts.voxelCoarse && r.facts.normalMs > r.facts.coarseMs, `step 5: Normal has a smaller voxel and takes longer (${r.facts.voxelNormal} vs ${r.facts.voxelCoarse} mm, ${r.facts.normalMs} vs ${r.facts.coarseMs} ms)`);
-      assert.deepEqual(r.trayOrder.map((t) => t.replace(/[A-Z⌘⌫+]+$/, '').replace(/^(Move|Rotate|Duplicate|Copy|Hide|Unlock|Frame|Delete)\b.*/, '$1')), ['Move', 'Rotate', 'Duplicate', 'Copy', 'Hide', 'Unlock', 'Frame', 'Delete', 'Improve this…'], 'the Layers More tray order the script lists');
+      assert.deepEqual(r.trayOrder.map((t) => t.replace(/(?:Ctrl\+[A-Z]|Delete|[A-Z⌘⌫]+)$/, '').replace(/^(Move|Rotate|Duplicate|Copy|Hide|Unlock|Frame|Delete)\b.*/, '$1') || 'Delete'), ['Move', 'Rotate', 'Duplicate', 'Copy', 'Hide', 'Unlock', 'Frame', 'Delete', 'Improve this…'], 'the Layers More tray order the script lists');
       assert.deepEqual(r.keptRowButtons, ['Hide (H)', 'Unlock (L)', 'More actions']);
     }
     for (const t of ['the USB connector sits 1.9 mm in', 'Space around parts plus Wall, 2.6 mm', 'x -7..7, y 5.4..13, z -13.5..-7', 'from 8.4 to 13.0 mm', 'smallest gap 0.32 mm', 'reads "1 failing"']) assert.ok(doc.includes(t), 'the script still says: ' + t);

@@ -12,6 +12,8 @@ const MAX_VALUE_BYTES = 256 * 1024, MAX_BODY = 20 * 1024 * 1024, MAX_OVERLAY_POI
 const KEY = /^[A-Za-z0-9_.-]{1,64}$/;
 const jsonSize = (v) => { try { return JSON.stringify(v ?? null).length; } catch (_) { throw new ExtError('E_ARG', 'value is not JSON-serialisable'); } };
 const clone = (v) => JSON.parse(JSON.stringify(v));
+/** Said when a package asks for exact shapes and the design is made with fast curves. */
+export const NEEDS_EXACT = 'This needs exact curves, and the design uses fast ones: change it under Geometry kernel';
 
 /**
  * ctx (all optional hooks; a missing hook makes the call reject with E_UNAVAILABLE):
@@ -101,7 +103,7 @@ export class ExtApi {
   }
   async api_geometry_brep(_pkg, body) {
     this.#body(String(body));
-    if (!this.ctx.brep) throw new ExtError('E_UNAVAILABLE', 'B-rep access needs the OCCT kernel (switch the kernel in the header)');
+    if (!this.ctx.brep) throw new ExtError('E_UNAVAILABLE', NEEDS_EXACT);
     return { step: await this.ctx.brep(String(body)) };
   }
   api_geometry_voxelize(_pkg, body, h, opts = {}) {

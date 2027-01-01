@@ -2,6 +2,7 @@
 // a number that belongs to one part, one wall or the lid is never put on the whole case. Pure functions over the shared reader (read-words.js).
 import { amountIn, changeIn, applyChange, CASE } from './read-words.js';
 import { findPartIn, manyParts } from './part-words.js';
+import { canBeName } from './everyday-asks.js';
 
 const WALL = /\b(?:wall thickness(?:es)?|walls?(?![- ]?(?:mount|bracket|hook|plate|hang)))\b/, CMP = '(?:thicker|thinner|thick|thin|more|less|heavier)';
 const SIDE = /\b(top|bottom|front|back|rear|left|right|side|one|inner|outer|this|that|lid|cap|base)\s+walls?\b|\bwalls?\s+(?:at|on|around|round|near|of|by|under|over|behind)\s+(?:the\s+)?(?!(?:case|enclosure|housing|box|shell|most|least|about|exactly)\b|\d)([a-z][\w-]*(?:\s+[\w-]+)?)/;
@@ -51,7 +52,7 @@ const ALL = /^(?:the |all |every |each |all the |its |any )*(?:parts?|components
 export function readGap(t, now, project) {
   let p = piece(t, GAP); if (!p) return null;
   const a = amountIn(p.text); if (!a && !/\b(?:twice|double|half)\b/.test(p.text)) return null;
-  const g = GAP.exec(p.text), whereRe = /\b(around|round|about|on|for|near|at(?!\s+(?:most|least))|by|beside|behind|next to|above|over|below|under|underneath|between)\s+(.+)$/.exec(p.text.slice(g.index)) || /\b(around|round|above|over|below|under|underneath|on|for)\s+(.+?)\s*(?=$)/.exec(p.text.slice(Math.max(g.index, a ? a.index + a.text.length : 0)));
+  const g = GAP.exec(p.text), whereRe = /\b(?!(?:by|about|around|round|at|on)\s+(?:about\s+|around\s+)?\d)(around|round|about|on|for|near|at(?!\s+(?:most|least))|by|beside|behind|next to|above|over|below|under|underneath|between)\s+(.+)$/.exec(p.text.slice(g.index)) || /\b(around|round|above|over|below|under|underneath|on|for)\s+(.+?)\s*(?=$)/.exec(p.text.slice(Math.max(g.index, a ? a.index + a.text.length : 0)));
   const from = Math.min(g.index, a ? a.index : g.index), lead = /(?:\b(?:increase|decrease|reduce|raise|lower|add|set|make|change|use|leave|give(?: it)?|have|want|keep|another|extra|at least|at most|up to|about)\s+)*(?:(?:the|its|a|an)\s+)*$/.exec(p.text.slice(0, from))[0].length;
   const where = whereRe && whereRe[2].trim(), named = where && where.replace(/\s+(?:(?:to|of|is|by|at (?:most|least))\s+)?[\d.]+\s*mm\b.*$/, ''), put = /^(?:the|an?|my|its)$/.test(named) ? where : named, all = !put || ALL.test(put.replace(/\b(?:again|please)\b/g, '').trim()) && !/^(?:above|over|below|under|underneath)$/.test(whereRe[1]);
   const to = put ? p.text.length : Math.max(g.index + g[0].length, a ? a.index + a.text.length : 0) + (/^\s*(?:more|less|extra)\b/.exec(p.text.slice(Math.max(g.index + g[0].length, a ? a.index + a.text.length : 0))) || [''])[0].length;
@@ -66,7 +67,7 @@ export function readGap(t, now, project) {
   if (/^(?:above|over)$/.test(whereRe[1]) && ALL.test(name) || /\bheadroom\b/.test(g[0]) && ALL.test(name)) return { above: c, text: p.text, rest };
   if (/^(?:below|under|underneath)$/.test(whereRe[1]) && ALL.test(name)) return { no: 'The space under the board was not changed. It is the same as round the other parts.', rest };
   const f = findPartIn(project, name);
-  if (f.i == null) return { no: f.many ? `Space round which part? ${manyParts(name, f.many)}. Nothing was changed for it.` : `There is no part called "${name}" to leave space round, so the space was not changed.`, rest };
+  if (f.i == null) return { no: f.many ? `Space round which part? ${manyParts(name, f.many)}. Nothing was changed for it.` : canBeName(name) ? `There is no part called "${name}" to leave space round, so the space was not changed.` : 'The space was not changed. Say a part by its name, like "1 mm more room around J1", or "0.5 mm clearance" for all of them.', rest };
   return { part: f, change: c, text: p.text, rest };
 }
 

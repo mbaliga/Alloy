@@ -5,6 +5,18 @@ import { createOffline } from '../../packages/pwa/src/offline.js';
 import { describeOffline, describePersist, describeCheck } from '../../packages/pwa/src/offline-words.js';
 export { createOffline };
 
+const SIZE = 'about 32 MB';
+/**
+ * Why Forge should not save itself for offline use without being asked: 'saver' (the person asked the browser to use less data), 'mobile' (a phone or tablet on mobile data), or ''.
+ * Nothing is asked where it is saved already: an update fetches only what changed.
+ */
+export function holdReason({ connection = null, saved = false, touch = false } = {}) {
+  if (saved || !connection) return ''; if (connection.saveData) return 'saver';
+  return touch && connection.type === 'cellular' ? 'mobile' : '';
+}
+/** The words while it waits to be asked. */
+export const heldWords = (why) => ({ icon: 'hard-drive-download', line: 'Not saved for offline use', detail: `Saving Forge on this device takes ${SIZE}${why === 'mobile' ? ', and you are on mobile data' : why === 'saver' ? ', and your browser is set to save data' : ''}. Everything works while you are connected.`, tone: 'off', save: false, check: false });
+
 /**
  * Mount the views. env: { $, h, setIcon, setTip, togglePop, blip, tip, native }. The header button is #offl (index.src.html), the Settings
  * row is #s-offline. install: { installed(), offer() -> { label, go } or null } (src/app-ui.js); beforeReload: saves the project before an update
@@ -50,8 +62,12 @@ export function mountOffline(env) {
     toast.dataset.mode = 'first'; toast.hidden = false;
     clearTimeout(frTimer); frTimer = setTimeout(() => { if (toast.dataset.mode === 'first') frDone(); }, 16000);
   }
+  const nav = typeof navigator === 'undefined' ? {} : navigator, LATER = 'alloy.offline.later';
+  let held = native ? '' : holdReason({ connection: nav.connection, saved: !!(nav.serviceWorker && nav.serviceWorker.controller), touch: matchMedia('(pointer:coarse)').matches });
+  const saveNow = () => { held = ''; try { localStorage.removeItem(LATER); } catch (_) { /* asked again next time */ } toast.hidden = true; toast.dataset.mode = ''; off.start(); render(off.state); };
+  const askBtn = (cls) => h('button', { type: 'button', class: cls, 'data-act': 'save-offline', onclick: (e) => { e.stopPropagation(); blip(740); saveNow(); } }, `Save it, ${SIZE}`);
   function render(s) {
-    const d = describeOffline(s, { installed });
+    const d = held ? heldWords(held) : describeOffline(s, { installed });
     document.body.dataset.offline = s.phase;
     if (btn) {
       setIcon(btn, d.icon, 18); btn.dataset.st = d.tone; btn.classList.toggle('upd', !!(s.update || s.replaced));
@@ -63,7 +79,7 @@ export function mountOffline(env) {
       h('div', { class: 'mh' }, 'Works offline'),
       h('div', { class: 'offline-line' }, d.line), bar(s),
       h('div', { class: 'offline-detail' }, ...spaced([d.detail, ...extra(s).map((t) => h('div', {}, t))])),
-      s.update || s.replaced ? updBtn('mi') : null, d.check ? checkBtn('mi') : null, d.save ? saveBtn('mi', s) : null,
+      held ? askBtn('mi') : null, s.update || s.replaced ? updBtn('mi') : null, d.check ? checkBtn('mi') : null, d.save ? saveBtn('mi', s) : null,
     ]));
     if (row) {
       const [ib, it] = tip ? tip('Everything is stored on this device: the 3D kernel, the STEP reader and all analyses. Nothing is sent anywhere and no account is needed.') : [null, null];
@@ -71,9 +87,10 @@ export function mountOffline(env) {
         h('span', { class: 'l' }, 'Offline use', ib), it,
         h('div', { class: 'offline-line', 'data-offline-line': s.phase }, d.line), bar(s),
         h('div', { class: 'offline-detail' }, ...spaced([d.detail, ...extra(s).map((t) => h('div', {}, t))])),
-        h('div', { class: 'offline-acts' }, ...spaced([s.update || s.replaced ? updBtn('chip') : null, d.check ? checkBtn('chip') : null, d.save ? saveBtn('chip', s) : null])),
+        h('div', { class: 'offline-acts' }, ...spaced([held ? askBtn('chip') : null, s.update || s.replaced ? updBtn('chip') : null, d.check ? checkBtn('chip') : null, d.save ? saveBtn('chip', s) : null])),
       ]));
     }
+    if (held) return;
     firstRun(s, d);
     if ((s.update || s.replaced) && !toastShown) {
       toastShown = true;
@@ -88,9 +105,14 @@ export function mountOffline(env) {
     togglePop(pop, phone ? $('#hmore') : btn, 'below'); blip(520, 0.03);
   });
   // wait for the app to settle before the worker starts saving ~30 MB, so the first screen is never slowed by it
-  const go = () => off.start();
+  const go = () => {
+    if (!held) return off.start();
+    let later = false; try { later = localStorage.getItem(LATER) === '1'; } catch (_) { /* asked once per visit then */ } if (later) return; // said no before: the Settings row and the header icon still offer it
+    toast.replaceChildren(h('span', {}, `Forge can work with no connection. Saving it takes ${SIZE}.`), ' ', askBtn('chip'), ' ', h('button', { type: 'button', class: 'chip', 'data-act': 'offline-later', onclick: () => { try { localStorage.setItem(LATER, '1'); } catch (_) { /* asked again next time */ } toast.hidden = true; } }, 'Not now'));
+    toast.dataset.mode = 'ask'; toast.hidden = false;
+  };
   if (document.readyState === 'complete') setTimeout(go, 600); else addEventListener('load', () => setTimeout(go, 600), { once: true });
   // r19 dry0/dry1: Settings has its own offline row; once it was opened and closed the first-run note has been read there and goes, as OK does
-  off.dismissFirst = () => { clearTimeout(frTimer); if (toast.dataset.mode === 'update') { seen = true; try { localStorage.setItem('alloy.offline.seen', '1'); } catch (_) {} } else frDone(); }; // an update note stays
+  off.dismissFirst = () => { if (held) return; clearTimeout(frTimer); if (toast.dataset.mode === 'update') { seen = true; try { localStorage.setItem('alloy.offline.seen', '1'); } catch (_) {} } else frDone(); }; // an update note stays
   return off;
 }

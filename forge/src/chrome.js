@@ -142,7 +142,8 @@ export function mountChrome(env) {
 
   // ── prompt: disabled until there is text; Enter sends, Shift+Enter a new line
   const ask = $('#ask'), send = $('#send'), bar = $('#promptbar'), spark = $('#spark');
-  const sync = () => { send.disabled = !ask.value.trim(); ask.style.height = 'auto'; ask.style.height = Math.min(ask.scrollHeight, bar.classList.contains('open') && !bar.classList.contains('idle') ? 240 : 110) + 'px'; };
+  const sync = () => { send.disabled = !S.asking && !ask.value.trim(); // while the model is working the button is Stop
+    ask.style.height = 'auto'; ask.style.height = Math.min(ask.scrollHeight, bar.classList.contains('open') && !bar.classList.contains('idle') ? 240 : 110) + 'px'; };
   ask.addEventListener('input', sync);
   ask.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (ask.value.trim()) env.send(); }

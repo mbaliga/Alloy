@@ -13,6 +13,7 @@ import { isLayer } from '../../packages/core/src/device.js';
 import { live, offOf, rotOf, partBox, splitCheck } from '../../packages/core/src/part-ops.js';
 import { partSelection } from './part-words.js';
 import { icon } from './icons.js';
+import { keyLabel } from './shortcuts.js';
 import { tagLabel } from '../../packages/core/src/labels.js';
 import { renderFamilies, FAMILIES_FROM, LIST_COLLAPSE } from './families-panel.js';
 
@@ -26,19 +27,19 @@ let hostRef = null; // the newest host the panel was drawn with: the selection b
 const CSS = `
 .asmrow{flex-wrap:wrap}.asmrow .nm{flex:1 1 90px}.asmrow.hid .nm{opacity:.55;font-style:italic}.asmrow.gone .nm{text-decoration:line-through}
 .asmrow .rcl{display:flex;gap:2px;margin-left:auto;flex:none}
-.pbtn{width:32px;height:32px;border-radius:10px;border:0;background:transparent;color:var(--dim);display:grid;place-items:center;cursor:pointer;padding:0}
+.pbtn{width:32px;height:32px;border-radius:var(--item-r);border:0;background:transparent;color:var(--dim);display:grid;place-items:center;cursor:pointer;padding:0}
 .pbtn:hover{background:var(--glass2);color:var(--ink)}.pbtn.on{color:var(--acc)}.pbtn:disabled{opacity:.35;cursor:default}.pbtn.danger:hover{color:var(--bad)}
-.ptray{margin:2px 0 8px;padding:10px;border-radius:12px;background:var(--glass2);display:grid;gap:8px}
+.ptray{margin:2px 0 8px;padding:10px;border-radius:var(--item-r);background:var(--glass2);display:grid;gap:8px}
 .ptray .pacts{display:flex;flex-wrap:wrap;gap:6px}.ptray .chip{min-height:36px}
 .pmove{display:grid;gap:6px}.pmove .ax{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
-.pmove label{font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);width:62px;flex:none}
-.pmove input{width:72px;box-sizing:border-box;font:13px var(--sans)}.pmove .nb{min-width:40px;padding:0 6px;font-variant-numeric:tabular-nums}
-.prename{display:flex;gap:6px}.prename input{flex:1;min-width:0;box-sizing:border-box;font:13px var(--sans)}
-.pstale{margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--glass2);border-left:3px solid var(--warn);display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:12.5px}
-.pstale b{font-family:var(--mono);font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--warn)}
-.psingle{margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--glass2);font-size:12.5px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
-.pdel{font-size:12px;color:var(--dim);margin:6px 0;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
-.asmdet{margin-top:8px}.asmdet>summary{cursor:pointer;font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);padding:8px 0;min-height:24px}
+.pmove label{font-family:var(--mono);font-size:var(--t-1);text-transform:uppercase;letter-spacing:.06em;color:var(--dim);width:62px;flex:none}
+.pmove input{width:72px;box-sizing:border-box;font:var(--t-4) var(--sans)}.pmove .nb{min-width:40px;padding:0 6px;font-variant-numeric:tabular-nums}
+.prename{display:flex;gap:6px}.prename input{flex:1;min-width:0;box-sizing:border-box;font:var(--t-4) var(--sans)}
+.pstale{margin:6px 0;padding:8px 10px;border-radius:var(--item-r);background:var(--glass2);border-left:3px solid var(--warn);display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:var(--t-4)}
+.pstale b{font-family:var(--mono);font-size:var(--t-1);letter-spacing:.06em;text-transform:uppercase;color:var(--warn)}
+.psingle{margin:6px 0;padding:8px 10px;border-radius:var(--item-r);background:var(--glass2);font-size:var(--t-4);display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.pdel{font-size:var(--t-3);color:var(--dim);margin:6px 0;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.asmdet{margin-top:8px}.asmdet>summary{cursor:pointer;font-family:var(--mono);font-size:var(--t-1);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);padding:8px 0;min-height:24px}
 @media(max-width:899px),(pointer:coarse){.pbtn{width:44px;height:44px}.ptray .chip,.pmove .nb,.pmove input,.prename input{min-height:44px}.pmove .nb{min-width:44px}.asmdet>summary{min-height:44px;display:flex;align-items:center}}
 `;
 function ensureCss() { if (typeof document === 'undefined' || document.getElementById('parts-css')) return; const s = document.createElement('style'); s.id = 'parts-css'; s.textContent = CSS; document.head.append(s); }
@@ -96,7 +97,7 @@ export function partActions(ctx) {
   return [
     { id: 'pmove', label: 'Move', title: lk ? 'This part is locked' : 'Move this part: type millimetres, nudge, or drag the arrows in the view', disabled: lk, on: S.partUi && S.partUi.open && S.partUi.mode === 'move' && S.partUi.i === i, run: () => open('move') },
     { id: 'prot', label: 'Rotate', title: 'Rotate this part: drag the rings', on: S.gizmo === 'rotate', run: () => { if (ctx.setGizmo) ctx.setGizmo('rotate'); } },
-    { id: 'pdel', label: 'Delete', key: '⌫', danger: true, title: lk ? 'This part is locked' : 'Remove this part from the assembly (undo brings it back)', disabled: lk, run: () => deletePart(host, id, i) },
+    { id: 'pdel', label: 'Delete', key: keyLabel('del'), danger: true, title: lk ? 'This part is locked' : 'Remove this part from the assembly (undo brings it back)', disabled: lk, run: () => deletePart(host, id, i) },
     { id: 'phide', label: p.hidden ? 'Show' : 'Hide', title: p.hidden ? 'Draw this part again' : 'Stop drawing this part (nothing else changes)', run: () => toggleHidden(host, id, i) },
     { id: 'prename', label: 'Rename', title: 'Give this part a plain name', run: () => open('rename') },
     { id: 'pisolate', label: 'Isolate', title: 'Show only this part', run: () => isolate(host, id, i) },

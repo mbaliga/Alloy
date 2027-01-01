@@ -109,8 +109,9 @@ export function meaningStep(f, ctx) {
     lo[a] = bb.min[a] - 1; hi[a] = bb.max[a] + 1;
     let local; try { local = B.intersect(k.box(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2])); } catch (_) { local = null; }
     const probes = pts.map((p) => (local && local.solids && local.solids.length ? faceAt(k, local, f.face, p) : null));
-    if (!probes[0]) throw new Error(`the label "${f.text}" is not over a ${f.face} face of "${f.body}" at [${at.map(r2).join(', ')}]`);
-    const S0 = probes[0].S, a0 = f.mode === 'emboss' ? S0 - s * 0.3 : S0 - s * depth, a1 = f.mode === 'emboss' ? S0 + s * depth : S0 + s * 1.0;
+    const met = probes.filter(Boolean).map((p) => p.S).sort((p, q) => p - q); if (!met.length) throw new Error(`the label "${f.text}" is not over a ${f.face} face of "${f.body}" at [${at.map(r2).join(', ')}]`);
+    // the face is where most of the label lies: its middle can be over a vent or an opening, and then it sees nothing there, or the far wall
+    const most = met[Math.floor(met.length / 2)], S0 = probes[0] && Math.abs(probes[0].S - most) <= 1 ? probes[0].S : most, a0 = f.mode === 'emboss' ? S0 - s * 0.3 : S0 - s * depth, a1 = f.mode === 'emboss' ? S0 + s * depth : S0 + s * 1.0;
     const tool = textSolid(k, f.text, f.face, turn, at, size, stroke, Math.min(a0, a1), Math.max(a0, a1));
     const v0 = k.volume(B), out = f.mode === 'emboss' ? B.fuse(tool) : B.cut(tool);
     bodies.set(f.body, out);

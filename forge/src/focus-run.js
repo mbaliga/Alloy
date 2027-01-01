@@ -37,7 +37,8 @@ export function notBuilt(was, S, ops = []) {
  */
 export async function afterEdit(env, { was, rows = null, ops = [] }) {
   await env.rebuildDone(); const dead = kernelNote(env.S), un = dead || notBuilt(was, env.S, ops); if (un) return { failed: true, text: un };
-  const broke = rows && brokenBy(rows, await failingRows(env)); return broke ? { text: broke } : '';
+  const now = stepState(env.S), status = (env.S.result || {}).status || {}, said = ((env.S.project || {}).features || []).filter((f) => status[f.id] && status[f.id].warning && was.steps.get(f.id) !== now.steps.get(f.id)).map((f) => status[f.id].warning); // what a new or changed step says for itself: it cut nothing, or a size had to be less
+  const broke = rows && brokenBy(rows, await failingRows(env)), text = [...new Set(said)].map((x) => `${x}.`).concat(broke || []).join(' '); return text ? { text } : '';
 }
 /** The rows an edit broke, in one sentence, or '' when it broke none (rows that failed before it are not its doing). */
 export function brokenBy(before, after) {
@@ -94,7 +95,7 @@ export async function runFocusPrompt(env, prompt) {
     note('Checking the fit…');
     const after = await failingRows(env, true), un = kernelNote(S) || notBuilt(was, S, plan.ops);
     if (un) { say('✕ ' + used(un), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink({ h, S, undo, say }, step))); blip(150, 0.15); return 'applied'; }
-    if (after == null) note('(The exact fit check runs on the B-rep kernel only.)');
+    if (after == null) note('(The exact fit check needs exact curves.)');
     else {
       const broke = brokenBy(before, after);
       if (broke) note(broke);

@@ -99,7 +99,7 @@ test('fillet, chamfer, hollow, offset on the B-rep kernel; the mesh kernel refus
   r = await run('hollow closed', box([['hollow', { body: 'A', wall: 2, open: 'none' }]])); near(vol(r, 'A'), 4000 - 16 * 16 * 6, 0.01); S.dispose(r.id);
   r = await run('offset +1', box([['offset_body', { body: 'A', distance: 1 }]])); assert.ok(vol(r, 'A') > 5700 && vol(r, 'A') < 5800); S.dispose(r.id);
   r = await run('offset -1', box([['offset_body', { body: 'A', distance: -1 }]])); near(vol(r, 'A'), 18 * 18 * 8, 0.01); S.dispose(r.id);
-  for (const t of ['fillet', 'hollow', 'offset_body']) { const m = build(mk([['box', { name: 'a', body: 'A' }], [t, { body: 'A' }]]), wasm); assert.match(bad(m)[0].error, /need(s)? the OCCT kernel/); m.dispose(); }
+  for (const t of ['fillet', 'hollow', 'offset_body']) { const m = build(mk([['box', { name: 'a', body: 'A' }], [t, { body: 'A' }]]), wasm); assert.match(bad(m)[0].error, /^This step needs exact curves$/); m.dispose(); }
 });
 
 test('combine, mirror, pattern (linear, polar, grid), align on both kernels', async () => {

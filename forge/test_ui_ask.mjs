@@ -103,6 +103,18 @@ assert.ok(pd2.r <= po.l + 1 && Math.abs(po.b - pd2.b) <= 1 && po.l >= 0 && po.r 
 for (const sel of ['#spark', '#pf-pick', '#pf-sel', '#pclose', '#send']) { const r = await rect(page, sel); assert.ok(r.w >= 36 && r.h >= 36, sel + ' is a touch target: ' + r.w + 'x' + r.h); }
 await page.context().close();
 
+// ───── a key is set and the model cannot be reached: Stop ends a request that hangs, and with no connection the rules design the case and the reply says so
+{ const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } }); page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
+  let hang = true; await page.route('https://api.anthropic.com/**', (route) => (hang ? undefined : route.abort('internetdisconnected')));
+  await page.addInitScript(() => localStorage.setItem('af.cfg', JSON.stringify({ provider: 'anthropic', base: '', model: 'm', key: 'test-key' })));
+  await page.goto(url + 'index.html?start=pizero'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
+  await page.fill('#ask', 'design an enclosure'); await page.click('#send'); await page.waitForFunction(() => document.querySelector('#send').getAttribute('aria-label') === 'Stop');
+  assert.equal(await page.isDisabled('#send'), false); await page.click('#send'); await page.waitForFunction(() => /^Stopped\./.test(document.querySelector('#reply .txt').textContent));
+  assert.equal(await page.inputValue('#ask'), 'design an enclosure', 'the words are kept'); assert.equal(await page.getAttribute('#send', 'aria-label'), 'Send');
+  hang = false; await page.click('#send'); await page.waitForFunction(() => window.__af.S.project.features.some((f) => f.type === 'enclosure'), null, { timeout: 30000 });
+  assert.equal(await page.textContent('#reply .rc-acts .tag[title^="Could not reach"]'), 'no AI: read by rules'); assert.match(await page.textContent('#reply .rc-body'), /Could not reach Anthropic/);
+  await ctx.close(); }
+
 await browser.close(); srv.close();
 assert.deepEqual(errors, [], 'no page errors');
 console.log('ok test_ui_ask: prompt beside the tools, full panel, focus by Select and Pick, tabs, iPad params');

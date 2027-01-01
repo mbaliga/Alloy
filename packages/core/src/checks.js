@@ -14,13 +14,14 @@
 // min_wall is an ESTIMATE: rays are cast inward from sampled surface points and the nearest exit is measured, so it
 // finds thin walls and thin bosses but can miss a feature smaller than the sampling density. It is deterministic.
 
+import { shownRow } from './plain.js';
 import { bedDetail, bedState } from './bed.js';
 import { organicRows } from './organic-checks.js'; // ORGANIC
 import { bedSize } from './tokens.js';
 import { closedRow, MIN_WALL } from './box-lid.js';
 
-/** The reference parts something can run into: not a sketch, whose thin plate is only drawn. */
-export const solidRefs = (result) => ((result && result.refs) || []).filter((r) => !r.sketch);
+/** The reference parts something can run into: not a sketch, whose thin plate is only drawn, nor an imported surface with gaps, which encloses nothing. */
+export const solidRefs = (result) => ((result && result.refs) || []).filter((r) => !r.sketch && !r.open);
 // The rays meet a mesh: on a rounded corner its flat facets lie a little inside the curve, so a wall of exactly the limit measures a few hundredths thin.
 const WALL_TOL = 0.02;
 export const DEFAULTS = { minWall: MIN_WALL, interferenceTol: 0.05, maxWallSamples: 900, maxRayWork: 4e7 };
@@ -171,6 +172,7 @@ export function runChecks(project, result, opts = {}) {
 
   for (const c of organicRows(project, result, o)) if (!skip.has(c.id)) checks.push(c); // ORGANIC: advisory estimates, never gate the verdict
 
+  checks.forEach((c, i) => { checks[i] = shownRow(c); });
   const hard = checks.filter((c) => c.severity === 'hard');
   return {
     passed: hard.every((c) => c.pass), checks, failed: hard.filter((c) => !c.pass).map((c) => c.id),

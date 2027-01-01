@@ -30,6 +30,7 @@ import { plainPlan } from './plain-reply.js';
 import { planMeaning } from './meaning-words.js'; // E7: part types, button caps, light pipes, labels
 import { planTemplates, hasTemplates } from '../../packages/core/src/ext/templates.js'; // E8: mounts and style packs from installed extensions
 import { askedAway, ventSides, FIRST_VENTS } from './negated-words.js'; // "don't use screws": a no to something that is there
+import { everydayAsk } from './everyday-asks.js'; // ordinary wishes in the words the readers know
 import { readSentence, planDirect, unreadWords, bodyCalled, caseBodies } from './direct-words.js'; // one thing to change or to know: a colour, a size, a weight, the watts, an opening
 import { planFocus } from './local-focus.js';
 import { wishes, joined, doubtOf, askBack, onePlace } from './deciding-words.js'; // a word nobody knows that decides the request: asked about, never passed over
@@ -87,7 +88,9 @@ function readCorner(t, project) {
   if (Math.abs(want - now) < 0.05 || round && want < now) return { rest, no: `The ${where} of the case are already rounded, ${+now.toFixed(2)} mm. Say "corner radius ${+want.toFixed(2)} mm" to make them exactly that.` }; // "round the edges 1 mm" never makes them sharper
   const op = { op: 'set_enclosure_stations', stations: cornerEdit(st.stations, keys, want) };
   try { applyOps(project, [op], { actor: 'user' }); } catch (e) { return { rest, no: `The ${where} stay at ${+now.toFixed(2)} mm: ${String(e.message || e).replace(/ — .*$/, '').replace(/^set_enclosure_stations /, '')}.` }; }
-  return { rest, op, say: `${where} rounded to ${+want.toFixed(2)} mm (was ${+now.toFixed(2)})` };
+  const got = Math.max(...op.stations.flatMap((q) => keys.map((k) => q[k]))), short = got < want - 0.05; // what the case has room for, read from the change itself
+  if (short && Math.abs(got - now) < 0.05) return { rest, no: `The ${where} are ${+now.toFixed(2)} mm already, the most this case has room for.` };
+  return { rest, op, say: `${where} rounded to ${+got.toFixed(2)} mm${short ? ', the most this case has room for' : ` (was ${+now.toFixed(2)})`}` };
 }
 const CASE_ANY = 'enclosure|case|casing|housing|box|shell|body';
 
@@ -130,7 +133,8 @@ function clamshellNote(project, asm, o) {
 export function localPlan(text0, project, ctx = {}) { return ctx.nested ? planText(text0, project, ctx) : plainPlan(planText(text0, project, ctx)); } // src/plain-reply.js
 function planText(text0, project, ctx) {
   const num = sentenceNumbers(text0); if (num.ask) return { ops: [], run: null, say: `${num.ask} Nothing changed.${RULED}`, understood: true };
-  const text = (ctx.nested ? num.text : plainWords(num.text)).replace(/\bsnap[- ]on(?=[- ](?:lid|cover|cap|top|case|enclosure|housing)\b)/gi, 'snap-fit'); // 2,5 mm is 2.5 mm; a snap-on lid is a snap fit, nothing on a lid
+  const ask = ctx.nested ? { text: num.text } : everydayAsk(plainWords(num.text), project); if (ask.say) return { ops: [], run: null, say: `Nothing changed. ${ask.say}${RULED}`, understood: true };
+  const text = ask.text.replace(/\bsnap[- ]on(?=[- ](?:lid|cover|cap|top|case|enclosure|housing)\b)/gi, 'snap-fit'); // 2,5 mm is 2.5 mm; a snap-on lid is a snap fit, nothing on a lid
   const own = ctx.nested ? { text } : whose(text, project, /\b(?:board|pcb|circuit)\b/i.test(text) ? withCase(project) : project); if (own.ask) return { ops: [], run: null, say: `Nothing changed. ${own.ask}${RULED}`, understood: true };
   let r = planAll(own.text, project, ctx); if (!ctx.nested && r.say) r = { ...r, say: typed(r.say, num.text) };
   if (ctx.nested || !project || !(r.ops || []).some((o) => RESIZES.has(o.op))) return r;
@@ -451,7 +455,7 @@ function readPlan(text, project, sen, ctx) {
   let msg;
   if (!understood) {
     const what = sen.question ? 'cannot answer that' : `found nothing to do${unread.length ? ` with ${quoted(unread)}` : ''}`;
-    msg = `No AI model is set up: simple rules ${what}. Nothing changed. ${asm ? 'Try "compact enclosure with a honeycomb pattern", "make it red", "2 mm wider" or "run the heat analysis".' : 'Import a board first (Import, PCB assembly).'} Add an AI key in Settings for free-form requests.`;
+    msg = `${ctx.away ? "Forge's own rules" : 'No AI model is set up: simple rules'} ${what}. Nothing changed. ${asm ? 'Try "compact enclosure with a honeycomb pattern", "make it red", "2 mm wider" or "run the heat analysis".' : 'Import a board first (Import, PCB assembly).'}${ctx.away ? '' : ' Add an AI key in Settings for free-form requests.'}`;
   } else if (floorMsg && !ops.length && !run) msg = floorMsg + RULED;
   else {
     const des = ops.some((o) => o.op === 'design_enclosure'), list = said.join(', ');

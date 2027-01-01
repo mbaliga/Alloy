@@ -14,12 +14,14 @@ import { mountChrome, buildToggles, setTip, setIcon, closePops, togglePop } from
 import { createLayersPanel } from './layers-panel.js';
 import { checkMove } from './layers-tree.js';
 import { describeChange } from './describe.js';
-import { tipText, keymap } from './shortcuts.js';
+import { tipText, keymap, keyLabel as keyName } from './shortcuts.js';
 import { VIEWS } from './viewnav.js';
 import { frameOfProject, sideWord, sideOf } from '../../packages/core/src/sides.js';
 import { rememberFace, refreshFaces } from '../../packages/core/src/on-face.js';
 import { confirmDialog } from './confirm.js';
-import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } from '../../packages/core/src/io.js';
+import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, packAsset, zipOne } from '../../packages/core/src/io.js';
+import { b64ToBytes } from '../../packages/core/src/b64.js';
+import { closeGaps } from '../../packages/core/src/mesh-repair.js';
 import { buildIdfProject, mountBoardImport, readIdfFiles, isIdfFile } from './ecad/idf.js';
 import { replaceWithIdf } from './ecad/idf-diff.js';
 import { previewCache, ensurePreview, storable } from '../../packages/core/src/assembly.js';
@@ -49,6 +51,7 @@ import { addDefaults, pickList, pointTable } from './modelling-ui.js'; // F8 mod
 import { setCaseField, refitNotes } from './case-fields.js';
 import { isHoleType, HOLE_FAMILY, HOLE_LABEL } from '../../packages/core/src/hole-types.js'; // HOLES
 import { exportFrame, inFrame, frameText } from '../../packages/core/src/export-frame.js';
+import { fieldLabel, fieldTip, groupOf, optionLabel, repeats, typeAbout } from './field-labels.js';
 import { nameFields } from './field-names.js'; // what a screen reader calls each field of the Inspector
 import { addTurn, turnFrom } from './turns.js';
 import { mountTools, FEATURE_ITEMS, centreHit, withWall } from './tools.js'; // the three creation tools: Feature, Draw, Modify
@@ -60,7 +63,9 @@ import { piZeroProject } from '../templates/pi-zero-2w/index.js';
 import { mountModels } from './models-ui.js';
 import { mountOffline } from './offline.js';
 import { mountApp, askTapWith, sheet } from './app-ui.js';
-import { createWork } from './work.js';
+import { createWork, partWords } from './work.js';
+import { noGraphicsCard } from './no-graphics.js';
+import { builtOr, exportList } from './export-list.js';
 import { createTabs } from '../../packages/pwa/src/tabs.js';
 import { createOwnKeys } from './own-keys.js';
 import { notBuilt } from './not-built.js';
@@ -72,8 +77,9 @@ import { saveFile } from '../../packages/pwa/src/save-file.js';
 import { openFilePickers } from '../../packages/pwa/src/platform.js';
 import { sketchFeatures, isDraftSketch } from './draft-sketch.js';
 import { createBack } from '../../packages/pwa/src/back.js';
-import { NEEDS_FILE, isFetchFailure, kernelNote } from '../../packages/core/src/offline-msg.js';
+import { NEEDS_FILE, friendly, isFetchFailure, kernelNote } from '../../packages/core/src/offline-msg.js';
 import { localPlan } from './local-prompt.js';
+import { askModel, awayPlan, awayNote, AWAY_TAG } from './model-ask.js';
 import { settle, stepsOnly, stepText, compactState, reportParts, levelLabel } from '../../packages/core/src/compact.js';
 import { withoutTallest, assumedTallText, chipLabel, nice } from './compact-lever.js';
 import { starterProject, ensureStarterPreview, STARTER } from './starter.js';
@@ -83,10 +89,10 @@ import { partActions, attachPartGizmo } from './parts-panel.js';
 import { previewState } from '../../packages/core/src/part-ops.js';
 import { mountLoopPane } from './loop-pane.js';
 import { createLibrary } from './loop-library.js';
-import { assist, resolveField, PROVIDERS, needsKey, noModel, hostedSample, testModel, explainModelError, callModel, currentModel } from '../../packages/core/src/ai.js';
+import { resolveField, PROVIDERS, needsKey, noModel, hostedSample, testModel, explainModelError, callModel, currentModel, withTimeLimit } from '../../packages/core/src/ai.js';
 import { ExtRegistry, idbStore, memoryStore, enabledIn, projectEntry } from '../../packages/core/src/ext/registry.js';
 import { ExtHost, ExtError, browserWorkerFactory } from '../../packages/core/src/ext/host.js';
-import { ExtApi } from '../../packages/core/src/ext/api.js';
+import { ExtApi, NEEDS_EXACT } from '../../packages/core/src/ext/api.js';
 import { createResolver, hasExtFeatures } from '../../packages/core/src/ext/resolve.js';
 import { createPaneHost } from './ext/panes.js';
 import { mountExtensions } from './ext/ui.js';
@@ -114,10 +120,11 @@ import { createActivity } from './loop-activity.js';
 import { mountNoKeyLine } from './nokey.js';
 import { mountHintRow } from './hint-row.js';
 import { createResultCache, idbStore as idbResultStore, memoryStore as memResultStore } from './analysis/cache.js';
-import { toolGap } from '../../packages/core/src/kernel-tools.js';
+import { heldTo, lacks, toolGap } from '../../packages/core/src/kernel-tools.js';
 import { stepMark, undoLink } from './undo-link.js';
 import { forget, otherDocument } from './new-document.js';
 import { markOn, spokenName } from './spoken.js';
+import { mountTabStrips } from './tab-strip.js';
 import { plainReply } from './plain-reply.js';
 import { readProjectSettings } from './project-settings.js';
 import { CONNECTOR_DEPTH, depthText } from '../../packages/core/src/connector-depth.js';
@@ -206,22 +213,23 @@ function getOcct() {
 function renderKState() {
   const el = $('#kstate'); if (!el) return;
   const on = usesOcct(S.project);
-  el.textContent = on ? (S.kstate === 'error' && S.kdetail ? 'kernel error: ' + S.kdetail : KSTATE[S.kstate] || '') : '';
-  el.title = on ? 'The OCCT B-rep kernel runs in a background worker. The 22 MB Open CASCADE wasm loads once, on first use.' : '';
+  el.textContent = on ? (S.kstate === 'error' && S.kdetail ? 'Could not build: ' + friendly(S.kdetail) : KSTATE[S.kstate] || '') : '';
+  el.title = on ? 'Exact curves build in the background. Their engine, 22 MB, loads once.' : '';
   document.body.classList.toggle('kbusy', on && (S.kstate === 'loading' || S.kstate === 'building'));
   $('#kernel').value = on ? 'occt' : 'manifold';
   const chip = $('#kchip'); if (chip) {
-    $('#kname').textContent = on ? 'B-rep' : 'Mesh'; chip.classList.toggle('brep', on);
-    setTip(chip, on ? 'Kernel: B-rep (exact)' : 'Kernel: Mesh (fast)');
-    document.querySelectorAll('#kerneldlg .kcard').forEach((c) => c.setAttribute('aria-pressed', String((c.dataset.k === 'occt') === on)));
-    const note = $('#kernel-note'); if (note) note.textContent = on ? 'B-rep keeps exact curves and writes true STEP. The 22 MB engine loads once.' : 'Mesh is fast and the default. B-rep gives exact surfaces, fillets and true STEP.';
+    $('#kname').textContent = on ? 'Exact' : 'Fast'; chip.classList.toggle('brep', on);
+    setTip(chip, on ? 'Curves: exact' : 'Curves: fast');
+    const stuck = heldTo(S.project, on ? 'manifold' : 'occt'); // the steps the other engine cannot make: its card is off, and the note names them
+    document.querySelectorAll('#kerneldlg .kcard').forEach((c) => { const cur = (c.dataset.k === 'occt') === on; c.setAttribute('aria-pressed', String(cur)); c.disabled = !cur && stuck.length > 0; });
+    const note = $('#kernel-note'); if (note) note.textContent = stuck.length ? `${stepsNamed(stuck)} ${stuck.length > 1 ? 'need' : 'needs'} ${on ? 'exact' : 'fast'} curves.` : on ? 'Exact curves give round edges and a true STEP file. The engine loads once (22 MB).' : 'Fast curves are the default. Change to exact ones for rounded edges and a true STEP file.';
   }
 }
 const untouched = () => isEmptyProject(S.project) && S.project.name === 'Untitled';
 let toldPart = false; // said once, until it is whole again
 const saveWork = async () => {
   const ok = await work.save(S.project, untouched());
-  if (work.whole) toldPart = false; else if (!ok && !toldPart) { toldPart = true; say('⚠ This device has no room for the whole project. The imported board would be gone after a reload, so save the project as a file (Export > Project).'); }
+  if (work.whole) toldPart = false; else if (!ok && !toldPart) { toldPart = true; say(partWords(work.kept)); }
   return ok;
 }, saveChanged = () => work.saveChanged(S.project, untouched());
 function applyResult(res) {
@@ -312,6 +320,8 @@ function preview(p) {
 
 // ───────────────────────── helpers ─────────────────────────
 const r3 = (v) => +(+v).toFixed(3);
+/** Why a typed value cannot be read, when it was meant as a sum and not as words; else ''. */
+function sumTrouble(text) { const t = String(text).trim(); if (/[a-z]\s+[a-z]/i.test(t) || !/^[\w\s.+\-*/%^(),]+$/.test(t)) return ''; try { checkSyntax(t); makeScope(S.project.params).ev(t); } catch (e) { return String(e.message || e); } return ''; }
 function isExpr(text) {
   if (String(text).trim() === '') return true;
   try { checkSyntax(text); makeScope(S.project.params).ev(text); return true; } catch (_) { return false; }
@@ -566,15 +576,15 @@ async function fieldInput(input, o) {
     if (snaps.pack(np) === snapshot()) return; // the same value again (a field that loses focus after Enter): not another undo step
     if (commitHeld(np)) { const hint = mmHint(text, o.unit); if (hint) say(hint); } return;
   }
-  if (noModel(S.cfg)) { say('That isn’t a number or expression. Add an AI key in Settings to type values in words.'); input.value = o.prev ?? ''; return; }
+  if (noModel(S.cfg)) { const why = sumTrouble(text); say(why ? `${why}${/[.?!]$/.test(why) ? '' : '.'} Nothing was changed.` : 'That is not a number or a sum. To type values in words, add an AI key in Settings.'); input.value = o.prev ?? ''; return; }
   input.classList.add('nl'); input.disabled = true;
   say('✦ Working out “' + text + '”…');
   try {
     const f = selFeature();
-    const out = await resolveField(S.cfg, {
+    const out = await withTimeLimit(null, 60000, (signal) => resolveField(S.cfg, {
       field: o.kind === 'param' ? 'parameter ' + o.name : o.field, kind: vec ? 'vec3' : 'num', text,
       feature: o.kind === 'param' ? null : f, params: S.project.params, values: S.result?.params, bodies: (S.result?.bodies || []).map((b) => ({ name: b.name, min: b.bbox.min.map(r3), max: b.bbox.max.map(r3) })),
-    });
+    }, signal)).catch((e) => { throw Object.assign(e, { fromModel: true }); });
     const np = clone(S.project);
     for (const p of out.new_params) {
       if (badParamName(np, p.name)) continue;
@@ -585,8 +595,8 @@ async function fieldInput(input, o) {
     exprs.forEach((e) => sc.ev(e));
     if (vec) o.applyVec(exprs, np); else o.apply(exprs[0], np);
     if (!commitHeld(np)) { input.classList.remove('nl'); input.disabled = false; return; } blip(980);
-    say(`✦ ${o.kind === 'param' ? o.name : o.field} ← ${exprs.join(', ')}` + (out.new_params.length ? `  (+ ${out.new_params.map((p) => p.name).join(', ')})` : '') + (out.note ? ' · ' + out.note : ''));
-  } catch (e) { say('✕ ' + (e.message || e)); input.value = o.prev ?? ''; blip(150, 0.15); }
+    say(`✦ ${o.kind === 'param' ? o.name : o.label || o.field} ← ${exprs.join(', ')}` + (out.new_params.length ? `  (+ ${out.new_params.map((p) => p.name).join(', ')})` : '') + (out.note ? ' · ' + out.note : ''));
+  } catch (e) { say('✕ ' + (e.fromModel ? `${explainModelError(S.cfg, e)} Type a number instead.` : String(e.message || e))); input.value = o.prev ?? ''; blip(150, 0.15); }
   input.classList.remove('nl'); input.disabled = false;
 }
 
@@ -613,7 +623,7 @@ function drawInspector() {
   const refit = (k, v, np) => { const c = setCaseField(np, f.id, k, v); if (!c) return false; for (const key of Object.keys(np)) delete np[key]; Object.assign(np, c.project); if (c.notes.length) say(c.notes.join('. ') + '.'); return true; }; // the wall of a case moves its outside too
   const set = (k, v) => { if (k === 'name') return renameFeature(f.id, v); if (f.type === 'enclosure') { const np = clone(S.project); try { if (refit(k, v, np)) return void commitHeld(np); } catch (e) { say(String(e.message || e)); renderInspector(); return; } } const np = clone(S.project); np.features.find((x) => x.id === f.id)[k] = v; if (k === 'locked') commit(np); else commitHeld(np); };
   const resolved = (e, u) => { try { return isPlain(e) || e === '' ? '' : showResult(scope.ev(e), u); } catch (_) { return '= ?'; } };
-  const [ib, it] = tipToggle(T.desc);
+  const [ib, it] = tipToggle(typeAbout(f.type, T));
   box.append(h('div', { class: 'ihead' }, h('b', {}, T.label), ib,
     h('span', { class: 'acts' },
       ibtn(f.locked ? 'on' : '', f.locked ? 'lock' : 'lock-open', f.locked ? 'Unlock' : 'Lock', 'lock', () => set('locked', !f.locked)),
@@ -626,41 +636,54 @@ function drawInspector() {
     box.append(h('div', { class: 'seg holekind', role: 'group', 'aria-label': 'Kind of hole' }, HOLE_FAMILY.map((k) => h('button', { type: 'button', class: 'chip' + (f.type === k ? ' on' : ''), 'data-kind': k, 'aria-pressed': String(f.type === k), disabled: lk,
       onclick: () => { if (f.type === k) return; try { commit(applyOps(S.project, [{ op: 'retype_feature', id: f.id, type: k }], { actor: 'user' }).project); blip(800); } catch (e) { say(String(e.message || e)); } } }, HOLE_LABEL[k]))));
   }
-  const flds = fieldsFor(f.type);
+  const flds = fieldsFor(f.type); let more = null;
   if (isHoleType(f.type)) { const first = ['d', 'w', 'h', 'length', 'width', 'depth', 'rr', 'spin', 'cboreD', 'cboreDepth', 'cskD']; flds.sort((a, b) => (first.includes(a.k) ? first.indexOf(a.k) : 99) - (first.includes(b.k) ? first.indexOf(b.k) : 99)); }
   for (const fd of flds) {
     if (fd.show && !fd.show(f)) continue;
     if (fd.kind === 'json' && T.organic) continue; // ORGANIC: edited by the tables below
-    const [tb, tt] = fd.tip ? tipToggle(fd.tip) : [null, null];
+    const why = fieldTip(fd, f.type), [tb, tt] = why ? tipToggle(why) : [null, null];
     const un = unitOf(fd, f), uw = unitWord(un);
-    const label = h('label', {}, h('span', { class: 'lb' }, fd.k), uw ? h('span', { class: 'un' }, uw) : null, tb);
+    const label = h('label', {}, h('span', { class: 'lb' }, fieldLabel(fd, f.type)), uw ? h('span', { class: 'un' }, uw) : null, tb);
     let ctl;
-    if (fd.kind === 'enum') ctl = h('select', { disabled: lk, 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) }, fd.opts.map((o) => h('option', { value: o, selected: f[fd.k] === o, disabled: f[fd.k] !== o && f.type === 'transform' && fd.k === 'mode' && !!toolGap(S.project, 'transform', o) }, o === '' ? '—' : o)));
+    if (fd.kind === 'enum') ctl = h('select', { disabled: lk, 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) }, fd.opts.map((o) => h('option', { value: o, selected: f[fd.k] === o, disabled: f[fd.k] !== o && f.type === 'transform' && fd.k === 'mode' && !!toolGap(S.project, 'transform', o) }, optionLabel(fd.k, o, f.type))));
     else if (fd.kind === 'vec3') {
       ctl = h('div', { class: 'vec' }, [0, 1, 2].map((i) => h('input', { value: showValue(f[fd.k][i], un), spellcheck: 'false', title: resolved(f[fd.k][i], un), disabled: lk, 'data-f': fd.k + i,
-        onchange: (e) => fieldInput(e.target, { kind: 'vec3', field: fd.k, unit: un, prev: showValue(f[fd.k][i], un),
+        onchange: (e) => fieldInput(e.target, { kind: 'vec3', field: fd.k, label: fieldLabel(fd, f.type), unit: un, prev: showValue(f[fd.k][i], un),
           apply: (_, np, text) => { np.features.find((x) => x.id === f.id)[fd.k][i] = text; },
           applyVec: (ex, np) => { np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) })));
     } else if (fd.kind === 'num') {
       ctl = h('input', { value: showValue(f[fd.k], un), spellcheck: 'false', disabled: lk, 'data-f': fd.k,
         oninput: (e) => { if (!isPlain(e.target.value) || un === 'mm' && getUnits().len !== 'mm') return; const np = clone(S.project), typed = e.target.value.trim(); try { const c = setCaseField(np, f.id, fd.k, typed); if (c) return void preview(c.project); } catch (_) { return; /* half a number, or a wall no case can have: wait for the rest */ } np.features.find((x) => x.id === f.id)[fd.k] = typed; preview(np); }, // typing is live: the part rebuilds as you type, Enter / leaving the field is the one undo step
-        onchange: (e) => fieldInput(e.target, { kind: 'num', field: fd.k, unit: un, prev: showValue(f[fd.k], un), apply: (ex, np) => { if (!refit(fd.k, ex, np)) np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) });
+        onchange: (e) => fieldInput(e.target, { kind: 'num', field: fd.k, label: fieldLabel(fd, f.type), unit: un, prev: showValue(f[fd.k], un), apply: (ex, np) => { if (!refit(fd.k, ex, np)) np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) });
     } else if (fd.kind === 'pts') ctl = pointTable(h, f, lk, (n) => set(fd.k, n), () => (S.project.features.find((x) => x.id === f.id) || f)[fd.k]);
-    else if (pickList(fd, f, S.project, S.result)) ctl = h('select', { disabled: lk, 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) }, pickList(fd, f, S.project, S.result).map((o) => h('option', { value: o, selected: f[fd.k] === o }, o === '' ? '—' : o)));
+    else if (pickList(fd, f, S.project, S.result)) ctl = h('select', { disabled: lk, 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) }, pickList(fd, f, S.project, S.result).map((o) => h('option', { value: o, selected: f[fd.k] === o }, o === '' ? (fd.k === 'to' ? 'The origin' : 'None') : o === '*' ? 'Every body' : o)));
     else ctl = h('input', { value: showValue(f[fd.k], un), spellcheck: 'false', disabled: lk && fd.k !== 'name', 'data-f': fd.k, onchange: (e) => set(fd.k, un ? readValue(e.target.value, un) : e.target.value) });
     const val = fd.kind === 'num' ? h('span', { class: 'rv' }, resolved(f[fd.k], un)) : null;
-    box.append(h('div', { class: 'fld' + (fd.kind === 'vec3' ? ' v3' : '') }, label, ctl, val, tt));
+    const row = h('div', { class: 'fld' + (fd.kind === 'vec3' ? ' v3' : '') }, label, ctl, val, tt);
+    if (groupOf(fd.k) !== 'repeat') { box.append(row); continue; }
+    if (!more) { // copies of a step are one folded heading, which says what is set
+      const now = repeats(f, (v) => { try { return scope.ev(v); } catch (_) { return NaN; } });
+      more = h('details', { class: 'fgrp', open: S.openRepeat ?? !!now, ontoggle: (e) => { if (e.target.isConnected) S.openRepeat = e.target.open; } }, h('summary', {}, h('span', { class: 'lb' }, 'Repeat and mirror'), now ? h('span', { class: 'un' }, now) : null, icon('chevron-down', 14))); box.append(more);
+    }
+    more.append(row);
   }
   if (T.organic) organicInspector(box, f, { h, tipToggle, locked: lk, set, ops: (ops) => { try { commit(applyOps(S.project, ops, { actor: 'user' }).project); } catch (e) { say(String(e.message || e)); renderInspector(); } } }); // ORGANIC
-  box.append(h('div', { class: 'hint' }, 'Fields take numbers, expressions or plain words.'));
+  box.append(h('div', { class: 'hint' }, noModel(S.cfg) ? 'Fields take numbers or sums, such as wall * 2.' : 'Fields take numbers, sums such as wall * 2, or plain words.'));
   const st = S.result?.status?.[f.id];
-  if (st && st.ok === false) box.append(h('div', { class: 'errbox' }, st.error));
+  const exact = !usesOcct(S.project) && lacks('manifold', f.type, f.mode); // a step the fast curves cannot make: one tap changes the design to exact ones
+  if (st && st.ok === false) box.append(h('div', { class: 'errbox' }, st.error, exact ? h('button', { class: 'chip', type: 'button', 'data-act': 'exact', onclick: () => useExact() }, 'Use exact curves') : null));
   if (st && st.warning) box.append(h('div', { class: 'errbox warn' }, st.warning));
   function move(d) { const i = S.project.features.findIndex((x) => x.id === f.id); const j = i + d; if (j < 0 || j >= S.project.features.length) return; moveFeature(f.id, j); }
   function dup() { runAction('dup'); }
-  async function del() { if (!await confirmDialog({ title: 'Delete step', dontAsk: 'delete', lose: [`"${f.name}" (${f.type}) and its settings`], note: 'Undo brings it back.' })) return; const np = clone(S.project); np.features = np.features.filter((x) => x.id !== f.id); if (commitHeld(np)) { S.sel = null; refreshSel(); blip(200, 0.08); } }
+  async function del() { if (!await confirmDialog({ title: 'Delete step', dontAsk: 'delete', lose: [`"${f.name}" and its settings`], note: 'Undo brings it back.' })) return; const np = clone(S.project); np.features = np.features.filter((x) => x.id !== f.id); if (commitHeld(np)) { S.sel = null; refreshSel(); blip(200, 0.08); } }
 }
 
+/** Changes the design to exact curves, or says which steps keep it from that. */
+function useExact() {
+  const by = heldTo(S.project, 'occt'); if (by.length) return say(`Exact curves cannot make ${stepsNamed(by)}. Delete or suppress ${by.length > 1 ? 'them' : 'it'} first.`);
+  const np = clone(S.project); np.settings.kernel = 'occt'; commit(np); blip(640); say('Changed to exact curves. Undo goes back.');
+}
+const stepsNamed = (l) => l.slice(0, 2).map((f) => `"${f.name || typeOf(f).label}"`).join(', ') + (l.length > 2 ? ` and ${l.length - 2} more` : '');
 function renderBodyInspector(box) {
   const name = S.selBody;
   const b = S.result?.bodies.find((x) => x.name === name) || S.result?.refs.find((x) => x.name === name);
@@ -677,8 +700,8 @@ function renderBodyInspector(box) {
       ibtn(m.locked ? 'on' : '', m.locked ? 'lock' : 'lock-open', m.locked ? 'Unlock' : 'Lock', 'lock', () => setBodyMeta(name, { locked: !m.locked })),
       ibtn('', m.hidden ? 'eye-off' : 'eye', m.hidden ? 'Show' : 'Hide', 'hide', () => setBodyMeta(name, { hidden: !m.hidden })))));
   const nameIn = h('input', { value: name, spellcheck: 'false', disabled: !!m.locked || b.ghost, onchange: (e) => renameBody(name, e.target.value.trim()) });
-  box.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'name')), nameIn));
-  if (!b.ghost) box.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'colour')), h('input', { type: 'color', value: b.color, onchange: (e) => setBodyMeta(name, { color: e.target.value }) })));
+  box.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'Name')), nameIn));
+  if (!b.ghost) box.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'Colour')), h('input', { type: 'color', value: b.color, onchange: (e) => setBodyMeta(name, { color: e.target.value }) })));
   if (!b.ghost) box.append(exportsFor().printField(name, b));
   box.append(h('div', { class: 'facts' },
     h('div', {}, h('span', {}, 'size'), fmtLens(sz, { dec: Math.max(2, getUnits().dec) })),
@@ -1050,9 +1073,9 @@ function projectSummary() {
 }
 const confirmReplace = async (title, extra) => {
   const work = hasWork(S.project), P = S.project; // the example board has nothing to put away
-  if (!await confirmDialog({ title, confirmLabel: 'Replace project', ...(work ? { head: 'This will put away', note: 'It stays on this device, under Import > Recent projects.' } : { note: 'Undo (Ctrl+Z) brings it back this session.' }), lose: projectSummary().concat(extra || []) })) return false;
+  if (!await confirmDialog({ title, kind: 'replace', confirmLabel: 'Replace project', ...(work ? { head: 'This will put away', note: 'It stays on this device, under Import > Recent projects.' } : { note: `Undo (${keyName('undo')}) brings it back this session.` }), lose: projectSummary().concat(extra || []) })) return false;
   if (!work || await putAway(P)) return true;
-  return confirmDialog({ title: 'No room to keep it', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' });
+  return confirmDialog({ title: 'No room to keep it', kind: 'lose', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' });
 };
 // Another tab of Forge saved since this one did. Both copies are kept: the one that gives way goes to Recent projects.
 let asking = false;
@@ -1073,7 +1096,7 @@ const putAway = (P) => keep.shelf.put({ name: P.name || 'Untitled', info: projec
 /** Opens a project from the shelf; the one open now goes there in its place, so nothing is asked. */
 async function openShelved(text) {
   let p; try { p = JSON.parse(text); if (!p || !p.features) throw new Error('it is damaged'); p = migrate(p); } catch (e) { say('Could not open: ' + e.message); return false; }
-  if (hasWork(S.project) && !await putAway(S.project) && !await confirmDialog({ title: 'No room to keep it', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' })) return false;
+  if (hasWork(S.project) && !await putAway(S.project) && !await confirmDialog({ title: 'No room to keep it', kind: 'lose', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' })) return false;
   forget(S, askFocus); S.start = false; commit(openUnits(p)); await rebuildDone(); await work.flush(); return work.whole;
 }
 const projects = mountProjects({ h, shelf: keep.shelf, ask: confirmDialog, open: openShelved, say: (t) => say(t), blip: (f) => blip(f) });
@@ -1281,9 +1304,9 @@ const exportsFor = () => exportsUi || (exportsUi = mountExports({ S, view, h, sa
 // A file always holds the shape on the page: an exact build can take half a minute, and until it lands S.result is still the shape from before the last change.
 async function built() {
   if (buildGate.isBuilding()) { say('Building the latest change. The file follows.'); await buildGate.whenReady(); }
-  if (S.result && S.result.fatal) { say('✕ The model could not be built, so there is no file: ' + S.result.fatal); return false; }
+  if (S.result && S.result.fatal) { say('✕ The model could not be built, so there is no file. ' + friendly(String(S.result.fatal).replace(/^OCCT kernel:\s*/i, ''))); return false; }
   const gone = notBuilt(S.project, S.result);
-  return !gone.length || confirmDialog({ title: 'Part of it did not build', head: 'The file will lack', confirmLabel: 'Save without it', lose: gone, note: 'Fix these in the feature list first if you want them in the file.' });
+  return !gone.length || confirmDialog({ title: 'Part of it did not build', kind: 'save', head: 'The file will lack', confirmLabel: 'Save without it', lose: gone, note: 'Fix these in the feature list first if you want them in the file.' });
 }
 // the project as a file of the person's own: the one copy no browser can clear, so the Settings row remembers when it was made
 async function saveProjectFile() {
@@ -1293,7 +1316,7 @@ async function saveProjectFile() {
 async function doExport(kind, body) {
   if (kind === 'json') return saveProjectFile(); // the project itself, with or without a solid
   if (!await built()) return;
-  const bodies = S.result.bodies.filter((b) => !body || b.name === body);
+  const bodies = builtOr(S.result).bodies.filter((b) => !body || b.name === body);
   if (!bodies.length) return say('Nothing to export yet.');
   const frame = exportFrame(S.project), placed = inFrame(bodies, frame); // next to the board, as its own file has it
   if (kind === 'stl') download(toSTL(placed), `${slug()}${body ? '_' + fileName(body) : ''}.stl`);
@@ -1377,10 +1400,22 @@ async function doImport(file) {
     const f = defaultFeature('import', { asset: id, name: a.name, body: importedBody(S.project, S.result, a.name), op: 'add' });
     if (!S.project.features.length && !Object.keys(S.project.assets || {}).length && S.project.name === 'Untitled') np.name = a.name.slice(0, 40) || 'Model'; // an upload that starts the project names it
     np.features.push(f); S.sel = f.id; S.fitted = false; S.solo = null; commit(np);
-    const said = `Imported ${a.name}: ${a.tris} triangles${a.solids > 1 ? `, ${a.solids} solids` : ''}.`;
+    await rebuildDone(); // whether it is a solid is known once it is built
+    const st = (S.result && S.result.status[f.id]) || {}, said = `Imported ${a.name}: ${a.tris} triangles${a.solids > 1 ? `, ${a.solids} solids` : ''}.`;
+    if (st.ok === false) { say(`✕ ${st.error}.`, h('div', { class: 'log' }, st.open ? h('button', { class: 'chip', type: 'button', 'data-act': 'close-gaps', title: 'Each hole gets a flat patch', onclick: () => mendImport(f.id) }, 'Close the gaps') : null, undoLink(UNDO))); return; }
     say(said);
-    if (a.stepB64 && reviewUi) { reviewUi.cancel(true); await rebuildDone(); reviewUi.start({ kind: 'review', auto: true, importText: said }); } // a STEP model is reviewed like an assembly
+    if (a.stepB64 && reviewUi) { reviewUi.cancel(true); reviewUi.start({ kind: 'review', auto: true, importText: said }); } // a STEP model is reviewed like an assembly
   } catch (e) { say(String(e.message || e)); }
+}
+
+/** "Close the gaps": the holes of an imported surface are patched, and it stays as it was when that does not make it a solid. One undoable step. */
+async function mendImport(id) {
+  const f = S.project.features.find((x) => x.id === id), a = f && S.project.assets[f.asset]; if (!a) return;
+  const pos = new Float32Array(b64ToBytes(a.pos).buffer), idx = new Uint32Array(b64ToBytes(a.idx).buffer), m = closeGaps(pos, idx), np = clone(S.project), to = 'a' + Date.now().toString(36);
+  np.assets[to] = packAsset(a.name, m.pos, m.idx); const g = np.features.find((x) => x.id === id); g.asset = to; if (!np.features.some((x) => x.asset === f.asset)) delete np.assets[f.asset];
+  const r = m.closed ? runBuild(np) : null, ok = !!r && r.status[id].ok; if (r) r.dispose();
+  if (!ok) { say(`✕ These gaps could not be closed here. ${a.name} stays a reference. Close them in the program that made it, or export it as STEP, and import it again.`); blip(150, 0.1); return; }
+  commit(np); blip(980); say(`Closed ${m.holes || 'the'} ${m.holes === 1 ? 'gap' : 'gaps'} in ${a.name} with flat patches. Look it over before you print it.`, h('div', { class: 'log' }, undoLink(UNDO)));
 }
 
 /**
@@ -1482,7 +1517,7 @@ async function designGuard({ before, lead = '' } = {}) {
   } catch (e) { return true; /* the guard never blocks the design: a check that cannot run says nothing */ }
 }
 /** Apply a plan the rules made (or a chip made) as typed ops, say what was done, check the design on the exact scorecard, then run the analysis it asked for. */
-async function runLocalPlan(lp, { before } = {}) {
+async function runLocalPlan(lp, { before, away = '' } = {}) { // away: why the model did not answer, when the rules stood in for it
   const inp = $('#ask');
   try {
     const env = { S, rebuildDone }, check = reshapes(S.project, lp.ops), rows = check ? await failingRows(env) : null, steps = stepState(S); // a case made taller or wider, or given a hole: no design guard follows, so the fit is compared with what it was
@@ -1491,8 +1526,8 @@ async function runLocalPlan(lp, { before } = {}) {
     inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
     const designed = lp.ops.some((o) => o.op === 'design_enclosure');
     const log = r ? r.log.filter((l) => !(designed && /^! the enclosure was designed with the old roles/.test(l))) : []; // a role changed and the design ran again in the same step: it is not out of date
-    const reply = (text) => say(text, h('div', { class: 'log' }, log.map((l) => h('code', {}, l)), log.length ? undoLink(UNDO, step) : null, designed && !lp.run ? nextStrip() : null));
-    reply(lp.say); const mine = replyCard ? replyCard.id() : 0;
+    const reply = (text) => say(text, h('div', { class: 'log' }, log.map((l) => h('code', {}, l)), log.length ? undoLink(UNDO, step) : null, away ? h('span', { class: 'tag', title: awayNote(away) }, AWAY_TAG) : null, designed && !lp.run ? nextStrip() : null));
+    reply(lp.say); if (away) addNote(awayNote(away)); const mine = replyCard ? replyCard.id() : 0;
     if (lp.note) addNote(lp.note);
     if (designed) await designGuard({ before, lead: lp.lead });
     else if (r) { // with or without a case, on either kernel: a step that did not build is never reported as done
@@ -1517,11 +1552,38 @@ function dropAssumed(w) {
 }
 /** "Point at a part": open the prompt panel and switch Pick on, so the next tap in the view chooses what the request is about. */
 function startPick() { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }
+/**
+ * A request read by rules (no model is set up, a chip of the pointer asked, or the model is away): about what is pointed at first (src/local-focus.js), then about the whole case
+ * (src/local-prompt.js). The words become the same typed ops a model would give. True when it was answered. `chip`: only what is pointed at is tried, the rest is the model's.
+ */
+async function rulesTurn(prompt, { convNote = '', chip = false, away = '' } = {}) {
+  const inp = $('#ask'), pointed = S.focus ? focusPlainLabel(S.project, S.focus) : '';
+  if (S.focus) { // typed ops, never a silent redesign
+    S.focusChip = false; const told = (text, ...rest) => { say(text, ...rest); if (away) addNote(awayNote(away)); };
+    const fr = await runFocusPrompt({ S, commit, rebuildDone, say: told, undo, blip, h, setFocus: (f) => askFocus.set(f), pick: startPick, collapse: () => { const c = $('#pclose'); if (c) c.click(); }, runAnalysis: async (k) => { await rebuildDone(); await openAnalysis(k, { run: true }); } }, prompt);
+    if (fr) { if (fr === 'applied') { inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); } return true; }
+  }
+  if (chip) return false;
+  const lp = (away ? awayPlan : localPlan)(prompt, S.project, { bodies: usedBodies() });
+  if (convNote) { lp.say = convNote + ' ' + lp.say; lp.lead = convNote; }
+  if (!lp.understood) {
+    if (!S.focus && /\b(this|these|that|here|it)\b/i.test(prompt)) { say((away ? `✕ ${away} ` : '') + '"' + prompt + '" is about one thing, and nothing is pointed at yet. Tap a part in the view (or a row in Layers) first, then say it again.', h('div', { class: 'chips' }, h('button', { class: 'chip', type: 'button', 'data-act': 'point', onclick: startPick }, 'Point at a part'))); return true; }
+    say(away ? `✕ ${away} ${lp.say}` : lp.say); return true;
+  }
+  if (S.focus) { lp.say += ` (Read as a whole-case request, not about ${pointed}: the pointer was cleared.)`; askFocus.set(null); } // a leftover focus never reaches the next whole-case request
+  await runLocalPlan(lp, { away });
+  return true;
+}
+/** While a request is with the model, Send is Stop. */
+function thinking(ac) {
+  S.busy = !!ac; S.asking = ac || null; document.body.classList.toggle('thinking', !!ac);
+  const b = $('#send'); setIcon(b, ac ? 'stop' : 'arrow-up', 18); setTip(b, ac ? 'Stop' : 'Send'); chromeEnv.syncPrompt && chromeEnv.syncPrompt();
+}
 async function sendPrompt() {
   const inp = $('#ask'); const prompt = inp.value.trim();
   if (!prompt) return;
   if (matchMedia('(max-width:899px)').matches && $('#left').classList.contains('show') && pageOf(S.pane) === 'design') showSheet('none'); // a phone: sending steps the sheet aside
-  if (S.busy) { say('Still working on your last request. Your text is kept: send it again in a moment.'); return; } // never a silent nothing
+  if (S.busy) { say(S.asking ? 'Still working on your last request. Your text is kept: press Stop to end that one, or wait.' : 'Still working on your last request. Your text is kept: send it again in a moment.'); return; } // never a silent nothing
   if (isUndoText(prompt)) { inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); if (!S.undo.length) say('Nothing to undo yet: no change has been made in this session.'); else { undo(); say('Undid the last change.'); } return; }
   if (asksEnclosure(prompt) && stepModelImport(S.project) && !assemblyId(S.project)) { // a STEP model imported as a model: read it as an assembly first, then design around it
     S.busy = true; // set before the read starts: a second Send while the file is being read gets "Still working", not a second read
@@ -1529,25 +1591,9 @@ async function sendPrompt() {
   }
   // a part or body selected since the focus was last set is what "this" means: adopt it (a stale selection that was already used or cleared is not brought back)
   if (askFocus && selectionKey(S) && selectionKey(S) !== S.focusSelKey) { const sf = focusFromSelection(S); if (sf) askFocus.set(sf); else S.focusSelKey = selectionKey(S); }
-  const pointed = S.focus ? focusPlainLabel(S.project, S.focus) : '';
-  if (S.focus && (noModel(S.cfg) || S.focusChip)) { // a request about what was pointed at is read against it first (src/local-focus.js): typed ops, never a silent redesign
-    S.focusChip = false;
-    const fr = await runFocusPrompt({ S, commit, rebuildDone, say, undo, blip, h, setFocus: (f) => askFocus.set(f), pick: startPick, collapse: () => { const c = $('#pclose'); if (c) c.click(); }, runAnalysis: async (k) => { await rebuildDone(); await openAnalysis(k, { run: true }); } }, prompt);
-    if (fr) { if (fr === 'applied') { inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); } return; }
-  }
   const convNote = S.convertNote || ''; S.convertNote = '';
-  if (noModel(S.cfg)) { // no model: the words are read by rules (src/local-prompt.js) and become the same typed ops
-    const lp = localPlan(prompt, S.project, { bodies: usedBodies() });
-    if (convNote) { lp.say = convNote + ' ' + lp.say; lp.lead = convNote; }
-    if (!lp.understood) {
-      if (!S.focus && /\b(this|these|that|here|it)\b/i.test(prompt)) { say('"' + prompt + '" is about one thing, and nothing is pointed at yet. Tap a part in the view (or a row in Layers) first, then say it again.', h('div', { class: 'chips' }, h('button', { class: 'chip', type: 'button', 'data-act': 'point', onclick: startPick }, 'Point at a part'))); return; }
-      say(lp.say); return;
-    }
-    if (S.focus) { lp.say += ` (Read as a whole-case request, not about ${pointed}: the pointer was cleared.)`; askFocus.set(null); } // a leftover focus never reaches the next whole-case request
-    await runLocalPlan(lp);
-    return;
-  }
-  S.busy = true; document.body.classList.add('thinking'); say('Thinking…');
+  if (noModel(S.cfg) || S.focus && S.focusChip) { const done = await rulesTurn(prompt, { convNote, chip: !noModel(S.cfg) }); if (done || noModel(S.cfg)) return; }
+  const ac = new AbortController(); thinking(ac); say('Thinking…');
   const pre = Object.entries(S.result?.status || {}).filter(([, v]) => v.ok === false).map(([k]) => k);
   const f = selFeature();
   const summary = {
@@ -1558,8 +1604,8 @@ async function sendPrompt() {
   };
   try {
     let base = S.project;
-    const out = await assist({
-      cfg: S.cfg, history: S.chat, prompt, project: S.project, summary,
+    const ans = await askModel({
+      signal: ac.signal, cfg: S.cfg, history: S.chat, prompt, project: S.project, summary,
       selection: { focus: focusForAI(S.focus, S.project), selected_feature: f ? f.id : null, selected_body: S.selBody, picked: S.pick ? { point: S.pick.point.map(r2), normal_axis: axisOf(S.pick.normal), body: S.pick.body } : null },
       tools: agentTools(),
       afterApply: (r) => {
@@ -1573,6 +1619,11 @@ async function sendPrompt() {
         return r;
       },
     });
+    thinking(null);
+    if (ans.stopped) { say('Stopped. Nothing was changed.'); return; }
+    if (ans.away) { S.busy = true; try { await rulesTurn(prompt, { convNote, away: ans.why }); } finally { S.busy = false; } return; }
+    if (!ans.out) { blip(150, 0.15); const lp = awayPlan(prompt, S.project, { bodies: usedBodies() }); say('✕ ' + ans.why, lp.understood ? h('div', { class: 'chips' }, h('button', { class: 'chip', type: 'button', 'data-act': 'rules', title: 'Forge reads the same words with its own rules', onclick: () => rulesTurn(prompt, { convNote, away: ans.why }) }, 'Use rules instead')) : undefined); return; }
+    const out = ans.out; S.busy = true;
     S.chat.push({ role: 'user', content: 'REQUEST: ' + prompt }, { role: 'assistant', content: out.assistantText });
     S.chat = S.chat.slice(-8);
     const env = { S, rebuildDone }, check = out.res.log.length > 0 && reshapes(S.project, out.plan.ops), was = check ? await failingRows(env) : null, steps = stepState(S);
@@ -1586,13 +1637,13 @@ async function sendPrompt() {
     else if (v.failed) say((convNote ? convNote + ' ' : '') + '✕ ' + v.text, h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn));
     else say((convNote ? convNote + ' ' : '') + (out.plan.explanation || 'Done.') + (depth ? ' ' + depth : '') + (want ? ` Running ${want === 'thermal' ? 'the heat' : want} analysis…` : ''), h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? nextStrip() : null));
     inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
-    if (bad || v.failed) { S.busy = false; document.body.classList.remove('thinking'); return; }
+    if (bad || v.failed) return;
     if (guarded) await designGuard({ lead: convNote }); else if (v) addNote(v.text, null, replyCard ? replyCard.id() : 0);
     const kf = guarded ? kernelNote(S) : null; // the kernel could not build it: say so, the ops stay undoable
     if (kf) say('✕ ' + kf, h('div', { class: 'log' }, undoLink(UNDO, step)));
     else if (want) { await rebuildDone(); await openAnalysis(want, { run: true }); }
-  } catch (e) { say('✕ ' + (e.name === 'AbortError' ? 'cancelled' : e.message)); blip(150, 0.15); }
-  S.busy = false; document.body.classList.remove('thinking');
+  } catch (e) { say('✕ ' + String(e.message || e)); blip(150, 0.15); }
+  finally { thinking(null); }
 }
 
 function setTheme(t) { S.theme = t; document.body.classList.toggle('light', t === 'light'); view.setTheme(t); statusBarFor(t); store.set('theme', t); if (panes) setTimeout(() => panes.theme(), 0); }
@@ -1601,11 +1652,14 @@ function setTheme(t) { S.theme = t; document.body.classList.toggle('light', t ==
 let bootFailed = false;
 async function boot() {
   wasm = await Module({ wasmBinary: wasmBin }); wasm.setup();
-  view = createView($('#vp'), { onPick, getOpenings: () => openingPickBoxes(S.project), isPicking: () => !!S.focusPick, onContext, onProbe: (p) => extUi && extUi.showProbe(p), onHover, tapMeasures: () => S.mode === 'measure', onCamera: (c) => { hoverCam = c.name; chromeEnv.onCamera && chromeEnv.onCamera(c); } });
-  buildToggles();
+  // the saved project is read first: without 3D graphics Forge cannot open, and the work must still be within reach (src/no-graphics.js)
   const stuck = startGuard.begin(); // the last two starts never finished: most likely the saved project was too much for this device
-  addEventListener('pagehide', () => { if (!bootFailed) startGuard.done(); }); // closed or reloaded by the person, not by a crash
   let proj = await work.load();
+  const seen = { onGraphics: (back) => say(back ? 'The 3D view is back.' : 'This device switched the 3D view off for a moment. It comes back by itself; your work is safe.') };
+  try { view = createView($('#vp'), { ...seen, onPick, getOpenings: () => openingPickBoxes(S.project), isPicking: () => !!S.focusPick, onContext, onProbe: (p) => extUi && extUi.showProbe(p), onHover, tapMeasures: () => S.mode === 'measure', onCamera: (c) => { hoverCam = c.name; chromeEnv.onCamera && chromeEnv.onCamera(c); } }); }
+  catch (e) { console.error(e); bootFailed = true; startGuard.done(); document.body.append(noGraphicsCard({ h, project: proj, save: (blob, name) => saveFile(blob, name, { askTap: askTapWith(h) }), reload: () => location.reload() })); return; }
+  buildToggles();
+  addEventListener('pagehide', () => { if (!bootFailed) startGuard.done(); }); // closed or reloaded by the person, not by a crash
   if (stuck && proj && await keep.setAside(JSON.stringify(proj))) proj = null; else if (stuck) startGuard.done();
   const startQ = new URLSearchParams(location.search).get('start');
   // first visit (nothing saved): the Pi Zero starter, or (START_EMPTY, owner decision pending) an empty project and the start card. ?start=box opens the plain box and lid and ?start=pizero the Pi Zero example (tests)
@@ -1666,12 +1720,10 @@ async function boot() {
     putStep(np, f); if (!commitHeld(np)) return; S.sel = f.id; blip(900); showSheet('insp'); if (gap) say('Changed to exact curves, which this step needs. Undo goes back.');
   };
   const exp = $('#expm');
-  $('#exp').onclick = (e) => {
+  $('#exp').onclick = (e) => { // the list is there from the start: a file waits for the build (built()), and the project itself needs none
     e.stopPropagation(); exp.textContent = '';
     const item = (t, fn) => exp.append(h('button', { class: 'mi', onclick: () => { exp.hidden = true; fn(); } }, t));
-    item('STEP', () => doExport('step')); item('STL (all bodies)', () => doExport('stl'));
-    S.result.bodies.forEach((b) => item(`STL — ${b.name}`, () => doExport('stl', b.name)));
-    item('OBJ', () => doExport('obj')); item('3MF (print plate)', () => exportsFor().threeMF()); item('Report (.html)', () => exportsFor().report()); item('Project (.json)', () => doExport('json'));
+    for (const x of exportList(S.result)) item(x.label, () => (x.kind === '3mf' ? exportsFor().threeMF() : x.kind === 'report' ? exportsFor().report() : doExport(x.kind, x.body)));
     const stands = frameText(S.project); if (stands) exp.append(h('div', { class: 'mh', id: 'exp-frame' }, stands));
     const lic = licence(); if (lic.state.mode !== 'licensed') exp.append(h('div', { class: 'mh', id: 'exp-lic', 'data-mode': lic.state.mode }, lic.line())); // the trial days left, quietly, under the list
     if (matchMedia('(max-width:899px)').matches) { $('#hsec').classList.remove('open'); togglePop(exp, $('#hmore'), 'below'); return; } // phone: the "..." menu closes first and the list opens under its button, never on top of it
@@ -1681,7 +1733,7 @@ async function boot() {
   document.addEventListener('click', () => { exp.hidden = true; if (performance.now() - (S.ctxAt || 0) > 600) $('#ctxmenu').hidden = true; });
   addEventListener('keydown', (e) => { if (e.key === 'Escape') exp.hidden = true; }); // Escape closes the desktop Export list, so the next click on Export opens it (it used to toggle it closed)
   addEventListener('wheel', () => { $('#ctxmenu').hidden = true; }, { passive: true });
-  $('#send').onclick = sendPrompt;
+  $('#send').onclick = () => { if (S.asking) { S.asking.abort(); blip(300); } else sendPrompt(); };
   document.querySelectorAll('[data-pane]').forEach((b) => b.onclick = () => { if (pageOf(b.dataset.pane) !== 'design') showSheet(b.dataset.pane); else { S.pane = b.dataset.pane; renderPanes(); } blip(700); });
   document.querySelectorAll('[data-gz]').forEach((b) => b.onclick = () => setGizmo(b.dataset.gz));
   $('#edges').onclick = (e) => { view.setEdges(e.currentTarget.checked); blip(620); };
@@ -1738,7 +1790,7 @@ async function boot() {
     getProject: () => S.project, getBuild: () => S.result, isEnabled: (id) => enabledIn(S.project, id), userStore,
     commitOps: async (ops, { extId }) => { const r = applyOps(S.project, ops, { actor: 'ext', extId }); commit(r.project); return { log: r.log }; },
     brep: async (name) => {
-      if (S.result?.kernel !== 'occt') throw new ExtError('E_UNAVAILABLE', 'B-rep access needs the OCCT kernel (switch the kernel in the header)');
+      if (S.result?.kernel !== 'occt') throw new ExtError('E_UNAVAILABLE', NEEDS_EXACT);
       return new Uint8Array(await (await S.result.stepBlob([name])).arrayBuffer());
     },
     onOverlay: (e, i, o) => extUi.setOverlay(e, i, o), onPane: (m) => extUi.onPane(m),
@@ -1756,7 +1808,7 @@ async function boot() {
   const themeNow = () => { const cs = getComputedStyle(document.body); return { ink: cs.getPropertyValue('--ink').trim(), dim: cs.getPropertyValue('--dim').trim(), acc: cs.getPropertyValue('--acc').trim(), dark: S.theme !== 'light' }; };
   panes = createPaneHost({ host: extHost, getPkg: (id) => registry.get(id), getTheme: themeNow });
   extUi = mountExtensions({ client: runnerClient, h, $, tip: tipToggle, S, registry, host: extHost, resolver, panes, view, say, blip, setExtension, rebuild: scheduleRebuild, showSheet, renderPanes, refreshAddMenu });
-  if (!renderEnabled()) { for (const s of ['#pt-render', '#p-render', '#s-img-note', '#s-img-box']) { const el = $(s); if (el) el.remove(); } const ip = $('#s-img-provider'); if (ip) (ip.closest('label') || ip).remove(); } // a build with the Render switch off (src/render/flag.js): no tab, pane or image settings
+  if (!renderEnabled()) { for (const s of ['#pt-render', '#p-render', '#sg-img', '#s-img-note', '#s-img-box']) { const el = $(s); if (el) el.remove(); } const ip = $('#s-img-provider'); if (ip) (ip.closest('label') || ip).remove(); } // a build with the Render switch off (src/render/flag.js): no tab, pane or image settings
   // the pop-out windows (src/popout.js): the page tabs are MODEL, LOOPS, ANALYSIS; an unselected tab dragged out becomes a window holding that page
   { const home = { p: null, next: null, r: null, rn: null }, homeR = { p: null, next: null };
     popout = mountPopout({ S, $, h, store, view, blip, onChange: (p) => { if (pageTabs) pageTabs.paint(); if (p === 'analysis' || p === 'loops' || p === 'reports' || p === 'render') renderPanes(); },
@@ -1800,7 +1852,7 @@ async function boot() {
     return {
       summarize: (p) => (mesh(p) ? summarize(p) : { size: 'n/a', mass: 'n/a', checks: 'n/a' }),
       show(p) {
-        if (!mesh(p)) { this.restore(); return { unsupported: 'B-rep and extension outcomes build in a worker. Summary only.', summary: null }; }
+        if (!mesh(p)) { this.restore(); return { unsupported: 'An outcome with exact curves or a package is shown as a summary only.', summary: null }; }
         const r = runBuild(p); view.setResult(r, meta()); if (prev) prev.dispose && prev.dispose(); prev = r;
         return { summary: summarize(p, r) };
       },
@@ -1848,8 +1900,8 @@ async function boot() {
   mountBack();
   licence(); // the Settings row, the trial start recorded on this device, a saved licence checked (offline)
   viewportFx = mountViewport({ $ });
-  mountVignette(); mountPanelStyle(); mountAlign(); // last, so its id-weighted rules settle the panel and popover
-  renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers'); pageTabs.restore();
+  mountTabStrips(); mountVignette(); mountPanelStyle(); mountAlign(); // last, so its id-weighted rules settle the panel and popover
+  renderTop(); renderKState(); buildGate.start(); rebuild().catch((e) => { console.error(e); buildGate.done(); }); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers'); pageTabs.restore();
   starterHint();
   window.__af = { get licence() { return licence(); }, get review() { return reviewUi; }, get render() { return renderUi; }, dropToBed, get reports() { return reportsUi; }, ask: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); return sendPrompt(); }, popout, updateGizmo, refreshSel, infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, renderPanes, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready'); readyNative();

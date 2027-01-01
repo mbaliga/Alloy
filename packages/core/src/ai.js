@@ -1,12 +1,12 @@
 // BYOK AI editing for Forge: its prompts and the assist loop. The key stays in the browser and goes only to the provider endpoint the user chose.
 // The model connection itself (providers, keys, the call) is models.js, shared by every Alloy app; its names are re-exported here unchanged.
 import { TYPES, fieldsFor, projectForAI } from './model.js';
-import { callModel as callProvider, extractJSON } from './models.js';
+import { callModel as callProvider, extractJSON, withTimeLimit } from './models.js';
 import { organicPrompt } from './organic-ai.js'; // ORGANIC
 import { meaningPrompt } from './meaning-types.js'; // E7
 import { templatesPrompt } from './ext/templates.js'; // E8: empty unless a template or style pack is installed
 
-export { PROVIDERS, extractJSON, needsKey, noModel, hostedSample, testModel, explainModelError, currentModel } from './models.js';
+export { PROVIDERS, extractJSON, needsKey, noModel, hostedSample, testModel, explainModelError, currentModel, modelAway, withTimeLimit } from './models.js';
 
 export function systemPrompt() {
   const types = Object.entries(TYPES).map(([t, T]) => {
@@ -94,8 +94,9 @@ export async function callModel(cfg, messages, signal, system = systemPrompt(), 
 /**
  * Ask the model for typed ops and apply them. With `tools` (the tool registry, src/tools/registry.js) the ops are applied by its apply_ops tool, the same
  * path the command line uses; `afterApply(res, ops)` may then check the result (and throw to send the model back round). Without `tools`, `tryApply` does it all.
+ * `signal` stops the turn; `limitMs` is the most each request may take.
  */
-export async function assist({ cfg, history, prompt, project, summary, selection, tryApply, tools = null, afterApply = null, signal, retries = 2 }) {
+export async function assist({ cfg, history, prompt, project, summary, selection, tryApply, tools = null, afterApply = null, signal, retries = 2, limitMs = 0 }) {
   const apply = async (ops) => {
     if (!tools) return tryApply(ops);
     const a = await tools.call('apply_ops', { ops });
@@ -105,15 +106,16 @@ export async function assist({ cfg, history, prompt, project, summary, selection
   const msgs = [...history, { role: 'user', content: userContext(project, summary, selection) + '\n\nREQUEST: ' + prompt }];
   let lastErr = null;
   for (let i = 0; i <= retries; i++) {
-    const text = await callModel(cfg, msgs, signal);
+    const meta = {}, text = await withTimeLimit(signal, limitMs, (s) => callModel(cfg, msgs, s, undefined, meta));
     let plan;
+    try { plan = extractJSON(text); } catch (e) { if (meta.cut) throw Object.assign(new Error('The answer was cut short.'), { cut: true }); } // asked again it would only stop at the same place
     try {
-      plan = extractJSON(text);
+      plan = plan || extractJSON(text);
       if (!Array.isArray(plan.ops)) plan.ops = [];
       const res = await apply(plan.ops);
       return { plan, res, assistantText: text, userText: msgs[history.length].content };
     } catch (e) {
-      lastErr = e;
+      lastErr = plan ? Object.assign(e, { step: true }) : e; // the answer was read, and its steps did not fit the design
       msgs.push({ role: 'assistant', content: text });
       msgs.push({ role: 'user', content: `That failed: ${e.message}\nFix it and return the corrected JSON object only.` });
     }

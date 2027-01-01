@@ -57,7 +57,7 @@ test('report: two scorecard rows with the same words name the analysis they come
 
 test('report: honest when there is nothing: no checks, no analyses, no images, no original case', () => {
   const html = buildReportHtml({ name: 'x', kernel: 'manifold', images: [], card: null, size: { envelope_mm: [10, 10, 10], plastic_mm3: 1000, density: 1.24, mass_g: 1.2, original: null, bodies: [] }, heat: [], analyses: [], warnings: [] });
-  assert.match(html, /checks not run/); assert.match(html, /have not been run/); assert.match(html, /No analysis has been run/); assert.match(html, /No renders were available/); assert.match(html, /Mesh checks: estimates/);
+  assert.match(html, /checks not run/); assert.match(html, /have not been run/); assert.match(html, /No analysis has been run/); assert.match(html, /No renders were available/); assert.match(html, /Estimates, made on fast curves/);
   assert.match(html, /no original case/); assert.doesNotMatch(html, /<img /);
 });
 

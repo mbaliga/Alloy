@@ -13,7 +13,7 @@ import { shapesMode, realOffer } from '../../packages/core/src/part-shapes.js'; 
 import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel, advises, cardVerdict, ASM_WORDS, roleLabel } from '../../packages/core/src/labels.js';
 
 export const KSTATE = {
-  idle: 'ready on demand', loading: 'loading B-rep kernel (first use, ~22 MB)…', building: 'building…', ready: 'ready', error: 'kernel error',
+  idle: '', loading: 'loading exact curves (once, 22 MB)…', building: 'building…', ready: 'ready', error: 'could not build',
 };
 
 const METRIC_LABEL = {
@@ -176,7 +176,7 @@ export function renderCheckPane(box, host) {
   const { h, S } = host;
   box.textContent = '';
   const c = S.card;
-  const kern = S.project.settings.kernel === 'occt' ? 'Exact checks' : 'Quick checks (estimates)', kernTip = S.project.settings.kernel === 'occt' ? 'OCCT B-rep checks (exact)' : 'Manifold mesh checks (estimates)';
+  const kern = S.project.settings.kernel === 'occt' ? 'Exact checks' : 'Quick checks (estimates)', kernTip = S.project.settings.kernel === 'occt' ? 'Measured on exact curves' : 'Estimated on fast curves';
   box.append(h('div', { class: 'sub' }, 'Checks', h('span', { class: 'tag', title: kernTip, style: 'margin-left:auto' }, kern)));
   box.append(h('div', { class: 'chips' }, h('button', { class: 'chip', id: 'run-checks', onclick: () => host.runCheck(true) }, c && c.busy ? 'checking…' : 'run checks')));
   if (!c || (!c.res && !c.error)) { box.append(h('div', { class: 'empty' }, c && c.busy ? 'Checking…' : 'No results yet')); return; }
@@ -186,7 +186,7 @@ export function renderCheckPane(box, host) {
   for (const k of res.checks) {
     const nr = isNotRun(k), look = !k.pass && !nr && advises(k);
     box.append(h('div', { class: 'row crow ' + (k.pass ? 'pass' : nr ? 'notrun' : look ? 'look' : 'fail'), title: k.detail },
-      h('span', { class: 'ico', style: `color:${k.pass ? 'var(--pal-mint)' : nr || look ? 'var(--faint)' : 'var(--bad, var(--pal-salmon))'}` }, k.pass ? '✓' : nr ? '○' : look ? 'i' : '✕'),
+      h('span', { class: 'ico', style: `color:${k.pass ? 'var(--pal-mint)' : nr || look ? 'var(--quiet)' : 'var(--bad, var(--pal-salmon))'}` }, k.pass ? '✓' : nr ? '○' : look ? 'i' : '✕'),
       h('span', { class: 'nm' }, checkLabel(k.label || k.check, k.pass)), h('span', { class: 'tag' }, nr ? 'Not run yet. One tap to run it.' : detailLabel(k.detail)),
       nr ? h('button', { class: 'chip on run-it', type: 'button', onclick: () => host.runCheck(true) }, 'run it') : null));
   }

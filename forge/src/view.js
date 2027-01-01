@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createTaps } from './taps.js';
+import { builtOr } from './export-list.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -126,7 +127,8 @@ export function createView(el, cb) {
     l.computeLineDistances(); l.position.set(0, 0, z / 2); volGroup.add(l);
   }
 
-  function setResult(res, m = {}) {
+  function setResult(built, m = {}) {
+    const res = builtOr(built);
     last = res; meta = m;
     if (m.printVolume) printVol = m.printVolume;
     if (m.frame) setFrame(m.frame);
@@ -658,6 +660,9 @@ export function createView(el, cb) {
   // so an idle model costs nothing (a 226-part assembly used to keep the main thread busy redrawing the same picture every frame).
   for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointerleave', 'wheel', 'touchstart', 'touchmove', 'touchend']) renderer.domElement.addEventListener(t, kick, { passive: true });
   for (const t of ['keydown', 'keyup']) addEventListener(t, kick, { passive: true });
+  // the device can take the graphics away (memory, a driver that restarts). three.js builds its own side again; the picture made for the Render page is made anew, and a frame is drawn
+  renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (cb.onGraphics) cb.onGraphics(false); });
+  renderer.domElement.addEventListener('webglcontextrestored', () => { envTex = null; resize(); kick(); if (cb.onGraphics) cb.onGraphics(true); });
   controls.addEventListener('change', kick); controls.addEventListener('start', kick); controls.addEventListener('end', kick);
   gizmo.addEventListener('change', kick);
   (function loop() {

@@ -13,8 +13,8 @@ export function mountNoKeyLine({ S, $, h, noModel, openSettings }) {
   function expand(on) { const t = el.querySelector('.nk-t'), o = on == null ? !el.classList.contains('xp') : !!on; if (o) document.dispatchEvent(new CustomEvent('nokey-expand')); el.classList.toggle('xp', o); t.setAttribute('aria-expanded', String(o)); }
   const reply = $('#reply'); if (reply) reply.after(el); else bottom.append(el); // below the reply in the DOM: a visible reply hides it (one row at a time), src/hint-row.js
   const st = document.createElement('style'); st.textContent = `
-#nokey{background:var(--pop-bg,rgba(var(--pal-glass-base-rgb),.94))!important;display:flex;align-items:center;gap:var(--gap,8px);padding:var(--bar-pad,4px);box-sizing:border-box;min-height:var(--bar-h,48px);border-radius:var(--bar-r,20px);font-size:12px;line-height:1.35;color:var(--dim)}
-#nokey .nk-i{flex:none;display:grid;place-items:center;width:var(--ctl,40px);height:var(--ctl,40px);font:600 13px/1 var(--mono);color:var(--acc)}
+#nokey{background:var(--pop-bg,rgba(var(--pal-glass-base-rgb),.94))!important;display:flex;align-items:center;gap:var(--gap,8px);padding:var(--bar-pad,4px);box-sizing:border-box;min-height:var(--bar-h,48px);border-radius:var(--bar-r,20px);font-size:var(--t-3);line-height:1.35;color:var(--dim)}
+#nokey .nk-i{flex:none;display:grid;place-items:center;width:var(--ctl,40px);height:var(--ctl,40px);font:600 var(--t-4)/1 var(--mono);color:var(--acc)}
 body.light #nokey{--pop-bg:rgba(var(--pal-pop-light-rgb),.97)}
 #nokey[hidden]{display:none}
 #reply:not([hidden])~#nokey,body.focuspick #nokey,body.hasfocus #nokey,body.pbopen #nokey,body.focuspick #selbar,#bottom:has(#selbar:not([hidden])) #nokey{display:none}
@@ -31,8 +31,8 @@ html body #bottom>#nokey.xp:not(.inrow){height:auto;min-height:var(--hint-h,40px
 #nokey.inrow{background:none!important;box-shadow:none!important;border:0;padding:0;height:var(--hint-h,40px);min-height:0;flex:none;gap:2px;border-radius:999px}
 #nokey.inrow .nk-t{flex:none;max-width:min(24vw,150px)}#nokey.inrow .nk-x{display:none}
 #nokey.inrow button{min-height:var(--hint-h,40px);min-width:var(--hint-h,40px);padding:0 10px}
-#nokey button{min-height:var(--hint-h,40px);min-width:var(--hint-h,40px);font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--acc);border-radius:999px;padding:0 12px}
-#nokey .nk-x{color:var(--faint);font-size:18px;padding:0}
+#nokey button{min-height:var(--hint-h,40px);min-width:var(--hint-h,40px);font-family:var(--mono);font-size:var(--t-2);letter-spacing:.06em;text-transform:uppercase;color:var(--acc);border-radius:999px;padding:0 12px}
+#nokey .nk-x{color:var(--quiet);font-size:var(--t-6);padding:0}
 `; document.head.append(st);
   function refresh() { el.hidden = dismissed || !noModel(); }
   refresh();

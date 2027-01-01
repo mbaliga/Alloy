@@ -114,8 +114,8 @@ export function flagLabel(flag) {
 }
 
 const KERNELS = {
-  occt: { name: 'Exact curves', blurb: 'Exact curves (slower to start)', tip: 'B-rep kernel (OCCT): true curved surfaces and exact STEP export. The engine loads once, on first use.' },
-  manifold: { name: 'Fast', blurb: 'Fast, faceted', tip: 'Mesh kernel (Manifold): builds fast from triangles. Switch to exact curves for fillets and true STEP.' },
+  occt: { name: 'Exact curves', blurb: 'Exact curves (slower to start)', tip: 'True curved surfaces and exact STEP files. The engine loads once, on first use.' },
+  manifold: { name: 'Fast', blurb: 'Fast, faceted', tip: 'Builds fast from triangles. Switch to exact curves for fillets and true STEP.' },
 };
 /** One plain sentence for each kernel card. */
 export function kernelBlurb(kind) { return (KERNELS[kind === 'occt' || kind === 'brep' || kind === 'b-rep' ? 'occt' : 'manifold']); }

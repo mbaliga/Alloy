@@ -55,7 +55,7 @@ export function mountUx({ S, $, h, noModel, view, closeSheet, openSettings, aiLa
   // ── one plain sentence on each kernel card
   document.querySelectorAll('#kerneldlg .kcard').forEach((c) => {
     if (c.querySelector('.kone')) return;
-    const k = kernelBlurb(c.dataset.k === 'occt' ? 'occt' : 'manifold'), kt = c.querySelector('.kt'); if (kt) kt.after(h('span', { class: 'kone', style: 'font-size:12.5px;color:var(--ink);margin:-2px 0 2px' }, k.blurb));
+    const k = kernelBlurb(c.dataset.k === 'occt' ? 'occt' : 'manifold'), kt = c.querySelector('.kt'); if (kt) kt.after(h('span', { class: 'kone', style: 'font-size:var(--t-4);color:var(--ink);margin:-2px 0 2px' }, k.blurb));
   });
 
   // ── "Pick" says tap on a touch screen

@@ -71,7 +71,7 @@ export function planTools(text, project, { bodies: built = [] } = {}) {
   };
   const unknown = (w) => refuse(w ? `There is no body called "${w}": there is ${every().join(', ') || 'none yet'}. Nothing was changed.` : 'Which part, the base or the lid? Say it like "round the edges of the lid 1 mm". Nothing was changed.');
   const noExact = (type) => ((toolGap(P, type) || {}).why ? 'That needs exact curves. A twisted, scaled or flowing step in this design only works without them. Nothing was changed.' : '');
-  const needBrep = () => { if (P.settings?.kernel !== 'occt' && !ops.some((o) => o.op === 'set_setting')) { ops.unshift({ op: 'set_setting', key: 'kernel', value: 'occt' }); said.push('switched to the B-rep kernel (needed for this)'); } };
+  const needBrep = () => { if (P.settings?.kernel !== 'occt' && !ops.some((o) => o.op === 'set_setting')) { ops.unshift({ op: 'set_setting', key: 'kernel', value: 'occt' }); said.push('switched to exact curves (needed for this)'); } };
 
   /** Where a sketch goes: { plane } a work plane, { body, dir } a face of a body ("on the lid", "on top", "on the left side of the base"), or { ask }. */
   const hints = [], cb = caseBodies(P), enc = encOf(P), lidDir = cb.length > 1 ? (enc && !/^(?:clamshell|snap|slide)$/.test(enc.architecture || '') ? '+x' : sides.top) : null, frame = frameOfProject(P);

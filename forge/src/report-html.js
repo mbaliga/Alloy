@@ -71,7 +71,7 @@ const STATUS = { clear: 'clear', touching: 'touching', interferes: 'OVERLAPS', f
 export function spaceHtml(sp, { subject = '' } = {}) {
   const o = [], c = sp.clearanceStats || {}, bad = (sp.clearances || []).filter((x) => x.status === 'interferes'), touch = (sp.clearances || []).filter((x) => x.status === 'touching');
   const cell = (k, v, m, cls = '') => `<div${cls ? ` class="${cls}"` : ''}><span class="k">${esc(k)}</span><b>${v}</b>${mtag(m)}</div>`;
-  o.push(`<section id="r-summary"><h2>Summary</h2><p class="dim sub">${esc(subject)}${sp.grid ? ` · sampled on a ${esc(sp.grid.h)} mm grid` : ''}${sp.exact ? ` · exact B-rep pass: ${esc(sp.exact.parts)} parts in ${esc(Math.round((sp.exact.seconds || 0) * 10) / 10)} s` : ''}</p><div class="score">`);
+  o.push(`<section id="r-summary"><h2>Summary</h2><p class="dim sub">${esc(subject)}${sp.grid ? ` · sampled on a ${esc(sp.grid.h)} mm grid` : ''}${sp.exact ? ` · exact measuring: ${esc(sp.exact.parts)} parts in ${esc(Math.round((sp.exact.seconds || 0) * 10) / 10)} s` : ''}</p><div class="score">`);
   o.push(cell('Inside space', mm3(sp.cavity.volume_mm3.value), sp.cavity.volume_mm3.method));
   o.push(cell('Parts', mm3(sp.parts.volume_mm3.value) + ` (${esc(sp.parts.count)})`, sp.parts.volume_mm3.method));
   o.push(cell('Unused space', `${mm3(sp.unused.volume_mm3.value)}${sp.unused.share != null ? ` · ${Math.round(sp.unused.share * 100)} %` : ''}`, sp.unused.volume_mm3.method));
@@ -111,7 +111,7 @@ export function spaceHtml(sp, { subject = '' } = {}) {
 /** The method notes and the assumptions of a space report, as list items (plain text). */
 export function spaceAssumptions(sp) {
   const a = [`Density ${sp.enclosure.density_text || `${sp.enclosure.density} g/cm³ (project setting)`}: the mass is an estimate.`,
-    'exact: measured on the B-rep solids.', 'sampled: on meshes and a voxel grid; thinner features can be missed.', 'estimate: from an assumed value.',
+    'exact: measured on the exact solids.', 'sampled: on meshes and a voxel grid; thinner features can be missed.', 'estimate: from an assumed value.',
     `The void is ${sp.cavity.volume_mm3.how || sp.cavity.note}.`,
     'Clearance: shortest distance from a part to the enclosure, toward its nearest wall.',
     'Wall thickness: sampled along x, y and z rays; slanted walls read thicker.', 'Wall min and max: the 2nd and 98th percentiles of those samples.'];
@@ -139,7 +139,7 @@ export function buildReportHtml(d) {
   out.push('</section>');
 
   // 2 scorecard
-  out.push(`<section id="r-score"><h2>Scorecard</h2><p class="dim sub">${esc(d.kernel === 'occt' ? 'Exact B-rep checks.' : 'Mesh checks: estimates, not exact.')}</p>`);
+  out.push(`<section id="r-score"><h2>Scorecard</h2><p class="dim sub">${esc(d.kernel === 'occt' ? 'Measured on exact curves.' : 'Estimates, made on fast curves.')}</p>`);
   const labels = card && card.checks.length ? scoreLabels(card.checks) : [];
   if (card && card.checks.length) out.push(table(['', 'Check', 'Detail'], card.checks.map((c, i) => { const nr = !c.pass && NOT_RUN.test(c.detail || ''); const look1 = look.includes(c); return tr([td(nr ? '<span class="mark n">NOT RUN</span>' : look1 ? '<span class="mark n">LOOK</span>' : `<span class="mark ${c.pass ? 'p' : 'f'}">${c.pass ? 'PASS' : 'FAIL'}</span>`), td(esc(labels[i]) + (c.severity === 'advisory' ? ' <span class="tag">advisory</span>' : '') + (c.validity && c.validity !== 'validated' ? ` <span class="tag">${esc(c.validity)}</span>` : '')), td(nr ? 'Not run yet. One tap to run it: Analyze, then Run, then export again.' : esc(detailLabel(c.detail || '')))], c.pass ? '' : nr ? 'notrun' : look1 ? 'look' : 'fail'); })));
   else out.push('<p class="dim">The checks have not been run for this design. Open the Check pane and press run checks, then export again.</p>');

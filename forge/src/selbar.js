@@ -3,6 +3,7 @@
 import { clone, defaultFeature, featureLocked, bodyLocked } from '../../packages/core/src/model.js';
 import { shapersOf, lockBroken, putStep } from '../../packages/core/src/recipe.js';
 import { bodyFieldOf, madeBy, renameBodyIn } from '../../packages/core/src/bodies.js';
+import { keyLabel } from './shortcuts.js';
 import { paramNameTrouble } from '../../packages/core/src/expr.js';
 
 const OFFSET = 5; // mm: duplicates and pastes land beside the original, not inside it
@@ -97,34 +98,34 @@ export function selectionActions(ctx) {
 
   if (f) {
     const lk = featureLocked(P, f);
-    add({ id: 'move', label: 'Move', key: 'G', on: S.gizmo === 'translate', disabled: lk, title: lk ? 'Locked: unlock to move' : 'Move (a feature without a position moves its body)', run: () => ctx.setGizmo('translate') });
-    add({ id: 'rotate', label: 'Rotate', key: 'R', on: S.gizmo === 'rotate', disabled: lk, title: lk ? 'Locked: unlock to rotate' : 'Rotate (a feature without a rotation rotates its body)', run: () => ctx.setGizmo('rotate') });
+    add({ id: 'move', label: 'Move', key: keyLabel('move'), on: S.gizmo === 'translate', disabled: lk, title: lk ? 'Locked: unlock to move' : 'Move (a feature without a position moves its body)', run: () => ctx.setGizmo('translate') });
+    add({ id: 'rotate', label: 'Rotate', key: keyLabel('rotate'), on: S.gizmo === 'rotate', disabled: lk, title: lk ? 'Locked: unlock to rotate' : 'Rotate (a feature without a rotation rotates its body)', run: () => ctx.setGizmo('rotate') });
     const held = f.body !== '*' && bodyLocked(P, f.body); // one more step on a locked body would change it
-    add({ id: 'dup', label: 'Duplicate', key: '⌘D', disabled: held, title: held ? `Body ${f.body} is locked` : '', run: () => dupFeature(ctx, f) });
-    add({ id: 'copy', label: 'Copy', key: '⌘C', run: () => { S.clip = { kind: 'feature', items: [clone(f)] }; ctx.say(`Copied ${f.name}.`); ctx.blip(760); ctx.refreshBar(); } });
-    if (S.clip) add({ id: 'paste', label: 'Paste', key: '⌘V', run: () => paste(ctx) });
-    add({ id: 'hide', label: f.suppressed ? 'Show' : 'Hide', key: 'H', title: f.suppressed ? 'Unsuppress this feature' : 'Suppress this feature (it stays in the history)', disabled: lk, run: () => setF(ctx, f, { suppressed: !f.suppressed }) });
-    add({ id: 'lock', label: f.locked ? 'Unlock' : 'Lock', key: 'L', on: !!f.locked, run: () => setF(ctx, f, { locked: !f.locked }) });
-    if (bres) add({ id: 'frame', label: 'Frame', key: 'F', run: () => { ctx.view.fit(bres.bbox); ctx.blip(620); } });
-    add({ id: 'del', label: 'Delete', key: '⌫', danger: true, disabled: lk, run: () => delFeature(ctx, f) });
+    add({ id: 'dup', label: 'Duplicate', key: keyLabel('dup'), disabled: held, title: held ? `Body ${f.body} is locked` : '', run: () => dupFeature(ctx, f) });
+    add({ id: 'copy', label: 'Copy', key: keyLabel('copy'), run: () => { S.clip = { kind: 'feature', items: [clone(f)] }; ctx.say(`Copied ${f.name}.`); ctx.blip(760); ctx.refreshBar(); } });
+    if (S.clip) add({ id: 'paste', label: 'Paste', key: keyLabel('paste'), run: () => paste(ctx) });
+    add({ id: 'hide', label: f.suppressed ? 'Show' : 'Hide', key: keyLabel('hide'), title: f.suppressed ? 'Unsuppress this feature' : 'Suppress this feature (it stays in the history)', disabled: lk, run: () => setF(ctx, f, { suppressed: !f.suppressed }) });
+    add({ id: 'lock', label: f.locked ? 'Unlock' : 'Lock', key: keyLabel('lock'), on: !!f.locked, run: () => setF(ctx, f, { locked: !f.locked }) });
+    if (bres) add({ id: 'frame', label: 'Frame', key: keyLabel('frame'), run: () => { ctx.view.fit(bres.bbox); ctx.blip(620); } });
+    add({ id: 'del', label: 'Delete', key: keyLabel('del'), danger: true, disabled: lk, run: () => delFeature(ctx, f) });
   } else if (bodyName && bres) {
     const m = (P.bodies || {})[bodyName] || {};
     const lk = bodyLocked(P, bodyName);
     const from = madeByStep(P, bodyName), whole = !from || from.type === 'combine'; // a half, a cap or a mirrored copy has no steps of its own to copy; a combined body is copied with what it is made from
     const kind = from && ({ split: 'split', mirror_body: 'mirror', combine: 'combine step', enclosure: 'case' }[from.type] || 'step'), why = from ? `From the ${kind} "${from.name}"` : '';
-    add({ id: 'move', label: 'Move', key: 'G', on: S.gizmo === 'translate', disabled: lk || ghost, title: lk ? 'Locked: unlock to move' : ghost ? 'Reference only' : 'Move', run: () => ctx.setGizmo('translate') });
-    add({ id: 'rotate', label: 'Rotate', key: 'R', on: S.gizmo === 'rotate', disabled: lk || ghost, title: lk ? 'Locked: unlock to rotate' : ghost ? 'Reference only' : 'Rotate', run: () => ctx.setGizmo('rotate') });
-    add({ id: 'dup', label: 'Duplicate', key: '⌘D', disabled: ghost || !whole, title: whole ? '' : `${why}: duplicate the body it comes from`, run: () => dupBody(ctx, bodyName, bres) });
-    add({ id: 'copy', label: 'Copy', key: '⌘C', disabled: ghost || !whole, title: whole ? '' : `${why}: copy the body it comes from`, run: () => { S.clip = { kind: 'body', name: bodyName, bbox: clone(bres.bbox), items: bodyHistory(P, bodyName).map(clone), meta: clone(m) }; ctx.say(`Copied body ${bodyName}.`); ctx.blip(760); ctx.refreshBar(); } });
-    if (S.clip) add({ id: 'paste', label: 'Paste', key: '⌘V', run: () => paste(ctx) });
-    add({ id: 'hide', label: m.hidden ? 'Show' : 'Hide', key: 'H', run: () => ctx.setBodyMeta(bodyName, { hidden: !m.hidden }) });
-    add({ id: 'solo', label: 'Isolate', key: 'I', on: soloOf(S) === bodyName, disabled: ghost, run: () => { S.solo = S.solo === bodyName ? null : bodyName; ctx.refreshSel(); ctx.blip(560); } });
-    add({ id: 'lock', label: m.locked ? 'Unlock' : 'Lock', key: 'L', on: !!m.locked, run: () => ctx.setBodyMeta(bodyName, { locked: !m.locked }) });
-    add({ id: 'frame', label: 'Frame', key: 'F', run: () => { ctx.view.fit(bres.bbox); ctx.blip(620); } });
+    add({ id: 'move', label: 'Move', key: keyLabel('move'), on: S.gizmo === 'translate', disabled: lk || ghost, title: lk ? 'Locked: unlock to move' : ghost ? 'Reference only' : 'Move', run: () => ctx.setGizmo('translate') });
+    add({ id: 'rotate', label: 'Rotate', key: keyLabel('rotate'), on: S.gizmo === 'rotate', disabled: lk || ghost, title: lk ? 'Locked: unlock to rotate' : ghost ? 'Reference only' : 'Rotate', run: () => ctx.setGizmo('rotate') });
+    add({ id: 'dup', label: 'Duplicate', key: keyLabel('dup'), disabled: ghost || !whole, title: whole ? '' : `${why}: duplicate the body it comes from`, run: () => dupBody(ctx, bodyName, bres) });
+    add({ id: 'copy', label: 'Copy', key: keyLabel('copy'), disabled: ghost || !whole, title: whole ? '' : `${why}: copy the body it comes from`, run: () => { S.clip = { kind: 'body', name: bodyName, bbox: clone(bres.bbox), items: bodyHistory(P, bodyName).map(clone), meta: clone(m) }; ctx.say(`Copied body ${bodyName}.`); ctx.blip(760); ctx.refreshBar(); } });
+    if (S.clip) add({ id: 'paste', label: 'Paste', key: keyLabel('paste'), run: () => paste(ctx) });
+    add({ id: 'hide', label: m.hidden ? 'Show' : 'Hide', key: keyLabel('hide'), run: () => ctx.setBodyMeta(bodyName, { hidden: !m.hidden }) });
+    add({ id: 'solo', label: 'Isolate', key: keyLabel('solo'), on: soloOf(S) === bodyName, disabled: ghost, run: () => { S.solo = S.solo === bodyName ? null : bodyName; ctx.refreshSel(); ctx.blip(560); } });
+    add({ id: 'lock', label: m.locked ? 'Unlock' : 'Lock', key: keyLabel('lock'), on: !!m.locked, run: () => ctx.setBodyMeta(bodyName, { locked: !m.locked }) });
+    add({ id: 'frame', label: 'Frame', key: keyLabel('frame'), run: () => { ctx.view.fit(bres.bbox); ctx.blip(620); } });
     if (!ghost) add({ id: 'stl', label: 'Export STL', menuOnly: true, title: 'Export this body as STL', run: () => ctx.doExport('stl', bodyName) });
-    add({ id: 'del', label: 'Delete', key: '⌫', danger: true, disabled: lk || ghost || !!from, title: from ? `${why}: delete that ${kind}` : '', run: () => delBody(ctx, bodyName) });
+    add({ id: 'del', label: 'Delete', key: keyLabel('del'), danger: true, disabled: lk || ghost || !!from, title: from ? `${why}: delete that ${kind}` : '', run: () => delBody(ctx, bodyName) });
   } else if (S.clip) {
-    add({ id: 'paste', label: 'Paste', key: '⌘V', run: () => paste(ctx) });
+    add({ id: 'paste', label: 'Paste', key: keyLabel('paste'), run: () => paste(ctx) });
   }
   return A;
 }

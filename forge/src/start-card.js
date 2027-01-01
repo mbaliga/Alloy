@@ -44,14 +44,14 @@ const CSS = `
 @media(min-width:900px){#startcard{--sc-l:calc(var(--edge,16px) + var(--lp-w,340px) + var(--gap,8px));--sc-r:calc(var(--edge,16px) + var(--rcol-w,48px) + var(--gap,8px));bottom:auto;
   top:calc((var(--top,64px) + var(--bar-h,48px) + 2 * var(--gap,8px) + var(--bot-top,70vh)) / 2);transform:translateY(-50%);
   --sc-w:min(420px,calc(100vw - var(--sc-l) - var(--sc-r)));width:var(--sc-w);margin-inline:0;right:auto;left:min(max(var(--sc-l),calc(50vw - var(--sc-w) / 2)),calc(100vw - var(--sc-r) - var(--sc-w)))}} /* centred on the window (the prompt row's centre), never over the left panel or the right column */
-#startcard .sc-l{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--acc)}
-#startcard .sc-t{font-size:13.5px;line-height:1.4;color:var(--ink)}
-#startcard .sc-b{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border-radius:14px;font:600 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;cursor:pointer;border:0;color:inherit;background:none}
+#startcard .sc-l{font-family:var(--mono);font-size:var(--t-2);letter-spacing:.14em;text-transform:uppercase;color:var(--acc)}
+#startcard .sc-t{font-size:var(--t-4);line-height:1.4;color:var(--ink)}
+#startcard .sc-b{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border-radius:var(--tab-r);font:600 var(--t-3) var(--mono);letter-spacing:.08em;text-transform:uppercase;cursor:pointer;border:0;color:inherit;background:none}
 #startcard .sc-b.pri{background:var(--acc);color:var(--on-acc,var(--pal-chip-ink))}
 #startcard .sc-b.alt{background:var(--pt-fill,rgba(255,255,255,.1))}
 #startcard .sc-b:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-#startcard .sc-f{font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;color:var(--dim);text-align:center}
-#startcard .sc-r{display:flex;align-items:center;gap:6px}#startcard .sc-r .sc-b{flex:1}#startcard .sc-r button.i{margin:0;flex:none}#startcard .tip{font-size:12px;color:var(--dim)}
+#startcard .sc-f{font-family:var(--mono);font-size:var(--t-2);letter-spacing:.04em;color:var(--dim);text-align:center}
+#startcard .sc-r{display:flex;align-items:center;gap:6px}#startcard .sc-r .sc-b{flex:1}#startcard .sc-r button.i{margin:0;flex:none}#startcard .tip{font-size:var(--t-3);color:var(--dim)}
 #startcard.drop{outline:2px dashed var(--acc);outline-offset:3px}
 body.light #startcard .sc-b.pri{color:#fff}
 html body #startcard>#nokey.incard{background:none!important;box-shadow:none!important;border:0;border-radius:0;margin:-4px 0 -6px;padding:0;height:auto;min-height:44px;backdrop-filter:none;-webkit-backdrop-filter:none}

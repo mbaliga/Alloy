@@ -44,7 +44,7 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   for (const id of ['undo', 'redo', 'new', 'tmpl', 'imp', 'exp', 'theme', 'gear', 'kchip']) { const t = (await page.getAttribute('#' + id, 'title')) || (await page.getAttribute('#' + id, 'data-ltip')) /* status bar items show the shared hover / long-press bubble instead of a native title */, a = await page.getAttribute('#' + id, 'aria-label'); assert.ok(t && t === a, id + ' has a tooltip and aria-label'); }
   assert.match(await page.getAttribute('#undo', 'title'), /Nothing to undo|Undo/); assert.match(await page.getAttribute('#undo', 'title'), /Ctrl\+Z|⌘Z/);
   assert.equal(await page.isDisabled('#undo'), true);
-  assert.equal((await page.textContent('#kname')).trim(), 'Mesh'); assert.match(await page.getAttribute('#kchip', 'aria-label'), /Mesh/);
+  assert.equal((await page.textContent('#kname')).trim(), 'Fast'); assert.match(await page.getAttribute('#kchip', 'aria-label'), /fast/i);
   await page.click('#kchip'); await page.waitForSelector('#kerneldlg[open]');
   { const c = await page.$$eval('#kerneldlg .kcard', (els) => els.map((e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, w: r.width, k: e.dataset.k, on: e.getAttribute('aria-pressed'), art: !!e.querySelector('svg') }; }));
     assert.equal(c.length, 2); assert.ok(c[0].art && c[1].art, 'each card is illustrated'); assert.ok(Math.abs(c[0].t - c[1].t) < 2 && c[1].l > c[0].l + c[0].w - 1, 'the cards sit side by side');

@@ -106,7 +106,7 @@ export function createLayersPanel(env) {
     const ti = h('span', { class: 'ti', title: T.label }); ti.append(icon(typeIcon(f), 16));
     row.append(...[grip, ti, nm, tag,
       st.skipped && st.warning ? h('span', { class: 'tag cut needs', title: st.warning }, 'needs ' + (env.extName(f))) : null,
-      st.ok === false ? h('span', { class: 'err', title: st.error }, '!') : null,
+      st.ok === false ? h('span', { class: 'err', role: 'img', title: st.error, 'aria-label': `Did not build: ${st.error}` }, '!') : st.warning && !st.skipped ? h('span', { class: 'err note', role: 'img', title: st.warning, 'aria-label': st.warning }, '!') : null,
       act('hid' + (f.suppressed ? '' : ''), f.suppressed ? 'eye-off' : 'eye', f.suppressed ? 'Show' : 'Hide', 'hide', () => env.setFeatureFlag(f, 'suppressed', S.multi.has(key) ? S.multi : null), !!f.suppressed),
       act('lk' + (inh ? ' inh' : ''), lk ? 'lock' : 'lock-open', inh ? `Locked by body ${f.body}` : f.locked ? 'Unlock' : 'Lock', 'lock', () => (inh ? say(`Body ${f.body} is locked. Unlock the body to change this step.`) : env.setFeatureFlag(f, 'locked', S.multi.has(key) ? S.multi : null)), lk),
       (() => { const b = act('', 'ellipsis', 'More actions', null, () => menuAt(b, key)); return b; })()].filter(Boolean));

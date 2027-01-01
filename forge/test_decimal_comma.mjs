@@ -33,7 +33,7 @@ test('fields and parameters: a comma, a space at the end, a unit behind it; a co
   for (const [typed, unit, stored] of [['2,5', 'mm', '2.5'], ['2.5 ', 'mm', '2.5'], [' 2,5 ', 'mm', '2.5'], ['2.5\u00a0', 'mm', '2.5'], ['2,5 mm', 'mm', '2.5'], ['2,5', '', '2.5'], ['2,5', 'deg', '2.5'], ['2,5', undefined, '2.5'], ['wall + 1,5', 'mm', 'wall + 1.5'], ['max(2,5)', 'mm', 'max(2,5)'], ['max(wall, 1) + 0,5', 'mm', 'max(wall, 1) + 0.5'], ['(1,5 + wall)*2', 'mm', '(1.5 + wall)*2'], ['1.234,5', 'mm', '1234.5']]) assert.equal(readValue(typed, unit), stored, JSON.stringify(typed));
   assert.equal(parseLen('2,5'), 2.5); assert.equal(parseLen('1,5 + 2,25 mm'), 3.75); assert.equal(parseLen('0,5', 'in'), 12.7); assert.equal(parseAng('22,5'), 22.5); assert.equal(parseAng('22,5°'), 22.5);
   const ev = makeScope([{ name: 'wall', expr: '2 ' }]).ev; assert.equal(ev('2.5 '), 2.5); assert.equal(ev('wall + 1 '), 3); assert.equal(ev(' max(wall, 5) '), 5); checkSyntax('2.5 ');
-  assert.throws(() => checkSyntax('2,5'), /with a point, 2\.5/); assert.throws(() => checkSyntax('1,500'), /1500 or 1\.5/); assert.throws(() => checkSyntax('2 5'), /unexpected "5"/);
+  assert.throws(() => checkSyntax('2,5'), /with a point, 2\.5/); assert.throws(() => checkSyntax('1,500'), /1500 or 1\.5/); assert.throws(() => checkSyntax('2 5'), /"5" does not belong there/);
   for (const [t, v] of [['12', '12'], ['1,234,567', '1234567'], ['1.234.567', '1234567'], ['12\u00a0500', '12500'], ['12\u202f500,5', '12500.5'], ['0,005', '0.005'], ['1234,5', '1234.5']]) assert.deepEqual(oneNumber(t), { v }, t);
   for (const t of ['1.2.3', '1,2,3', '1,,2']) assert.equal(oneNumber(t), null, t); assert.equal(fieldNumbers('min(1,500)').text, 'min(1,500)');
 });

@@ -28,37 +28,37 @@ export const REPORTS_CSS = `
 #p-reports{display:flex;flex-direction:column;gap:10px}
 #p-reports[hidden]{display:none}
 .rp-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-.rp-k{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint)}
-.rp-seg{display:inline-flex;gap:2px;padding:2px;border-radius:12px;background:var(--glass2)}
-.rp-seg button{min-height:32px;padding:0 10px;border-radius:10px;font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
-.rp-seg button[aria-pressed=true]{background:var(--glass);color:var(--acc);box-shadow:0 0 0 1px color-mix(in srgb,var(--acc) 40%,transparent)}
+.rp-k{font-family:var(--mono);font-size:var(--t-1);letter-spacing:.1em;text-transform:uppercase;color:var(--quiet)}
+.rp-seg{display:inline-flex;gap:2px;padding:2px;border-radius:var(--item-r);background:var(--glass2)}
+.rp-seg button{min-height:32px;padding:0 10px;border-radius:var(--item-r);font-family:var(--mono);font-size:var(--t-2);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.rp-seg button[aria-pressed=true]{background:var(--panel);color:var(--acc);box-shadow:0 0 0 1px color-mix(in srgb,var(--acc) 40%,transparent)}
 .rp-an{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px}
-.rp-an label{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 8px;border-radius:10px;background:var(--glass2);font-size:13px;cursor:pointer}
-.rp-an label .eta{margin:0 0 0 auto;font-family:var(--mono);font-size:10px}
+.rp-an label{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 8px;border-radius:var(--item-r);background:var(--glass2);font-size:var(--t-4);cursor:pointer}
+.rp-an label .eta{margin:0 0 0 auto;font-family:var(--mono);font-size:var(--t-1)}
 .rp-an input{accent-color:var(--acc);width:16px;height:16px}
-.rp-doc{font-size:13px}
-.rp-doc h2{margin:16px 0 6px;font-family:var(--mono);font-size:10.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
-.rp-doc h3{margin:12px 0 4px;font-family:var(--mono);font-size:10px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+.rp-doc{font-size:var(--t-4)}
+.rp-doc h2{margin:16px 0 6px;font-family:var(--mono);font-size:var(--t-2);font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+.rp-doc h3{margin:12px 0 4px;font-family:var(--mono);font-size:var(--t-1);font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--quiet)}
 .rp-doc .score{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
-.rp-doc .score>div{padding:8px 10px;border-radius:12px;background:var(--glass2)}
+.rp-doc .score>div{padding:8px 10px;border-radius:var(--item-r);background:var(--glass2)}
 .rp-doc .score>div.bad{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 60%,transparent)}
-.rp-doc .score span.k{display:block;font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
-.rp-doc .score b{display:block;margin:2px 0;font-size:14px;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
-.rp-doc .m{font-family:var(--mono);font-size:9px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);border:1px solid color-mix(in srgb,var(--faint) 45%,transparent);border-radius:5px;padding:0 4px;white-space:nowrap}
+.rp-doc .score span.k{display:block;font-family:var(--mono);font-size:var(--t-1);letter-spacing:.08em;text-transform:uppercase;color:var(--quiet)}
+.rp-doc .score b{display:block;margin:2px 0;font-size:var(--t-5);font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.rp-doc .m{font-family:var(--mono);font-size:var(--t-1);letter-spacing:.06em;text-transform:uppercase;color:var(--quiet);border:1px solid color-mix(in srgb,var(--quiet) 45%,transparent);border-radius:var(--r-sm);padding:0 4px;white-space:nowrap}
 .rp-doc .m.exact{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 50%,transparent)}.rp-doc .m.estimate{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,transparent)}
 .rp-doc .tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
-.rp-doc table{border-collapse:collapse;width:100%;font-size:12px}
-.rp-doc th{text-align:left;font-family:var(--mono);font-size:9.5px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:4px 6px}
-.rp-doc td{padding:4px 6px;border-top:1px solid color-mix(in srgb,var(--faint) 22%,transparent);vertical-align:top;overflow-wrap:anywhere}
+.rp-doc table{border-collapse:collapse;width:100%;font-size:var(--t-3)}
+.rp-doc th{text-align:left;font-family:var(--mono);font-size:var(--t-1);font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--quiet);padding:4px 6px}
+.rp-doc td{padding:4px 6px;border-top:1px solid color-mix(in srgb,var(--quiet) 22%,transparent);vertical-align:top;overflow-wrap:anywhere}
 .rp-doc td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .rp-doc tr.fail td{color:var(--bad)}
-.rp-doc .dim,.rp-doc .sub{color:var(--faint);font-size:11.5px;font-family:inherit;text-transform:none;letter-spacing:0}
-.rp-doc .barw{display:inline-block;width:100px;height:8px;border-radius:4px;background:var(--glass2);vertical-align:middle}.rp-doc .bar{display:block;height:8px;border-radius:4px;background:var(--acc)}
+.rp-doc .dim,.rp-doc .sub{color:var(--quiet);font-size:var(--t-3);font-family:inherit;text-transform:none;letter-spacing:0}
+.rp-doc .barw{display:inline-block;width:100px;height:8px;border-radius:var(--r-sm);background:var(--glass2);vertical-align:middle}.rp-doc .bar{display:block;height:8px;border-radius:var(--r-sm);background:var(--acc)}
 .rp-doc ul{margin:4px 0;padding-left:18px}.rp-doc li{margin:2px 0}
-.rp-doc .tag{font-family:var(--mono);font-size:9.5px;text-transform:uppercase;border-radius:5px;padding:0 4px;border:1px solid color-mix(in srgb,var(--faint) 45%,transparent)}.rp-doc .tag.assumed{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 55%,transparent)}
-.rp-ana{padding:8px 10px;border-radius:12px;background:var(--glass2);margin:6px 0}
+.rp-doc .tag{font-family:var(--mono);font-size:var(--t-1);text-transform:uppercase;border-radius:var(--r-sm);padding:0 4px;border:1px solid color-mix(in srgb,var(--quiet) 45%,transparent)}.rp-doc .tag.assumed{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 55%,transparent)}
+.rp-ana{padding:8px 10px;border-radius:var(--item-r);background:var(--glass2);margin:6px 0}
 .rp-ana .v{margin:4px 0}
-#p-reports summary{cursor:pointer;font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:6px 0}
+#p-reports summary{cursor:pointer;font-family:var(--mono);font-size:var(--t-1);letter-spacing:.08em;text-transform:uppercase;color:var(--quiet);padding:6px 0}
 @media(pointer:coarse){.rp-seg button,.rp-an label,#p-reports .chip,#p-reports summary{min-height:44px}.rp-an input{width:20px;height:20px}}
 /* the phone peek bar (Q12): on the Reports page a phone first shows one row (the state, Run, expand) above the page bar, so the middle of the view is the model; expand shows the whole report */
 #p-reports .rppeek,#p-reports #rp-fold{display:none}
@@ -66,7 +66,7 @@ export const REPORTS_CSS = `
 @media(max-width:899px){
  #left #p-reports.peek .rppeek{display:flex;gap:6px;align-items:center}
  #left #p-reports.peek>:not(.rppeek){display:none}
- #p-reports .rppeek .rp-pt{flex:1 1 0;min-width:0;font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #p-reports .rppeek .rp-pt{flex:1 1 0;min-width:0;font-size:var(--t-4);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  #p-reports .rppeek .chip{flex:none;min-height:44px}
  #p-reports #rp-expand,#p-reports #rp-fold{min-width:44px;min-height:44px;justify-content:center}
  html body[data-page=reports] #left #p-reports:not(.peek) #rp-fold{display:inline-flex;align-items:center;margin:0 52px 0 auto} /* left of the sheet × */
@@ -114,8 +114,8 @@ export function mountReports(env) {
       const sp = await spaceReport({ enclosure: sub.enclosure, parts: sub.parts, density: w.density, density_text: w.text, printVolume: (P.settings && P.settings.printVolume) || bedSize() },
         { signal, onProgress: (f, t) => setProg(0.05 + 0.3 * f, `Space: ${t}`) });
       let rep = sp;
-      setProg(0.37, 'Exact B-rep pass…');
-      const tx = Date.now(), tick = setInterval(() => setProg(Math.min(0.44, 0.37 + 0.07 * (Date.now() - tx) / 25000), `Exact B-rep pass: ${Math.round((Date.now() - tx) / 1000)} s (at most about 20 s of measuring)`), 1000);
+      setProg(0.37, 'Measuring exactly…');
+      const tx = Date.now(), tick = setInterval(() => setProg(Math.min(0.44, 0.37 + 0.07 * (Date.now() - tx) / 25000), `Measuring exactly: ${Math.round((Date.now() - tx) / 1000)} s (at most about 20 s of measuring)`), 1000);
       try {
         const order = sp.clearances.slice().sort((a, b) => (a.clearance_mm ?? 1e9) - (b.clearance_mm ?? 1e9)).map((c) => sub.exact.parts.find((p) => p.i === c.i)).filter(Boolean);
         const ex = await abortable(env.getOcct().space(kind === 'shell' && res && res.kernel === 'occt' ? res.id : null, P, { ...sub.exact, parts: order, pairs: sp.pairs.map((p) => [p.ia, p.ib]), budgetMs: 20000 }), signal);
@@ -172,7 +172,7 @@ export function mountReports(env) {
       : h('button', { class: 'chip on', id: 'rp-run-peek', type: 'button', disabled: !kind, title: 'Measure and run the picked analyses', onclick: run }, st.report ? 'Run again' : 'Run report');
     root.append(h('div', { class: 'rppeek' }, peekTxt, peekAct, h('button', { class: 'chip', id: 'rp-expand', type: 'button', 'aria-expanded': String(!st.peek), 'aria-label': 'Show the whole report', title: 'Show the whole report', onclick: () => { setPeek(false); blip(700); } }, '⌃')));
     const foldB = h('button', { class: 'chip', id: 'rp-fold', type: 'button', 'aria-label': 'Fold to see the model', title: 'Fold to see the model', onclick: () => { setPeek(true); blip(700); } }, '⌄');
-    const [ib, it] = tip('Space, clearances and analyses of the enclosure in one report. Exact where B-rep can measure; sampled elsewhere, and labelled.');
+    const [ib, it] = tip('Space, clearances and analyses of the enclosure in one report. Exact where curves are exact, sampled elsewhere, and labelled.');
     root.append(h('div', { class: 'sub' }, 'Report', ib, foldB), it);
     if (!kind) { root.append(h('div', { class: 'empty', id: 'rp-empty' }, 'No enclosure yet: import a model with its case, or design one.')); return; }
     // the subject

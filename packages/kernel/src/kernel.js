@@ -7,6 +7,7 @@ import { holeManifold } from '../../core/src/hole-types.js'; // HOLES
 import { isOrganic, organicSolid, organicWarp } from './kernel-organic.js'; // ORGANIC
 import { checkSizes } from '../../core/src/sizes.js';
 import { freeBody } from './body-ops.js';
+import { copiesOf, cutNote, radiusNote } from '../../core/src/step-notes.js';
 import { VIEWPORT } from '../../core/src/tokens.js';
 import { b64ToBytes, bytesToB64 } from '../../core/src/b64.js';
 export { bytesToB64 }; // the document's base64 helper (b64.js), kept here for callers that import it from the kernel
@@ -17,6 +18,10 @@ const PALETTE = VIEWPORT.body_palette; // packages/tokens/theme.json
 
 const assetCache = new Map(); // asset id -> {sig, manifold}
 
+/** An imported surface that encloses nothing. It cannot be cut or joined, so it is only drawn; `mesh` is what it is drawn from. */
+export const GAPS = "This model has gaps, so it isn't a solid. It is drawn for reference only";
+class NotASolid extends Error { constructor(mesh) { super(GAPS); this.mesh = mesh; } }
+
 export function assetManifold(wasm, id, asset) {
   const sig = asset.pos.length + ':' + asset.idx.length;
   const c = assetCache.get(id);
@@ -26,11 +31,17 @@ export function assetManifold(wasm, id, asset) {
   const triVerts = new Uint32Array(ib.buffer, ib.byteOffset, ib.byteLength >> 2);
   const mesh = new wasm.Mesh({ numProp: 3, vertProperties: new Float32Array(vertProperties), triVerts: new Uint32Array(triVerts) });
   mesh.merge();
-  const m = new wasm.Manifold(mesh);
-  if (m.status() !== 'NoError') throw new Error('imported mesh is not a watertight solid (' + m.status() + ')');
+  let m = null; try { m = new wasm.Manifold(mesh); } catch (_) { /* the surface has gaps or crosses itself: the library throws instead of answering */ }
+  if (!m || m.status() !== 'NoError') { if (m) m.delete(); throw new NotASolid({ pos: new Float32Array(vertProperties), idx: new Uint32Array(triVerts) }); }
   if (c) c.manifold.delete();
   assetCache.set(id, { sig, manifold: m });
   return m;
+}
+
+/** Turns about X, then Y, then Z, in degrees, and moves: the placement of a step, for a surface no solid can be made of. */
+function surfacePlace(f, vec) {
+  const r = (f.rot ? vec(f.rot) : [0, 0, 0]).map((v) => (v * Math.PI) / 180), p = vec(f.pos || ['0', '0', '0']), turn = (q, a, b, t) => { const c = Math.cos(t), s = Math.sin(t), u = q[a], v = q[b]; q[a] = u * c - v * s; q[b] = u * s + v * c; };
+  return (q) => { turn(q, 1, 2, r[0]); turn(q, 2, 0, r[1]); turn(q, 0, 1, r[2]); return q.map((v, i) => v + p[i]); };
 }
 
 export function build(project, wasm) {
@@ -40,7 +51,7 @@ export function build(project, wasm) {
   const alloc = [];
   const A = (m) => { alloc.push(m); return m; };
   const bodies = new Map();
-  const refs = [];
+  const refs = [], surfaces = []; // surfaces: imported meshes that are no solid, drawn as they are
   const status = {};
   const num = (x) => sc.ev(x);
   const vec = (v) => v.map(num);
@@ -117,21 +128,21 @@ export function build(project, wasm) {
         const outer = roundedPrism(X, Y, Z, r);
         const open = f.top === 'open';
         const ih = Z - fl - (open ? 0 : w) + (open ? 1 : 0);
-        if (ih <= 0 || X - 2 * w <= 0 || Y - 2 * w <= 0) throw new Error('wall/floor too thick for this size');
+        if (ih <= 0 || X - 2 * w <= 0 || Y - 2 * w <= 0) throw new Error('The wall or the floor is too thick for this size');
         const inner = A(roundedPrism(X - 2 * w, Y - 2 * w, ih, Math.max(r - w, 0)).translate([0, 0, fl]));
         return A(outer.subtract(inner));
       }
       case 'import': {
         const a = project.assets?.[f.asset];
-        if (!a) throw new Error(`asset "${f.asset}" missing (re-import the file)`);
+        if (!a) throw new Error('The file of this model is not in the project: import it again');
         const s = num(f.scale || '1');
         return A(assetManifold(wasm, f.asset, a).scale([s, s, s]));
       }
     }
     if (PROFILE_SOLIDS.has(f.type)) return profileSolid(f, mctx);
     if (isOrganic(f.type)) return organicSolid(f, { wasm, A, num, params: project.params, detail: seg }); // ORGANIC
-    if (TYPES[f.type]?.occt) throw new Error(`${f.type} needs the OCCT kernel — switch the kernel to OCCT (B-rep) in the header`);
-    throw new Error('cannot build ' + f.type);
+    if (TYPES[f.type]?.occt) throw new Error('This step needs exact curves');
+    throw new Error(`There is no way to build a "${f.type}" step here`);
   }
 
 
@@ -144,12 +155,12 @@ export function build(project, wasm) {
       case 'rotate': return A(A(A(src.translate(neg)).rotate(vec(f.angles))).translate(c));
       case 'scale': {
         const s = vec(f.factor);
-        if (s.some((v) => Math.abs(v) < 1e-6)) throw new Error('scale factor cannot be 0');
+        if (s.some((v) => Math.abs(v) < 1e-6)) throw new Error('The scale cannot be 0');
         return A(A(A(src.translate(neg)).scale(s)).translate(c));
       }
       case 'shear': {
         const a = AX[f.axis], b = AX[f.byAxis], k = num(f.amount);
-        if (a === b) throw new Error('shear axis and byAxis must differ');
+        if (a === b) throw new Error('A shear needs two different axes');
         return A(src.warp((v) => { v[a] += k * (v[b] - c[b]); }));
       }
     }
@@ -157,9 +168,9 @@ export function build(project, wasm) {
     const r = Math.max(0.2, num(f.refine || '1.5'));
     const bb = src.boundingBox();
     const lo = bb.min[a], hi = bb.max[a], L = hi - lo;
-    if (L <= 1e-6) throw new Error('body has no extent along ' + f.axis);
+    if (L <= 1e-6) throw new Error(`The body has no length along ${f.axis.toUpperCase()}`);
     const est = src.numTri() * Math.pow(Math.max(...[0, 1, 2].map((i) => bb.max[i] - bb.min[i])) / r, 1.2);
-    if (est > 4e6) throw new Error('refine is too fine for this body — raise it');
+    if (est > 4e6) throw new Error('The fineness is too small for this body: raise it');
     const m = A(src.refineToLength(r));
     const [p, q] = [0, 1, 2].filter((i) => i !== a);
     const amt = num(f.amount);
@@ -171,12 +182,12 @@ export function build(project, wasm) {
       }));
     }
     if (f.mode === 'taper') {
-      if (amt <= 0) throw new Error('taper amount must be > 0');
+      if (amt <= 0) throw new Error('The taper has to be above 0');
       return A(m.warp((v) => { const s = 1 + (amt - 1) * ((v[a] - lo) / L); v[p] = c[p] + (v[p] - c[p]) * s; v[q] = c[q] + (v[q] - c[q]) * s; }));
     }
     if (f.mode === 'bend') {
       const b = AX[f.byAxis];
-      if (a === b) throw new Error('bend axis and byAxis must differ');
+      if (a === b) throw new Error('A bend needs two different axes');
       const th0 = (amt * Math.PI) / 180;
       if (Math.abs(th0) < 1e-6) return m;
       const R = L / th0;
@@ -203,18 +214,17 @@ export function build(project, wasm) {
       for (const ch of f.mirror) set = set.concat(set.map((s) => A(s.mirror(mir[ch]))));
     }
     if (f.pat === 'linear') {
-      const n = Math.max(1, Math.round(num(f.patN))), d = vec(f.patD);
+      const [n] = copiesOf(f, num), d = vec(f.patD);
       const out = [];
       for (const s of set) for (let i = 0; i < n; i++) out.push(i ? A(s.translate(d.map((v) => v * i))) : s);
       set = out;
     } else if (f.pat === 'grid') {
-      const n = Math.max(1, Math.round(num(f.patN))), n2 = Math.max(1, Math.round(num(f.patN2 || '1'))), d = vec(f.patD), d2 = vec(f.patD2 || ['0', '10', '0']);
-      if (n * n2 > 400) throw new Error('a grid holds 400 instances at most');
+      const [n, n2] = copiesOf(f, num), d = vec(f.patD), d2 = vec(f.patD2 || ['0', '10', '0']);
       const out = [];
       for (const s of set) for (let j = 0; j < n2; j++) for (let i = 0; i < n; i++) out.push(i || j ? A(s.translate([0, 1, 2].map((c) => d[c] * i + d2[c] * j))) : s);
       set = out;
     } else if (f.pat === 'polar') {
-      const n = Math.max(1, Math.round(num(f.patN))), ang = num(f.patAngle), c = vec(f.patCenter);
+      const [n] = copiesOf(f, num), ang = num(f.patAngle), c = vec(f.patCenter);
       const step = Math.abs(ang) >= 360 ? ang / n : n > 1 ? ang / (n - 1) : 0;
       const out = [];
       for (const s of set) for (let i = 0; i < n; i++) {
@@ -241,9 +251,11 @@ export function build(project, wasm) {
     const before = new Map(bodies);
     try {
       step(f); guardBodies(f, before);
+      const names = f.op === 'cut' ? (f.body === '*' ? [...bodies.keys()] : [f.body || 'Body']) : [], note = radiusNote(f, num) || cutNote(names, names.map((n) => before.get(n).volume()), names.map((n) => bodies.get(n).volume())); if (note) status[f.id].warning = note;
     } catch (e) {
       bodies.clear(); for (const [n, m] of before) bodies.set(n, m); // a step that fails leaves every body as it was
       status[f.id] = { ok: false, error: String(e.message || e) };
+      if (e instanceof NotASolid) { const k = num(f.scale || '1'), pos = e.mesh.pos.map((v) => v * k); surfaces.push({ f, pos, idx: e.mesh.idx }); status[f.id].open = true; }
     }
   }
   function step(f) {
@@ -251,19 +263,19 @@ export function build(project, wasm) {
         const names = f.body === '*' ? [...bodies.keys()] : [f.body];
         for (const nm of names) {
           const src = bodies.get(nm);
-          if (!src) throw new Error(`no body "${nm}" to transform`);
+          if (!src) throw new Error(`There is no body "${nm}" here to change`);
           bodies.set(nm, transformBody(src, f));
         }
         return;
       }
       if (f.type === 'warp') { // ORGANIC: deform a body (src/kernel-organic.js)
         const names = f.body === '*' ? [...bodies.keys()] : [f.body];
-        for (const nm of names) { const src = bodies.get(nm); if (!src) throw new Error(`no body "${nm}" to warp`); bodies.set(nm, organicWarp(src, f, { A, num })); }
+        for (const nm of names) { const src = bodies.get(nm); if (!src) throw new Error(`There is no body "${nm}" here to change`); bodies.set(nm, organicWarp(src, f, { A, num })); }
         return;
       }
       if (f.type === 'split') {
         const src = bodies.get(f.body);
-        if (!src) throw new Error(`no body "${f.body}" to split`);
+        if (!src) throw new Error(`There is no body "${f.body}" here to split`);
         if (f.other) freeBody(bodies, f.other, (m) => m.isEmpty());
         const normal = f.axis === 'x' ? [1, 0, 0] : f.axis === 'y' ? [0, 1, 0] : [0, 0, 1];
         const [above, below] = src.splitByPlane(normal, num(f.offset));
@@ -282,7 +294,7 @@ export function build(project, wasm) {
       for (const t of targets) {
         const cur = bodies.get(t);
         if (f.op === 'add') bodies.set(t, cur ? A(cur.add(m)) : m);
-        else if (!cur) { if (f.body !== '*') throw new Error(`body "${t}" is empty — add something to it before ${f.op}`); }
+        else if (!cur) { if (f.body !== '*') throw new Error(`There is nothing in ${t} yet to ${f.op === 'cut' ? 'cut' : 'overlap'}`); }
         else bodies.set(t, A(f.op === 'cut' ? cur.subtract(m) : cur.intersect(m)));
       }
   }
@@ -308,6 +320,10 @@ export function build(project, wasm) {
   for (const [name, m] of bodies) if (!m.isEmpty()) result.bodies.push(pack(name, m, false));
     else keep.add(m);
   for (const r of refs) result.refs.push({ ...pack(r.name, r.manifold, true), ...(r.sketch ? { sketch: true } : {}) });
+  for (const { f, pos, idx } of surfaces) { // where the step puts it: turned and moved as a solid would be
+    const at = surfacePlace(f, vec), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (let i = 0; i < pos.length; i += 3) { const q = at([pos[i], pos[i + 1], pos[i + 2]]); for (let k = 0; k < 3; k++) { pos[i + k] = q[k]; lo[k] = Math.min(lo[k], q[k]); hi[k] = Math.max(hi[k], q[k]); } }
+    result.refs.push({ id: f.id, name: f.name || f.body, ghost: true, open: true, manifold: null, color: PALETTE[ci++ % PALETTE.length], view: { pos, idx }, mesh: { pos, idx }, volume: 0, tris: idx.length / 3, bbox: { min: lo, max: hi } });
+  }
   const cached = new Set([...assetCache.values()].map((c) => c.manifold));
   for (const m of alloc) if (!keep.has(m) && !cached.has(m)) { try { m.delete(); } catch (_) {} }
   result.dispose = () => { for (const m of keep) { try { m.delete(); } catch (_) {} } };

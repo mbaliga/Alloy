@@ -25,58 +25,58 @@ body.light{--pt-fill:rgba(255,255,255,.92);--pt-hover:rgba(0,0,0,.05);--pt-shado
 /* ONE continuous rounded glass bar along the bottom: layout tabs at the left, status items at the right, inset from the window by --edge */
 #botstrip{position:fixed;z-index:11;left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));bottom:calc(var(--bar-bottom) + var(--sab));display:flex;align-items:center;gap:var(--gap);height:var(--sbh);padding:var(--bar-pad);border-radius:var(--bar-r);box-shadow:0 6px 24px rgba(0,0,0,.22)}
 .pgtabs{display:flex;align-items:center;flex:none;gap:var(--gap);height:var(--tab-h)}
-.pgtabs button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0;height:var(--tab-h);margin:0;padding:8px 16px;box-sizing:border-box;font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;line-height:1;color:var(--dim);white-space:nowrap;background:transparent;border:0;border-radius:var(--tab-r);box-shadow:none;transition:background .15s,color .15s,box-shadow .15s}
+.pgtabs button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0;height:var(--tab-h);margin:0;padding:8px 16px;box-sizing:border-box;font-family:var(--mono);font-size:var(--t-2);font-weight:500;letter-spacing:.1em;text-transform:uppercase;line-height:1;color:var(--dim);white-space:nowrap;background:transparent;border:0;border-radius:var(--tab-r);box-shadow:none;transition:background .15s,color .15s,box-shadow .15s}
 .pgtabs button:hover{color:var(--ink);background:var(--pt-hover)}
 .pgtabs button[aria-selected=true]{color:var(--acc);font-weight:700;background:var(--pt-fill);box-shadow:var(--pt-shadow)}
 .pgtabs button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 .pgtabs .pt-l{overflow:hidden;text-overflow:ellipsis}
-.pt-b{position:absolute;top:3px;right:3px;display:inline-flex;align-items:center;justify-content:center;min-width:12px;height:12px;padding:0 2px;border-radius:999px;background:var(--acc);color:var(--bg,var(--pal-tab-dark));font-size:8px;letter-spacing:0;line-height:1}
+.pt-b{position:absolute;top:3px;right:3px;display:inline-flex;align-items:center;justify-content:center;min-width:12px;height:12px;padding:0 2px;border-radius:999px;background:var(--acc);color:var(--bg,var(--pal-tab-dark));font-size:var(--t-1);letter-spacing:0;line-height:1}
 .pt-b[hidden]{display:none}
 .pt-b[data-s=run]{background:none;color:var(--acc);animation:ptpulse 1.1s ease-in-out infinite}
 @keyframes ptpulse{50%{opacity:.3}}
 @media(prefers-reduced-motion:reduce){.pt-b[data-s=run]{animation:none}}
 body.kbd #botstrip{display:none}
-@media(pointer:coarse){.pgtabs button{font-size:12px}}
+@media(pointer:coarse){.pgtabs button{font-size:var(--t-3)}}
 /* status bar: icons only (the name is the tooltip on hover and the long-press bubble on touch; aria-label is always set); pressed = accent text on a tinted pill */
 #statusbar{margin-left:auto;display:flex;align-items:center;min-width:0;height:var(--tab-h)}
 #sbitems{display:flex;align-items:center;gap:2px;height:100%}
-#statusbar .sbi,#statusbar .itog{margin:0;position:relative;display:inline-flex;flex-direction:row;align-items:center;justify-content:center;gap:5px;width:auto;min-width:36px;height:var(--tab-h);padding:0 8px;border:0;border-radius:var(--item-r);background:none;box-shadow:none;transform:none;color:var(--dim);font-family:var(--mono);font-size:10px;font-weight:600;letter-spacing:.08em;line-height:1;cursor:pointer;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#statusbar .sbi,#statusbar .itog{margin:0;position:relative;display:inline-flex;flex-direction:row;align-items:center;justify-content:center;gap:5px;width:auto;min-width:36px;height:var(--tab-h);padding:0 8px;border:0;border-radius:var(--item-r);background:none;box-shadow:none;transform:none;color:var(--dim);font-family:var(--mono);font-size:var(--t-1);font-weight:600;letter-spacing:.08em;line-height:1;cursor:pointer;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 #statusbar .sbi:hover,#statusbar .itog:hover{color:var(--ink);background:var(--pt-hover)}
 #statusbar .itog.on,#statusbar .itog[aria-checked=true],#statusbar .sbi[aria-pressed=true]{color:var(--acc);background:color-mix(in srgb,var(--acc) 16%,transparent);box-shadow:none}
 #statusbar .sbi:focus-visible,#statusbar .itog:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
-#statusbar .sbi .cnt{font-size:9px}
+#statusbar .sbi .cnt{font-size:var(--t-1)}
 #statusbar .sbi .cnt:empty{display:none}
-#statusbar .kchip{gap:6px;background:none}#statusbar #kname{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:inherit}
-#statusbar #kstate{position:static;flex:none;max-width:150px;padding:0 6px 0 0;font-size:10px;line-height:var(--tab-h);background:none;backdrop-filter:none;-webkit-backdrop-filter:none;color:var(--dim)}
+#statusbar .kchip{gap:6px;background:none}#statusbar #kname{font-size:var(--t-1);letter-spacing:.08em;text-transform:uppercase;color:inherit}
+#statusbar #kstate{position:static;flex:none;max-width:150px;padding:0 6px 0 0;font-size:var(--t-1);line-height:var(--tab-h);background:none;backdrop-filter:none;-webkit-backdrop-filter:none;color:var(--dim)}
 #statusbar #kstate:empty{display:none}
-.sbsep{width:1px;height:14px;margin:0 4px;background:color-mix(in srgb,var(--faint) 40%,transparent)}
-.sbread{padding:0 6px;font-family:var(--mono);font-size:10px;letter-spacing:.06em;color:var(--ink);text-transform:uppercase;white-space:nowrap}
+.sbsep{width:1px;height:14px;margin:0 4px;background:color-mix(in srgb,var(--quiet) 40%,transparent)}
+.sbread{padding:0 6px;font-family:var(--mono);font-size:var(--t-1);letter-spacing:.06em;color:var(--ink);text-transform:uppercase;white-space:nowrap}
 #statusbar #sb-more{display:none}
 #statusbar .rwrap{position:relative;display:inline-flex;align-self:stretch;align-items:stretch}
 #statusbar .secctl{position:absolute;right:0;left:auto;top:auto;bottom:calc(100% + 14px);transform:none;z-index:12}
 body>#secctl.flyout{z-index:12;margin:0;flex-basis:auto} /* placed under the header by src/viewport.js on every screen: never over the prompt or the dock row */
 #unitpop{width:244px;padding:10px;z-index:20}
 #unitpop .ufld{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0}
-#unitpop .ul{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint)}
-#unitpop .seg{display:inline-flex;gap:2px;padding:2px;border-radius:10px;background:var(--glass2)}
-#unitpop .seg .ib{min-width:34px;height:28px;padding:0 6px;border-radius:8px;font-family:var(--mono);font-size:11px}
-#unitpop .seg .ib[aria-pressed=true]{background:var(--glass);color:var(--acc);box-shadow:0 0 0 1px color-mix(in srgb,var(--acc) 40%,transparent)}
+#unitpop .ul{font-family:var(--mono);font-size:var(--t-1);letter-spacing:.1em;text-transform:uppercase;color:var(--quiet)}
+#unitpop .seg{display:inline-flex;gap:2px;padding:2px;border-radius:var(--item-r);background:var(--glass2)}
+#unitpop .seg .ib{min-width:34px;height:28px;padding:0 6px;border-radius:var(--item-r);font-family:var(--mono);font-size:var(--t-2)}
+#unitpop .seg .ib[aria-pressed=true]{background:var(--panel);color:var(--acc);box-shadow:0 0 0 1px color-mix(in srgb,var(--acc) 40%,transparent)}
 #unitpop .step{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono)}
-#unitpop .step .ib{width:30px;height:28px;border-radius:8px;background:var(--glass2);font-size:15px}
+#unitpop .step .ib{width:30px;height:28px;border-radius:var(--item-r);background:var(--glass2);font-size:var(--t-5)}
 #unitpop output{min-width:16px;text-align:center}
 #unitpop .lnk{margin-top:2px}
 @media(pointer:coarse){#unitpop .seg .ib,#unitpop .step .ib{min-height:44px;min-width:44px}body #statusbar .sbi,body #statusbar .itog{min-width:44px;height:44px}}
 /* RIGHT COLUMN: legend (wide screens), readout, view toolkit, navigation bar. Bottom-anchored above the bar, right edge = --edge (the header cluster's and the Inspector's right edge). */
 #rcol{position:fixed;z-index:5;right:calc(var(--edge) + var(--sar));bottom:calc(var(--tabs-h) + var(--gap) + var(--gap));display:flex;flex-direction:column;align-items:flex-end;gap:var(--gap);pointer-events:none}
 #rcol>*{pointer-events:auto}
-#rcol #stats{position:static;right:auto;bottom:auto;top:auto;max-width:min(260px,calc(100vw - 2 * var(--edge)));max-height:96px;overflow:hidden;align-items:flex-end;pointer-events:none}
+#rcol #stats{position:static;right:auto;bottom:auto;top:auto;max-width:min(260px,calc(100vw - 2 * var(--edge)));max-height:108px;overflow:hidden;align-items:flex-end;pointer-events:none}
 #rcol #stats:empty{display:none}
 #stats [data-act=drop-to-bed]{pointer-events:auto;cursor:pointer} /* the readout lets clicks through to the model; its one button does not */
 @media(pointer:coarse){#stats [data-act=drop-to-bed]{min-height:44px;min-width:44px}#rcol #stats:has([data-act=drop-to-bed]){max-height:none}}
 #rcol #viewkit{position:relative;left:auto;bottom:auto;display:flex;flex-direction:row;align-items:flex-start;gap:4px;pointer-events:none}
 #rcol #viewkit>*{pointer-events:auto}
 #vk-cv{width:var(--vk);height:var(--vk);touch-action:manipulation;-webkit-touch-callout:none}
-#vk-iso{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:32px;padding:0 6px;border-radius:var(--item-r);background:none;font-family:var(--mono);font-size:10px;font-weight:700;letter-spacing:.1em;color:var(--dim);-webkit-touch-callout:none;user-select:none}
+#vk-iso{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:32px;padding:0 6px;border-radius:var(--item-r);background:none;font-family:var(--mono);font-size:var(--t-1);font-weight:700;letter-spacing:.1em;color:var(--dim);-webkit-touch-callout:none;user-select:none}
 #vk-iso:hover{color:var(--acc);background:var(--glass2)}
 @media(pointer:coarse){#vk-iso{min-width:44px;height:44px}}
 #rcol #rail{position:static;top:auto;right:auto;transform:none;width:var(--rcol-w);padding:var(--bar-pad);gap:2px;border-radius:var(--bar-r);max-height:none;overflow:visible;align-items:center}
@@ -104,12 +104,12 @@ header{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar))}
  header{z-index:12;top:calc(var(--sat) + var(--edge) * .8)}
  #botstrip{--tab-h:44px}
  .pgtabs{flex:1 1 auto;min-width:0}
- .pgtabs button{flex:1 1 0;padding:0 6px;font-size:11px;letter-spacing:.04em}
+ .pgtabs button{flex:1 1 0;padding:0 6px;font-size:var(--t-2);letter-spacing:.04em}
  #statusbar{flex:none;margin-left:0}
  #statusbar #sb-more,#statusbar #layers-btn{display:inline-flex;width:44px;justify-content:center;padding:0}
  #statusbar #layers-btn{order:-1}
  #sbitems{display:none}
- #sbitems.open{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;position:fixed;right:calc(var(--edge) + var(--sar));bottom:calc(var(--tabs-h) + var(--gap));width:min(340px,calc(100vw - 2 * var(--edge)));height:auto;padding:8px;border-radius:var(--bar-r);background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 30px rgba(0,0,0,.4);z-index:13}
+ #sbitems.open{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;position:fixed;right:calc(var(--edge) + var(--sar));bottom:calc(var(--tabs-h) + var(--gap));width:min(340px,calc(100vw - 2 * var(--edge)));height:auto;padding:8px;border-radius:var(--bar-r);background:var(--panel);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 30px rgba(0,0,0,.4);z-index:13}
  #sbitems.open .sbi,#sbitems.open .itog{justify-content:center;height:48px;min-height:44px;padding:4px 2px;border-radius:var(--item-r);background:var(--glass2)}
  #sbitems.open .sbi[aria-pressed=true],#sbitems.open .itog.on,#sbitems.open .itog[aria-checked=true]{background:color-mix(in srgb,var(--acc) 16%,transparent)}
  #sbitems.open .sbsep{display:none}
@@ -121,7 +121,7 @@ header{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar))}
  #rcol{bottom:calc(var(--vh) - var(--bot-top) + var(--gap))}
  body:has(#left.show) #rcol,body:has(#inspsec.show) #rcol{display:none}
  body[data-page=analysis] #bottom,body[data-page=reports] #bottom{display:none} /* the Analysis sheet owns the screen: no prompt or dock behind it (as Loops) */
- body[data-page=analysis] #left.show,body[data-page=reports] #left.show,body[data-page=loops] #left.show{top:var(--top);bottom:var(--tabs-h);max-height:none;border-radius:20px 20px 0 0;z-index:10}
+ body[data-page=analysis] #left.show,body[data-page=reports] #left.show,body[data-page=loops] #left.show{top:var(--top);bottom:var(--tabs-h);max-height:none;border-radius:var(--bar-r) var(--bar-r) 0 0;z-index:10}
   body[data-page=analysis] #layersdlg,body[data-page=reports] #layersdlg,body[data-page=loops] #layersdlg{z-index:11} /* the Layers sheet opens over the full-height analysis sheet, not under it */
  body[data-page=analysis] #left.show::before,body[data-page=reports] #left.show::before,body[data-page=loops] #left.show::before{display:none}
  body.kbd[data-page=analysis] #left.show,body.kbd[data-page=reports] #left.show,body.kbd[data-page=loops] #left.show{bottom:var(--kb)}
@@ -169,7 +169,7 @@ html body header #pname{flex:1 1 0;width:auto;min-width:0}
  html body header #topbar{flex:none}
  html body #left.sec.show,html body #inspsec.sec.show{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));width:auto;bottom:calc(var(--tabs-h) + var(--gap));border-radius:var(--bar-r)}
  html body:not([data-page=analysis]):not([data-page=loops]):not([data-page=reports]) #left.sec.show,html body:not([data-page=analysis]):not([data-page=loops]):not([data-page=reports]) #inspsec.sec.show{bottom:calc(var(--vh) - var(--bot-top) + var(--gap))} /* the Model sheet ends above the prompt row: it never covers the prompt or send */
- html body:not([data-page=analysis]):not([data-page=loops]):not([data-page=reports]) #layersdlg{bottom:calc(var(--vh) - var(--bot-top) + var(--gap));max-height:min(56vh,calc(var(--bot-top) - var(--hdr-b) - 2 * var(--gap)));padding-bottom:14px;border-radius:24px} /* the Layers (overlays) sheet always ends above the prompt row, whatever opened it or what it holds */
+ html body:not([data-page=analysis]):not([data-page=loops]):not([data-page=reports]) #layersdlg{bottom:calc(var(--vh) - var(--bot-top) + var(--gap));max-height:min(56vh,calc(var(--bot-top) - var(--hdr-b) - 2 * var(--gap)));padding-bottom:14px;border-radius:var(--bar-r)} /* the Layers (overlays) sheet always ends above the prompt row, whatever opened it or what it holds */
 }
 /* the bottom stack: one column, edge to edge; every row is as wide as the page bar below it */
 html body #bottom:not(#_){left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));width:auto;transform:none;align-items:stretch;gap:var(--gap);bottom:calc(var(--tabs-h) + var(--gap))}
@@ -187,7 +187,7 @@ html body #barrow .ask-row #ask{padding:0;min-height:var(--ctl);line-height:var(
 html body #barrow #promptbar.open .ask-row #ask{padding:10px 12px;line-height:1.4}
 html body #bottom>#reply{padding:var(--bar-pad);border-radius:var(--bar-r);min-height:var(--bar-h)}
 html body #bottom>#reply .rc-top{gap:var(--gap);align-items:center}
-html body #bottom>#reply .rc-top::before{content:"\\2726";flex:none;display:grid;place-items:center;width:var(--ctl);height:var(--ctl);color:var(--acc);font-size:14px}
+html body #bottom>#reply .rc-top::before{content:"\\2726";flex:none;display:grid;place-items:center;width:var(--ctl);height:var(--ctl);color:var(--acc);font-size:var(--t-5)}
 html body #bottom>#reply .rc-acts{padding-left:calc(var(--ctl) + var(--gap))}
 html body #bottom>#reply .txt{min-height:var(--ctl)}
 html body #bottom>#reply .rc-x,html body #bottom>#reply .rc-more-btn{min-width:var(--ctl);min-height:var(--ctl);width:var(--ctl);height:var(--ctl);padding:0;display:inline-flex;align-items:center;justify-content:center}
@@ -297,7 +297,7 @@ html body #bottom>#reply:is([data-passive="1"],[data-slim="1"])>.rc-top>.nsb{fle
  /* the words read whole on up to two lines inside the 44 px row (a short reply is never cut to "Nothing chang…"); with chips they take at most 60 % of the row and the chips scroll in after them */
  html body #bottom>#reply[data-slim="1"].one .rc-acts>.txt{max-width:min(60%,200px)}
  html body #bottom>#reply[data-slim="1"]:not(.one) .txt{max-width:none;flex:1 1 0}
- html body #bottom>#reply[data-slim="1"]:not(#_) .txt>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow:hidden;line-height:1.3;font-size:13px}
+ html body #bottom>#reply[data-slim="1"]:not(#_) .txt>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow:hidden;line-height:1.3;font-size:var(--t-4)}
  html body #bottom>#reply[data-slim="1"] .rc-det{padding:0 6px;gap:4px}
  /* a review's status and Cancel lead the row while it runs: both whole and tappable at rest, the words follow (src/review-ui.js) */
  html body #bottom>#reply[data-slim="1"].one .rc-acts>#review-wait{order:-3;display:flex;flex-wrap:nowrap;align-items:center;gap:6px}
@@ -400,7 +400,7 @@ html body .pgtabs .pt-i svg{width:18px;height:18px}
  html body #statusbar #sb-more,html body #statusbar #layers-btn{display:inline-flex;width:44px;justify-content:center;padding:0}
  html body #statusbar #layers-btn{order:-1}
  html body #sbitems{display:none}
- html body #sbitems.open{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;position:fixed;right:calc(var(--edge) + var(--sar));bottom:calc(var(--tabs-h) + var(--gap));width:min(340px,calc(100vw - 2 * var(--edge)));height:auto;padding:8px;border-radius:var(--bar-r);background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 30px rgba(0,0,0,.4);z-index:13}
+ html body #sbitems.open{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;position:fixed;right:calc(var(--edge) + var(--sar));bottom:calc(var(--tabs-h) + var(--gap));width:min(340px,calc(100vw - 2 * var(--edge)));height:auto;padding:8px;border-radius:var(--bar-r);background:var(--panel);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 30px rgba(0,0,0,.4);z-index:13}
  html body #sbitems.open .sbi,html body #sbitems.open .itog{justify-content:center;height:48px;min-height:44px;padding:4px 2px;border-radius:var(--item-r);background:var(--glass2)}
  html body #sbitems.open .sbsep{display:none}
  html body #sbitems.open .sbread,html body #sbitems.open #kstate{align-self:center;text-align:center;line-height:1.2}

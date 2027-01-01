@@ -38,7 +38,7 @@ export function createOcctClient({ workerUrl = 'occt-worker.js', onState = () =>
       ok ? p.res(result) : p.rej(new Error(error));
     };
     // a worker script that cannot be fetched fires an error with no message: say that a file is missing, not "load error"
-    worker.onerror = (ev) => { const gone = !ev.message || isFetchFailure(ev.message); set('error', gone ? NEEDS_FILE : ev.message); fail(new Error(gone ? NEEDS_FILE : 'OCCT worker failed: ' + ev.message)); worker = null; ready = null; };
+    worker.onerror = (ev) => { const gone = !ev.message || isFetchFailure(ev.message); set('error', gone ? NEEDS_FILE : ev.message); fail(new Error(gone ? NEEDS_FILE : 'The exact curves stopped: ' + ev.message)); worker = null; ready = null; };
   }
   function call(type, payload, transfer = []) {
     spawn();

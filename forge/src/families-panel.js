@@ -17,25 +17,25 @@ const ROLE_ORDER = ['inside', 'sticks', 'case', 'out'];
 const dim = (v) => fmtLens(v, { sep: ' x ', dec: Math.max(1, getUnits().dec) });
 
 const CSS = `
-.famsum{margin:6px 0 4px;font-size:12.5px;line-height:1.35;color:var(--ink)}
-.famnote{margin:4px 0;font-size:12px;color:var(--dim);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.famsum{margin:6px 0 4px;font-size:var(--t-4);line-height:1.35;color:var(--ink)}
+.famnote{margin:4px 0;font-size:var(--t-3);color:var(--dim);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .famlist{display:flex;flex-direction:column;gap:6px;margin:6px 0}
-.famrow{display:grid;grid-template-columns:12px minmax(0,1fr) auto;column-gap:8px;row-gap:6px;align-items:center;padding:8px 8px 8px 10px;border-radius:12px;background:var(--glass2)}
+.famrow{display:grid;grid-template-columns:12px minmax(0,1fr) auto;column-gap:8px;row-gap:6px;align-items:center;padding:8px 8px 8px 10px;border-radius:var(--item-r);background:var(--glass2)}
 .famrow .sw{grid-column:1;grid-row:1}
-.famrow .fnm{grid-column:2;grid-row:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
-.famrow .fnm b{font-weight:600}.famrow .fnm span{color:var(--dim);font-size:10px;font-family:var(--mono);letter-spacing:.04em;margin-left:6px;text-transform:none}
+.famrow .fnm{grid-column:2;grid-row:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--t-4)}
+.famrow .fnm b{font-weight:600}.famrow .fnm span{color:var(--dim);font-size:var(--t-1);font-family:var(--mono);letter-spacing:.04em;margin-left:6px;text-transform:none}
 .famrow .fexp{grid-column:3;grid-row:1}
 .famroles{grid-column:1 / 4;grid-row:2;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
-.famroles .chip{min-height:36px;padding:0 4px;justify-content:center;text-align:center;font-size:11.5px;line-height:1.1;white-space:normal}
+.famroles .chip{min-height:36px;padding:0 4px;justify-content:center;text-align:center;font-size:var(--t-3);line-height:1.1;white-space:normal}
 .famroles .chip.on{background:var(--acc);color:var(--on-acc,var(--pal-chip-ink))}
-.famrow .frole{grid-column:1 / 4;font-size:11px;color:var(--dim);font-family:var(--mono);text-transform:uppercase;letter-spacing:.06em}
+.famrow .frole{grid-column:1 / 4;font-size:var(--t-2);color:var(--dim);font-family:var(--mono);text-transform:uppercase;letter-spacing:.06em}
 .famsolids{grid-column:1 / 4;display:flex;flex-direction:column;gap:4px;margin-top:2px}
-.famsolid{display:flex;align-items:center;gap:6px;min-height:36px;font-size:12.5px}
+.famsolid{display:flex;align-items:center;gap:6px;min-height:36px;font-size:var(--t-4)}
 .famsolid .nt{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.famsolid .tag{flex:none}
-.famsolid select{flex:0 0 112px;width:112px;min-height:36px;box-sizing:border-box;font-size:12px;padding:0 6px}
+.famsolid select{flex:0 0 112px;width:112px;min-height:36px;box-sizing:border-box;font-size:var(--t-3);padding:0 6px}
 @media(max-width:899px),(pointer:coarse){.famroles .chip,.famrow .fexp,.famsolid select,.famsolid{min-height:44px}.famrow .fexp{width:44px;height:44px}}
-.famrow .fexp{width:32px;height:32px;border-radius:10px;border:0;background:transparent;color:var(--dim);display:grid;place-items:center;cursor:pointer;padding:0}
-.famrow .fexp:hover{background:var(--glass);color:var(--ink)}
+.famrow .fexp{width:32px;height:32px;border-radius:var(--item-r);border:0;background:transparent;color:var(--dim);display:grid;place-items:center;cursor:pointer;padding:0}
+.famrow .fexp:hover{background:var(--panel);color:var(--ink)}
 `;
 function ensureCss() { if (typeof document === 'undefined' || document.getElementById('families-css')) return; const s = document.createElement('style'); s.id = 'families-css'; s.textContent = CSS; document.head.append(s); }
 

@@ -217,7 +217,8 @@ function bbox(pos) {
   return { min: mn.map((v) => +v.toFixed(3)), max: mx.map((v) => +v.toFixed(3)) };
 }
 
-function packAsset(name, pos, idx) {
+/** A mesh as the project keeps it. */
+export function packAsset(name, pos, idx) {
   pos = pos instanceof Float32Array ? pos : new Float32Array(pos);
   idx = idx instanceof Uint32Array ? idx : new Uint32Array(idx);
   return {

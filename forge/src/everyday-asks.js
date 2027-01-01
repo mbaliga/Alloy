@@ -1,0 +1,28 @@
+// Ordinary ways to say a wish that the other readers know in another form, and wishes whose answer is a plain sentence. Pure text functions over the design there is.
+//   "20 mm corner radius" -> "corner radius 20 mm"; "split it into two halves with screws" -> "two halves with screws"; "lighter", "less plastic" -> "thinner walls"
+//   "5 watts in a 40 degree room" -> "5 watts, ambient 40 c"
+import { compactState } from '../../packages/core/src/compact.js';
+
+const M = '(\\d+(?:\\.\\d+)?)\\s*mm', CASE = '(?:enclosure|case|casing|housing|box|shell)', HOT = /\b(?:overheat\w*|hot|heat\w*|thermal\w*|temperature|warm|cool|watts?|\d\s*m?w)\b/;
+const LIGHTER = new RegExp(`\\b(?:(?:make|get)\\s+(?:it|this|the ${CASE})\\s+(?:a (?:bit|little) |much |even )?(?:lighter|less heavy)(?:\\s+(?:in )?weight)?(?!\\s*(?:colou?r|red|green|blue|gr[ae]y|shade|tone))|(?:(?:use|with|make it with|print it with|save|cut|need|take)\\s+)*(?:(?:a (?:bit|little)|much|some)\\s+)?(?:less|reduce|cut|save|save some)\\s+(?:the\\s+)?(?:plastic|material|filament|weight)(?:\\s+used)?)\\b`);
+const DEG = '(?:°|º|deg(?:rees?)?)?\\s*(?:(c|f)(?:elsius|entigrade|ahrenheit)?)?';
+/** A word or a phrase that can be the name of a part: no size, no number alone, nothing that goes on after it ("the left for a battery"). */
+export const canBeName = (x) => !!x && /[a-z]/i.test(x) && !/^\d+(?:\.\d+)?\s*(?:mm|cm|%|w|watts?|c|f|degrees?|deg)?\b(?!-)\s*(?:$|[a-z]+$)/i.test(x.trim().replace(/^(?:an?|the)\s+/i, '')) && !/\s(?:for|with|so|because|when|while|where|in|at)\s/i.test(` ${x.trim()} `.slice(1));
+
+/** everydayAsk(text, project) -> { text } the request as the readers know it, or { say } when the answer is a sentence and nothing changes. */
+export function everydayAsk(text, project) {
+  const src = String(text ?? ''); if (!project || /["“”]/.test(src) || /\b(?:engrave|emboss|write|letter|label|rename|call)\w*\b/i.test(src)) return { text: src };
+  const low = src.toLowerCase(), hasCase = !!compactState(project), hasBoard = Object.values(project.assets || {}).some((a) => a && a.kind === 'assembly'), alone = low.replace(/^\s*(?:please|can you|could you)\s+|\s*(?:please)?[\s.!?]*$/g, '').trim();
+  if (/^(?:make|get|have) (?:the |my )?(?:board|pcb|circuit(?: board)?) (?:a (?:bit|little) |much )?(?:bigger|larger|smaller|longer|shorter|wider|narrower|thicker|thinner)$|^(?:resize|scale|enlarge|shrink) (?:the |my )?(?:board|pcb|circuit(?: board)?)(?: (?:up|down))?$/.test(alone)) return { say: hasBoard ? `The board comes from your file, so its size was not changed.${hasCase ? ' For more room round it, say "2 mm wider" or "roomy".' : ' Say "make a case" to design one around it.'}` : 'There is no board here yet. Import one first (Import, PCB assembly).' };
+  const spare = new RegExp(`^(?:add|leave|give(?: me| it)?|make|i (?:need|want)|keep)?\\s*(?:about |another |an? (?:extra )?)?${M}\\s+(?:of\\s+)?(?:extra |more |free |spare )?(?:space|room|gap)\\s+(?:on|at|to|in)\\s+(?:the\\s+)?(left|right|front|back|rear|end|top|side)(?:[- ]hand)?(?:\\s+(?:side|end|of (?:it|the ${CASE}|the board)))*(?:\\s+for\\s+((?:(?:an?|the|my)\\s+)?(?!(?:with|and|but)\\b)[\\w-]+(?:\\s+(?!(?:with|and|but)\\b)[\\w-]+)?))?$`).exec(alone);
+  if (spare && hasBoard) {
+    const [, mm, side, what] = spare, n = +mm, forIt = what ? ` for ${what}` : ''; if (!hasCase) return { say: `There is no case yet to leave room in${forIt ? forIt : ''}. Say "make a case" first.` };
+    if (side === 'front') return { text: `${n} mm longer` }; if (side === 'top') return { text: `${n} mm taller` };
+    return { say: /left|right|side/.test(side) ? `The case grows the same on both sides, so there is no room on the ${side} alone. Say "${2 * n} mm wider" for ${n} mm on each side.` : `The parts go in at the back, so the case grows at its front. Say "${n} mm longer" for ${n} mm there.` };
+  }
+  let t = low.replace(new RegExp(`\\b(?:an?\\s+)?${M}\\s+(?:radius\\s+)?((?:(?:top|bottom)\\s+)?(?:corner|edge)) radius(?:es)?\\b`, 'g'), '$2 radius $1 mm').replace(new RegExp(`\\b(?:an?\\s+)?${M}\\s+radius\\s+(?:on|at|for)\\s+(?:the\\s+|all\\s+|its\\s+)*((?:(?:top|bottom)\\s+)?(?:corner|edge))s?\\b`, 'g'), '$2 radius $1 mm');
+  t = t.replace(new RegExp(`\\b(?:split|cut|divide|separate|break)\\s+(?:it|this|the ${CASE})?\\s*(?:up\\s+)?(?:in|into)\\s+(?:two|2)\\s+(?:equal\\s+)?(?:halves|parts|pieces|shells)\\b`), 'two halves');
+  if (HOT.test(t)) t = t.replace(new RegExp(`\\s*\\b(?:in|inside)\\s+(?:an?\\s+|the\\s+)?(\\d+(?:\\.\\d+)?)\\s*-?\\s*${DEG}\\s*(?:hot\\s+|warm\\s+)?(?:room|office|garage|attic|cabinet|car|weather|heat|environment|ambient)\\b|\\s*\\bat\\s+(\\d+(?:\\.\\d+)?)\\s*(?:°|º|deg(?:rees?)?)?\\s*(c|f)(?:elsius|ahrenheit)?\\b(?!\\s*(?:or|max|at most|limit))`, 'g'), (m, a, ua, b, ub) => `, ambient ${a ?? b} ${(ua ?? ub) === 'f' ? 'f' : 'c'}`);
+  const light = LIGHTER.exec(t); if (light) { if (!hasCase && alone === t.trim().replace(/[\s.!?]*$/, '') && light[0].length > alone.length - 4) return { say: hasBoard ? 'There is no case yet to make lighter. Say "make a case with 1.2 mm walls": thinner walls save the most.' : 'There is nothing here yet to make lighter. Import a board first (Import, PCB assembly).' }; if (hasCase) t = t.replace(light[0], 'thinner walls'); }
+  return { text: t === low ? src : t.replace(/\s{2,}/g, ' ').trim() };
+}

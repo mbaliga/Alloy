@@ -25,6 +25,7 @@ import { localPlan } from './local-prompt.js';
 import { planMeaning } from './meaning-words.js'; // E7
 import { portCutouts } from '../../packages/core/src/assembly-design.js';
 import { readWall, heldText } from './case-words.js';
+import { caseFaces } from '../../packages/core/src/on-face.js';
 import { headDepth, headCone } from '../../packages/core/src/hole-types.js';
 import { topBody } from '../../packages/core/src/meaning-types.js';
 import { openingsOf, nearestOpening, nearestOpenings, sizeNote, boxSize } from './focus-open.js';
@@ -621,6 +622,12 @@ function lettersAt(t, raw, f, project, ctx, label) {
   const left = unreadWords(q ? other.replace(new RegExp(`${N}\\s*mm\\b`, 'g'), ' ') : other, LETTERS); return withSpare(plan([{ op: 'add_text', text: words, face: f.face, at: at.map(r2), body: f.body, mode, size: sz }], `${mode === 'emboss' ? 'Embossed' : 'Engraved'} "${clean}" on the ${faceWord(f.face, project)} of ${f.body}, ${S2(sz)} mm tall, where you pointed.`), left);
 }
 
+/** The rear of a sleeve is the cap's plate in a thin rim of the shell: what is put on the plate goes into the cap, or it cuts nothing. null when the point is not over it. A row of vents never fits on the rim. */
+function capUnder(project, f, row = false) {
+  const e = enc(project), C = f.face === '+x' && e && f.body === (e.body || 'Shell') ? caseFaces(project) : null; if (!C || C.arch !== 'sleeve') return null;
+  const [x, y, z] = f.point, w = C.wall, cap = C.bodyOf('+x', f.point);
+  return cap && cap !== f.body && (row || [[-w, -w], [-w, w], [w, -w], [w, w]].every(([a, b]) => C.holds('+x', [x, y + a, z + b]))) ? cap : null;
+}
 function planPointOwn(t, f, project, ctx, raw) {
   const label = plainLabel(project, f), body = f.body, face = f.face, near = removable(project, f), side = faceWord(face, project);
   if (TAKE.test(t)) return removeAt(t, f, project, near, label);
@@ -639,6 +646,7 @@ function planPointOwn(t, f, project, ctx, raw) {
     if (!x) return nothing(`there is no ${noun === 'standoff' ? 'boss' : 'hole'} of mine near where you pointed.`);
     return resizeNear(t, q, x);
   }
+  const plate = capUnder(project, f, VENTY.test(t)); if (plate) return planPointOwn(t, { ...f, body: plate }, project, ctx, raw);
   if (q.away && !/\b(?:move|shift|nudge)\b/.test(t)) return nothing(`things go where you point on ${label}, and I cannot measure "${q.away}" from there. Tap the spot itself, or add it here and then change its position in its fields.`);
   const ai = AXI[face[1]], s = face[0] === '+' ? 1 : -1, wall = wallOf(project), bb = bodyBox(ctx, body);
   const at = (outward, p0 = f.point) => { const p = [...p0]; p[ai] = p0[ai] + s * outward; return p.map(S2); };

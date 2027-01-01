@@ -12,7 +12,7 @@ import designLoop from '../loops/enclosure-design.loop.json' with { type: 'json'
 import { applyOps, projectForAI, clone, featureLocked, drivers, usesOcct } from '../../packages/core/src/model.js';
 import { build as kernelBuild } from '../../packages/kernel/src/kernel.js';
 import { withImages } from '../../packages/core/src/model-images.js';
-import { callModel as defaultCallModel, systemPrompt, extractJSON } from '../../packages/core/src/ai.js';
+import { callModel as defaultCallModel, systemPrompt, extractJSON, explainModelError, withTimeLimit } from '../../packages/core/src/ai.js';
 import { runChecks } from '../../packages/core/src/checks.js';
 import { registerDigest, riskFindingLines } from './analysis/register.js';
 
@@ -87,7 +87,9 @@ export function runDesignLoop(o) {
   };
   const call = async (ctx, system, content, images = null) => {
     const meta = {};
-    const text = await env.callModel(o.cfg || {}, [{ role: 'user', content: images && images.length ? withImages(content, images) : content }], ctx.signal, system, meta); // callModel drops the pictures for a provider that cannot read them
+    let text;
+    try { text = await withTimeLimit(ctx.signal, 300000, (signal) => env.callModel(o.cfg || {}, [{ role: 'user', content: images && images.length ? withImages(content, images) : content }], signal, system, meta)); }
+    catch (e) { if (ctx.signal?.aborted) throw e; throw Object.assign(new Error(explainModelError(o.cfg || {}, e)), { status: e.status }); } // callModel drops the pictures for a provider that cannot read them
     const u = meta.usage ? usageOf(meta.usage.inputTokens, meta.usage.outputTokens, false) : usageOf(est(system) + est(content), est(text), true);
     ctx.reportUsage(u);
     return text;
