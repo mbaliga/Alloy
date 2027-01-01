@@ -50,13 +50,18 @@ const spell = (text, units) => plain(text, units).s.replace(/×/g, '*');
 
 /** The most a size can sensibly be where it is typed, in mm. A bare number past it was meant in a smaller unit: 900 for a door is not 900 m. */
 export const RUN = 200000, PLOT = 1e6;
+/**
+ * The limit of a height against zero, a level or the ground outside: a kilometre, and a bare number past 100 m was meant in mm, unless the building is that tall
+ * there already. `now` is what stands in the box. A limit is a number, or { most, past } where a smaller unit is meant well before the most is reached.
+ */
+export const heightCap = (now = 0) => ({ most: 1e6, past: Math.max(1e5, 3 * Math.abs(Number(now) || 0)) });
 const MOST = { t: 2000, sill: 10000, overhang: 10000, parapet: 10000, tread: 2000, riser: 1000, d: 20000, bay: 20000, row: 20000, h: 60000, h2: 60000, base: 60000, z: 60000, drop: 10000, 'door.w': 6000, 'door.h': 15000, 'window.w': 20000, 'window.h': 15000, 'column.w': 20000, 'stair.w': 20000, 'dormer.w': 20000, 'dormer.h': 15000, 'volume.h': RUN };
 export const mostOf = (type, k) => MOST[`${type}.${k}`] ?? MOST[k] ?? RUN;
 const bare = (text) => /^[+-]?(?:\d[\d.,]*|\.\d+)$/.test(marks(text).replace(/\s+/g, ''));
 /** A bare number that is past the limit in the building's unit, as the smaller unit that fits: { mm, as }. Null when it stands as it is. */
-function smaller(text, d, mm, most) {
-  if (!most || d.units === 'mm' || !(Math.abs(mm) > most) || !bare(text)) return null; const n = mm / PER[d.units], k = Math.abs(n), said = (v, u) => `${Math.round(v * 100) / 100} ${u}`;
-  if (d.units === 'ft' && k >= 24 && k <= 600 && k * 25.4 <= most) return { mm: Math.round(n * 2540) / 100, as: said(n, 'in') }; if (k < 3 * most / PER[d.units]) return null; if (k <= most) return { mm: Math.round(n * 100) / 100, as: said(n, 'mm') }; // one that is not much past it may well be meant
+function smaller(text, d, mm, cap) {
+  const { most, past } = cap?.most ? cap : { most: cap, past: 0 }; if (!most || d.units === 'mm' || !(Math.abs(mm) > (past || most)) || !bare(text)) return null; const n = mm / PER[d.units], k = Math.abs(n), said = (v, u) => `${Math.round(v * 100) / 100} ${u}`;
+  if (d.units === 'ft' && k >= 24 && k <= 600 && k * 25.4 <= most) return { mm: Math.round(n * 2540) / 100, as: said(n, 'in') }; if (!past && k < 3 * most / PER[d.units]) return null; if (k <= most) return { mm: Math.round(n * 100) / 100, as: said(n, 'mm') }; // one that is not much past it may well be meant
   throw new OpError(`"${String(text).trim()}" is too large here. The most is ${d.units === 'ft' ? fmtLen(most, 'ft') : `${fmtLen(most)} m`}`);
 }
 

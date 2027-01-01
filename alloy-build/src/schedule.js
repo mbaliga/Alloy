@@ -33,12 +33,14 @@ export function totals(model) {
   return { carpet: floor, built, levels: model.levels.length };
 }
 const q = (v) => (/[",\n]/.test(String(v)) || /^[=+\-@]/.test(String(v)) && isNaN(v) ? `"${String(v).replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"` : String(v));
+/** The lists as a table in the building's unit: square metres and millimetres, or square feet and inches. */
 export function csv(model, bodies) {
-  const L = [['Rooms'], ['Level', 'Room', 'Use', 'Area m2', 'Perimeter m', 'Window m2', 'Notes'], ...rooms(model).map((r) => [r.levelName, r.name, r.use, r.area.toFixed(2), r.perimeter.toFixed(2), r.glass.toFixed(2), r.flags.join('; ')]), [],
-    ['Doors'], ['Mark', 'Count', 'Width mm', 'Height mm', 'Kind', 'Ids'], ...openings(model, 'door').map((d) => [d.mark, d.count, Math.round(d.w), Math.round(d.h), d.kind, d.ids.join(' ')]), [],
-    ['Windows'], ['Mark', 'Count', 'Width mm', 'Height mm', 'Sill mm', 'Faces', 'Ids'], ...openings(model, 'window').map((d) => [d.mark, d.count, Math.round(d.w), Math.round(d.h), d.sill == null ? 'in a dormer' : Math.round(d.sill), d.faces.join(' '), d.ids.join(' ')]), [],
-    ['Materials'], ['Element', 'Material', 'Volume m3'], ...materials(bodies).map((m) => [m.role, m.label, m.volume.toFixed(3)]),
+  const ft = model.doc.units === 'ft', U = ft ? { area: 'sq ft', run: 'ft', size: 'in', vol: 'cu ft' } : { area: 'm2', run: 'm', size: 'mm', vol: 'm3' }, A = (v) => (ft ? v * 10.7639 : v).toFixed(2), R = (v) => (ft ? v / 0.3048 : v).toFixed(2), Z = (v) => (ft ? Math.round(v / 25.4 * 16) / 16 : Math.round(v)), V = (v, n) => (ft ? v * 35.3147 : v).toFixed(n);
+  const L = [['Rooms'], ['Level', 'Room', 'Use', `Area ${U.area}`, `Perimeter ${U.run}`, `Window ${U.area}`, 'Notes'], ...rooms(model).map((r) => [r.levelName, r.name, r.use, A(r.area), R(r.perimeter), A(r.glass), r.flags.join('; ')]), [],
+    ['Doors'], ['Mark', 'Count', `Width ${U.size}`, `Height ${U.size}`, 'Kind', 'Ids'], ...openings(model, 'door').map((d) => [d.mark, d.count, Z(d.w), Z(d.h), d.kind, d.ids.join(' ')]), [],
+    ['Windows'], ['Mark', 'Count', `Width ${U.size}`, `Height ${U.size}`, `Sill ${U.size}`, 'Faces', 'Ids'], ...openings(model, 'window').map((d) => [d.mark, d.count, Z(d.w), Z(d.h), d.sill == null ? 'in a dormer' : Z(d.sill), d.faces.join(' '), d.ids.join(' ')]), [],
+    ['Materials'], ['Element', 'Material', `Volume ${U.vol}`], ...materials(bodies).map((m) => [m.role, m.label, V(m.volume, 3)]),
     ...[sharedNote(bodies), missing(model)].filter(Boolean).flatMap((n) => [[], [n]])];
-  const P = plotRows(model); if (P) L.unshift(['Plot'], ['What', 'Used', 'Limit', 'Inside the limit'], ['Area m2', P.area.toFixed(2), '', ''], ...P.rows.map((x) => [{ coverage: 'Ground covered', far: 'Floor space ratio', height: 'Height m', setbacks: 'Corners in the setback' }[x.what], Number(x.value.toFixed(3)), x.limit ?? '', x.ok == null ? '' : x.ok ? 'yes' : 'no']), ...(P.dig && !P.dig.why ? [['Dug out m3', P.dig.cut.toFixed(1), '', ''], ['Filled m3', P.dig.fill.toFixed(1), '', '']] : []), []);
+  const P = plotRows(model); if (P) L.unshift(['Plot'], ['What', 'Used', 'Limit', 'Inside the limit'], [`Area ${U.area}`, A(P.area), '', ''], ...P.rows.map((x) => [{ coverage: 'Ground covered', far: 'Floor space ratio', height: `Height ${U.run}`, setbacks: 'Corners in the setback' }[x.what], x.what === 'height' ? Number(R(x.value)) : Number(x.value.toFixed(3)), x.limit == null ? '' : x.what === 'height' ? Number(R(x.limit)) : x.limit, x.ok == null ? '' : x.ok ? 'yes' : 'no']), ...(P.dig && !P.dig.why ? [[`Dug out ${U.vol}`, V(P.dig.cut, 1), '', ''], [`Filled ${U.vol}`, V(P.dig.fill, 1), '', '']] : []), []);
   return L.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n';
 }

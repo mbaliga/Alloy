@@ -1,6 +1,6 @@
 // Where things go, worked out from numbers: openings along a wall, a typed room beside the others, the faces of a part by name, and the parts of a
 // building as a list. The pointer and the keyboard both come here, so they agree. Pure.
-import { TYPES, partName, inLine } from './doc.js';
+import { partName, inLine, defOf } from './doc.js';
 import { clearOf, innerSide, compass } from './resolve.js';
 import { fmtLen } from './drawings.js';
 import { sub, unit, left, mul } from './geom.js';
@@ -15,7 +15,7 @@ export function slideTo(w, W, s, { step = 50, near = 0, side = 1 } = {}) { const
 export function openingOp(w, type, at, size = {}, { kind = 'swing', side = 1 } = {}) { const op = { op: 'add', type, wall: w.id, at, ...size }; if (type === 'door') { op.kind = kind; op.side = innerSide(w, side) > 0 ? 'left' : 'right'; op.hinge = at > w.len / 2 ? 'end' : 'start'; } return op; }
 /** The same from a distance to a corner: { op }, or { why } when it does not fit there. from: 'start' or 'end' of the wall. */
 export function openingFrom(w, type, d, from, size, more = {}, units = 'm') {
-  const W = size.w ?? TYPES[type].fields.w.def, [lo, hi] = reach(w, W), [a, b] = clearOf(w, innerSide(w, more.side)), at = from === 'end' ? b - d - W / 2 : a + d + W / 2, L = (x) => fmtLen(x, units);
+  const W = size.w ?? defOf(type, 'w', units), [lo, hi] = reach(w, W), [a, b] = clearOf(w, innerSide(w, more.side)), at = from === 'end' ? b - d - W / 2 : a + d + W / 2, L = (x) => fmtLen(x, units);
   if (hi < lo) return { why: `${partName(w)} is too short for it` }; if (!(at >= lo - 1 && at <= hi + 1)) return { why: `It can be ${L(Math.max(0, from === 'end' ? b - hi - W / 2 : lo - W / 2 - a))} to ${L(from === 'end' ? b - lo - W / 2 : hi - W / 2 - a)} from that corner` };
   return { op: openingOp(w, type, Math.round(Math.max(lo, Math.min(hi, at)) * 10) / 10, size, more) };
 }

@@ -57,8 +57,8 @@ Because parts are Alloy modelling steps, the exact kernel Forge uses can build t
 
 - Draw walls and rooms, place doors and windows, floors, roofs (flat, shed, gable, hip), stairs (straight, dog-leg), columns, free volumes, and volumes that cut
 - Push and pull any flat face, by dragging or typing. Snapping to ends, middles, walls, alignments and a grid
-- Several levels, copied up with one step
-- Plan, four elevations and two sections, to scale, with room names, areas and dimensions, one at a time or as a set of sheets from A3 to A0
+- Several levels: a copy or an empty one goes on top, in between or below the ground
+- Plan, four elevations and two sections, to scale, with room names, areas and dimensions, one at a time or as a set of sheets, A3 to A0, or Letter to Arch E in a building in feet
 - Schedules of rooms, doors, windows and materials
 - Sun position and shadows for any place and time, direct sun hours per window, and window-to-floor ratio per room
 - A prompt bar that changes the building, on the user's own model key
@@ -119,6 +119,19 @@ Build now knows the plot it stands on. The site is kept in one format shared wit
 ## The night (25 Dec 2026)
 
 The sun page is now **Sky**. It adds moonlight, starlight, haze and city light: how much reaches the ground and each window, with shadows in the 3D view. The models, what each was checked against, and what could come next are in [ALLOY_SKY.md](ALLOY_SKY.md).
+
+## Ready for a first project (1 Jan 2027)
+
+- **Sizes.** Every size box knows the most it can take, so 3600 in a building in metres is 3.6 m everywhere, and the page says how it was read
+- **Levels.** A new level goes on top, between two others or under them all. The ground floor stays at its height, and no two levels share a name
+- **Stairs from above.** The plan of the floor a stair comes up to shows its steps through the opening and the way down
+- **Where it is.** A building starts in Hyderabad. Sky says so under its heading, offers the city of the device's clock once, and knows some 140 cities by name. The place goes into IFC only when a person has said it is right
+- **Feet and inches.** New parts start at sizes used there (an 8" wall, a 3'-0" × 6'-8" door), drawings use 1/4" = 1'-0" and its neighbours, sheets use US papers, and the CSV is in square feet and inches
+- **Surveys.** Points or commas before the decimals, and any usual separator. What was read is shown before it counts, and east and north can change places
+- **Traced drawings.** A large one is kept in the browser's database. One there is no room for is marked until there is a copy
+- **Sections.** **Cut at** over a section says where it is cut. Left blank, it goes through the stair or the middle
+
+**Limits.** There are two sections, each straight across the building, placed by a number and not yet by dragging the mark on the plan. The list of cities is good to some 10 km: type the latitude and longitude of the plot for more.
 
 ## Stages after that
 

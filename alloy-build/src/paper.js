@@ -1,12 +1,15 @@
 // Display lists to files: SVG, PDF and DXF (R12), and the A-size sheets. Every mark is a vector.
-import { fmtLen, pickScale, drawingList, draw, SCALES } from './drawings.js';
+import { fmtLen, pickScale, drawingList, draw, scalesOf, scaleNear, scaleWords, wideOf, cutTo } from './drawings.js';
 import { MATERIALS } from './doc.js';
 import { missing } from './resolve.js';
 import { sharedNote } from './volumes.js';
 
 const INK = '#1b2328', esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]), F = (v) => String(Math.round(v * 1000) / 1000);
 const tint = (m) => { const h = (MATERIALS[m] || MATERIALS.plaster).color, k = 0.45, c = [1, 3, 5].map((i) => Math.round(parseInt(h.slice(i, i + 2), 16) * k + 255 * (1 - k))); return '#' + c.map((v) => v.toString(16).padStart(2, '0')).join(''); };
-export const SIZES = { A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841] };
+const METRIC = { A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841] }, US = { Letter: [279.4, 215.9], Tabloid: [431.8, 279.4], 'Arch C': [609.6, 457.2], 'Arch D': [914.4, 609.6], 'Arch E': [1219.2, 914.4] };
+export const SIZES = { ...METRIC, ...US };
+/** The papers a building of these units is usually drawn on, small to large, and the one to start with. */
+export const papersOf = (units) => Object.keys(units === 'ft' ? US : METRIC), paperOf = (units) => (units === 'ft' ? 'Arch C' : 'A2');
 
 /** A drawing placed on paper: its items in paper millimetres, y up. */
 const place = (d, x, y) => { const p = (v) => [(v[0] - d.box.min[0]) / d.scale + x, (v[1] - d.box.min[1]) / d.scale + y]; return d.items.map((i) => (i.k === 'fill' ? { ...i, loops: i.loops.map((l) => l.map(p)) } : i.k === 'text' ? { ...i, at: p(i.at) } : { ...i, pts: i.pts.map(p) })); };
@@ -23,35 +26,35 @@ const svgDoc = (W, H, body) => `<svg xmlns="http://www.w3.org/2000/svg" width="$
 /** A long line in pieces that fit a width, in mm. */
 const wrap = (s, W, size) => { const out = []; for (const w of s ? s.split(' ') : []) { const l = out.at(-1); if (l != null && (l.length + 1 + w.length) * size * 0.52 <= W) out[out.length - 1] = l + ' ' + w; else out.push(w); } return out; };
 /** One drawing on its own paper, to its scale. */
-export function drawingPage(d, m = 10) { const w = Math.max(d.note ? 90 : 0, (d.box.max[0] - d.box.min[0]) / d.scale) + 2 * m, N = wrap(d.note, w - 2 * m, 2.2), n = N.length * 3.4, h = (d.box.max[1] - d.box.min[1]) / d.scale + 2 * m + 8 + n; return { size: [w, h], items: [...place(d, m, m + 8 + n), ...N.map((s, i) => ({ k: 'text', at: [m, m + n - 3.4 * (i + 1)], s, size: 2.2, align: 'start' })), { k: 'text', at: [m, m + n], s: `${d.title}   1:${d.scale}`, size: 3, align: 'start', bold: true }] }; }
+export function drawingPage(d, m = 10) { const w = Math.max(d.note ? 90 : 0, (d.box.max[0] - d.box.min[0]) / d.scale) + 2 * m, N = wrap(d.note, w - 2 * m, 2.2), n = N.length * 3.4, h = (d.box.max[1] - d.box.min[1]) / d.scale + 2 * m + 8 + n; return { size: [w, h], items: [...place(d, m, m + 8 + n), ...N.map((s, i) => ({ k: 'text', at: [m, m + n - 3.4 * (i + 1)], s, size: 2.2, align: 'start' })), { k: 'text', at: [m, m + n], s: `${d.title}   ${scaleWords(d.scale, d.units)}`, size: 3, align: 'start', bold: true }] }; }
 export const pageSvg = (pg) => svgDoc(...pg.size, svgMarks(pg.items, pg.size[1]));
 
 /** The sheet set: plans, then elevations, then sections with the room schedule, which runs on to sheets of its own when it is long. All drawings on a sheet share one scale. */
 export const sheets = (...a) => [...eachSheet(...a)].filter(Boolean);
 /** The same, a step at a time, so a page can stay alive while a large set is drawn: null after each drawing, then the finished sheet. */
-export function* eachSheet(model, bodies, wasm, { size = 'A2', rows = null, date = '' } = {}) {
-  const [W, H] = SIZES[size], m = 12, N = [missing(model), sharedNote(bodies)].flatMap((t) => wrap(t, W - 2 * m, 2.2)), foot = 16 + N.length * 3.4, list = drawingList(model), set = [['Site', list.filter((x) => x.id === 'site')], ['Plans', list.filter((x) => x.id.startsWith('plan'))], ['Elevations', list.filter((x) => x.id.startsWith('elev'))], ['Sections', list.filter((x) => x.id.startsWith('sect'))]].filter(([, l]) => l.length); let count = 0, more = [];
+export function* eachSheet(model, bodies, wasm, { size = paperOf(model.doc.units), rows = null, date = '' } = {}) {
+  const units = model.doc.units, LIST = scalesOf(units), USUAL = scaleNear(100, units), LARGE = scaleNear(50, units), [W, H] = SIZES[size], m = 12, N = [missing(model), sharedNote(bodies)].flatMap((t) => wrap(t, W - 2 * m, 2.2)), foot = 16 + N.length * 3.4, list = drawingList(model), set = [['Site', list.filter((x) => x.id === 'site')], ['Plans', list.filter((x) => x.id.startsWith('plan'))], ['Elevations', list.filter((x) => x.id.startsWith('elev'))], ['Sections', list.filter((x) => x.id.startsWith('sect'))]].filter(([, l]) => l.length); let count = 0, more = [];
   const block = (title) => [{ k: 'line', pts: [[m, m + foot - 4], [W - m, m + foot - 4]], w: 0.25 }, ...N.map((s, i) => ({ k: 'text', at: [m, m + foot - 7.2 - 3.4 * i], s, size: 2.2 })), { k: 'text', at: [m, m + 3], s: model.doc.name, size: 5, bold: true }, { k: 'text', at: [W / 2, m + 3], s: title, size: 3.4, align: 'middle' }, { k: 'text', at: [W - m, m + 3], s: [`Sheet ${++count}`, size, date].filter(Boolean).join('  /  '), size: 3.4, align: 'end' }];
-  const table = (list, x, y, title) => [{ k: 'text', at: [x, y], s: title, size: 3.4, bold: true }, ...list.flatMap((r, j) => r.map((c, i) => ({ k: 'text', at: [x + [0, 48, 78][i], y - 7 - 4.6 * j], s: c, size: 2.8 })))];
+  const table = (list, x, y, title, most) => [{ k: 'text', at: [x, y], s: title, size: 3.4, bold: true }, ...list.flatMap((r, j) => r.map((c, i) => ({ k: 'text', at: [x + [0, 48, 78][i], y - 7 - 4.6 * j], s: cutTo(c, [46, 28, most - 78][i], 2.8), size: 2.8 })))];
   const seen = new Map(), at1 = function* (l, s) { const out = []; for (const x of l) { const k = `${x.id} ${s}`; if (!seen.has(k)) { seen.set(k, draw(model, bodies, wasm, x.id, { scale: s })); yield null; } out.push(seen.get(k)); } return out; }; // each drawing once at each scale
   const wide = (d) => (d.box.max[0] - d.box.min[0]) / d.scale, high = (d) => (d.box.max[1] - d.box.min[1]) / d.scale;
   /** Sizes and names take the same room on paper at every scale, so what fits is known only once it is drawn: smaller until it fits, then larger while it does. */
-  const largest = function* (l, cw, ch) { const fit = (ds) => Math.max(...ds.map((d) => pickScale(wide(d) * d.scale, high(d) * d.scale, cw, ch))); let ds = yield* at1(l, 100); for (let k = 0; k < 4 && fit(ds) > ds[0].scale; k++) ds = yield* at1(l, fit(ds)); for (let i = SCALES.indexOf(ds[0].scale) - 1; i >= 0; i--) { const big = yield* at1(l, SCALES[i]); if (fit(big) > SCALES[i]) break; ds = big; } return ds; };
+  const largest = function* (l, cw, ch) { const fit = (ds) => Math.max(...ds.map((d) => pickScale(wide(d) * d.scale, high(d) * d.scale, cw, ch, LIST))); let ds = yield* at1(l, USUAL); for (let k = 0; k < 4 && fit(ds) > ds[0].scale; k++) ds = yield* at1(l, fit(ds)); for (let i = LIST.indexOf(ds[0].scale) - 1; i >= 0; i--) { const big = yield* at1(l, LIST[i]); if (fit(big) > LIST[i]) break; ds = big; } return ds; };
   for (const [title, all] of set) {
     const list2 = title === 'Sections' && rows ? 110 : 0, AW = W - 2 * m - list2, AH = H - 2 * m - foot, low = title === 'Site' || title === 'Plans' ? 22 : 12; let best = null; // list2: the column of the rooms; low: the strip under a drawing for its name and its north
     for (const per of list2 ? [Math.min(4, all.length)] : [...new Set([4, 2, 1].map((n) => Math.min(n, all.length)))]) { // as many on a sheet as there is a use for: fewer only when most of the sheet stays white and they can be larger, up to 1:50
       let here = null; for (const cols of per === 1 ? [1] : per === 2 ? [2, 1] : [2]) { const cw = AW / cols, ch = AH / Math.ceil(per / cols), ds = yield* largest(all, cw - 10, ch - low - 4); if (!here || ds[0].scale < here.scale) here = { per, cols, cw, ch, ds, scale: ds[0].scale }; }
-      if (!best || (here.scale < best.scale && here.scale >= 50)) best = here; if (best.ds.slice(0, best.per).reduce((s, d) => s + wide(d) * high(d), 0) > 0.4 * AW * AH) break;
+      if (!best || (here.scale < best.scale && here.scale >= LARGE)) best = here; if (best.ds.slice(0, best.per).reduce((s, d) => s + wide(d) * high(d), 0) > 0.4 * AW * AH) break;
     }
     const { per, cols, cw, ch, ds, scale } = best; for (let at = 0; at < all.length; at += per) {
       const l = ds.slice(at, at + per), items = [], name = all.length <= per ? title : per === 1 ? l[0].title : `${title} ${at / per + 1}`;
-      l.forEach((d, i) => { const c = i % cols, r = Math.floor(i / cols), x0 = m + c * cw, y0 = H - m - (r + 1) * ch; items.push(...place(d, x0 + (cw - wide(d)) / 2, y0 + low + (ch - low - high(d)) / 2), { k: 'text', at: [x0 + 4, y0 + 8], s: d.title, size: 4.2, bold: true }, { k: 'text', at: [x0 + 4, y0 + 3], s: `1:${d.scale}`, size: 3.4 }); if (d.kind === 'plan') items.push(...northMark([x0 + cw - 12, y0 + 8.5], d.north)); });
-      if (list2 && !at) { const fits = Math.min(40, Math.floor((AH - 20) / 4.6)); more = rows.slice(fits); items.push(...table(rows.slice(0, fits), W - m - list2 + 6, H - m - 10, more.length ? 'Rooms, continued on the next sheet' : 'Rooms')); }
+      l.forEach((d, i) => { const c = i % cols, r = Math.floor(i / cols), x0 = m + c * cw, y0 = H - m - (r + 1) * ch; items.push(...place(d, x0 + (cw - wide(d)) / 2, y0 + low + (ch - low - high(d)) / 2), { k: 'text', at: [x0 + 4, y0 + 8], s: d.title, size: 4.2, bold: true }, { k: 'text', at: [x0 + 4, y0 + 3], s: scaleWords(d.scale, units), size: 3.4 }); if (d.kind === 'plan') items.push(...northMark([x0 + cw - 12, y0 + 8.5], d.north)); });
+      if (list2 && !at) { const fits = Math.min(40, Math.floor((AH - 20) / 4.6)); more = rows.slice(fits); items.push(...table(rows.slice(0, fits), W - m - list2 + 6, H - m - 10, more.length ? 'Rooms, continued on the next sheet' : 'Rooms', list2 - 8)); }
       items.push(...block(name)); yield { title: name, size: [W, H], scale, items };
     }
   }
   const cols = Math.floor((W - 2 * m) / 125), deep = Math.floor((H - 2 * m - foot - 20) / 4.6); // the rooms that did not fit beside the sections
-  for (let at = 0; at < more.length; at += cols * deep) { const items = []; for (let c = 0; c < cols; c++) { const part = more.slice(at + c * deep, Math.min(more.length, at + (c + 1) * deep)); if (part.length) items.push(...table(part, m + 6 + c * (W - 2 * m) / cols, H - m - 10, c ? '' : 'Rooms, continued')); } yield { title: 'Rooms', size: [W, H], scale: null, items: [...items.filter((i) => i.s !== ''), ...block('Rooms')] }; }
+  for (let at = 0; at < more.length; at += cols * deep) { const items = []; for (let c = 0; c < cols; c++) { const part = more.slice(at + c * deep, Math.min(more.length, at + (c + 1) * deep)); if (part.length) items.push(...table(part, m + 6 + c * (W - 2 * m) / cols, H - m - 10, c ? '' : 'Rooms, continued', (W - 2 * m) / cols - 8)); } yield { title: 'Rooms', size: [W, H], scale: null, items: [...items.filter((i) => i.s !== ''), ...block('Rooms')] }; }
 }
 /** North: a ring with a solid arrow through it, and its letter at the tip. */
 function northMark(c, north) { const r = -north * Math.PI / 180, q = (x, y) => [c[0] + x * Math.cos(r) - y * Math.sin(r), c[1] + x * Math.sin(r) + y * Math.cos(r)], ring = Array.from({ length: 48 }, (_, i) => q(5 * Math.cos(i * Math.PI / 24), 5 * Math.sin(i * Math.PI / 24))), n = q(0, 7.6); return [{ k: 'line', pts: ring, closed: true, w: 0.25 }, { k: 'fill', loops: [[q(0, 5), q(3, -4), q(0, -2), q(-3, -4)]], color: INK }, { k: 'text', at: [n[0], n[1] - 1.3], s: 'N', size: 3.6, align: 'middle', bold: true }]; }
@@ -70,7 +73,6 @@ export function pdf(pages, title = '', { ink = null } = {}) {
   const K = 72 / 25.4, n = (v) => (Math.round(v * K * 1000) / 1000).toString(), obj = [], put = (s) => { obj.push(s); return obj.length; };
   const lat = (s) => [...String(s)].map((c) => { const x = c.codePointAt(0); return c === '(' || c === ')' || c === '\\' ? '\\' + c : x < 127 && x > 31 ? c : inHelvetica(c) ? '\\' + (WIN[c] || x).toString(8).padStart(3, '0') : '?'; }).join(''), wideHex = (s) => '<FEFF' + [...Array(s.length).keys()].map((i) => s.charCodeAt(i).toString(16).toUpperCase().padStart(4, '0')).join('') + '>', plain = (s) => [...s].every(inHelvetica);
   const rgb = (h) => [1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255).toFixed(3)).join(' ');
-  const wide = 'WMmw@%', slim = "iljtfI.,:;'|! ()/", width = (s, z) => [...s].reduce((a, c) => a + (wide.includes(c) ? 0.85 : slim.includes(c) ? 0.28 : /[A-Z]/.test(c) ? 0.68 : 0.556), 0) * z;
   put('<< /Type /Catalog /Pages 2 0 R >>'); put(''); put('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'); put('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
   const kids = [], pics = new Map(), picture = (s, bold) => { // each piece of writing once
     const k = (bold ? 'b' : '') + s; if (!pics.has(k)) { const p = ink?.(s, bold), data = p && runs(p.bits); pics.set(k, p ? { ...p, bits: null, name: 'I' + pics.size, id: put(`<< /Type /XObject /Subtype /Image /ImageMask true /Width ${p.w} /Height ${p.h} /BitsPerComponent 1 /Decode [1 0] /Filter /RunLengthDecode /Length ${data.length} >>\nstream\n${data}\nendstream`) } : null); } return pics.get(k); };
@@ -79,7 +81,7 @@ export function pdf(pages, title = '', { ink = null } = {}) {
     const s = [`1 J 1 j ${rgb(INK)} RG`]; let pen = null, dash = '';
     for (const i of pg.items) {
       if (i.k === 'fill') { s.push(`${rgb(i.color || tint(i.mat))} rg`); for (const l of i.loops) s.push(l.map((p, j) => `${n(p[0])} ${n(p[1])} ${j ? 'l' : 'm'}`).join(' ') + ' h'); s.push('f*'); } else if (i.k === 'text') {
-        const T = String(i.s), pic = plain(T) ? null : picture(T, i.bold), w = pic ? pic.adv / pic.px * i.size : width(T, i.size), dx = i.align === 'middle' ? -w / 2 : i.align === 'end' ? -w : 0, a = (i.rot || 0) * Math.PI / 180, c = Math.cos(a), t = Math.sin(a);
+        const T = String(i.s), pic = plain(T) ? null : picture(T, i.bold), w = pic ? pic.adv / pic.px * i.size : wideOf(T, i.size), dx = i.align === 'middle' ? -w / 2 : i.align === 'end' ? -w : 0, a = (i.rot || 0) * Math.PI / 180, c = Math.cos(a), t = Math.sin(a);
         if (pic) { const k = i.size / pic.px, u = dx - pic.x * k, v = -(pic.h - pic.base) * k, W = pic.w * k, H = pic.h * k; has.set(pic.name, pic.id); s.push(`/Span << /ActualText ${wideHex(T)} >> BDC q ${rgb(INK)} rg ${n(W * c)} ${n(W * t)} ${n(-H * t)} ${n(H * c)} ${n(i.at[0] + u * c - v * t)} ${n(i.at[1] + u * t + v * c)} cm /${pic.name} Do Q EMC`); continue; }
         s.push(`BT ${rgb(INK)} rg /${i.bold ? 'B' : 'F'} ${n(i.size)} Tf ${c.toFixed(5)} ${t.toFixed(5)} ${(-t).toFixed(5)} ${c.toFixed(5)} ${n(i.at[0] + dx * c)} ${n(i.at[1] + dx * t)} Tm (${lat(T)}) Tj ET`);
       } else { if (i.w !== pen) { pen = i.w; s.push(`${n(pen)} w`); } const D = i.dash ? `[${i.dash.map(n).join(' ')}] 0 d` : '[] 0 d'; if (D !== dash) { dash = D; s.push(D); } s.push(i.pts.map((p, j) => `${n(p[0])} ${n(p[1])} ${j ? 'l' : 'm'}`).join(' ') + (i.closed ? ' s' : ' S')); }

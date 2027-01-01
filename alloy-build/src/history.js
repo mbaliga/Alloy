@@ -36,7 +36,7 @@ function rekey(T, id, to) {
 }
 /** Two floors, or two roofs, that lie over the same part of a level. One that follows the walls lies over all of it. */
 function sameGround(a, b) { if (!a.pts || !b.pts) return true; const mid = (p) => { const x = bounds(p); return [(x.min[0] + x.max[0]) / 2, (x.min[1] + x.max[1]) / 2]; }; return inside(mid(a.pts), b.pts) || inside(mid(b.pts), a.pts); }
-const KEPT = ['above', 'out']; // what Alloy works out by itself: no news to anyone
+const KEPT = ['above', 'out', 'sure']; // what Alloy works out by itself: no news to anyone
 
 // ── the site: its settings and plot in one file, a neighbour to a line, and each survey in a file of its own with a point to a line
 const laid = new WeakMap(), groundText = (t) => { let x = laid.get(t); if (!x) { const { points, ...o } = t; laid.set(t, (x = `{"about": ${line(o)},\n"points": ${rows(points)}}\n`)); } return x; };

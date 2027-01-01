@@ -37,7 +37,7 @@ test('the menus say what differs first, and a group has its name once', async ()
 });
 
 test('the sheets of a set are chosen beside the paper size, not among the drawings', async () => {
-  const t = await openPage({ saved: quiet }); t.B.load(t.B.sample('house')); t.B.page('draw'); assert.equal(t.$('#dnames .which'), null); t.button('Sheets', '#dnames').click(); assert.equal(t.$$('#dnames .tabs .on').length, 1); const pick = t.$('#dnames .which'); assert.equal(pick.getAttribute('aria-label'), 'Sheet'); assert.deepEqual(pick.options.map((o) => o.textContent), ['Ground floor plan', 'First floor plan', 'Elevations 1', 'Elevations 2', 'Sections']);
+  const t = await openPage({ saved: quiet }); t.B.load(t.B.sample('house')); t.B.page('draw'); assert.equal(t.$('#dnames .which'), null); t.button('Sheets', '#dnames').click(); assert.equal(t.$$('#dnames .tabs .on').length, 1); const all = () => t.$$('#dnames .which option').length; for (let i = 0; i < 300 && all() < 5; i++) { if (t.$('#sheet').getAttribute('aria-busy') === 'true') assert.match(t.$('#sheet').textContent, /Drawing the sheets/); await t.rest(10); } const pick = t.$('#dnames .which'); assert.equal(pick.getAttribute('aria-label'), 'Sheet'); assert.deepEqual(pick.options.map((o) => o.textContent), ['Ground floor plan', 'First floor plan', 'Elevations 1', 'Elevations 2', 'Sections']);
   choose(pick, '2'); assert.match(t.$('#sheet').getAttribute('aria-label'), /^Elevations 1, A2 sheet/); assert.deepEqual(t.errors, []);
 });
 

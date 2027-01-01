@@ -117,3 +117,6 @@ test('opening something else in a window where nothing was done leaves the desig
 test('one name given in two windows to two versions stays on both', async () => {
   const { a, b, rec } = await two(), all = await a.s.versions(); await a.s.name(all[0].sha, 'Sent'); await b.s.name(all[1].sha, 'Sent'); assert.equal(Object.keys((await rec()).refs).filter((r) => r.startsWith('refs/tags/')).length, 2); assert.deepEqual((await b.s.versions()).map((v) => v.names), [['Sent'], ['Sent']]);
 });
+test('a file of the open design is found again in the newest version that had it', async () => {
+  const h = open(), { s } = h; assert.equal(await s.lastFile('notes.json'), null); await s.open(); h.put({ id: 'n1', at: 1 }); await s.save('A'); h.put({ id: 'n1', at: 2 }); await s.save('B'); assert.match(await s.lastFile('notes.json'), /"at":2/); assert.equal(await s.lastFile('drawings/x.json'), null);
+});

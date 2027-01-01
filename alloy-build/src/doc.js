@@ -88,6 +88,12 @@ export const TYPES = {
     n2: N(1, 'Rows, for a grid', { unit: '×' }), dx2: N(0, 'Row step to the right', { any: true }), dy2: N(0, 'Row step up the plan', { any: true }), turn: N(0, 'Each copy turned by this many degrees more', { any: true, unit: '°' }), about: { kind: 'ptopt', tip: 'The point it turns about' } } },
 };
 
+/** Where a building is in feet and inches, a new part starts at a size people there use: an 8" wall, a 3'-0" × 6'-8" door. In mm. */
+const IN = 25.4, FEET = { wall: { t: 8 * IN, bay: 48 * IN }, door: { w: 36 * IN, h: 80 * IN }, window: { w: 60 * IN, h: 48 * IN, sill: 36 * IN }, slab: { t: 6 * IN }, roof: { overhang: 18 * IN, t: 6 * IN }, stair: { w: 42 * IN, tread: 11 * IN, riser: 7 * IN }, column: { w: 12 * IN, d: 12 * IN }, volume: { h: 120 * IN }, railing: { h: 42 * IN }, dormer: { w: 72 * IN, h: 60 * IN } };
+/** What a field of a new part starts at in a building of these units. */
+export const defOf = (type, k, units) => (units === 'ft' && FEET[type]?.[k]) || TYPES[type].fields[k].def;
+/** The other usual sizes: a wall inside, a glass wall, floor to floor. */
+export const usualOf = (units) => (units === 'ft' ? { inner: 4.5 * IN, glass: 4 * IN, storey: 120 * IN } : { inner: 115, glass: 100, storey: 3000 });
 /** What a part is called where nobody gave it a name: w3 is Wall 3. */
 export const plainName = (type, id) => { const n = /^[a-z]+(\d+)$/i.exec(id || ''); return `${TYPES[type]?.label || 'Part'}${n ? ` ${n[1]}` : /~/.test(id || '') ? ' copy' : ` ${id}`}`; };
 export const partName = (e) => e.name || plainName(e.type, e.id);
@@ -109,6 +115,7 @@ export function emptyDoc(name = 'Untitled') {
 function sound(d) {
   const num = (v) => typeof v === 'number' && Number.isFinite(v), at = (v) => Array.isArray(v) && v.length === 2 && v.every(num), known = new Set(), obj = (x) => x && typeof x === 'object';
   for (const l of d.levels) { if (!obj(l) || !l.id || !num(l.elev)) fail(`Level "${l?.name || l?.id || '?'}" has no height above the ground in the file`); known.add(l.id); l.name = String(l.name || l.id); if (!(num(l.height) && l.height > 0)) l.height = 3000; }
+  for (const l of sortedLevels(d)) l.name = ownName(d.levels.filter((x) => x !== l && x.elev < l.elev), l.name);
   for (const r of d.rooms) { const n = r?.name || r?.id || '?'; if (!obj(r) || !at(r.at)) fail(`The room "${n}" has no position in the file`); if (r.walls && !Array.isArray(r.walls)) delete r.walls; r.name = String(r.name ?? ''); if (!USES.includes(r.use)) r.use = 'other'; }
   for (const p of d.params) if (!obj(p) || !/^[A-Za-z_]\w*$/.test(p.name || '') || p.expr == null) fail(`The parameter "${p?.name || '?'}" in the file has no name or no size`); else p.expr = String(p.expr);
   for (const b of d.builds) { if (!obj(b) || !b.id || !Array.isArray(b.layers) || !b.layers.length || !b.layers.every((l) => MATERIALS[l?.mat] && num(l.t) && l.t > 0)) fail(`The wall type "${b?.name || b?.id || '?'}" in the file has no sound layers`); b.name = String(b.name || b.id); }
@@ -122,10 +129,10 @@ export function migrate(d) { try { return upToDate(d); } catch (e) { if (e insta
 function upToDate(d) {
   if (!d || typeof d !== 'object' || d.app !== APP) fail('This is not an Alloy Build file');
   if (!(d.v <= VERSION)) fail('This file was made by a newer Alloy Build');
-  const e = emptyDoc(), out = { ...e, ...clone(d) };
+  const e = emptyDoc(), out = { ...e, ...clone(d) }, at0 = d.site || {};
   if (d.land) try { out.land = readSite(d.land); } catch (e) { fail(e.message); }
   out.uid = String(d.uid || d.name || 'Untitled'); // a file from before had only its name: what was exported under it keeps its ids
-  out.site = { ...e.site, ...(d.site || {}) }; out.targets = { ...e.targets, ...(d.targets || {}) };
+  out.site = { ...e.site, ...at0 }; if (at0.sure == null && ['lat', 'lon'].some((k) => Number.isFinite(at0[k]) && at0[k] !== e.site[k])) out.site.sure = true; /* a file from before with a place of its own */ out.targets = { ...e.targets, ...(d.targets || {}) };
   if (!Array.isArray(out.levels) || !out.levels.length) out.levels = e.levels;
   for (const k of ['elements', 'rooms', 'params', 'builds', 'underlays']) if (!Array.isArray(out[k])) out[k] = [];
   sound(out);
@@ -142,8 +149,31 @@ export const byId = (d, id) => d.elements.find((e) => e.id === id);
 export const levelOf = (d, id) => d.levels.find((l) => l.id === id);
 export const sortedLevels = (d) => [...d.levels].sort((a, b) => a.elev - b.elev);
 export const nextLevel = (d, id) => { const s = sortedLevels(d), i = s.findIndex((l) => l.id === id); return s[i + 1] || null; };
+/** The ground floor: the levels are counted from it. */
+export const groundLevel = (d) => { const s = sortedLevels(d); return s[groundAt(s)]; };
 /** Floor to floor: up to the next level when there is one. */
 export const storeyOf = (d, l) => { const up = nextLevel(d, l.id); return up ? Math.round((up.elev - l.elev) * 1e4) / 1e4 : l.height; };
+/** The usual name of a level by where it stands, counted from the ground floor. */
+const usualName = (i) => (i < 0 ? `Basement${i < -1 ? ` ${-i}` : ''}` : ['Ground', 'First', 'Second'][i] || `Level ${i}`);
+/** Which of the levels, lowest first, is the ground floor: the one that says so, or the one nearest to 0. */
+const groundAt = (s) => { const i = s.findIndex((l) => /^ground\b/i.test(l.name)); return i >= 0 ? i : s.reduce((a, l, j) => (Math.abs(l.elev) < Math.abs(s[a].elev) - 0.5 ? j : a), 0); };
+const taken = (levels, name) => levels.some((l) => l.name.trim().toLowerCase() === name.trim().toLowerCase());
+/** A name no other level has: a number goes behind one that is in use. */
+const ownName = (levels, name) => { let n = 1, out = name; while (taken(levels, out)) out = `${name.slice(0, 56)} ${++n}`; return out; };
+/**
+ * Puts a level in and returns it. where: 'top', 'above' the level `of`, or 'below' the lowest. The levels over a new one go up by its height; between two
+ * basements the ones under it go down instead, so the ground floor stays where it is. Levels that carry the usual name of their place take that of the new one.
+ */
+function addLevel(d, { where = 'top', of, elev, height, name }) {
+  const s = sortedLevels(d), zero = groundAt(s), i = where === 'below' ? -1 : where === 'above' ? s.indexOf(of) : s.length - 1, from = s[Math.max(0, i)], tall = height ?? storeyOf(d, from); let z = elev, pos = null;
+  if (z == null) {
+    const mid = i >= 0 && i < s.length - 1, down = mid && i < zero; pos = where === 'below' ? -1 - zero : i + 1 - zero - (down ? 1 : 0); z = where === 'below' ? from.elev - tall : down ? s[i + 1].elev - tall : from.elev + storeyOf(d, from);
+    if (mid) { const move = down ? s.slice(0, i + 1) : s.slice(i + 1).reverse(), step = down ? -1 : 1; for (const l of move) { const at = s.indexOf(l) - zero; l.elev += step * tall; if (l.name === usualName(at) && !taken(d.levels, usualName(at + step))) l.name = usualName(at + step); } }
+  }
+  if (d.levels.some((l) => Math.abs(l.elev - z) < 1)) fail('There is already a level at that height'); const at = s.filter((l) => l.elev < z).length; if (pos == null) pos = at < s.length && at > 0 ? null : at - zero - (at ? 0 : 1);
+  let n = Math.max(s.length, (d.last?.L || 0) + 1); while (d.levels.some((l) => l.id === 'L' + n)) n++; let called = name && ownName(d.levels, String(name).trim().slice(0, 60)); if (!called && pos == null) called = ownName(d.levels, 'Mezzanine'); while (!called) { if (!taken(d.levels, usualName(pos))) called = usualName(pos); else pos += pos < 0 ? -1 : 1; }
+  const l = { id: 'L' + n, name: called, elev: Math.round(z * 1e4) / 1e4, height: tall }; d.levels.push(l); retire(d, l.id); return l;
+}
 /** The height a level carries is always the one that is there: only the top level has one of its own. */
 const trueHeights = (d) => { for (const l of d.levels) l.height = storeyOf(d, l); };
 /** What removing a level does to the others: { by: its height, below, tall: the height the level below then has, above: [levels] }. */
@@ -162,7 +192,7 @@ export const wallPath = (d, e, sc) => pathOf(e.a, e.b, e.bow ? val(d, e, 'bow', 
 
 /** An id nothing here has had before: `last` remembers the highest number given out, so a new window never takes the name of a removed one and versions compare truly. */
 function nextId(d, pre) { let n = (d.last?.[pre] || 0) + 1; const used = new Set(d.elements.map((e) => e.id)); while (used.has(pre + n)) n++; d.last = { ...d.last, [pre]: n }; return pre + n; }
-const P = (v, k) => { if (!Array.isArray(v) || v.length !== 2 || !v.every((x) => Number.isFinite(x) && Math.abs(x) < 1e7)) fail(`${k} must be [x, y] in millimetres`); return [Math.round(v[0] * 100) / 100, Math.round(v[1] * 100) / 100]; };
+const P = (v, k) => { if (!Array.isArray(v) || v.length !== 2 || !v.every(Number.isFinite)) fail(`${k} must be [x, y] in millimetres`); if (v.some((x) => Math.abs(x) >= 1e7)) fail('That is 10 km or more from the plan’s zero point. Keep the building nearer to it'); return [Math.round(v[0] * 100) / 100, Math.round(v[1] * 100) / 100]; };
 function outline(v, k) {
   if (!Array.isArray(v) || v.length < 3 || v.length > 400) fail(`${k} needs 3 or more [x, y] points`);
   const p = tidy(ccw(v.map((q) => P(q, k)))); if (p.length < 3 || area(p) < 100) fail(`${k} encloses no area`);
@@ -205,7 +235,7 @@ function normal(d, e, lenient = false) {
   for (const [k, f] of Object.entries(T.fields)) {
     let v = e[k];
     if (f.kind === 'num') {
-      if (v == null || v === '') { out[k] = e.type === 'wall' && k === 't' && e.kind === 'curtain' ? 100 : f.def; continue; }
+      if (v == null || v === '') { out[k] = e.type === 'wall' && k === 't' && e.kind === 'curtain' ? usualOf(d.units).glass : lenient ? f.def : defOf(e.type, k, d.units); continue; }
       if (typeof v === 'string') { const s = v.trim(); checkSyntax(s); v = /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : s; }
       const x = typeof v === 'number' ? v : sc.ev(v);
       if (!Number.isFinite(x)) fail(`${T.label} ${k} is not a number`);
@@ -413,7 +443,7 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
   };
   /** The name a room at this point has already. */
   const inRoom = (lv, at) => { const w = wallsRound(d, lv, at)?.join(), all = w ? d.rooms.filter((r) => r.level === lv && wallsRound(d, lv, r.at)?.join() === w) : []; return all.find((r) => r.walls?.join() === w) || all[0]; };
-  const level = (ref) => d.levels.find((l) => l.id === ref || l.name === ref) || fail(`There is no level "${ref}"`);
+  const level = (ref) => d.levels.find((l) => l.id === ref) || d.levels.find((l) => l.name === ref) || fail(`There is no level "${ref}"`), place = (w = 'top') => (['top', 'above', 'below'].includes(w) ? w : fail('where is top, above or below')), storey = (h) => (!(h > 0) ? fail('A level needs a height') : h > 1e6 ? fail('A level can be a kilometre tall at most') : h), high = (z) => (Math.abs(z) > 1e6 ? fail('A level can be a kilometre up or down at most') : z);
   const mm = (v, k) => { const x = typeof v === 'string' ? scopeOf(d).ev(v) : v; if (!Number.isFinite(x)) fail(`${k} must be a number`); return x; };
   faceOut(d); const plain = () => (actor === 'user' ? '' : asKept(d)), start = plain(), sameLand = (l) => l === d.land || JSON.stringify(l) === JSON.stringify(d.land); let is = start; // what a model did is compared, so that a step without effect is not told as a change
   const said = { gone: [], moved: [] }, tell = (s) => { say(s + (said.gone.length ? `. ${said.gone.join(', ')} went with it` : '') + (said.moved.length ? `. ${said.moved.join(', ')} moved clear` : '')); said.gone = []; said.moved = []; };
@@ -433,7 +463,7 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
         const e = need(op.id); touch(e); const set = op.set || {};
         if ('type' in set || 'id' in set) fail('The type and id of an element cannot change');
         if ('name' in set) { if (set.name) e.name = String(set.name).slice(0, 80); else delete e.name; }
-        const { name, ...rest } = set; const before = { a: e.a, b: e.b }; if (rest.build) rest.build = wantBuild(rest.build); if (e.type === 'wall' && rest.kind === 'curtain' && e.kind !== 'curtain' && rest.t == null) rest.t = 100; if (e.type === 'wall' && rest.kind === 'solid' && e.kind === 'curtain' && rest.t == null) rest.t = 230;
+        const { name, ...rest } = set; const before = { a: e.a, b: e.b }; if (rest.build) rest.build = wantBuild(rest.build); if (e.type === 'wall' && rest.kind === 'curtain' && e.kind !== 'curtain' && rest.t == null) rest.t = usualOf(d.units).glass; if (e.type === 'wall' && rest.kind === 'solid' && e.kind === 'curtain' && rest.t == null) rest.t = defOf('wall', 't', d.units);
         if (e.type === 'wall' && rest.bow != null && Object.keys(rest).length === 1) { const b = normal(d, { ...e, ...rest }).bow; bendWall(d, e, typeof b === 'number' ? b : scopeOf(d).ev(b), touch); e.bow = b; say(`Bent ${e.name || e.id}`); break; }
         const n = normal(d, { ...e, ...rest }); Object.assign(e, n);
         if (e.type === 'wall' && (rest.a || rest.b)) settleOpenings(d, new Map([[e, before]]));
@@ -494,24 +524,21 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
       case 'set_underlay': { const u = d.underlays.find((x) => x.id === op.id) || fail('There is no such drawing'); if (op.level != null) u.level = level(op.level).id; if (op.at) u.at = P(op.at, 'at'); if (op.scale != null) { const x = mm(op.scale, 'scale'); if (!(x > 0)) fail('scale must be more than 0'); u.scale = x; } if (op.turn != null) u.turn = mm(op.turn, 'turn'); if (op.fade != null) u.fade = Math.max(0.05, Math.min(1, mm(op.fade, 'fade'))); if (op.hidden != null) u.hidden = !!op.hidden; if (op.off) u.off = [].concat(op.off).map(String); if (op.name) u.name = String(op.name).slice(0, 80); say(`Changed ${u.name}`); break; }
       case 'remove_underlay': { if (!d.underlays.some((x) => x.id === op.id)) fail('There is no such drawing'); d.underlays = d.underlays.filter((x) => x.id !== op.id); say('Removed the drawing'); break; }
       case 'add_level': {
-        const top = sortedLevels(d).at(-1), elev = op.elev == null ? top.elev + top.height : mm(op.elev, 'elev'), height = op.height == null ? top.height : mm(op.height, 'height');
-        if (!(height > 0)) fail('A level needs a height'); if (d.levels.some((l) => Math.abs(l.elev - elev) < 1)) fail('There is already a level at that height');
-        const k = d.levels.length; let n = Math.max(k, (d.last?.L || 0) + 1); while (d.levels.some((l) => l.id === 'L' + n)) n++;
-        const l = { id: 'L' + n, name: String(op.name || (k === 1 ? 'First' : k === 2 ? 'Second' : 'Level ' + k)).slice(0, 60), elev, height }; d.levels.push(l); retire(d, l.id); say(`Added level ${l.name}`); break;
+        const height = op.height == null ? undefined : mm(op.height, 'height'); if (height != null) storey(height);
+        const l = addLevel(d, { where: place(op.where), of: op.of == null ? sortedLevels(d).at(-1) : level(op.of), elev: op.elev == null ? undefined : high(mm(op.elev, 'elev')), height, name: op.name }); say(`Added level ${l.name}`); break;
       }
       case 'set_level': { // a new height lifts the levels above, and the lowest level takes them all along
-        const l = level(op.id); if (op.name) l.name = String(op.name).slice(0, 60);
-        if (op.elev != null) { const z = mm(op.elev, 'elev'); if (d.levels.some((x) => x !== l && Math.abs(x.elev - z) < 1)) fail('There is already a level at that height'); const s = sortedLevels(d), i = s.indexOf(l), under = s[i - 1], over = s[i + 1], by = z - l.elev;
+        const l = level(op.id); if (op.name != null) { const n = String(op.name).trim().slice(0, 60); if (!n) fail('A level needs a name'); if (taken(d.levels.filter((x) => x !== l), n)) fail(`There is a level called ${n} already`); l.name = n; }
+        if (op.elev != null) { const z = high(mm(op.elev, 'elev')); if (d.levels.some((x) => x !== l && Math.abs(x.elev - z) < 1)) fail('There is already a level at that height'); const s = sortedLevels(d), i = s.indexOf(l), under = s[i - 1], over = s[i + 1], by = z - l.elev;
           if (!under) for (const x of s) x.elev += by; // the lowest one takes the building along
           else { if (z < under.elev) fail(`${l.name} is above ${under.name}, which is at ${Math.round(under.elev)} mm. It has to stay above it`); if (over && z > over.elev) fail(`${l.name} is below ${over.name}, which is at ${Math.round(over.elev)} mm. Move ${over.name} first, or make ${under.name} taller, which lifts them all`); l.elev = z; } }
-        if (op.height != null) { const h = mm(op.height, 'height'); if (!(h > 0)) fail('A level needs a height'); const by = h - storeyOf(d, l); for (const x of d.levels) if (x.elev > l.elev) x.elev += by; l.height = h; }
+        if (op.height != null) { const h = storey(mm(op.height, 'height')); const by = h - storeyOf(d, l); for (const x of d.levels) if (x.elev > l.elev) x.elev += by; l.height = h; }
         say(`Changed level ${l.name}`); break;
       }
       case 'remove_level': { // the levels above stay where they are, or with `lower` come down by its height
         const l = level(op.id), gone = levelGone(d, l.id); if (d.levels.length === 1) fail('A building needs one level'); for (const e of d.elements.filter((x) => x.level === l.id)) if (d.elements.includes(e)) drop(e); retire(d, l.id); d.levels = d.levels.filter((x) => x !== l); d.rooms = d.rooms.filter((r) => r.level !== l.id); const under = d.underlays.filter((u) => u.level === l.id), home = gone.below || gone.above[0]; for (const u of under) u.level = home.id; if (op.lower) for (const x of d.levels) if (x.elev > l.elev) x.elev -= gone.by; const up = !op.lower && gone.above.length; say(`Removed level ${l.name}${op.lower && gone.above.length ? '. The levels above came down' : up && gone.below ? `. ${gone.below.name} is now ${Math.round(gone.tall)} mm tall` : ''}${under.length ? `. ${under.map((u) => u.name).join(' and ')}, traced there, ${under.length > 1 ? 'are' : 'is'} now on ${home.name}` : ''}`); break; }
       case 'copy_level': { // the walls, openings, floor, columns, stairs and repeats of one level onto another (a new one above when `to` is blank)
-        const f = level(op.from); let to;
-        if (op.to == null) { const up = nextLevel(d, f.id); if (up) to = up; else { const r = applyOps(d, [{ op: 'add_level', name: op.name }], { actor }); d.levels = r.doc.levels; to = d.levels.at(-1); retire(d, to.id); } } else to = level(op.to);
+        const f = level(op.from), where = op.to == null && (op.where || !nextLevel(d, f.id)) ? place(op.where) : null, top = sortedLevels(d).at(-1), to = where ? addLevel(d, { where, of: f, name: op.name, height: storeyOf(d, f) }) : op.to == null ? nextLevel(d, f.id) : level(op.to);
         const groups = new Map(), regroup = (c) => { if (!c.group) return c; if (!groups.has(c.group)) groups.set(c.group, nextGroup(d, c.group, [...groups.values()])); return { ...c, group: groups.get(c.group) }; };
         const map = new Map(), src = d.elements.filter((e) => e.level === f.id && !['roof', 'railing'].includes(e.type) && !(e.type === 'stair' && !nextLevel(d, to.id)));
         if (d.elements.some((e) => e.level === to.id && e.type === 'wall')) fail(`${to.name} already has walls. Clear it first`);
@@ -520,7 +547,7 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
         for (const e of d.elements.filter((x) => x.type === 'repeat' && x.ids.some((i) => map.has(i)))) { const { id, locked, ...c } = clone(e); map.set(id, put({ ...regroup(c), ids: e.ids.filter((i) => map.has(i)).map((i) => map.get(i)) }).id); }
         const up = (i) => { const [a, b] = i.split('~'), [x, ...n] = (b || '').split('.'); return b ? `${map.get(a)}~${[map.get(x), ...n].join('.')}` : map.get(a) || i; };
         for (const r of d.rooms.filter((x) => x.level === f.id)) d.rooms.push({ ...r, ...(r.walls ? { walls: r.walls.map(up).sort() } : {}), id: nextRoom(d), level: to.id });
-        for (const r of d.elements.filter((x) => x.type === 'roof' && x.level === f.id)) { touch(r); r.level = to.id; } // the roof goes up with the building
+        if (where !== 'below') for (const r of d.elements.filter((x) => x.type === 'roof' && x.level === (where === 'top' ? top : f).id)) { touch(r); r.level = to.id; } // the roof goes up with the building
         say(`Copied ${f.name} to ${to.name}`); break;
       }
       case 'name_room': {
@@ -532,14 +559,16 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
       }
       case 'set_param': { if (!/^[A-Za-z_]\w*$/.test(op.name || '')) fail('A parameter name is letters, digits and _'); const expr = String(op.expr); checkSyntax(expr); const p = d.params.find((x) => x.name === op.name); if (p) p.expr = expr; else d.params.push({ name: op.name, expr }); makeScope(d.params).get(op.name); for (const e of d.elements) normal(d, e, true); say(`${op.name} = ${expr}`); break; }
       case 'remove_param': { if (!d.params.some((p) => p.name === op.name)) fail(`There is no parameter called "${op.name}"`); d.params = d.params.filter((p) => p.name !== op.name); try { for (const e of d.elements) normal(d, e, true); const s = makeScope(d.params); for (const p of d.params) s.get(p.name); } catch (x) { fail(`${op.name} is still used`); } say(`Removed ${op.name}`); break; }
-      case 'set_site': { const s = d.site, lon0 = s.lon; for (const [k, lo, hi] of [['lat', -90, 90], ['lon', -180, 180], ['tz', -12, 14], ['north', -360, 360], ['ground', -1e6, 1e6]]) if (op[k] != null) { const x = mm(op[k], k); if (x < lo || x > hi) fail(`${k} must be ${lo} to ${hi}`); s[k] = x; } if (op.place != null) s.place = String(op.place).slice(0, 80); const far = op.tz == null && Math.abs(s.lon - lon0) > 2 && Math.abs(s.tz - s.lon / 15) > 0.75; if (far) s.tz = zoneAt(s.lon); say(`Changed the site${far ? `. ${zoneWords(s)}` : ''}`); break; }
+      case 'set_site': { const s = d.site, lon0 = s.lon; for (const [k, lo, hi] of [['lat', -90, 90], ['lon', -180, 180], ['tz', -12, 14], ['north', -360, 360], ['ground', -1e6, 1e6]]) if (op[k] != null) { const x = mm(op[k], k); if (x < lo || x > hi) fail(`${k} must be ${lo} to ${hi}`); s[k] = x; } if (op.place != null) s.place = String(op.place).slice(0, 80); if (actor === 'user' ? op.sure === true || op.lat != null || op.lon != null : false) s.sure = true; else if (op.lat != null || op.lon != null) delete s.sure; /* only a person can say where the building is */ const far = op.tz == null && Math.abs(s.lon - lon0) > 2 && Math.abs(s.tz - s.lon / 15) > 0.75; if (far) s.tz = zoneAt(s.lon); say(`Changed the site${far ? `. ${zoneWords(s)}` : ''}`); break; }
       case 'set_sky': { // the air over the site, and the lamps round it: a reading of the sky overhead, or a city nearby
         const s = d.site, take = (k, to, lo, hi, what) => { if (op[k] == null) return false; const x = Number(op[k]); if (!Number.isFinite(x) || x < lo || x > hi) fail(`${what} must be ${lo} to ${hi}`); s[to] = x; return true; };
         take('haze', 'haze', 0, 2, 'Haze'); if (take('mag', 'skyMag', 14, 22, 'The sky overhead')) { s.skyMagAt = s.haze ?? SKY_START.haze; for (const k of ['town', 'townKm', 'townDir']) delete s[k]; }
         if (take('people', 'town', 100, 5e7, 'The people of the city')) { s.townKm = s.townKm ?? 0; s.townDir = s.townDir ?? 0; } if (op.km != null || op.dir != null) { if (!s.town) fail('Say how many people the city has first'); take('km', 'townKm', 0, 200, 'The way to the city, in km,'); take('dir', 'townDir', -360, 360, 'The direction of the city'); } say('Changed the air and city light'); break;
       }
+      case 'set_section': { // where a section is cut: across the plan for A, along it for B. null: where it shows most
+        if (op.which !== 'long' && op.which !== 'cross') fail('which is long or cross'); const at = op.at == null || op.at === '' ? null : P([mm(op.at, 'at'), 0], 'at')[0], { [op.which]: _was, ...rest } = d.sections || {}; d.sections = at == null ? rest : { ...rest, [op.which]: at }; if (!Object.keys(d.sections).length) delete d.sections; say(`Section ${op.which === 'long' ? 'A' : 'B'} is cut ${at == null ? 'where it shows most' : 'where you said'}`); break; }
       case 'set_targets': { for (const k of ['habitable', 'kitchen', 'glazing']) if (op[k] != null) { const x = mm(op[k], k); if (x < 0) fail(`${k} must be 0 or more`); d.targets[k] = x; } say('Changed the room targets'); break; }
-      case 'set_project': { if (op.name != null) d.name = String(op.name).slice(0, 80) || 'Untitled'; if (op.units != null) { if (!['m', 'mm', 'ft'].includes(op.units)) fail('units is m, mm or ft'); d.units = op.units; } say('Changed the project'); break; }
+      case 'set_project': { if (op.name != null) d.name = String(op.name).slice(0, 80) || 'Untitled'; if (op.units != null) { if (!['m', 'mm', 'ft'].includes(op.units)) fail('units is m, mm or ft'); const was = usualOf(d.units).storey, now = usualOf(op.units).storey; d.units = op.units; if (!d.elements.length && d.levels.length === 1 && d.levels[0].height === was) d.levels[0].height = now; /* an empty building takes the usual storey of its units */ } say('Changed the project'); break; }
       default: if (LAND_OPS.includes(op.op)) { say(landOp(d, op, { P, mm, fail, actor })); break; } fail(`Unknown op "${op.op}"`);
     }
     if (was) followNames(d, was); if (CUTS.has(op.op) && d.rooms.length) relearnNames(d);

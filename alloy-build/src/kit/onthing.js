@@ -13,7 +13,8 @@ const NS = 'http://www.w3.org/2000/svg';
 /** The nearest place to x, y for a size w wide that nothing has taken: further out from the thing, along its own line, or in over the thing, in the window R. */
 export function clearSpot([x, y], w, { out: n, along: u, reach, taken, window: R }) {
   const put = (i, j) => [Math.max(R.left + w / 2 + 6, Math.min(R.right - w / 2 - 6, x + n[0] * i + u[0] * j)), Math.max(R.top + 17, Math.min(R.bottom - 17, y + n[1] * i + u[1] * j))], open = (q) => !taken.some((k) => Math.abs(k[0] - q[0]) < (k[2] + w) / 2 && Math.abs(k[1] - q[1]) < (k[3] + 30) / 2);
-  for (let d = 0; d < 170; d += 14) for (const [i, j] of d ? [[d, 0], ...(d < reach ? [[0, d], [0, -d]] : []), ...(d > 40 ? [[28 - d, 0]] : [])] : [[0, 0]]) { const q = put(i, j); if (open(q)) return q; } return put(0, 0);
+  /** In a crowd, past either end of its own line. */ const ends = [38, 54, 70].flatMap((k) => [reach + k, -reach - k]);
+  for (let d = 0; d < 170; d += 14) for (const [i, j] of d ? [[d, 0], ...(d < reach ? [[0, d], [0, -d]] : []), ...(d > 40 ? [[28 - d, 0]] : [])] : [[0, 0]]) { const q = put(i, j); if (open(q)) return q; } for (const j of ends) { const q = put(0, j); if (open(q)) return q; } return put(0, 0);
 }
 
 export function createOnThing(root, { project, onGrip, onSize, clear = () => null, avoid = () => [] }) {
