@@ -70,7 +70,7 @@ const forgeBuilt = async (t) => {
 /** Everything a scene may have left open is closed, and the Model page is in front with nothing picked. */
 const forgeTidy = async (t) => {
   for (let i = 0; i < 3 && await t.look(() => !!document.querySelector('dialog[open]')); i++) { await t.key('Escape'); await t.rest(150); }
-  await t.look(() => { const $ = (q) => document.querySelector(q), A = window.__af; for (const d of document.querySelectorAll('dialog[open]')) d.close(); document.body.click(); for (const q of ['#hmore', '#sb-more', '#dock-more']) if ($(q)?.getAttribute('aria-expanded') === 'true') $(q).click(); if ($('#reply[data-sheet="1"],#reply.open')) $('#reply .rc-det')?.click(); if (document.body.dataset.page !== 'design') $('#pt-design').click(); A.S.sel = null; A.S.selBody = null; A.refreshSel(); });
+  await t.look(() => { const $ = (q) => document.querySelector(q), A = window.__af; for (const d of document.querySelectorAll('dialog[open]')) d.close(); document.body.click(); for (const q of ['#hmore', '#sb-more', '#sb-view', '#dock-more', '#stats-fold']) if ($(q)?.getAttribute('aria-expanded') === 'true') $(q).click(); if ($('#reply[data-sheet="1"],#reply.open')) $('#reply .rc-det')?.click(); if (document.body.dataset.page !== 'design') $('#pt-design').click(); A.S.sel = null; A.S.selBody = null; A.refreshSel(); });
   await t.rest(200); await t.look(() => { if (innerWidth < 900 && document.querySelector('#left.show,#inspsec.show')) document.querySelector('#pt-design').click(); }); await t.rest(300);
 };
 const forgePanel = (pane) => async (t) => { if (t.phone && !await t.look(() => !!document.querySelector('#left.show'))) await t.press('#pt-design'); await t.press(`#left .ptabs [data-pane=${pane}]`); await t.shown(`#p-${pane}`); };
@@ -90,6 +90,8 @@ const FORGE = {
       { name: 'layers', both: true, go: forgePanel('layers') }, { name: 'parameters', both: true, go: forgePanel('params') }, { name: 'check', both: true, go: forgePanel('check') },
       { name: 'tools', go: async (t) => { if (t.phone) await t.press('#dock-more'); await t.press('#t-feature'); } },
       { name: 'status', on: 'phone', go: async (t) => { await t.press('#sb-more'); await t.shown('#sbitems.open'); } },
+      { name: 'view', on: 'desktop', both: true, go: async (t) => { await t.press('#sb-view'); await t.shown('#sbview.open'); } },
+      { name: 'weights', both: true, go: async (t) => { await t.press('#stats-fold'); await t.shown('#stats-rows'); } },
       { name: 'loop', both: true, go: async (t) => { await t.press('#pt-loops'); await t.shown('#loopsurf'); } },
       { name: 'loop-controls', on: 'phone', go: async (t) => { await t.press('#pt-loops'); await t.shown('#loopsurf'); if (!await t.look(() => document.querySelector('#loopsurf').classList.contains('ctl-open'))) await t.press('#ls-ctl'); } },
       { name: 'analyze', both: true, go: async (t) => { await t.press('#t-an'); await t.shown('#p-analyze'); } },
@@ -125,17 +127,18 @@ const BUILD = {
   home: 'light', page: '', keep: (theme) => ({ 'ab.cfg': JSON.stringify({ theme, sound: false }) }), walks: [
     { open: buildReady, scenes: [{ name: 'start', both: true, tablet: true, go: (t) => t.shown('#start') }] },
     { open: buildReady, scenes: [{ name: 'draw-room', go: (t) => t.press('#start button:has-text("Draw a room")') }] },
-    { open: buildWith('slope'), scenes: [{ name: 'ground', both: true, go: async (t) => { await t.until(() => window.__build.relief.state.ready); await t.press('[data-g=shade]'); await t.until(() => window.__build.relief.state.shade); } }] },
+    { open: buildWith('slope'), scenes: [{ name: 'ground', both: true, go: async (t) => { await t.until(() => window.__build.relief.state.ready); await t.press('[data-g=shade]'); await t.until(() => window.__build.relief.state.shade); } }, { name: 'ground-card', on: 'phone', go: async (t) => { await t.press('#gmore'); await t.shown('#gcard'); } }] },
     ...[
       { name: 'house', both: true, tablet: true, go: () => {} }, { name: 'plan', both: true, go: buildPlan },
       { name: 'wall', both: true, go: async (t) => { await t.look(() => window.__build.select(['w1'])); await t.shown('#near'); } },
       { name: 'wall-panel', both: true, go: buildPart('w1') }, { name: 'window-panel', go: buildPart('n2') }, { name: 'door-panel', go: buildPart('d1') }, { name: 'stair-panel', go: buildPart('t1') }, { name: 'roof-panel', go: buildPart('r1') }, { name: 'floor-panel', go: buildPart('s1') },
       { name: 'room', go: async (t) => { await buildPlan(t); await t.look(() => { window.__build.S.details = true; }); await t.tapAt(await buildAt(t, 8000, 2600)); await t.shown('#hands .size'); } },
       { name: 'parts', both: true, go: async (t) => { await t.look(() => document.activeElement?.blur()); await t.key('l'); await t.shown('#side'); } },
-      { name: 'level', go: async (t) => { await t.press('#levels > button.on'); await t.shown('#dlg[open]'); } },
+      { name: 'level', go: async (t) => { await t.press('#levels .lv button.on'); await t.shown('#dlg[open]'); } },
       { name: 'menu', both: true, go: async (t) => { await buildPlan(t); await t.menuAt(await buildAt(t, 3200, 0)); await t.shown('.cmenu'); } },
       { name: 'finder', both: true, go: async (t) => { await t.press('#addb'); await t.shown('.finder'); } },
       { name: 'what-is-shown', go: async (t) => { await t.press('#viewb'); await t.shown('.views'); } },
+      { name: 'gestures', on: 'phone', go: async (t) => { await t.press('#top [aria-label="Settings"]'); await t.press('#dlg button:text-is("Gestures")'); await t.shown('#dlg .keys'); } },
       { name: 'site', both: true, go: async (t) => { await buildMenu(t, 'File'); await t.press('.menu button:has-text("Site and plot")'); await t.shown('#dlg[open]'); } },
       { name: 'sun', both: true, tablet: false, go: async (t) => { await t.press('[data-p=sun]'); await t.shown('#side'); } },
       { name: 'night', go: async (t) => { await t.press('[data-p=sun]'); await t.press('#side button:text-is("Next full moon")'); await t.until(() => !!document.querySelector('#skynight')?.textContent && !document.querySelector('#skypanes')?.textContent.includes('…'), null, 40000); } },
@@ -143,7 +146,7 @@ const BUILD = {
       { name: 'lists', both: true, go: async (t) => { await t.press('[data-p=list]'); await t.shown('#p-list input'); } },
       { name: 'settings', both: true, go: buildTop('Settings', '#dlg[open]') }, { name: 'file-menu', go: buildTop('File', '.menu') }, { name: 'export-menu', go: buildTop('Export', '.menu') },
       { name: 'history', both: true, go: async (t) => { await t.until(() => !!window.__build.H?.session.rec); await t.look(() => { const b = window.__build; b.commit([{ op: 'set', id: 'w1', set: { t: 300 } }]); b.commit([{ op: 'set', id: 'w1', set: { h: 2800 } }]); }); await buildTop('History', '.ah-g li')(t); } },
-      { name: 'shortcuts', go: async (t) => { await t.look(() => window.__build.on.bar.keys()); await t.shown('#dlg[open]'); } },
+      { name: 'shortcuts', on: 'desktop', go: async (t) => { await t.look(() => window.__build.on.bar.keys()); await t.shown('#dlg[open]'); } },
     ].map((s) => ({ open: buildWith('house'), scenes: [s] })),
   ],
 };
@@ -184,6 +187,7 @@ const PLAN = {
       { name: 'region', both: true, go: planRegion },
       { name: 'region-open', go: async (t) => { await planRegion(t); await t.press('[data-c=open]'); await t.until(() => !window.__plan.start.on && !!window.__plan.S.project.base.outline, null, 30000); await t.until(() => window.__plan.sim?.n > 3, null, 30000); } },
     ].map((s) => ({ servers: townServers, open: planReady, scenes: [s] })),
+    { open: planReady, scenes: [{ name: 'no-map', both: true, go: (t) => t.shown('#cwait.missed', 30000) }] }, // no map server answers
     ...[
       { name: 'drivers', both: true, tablet: true, go: (t) => t.until(() => window.__plan.sim.n > 30, null, 60000) },
       { name: 'street', both: true, go: planStreet },
@@ -198,7 +202,7 @@ const PLAN = {
       { name: '3d', both: true, go: planSolid }, { name: 'walk', go: (t) => t.press('[data-act=page][data-id=walk]') },
       { name: 'ground', both: true, go: planGround }, { name: 'ground-3d', go: async (t) => { await planGround(t); await planSolid(t); } },
       { name: 'history', both: true, go: async (t) => { await t.until(() => !!window.__plan.H?.session.rec); await planClosed(t); await planTop('history', '.ah')(t); } },
-      { name: 'save', go: planTop('save', '#dlg[open]') }, { name: 'settings', both: true, go: planTop('settings', '#dlg[open]') },
+      { name: 'plan-menu', go: async (t) => { await t.press('#pn'); await t.shown('#plname'); } }, { name: 'save', go: planTop('save', '#dlg[open]') }, { name: 'settings', both: true, go: planTop('settings', '#dlg[open]') },
     ].map((s) => ({ query: '?start=sample', open: async (t) => { await planReady(t); await t.until(() => !!window.__plan.sim, null, 30000); }, scenes: [s] })),
   ],
 };
@@ -226,7 +230,7 @@ const DRAFT = {
       { name: 'picked', go: (t) => draftPick(t, 60, 35, 'Plate') }, { name: 'inspector', both: true, go: draftCard(60, 35, 'Plate') }, { name: 'inspector-text', go: draftCard(30, 101, 'Note') },
       { name: 'menu', go: async (t) => { await draftPick(t, 137, 32, 'Marker'); await t.menuAt(await draftAt(t, 137, 32)); await t.shown('#cmenu'); } },
       { name: 'dimension', go: async (t) => { await draftPick(t, 60, 92, 'Base line'); await draftDo('dimension', '#dpop')(t); } },
-      { name: 'layers', both: true, go: draftDo('layers', '#layers') }, { name: 'parameters', both: true, go: draftDo('params', '#params') }, { name: 'shortcuts', go: draftDo('keys', '#keys') },
+      { name: 'layers', both: true, go: draftDo('layers', '#layers') }, { name: 'parameters', both: true, go: draftDo('params', '#params') }, { name: 'shortcuts', on: 'desktop', go: draftDo('keys', '#keys') }, { name: 'tools', on: 'phone', go: async (t) => { await t.press('#toolsb'); await t.shown('#tmenu'); } }, { name: 'inspector-line', both: true, go: async (t) => { await draftPick(t, 60, 92, 'Base line'); await draftDo('size', '#boxcard')(t); } },
       { name: 'file', both: true, go: async (t) => { await t.press('#pn'); await t.shown('#files'); } }, { name: 'settings', both: true, go: async (t) => { await t.press('#set'); await t.shown('#sheet'); } },
       { name: 'ask', both: true, go: async (t) => { await t.press('#askb'); await t.shown('#ask'); } }, { name: 'zoom', go: async (t) => { await t.press('#zoomv'); await t.shown('#zmenu'); } },
     ].map((s) => ({ workers: 'allow', open: draftPlate, scenes: [s] })),
