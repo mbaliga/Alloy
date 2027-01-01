@@ -40,7 +40,7 @@ const face = (r, solo) => [r.node.name, r.node.type, iconOf(r.node), r.depth, r.
 
 const button = (what, label, title, ic, cls) => { const b = el('button', cls, icon(ic, 's'), { type: 'button', 'data-l': what, 'aria-label': label, title }); return b; };
 function rowFor(r, { solo, tagRgb }) {
-  const n = r.node, row = el('div', 'lrow' + (n.hidden ? ' off' : ''), null, { role: 'treeitem', 'aria-level': r.depth + 1, 'aria-expanded': r.kids ? !r.shut : undefined }); row.dataset.id = n.id; row.style.paddingLeft = `${r.depth * 14}px`;
+  const n = r.node, row = el('div', 'lrow' + (n.hidden ? ' off' : ''), null, { role: 'treeitem', 'aria-level': r.depth + 1, 'aria-expanded': r.kids ? !r.shut : undefined }); row.dataset.id = n.id; row.style.setProperty('--d', String(r.depth));
   row.append(button('grip', `Drag to reorder ${n.name}`, 'Drag to reorder', 'grip', 'lgrip'));
   if (r.kids) { const f = button('fold', `${r.shut ? 'Unfold' : 'Fold'} ${n.name}`, r.shut ? 'Unfold' : 'Fold', 'right', 'lfold'); f.setAttribute('aria-expanded', String(!r.shut)); row.append(f); } else row.append(el('span', 'lfold'));
   row.append(el('span', 'lic', icon(iconOf(n), 's'))); if (n.tag && tagRgb(n.tag)) { const t = el('span', 'ltag', null, { title: `Tagged ${n.tag}` }); t.style.background = `rgb(${tagRgb(n.tag)})`; row.append(t); }
@@ -56,7 +56,7 @@ export function renderLayers(tree, { page, sel, solo, tagRgb, on }) {
     if (shown.id !== page.id) { shown.limit = AT_ONCE; shown.id = page.id; } const had = tree.contains(document.activeElement) ? document.activeElement.closest('.lrow')?.dataset.id : null, rows = rowsOf(page, foldedNow), els = new Map(), faces = new Map();
     for (const r of rows.slice(0, shown.limit)) { const id = r.node.id, f = face(r, solo), was = shown.faces.get(id) === f && shown.els.get(id); els.set(id, was || rowFor(r, { solo, tagRgb })); faces.set(id, f); }
     const want = [...els.values()], now = shown.at || []; if (!rows.length) { tree.textContent = ''; tree.append(el('div', 'lempty', 'Nothing drawn yet. Every shape you draw is listed here.')); } else if (want.length !== now.length || want.some((x, i) => x !== now[i])) { tree.textContent = ''; tree.append(...want); }
-    Object.assign(shown, { page, solo, rows, els, faces, at: want }); if (had && els.has(had) && !tree.contains(document.activeElement)) els.get(had).focus();
+    tree.classList.toggle('flat', !rows.some((r) => r.kids)); Object.assign(shown, { page, solo, rows, els, faces, at: want }); if (had && els.has(had) && !tree.contains(document.activeElement)) els.get(had).focus();
   }
   const { rows, els } = shown, first = rows.find((r) => sel.has(r.node.id) && els.has(r.node.id)) || rows[0];
   for (const [id, row] of els) { const is = sel.has(id); if (row.classList.contains('on') !== is || !row.hasAttribute('aria-selected')) { row.classList.toggle('on', is); row.setAttribute('aria-selected', String(is)); } reach(row, !!first && id === first.node.id); }

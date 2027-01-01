@@ -8,6 +8,8 @@ Precision 2D drafting in the browser: Figma's ease, AutoCAD's precision. The sco
 
 **Item 2:** frames with presets (paper, icons, screens and social), frames inside frames, groups, a layers panel (nesting, rename, reorder by drag, show and hide, lock, solo, colour tag), the Select, Frame and Hand tools, picking by tap, Shift and marquee, moving with smart guides and equal gaps, sizing by eight handles, holding Alt to measure, a card to type position and size, layout grids per frame and guides that belong to a frame. It works like Alloy Build's tools: one Select tool, other tools go back to it after one use (tap twice to keep one), the size shows on the canvas and opens the card when tapped, a row of choices sits beside the selection, right-click or press and hold opens a menu at the pointer, every action has a key (`?` lists them), double tap goes inside, two-finger tap undoes and three-finger tap redoes. On a touch screen a tool acts when the finger lifts, so a second finger always turns it into a zoom; once a pen has been used, fingers only move the page while a drawing tool is picked, and a hand resting on the screen does nothing. Copy, cut and paste (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`) work between pages and windows and put SVG on the clipboard for other programs. A layer dropped on a frame goes into it, and one dragged off leaves it. A tap with the Frame tool places a frame the size you used last.
 
+**On the screen:** a wide window has the layers and files at the left and the cards at the right beside the tools, one at a time; opening one moves the picked shape out from under it. Under 900 px a card is a sheet over the page bar. On a phone the tools are a row with their names above the page bar (More holds the rest), a sheet takes their place, and a finger held on an icon reads its name. Ink that would be lost on the page of a dark or a light theme is shown in a colour that can be read, and the card says so; the drawing and every export keep the real colour, which the card names.
+
 **Item 3:** rectangles (with round corners), ellipses, lines, the pen (tap for corners, drag for curves, tap the first point to close), the pencil (a stroke becomes a few smooth curves) and text typed straight onto the canvas; a fill and a stroke on every shape (colour, opacity, width, dashes in the file), text size, font, weight and alignment. Double-click a path to drag its points and handles, or text to retype it. Each kind of shape starts in the style you last gave it, remembered on this device.
 
 **Item 4:** combine shapes (union, subtract, intersect, exclude, with holes kept), align them to each other or to their frame, space three or more evenly, snap to the corners, middles and centres of what is already drawn and to the points of paths while drawing, and type a line's length and angle. Offset a copy out or in, trim a line back to what crosses it, round a sharp corner of a path, turn layers by quarters or by a typed angle, and mirror them. Text stays level, and a frame turns by quarters only. Dimensions and constraints stay on the points they were put on.
@@ -49,7 +51,7 @@ npm run test:ui   # the built page in Chrome on a desktop and a phone (PLAYWRIGH
 | `src/dxf.js` | DXF R12 out, DXF in (bulges, arcs, text, splines). No DOM. |
 | `src/pdf.js`, `src/pdf-fonts.js` | A vector PDF at true size, written by hand, and how wide its letters are. No DOM. |
 | `src/dims.js` | The drawing's dimensions as lines and letters, for the exports. No DOM. |
-| `src/colours.js` | Every way a file writes a colour. No DOM. |
+| `src/colours.js` | Every way a file writes a colour, and how a lost one is made readable on the canvas. No DOM. |
 | `src/example.js` | The example an empty Draft offers. |
 | `src/constraints.js` | Constraints and dimensions on the shared solver: the points and sides of each layer, solving a page, measures, where dimensions are drawn. No DOM. |
 | `src/fig.js` | Figma files in: a kiwi reader that takes the schema from the file, zstd, zlib, deflate and ZIP unpacking, and Figma layers to Draft's. No DOM. |
@@ -58,6 +60,7 @@ npm run test:ui   # the built page in Chrome on a desktop and a phone (PLAYWRIGH
 | `src/files.js` | What a file is, what an export holds, file names, placing what came in. No DOM. |
 | `src/ui/actions.js` | Every action in one list: the menu at the pointer, the row beside the selection, the keys and the `?` list read it. |
 | `src/ui/layers.js` | The layers panel. |
+| `src/ui/places.js` | Where the cards, the notes and the row beside the selection go, so that nothing lies on anything else. No DOM. |
 | `src/ui/icon.js` | The one set of icons (drawn in `index.src.html`), and how the page builds its elements. |
 | `src/ui/keeping.js` | Keeping the drawing on this device: failed reads and saves, two windows, Recent drawings. No DOM. |
 | `test/page.mjs` | The page on a small stand-in for the browser, so that pointers, keys, the clipboard and the store are tested in Node. |

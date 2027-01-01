@@ -2,7 +2,7 @@
 // cursor (right-click, or press and hold), the row of choices beside the selection, the keyboard and the list of shortcuts (?) are
 // all read from here, so a new action shows up in all four. No other code adds key handlers for actions.
 //
-// An action is { id, label, key (shown, and matched by keyOf), row (shown in the row beside the selection), when(c), run(c) }. `native` ones
+// An action is { id, label, key (shown, and matched by keyOf), row (the icon it has in the row beside the selection), when(c), run(c) }. `native` ones
 // (copy, cut, paste) are left to the browser's own clipboard events, so they work with every keyboard and ask for no permission.
 // `c` is the context main.js passes: the page, the selection and the functions that make changes.
 
@@ -41,29 +41,29 @@ export function makeActions() {
     { id: 'save', label: 'Save on this device', key: 'Ctrl+S', group: 'File', when: () => true, run: (c) => c.saveHere() },
     { id: 'save-copy', label: 'Save a copy as a file', key: 'Ctrl+Shift+S', group: 'File', when: () => true, run: (c) => c.saveCopy() },
     { id: 'export', label: 'Export', key: 'Ctrl+Alt+E', group: 'File', when: () => true, run: (c) => c.exportSheet() },
-    { id: 'size', label: 'Position and size', key: 'Enter', group: 'Edit', row: true, when: one, run: (c) => c.openBox() },
+    { id: 'size', label: 'Position and size', key: 'Enter', group: 'Edit', row: 'size', when: one, run: (c) => c.openBox() },
     { id: 'style', label: 'Fill and stroke', key: 'Ctrl+Shift+F', group: 'Edit', when: (c) => one(c) && c.nodes[0].type !== 'group' && unlocked(c), run: (c) => c.openBox('fill') },
-    { id: 'edit', label: 'Edit points or text', key: 'Ctrl+Shift+E', group: 'Edit', row: true, when: (c) => one(c) && ['path', 'text'].includes(c.nodes[0].type) && unlocked(c), run: (c) => c.edit() },
+    { id: 'edit', label: 'Edit points or text', key: 'Ctrl+Shift+E', group: 'Edit', row: 'points', when: (c) => one(c) && ['path', 'text'].includes(c.nodes[0].type) && unlocked(c), run: (c) => c.edit() },
     { id: 'offset', label: 'Offset copy', key: 'Ctrl+Alt+O', group: 'Edit', when: (c) => one(c) && ['rect', 'ellipse', 'path'].includes(c.nodes[0].type) && unlocked(c), run: (c) => c.openBox('off') },
-    { id: 'fillet', label: 'Round this corner', key: 'Ctrl+Alt+F', group: 'Edit', row: true, when: (c) => c.anchor() !== null, run: (c) => c.openBox('fil') },
+    { id: 'fillet', label: 'Round this corner', key: 'Ctrl+Alt+F', group: 'Edit', row: 'round', when: (c) => c.anchor() !== null, run: (c) => c.openBox('fil') },
     { id: 'copy', label: 'Copy', key: 'Ctrl+C', group: 'Edit', native: true, when: any, run: (c) => c.copy() },
     { id: 'cut', label: 'Cut', key: 'Ctrl+X', group: 'Edit', native: true, when: unlocked, run: (c) => c.cut() },
     { id: 'paste', label: 'Paste', key: 'Ctrl+V', group: 'Edit', native: true, when: (c) => c.canPaste(), run: (c) => c.paste() },
-    { id: 'duplicate', label: 'Duplicate', key: 'Ctrl+D', group: 'Edit', row: true, when: unlocked, run: (c) => c.duplicate() },
-    { id: 'group', label: 'Group', key: 'Ctrl+G', group: 'Edit', row: true, when: (c) => c.sel.length > 1 && unlocked(c), run: (c) => c.group() },
-    { id: 'ungroup', label: 'Ungroup', key: 'Ctrl+Shift+G', group: 'Edit', row: true, when: (c) => one(c) && c.nodes[0].type === 'group' && unlocked(c), run: (c) => c.ungroup() },
+    { id: 'duplicate', label: 'Duplicate', key: 'Ctrl+D', group: 'Edit', row: 'copy', when: unlocked, run: (c) => c.duplicate() },
+    { id: 'group', label: 'Group', key: 'Ctrl+G', group: 'Edit', row: 'group', when: (c) => c.sel.length > 1 && unlocked(c), run: (c) => c.group() },
+    { id: 'ungroup', label: 'Ungroup', key: 'Ctrl+Shift+G', group: 'Edit', row: 'ungroup', when: (c) => one(c) && c.nodes[0].type === 'group' && unlocked(c), run: (c) => c.ungroup() },
     { id: 'turn-left', label: 'Turn a quarter left', key: 'Ctrl+Alt+Shift+R', group: 'Turn', when: unlocked, run: (c) => c.turnBy(90) },
     { id: 'turn-right', label: 'Turn a quarter right', key: 'Ctrl+Alt+R', group: 'Turn', when: unlocked, run: (c) => c.turnBy(-90) },
     { id: 'mirror-x', label: 'Mirror left to right', key: 'Ctrl+Alt+M', group: 'Turn', when: unlocked, run: (c) => c.mirror('x') },
     { id: 'mirror-y', label: 'Mirror top to bottom', key: 'Ctrl+Alt+Shift+M', group: 'Turn', when: unlocked, run: (c) => c.mirror('y') },
-    { id: 'landscape', label: 'Swap width and height', key: 'Shift+R', group: 'Edit', row: true, when: (c) => one(c) && c.nodes[0].type === 'frame' && unlocked(c), run: (c) => c.turn() },
+    { id: 'landscape', label: 'Swap width and height', key: 'Shift+R', group: 'Edit', row: 'swap', when: (c) => one(c) && c.nodes[0].type === 'frame' && unlocked(c), run: (c) => c.turn() },
     { id: 'grids', label: 'Layout grid', key: 'Ctrl+Shift+4', group: 'Edit', when: (c) => one(c) && c.nodes[0].type === 'frame' && unlocked(c), run: (c) => c.openBox('grids') },
     { id: 'front', label: 'Bring to front', key: 'Ctrl+]', group: 'Arrange', when: (c) => one(c) && unlocked(c), run: (c) => c.restack('front') },
     { id: 'back', label: 'Send to back', key: 'Ctrl+[', group: 'Arrange', when: (c) => one(c) && unlocked(c), run: (c) => c.restack('back') },
     { id: 'lock', label: 'Lock', key: 'Ctrl+Shift+L', group: 'Layer', when: (c) => any(c) && c.nodes.some((n) => !n.locked), run: (c) => c.lock(true) },
-    { id: 'unlock', label: 'Unlock', key: 'Ctrl+Shift+L', group: 'Layer', row: true, when: (c) => any(c) && c.nodes.every((n) => n.locked), run: (c) => c.lock(false) },
+    { id: 'unlock', label: 'Unlock', key: 'Ctrl+Shift+L', group: 'Layer', row: 'open', when: (c) => any(c) && c.nodes.every((n) => n.locked), run: (c) => c.lock(false) },
     { id: 'hide', label: 'Hide', key: 'Ctrl+Shift+H', group: 'Layer', when: any, run: (c) => c.hide() },
-    { id: 'dimension', label: 'Dimension', key: 'Shift+D', group: 'Constrain', row: true, when: (c) => !!c.con('dims'), run: (c) => c.constrain('dims') },
+    { id: 'dimension', label: 'Dimension', key: 'Shift+D', group: 'Constrain', row: 'dim', when: (c) => !!c.con('dims'), run: (c) => c.constrain('dims') },
     { id: 'con-h', label: 'Make level', key: 'Shift+H', group: 'Constrain', when: (c) => !!c.con('horizontal'), run: (c) => c.constrain('horizontal') },
     { id: 'con-v', label: 'Make upright', key: 'Shift+V', group: 'Constrain', when: (c) => !!c.con('vertical'), run: (c) => c.constrain('vertical') },
     { id: 'con-par', label: 'Make parallel', key: 'Shift+L', group: 'Constrain', when: (c) => !!c.con('parallel'), run: (c) => c.constrain('parallel') },
@@ -74,7 +74,7 @@ export function makeActions() {
     { id: 'con-join', label: 'Join the nearest ends', key: 'Shift+J', group: 'Constrain', when: (c) => !!c.con('join'), run: (c) => c.constrain('join') },
     { id: 'con-fix', label: 'Fix in place', key: 'Shift+F', group: 'Constrain', when: (c) => !!c.con('fix'), run: (c) => c.constrain('fix') },
     { id: 'con-clear', label: 'Remove constraints', key: 'Shift+Delete', group: 'Constrain', danger: true, when: (c) => !!c.con('clear'), run: (c) => c.constrain('clear') },
-    { id: 'union', label: 'Union', key: 'Ctrl+Alt+U', group: 'Combine', row: true, when: (c) => shapes(c), run: (c) => c.combine('union') },
+    { id: 'union', label: 'Union', key: 'Ctrl+Alt+U', group: 'Combine', row: 'union', when: (c) => shapes(c), run: (c) => c.combine('union') },
     { id: 'subtract', label: 'Subtract', key: 'Ctrl+Alt+S', group: 'Combine', when: (c) => shapes(c), run: (c) => c.combine('subtract') },
     { id: 'intersect', label: 'Intersect', key: 'Ctrl+Alt+I', group: 'Combine', when: (c) => shapes(c), run: (c) => c.combine('intersect') },
     { id: 'exclude', label: 'Exclude', key: 'Ctrl+Alt+X', group: 'Combine', when: (c) => shapes(c), run: (c) => c.combine('exclude') },
@@ -91,13 +91,13 @@ export function makeActions() {
     { id: 'page-add', label: 'Add a page', key: 'Ctrl+Alt+P', group: 'Page', when: () => true, run: (c) => c.addPage() },
     { id: 'page-rename', label: 'Rename this page', key: 'Ctrl+Alt+Shift+P', group: 'Page', when: () => true, run: (c) => c.renamePage() },
     { id: 'page-delete', label: 'Delete this page', key: 'Ctrl+Shift+Delete', group: 'Page', danger: true, when: (c) => c.pages() > 1, run: (c) => c.deletePage() },
-    { id: 'zoom-sel', label: 'Zoom to selection', key: 'Shift+2', group: 'View', row: false, when: any, run: (c) => c.zoomSel() },
+    { id: 'zoom-sel', label: 'Zoom to selection', key: 'Shift+2', group: 'View', when: any, run: (c) => c.zoomSel() },
     { id: 'zoom-fit', label: 'Zoom to fit', key: 'Shift+1', group: 'View', when: () => true, run: (c) => c.zoomFit() },
     { id: 'zoom-100', label: 'Zoom to 100%', key: 'Shift+0', group: 'View', when: () => true, run: (c) => c.zoom100() },
     { id: 'layers', label: 'Layers panel', key: 'Alt+1', group: 'View', when: () => true, run: (c) => c.toggleLayers() },
     { id: 'params', label: 'Parameters', key: 'Alt+2', group: 'View', when: () => true, run: (c) => c.toggleParams() },
     { id: 'ask', label: 'Ask for a change', key: '/', group: 'View', when: () => true, run: (c) => c.toggleAsk() },
-    { id: 'delete', label: 'Delete', key: 'Delete', group: 'Edit', row: true, danger: true, when: unlocked, run: (c) => c.remove() },
+    { id: 'delete', label: 'Delete', key: 'Delete', group: 'Edit', row: 'bin', danger: true, when: unlocked, run: (c) => c.remove() },
     { id: 'keys', label: 'Keyboard shortcuts', key: '?', group: 'View', when: () => true, run: (c) => c.showKeys() },
   ];
 }

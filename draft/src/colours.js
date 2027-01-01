@@ -16,3 +16,17 @@ export function readColour(text) {
   const turn = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 }[(p[0].match(/[a-z]+$/) || ['deg'])[0]], h = ((((parseFloat(p[0]) * turn) % 360) + 360) % 360) / 30, sat = clamp(part(p[1], 1), 1), l = clamp(part(p[2], 1), 1); if (![h, sat, l].every(Number.isFinite)) return null;
   const f = (n) => { const k = (n + h) % 12; return 255 * (l - sat * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1))); }; return { color: '#' + [f(0), f(8), f(4)].map(two).join(''), opacity };
 }
+const light = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+/** How well one #rrggbb can be told from another: 1 (not at all) to 21. */
+export const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+/** Below this much contrast a line or a word is lost on what lies behind it. */
+export const LOST = 2;
+/**
+ * A colour that can be read on `behind`: the colour itself when it can; else, for greys, whichever of `inks` stands out most, and for anything
+ * with a hue, that hue taken towards the ink until it can be seen.
+ */
+export function readable(colour, behind, inks) {
+  if (contrast(colour, behind) >= LOST) return colour; const ink = inks.reduce((a, b) => (contrast(b, behind) > contrast(a, behind) ? b : a)), rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), a = rgb(colour), z = rgb(ink);
+  if (Math.max(...a) - Math.min(...a) > 60) for (let k = 0.1; k < 0.95; k += 0.1) { const c = '#' + a.map((v, i) => two(v + (z[i] - v) * k)).join(''); if (contrast(c, behind) >= 3) return c; }
+  return ink;
+}

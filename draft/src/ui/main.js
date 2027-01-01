@@ -17,6 +17,8 @@ import { DEFAULT_STYLE, PT, LINE_HEIGHT, cssFont, segments, smoothStroke, textBo
 import { makeActions, keyOf, keyWords } from './actions.js';
 import { renderLayers } from './layers.js';
 import { icon, el } from './icon.js';
+import { freeArea, lane, moveInto, beside } from './places.js';
+import { readColour, readable, contrast, LOST as HARD } from '../colours.js';
 import { createWork, hasWork, shelfLabel } from './keeping.js';
 import { copyLayers, readClip, pasteShift, CLIP_TYPE } from '../clipboard.js';
 import { exampleDrawing } from '../example.js';
@@ -44,6 +46,10 @@ const cv = $('#cv'), rx = $('#rx'), ry = $('#ry'), cx = cv.getContext('2d'), rxc
 const store = { get: (k, d) => { try { const v = localStorage.getItem('alloy.draft.' + k); return v === null ? d : JSON.parse(v); } catch (_) { return d; } }, set: (k, v) => { try { localStorage.setItem('alloy.draft.' + k, JSON.stringify(v)); } catch (_) {} } };
 /** A screen where cards are sheets with a place of their own, not cards beside the selection. */
 const compact = () => matchMedia('(max-width:899px),(max-height:520px)').matches;
+/** A phone held upright has its tools in a row. Cards are sheets at the bottom under 900 px, and stand at the left of a screen on its side: there an open card takes the place of some bars. */
+const upright = () => matchMedia('(max-width:699px) and (min-height:521px)').matches, lower = () => matchMedia('(max-width:899px) and (min-height:521px)').matches, sheets = () => lower() || matchMedia('(max-height:520px)').matches, coarse = () => matchMedia('(pointer:coarse)').matches;
+/** Put the keyboard in a field. On a touch screen that would bring up the keys over the drawing unasked, so there the field is only shown. */
+const enter = (f) => { if (coarse()) { f.scrollIntoView?.({ block: 'nearest' }); return; } f.focus(); if (f.select) f.select(); };
 const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform || navigator.userAgent || '');
 
 const S = {
@@ -152,22 +158,30 @@ const sbox = (b) => { const [x0, y0] = toScreen(S.cam, [b.x0, b.y0]), [x1, y1] =
 const soloed = (n) => { if (!S.solo || n.id === S.solo) return true; for (let p = at(n.id)?.parent; p; p = at(p.id)?.parent) if (p.id === S.solo) return true; for (let p = at(S.solo)?.parent; p; p = at(p.id)?.parent) if (p.id === n.id) return true; return false; };
 const visibleNode = (n) => { const f = at(n.id); return !!f && !f.hidden && soloed(n); };
 let labels = []; // frame name labels on screen, in world boxes, for picking
-let grounds = []; // filled areas drawn so far this frame, for ink() to look under what it draws
-const bright = (hex) => (0.2126 * parseInt(hex.slice(1, 3), 16) + 0.7152 * parseInt(hex.slice(3, 5), 16) + 0.0722 * parseInt(hex.slice(5, 7), 16)) / 255;
+let grounds = []; // filled areas drawn so far this frame, to look under what is drawn next: { b, color, own } (own: shown in the colour it has)
+let swapped = false; // whether an area drawn this frame has another colour than its own
+let adapted = new Set(); // the layers that do
+const HEX = /^#[0-9a-f]{6}$/i, clear = new Map(); // colours that can be read on the bare canvas, by theme and colour
+const bare = () => (colours.light ? '#ffffff' : colours.ground), least = () => (colours.light ? 1.12 : HARD); // pale lines on a light page are meant; a dark one on a dark page was drawn for paper
+const reads = (c) => { const k = bare() + c; let is = clear.get(k); if (is === undefined) { is = !HEX.test(c) || contrast(c, bare()) >= least(); clear.set(k, is); } return is; };
+/** The area behind the middle of a layer. */
+const behind = (n) => { const b = boxAt(n), x = (b.x0 + b.x1) / 2, y = (b.y0 + b.y1) / 2; for (let i = grounds.length - 1; i >= 0; i--) { const g = grounds[i]; if (x >= g.b.x0 && x <= g.b.x1 && y >= g.b.y0 && y <= g.b.y1) return g; } return { color: bare(), own: false }; };
 /**
- * The colour to draw on the canvas. Near-black ink, which new text and drawings from CAD start in, cannot be read on the dark canvas, so there
- * it is shown in the theme's own ink, unless something light lies under it. The drawing and every export keep the colour as it is.
+ * The colour to draw on the canvas. Ink from paper or CAD, near-black or white, can be lost on the page of a dark or a light theme: there it is
+ * shown in a colour that can be read, unless the drawing itself put something under it. The drawing and every export keep the colour as it is.
  */
-function onCanvas(colour, n) {
-  if (colours.light || bright(colour) > 0.16 || !/^#[0-9a-f]{6}$/i.test(colours.inkHex)) return colour; const b = boxAt(n), x = (b.x0 + b.x1) / 2, y = (b.y0 + b.y1) / 2;
-  for (let i = grounds.length - 1; i >= 0; i--) { const g = grounds[i]; if (x >= g.b.x0 && x <= g.b.x1 && y >= g.b.y0 && y <= g.b.y1) return bright(g.color) > 0.3 ? colour : colours.inkHex; }
-  return colours.inkHex;
+function onCanvas(colour, n) { if (reads(colour) && !swapped) return colour; const g = behind(n); if (g.own || !HEX.test(g.color)) return colour; const c = readable(colour, g.color, [colours.inkHex, colours.ground].filter((q) => HEX.test(q)), least()); if (c !== colour) adapted.add(n.id); return c; }
+/** A filled shape's two colours. Its line shows it well enough when the fill cannot, and the other way round. */
+function coloursOf(n) {
+  const filled = !!n.fill && (n.type !== 'path' || n.closed), solid = filled && n.fill.opacity > 0.5, fill = filled ? (n.stroke || colours.light ? n.fill.color : onCanvas(n.fill.color, n)) : null;
+  const stroke = n.stroke ? (solid && !reads(n.stroke.color) && contrast(fill, behind(n).color) >= least() ? n.stroke.color : onCanvas(n.stroke.color, n)) : null;
+  if (solid) { const own = fill === n.fill.color; if (!own) swapped = true; grounds.push({ b: boxAt(n), color: fill, own }); } return { fill, stroke };
 }
 
 function drawNow() {
   if (!colours) readColours(); if (S.want) { const r = tryAct(S.doc, S.want); S.preview = r.ok ? r.doc : null; S.want = null; }
   S.view = size(cv, cx); const { w, h } = S.view, c = S.cam, g = S.doc.grid, ink = colours.ink;
-  cx.clearRect(0, 0, w, h); grounds = [];
+  cx.clearRect(0, 0, w, h); grounds = []; swapped = false; adapted = new Set();
   const line = (axis, pos, a = 0, b = axis === 'x' ? h : w) => { cx.beginPath(); if (axis === 'x') { cx.moveTo(crisp(pos), a); cx.lineTo(crisp(pos), b); } else { cx.moveTo(a, crisp(pos)); cx.lineTo(b, crisp(pos)); } cx.stroke(); };
   if (g.show) for (const axis of ['x', 'y']) for (const l of gridLines(c, axis, axis === 'x' ? w : h, g.size, { every: g.every }).lines) { cx.strokeStyle = `rgba(${ink},${l.major ? 0.13 : 0.055})`; cx.lineWidth = 1; line(axis, l.at); }
   if (showPixelGrid(c, unit())) { cx.strokeStyle = `rgba(${ink},0.07)`; cx.lineWidth = 1; for (const axis of ['x', 'y']) for (const l of gridLines(c, axis, axis === 'x' ? w : h, UNITS.px, { every: 1, minPx: 1 }).lines) line(axis, l.at); }
@@ -179,7 +193,7 @@ function drawNow() {
     if (n.hidden || (S.shift && !lifting && S.shift.ids.has(n.id))) return; if (!alone) { if (n.id === S.solo) alone = true; else if (!holds.has(n.id)) return; }
     if (n.type === 'frame') {
       const b = sbox(boxAt(n)), ww = b.x1 - b.x0, hh = b.y1 - b.y0;
-      cx.fillStyle = n.fill ? rgba(n.fill.color, n.fill.opacity) : colours.light ? 'rgba(255,255,255,0.92)' : `rgba(${ink},0.045)`; cx.fillRect(b.x0, b.y0, ww, hh); if (n.fill && n.fill.opacity > 0.5) grounds.push({ b: boxAt(n), color: n.fill.color });
+      cx.fillStyle = n.fill ? rgba(n.fill.color, n.fill.opacity) : colours.light ? 'rgba(255,255,255,0.92)' : `rgba(${ink},0.045)`; cx.fillRect(b.x0, b.y0, ww, hh); if (n.fill && n.fill.opacity > 0.5) grounds.push({ b: boxAt(n), color: n.fill.color, own: true });
       cx.strokeStyle = `rgba(${ink},${depth ? 0.22 : 0.3})`; cx.lineWidth = 1; cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(ww), Math.round(hh));
       for (const lg of n.grids || []) drawLayoutGrid(n, lg, b);
       if (depth === 0 || S.scope) { const t = n.name + (n.locked ? ' · locked' : ''); cx.fillStyle = S.sel.has(n.id) ? colours.acc : `rgba(${ink},0.62)`; const tw = Math.min(cx.measureText(t).width, Math.max(ww, 24)); cx.save(); cx.beginPath(); cx.rect(b.x0, b.y0 - 18, Math.max(ww, 24), 16); cx.clip(); cx.fillText(t, b.x0, b.y0 - 6); cx.restore();
@@ -221,7 +235,7 @@ function drawNow() {
   if (S.drag && S.drag.kind === 'marquee') { const b = sbox(S.drag.box); cx.fillStyle = `rgba(${colours.accRgb},0.08)`; cx.strokeStyle = colours.acc; cx.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(b.x1 - b.x0), Math.round(b.y1 - b.y0)); }
   if (S.drag && S.drag.kind === 'draw' && S.drag.box && S.drag.shape !== 'ellipse') { const b = sbox(S.drag.box); cx.strokeStyle = colours.acc; cx.lineWidth = 1.5; cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(b.x1 - b.x0), Math.round(b.y1 - b.y0)); }
   drawRuler(rx, rxc, 'x'); drawRuler(ry, ryc, 'y');
-  $('#zoomv').textContent = zoomPercent(c); placeRow();
+  $('#zoomv').textContent = zoomPercent(c); placeRow(); if (!$('#boxcard').hidden) paintShown();
 }
 const rgba = (hex, a = 1) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
 /** A shape's outline as a Path2D in millimetres (draw it under worldOn()). */
@@ -237,9 +251,9 @@ const worldOn = () => { const c = S.cam, k = S.dpr; cx.setTransform(k * c.z, 0, 
 const screenOn = () => cx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
 function drawShape(n) {
   if (n.type === 'text') { drawText(n); return; }
-  const p = pathOf(n); cx.save(); worldOn();
-  if (n.fill && (n.type !== 'path' || n.closed)) { cx.fillStyle = rgba(onCanvas(n.fill.color, n), n.fill.opacity); cx.fill(p, 'evenodd'); if (!colours.light && n.fill.opacity > 0.5) grounds.push({ b: boxAt(n), color: n.fill.color }); }
-  if (n.stroke) { const st = n.stroke; cx.strokeStyle = rgba(onCanvas(st.color, n), st.opacity); cx.lineWidth = Math.max(st.width, 0.8 / S.cam.z); cx.lineCap = st.cap; cx.lineJoin = st.join; cx.setLineDash(st.dash || []); cx.stroke(p); }
+  const p = pathOf(n), as = coloursOf(n); cx.save(); worldOn();
+  if (as.fill) { cx.fillStyle = rgba(as.fill, n.fill.opacity); cx.fill(p, 'evenodd'); }
+  if (n.stroke) { const st = n.stroke; cx.strokeStyle = rgba(as.stroke, st.opacity); cx.lineWidth = Math.max(st.width, 0.8 / S.cam.z); cx.lineCap = st.cap; cx.lineJoin = st.join; cx.setLineDash(st.dash || []); cx.stroke(p); }
   cx.restore();
 }
 let mctx = null;
@@ -347,11 +361,13 @@ function paintChrome() {
   if (document.activeElement !== $('#gevery')) $('#gevery').value = String(g.every);
   $('#undo').disabled = !H.canUndo() && !S.pen; $('#redo').disabled = !H.canRedo();
   for (const b of document.querySelectorAll('[data-tool]')) { const on = b.dataset.tool === S.tool; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.classList.toggle('kept', on && S.keepTool); }
+  { const own = $(`#tbar [data-tool=${S.tool}]`), more = upright() && own.classList.contains('more'), t = $('#toolsb'); t.classList.toggle('on', more); t.classList.toggle('kept', more && S.keepTool); t.setAttribute('aria-pressed', String(more)); t.querySelector('use').setAttribute('href', more ? own.querySelector('use').getAttribute('href') : '#i-more'); t.querySelector('span').textContent = more ? own.querySelector('span').textContent : 'More'; } // on a phone the last tool stands for those it holds
+  for (const [id, on] of [['#set', !$('#sheet').hidden], ['#askb', !$('#ask').hidden]]) { $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', String(on)); } $('#pn').setAttribute('aria-expanded', String(!$('#files').hidden));
   $('#layersb').classList.toggle('on', S.layers); $('#layersb').setAttribute('aria-pressed', String(S.layers)); $('#layers').hidden = !S.layers;
   if (S.layers) renderLayers($('#ltree'), { page: real(), sel: S.sel, solo: S.solo, tagRgb: (t) => TAG_RGB[t], on: layerHandlers });
   $('#scope').hidden = !S.scope; if (S.scope && at(S.scope)) $('#scope-name').textContent = at(S.scope).node.name;
   if (S.guide) paintGuide(); if (!$('#boxcard').hidden) paintBox(); if (!$('#dpop').hidden) paintDim(); $('#params').hidden = !S.params; $('#paramsb').classList.toggle('on', !!S.params); $('#paramsb').setAttribute('aria-pressed', String(!!S.params)); if (S.params) paintParams();
-  paintStart(); paintRow();
+  paintStart(); arrange(); paintRow();
 }
 /** The first card: only in a drawing with nothing in it, until a tool is picked or anything is there. */
 function paintStart() { $('#start').hidden = S.loading || S.started || S.tool !== 'select' || !!S.pen || hasWork(S.doc); }
@@ -367,13 +383,33 @@ const layerHandlers = {
   rename(id, name) { change([{ op: 'rename_node', page: S.page, id, name }], { quiet: true }); },
   move(id, parent, index) { change([{ op: 'reorder_node', page: S.page, id, parent, index }], { quiet: true }); blip(820); },
 };
-/** On a small screen the cards share one place, so opening one closes the others. */
+/** The side of the screen each card stands at. */
+const DOCKS = { '#files': 'left', '#layers': 'left', '#sheet': 'right', '#params': 'right', '#boxcard': 'right' };
+/** One card at a time at the right-hand side, and on a small screen one in all: opening a card closes the one in its place. */
 function onlyCard(keepOpen) {
-  if (!compact()) return; for (const id of ['#sheet', '#files', '#boxcard', '#gpop', '#dpop']) if (id !== keepOpen) $(id).hidden = true;
-  if (keepOpen !== '#layers' && S.layers) { S.layers = false; $('#layers').hidden = true; } if (keepOpen !== '#params' && S.params) { S.params = false; $('#params').hidden = true; } if (keepOpen !== '#dpop') S.dimSel = null; if (keepOpen !== '#gpop') S.guide = null;
+  const all = compact(), side = DOCKS[keepOpen], goes = (id) => id !== keepOpen && (all || (side === 'right' && DOCKS[id] === 'right') || (side && !DOCKS[id])); for (const id of ['#sheet', '#files', '#boxcard', '#gpop', '#dpop']) if (goes(id)) $(id).hidden = true;
+  if (S.layers && goes('#layers')) { S.layers = false; $('#layers').hidden = true; } if (S.params && goes('#params')) { S.params = false; $('#params').hidden = true; } if (goes('#dpop')) S.dimSel = null; if (goes('#gpop')) S.guide = null; arrange();
 }
-/** Put a card at a place on the screen, whole; on a small screen it is a sheet and has its place already. */
-function placeCard(card, x, y) { if (compact() && card.id === 'boxcard') { card.style.left = card.style.top = ''; return; } card.style.left = Math.max(8, Math.min(x, innerWidth - card.offsetWidth - 8)) + 'px'; card.style.top = Math.max(8, Math.min(y, innerHeight - card.offsetHeight - 8)) + 'px'; }
+/** The part of the window the bars and, unless told otherwise, the open cards leave for the drawing. */
+function freeNow(cards = true) {
+  const c = cv.getBoundingClientRect(), at = { left: [], top: [], right: [], bottom: [] }, up = upright(), low = lower(), flat = sheets(), put = (side, q) => { if (!$(q).hidden) at[side].push($(q).getBoundingClientRect()); }, open = flat && document.body.classList.contains('sheet');
+  put('top', '#hr'); if (!up || !open) put(up ? 'bottom' : 'right', '#tbar'); if (low || !open) put('bottom', '#bot'); if (cards) for (const [q, side] of Object.entries(DOCKS)) put(low ? 'bottom' : flat ? 'left' : side, q); if (cards && flat) for (const q of ['#gpop', '#dpop']) put(low ? 'bottom' : 'left', q);
+  return freeArea({ left: c.left, top: c.top, right: innerWidth, bottom: innerHeight }, at);
+}
+/** After a card opens or closes: the bars it stands in place of give way, and the notes, the Ask bar and the first card keep to the lane that is left. */
+function arrange() {
+  const b = document.body; b.classList.toggle('sheet', sheets() && [...Object.keys(DOCKS), '#gpop', '#dpop'].some((q) => !$(q).hidden));
+  const l = upright() ? null : lane(freeNow(), innerWidth, { want: sheets() ? Infinity : 420 }); for (const k of ['left', 'right']) b.style.setProperty(k === 'left' ? '--l0' : '--l1', l ? Math.round(l[k]) + 'px' : '');
+}
+/** Put the small card of a guide or a dimension at a place on the screen, whole and clear of the bars; on a small screen it is a sheet and has its place already. */
+function placeCard(card, x, y) { if (sheets()) { card.style.left = card.style.top = ''; return; } const f = freeNow(), w = card.offsetWidth, h = card.offsetHeight; card.style.left = Math.max(f.left + 8, Math.min(x, f.right - w - 8)) + 'px'; card.style.top = Math.max(f.top + 8, Math.min(y, f.bottom - h - 8)) + 'px'; }
+/** The selection on the screen, in pixels of the window. */
+const selOnScreen = () => { const b = sbox(selBox()), c = cv.getBoundingClientRect(); return { left: b.x0 + c.left, top: b.y0 + c.top, right: b.x1 + c.left, bottom: b.y1 + c.top }; };
+/** Open a card with `show`, and bring what is picked out from under it if it was between the bars before. */
+function openBeside(show) {
+  const seen = S.sel.size > 0 && (() => { const m = moveInto(selOnScreen(), freeNow(false), 0); return !!m && !m.dx && !m.dy; })(); show(); if (!seen) return;
+  const m = moveInto(selOnScreen(), freeNow()); if (!m) S.cam = fitFree(selBox(), 24); else if (m.dx || m.dy) S.cam = pan(S.cam, m.dx, m.dy); else return; viewChanged();
+}
 
 // ───────── the row of choices beside the selection, and the menu at the cursor (both read from ACTIONS)
 function ctx() {
@@ -414,32 +450,62 @@ function runAction(id) { const a = ACTIONS.find((x) => x.id === id), c = ctx(); 
 function paintRow() {
   const row = $('#selrow'), c = ctx(), acts = S.sel.size && !(S.drag && ['move', 'resize'].includes(S.drag.kind)) ? ACTIONS.filter((a) => a.row && a.when(c)) : [];
   row.textContent = ''; row.hidden = !acts.length; if (!acts.length) return;
-  for (const a of acts) { const b = el('button', 'chip mono' + (a.danger ? ' danger' : ''), a.label, { type: 'button', title: `${a.label} (${keyWords(a.key, MAC)})` }); b.dataset.action = a.id; row.append(b); }
+  const strip = el('div', 'strip'); row.append(strip); strip.addEventListener('scroll', () => fade(strip));
+  for (const a of acts) { const b = el('button', 'ib' + (a.danger ? ' danger' : ''), icon(a.row), { type: 'button', 'aria-label': a.label, title: `${a.label} (${keyWords(a.key, MAC)})` }); b.dataset.action = a.id; strip.append(b); }
   const more = el('button', 'ib', icon('more'), { type: 'button', 'aria-label': 'More choices', title: 'More choices', 'aria-haspopup': 'menu' }); more.dataset.action = 'more'; row.append(more);
   placeRow();
 }
+/** The choices that do not fit are scrolled to: the side where there are more fades. */
+const fade = (s) => { const over = s.scrollWidth - s.clientWidth; s.classList.toggle('fl', over > 1 && s.scrollLeft > 1); s.classList.toggle('fr', over > 1 && s.scrollLeft < over - 1); };
 function placeRow() {
-  const row = $('#selrow'); if (row.hidden || !S.sel.size) return; const b = sbox(selBox()), r = cv.getBoundingClientRect(), rr = row.getBoundingClientRect(), top = $('#hr').getBoundingClientRect().bottom + 8, low = $('#bot').getBoundingClientRect().top - rr.height - 8;
-  let x = r.left + (b.x0 + b.x1) / 2 - rr.width / 2, y = r.top + b.y0 - rr.height - 26;
-  if (y < top) y = r.top + b.y1 + 34; x = Math.max(8, Math.min(x, innerWidth - rr.width - 8)); y = Math.max(top, Math.min(y, low));
-  row.style.left = x + 'px'; row.style.top = y + 'px';
+  const row = $('#selrow'); if (row.hidden || !S.sel.size) return; const f = freeNow(), c = cv.getBoundingClientRect(); row.style.maxWidth = f.right - f.left - 16 + 'px'; const r = row.getBoundingClientRect();
+  const lies = [...dimHits.map(({ box: q }) => ({ left: q.x0 + c.left, top: q.y0 + c.top, right: q.x1 + c.left, bottom: q.y1 + c.top })), ...['#note', '#scope', '#ask', '#dpop', '#gpop'].filter((q) => !$(q).hidden).map((q) => $(q).getBoundingClientRect())];
+  const p = beside(selOnScreen(), { w: r.width, h: r.height }, f, lies); row.style.left = Math.round(p.x) + 'px'; row.style.top = Math.round(p.y) + 'px'; fade(row.firstChild);
 }
 // ── menus: one way to make them, with the arrow keys, Home and End, and the key each item has
-let menuFrom = null;
+let menuFrom = null, keyed = false; // keyed: the last thing pressed was a key, so a menu starts with its first item marked
+/** A finger held down has done its work when a menu or a name appears: the click that may follow when it lifts is not a press on what is under it then. */
+let spent = 0;
+const isSpent = (e) => e.detail > 0 && performance.now() < spent;
+document.addEventListener('pointerdown', () => { spent = 0; keyed = false; }); for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, () => { if (spent === Infinity) spent = performance.now() + 700; });
+/** A finger has no pointer to rest on a button: held there, it reads the button's name. */
+let naming = 0; const says = el('div', 'glass', null, { id: 'says', role: 'status', hidden: '' }); document.body.append(says); const hush = () => { clearTimeout(naming); says.hidden = true; };
+document.addEventListener('pointerdown', (e) => {
+  hush(); const b = e.pointerType === 'touch' && e.target.closest && e.target.closest('.ib,.lb'), name = b && b.getAttribute('aria-label'); if (!name || b.matches('.top0 .ib') || (upright() && b.closest('#tbar'))) return;
+  naming = setTimeout(() => { spent = Infinity; says.textContent = name; says.hidden = false; const r = b.getBoundingClientRect(), w = says.offsetWidth, h = says.offsetHeight; says.style.left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8)) + 'px'; says.style.top = (r.top > h + 16 ? r.top - h - 8 : r.bottom + 8) + 'px'; }, 450);
+});
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, hush); document.addEventListener('scroll', hush, true);
 function openMenu(id, place) {
-  closeMenus(); menuFrom = document.activeElement; const m = el('div', 'menu glass', null, { role: 'menu' }); m.id = id;
-  const item = (label, key, run, o = {}) => { const b = el('button', (o.danger ? 'danger' : '') + (o.on ? ' on' : ''), [el('span', '', label), el('kbd', '', key ? keyWords(key, MAC) : '')], { type: 'button', role: o.on === undefined ? 'menuitem' : 'menuitemradio', 'aria-checked': o.on }); if (o.data) Object.assign(b.dataset, o.data); if (run) b.addEventListener('click', () => { closeMenus(); run(); }); m.append(b); return b; };
+  closeMenus(); menuFrom = document.activeElement; const m = el('div', 'menu glass', null, { role: 'menu', tabindex: -1 }); m.id = id; let into = m;
+  const item = (label, key, run, o = {}) => { const b = el('button', (o.danger ? 'danger' : '') + (o.on ? ' on' : ''), [el('span', o.icon ? 'pic' : '', o.icon ? [icon(o.icon), label] : label), el('kbd', '', key ? keyWords(key, MAC) : '')], { type: 'button', role: o.on === undefined ? 'menuitem' : 'menuitemradio', 'aria-checked': o.on }); if (o.data) Object.assign(b.dataset, o.data); if (run) b.addEventListener('click', (e) => { if (isSpent(e)) return; closeMenus(); run(); }); into.append(b); return b; };
   const space = () => { if (m.childElementCount) m.append(el('div', 'msep')); };
-  m.addEventListener('keydown', (e) => { const all = [...m.querySelectorAll('button')], i = all.indexOf(document.activeElement), to = { ArrowDown: i + 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowLeft: i - 1, Home: 0, End: all.length - 1 }[e.key]; if (to === undefined) { if (e.key === 'Tab') closeMenus(); return; } e.preventDefault(); e.stopPropagation(); all[(to + all.length) % all.length].focus(); });
-  return { m, item, space, show() { document.body.append(m); const r = m.getBoundingClientRect(), [x, y] = place(r); m.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px'; m.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px'; m.querySelector('button')?.focus(); S.menuAt = performance.now(); blip(740); } };
+  const put = () => { const r = m.getBoundingClientRect(), [x, y] = place(r); m.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px'; m.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px'; };
+  /** Items behind one name; one such part is open at a time. */
+  const fold = (name, fill) => {
+    const box = el('div', 'mbox', null, { role: 'group', 'aria-label': name }), head = el('button', 'fold', [el('span', '', name), icon('right', 's')], { type: 'button', role: 'menuitem', 'aria-expanded': 'false' }); box.hidden = true;
+    head.addEventListener('click', (e) => { if (isSpent(e)) return; const on = box.hidden; for (const q of m.querySelectorAll('.fold')) q.setAttribute('aria-expanded', String(on && q === head)); for (const q of m.querySelectorAll('.mbox')) q.hidden = !(on && q === box); put(); blip(700); }); m.append(head, box); into = box; fill(); into = m;
+  };
+  m.addEventListener('keydown', (e) => {
+    const all = [...m.querySelectorAll('button')].filter((b) => !b.closest('.mbox')?.hidden), i = all.indexOf(document.activeElement), on = all[i], open = on?.classList.contains('fold') && on.getAttribute('aria-expanded') === 'true';
+    if (on?.classList.contains('fold') && e.key === (open ? 'ArrowLeft' : 'ArrowRight')) { e.preventDefault(); e.stopPropagation(); on.click(); return; }
+    const to = { ArrowDown: i + 1, ArrowRight: i + 1, ArrowUp: Math.max(i, 0) - 1, ArrowLeft: Math.max(i, 0) - 1, Home: 0, End: all.length - 1 }[e.key]; if (to === undefined) { if (e.key === 'Tab') closeMenus(); return; } e.preventDefault(); e.stopPropagation(); all[(to + all.length) % all.length].focus();
+  });
+  return { m, item, space, fold, show() { document.body.append(m); put(); (keyed ? m.querySelector('button') : m)?.focus(); S.menuAt = performance.now(); blip(740); } };
 }
+/** Everything that can be done here. What is used most stands open, what comes in sets is behind the name of its set. */
 function cursorMenu(where) {
-  const c = ctx(), { m, item, space, show } = openMenu('cmenu', () => where), groups = S.sel.size ? ['Edit', 'Turn', 'Constrain', 'Combine', 'Align', 'Arrange', 'Layer', 'Select', 'View'] : ['Edit', 'Tools', 'Select', 'View'];
-  for (const gname of groups) { const acts = ACTIONS.filter((a) => a.group === gname && a.when(c) && a.id !== 'keys'); if (!acts.length) continue; space(); for (const a of acts) item(a.label, a.key, null, { danger: a.danger, data: { action: a.id } }); }
-  if (S.sel.size) { const sub = el('div', 'mtags', null, { role: 'group', 'aria-label': 'Colour tag' }); for (const t of [null, ...TAGS]) { const dot = el('i'), b = el('button', '', dot, { type: 'button', title: t ? `Tag ${t}` : 'No tag', 'aria-label': t ? `Tag ${t}` : 'No tag' }); b.dataset.tag = t || ''; dot.style.background = t ? `rgb(${TAG_RGB[t]})` : 'transparent'; sub.append(b); } m.append(sub); }
+  const c = ctx(), { m, item, space, fold, show } = openMenu('cmenu', () => where), some = S.sel.size > 0, can = ACTIONS.filter((a) => a.when(c) && a.id !== 'keys'), add = (acts) => { for (const a of acts) item(a.label, a.key, null, { danger: a.danger, data: { action: a.id } }); }, part = (acts) => { if (acts.length) { space(); add(acts); } }, of = (g) => can.filter((a) => a.group === g && a.id !== 'delete');
+  part(of('Edit')); const sets = (some ? ['Turn', 'Align', 'Combine', 'Constrain', 'Arrange'] : ['Tools']).filter((g) => of(g).length); if (sets.length) space(); for (const g of sets) fold(g, () => add(of(g)));
+  part(some ? [...of('Layer'), ...can.filter((a) => a.id === 'enter' || a.id === 'zoom-sel')] : of('Select')); part(some ? can.filter((a) => a.id === 'delete') : of('View'));
+  if (some) { const sub = el('div', 'mtags', null, { role: 'group', 'aria-label': 'Colour tag' }); for (const t of [null, ...TAGS]) { const dot = el('i'), b = el('button', '', dot, { type: 'button', title: t ? `Tag ${t}` : 'No tag', 'aria-label': t ? `Tag ${t}` : 'No tag' }); b.dataset.tag = t || ''; dot.style.background = t ? `rgb(${TAG_RGB[t]})` : 'transparent'; sub.append(b); } m.append(sub); }
   show();
 }
-function closeMenus(back = false) { for (const id of ['#zmenu', '#cmenu', '#pmenu']) { const z = $(id); if (z) { z.remove(); if (back && menuFrom && menuFrom.isConnected) menuFrom.focus(); } } menuFrom = null; }
+/** The tools a phone has no room for, behind the last one of its row. */
+function toolsMenu() {
+  const b = $('#toolsb').getBoundingClientRect(), { item, show } = openMenu('tmenu', (r) => [b.right - r.width, b.top - r.height - 12]), narrow = matchMedia('(max-width:339px)').matches;
+  for (const t of document.querySelectorAll('#tbar [data-tool]')) if (t.classList.contains('more') || (narrow && t.classList.contains('tight'))) item(t.querySelector('span').textContent, '', null, { on: t.dataset.tool === S.tool, icon: t.querySelector('use').getAttribute('href').slice(3), data: { tool: t.dataset.tool } }); show();
+}
+function closeMenus(back = false) { for (const id of ['#zmenu', '#cmenu', '#pmenu', '#tmenu']) { const z = $(id); if (z) { z.remove(); if (back && menuFrom && menuFrom.isConnected) menuFrom.focus(); } } menuFrom = null; }
 function showKeys() {
   const k = $('#keys'), list = $('#keylist'); list.textContent = ''; const row = (l, key) => list.append(el('div', 'krow', [el('span', '', l), el('kbd', '', keyWords(key, MAC))]));
   for (const g of [...new Set(ACTIONS.map((a) => a.group))]) { list.append(el('h3', 'mono', g)); for (const a of ACTIONS) if (a.group === g) row(a.label, a.key); }
@@ -457,7 +523,7 @@ function deletePage() {
   question({ title: `Delete ${p.name}?`, text: `${n === 1 ? 'The layer' : `The ${n} layers`} on it ${n === 1 ? 'goes' : 'go'} too. Undo brings the page back.`, buttons: [{ label: 'Cancel', quiet: true }, { label: 'Delete', danger: true, run: go }] });
 }
 function pageMenu() {
-  const b = $('#pageb').getBoundingClientRect(), { item, space, show } = openMenu('pmenu', (r) => [b.left + b.width / 2 - r.width / 2, b.top - r.height - 8]), c = ctx();
+  const b = $('#pageb').getBoundingClientRect(), { item, space, show } = openMenu('pmenu', (r) => [b.left + b.width / 2 - r.width / 2, b.top - r.height - 12]), c = ctx();
   if (S.doc.pages.length > 1) for (const p of S.doc.pages) item(p.name, '', () => { goPage(p.id); viewChanged(); paintChrome(); }, { on: p.id === S.page });
   space(); for (const a of ACTIONS) if (a.group === 'Page' && a.when(c)) item(a.label, a.key, null, { danger: a.danger, data: { action: a.id } }); show();
 }
@@ -494,7 +560,7 @@ function remember(sizeOrPreset) { S.recent = [sizeOrPreset, ...S.recent.filter((
 // ───────── the guide card
 function openGuide(id, where) {
   S.guide = id; const pop = $('#gpop'); pop.hidden = false; paintGuide();
-  onlyCard('#gpop'); placeCard(pop, where[0] + 12, where[1] + 12); $('#gp-pos').focus(); $('#gp-pos').select(); draw();
+  onlyCard('#gpop'); placeCard(pop, where[0] + 12, where[1] + 12); enter($('#gp-pos')); draw();
 }
 function paintGuide() {
   const g = page().guides.find((q) => q.id === S.guide); if (!g) return closeGuide();
@@ -502,7 +568,7 @@ function paintGuide() {
   if (document.activeElement !== $('#gp-pos')) $('#gp-pos').value = fmt(g.pos);
   $('#gp-lock').textContent = g.locked ? 'Unlock' : 'Lock'; $('#gp-del').disabled = !!g.locked; $('#gp-pos').disabled = !!g.locked;
 }
-function closeGuide() { S.guide = null; if ($('#gpop').contains(document.activeElement)) document.activeElement.blur(); $('#gpop').hidden = true; $('#gp-err').hidden = true; $('#gp-pos').classList.remove('bad'); draw(); }
+function closeGuide() { S.guide = null; if ($('#gpop').contains(document.activeElement)) document.activeElement.blur(); $('#gpop').hidden = true; $('#gp-err').hidden = true; $('#gp-pos').classList.remove('bad'); arrange(); draw(); }
 function setGuideFromField() {
   const g = page().guides.find((q) => q.id === S.guide); if (!g) return;
   const r = parseLength($('#gp-pos').value, unit());
@@ -512,10 +578,11 @@ function setGuideFromField() {
 
 // ───────── the position and size card (and a frame's preset and layout grid)
 function openBox(focus = 'w') {
-  if (S.sel.size !== 1) return; const card = $('#boxcard'); card.hidden = false; paintBox();
-  const b = S.sizeLabel || sbox(selBox()), r = cv.getBoundingClientRect(); onlyCard('#boxcard'); placeCard(card, r.left + b.x0, r.top + b.y1 + 8);
-  const f = focus === 'grids' ? $('#bx-gkind') : focus === 'off' ? $('#bx-offby') : focus === 'fil' ? $('#bx-filr') : focus === 'turn' ? $('#bx-turnby') : $('#bx-' + focus); if (f) { f.focus(); if (f.select) f.select(); }
+  if (S.sel.size !== 1) return; openBeside(() => { $('#boxcard').hidden = false; paintBox(); onlyCard('#boxcard'); paintChrome(); });
+  const f = focus === 'grids' ? $('#bx-gkind') : focus === 'off' ? $('#bx-offby') : focus === 'fil' ? $('#bx-filr') : focus === 'turn' ? $('#bx-turnby') : focus === 'fill' ? $(selNodes()[0].fill ? '#bx-fillhex' : '#bx-fillon') : $('#bx-' + focus); if (f) enter(f);
 }
+/** Says so when the picked layer is drawn in another colour than the one the card names. */
+function paintShown() { const is = S.sel.size === 1 && adapted.has([...S.sel][0]), q = $('#bx-shown'); if (is) $('#bx-shown-t').textContent = colours.light ? 'Shown darker here' : 'Shown lighter here'; if (q.hidden === is) { q.hidden = !is; if (!is) { $('#tip-shown').hidden = true; q.querySelector('button').setAttribute('aria-expanded', 'false'); } } }
 function paintBox() {
   const n = selNodes()[0]; if (!n || S.sel.size !== 1) { $('#boxcard').hidden = true; return; }
   const b = boxOf(n), locked = canvasLocked(n.id);
@@ -532,10 +599,11 @@ function paintBox() {
   // fill and stroke (a frame takes a fill only), corners for a rectangle, letters for text
   const shape = KINDS.includes(n.type), st = $('#bx-style'); st.hidden = n.type === 'group';
   const set = (id, v) => { const f = $(id); if (document.activeElement !== f) f.value = v; };
-  $('#bx-fillon').textContent = n.fill ? 'None' : 'Add'; $('#bx-fill').disabled = $('#bx-fillop').disabled = !n.fill || locked; $('#bx-fillon').disabled = locked || n.type === 'text';
-  set('#bx-fill', n.fill ? n.fill.color : '#c9ced4'); set('#bx-fillop', n.fill ? String(Math.round(n.fill.opacity * 100)) : '');
-  $('#bx-strokerow').hidden = !shape || n.type === 'text'; $('#bx-strokeon').textContent = n.stroke ? 'None' : 'Add'; $('#bx-stroke').disabled = $('#bx-sw').disabled = !n.stroke || locked; $('#bx-strokeon').disabled = locked;
-  set('#bx-stroke', n.stroke ? n.stroke.color : '#5b6570'); set('#bx-sw', n.stroke ? fmt(n.stroke.width) : '');
+  for (const [k, has, no] of [['fill', n.fill, n.type === 'text'], ['stroke', n.stroke, false]]) { // what it has, its colour in words, and one button that takes it off or puts it on
+    const b = $(`#bx-${k}on`), say = has ? `Remove the ${k}` : `Add a ${k}`; $(`#bx-${k}hue`).hidden = $(`#bx-${k}pc`).hidden = !has; b.hidden = no; b.disabled = locked; b.setAttribute('aria-label', say); b.title = say; b.querySelector('use').setAttribute('href', has ? '#i-x' : '#i-plus');
+    for (const q of [`#bx-${k}`, `#bx-${k}hex`, k === 'fill' ? '#bx-fillop' : '#bx-sw']) $(q).disabled = !has || locked; if (has) { set(`#bx-${k}`, has.color); set(`#bx-${k}hex`, has.color.toUpperCase()); $(`#bx-${k}hex`).classList.remove('bad'); }
+  }
+  set('#bx-fillop', n.fill ? String(Math.round(n.fill.opacity * 100)) : ''); $('#bx-strokerow').hidden = !shape || n.type === 'text'; set('#bx-sw', n.stroke ? fmt(n.stroke.width) : '');
   $('#bx-radrow').hidden = n.type !== 'rect'; set('#bx-rad', fmt(n.radius || 0, false)); $('#bx-rad').disabled = locked;
   $('#bx-text').hidden = n.type !== 'text';
   $('#bx-off').hidden = !['rect', 'ellipse', 'path'].includes(n.type); set('#bx-offby', fmt(S.offsetBy ?? store.get('offset', 5), false)); $('#bx-offby').disabled = locked;
@@ -573,6 +641,7 @@ function runFillet() {
 function restyle(ops) { const n = selNodes()[0]; if (!n) return; if (change(ops.map((o) => ({ page: S.page, id: n.id, ids: [n.id], ...o })), { quiet: true })) { const m = selNodes()[0]; if (m) learnStyle(m); blip(880); } }
 function styleField(which) {
   const n = selNodes()[0]; if (!n) return;
+  if (which === 'fillhex' || which === 'strokehex') { const k = which.slice(0, -3), f = $(`#bx-${which}`), t = f.value.trim(), c = readColour(/^([0-9a-f]{3}|[0-9a-f]{6})$/i.test(t) ? '#' + t : t); if (!c) { f.classList.add('bad'); return note('Type a colour such as #CFE3D9 or teal.', { bad: true }); } f.classList.remove('bad'); $(`#bx-${k}`).value = c.color; return styleField(k); }
   if (which === 'fill') { const op = Number($('#bx-fillop').value); if (!(op >= 0 && op <= 100)) return note('Opacity goes from 0 to 100%.', { bad: true }); return restyle([{ op: 'set_style', fill: { color: $('#bx-fill').value, opacity: op / 100 } }]); }
   if (which === 'stroke') { const r = parseLength($('#bx-sw').value, unit()); if (r.error || !(r.mm > 0)) return note(r.error || 'A stroke width has to be above zero.', { bad: true }); return restyle([{ op: 'set_style', stroke: { ...(n.stroke || DEFAULT_STYLE.path.stroke), color: $('#bx-stroke').value, width: r.mm } }]); }
   if (which === 'radius') { const r = parseLength($('#bx-rad').value, unit()); if (r.error || r.mm < 0) return note(r.error || 'Corners cannot be negative.', { bad: true }); return restyle([{ op: 'set_style', radius: r.mm }]); }
@@ -599,16 +668,15 @@ function gridFields() {
 
 // ───────── zoom
 function zoomMenu() {
-  const b = $('#zoomv').getBoundingClientRect(), { item, show } = openMenu('zmenu', (r) => [b.left, b.top - r.height - 8]), add = (t, key, run) => item(t, key, run, { data: { zoom: t } });
+  const b = $('#zoomv').getBoundingClientRect(), { item, show } = openMenu('zmenu', (r) => [b.left, b.top - r.height - 12]), add = (t, key, run) => item(t, key, run, { data: { zoom: t } });
   add('Zoom in', '+', () => zoomBy(1.5)); add('Zoom out', '−', () => zoomBy(1 / 1.5)); add('Zoom to fit', 'Shift+1', zoomFit); add('Zoom to 100%', 'Shift+0', () => { S.cam = zoomTo(S.cam, S.view); viewChanged(); });
   if (S.sel.size) add('Zoom to selection', 'Shift+2', () => runAction('zoom-sel')); show();
 }
 const zoomBy = (f) => { S.cam = zoomAt(S.cam, f, [S.view.w / 2, S.view.h / 2]); viewChanged(); };
-/** The view that shows `box` in the part of the canvas the bars and the layers panel leave free. */
+/** The view that shows `box` in the part of the canvas the bars and the open cards leave free. */
 function fitFree(box, margin = 40) {
-  const c = cv.getBoundingClientRect(), side = (id, f) => { const q = $(id); return q.hidden ? 0 : Math.max(0, f(q.getBoundingClientRect())) || 0; }, left = compact() ? 0 : side('#layers', (r) => r.right - c.left), right = side('#tbar', (r) => c.right - r.left), top = side('#hr', (r) => r.bottom - c.top), low = side('#bot', (r) => c.bottom - r.top);
-  const w = S.view.w - left - right, h = S.view.h - top - low; if (w < 90 || h < 90) return fit(box, S.view, Math.min(margin, S.view.w / 8, S.view.h / 8));
-  const q = fit(box, { w, h }, Math.min(margin, w / 8, h / 8)); return { ...q, x: q.x - left / q.z, y: q.y - top / q.z };
+  const c = cv.getBoundingClientRect(), f = freeNow(), w = f.right - f.left, h = f.bottom - f.top; if (w < 90 || h < 90) return fit(box, S.view, Math.min(margin, S.view.w / 8, S.view.h / 8));
+  const q = fit(box, { w, h }, Math.min(margin, w / 8, h / 8)); return { ...q, x: q.x - (f.left - c.left) / q.z, y: q.y - (f.top - c.top) / q.z };
 }
 /** Fit: everything on the page (its frames, guides and the origin); a page with nothing on it shows 200 mm round the origin. */
 function zoomFit() {
@@ -662,7 +730,7 @@ for (const [el, axis] of [[rx, 'y'], [ry, 'x']]) { // the top ruler gives a hori
   el.addEventListener('pointercancel', () => { if (S.drag && S.drag.from === el) { S.drag = null; draw(); } });
 }
 
-cv.addEventListener('contextmenu', (e) => { e.preventDefault(); if (S.loading) return; dropDrag(); const n = hitTest(page(), toWorld(S.cam, canvasPt(e)), { scope: S.scope, tol: tolMm(e), labels, box: boxAt }); if (n && !S.sel.has(n.id)) S.sel = new Set([n.id]); else if (!n) S.sel.clear(); paintChrome(); draw(); cursorMenu([e.clientX, e.clientY]); });
+cv.addEventListener('contextmenu', (e) => { e.preventDefault(); if (S.loading) return; if ([...pts.values()].some((q) => q.type === 'touch')) spent = Infinity; dropDrag(); const n = hitTest(page(), toWorld(S.cam, canvasPt(e)), { scope: S.scope, tol: tolMm(e), labels, box: boxAt }); if (n && !S.sel.has(n.id)) S.sel = new Set([n.id]); else if (!n) S.sel.clear(); paintChrome(); draw(); cursorMenu([e.clientX, e.clientY]); });
 cv.addEventListener('pointerdown', (e) => {
   e.preventDefault(); const fe = document.activeElement; if (fe && fe !== document.body && fe.blur) fe.blur(); // a tap on the canvas finishes typing anywhere, and no mouse events follow a touch
   if (S.loading) return; const touch = e.pointerType === 'touch', p = canvasPt(e), now = performance.now();
@@ -678,7 +746,7 @@ cv.addEventListener('pointerdown', (e) => {
   if (touch && S.penSeen && S.tool !== 'select') { slide(null); return; } // the pen draws, the fingers move the page
   /** With a finger, what a tap does waits until it lifts, and a drag moves the page; with a mouse or a pen it is done at once. */
   const tap = (run) => { if (touch) slide(run); else { run(); start({ kind: 'none' }); } };
-  if (touch && S.tool === 'select') press = setTimeout(() => { if (S.drag && !S.drag.moved) { dropDrag(); const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e), labels, box: boxAt }); if (n && !S.sel.has(n.id)) S.sel = new Set([n.id]); paintChrome(); draw(); cursorMenu([e.clientX, e.clientY]); } }, 550); // press and hold: the menu at the finger
+  if (touch && S.tool === 'select') press = setTimeout(() => { if (S.drag && !S.drag.moved) { spent = Infinity; dropDrag(); const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e), labels, box: boxAt }); if (n && !S.sel.has(n.id)) S.sel = new Set([n.id]); paintChrome(); draw(); cursorMenu([e.clientX, e.clientY]); } }, 550); // press and hold: the menu at the finger
   if (S.edit) {
     const got = editDown(p, w, tol, tolMm(e)); if (got) { start(got); paintRow(); draw(); return; }
     const leave = () => { S.edit = null; S.anchor = null; paintChrome(); }; if (touch) { slide(() => { leave(); const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e) / 2, labels, box: boxAt }); S.sel = new Set(n ? [n.id] : []); paintChrome(); }); return; } leave();
@@ -811,7 +879,7 @@ function startEdit(id) {
 function openText(id, where) {
   const ted = $('#ted'), n = id ? find(page(), id).node : { ...styleFor('text'), fill: styleFor('text').fill, size: styleFor('text').size || 12 * PT, font: styleFor('text').font || 'sans', weight: styleFor('text').weight || 400, align: 'left', x: where[0], y: where[1], text: '' };
   S.editingText = id || 'new'; S.textAt = { id, n }; const [sx, sy] = toScreen(S.cam, [n.x, n.y]), r = cv.getBoundingClientRect(), px = n.size * S.cam.z;
-  Object.assign(ted.style, { left: r.left + sx + 'px', top: r.top + sy + 'px', font: cssFont(n, px), lineHeight: String(LINE_HEIGHT), color: rgba(id ? onCanvas(n.fill.color, n) : colours.light ? n.fill.color : onCanvas(n.fill.color, { ...n, type: 'text', w: 1, h: n.size }), n.fill.opacity), textAlign: n.align });
+  Object.assign(ted.style, { left: r.left + sx + 'px', top: r.top + sy + 'px', font: cssFont(n, px), lineHeight: String(LINE_HEIGHT), color: rgba(onCanvas(n.fill.color, id ? n : { ...n, type: 'text', w: 1, h: n.size }), n.fill.opacity), textAlign: n.align });
   ted.value = n.text; ted.hidden = false; sizeText(); ted.focus(); ted.select(); draw();
 }
 function sizeText() { const ted = $('#ted'), n = S.textAt.n, px = n.size * S.cam.z, t = textBox(ted.value || ' ', n.size, measureMm(n)); ted.style.width = Math.max(24, t.w * S.cam.z + px) + 'px'; ted.style.height = t.lines.length * LINE_HEIGHT * px + 4 + 'px'; }
@@ -882,18 +950,20 @@ for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, 
 // ───────── buttons, fields and keys
 /** Words typed in a field are the field's; a button or a row with the keyboard on it has Enter and Space to itself. */
 const typing = (t) => !!(t && t.matches && t.matches('input,select,textarea')), held = (t) => !!(t && t.closest && t.closest('button,a,summary,[role=treeitem]'));
-const closeBoxCard = () => { if ($('#boxcard').contains(document.activeElement)) document.activeElement.blur(); $('#boxcard').hidden = true; };
+const closeBoxCard = () => { if ($('#boxcard').contains(document.activeElement)) document.activeElement.blur(); $('#boxcard').hidden = true; arrange(); };
 document.addEventListener('click', (e) => {
+  if (isSpent(e)) { e.preventDefault(); return; } if (e.detail === 0) keyed = true; if (!$('#keys').hidden && !e.target.closest('#keys,[data-action]')) $('#keys').hidden = true;
   if (e.detail > 0) { const b = e.target.closest('#hl button,#hr button,#tbar button,#bot button,#selrow button'); if (b) b.blur(); } // a click leaves the keyboard with the drawing, so Space pans and Enter ends a path
   const act = e.target.closest('[data-action]'); if (act) { closeMenus(); if (act.dataset.action === 'more') { const r = act.getBoundingClientRect(); cursorMenu([r.left, r.bottom + 6]); } else runAction(act.dataset.action); return; }
   const tg = e.target.closest('[data-tag]'); if (tg) { closeMenus(); change([{ op: 'tag_nodes', page: S.page, ids: [...S.sel], tag: tg.dataset.tag || null }], { quiet: true }); return; }
-  const tl = e.target.closest('[data-tool]'); if (tl) { setTool(tl.dataset.tool); blip(700); return; }
+  const tl = e.target.closest('[data-tool]'); if (tl) { closeMenus(); setTool(tl.dataset.tool); blip(700); return; }
   const b = e.target.closest('[data-act]'); if (!b) { if (!e.target.closest('.menu') && performance.now() - S.menuAt > 400) closeMenus(); return; }
   const a = b.dataset.act;
   if (a === 'undo') undo(); else if (a === 'redo') redo();
   else if (a === 'theme') { const light = !document.body.classList.contains('light'); document.body.classList.toggle('light', light); store.set('theme', light ? 'light' : 'dark'); readColours(); paintChrome(); draw(); blip(600); }
   else if (a === 'settings') { const on = $('#sheet').hidden; $('#sheet').hidden = !on; if (on) onlyCard('#sheet'); paintChrome(); blip(740); }
   else if (a === 'zoommenu') { if ($('#zmenu')) closeMenus(); else zoomMenu(); }
+  else if (a === 'moretools') { if ($('#tmenu')) closeMenus(); else toolsMenu(); }
   else if (a === 'grid') change([{ op: 'set_grid', show: !S.doc.grid.show }], { quiet: true });
   else if (a === 'snap') change([{ op: 'set_grid', snap: !S.doc.grid.snap }], { quiet: true });
   else if (a === 'pagemenu') { if ($('#pmenu')) closeMenus(); else pageMenu(); }
@@ -948,13 +1018,14 @@ $('#gp-pos').addEventListener('keydown', (e) => { if (e.key === 'Enter') setGuid
 for (const k of ['x', 'y', 'w', 'h']) { const f = $('#bx-' + k); f.addEventListener('change', () => boxField(k)); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { boxField(k); f.select(); } if (e.key === 'Escape') closeBoxCard(); }); }
 $('#bx-preset').addEventListener('change', (e) => { const n = selNodes()[0], p = PRESET[e.target.value]; if (!n || !p) return; if (change([{ op: 'set_box', page: S.page, id: n.id, x: n.x, y: n.y, w: p.w, h: p.h }], { quiet: true })) remember(p.id); });
 for (const id of ['#bx-gkind', '#bx-gcount', '#bx-ggutter', '#bx-gmargin', '#bx-gsize']) $(id).addEventListener('change', gridFields);
-for (const [id, w] of [['#bx-fill', 'fill'], ['#bx-fillop', 'fill'], ['#bx-stroke', 'stroke'], ['#bx-sw', 'stroke'], ['#bx-rad', 'radius'], ['#bx-tsize', 'text'], ['#bx-font', 'text'], ['#bx-align', 'text']]) { const f = $(id); f.addEventListener('change', () => styleField(w)); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') f.blur(); if (e.key === 'Escape') closeBoxCard(); }); }
+for (const [id, w] of [['#bx-fill', 'fill'], ['#bx-fillop', 'fill'], ['#bx-stroke', 'stroke'], ['#bx-sw', 'stroke'], ['#bx-fillhex', 'fillhex'], ['#bx-strokehex', 'strokehex'], ['#bx-rad', 'radius'], ['#bx-tsize', 'text'], ['#bx-font', 'text'], ['#bx-align', 'text']]) { const f = $(id); f.addEventListener('change', () => styleField(w)); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') f.blur(); if (e.key === 'Escape') closeBoxCard(); }); }
 for (const [id, fn] of [['#bx-offby', runOffset], ['#bx-filr', runFillet], ['#bx-turnby', runTurn]]) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); fn(); } if (e.key === 'Escape') closeBoxCard(); });
 for (const id of ['#bx-len', '#bx-ang']) { const f = $(id); f.addEventListener('change', lineField); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') f.blur(); if (e.key === 'Escape') closeBoxCard(); }); }
 $('#dp-val').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); setDimFromField(); } if (e.key === 'Escape') closeDim(); e.stopPropagation(); });
 $('#pe-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') addParam(); e.stopPropagation(); }); $('#pn-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#pe-new').focus(); e.stopPropagation(); });
 $('#plist').addEventListener('change', (e) => { const f = e.target.closest('[data-param]'); if (!f) return; const v = f.value.trim(), q = (S.doc.params || []).find((x) => x.name === f.dataset.param); if (!q || v === q.expr) return; if (!change([{ op: 'set_param', name: q.name, expr: v }], { quiet: true })) { f.classList.add('bad'); } else blip(880); paintParams(); });
 $('#plist').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-param]')) e.target.blur(); e.stopPropagation(); });
+$('#askin').addEventListener('input', paintAsk);
 $('#askin').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); askNow(); } if (e.key === 'Escape') { e.preventDefault(); if (asking) asking.abort(); else toggleAsk(false); } e.stopPropagation(); });
 for (const id of ['#ai-prov', '#ai-key', '#ai-model', '#ai-base']) $(id).addEventListener('change', saveAI);
 for (const id of ['#ai-key', '#ai-model', '#ai-base']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') $(id).blur(); e.stopPropagation(); });
@@ -963,7 +1034,7 @@ $('#ted').addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key 
 $('#ted').addEventListener('blur', closeText);
 let clipWait = 0; // a browser that sends no clipboard event for the keys still copies and pastes, a moment later
 document.addEventListener('keydown', (e) => {
-  if ($('#dlg').open) return; if (e.key === 'Alt') { S.measuring = true; draw(); }
+  if ($('#dlg').open) return; keyed = true; if (e.key === 'Alt') { S.measuring = true; draw(); }
   if (typing(e.target) || S.loading) return; const mod = e.ctrlKey || e.metaKey, k = e.key;
   if ((k === ' ' || k === 'Enter') && !mod && held(e.target)) return;
   if (S.drag) { if (k === 'Escape' || (mod && k.toLowerCase() === 'z')) { e.preventDefault(); dropDrag(); } return; } // in the middle of a drag only the ways out of it count
@@ -979,8 +1050,8 @@ document.addEventListener('keydown', (e) => {
   }
   if ((k === 'Delete' || k === 'Backspace') && S.guide && !S.sel.size) { const g = page().guides.find((q) => q.id === S.guide); if (g && !g.locked) { change([{ op: 'remove_guide', id: g.id }]); closeGuide(); } else if (g) note('That guide is locked. Unlock it first.'); return; }
   if (k === 'Escape') { // the first Esc closes whatever is open on top; the next lets go of the selection, then leaves the group or frame
-    const open = ['#cmenu', '#zmenu', '#pmenu'].some((q) => $(q)) ? 'menu' : ['#keys', '#sheet', '#files', '#dpop', '#boxcard', '#gpop'].some((q) => !$(q).hidden) || !!S.dimPick;
-    closeMenus(true); if (open !== 'menu') { closeGuide(); closeBoxCard(); closeDim(); S.dimPick = null; $('#keys').hidden = true; $('#sheet').hidden = true; toggleFiles(false); }
+    const open = ['#cmenu', '#zmenu', '#pmenu', '#tmenu'].some((q) => $(q)) ? 'menu' : ['#keys', '#sheet', '#files', '#dpop', '#boxcard', '#gpop'].some((q) => !$(q).hidden) || !!S.dimPick;
+    closeMenus(true); if (open !== 'menu') { closeGuide(); closeBoxCard(); closeDim(); S.dimPick = null; $('#keys').hidden = true; $('#sheet').hidden = true; toggleFiles(false); arrange(); }
     if (open) { paintChrome(); draw(); return; }
     if (S.sel.size) S.sel.clear(); else if (S.scope) { const f = at(S.scope); S.sel = new Set([S.scope]); S.scope = f && f.parent ? f.parent.id : null; } if (S.tool !== 'select') setTool('select'); paintChrome(); draw(); return; }
   if (!mod && (k === '+' || k === '=')) { zoomBy(1.5); return; }
@@ -1000,7 +1071,12 @@ document.addEventListener('paste', (e) => { // Draft's own layers, or SVG copied
   if (/^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(svg)) { bringIn('Pasted SVG', svg); return; }
   const fs = [...(cd.files || [])]; if (fs.length) openFiles(fs); else note('There is nothing to paste here. Draft takes layers copied in Draft, and SVG from Figma, Illustrator or a web page.');
 });
-new ResizeObserver(() => { draw(); if (compact() && !$('#boxcard').hidden) placeCard($('#boxcard')); }).observe(document.body);
+new ResizeObserver(() => { for (const q of ['#gpop', '#dpop']) if (!$(q).hidden) { const r = $(q).getBoundingClientRect(); placeCard($(q), r.left, r.top); } arrange(); draw(); }).observe(document.body);
+for (const q of ['(max-width:699px)', '(max-height:520px)', '(max-width:899px)']) matchMedia(q).addEventListener?.('change', () => paintChrome());
+{ // the keys on the screen of a phone: what stands at the bottom goes up with them
+  const v = window.visualViewport, up = () => { const k = v.scale > 1.01 ? 0 : Math.round(innerHeight - v.height - v.offsetTop), on = coarse() && k > 120, root = document.documentElement; root.style.setProperty('--kb', on ? k + 'px' : '0px'); root.classList.toggle('typing', on); };
+  if (v) for (const t of ['resize', 'scroll']) v.addEventListener(t, up);
+}
 matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => { if (store.get('theme', null) === null) { document.body.classList.toggle('light', matchMedia('(prefers-color-scheme: light)').matches); readColours(); paintChrome(); draw(); } });
 
 // ───────── constraints, dimensions and parameters
@@ -1084,9 +1160,8 @@ function dimOffsetAt(d, w) {
 }
 const dimSelected = () => (page().constraints || []).find((c) => c.id === S.dimSel);
 function openDim(id, where) {
-  S.dimSel = id; const pop = $('#dpop'); pop.hidden = false; paintDim();
-  const p = where || [innerWidth / 2, innerHeight / 2]; onlyCard('#dpop'); placeCard(pop, p[0] + 12, p[1] + 12);
-  if (!$('#dp-vrow').hidden) { $('#dp-val').focus(); $('#dp-val').select(); } draw();
+  S.dimSel = id; const pop = $('#dpop'), p = where || [innerWidth / 2, innerHeight / 2]; openBeside(() => { pop.hidden = false; paintDim(); onlyCard('#dpop'); }); placeCard(pop, p[0] + 12, p[1] + 12);
+  if (!$('#dp-vrow').hidden) enter($('#dp-val')); draw();
 }
 function paintDim() {
   const k = dimSelected(); if (!k) return closeDim(); const dimmed = DIM_TYPES.includes(k.type), locked = k.refs.some((r) => canvasLocked(nodeOfRef(r)));
@@ -1097,7 +1172,7 @@ function paintDim() {
 }
 /** Expressions keep the unit they were written in: said only when it is not the drawing's own. */
 const exprLine = () => `A plain number here is in ${UNIT_NAMES[exprUnits(S.doc)].toLowerCase()}.`;
-function closeDim() { if ($('#dpop').contains(document.activeElement)) document.activeElement.blur(); $('#dpop').hidden = true; S.dimSel = null; draw(); }
+function closeDim() { if ($('#dpop').contains(document.activeElement)) document.activeElement.blur(); $('#dpop').hidden = true; S.dimSel = null; arrange(); draw(); }
 function setDimFromField() {
   const k = dimSelected(), f = $('#dp-val'); if (!k) return; const v = f.value.trim(); if (!v) return;
   if (v === (k.expr || '')) return; if (change([{ op: 'set_constraint', page: S.page, id: k.id, expr: v }], { quiet: true })) { f.classList.remove('bad'); blip(880); paintDim(); f.select(); } else f.classList.add('bad');
@@ -1139,11 +1214,11 @@ function constrain(type) {
 /** The constraints on the picked layer, in the card: what holds it, how free it still is, and a way to take each off. */
 function paintCons(n, locked) {
   const list = $('#bx-clist'), ks = (page().constraints || []).filter((k) => k.refs.some((r) => nodeOfRef(r) === n.id)); list.textContent = ''; $('#bx-cons').hidden = !ks.length; if (!ks.length) return;
-  for (const k of ks) { const words = constraintWords(page(), k, (v) => fmt(v)).replace(/^./, (x) => x.toUpperCase()) + (k.driving === false ? ' (reference)' : ''); const x = el('button', 'chip mono', 'Remove', { type: 'button' }); x.dataset.act = 'bx-conrm'; x.dataset.id = k.id; x.disabled = locked; list.append(el('div', 'srow', [el('span', '', words), x])); }
-  const f = freedomOf(page(), n.id); $('#bx-free').textContent = f === null ? '' : f === 0 ? 'Fully defined' : `Can still move or change ${f} ${f === 1 ? 'way' : 'ways'}`;
+  for (const k of ks) { const words = constraintWords(page(), k, (v) => fmt(v)).replace(/^./, (x) => x.toUpperCase()) + (k.driving === false ? ' (reference)' : ''); const x = el('button', 'ib', icon('x', 's'), { type: 'button', 'aria-label': 'Remove this constraint', title: 'Remove' }); x.dataset.act = 'bx-conrm'; x.dataset.id = k.id; x.disabled = locked; list.append(el('div', 'srow', [el('span', '', words), x])); }
+  const f = freedomOf(page(), n.id); $('#bx-free').textContent = f === null ? '' : f === 0 ? 'Fully defined' : `Free to change ${f} ${f === 1 ? 'way' : 'ways'}`;
 }
 // the parameters panel
-function toggleParams(on = !S.params) { S.params = on; store.set('params', on); if (on) onlyCard('#params'); paintChrome(); if (on) $('#pn-new').focus(); blip(740); }
+function toggleParams(on = !S.params) { S.params = on; store.set('params', on); if (on) onlyCard('#params'); paintChrome(); if (on) enter($('#pn-new')); blip(740); }
 function paintParams() {
   const list = $('#plist'), ps = S.doc.params || []; $('#p-unit').hidden = !ps.length || exprUnits(S.doc) === unit(); $('#p-unit').textContent = exprLine(); let vals = {}; try { vals = makeScope(ps).values(); } catch (_) { /* shown as no value */ }
   if (list.contains(document.activeElement) && list.dataset.n === String(ps.length)) { for (const q of ps) { const v = list.querySelector(`[data-val="${CSS.escape(q.name)}"]`); if (v) v.textContent = Number.isFinite(vals[q.name]) ? '= ' + round2(vals[q.name]) : ''; } return; }
@@ -1164,11 +1239,11 @@ function addParam() {
 // ───────── ask: say what to change; the model's steps are checked like a person's and undo in one step
 const aiCfg = () => ({ provider: window.claude ? 'claude' : 'anthropic', key: '', model: '', base: '', ...store.get('ai', {}) });
 let asking = null, aiHistory = [];
-function toggleAsk(on = $('#ask').hidden) { $('#ask').hidden = !on; document.body.classList.toggle('asking', on); if (on) { paintAsk(); $('#askin').focus(); } else if ($('#ask').contains(document.activeElement)) document.activeElement.blur(); blip(740); }
-function paintAsk() { const c = aiCfg(); $('#askwho').textContent = c.provider === 'claude' ? 'Claude' : (PROVIDERS[c.provider] || {}).label || ''; $('#asksend').hidden = !!asking; $('#askstop').hidden = !asking; $('#askin').readOnly = !!asking; }
+function toggleAsk(on = $('#ask').hidden) { $('#ask').hidden = !on; document.body.classList.toggle('asking', on); if (on) { paintAsk(); $('#askin').focus(); } else if ($('#ask').contains(document.activeElement)) document.activeElement.blur(); paintChrome(); blip(740); }
+function paintAsk() { const c = aiCfg(), b = $('#asksend'), no = !$('#askin').value.trim(); b.disabled = no; b.classList.toggle('ready', !no); b.title = `Ask ${c.provider === 'claude' ? 'Claude' : (PROVIDERS[c.provider] || {}).label || 'your model'} (Enter)`; b.hidden = !!asking; $('#askstop').hidden = !asking; $('#askin').readOnly = !!asking; }
 async function askNow() {
   const text = $('#askin').value.trim(); if (!text || asking) return; const cfg = aiCfg(); cfg.model = cfg.model || (PROVIDERS[cfg.provider] || {}).model || '';
-  if (noModel(cfg)) { toggleFiles(false); $('#sheet').hidden = false; onlyCard('#sheet'); paintChrome(); $('#ai-key').focus(); note('Pick a model and add your key in Settings first. The key stays in this browser.'); return; }
+  if (noModel(cfg)) { toggleFiles(false); $('#sheet').hidden = false; onlyCard('#sheet'); paintChrome(); enter($('#ai-key')); note('Pick a model and add your key in Settings first. The key stays in this browser.'); return; }
   const ctrl = new AbortController(); asking = ctrl; paintAsk(); $('#askst').textContent = 'Working on it…';
   const actor = { kind: 'model', name: cfg.provider, request: text };
   try {
@@ -1205,9 +1280,9 @@ let tapWaiting = null;
 function toggleFiles(on = $('#files').hidden, exporting = false) {
   if (!on && $('#files').contains(document.activeElement)) document.activeElement.blur();
   if (on && !$('#files').hidden && !exporting) on = false;
-  $('#files').hidden = !on; if (!on) { $('#fsave').hidden = true; if (tapWaiting) { tapWaiting = null; } return; }
-  $('#sheet').hidden = true; onlyCard('#files'); paintRecent(); const w = $('#xwhat'); w.options[0].disabled = !S.sel.size; w.value = S.sel.size ? 'sel' : 'page';
-  paintApp(); paintChrome(); blip(740); if (exporting) $('#xwhat').focus();
+  $('#files').hidden = !on; if (!on) { $('#fsave').hidden = true; if (tapWaiting) { tapWaiting = null; } $('#pn').setAttribute('aria-expanded', 'false'); arrange(); return; }
+  onlyCard('#files'); paintRecent(); const w = $('#xwhat'); w.options[0].disabled = !S.sel.size; w.value = S.sel.size ? 'sel' : 'page';
+  paintApp(); paintChrome(); blip(740); if (exporting) enter($('#xwhat'));
 }
 /** Put a whole drawing in place of this one, as one step that Undo takes back. */
 function replaceDoc(doc, label, kept = false) {
