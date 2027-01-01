@@ -1,11 +1,12 @@
 // Files in and out, the parts that need no browser: what a file is, what an export holds, file names, and placing what came in.
 // The browser parts (picking, saving, drawing a PNG) are in ui/main.js.
-import { fromFile, FORMAT } from './doc.js';
+import { fromFile, usable, FORMAT } from './doc.js';
 import { fromSVG } from './svg.js';
 import { fromDXF } from './dxf.js';
 import { readFig, figToLayers } from './fig.js';
 import { shapeBox } from './shapes.js';
 import { boxOf, isEmpty } from './scene.js';
+import { dimensionGroup } from './dims.js';
 
 /** The largest file Draft reads: past this a phone runs out of memory before the drawing is useful. */
 export const MAX_FILE = 30 * 1024 * 1024;
@@ -21,12 +22,15 @@ export function kindOf(name, text) {
   return new Error(`Draft opens .alloy-draft, Figma, SVG and DXF files. "${name}" is none of these.`);
 }
 
+/** Leaves out the layers Draft could not hold, and says how many: one letter too small to draw does not refuse a whole file. */
+const sift = (r) => { const { nodes, left } = usable(r.nodes); return { nodes, notes: left ? [...r.notes, `${left} × layers with no size, or too small or too far out to draw`] : r.notes }; };
+
 /** Read a file: { kind: 'drawing', doc } or { kind: 'shapes', nodes, notes }. Errors are in words. */
 export function readAny(name, text) {
   if (text.length > MAX_FILE) throw new Error(`"${name}" is larger than 30 MB, which is more than Draft can open on a phone.`);
   const k = kindOf(name, text); if (k instanceof Error) throw k;
   if (k === 'drawing') return { kind: 'drawing', doc: fromFile(text) };
-  const r = k === 'svg' ? fromSVG(text) : fromDXF(text);
+  const r = sift(k === 'svg' ? fromSVG(text) : fromDXF(text));
   if (!r.nodes.length) throw new Error(`"${name}" has nothing in it that Draft can draw.${r.notes.length ? ` It holds ${r.notes.join(', ')}.` : ''}`);
   return { kind: 'shapes', ...r };
 }
@@ -41,7 +45,7 @@ export function kindOfBytes(name, u8) {
 /** Read any file Draft opens, from its bytes: as readAny, plus Figma files. */
 export async function readFile(name, u8) {
   if (u8.length > MAX_FILE) throw new Error(`"${name}" is larger than 30 MB, which is more than Draft can open on a phone.`);
-  if (kindOfBytes(name, u8) === 'fig') { const r = figToLayers(await readFig(u8)); if (!r.nodes.length) throw new Error(`"${name}" has nothing in it that Draft can draw.${r.notes.length ? ` It holds ${r.notes.join(', ')}.` : ''}`); return { kind: 'shapes', ...r }; }
+  if (kindOfBytes(name, u8) === 'fig') { const r = sift(figToLayers(await readFig(u8))); if (!r.nodes.length) throw new Error(`"${name}" has nothing in it that Draft can draw.${r.notes.length ? ` It holds ${r.notes.join(', ')}.` : ''}`); return { kind: 'shapes', ...r }; }
   return readAny(name, new TextDecoder().decode(u8));
 }
 
@@ -72,6 +76,9 @@ export function exportSet(pageNodes, picked) {
   if (isEmpty(b)) return null;
   return { nodes: shown, box: null, what: picked && picked.length ? (picked.length === 1 ? picked[0].name : `${picked.length} layers`) : 'page' };
 }
+
+/** An export with the page's dimensions on it: those whose layers are all in the export. Forge sketches take none. */
+export function withDimensions(set, page, unit) { const g = dimensionGroup(page, set.nodes, unit); return g ? { ...set, nodes: [...set.nodes, g] } : set; }
 
 /** A file name from a drawing's name and what is in the file: letters, digits, spaces and a few marks; never empty. */
 export function fileName(drawing, what, ext) {

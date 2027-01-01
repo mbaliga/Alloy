@@ -7,8 +7,9 @@ import { writeServiceWorker } from '../packages/pwa/tools/service-worker.mjs';
 
 const out = process.env.OUT || 'dist';
 fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
-const app = (await build({ entryPoints: ['src/ui/main.js'], bundle: true, format: 'iife', minify: true, write: false, target: 'es2022', platform: 'browser', legalComments: 'none', logLevel: 'warning' }))
-  .outputFiles[0].text.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
+const made = await build({ entryPoints: ['src/ui/main.js'], bundle: true, format: 'iife', minify: true, write: false, target: 'es2022', platform: 'browser', legalComments: 'none', logLevel: 'warning' });
+const missing = ['polygon-clipping', 'fzstd'].filter((l) => made.outputFiles[0].text.includes(`import("${l}")`)); if (missing.length) throw new Error(`${missing.join(' and ')} could not be found, so parts of Draft would not work: run npm ci.`); // they are fetched lazily, so esbuild alone lets this pass
+const app = made.outputFiles[0].text.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
 const b64 = (f, t) => `data:${t};base64,${fs.readFileSync(f).toString('base64')}`;
 const fill = {
   '<!--@head-->': `<link rel="icon" href="${b64('../forge/brand/favicon-32.png', 'image/png')}">`,

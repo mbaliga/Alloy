@@ -3,7 +3,8 @@
 // sized by a handle and by typing, duplicated, grouped, ungrouped from the menu at the cursor and deleted; rectangles, ellipses,
 // lines, pen paths, pencil strokes and text are drawn, styled and edited; shapes are combined, lined up and spaced out, a line snaps
 // to a corner and takes a typed length and angle; a line is trimmed, a rectangle offset and a corner rounded; SVG and DXF files and pasted
-// SVG come in, every export downloads, a drawing is saved, replaced and opened again; nothing leaves the browser.
+// SVG come in, every export downloads, a drawing is saved, replaced and opened again; two windows, a full store, copy and paste and the
+// bars on small screens are tried; nothing leaves the browser.
 //   PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome node test/ui.mjs [--shots dir]
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict';
 const page = new URL('../dist/index.html', import.meta.url), shots = process.argv.includes('--shots') ? process.argv.at(-1) : null;
@@ -46,7 +47,7 @@ const TESTS = {
     assert.equal((await guides(p))[0].pos, 25.4, 'a locked guide does not move');
     await p.keyboard.press('Control+z'); assert.equal((await guides(p))[0].locked, undefined, 'undo takes the lock back');
     await p.mouse.move(cvb.x + 500, y2); await p.mouse.down(); await p.mouse.move(rx.x + 500, rx.y + 8, { steps: 8 }); await p.mouse.up();
-    assert.equal((await guides(p)).length, 0, 'dragged back onto its ruler, the guide goes'); await p.click('#note a'); assert.equal((await guides(p)).length, 1, 'and Undo in the note brings it back');
+    assert.equal((await guides(p)).length, 0, 'dragged back onto its ruler, the guide goes'); await p.click('#note .link'); assert.equal((await guides(p)).length, 1, 'and Undo in the note brings it back');
     await ok(t); await t.c.close();
   },
   async 'desktop: units, grid size, zoom and theme; the rulers follow; the drawing survives a reload'() {
@@ -70,9 +71,9 @@ const TESTS = {
     assert.deepEqual(await st(p, () => { const r = document.querySelector('#cv').getBoundingClientRect(); return [Math.round(r.right), Math.round(r.bottom)]; }), [390, 844], 'the canvas fills the phone screen');
     const small = await st(p, () => [...document.querySelectorAll('#hr button,#bot button,#bot select,#tbar button')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.height < 43.5 || r.width < 39); }).map((e) => e.outerHTML.slice(0, 80)));
     assert.deepEqual(small, []); const bot = await p.locator('#bot').boundingBox(); assert.ok(bot.x >= 0 && bot.x + bot.width <= 390, 'the bottom bar fits');
-    await p.waitForTimeout(100); const at = await st(p, () => { const r = document.querySelector('[data-act=addpage]').getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e && e.closest('[data-act]') ? e.closest('[data-act]').dataset.act : e && e.outerHTML.slice(0, 80); });
-    assert.equal(at, 'addpage', 'nothing covers Add a page');
-    await p.tap('[data-act=addpage]'); await p.waitForFunction(() => window.__draft.S.doc.pages.length === 2, null, { timeout: 3000 }).catch(() => {}); // the click that follows a tap can come a moment after it
+    await p.tap('#pageb'); await p.waitForSelector('#pmenu'); const at = await st(p, () => { const r = document.querySelector('#pmenu [data-action=page-add]').getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e && e.closest('[data-action]') ? e.closest('[data-action]').dataset.action : e && e.outerHTML.slice(0, 80); });
+    assert.equal(at, 'page-add', 'nothing covers Add a page');
+    await p.tap('#pmenu [data-action=page-add]'); await p.waitForFunction(() => window.__draft.S.doc.pages.length === 2, null, { timeout: 3000 }).catch(() => {}); // the click that follows a tap can come a moment after it
     assert.equal(await st(p, () => window.__draft.S.doc.pages.length), 2, `page not added; page errors: ${t.bad.join(' | ')}; note: ${await p.textContent('#note')}`); await p.tap('#set'); await p.waitForSelector('#sheet:not([hidden])'); await shot('phone-settings');
     const sh = await p.locator('#sheet').boundingBox(); assert.ok(sh.x >= 0 && sh.x + sh.width <= 390);
     await p.tap('#set'); await p.waitForSelector('#sheet', { state: 'hidden' }); // close it, then pan: taps come before the scripted touches, which can leave the browser's touch state behind
@@ -194,7 +195,7 @@ const TESTS = {
     assert.deepEqual([n.length, n[1].name, n[1].children.map((q) => q.type)], [2, 'plate.dxf', ['path', 'ellipse']]);
     await st(p, () => { const dt = new DataTransfer(); dt.setData('text/plain', '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>'); document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt })); });
     n = await nodes(p); assert.deepEqual([n.length, n[2].name], [3, 'Pasted SVG']);
-    await p.click('#fileb'); await p.waitForSelector('#files:not([hidden])'); await p.fill('#fname', 'Bracket'); await p.press('#fname', 'Enter'); assert.equal(await p.textContent('#dname'), 'Bracket');
+    await p.click('#pn'); await p.waitForSelector('#files:not([hidden])'); await p.fill('#fname', 'Bracket'); await p.press('#fname', 'Enter'); assert.equal(await p.textContent('#dname'), 'Bracket');
     await p.selectOption('#xwhat', 'page'); await shot('files');
     const got = {};
     for (const k of ['svg', 'dxf', 'pdf', 'png']) { const [d] = await Promise.all([p.waitForEvent('download'), p.click(`[data-act=x-${k}]`)]); got[k] = [d.suggestedFilename(), fs.readFileSync(await d.path())]; }
@@ -202,7 +203,8 @@ const TESTS = {
     assert.match(got.svg[1].toString(), /^<\?xml[\s\S]*<svg[^>]+width="[\d.]+mm"/); assert.match(got.dxf[1].toString(), /AC1009[\s\S]*EOF\n$/); assert.equal(got.pdf[1].subarray(0, 8).toString(), '%PDF-1.4'); assert.equal(got.png[1].readUInt32BE(0), 0x89504e47);
     const pw = got.png[1].readUInt32BE(16); assert.ok(pw > 400, `a 300 dpi picture of a drawing some 40 mm wide or more is ${pw} px wide`);
     const [sd] = await Promise.all([p.waitForEvent('download'), p.click('[data-act=f-save]')]); assert.equal(sd.suggestedFilename(), 'Bracket.alloy-draft'); const saved = fs.readFileSync(await sd.path());
-    await p.click('#fileb'); if (await p.isHidden('#files')) await p.click('#fileb'); await p.click('[data-act=f-new]'); assert.equal((await nodes(p)).length, 0, 'a new, empty drawing');
+    if (await p.isHidden('#files')) await p.click('#pn'); await p.click('[data-act=f-new]'); await count(p, 0); assert.match(await p.textContent('#note'), /Your last drawing is in Recent drawings/);
+    await p.click('#pn'); await p.waitForSelector('#f-recent:not([hidden])'); assert.match(await p.textContent('#f-list'), /Bracket/); await shot('recent'); await p.click('#pn');
     await p.setInputFiles('#fpick', { name: 'Bracket.alloy-draft', mimeType: 'application/json', buffer: saved }); await count(p, 3); n = await nodes(p);
     assert.deepEqual([n.length, await p.textContent('#dname')], [3, 'Bracket'], 'the saved drawing opens whole');
     await p.keyboard.press('Control+z'); assert.equal((await nodes(p)).length, 0, 'Undo takes the open back'); await p.keyboard.press('Control+z'); assert.equal((await nodes(p)).length, 3, 'and the new drawing');
@@ -253,6 +255,34 @@ const TESTS = {
     assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.width <= 390 && r.y + r.height <= 844, `the sheet sits inside the screen: ${JSON.stringify(r)}`);
     assert.equal(await st(p, () => getComputedStyle(document.querySelector('#fname')).fontSize), '16px', 'no zoom when the name field takes focus'); await shot('phone-files');
     await ok(t); await t.c.close();
+  },
+  async 'two windows: the one behind never saves over the other; both drawings are kept'() {
+    const a = await open(), b2 = await open({}, a.c), add = (p, x) => p.evaluate((q) => { const d = window.__draft; d.change([{ op: 'add_shape', page: d.S.page, kind: 'rect', x: q, y: 0, w: 10, h: 10, fill: { color: '#c9ced4', opacity: 1 } }]); }, x);
+    await add(a.p, 0); await b2.p.waitForFunction(() => window.__draft.page().nodes.length === 1, null, { timeout: 8000 }); // nothing of its own is unsaved there, so it shows the newer drawing
+    await b2.p.evaluate(() => { const d = window.__draft; d.work.flush(); }); await Promise.all([add(a.p, 20), add(b2.p, 40)]); await a.p.waitForTimeout(1200); const asked = []; for (const t of [a, b2]) { await t.p.bringToFront(); await t.p.evaluate(() => window.dispatchEvent(new Event('focus'))); if (await t.p.evaluate(() => document.querySelector('#dlg').open)) asked.push(t); }
+    assert.equal(asked.length, 1, 'one of the two is asked'); await asked[0].shot('two-windows'); assert.equal(await asked[0].p.textContent('#pstate'), 'Not saved'); await asked[0].p.click('#dlg-a button:has-text("Show the newer one")'); await asked[0].p.waitForFunction(() => !document.querySelector('#dlg').open);
+    await asked[0].p.click('#pn'); await asked[0].p.waitForSelector('#f-recent:not([hidden])'); assert.equal(await asked[0].p.locator('#f-list .rec').count(), 1, 'the other drawing is in Recent drawings'); await ok(a); await ok(b2); await a.c.close();
+  },
+  async 'a drawing that cannot be saved says so, and says so until it can'() {
+    const t = await open(), { p, shot } = t; await p.evaluate(() => { window.realPut = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function put() { throw new DOMException('full', 'QuotaExceededError'); }; const d = window.__draft; d.change([{ op: 'add_guide', page: d.S.page, axis: 'x', pos: 10 }]); });
+    await p.waitForFunction(() => document.querySelector('#pstate').textContent === 'Not saved'); assert.match(await p.textContent('#note'), /no room/); await p.click('#pn'); assert.match(await p.textContent('#f-warn'), /no room[\s\S]*Save a copy/); await shot('not-saved');
+    await p.evaluate(() => { IDBObjectStore.prototype.put = window.realPut; const d = window.__draft; d.change([{ op: 'add_guide', page: d.S.page, axis: 'x', pos: 20 }]); }); await p.waitForFunction(() => document.querySelector('#pstate').textContent === 'Draft'); assert.equal(await p.isHidden('#f-warn'), true); await ok(t); await t.c.close();
+  },
+  async 'desktop: layers are copied, cut and pasted with the keys, and turned, mirrored and dropped into a frame'() {
+    const t = await open(), { p, shot } = t; if (await p.isVisible('#layers')) await p.click('#layers [data-act=layers]');
+    await p.evaluate(() => { const d = window.__draft, page = d.S.page, fill = { color: '#c9ced4', opacity: 1 }; d.change([{ op: 'add_frame', page, x: 100, y: 0, w: 100, h: 100 }, { op: 'add_shape', page, kind: 'rect', x: 0, y: 0, w: 40, h: 20, fill }]); d.S.cam = { x: -150, y: -40, z: 2 }; });
+    const cvb = await p.locator('#cv').boundingBox(), at = (x, y) => [cvb.x + (x + 150) * 2, cvb.y + (y + 40) * 2]; await p.mouse.click(...at(20, 10)); await p.keyboard.press('Control+c'); await p.waitForTimeout(250); await p.keyboard.press('Control+v'); await count(p, 3); let n = await nodes(p); assert.deepEqual([n[2].x, n[2].w], [10, 40], 'a grid step beside the first');
+    await p.keyboard.press('Control+x'); await count(p, 2); await p.waitForTimeout(250); await p.keyboard.press('Control+v'); await count(p, 3); await p.keyboard.press('Delete'); await count(p, 2);
+    await p.mouse.click(...at(20, 10)); await p.evaluate(() => window.__draft.runAction('turn-right')); n = await nodes(p); assert.deepEqual([n[1].w, n[1].h], [20, 40]); await p.mouse.move(...at(20, 10)); await p.mouse.down(); await p.mouse.move(...at(150, 50), { steps: 8 }); await shot('into-frame'); await p.mouse.up(); n = await nodes(p); assert.equal(n.length, 1); assert.equal(n[0].children.length, 1, 'dropped on the frame, it is in the frame');
+    await ok(t); await t.c.close();
+  },
+  async 'the bars fit: nothing overlaps or is cut off on phones, on a phone on its side and on a tablet'() {
+    for (const [w, h] of [[320, 568], [375, 667], [390, 844], [667, 375], [844, 390], [768, 1024], [1024, 768]]) {
+      const t = await open({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }), { p, shot } = t, box = async (q) => p.locator(q).boundingBox(), [hl, hr, tb, bot] = [await box('#hl'), await box('#hr'), await box('#tbar'), await box('#bot')], name = `${w} × ${h}`, meet = (a, b) => a.x < b.x + b.width - 0.5 && b.x < a.x + a.width - 0.5 && a.y < b.y + b.height - 0.5 && b.y < a.y + a.height - 0.5;
+      assert.ok(!meet(hl, hr), `${name}: the header's two parts`); assert.ok(!meet(hr, tb) && !meet(hl, tb), `${name}: the tools and the header`); assert.ok(!meet(tb, bot), `${name}: the tools and the page bar`); for (const r of [hl, hr, tb, bot]) assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.width <= w + 0.5 && r.y + r.height <= h + 0.5, `${name}: ${JSON.stringify(r)} is on the screen`);
+      const cut = await p.evaluate(() => ['#tbar', '#bot', '#hr'].filter((q) => { const e = document.querySelector(q); return e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1; })); assert.deepEqual(cut, [], `${name}: every control is in view`); await shot(`bars-${w}x${h}`);
+      await p.tap('#pn'); await p.waitForSelector('#files:not([hidden])'); const f = await box('#files'); assert.ok(f.y >= 0 && f.y + f.height <= h + 0.5 && f.x + f.width <= w + 0.5, `${name}: the File sheet is on the screen`); await shot(`file-${w}x${h}`); await ok(t); await t.c.close();
+    }
   },
 };
 

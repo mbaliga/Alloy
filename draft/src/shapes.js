@@ -55,10 +55,42 @@ export function flatten(anchors, closed, n = 16) {
   return pts;
 }
 
+/** A path as a polyline that stays within `tol` mm of every curve: short pieces where it bends hard, few where it does not. */
+export function flattenTo(anchors, closed, tol = 0.01) {
+  const pts = anchors.length ? [[anchors[0].x, anchors[0].y]] : [];
+  for (const [p0, c1, c2, p1] of segments(anchors, closed)) {
+    const bend = Math.max(Math.hypot(p0[0] - 2 * c1[0] + c2[0], p0[1] - 2 * c1[1] + c2[1]), Math.hypot(c1[0] - 2 * c2[0] + p1[0], c1[1] - 2 * c2[1] + p1[1]));
+    const straight = c1[0] === p0[0] && c1[1] === p0[1] && c2[0] === p1[0] && c2[1] === p1[1], m = straight ? 1 : Math.min(2000, Math.max(1, Math.ceil(Math.sqrt((0.75 * bend) / tol))));
+    for (let k = 1; k <= m; k++) { const t = k / m; pts.push([bez(p0[0], c1[0], c2[0], p1[0], t), bez(p0[1], c1[1], c2[1], p1[1], t)]); }
+  }
+  return pts;
+}
+/** A cubic piece with y pointing up: the bulge (the tangent of a quarter of its angle) of the circular arc it draws, or null when it is not one. */
+export function arcBulge(p0, c1, c2, p3) {
+  const L = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]), h1 = L(p0, c1), h2 = L(c2, p3), d = L(p0, p3);
+  if (h1 < 1e-12 || h2 < 1e-12 || d < 1e-12) return null;
+  const t0 = [(c1[0] - p0[0]) / h1, (c1[1] - p0[1]) / h1], t1 = [(p3[0] - c2[0]) / h2, (p3[1] - c2[1]) / h2];
+  const th = Math.atan2(t0[0] * t1[1] - t0[1] * t1[0], t0[0] * t1[0] + t0[1] * t1[1]); if (Math.abs(th) < 1e-6 || Math.abs(th) > Math.PI / 2 + 1e-6) return null;
+  const r = d / (2 * Math.sin(Math.abs(th) / 2)), h = (4 / 3) * Math.tan(Math.abs(th) / 4) * r, tol = 1e-4 * Math.max(r, 1);
+  const chord = [(p3[0] - p0[0]) / d, (p3[1] - p0[1]) / d], half = Math.atan2(t0[0] * chord[1] - t0[1] * chord[0], t0[0] * chord[0] + t0[1] * chord[1]);
+  if (Math.abs(h1 - h) > tol || Math.abs(h2 - h) > tol || Math.abs(half - th / 2) > 1e-4) return null;
+  return Math.tan(th / 4);
+}
+/** A rectangle or an ellipse as the path that draws the same line: { anchors, closed }. Its corners start at the top left and run clockwise. */
+export function asPath(n) {
+  const k = 0.5522847498307936;
+  if (n.type === 'ellipse') { const cx = n.x + n.w / 2, cy = n.y + n.h / 2, rx = n.w / 2, ry = n.h / 2; return { closed: true, anchors: [[cx + rx, cy, 0, 1], [cx, cy + ry, -1, 0], [cx - rx, cy, 0, -1], [cx, cy - ry, 1, 0]].map(([x, y, tx, ty]) => ({ x, y, ix: x - tx * k * rx, iy: y - ty * k * ry, ox: x + tx * k * rx, oy: y + ty * k * ry })) }; }
+  if (n.type === 'path') return { anchors: n.anchors, closed: n.closed, rings: n.rings };
+  const r = Math.min(n.radius || 0, n.w / 2, n.h / 2), { x, y, w, h } = n, q = r * k;
+  if (!(r > 0)) return { closed: true, anchors: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }] };
+  return { closed: true, anchors: [{ x: x + r, y, ix: x + r - q, iy: y }, { x: x + w - r, y, ox: x + w - r + q, oy: y }, { x: x + w, y: y + r, ix: x + w, iy: y + r - q }, { x: x + w, y: y + h - r, ox: x + w, oy: y + h - r + q }, { x: x + w - r, y: y + h, ix: x + w - r + q, iy: y + h }, { x: x + r, y: y + h, ox: x + r - q, oy: y + h }, { x, y: y + h - r, ix: x, iy: y + h - r + q }, { x, y: y + r, ox: x, oy: y + r - q }] };
+}
+
 /** A shape's box: its own for rect, ellipse and text, the curve's for a path. */
 export const shapeBox = (n) => (n.type === 'path' ? pathBox(n.anchors, n.closed, n.rings) : { x0: n.x, y0: n.y, x1: n.x + n.w, y1: n.y + n.h });
 
-const segDist = ([x, y], [ax, ay], [bx, by]) => { const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l)) : 0; return Math.hypot(x - ax - t * dx, y - ay - t * dy); };
+/** How far a point is from a straight piece between two others. */
+export const segmentDistance = ([x, y], [ax, ay], [bx, by]) => { const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l)) : 0; return Math.hypot(x - ax - t * dx, y - ay - t * dy); };
 const inPoly = ([x, y], pts) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
 /**
  * Does a tap at `pt` hit the shape? A filled shape is hit inside; its outline is hit within `tol` plus half the stroke. A line or an
@@ -79,7 +111,7 @@ export function hitShape(n, pt, tol = 0) {
   }
   const outlines = [flatten(n.anchors, n.closed), ...(n.rings || []).map((r) => flatten(r, true))];
   if (n.fill && n.closed && outlines.filter((pts) => pts.length > 2 && inPoly(pt, pts)).length % 2 === 1) return true; // even-odd, like the fill
-  for (const pts of outlines) for (let i = 0; i + 1 < pts.length; i++) if (segDist(pt, pts[i], pts[i + 1]) <= near) return true;
+  for (const pts of outlines) for (let i = 0; i + 1 < pts.length; i++) if (segmentDistance(pt, pts[i], pts[i + 1]) <= near) return true;
   return outlines[0].length === 1 && Math.hypot(pt[0] - outlines[0][0][0], pt[1] - outlines[0][0][1]) <= near;
 }
 
@@ -103,7 +135,7 @@ export function scaleShape(n, b, nb) {
 export function simplify(pts, tol) {
   if (pts.length < 3) return pts.slice();
   let best = 0, at = 0; const a = pts[0], b = pts.at(-1);
-  for (let i = 1; i < pts.length - 1; i++) { const d = segDist(pts[i], a, b); if (d > best) { best = d; at = i; } }
+  for (let i = 1; i < pts.length - 1; i++) { const d = segmentDistance(pts[i], a, b); if (d > best) { best = d; at = i; } }
   if (best <= tol) return [a, b];
   return [...simplify(pts.slice(0, at + 1), tol).slice(0, -1), ...simplify(pts.slice(at), tol)];
 }

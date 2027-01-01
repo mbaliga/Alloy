@@ -4,7 +4,6 @@
 // rectangles, ellipses, vectors, lines, text, solid fills and strokes) into the same layers SVG import makes. Whatever Draft cannot
 // carry (pictures, gradients, effects, component overrides, FigJam objects) is counted in the notes, never dropped silently.
 // Figma's format is not published; this follows the layout open-source readers have documented. No DOM, no network.
-import { decompress as unzstd } from 'fzstd';
 import { UNITS } from './units.js';
 
 const utf8 = new TextDecoder();
@@ -60,7 +59,7 @@ async function inflate(u8, format) {
 }
 /** A chunk, compressed by zstd, zlib or raw deflate (Figma has used all three over the years), or stored. */
 async function unpack(u8) {
-  if (u8[0] === 0x28 && u8[1] === 0xb5 && u8[2] === 0x2f && u8[3] === 0xfd) return unzstd(u8);
+  if (u8[0] === 0x28 && u8[1] === 0xb5 && u8[2] === 0x2f && u8[3] === 0xfd) { let z; try { z = await import('fzstd'); } catch (_) { throw new Error('The part of Draft that unpacks this Figma file did not load. Reload the page and try again.'); } return z.decompress(u8); }
   if ((u8[0] & 0x0f) === 8 && ((u8[0] << 8) | u8[1]) % 31 === 0) return inflate(u8, 'deflate');
   try { return await inflate(u8, 'deflate-raw'); } catch (_) { return u8; }
 }
@@ -130,7 +129,7 @@ export function figToLayers({ message }) {
   const geomOf = (list, m) => (list || []).flatMap((g) => (typeof g.commandsBlob === 'number' && blobs[g.commandsBlob] ? commandsToSubpaths(blobs[g.commandsBlob], m) : []));
   const asPath = (subs, fill, stroke, name) => { const closed = subs.filter((s) => s.closed), open = subs.filter((s) => !s.closed), out = []; if (closed.length) out.push({ kind: 'path', anchors: closed[0].anchors, closed: true, rings: closed.slice(1).map((s) => s.anchors), fill, stroke, name }); for (const s of open) out.push({ kind: 'path', anchors: s.anchors, closed: false, fill: null, stroke: stroke || (fill ? { color: fill.color, opacity: fill.opacity, width: 0.25, cap: 'butt', join: 'miter' } : null), name }); return out; };
   const mtx = (n) => (n.transform ? [n.transform.m00, n.transform.m01, n.transform.m02, n.transform.m10, n.transform.m11, n.transform.m12] : I);
-  const seen = new Set();
+  const seen = new Set(), rounded = (n) => [n.cornerRadius, n.rectangleTopLeftCornerRadius, n.rectangleTopRightCornerRadius, n.rectangleBottomLeftCornerRadius, n.rectangleBottomRightCornerRadius].some((v) => v > 0);
   const walk = (n, parentM, depth) => {
     if (n.visible === false) return []; if (depth > 40) { note('layers nested deeper than 40'); return []; }
     const key = keyOf(n.guid); if (seen.has(key)) return []; seen.add(key);
@@ -146,8 +145,8 @@ export function figToLayers({ message }) {
       case 'FRAME': case 'COMPONENT': case 'COMPONENT_SET': case 'SYMBOL': case 'SECTION': case 'INSTANCE': {
         let c = children(n, m, depth);
         if (n.type === 'INSTANCE' && !c.length && n.symbolData && n.symbolData.symbolID) { const sym = byKey.get(keyOf(n.symbolData.symbolID)); if (sym) c = children(sym, m, depth); if ((n.symbolData.symbolOverrides || []).length) note('changes made to copies of components (they show the main component)'); }
-        if (axisAligned(m) && w > 0 && h > 0) { const [x0, y0] = ap(m, 0, 0), [x1, y1] = ap(m, w, h); return [{ kind: 'frame', name, x: x0, y: y0, w: x1 - x0, h: y1 - y0, fill, children: c }]; }
-        note('turned frames, kept as groups'); return c.length ? [{ kind: 'group', name, children: c }] : [];
+        if (axisAligned(m) && w > 0 && h > 0) { const [x0, y0] = ap(m, 0, 0), [x1, y1] = ap(m, w, h); if (stroke) note('outlines of frames, left off'); if (rounded(n)) note('round corners of frames, drawn square'); return [{ kind: 'frame', name, x: x0, y: y0, w: x1 - x0, h: y1 - y0, fill, children: c }]; }
+        if (fill || stroke) note('fills and outlines of turned frames, left off'); note('turned frames, kept as groups'); return c.length ? [{ kind: 'group', name, children: c }] : [];
       }
       case 'GROUP': { const c = children(n, m, depth); return c.length ? [{ kind: 'group', name, children: c }] : []; }
       case 'BOOLEAN_OPERATION': { const g = geomOf(n.fillGeometry, m); if (g.length) return asPath(g, fill, stroke, name); const c = children(n, m, depth); return c.length ? [{ kind: 'group', name, children: c }] : []; }

@@ -2,7 +2,8 @@
 // cursor (right-click, or press and hold), the row of choices beside the selection, the keyboard and the list of shortcuts (?) are
 // all read from here, so a new action shows up in all four. No other code adds key handlers for actions.
 //
-// An action is { id, label, key (shown, and matched by keyOf), row (shown in the row beside the selection), when(c), run(c) }.
+// An action is { id, label, key (shown, and matched by keyOf), row (shown in the row beside the selection), when(c), run(c) }. `native` ones
+// (copy, cut, paste) are left to the browser's own clipboard events, so they work with every keyboard and ask for no permission.
 // `c` is the context main.js passes: the page, the selection and the functions that make changes.
 
 /** The key text for an event, in the same form as `key` below ("Ctrl+D", "Shift+2", "Delete", "V"). */
@@ -14,6 +15,9 @@ export function keyOf(e) {
   const base = /^Digit\d$/.test(e.code) && (e.shiftKey || e.altKey) ? e.code.slice(5) : /^Key[A-Z]$/.test(e.code) && e.altKey ? e.code.slice(3) : k === ' ' ? 'Space' : k === 'Backspace' ? 'Delete' : k; // Alt+letter types another letter on a Mac: read the key itself
   parts.push(base); return parts.join('+');
 }
+
+/** A key as this computer writes it: the symbols of a Mac, the words of anything else. */
+export const keyWords = (key, mac) => (mac ? key.replace(/Ctrl\+/g, '⌘').replace(/Alt\+/g, '⌥').replace(/Shift\+/g, '⇧') : key);
 
 export function makeActions() {
   const one = (c) => c.sel.length === 1, any = (c) => c.sel.length > 0;
@@ -32,22 +36,31 @@ export function makeActions() {
     { id: 'tool-trim', label: 'Trim (tap the part of a line to cut away)', key: 'Shift+T', group: 'Tools', when: () => true, run: (c) => c.setTool('trim', true) },
     { id: 'tool-dim', label: 'Dimension (tap one thing, then another)', key: 'D', group: 'Tools', when: () => true, run: (c) => c.setTool('dim') },
     { id: 'tool-hand', label: 'Hand (pan)', key: 'H', group: 'Tools', when: () => true, run: (c) => c.setTool('hand') },
+    { id: 'new', label: 'New drawing', key: 'Ctrl+Alt+N', group: 'File', when: () => true, run: (c) => c.newDrawing() },
     { id: 'open', label: 'Open or bring in a file', key: 'Ctrl+O', group: 'File', when: () => true, run: (c) => c.openFile() },
-    { id: 'save', label: 'Save a copy', key: 'Ctrl+S', group: 'File', when: () => true, run: (c) => c.saveCopy() },
+    { id: 'save', label: 'Save on this device', key: 'Ctrl+S', group: 'File', when: () => true, run: (c) => c.saveHere() },
+    { id: 'save-copy', label: 'Save a copy as a file', key: 'Ctrl+Shift+S', group: 'File', when: () => true, run: (c) => c.saveCopy() },
     { id: 'export', label: 'Export', key: 'Ctrl+Alt+E', group: 'File', when: () => true, run: (c) => c.exportSheet() },
     { id: 'size', label: 'Position and size', key: 'Enter', group: 'Edit', row: true, when: one, run: (c) => c.openBox() },
-    { id: 'style', label: 'Fill and stroke', key: 'Ctrl+Shift+F', group: 'Edit', row: true, when: (c) => one(c) && c.nodes[0].type !== 'group' && unlocked(c), run: (c) => c.openBox('fill') },
+    { id: 'style', label: 'Fill and stroke', key: 'Ctrl+Shift+F', group: 'Edit', when: (c) => one(c) && c.nodes[0].type !== 'group' && unlocked(c), run: (c) => c.openBox('fill') },
     { id: 'edit', label: 'Edit points or text', key: 'Ctrl+Shift+E', group: 'Edit', row: true, when: (c) => one(c) && ['path', 'text'].includes(c.nodes[0].type) && unlocked(c), run: (c) => c.edit() },
-    { id: 'offset', label: 'Offset copy', key: 'Ctrl+Alt+O', group: 'Edit', row: true, when: (c) => one(c) && ['rect', 'ellipse', 'path'].includes(c.nodes[0].type) && unlocked(c), run: (c) => c.openBox('off') },
+    { id: 'offset', label: 'Offset copy', key: 'Ctrl+Alt+O', group: 'Edit', when: (c) => one(c) && ['rect', 'ellipse', 'path'].includes(c.nodes[0].type) && unlocked(c), run: (c) => c.openBox('off') },
     { id: 'fillet', label: 'Round this corner', key: 'Ctrl+Alt+F', group: 'Edit', row: true, when: (c) => c.anchor() !== null, run: (c) => c.openBox('fil') },
+    { id: 'copy', label: 'Copy', key: 'Ctrl+C', group: 'Edit', native: true, when: any, run: (c) => c.copy() },
+    { id: 'cut', label: 'Cut', key: 'Ctrl+X', group: 'Edit', native: true, when: unlocked, run: (c) => c.cut() },
+    { id: 'paste', label: 'Paste', key: 'Ctrl+V', group: 'Edit', native: true, when: (c) => c.canPaste(), run: (c) => c.paste() },
     { id: 'duplicate', label: 'Duplicate', key: 'Ctrl+D', group: 'Edit', row: true, when: unlocked, run: (c) => c.duplicate() },
     { id: 'group', label: 'Group', key: 'Ctrl+G', group: 'Edit', row: true, when: (c) => c.sel.length > 1 && unlocked(c), run: (c) => c.group() },
     { id: 'ungroup', label: 'Ungroup', key: 'Ctrl+Shift+G', group: 'Edit', row: true, when: (c) => one(c) && c.nodes[0].type === 'group' && unlocked(c), run: (c) => c.ungroup() },
-    { id: 'landscape', label: 'Turn on its side', key: 'Shift+R', group: 'Edit', row: true, when: (c) => one(c) && c.nodes[0].type === 'frame' && unlocked(c), run: (c) => c.turn() },
+    { id: 'turn-left', label: 'Turn a quarter left', key: 'Ctrl+Alt+Shift+R', group: 'Turn', when: unlocked, run: (c) => c.turnBy(90) },
+    { id: 'turn-right', label: 'Turn a quarter right', key: 'Ctrl+Alt+R', group: 'Turn', when: unlocked, run: (c) => c.turnBy(-90) },
+    { id: 'mirror-x', label: 'Mirror left to right', key: 'Ctrl+Alt+M', group: 'Turn', when: unlocked, run: (c) => c.mirror('x') },
+    { id: 'mirror-y', label: 'Mirror top to bottom', key: 'Ctrl+Alt+Shift+M', group: 'Turn', when: unlocked, run: (c) => c.mirror('y') },
+    { id: 'landscape', label: 'Swap width and height', key: 'Shift+R', group: 'Edit', row: true, when: (c) => one(c) && c.nodes[0].type === 'frame' && unlocked(c), run: (c) => c.turn() },
     { id: 'grids', label: 'Layout grid', key: 'Ctrl+Shift+4', group: 'Edit', when: (c) => one(c) && c.nodes[0].type === 'frame' && unlocked(c), run: (c) => c.openBox('grids') },
     { id: 'front', label: 'Bring to front', key: 'Ctrl+]', group: 'Arrange', when: (c) => one(c) && unlocked(c), run: (c) => c.restack('front') },
     { id: 'back', label: 'Send to back', key: 'Ctrl+[', group: 'Arrange', when: (c) => one(c) && unlocked(c), run: (c) => c.restack('back') },
-    { id: 'lock', label: 'Lock', key: 'Ctrl+Shift+L', group: 'Layer', row: true, when: (c) => any(c) && c.nodes.some((n) => !n.locked), run: (c) => c.lock(true) },
+    { id: 'lock', label: 'Lock', key: 'Ctrl+Shift+L', group: 'Layer', when: (c) => any(c) && c.nodes.some((n) => !n.locked), run: (c) => c.lock(true) },
     { id: 'unlock', label: 'Unlock', key: 'Ctrl+Shift+L', group: 'Layer', row: true, when: (c) => any(c) && c.nodes.every((n) => n.locked), run: (c) => c.lock(false) },
     { id: 'hide', label: 'Hide', key: 'Ctrl+Shift+H', group: 'Layer', when: any, run: (c) => c.hide() },
     { id: 'dimension', label: 'Dimension', key: 'Shift+D', group: 'Constrain', row: true, when: (c) => !!c.con('dims'), run: (c) => c.constrain('dims') },
@@ -75,6 +88,9 @@ export function makeActions() {
     { id: 'spread-y', label: 'Space evenly down', key: 'Alt+Shift+V', group: 'Align', when: (c) => c.sel.length > 2 && unlocked(c), run: (c) => c.distribute('y') },
     { id: 'select-all', label: 'Select all', key: 'Ctrl+A', group: 'Select', when: (c) => c.list().length > 0, run: (c) => c.selectAll() },
     { id: 'enter', label: 'Go inside', key: 'Ctrl+Enter', group: 'Select', when: (c) => one(c) && (c.nodes[0].children || []).length > 0, run: (c) => c.enter() },
+    { id: 'page-add', label: 'Add a page', key: 'Ctrl+Alt+P', group: 'Page', when: () => true, run: (c) => c.addPage() },
+    { id: 'page-rename', label: 'Rename this page', key: 'Ctrl+Alt+Shift+P', group: 'Page', when: () => true, run: (c) => c.renamePage() },
+    { id: 'page-delete', label: 'Delete this page', key: 'Ctrl+Shift+Delete', group: 'Page', danger: true, when: (c) => c.pages() > 1, run: (c) => c.deletePage() },
     { id: 'zoom-sel', label: 'Zoom to selection', key: 'Shift+2', group: 'View', row: false, when: any, run: (c) => c.zoomSel() },
     { id: 'zoom-fit', label: 'Zoom to fit', key: 'Shift+1', group: 'View', when: () => true, run: (c) => c.zoomFit() },
     { id: 'zoom-100', label: 'Zoom to 100%', key: 'Shift+0', group: 'View', when: () => true, run: (c) => c.zoom100() },

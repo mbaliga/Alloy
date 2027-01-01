@@ -2,7 +2,7 @@
 // drawing itself: it returns ops, which go through the same checks, locks and constraints as a person's, as one undoable change.
 // The call to the model is packages/core/src/models.js (bring your own key; the key stays in the browser and goes only to the provider
 // the person picked). Agents outside the browser use the same ops through draft's MCP tools (src/mcp-tools.mjs). No DOM.
-import { act } from './doc.js';
+import { act, exprUnits } from './doc.js';
 import { OpError } from '../../packages/doc/src/index.js';
 import { extractJSON } from '../../packages/core/src/models.js';
 
@@ -22,9 +22,11 @@ Layers:
  {"op":"set_text","page":P,"id","text"?,"size"?,"font"?,"weight"?,"align"?,"w","h"}   {"op":"rename_node","page":P,"id","name"}
  {"op":"duplicate_nodes","page":P,"ids","dx","dy"}   {"op":"remove_nodes","page":P,"ids"}   {"op":"group_nodes","page":P,"ids","name"?}   {"op":"ungroup","page":P,"id"}
  {"op":"combine","page":P,"ids":[two or more shapes],"how":"union|subtract|intersect|exclude"}   {"op":"offset","page":P,"id","by":mm (out +, in -)}
+ {"op":"turn_nodes","page":P,"ids","by":degrees counterclockwise,"about"?:[x,y]}   {"op":"mirror_nodes","page":P,"ids","axis":"x (left and right swap)|y (top and bottom swap)","about"?:[x,y]}
+ {"op":"trim","page":P,"id":path,"at":[x,y]}   {"op":"fillet","page":P,"id":path,"index":point,"radius":mm}
  {"op":"show_nodes","page":P,"ids","hidden":true|false}   {"op":"reorder_node","page":P,"id","parent":frameId|null,"index"}
 Parameters, constraints and dimensions:
- {"op":"set_param","name","expr"}   {"op":"remove_param","name"}   (an expression may use parameters, + - * / ^, sin cos tan sqrt min max round abs; lengths in the drawing's unit)
+ {"op":"set_param","name","expr"}   {"op":"remove_param","name"}   (an expression may use parameters, + - * / ^, sin cos tan sqrt min max round abs; lengths in the drawing's unit, or in expressionUnits when the drawing shows one)
  {"op":"add_constraint","page":P,"type":T,"refs":[...],"value"?|"expr"?,"axis"?:"x|y","diameter"?:true,"dim"?:{"off":mm}}
    T: coincident, parallel, perpendicular, equal, horizontal, vertical, tangent, distance, angle, radius, fixed. Refs name points and sides:
    "<id>:nw|ne|se|sw" a rectangle's or frame's corner, "<id>~n|e|s|w" its side; "<id>:<i>" a path's i-th point, "<id>~<i>" its straight side from point i;
@@ -62,7 +64,7 @@ export function summary(doc, pageId, sel = [], { limit = 40000 } = {}) {
     if (n.children) o.children = n.children.map((k) => layer(k, pts));
     return o;
   };
-  const make = (pts) => JSON.stringify({ units: doc.units, page: { id: pg.id, name: pg.name }, pages: doc.pages.map((p) => ({ id: p.id, name: p.name })), parameters: doc.params || [],
+  const make = (pts) => JSON.stringify({ units: doc.units, page: { id: pg.id, name: pg.name }, pages: doc.pages.map((p) => ({ id: p.id, name: p.name })), parameters: doc.params || [], ...(exprUnits(doc) !== doc.units ? { expressionUnits: exprUnits(doc) } : {}),
     constraints: (pg.constraints || []).map((c) => ({ id: c.id, type: c.type, refs: c.refs, ...(c.value !== undefined ? { value: r3(c.value) } : {}), ...(c.expr ? { expr: c.expr } : {}), ...(c.driving === false ? { driving: false } : {}) })),
     selection: sel, layers: pg.nodes.map((n) => layer(n, pts)) });
   for (const pts of [60, 12, 0]) { const s = make(pts); if (s.length <= limit) return s; }

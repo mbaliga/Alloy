@@ -5,6 +5,9 @@ import { newDoc, act, tryAct, toFile, fromFile } from '../src/doc.js';
 import { boxOf, hitTest } from '../src/scene.js';
 import { alignMoves, distributeMoves } from '../src/geom.js';
 import { area2, snapPointsOf, nearestPoint, outlinesOf, flatten } from '../src/shapes.js';
+import { clipReady } from '../src/clip.js';
+
+await clipReady; // the library that combines shapes is fetched on its own
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, `${a} is not ${b}`);
 const grey = { color: '#888888', opacity: 1 };

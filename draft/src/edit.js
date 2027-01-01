@@ -1,6 +1,6 @@
 // Drafting edits on shapes: offset (a copy grown or shrunk by a distance), trim (cut a line back to what crosses it) and fillet
 // (round a sharp corner of a path with an arc). Pure functions in millimetres, no DOM. Offsets of closed shapes use polygon-clipping.
-import pc from 'polygon-clipping';
+import { clip } from './clip.js';
 import { outlinesOf, flatten } from './shapes.js';
 
 const r6 = (v) => Math.round(v * 1e6) / 1e6, cross = (a, b) => a[0] * b[1] - a[1] * b[0];
@@ -33,7 +33,7 @@ function offsetRing(pts, d) {
 export function offsetClosed(n, d) {
   const rings = outlinesOf(n, 12); if (!rings.length || !d) return [];
   const moved = rings.map((r, i) => { const hole = rings.filter((o, j) => j !== i && inside(r[0], o)).length % 2 === 1, m = offsetRing(r, hole ? -d : d); return Math.sign(signedArea(m)) === Math.sign(signedArea(r)) ? m : null; }).filter(Boolean); // a ring that turned inside out has shrunk to nothing
-  if (!moved.length) return [];
+  if (!moved.length) return []; const pc = clip();
   const edgeDist = (q) => Math.min(...rings.flatMap((r) => r.map((a, i) => { const b = r[(i + 1) % r.length], t = sub(b, a), l = dot(t, t), u = l ? Math.max(0, Math.min(1, dot(sub(q, a), t) / l)) : 0; return len(sub(q, [a[0] + u * t[0], a[1] + u * t[1]])); })));
   const tidy = (r) => { try { return pc.union(ringOf(r)); } catch (_) { return [ringOf(r)]; } }; // a union of one ring tidies the loops a tight corner makes
   const parts = moved.map(tidy); let out = parts[0];
@@ -48,14 +48,20 @@ export function offsetClosed(n, d) {
   return res;
 }
 
-/** An open path moved sideways by d (left of its direction when d > 0, with y down), corners joined square-on. Straight pieces. */
+/**
+ * An open path moved sideways by d (left of its direction when d > 0, with y down), in straight pieces. Corners meet square-on; the outside
+ * of a corner sharper than about 29 degrees is rounded instead of running out to a long spike, so no part is nearer than d.
+ */
 export function offsetOpen(anchors, d) {
   const pts = flatten(anchors, false, 12).filter((p, i, a) => !i || len(sub(p, a[i - 1])) > 1e-9); if (pts.length < 2) return [];
-  const normals = pts.slice(1).map((p, i) => { const t = unit(sub(p, pts[i])); return [t[1], -t[0]]; });
-  return pts.map((p, i) => {
-    const a = normals[Math.max(0, i - 1)], b = normals[Math.min(normals.length - 1, i)], m = unit([a[0] + b[0], a[1] + b[1]]), cos = m[0] * b[0] + m[1] * b[1], k = d / Math.max(cos, 0.25);
-    return { x: r6(p[0] + m[0] * k), y: r6(p[1] + m[1] * k) };
+  const dirs = pts.slice(1).map((p, i) => unit(sub(p, pts[i]))), normal = (t) => [t[1], -t[0]], out = [], put = (x, y) => out.push({ x: r6(x), y: r6(y) });
+  pts.forEach((p, i) => {
+    const t1 = dirs[Math.max(0, i - 1)], t2 = dirs[Math.min(dirs.length - 1, i)], a = normal(t1), b = normal(t2), m = unit([a[0] + b[0], a[1] + b[1]]), cos = dot(m, b), outer = cross(t1, t2) * d > 0;
+    if (cos >= 0.25 || (!outer && cos > 1e-3)) { put(p[0] + (m[0] * d) / cos, p[1] + (m[1] * d) / cos); return; }
+    const a0 = Math.atan2(a[1] * d, a[0] * d); let sweep = Math.atan2(b[1] * d, b[0] * d) - a0; while (sweep > Math.PI) sweep -= 2 * Math.PI; while (sweep < -Math.PI) sweep += 2 * Math.PI;
+    const k = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 12))); for (let j = 0; j <= k; j++) { const t = a0 + (sweep * j) / k; put(p[0] + Math.abs(d) * Math.cos(t), p[1] + Math.abs(d) * Math.sin(t)); }
   });
+  return out;
 }
 
 /** Where segment p→q meets segment a→b: the fraction along p→q, or null. */

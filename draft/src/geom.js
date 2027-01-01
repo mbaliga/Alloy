@@ -69,7 +69,8 @@ export const handlePoint = (b, h) => [h.includes('w') ? b.x0 : h.includes('e') ?
 
 /**
  * The box after dragging handle `h` of `start` to world point `pt`. `ratio` keeps the proportions (Shift), `centre` resizes about the
- * middle (Alt). A drag past the opposite side flips round it instead of turning the box inside out. Never smaller than `min`.
+ * middle (Alt). A drag past the opposite side flips round it instead of turning the box inside out. A side that is being dragged never
+ * ends shorter than `min`; one that is not keeps its size, however thin.
  */
 export function resize(start, h, [px, py], { ratio = false, centre = false, min = 0.01 } = {}) {
   const [cx, cy] = mids(start), w0 = start.x1 - start.x0, h0 = start.y1 - start.y0;
@@ -80,7 +81,7 @@ export function resize(start, h, [px, py], { ratio = false, centre = false, min 
     const k = sx && sy ? Math.max(Math.abs(w) / w0, Math.abs(hh) / h0) * Math.sign((Math.abs(w) / w0 >= Math.abs(hh) / h0 ? w : hh) || 1) : sx ? w / w0 : hh / h0;
     w = w0 * k; hh = h0 * k;
   }
-  const fw = w < 0, fh = hh < 0; w = Math.max(Math.abs(w), min); hh = Math.max(Math.abs(hh), min);
+  const fw = w < 0, fh = hh < 0; w = sx ? Math.max(Math.abs(w), min) : Math.abs(w); hh = sy ? Math.max(Math.abs(hh), min) : Math.abs(hh);
   let x0, y0;
   if (centre) { x0 = cx - w / 2; y0 = cy - hh / 2; }
   else {
@@ -88,6 +89,24 @@ export function resize(start, h, [px, py], { ratio = false, centre = false, min 
     y0 = sy === 0 ? (ratio ? cy - hh / 2 : start.y0) : (sy > 0) !== fh ? ay : ay - hh;
   }
   return { x0, y0, x1: x0 + w, y1: y0 + hh };
+}
+
+/**
+ * resize() with the dragged edges on the grid. With `ratio` the longer side goes to the grid and the other follows from the proportions,
+ * so they stay exact. `grid` is the spacing in mm, 0 for none.
+ */
+export function resizeOnGrid(start, h, pt, { grid = 0, ratio = false, centre = false, min = 0.01 } = {}) {
+  const free = resize(start, h, pt, { ratio, centre, min }); if (!(grid > 0) || centre) return free;
+  const on = (v) => Math.round(v / grid) * grid, w0 = start.x1 - start.x0, h0 = start.y1 - start.y0, sx = /[ew]/.test(h), sy = /[ns]/.test(h);
+  if (ratio && w0 > 0 && h0 > 0) {
+    const byX = sx && (!sy || w0 >= h0), ax = h.includes('w') ? start.x1 : start.x0, ay = h.includes('n') ? start.y1 : start.y0;
+    const at = byX ? on(Math.abs(free.x0 - ax) > Math.abs(free.x1 - ax) ? free.x0 : free.x1) : on(Math.abs(free.y0 - ay) > Math.abs(free.y1 - ay) ? free.y0 : free.y1);
+    const k = byX ? Math.abs(at - ax) / w0 : Math.abs(at - ay) / h0; if (!(k > 0)) return free;
+    const w = w0 * k, hh = h0 * k, left = sx ? free.x1 - ax <= ax - free.x0 : false, up = sy ? free.y1 - ay <= ay - free.y0 : false, [cx, cy] = mids(start);
+    const x0 = !sx ? cx - w / 2 : left ? ax - w : ax, y0 = !sy ? cy - hh / 2 : up ? ay - hh : ay; return { x0, y0, x1: x0 + w, y1: y0 + hh };
+  }
+  const b = { ...free }; if (h.includes('w')) b.x0 = on(b.x0); if (h.includes('e')) b.x1 = on(b.x1); if (h.includes('n')) b.y0 = on(b.y0); if (h.includes('s')) b.y1 = on(b.y1);
+  return (sx && !(b.x1 > b.x0)) || (sy && !(b.y1 > b.y0)) ? free : b;
 }
 
 /**

@@ -5,6 +5,9 @@ import { newDoc, act, tryAct, toFile, fromFile } from '../src/doc.js';
 import { boxOf } from '../src/scene.js';
 import { offsetClosed, offsetOpen, trimAt, filletAt } from '../src/edit.js';
 import { pathBox, flatten } from '../src/shapes.js';
+import { clipReady } from '../src/clip.js';
+
+await clipReady; // the library that combines shapes is fetched on its own
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, `${a} is not ${b}`);
 const area = (r) => { let a = 0; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; a += p.x * q.y - q.x * p.y; } return Math.abs(a / 2); };

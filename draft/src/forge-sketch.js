@@ -4,22 +4,11 @@
 // an SVG arc) becomes a true arc (a bulge) and any other curve is cut into short straight pieces. Forge works with y up, so the
 // drawing is turned the right way up, with its lower left corner at the sketch's origin. No DOM.
 import { boxOf, walk, isEmpty } from './scene.js';
-import { segments } from './shapes.js';
+import { segments, arcBulge } from './shapes.js';
+export { arcBulge };
 
 export const SKETCH_FORMAT = 'alloy-sketch';
 const n4 = (v) => String(Math.round(v * 1e4) / 1e4 + 0);
-
-/** A cubic piece of a path, in (u, v) with v up: the bulge of the circular arc it draws, or null when it is not one. */
-export function arcBulge(p0, c1, c2, p3) {
-  const L = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]), h1 = L(p0, c1), h2 = L(c2, p3), d = L(p0, p3);
-  if (h1 < 1e-12 || h2 < 1e-12 || d < 1e-12) return null;
-  const t0 = [(c1[0] - p0[0]) / h1, (c1[1] - p0[1]) / h1], t1 = [(p3[0] - c2[0]) / h2, (p3[1] - c2[1]) / h2];
-  const th = Math.atan2(t0[0] * t1[1] - t0[1] * t1[0], t0[0] * t1[0] + t0[1] * t1[1]); if (Math.abs(th) < 1e-6 || Math.abs(th) > Math.PI / 2 + 1e-6) return null;
-  const r = d / (2 * Math.sin(Math.abs(th) / 2)), h = (4 / 3) * Math.tan(Math.abs(th) / 4) * r, tol = 1e-4 * Math.max(r, 1);
-  const chord = [(p3[0] - p0[0]) / d, (p3[1] - p0[1]) / d], half = Math.atan2(t0[0] * chord[1] - t0[1] * chord[0], t0[0] * chord[0] + t0[1] * chord[1]);
-  if (Math.abs(h1 - h) > tol || Math.abs(h2 - h) > tol || Math.abs(half - th / 2) > 1e-4) return null;
-  return Math.tan(th / 4);
-}
 
 /**
  * Forge sketches for `nodes`: { format, version, units, origin, sketches: [{ name, shape, closed?, w?, h?, r?, cx?, cy?, pts? }], notes }.

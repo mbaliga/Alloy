@@ -1,22 +1,19 @@
-// The layers panel: the page's frames and groups as a tree, topmost first. A row picks its layer (Shift adds), double-click renames,
-// the eye shows or hides, the lock locks, the dot soloes (a view setting, not saved), and dragging a row by its grip reorders it:
-// onto the upper or lower part of a row it goes before or after it, onto the middle of a frame or group it goes inside.
-// Every change is handed back to main.js as an op; this file changes nothing itself.
+// The layers panel: the page's layers as a tree, topmost first. A row picks its layer (Shift adds), double-click or F2 renames, the eye
+// shows or hides, the lock locks, the dot soloes (a view setting, not saved), the arrow folds a frame or a group, and dragging a row by its
+// grip reorders it: onto the upper or lower part of a row it goes before or after it, onto the middle of a frame or group it goes inside.
+// From the keyboard: up and down move, left and right fold and unfold, Enter or Space picks. Names and tags are put in as text, never as
+// HTML. Every change is handed back to main.js as an op; this file changes nothing itself.
 import { walk } from '../scene.js';
+import { icon, el } from './icon.js';
 
-const ICON = {
-  frame: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"/></svg>',
-  group: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 2.5"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>',
-  eye: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
-  shut: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l18 18M10.6 5.1A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-2.6 3.5M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7a10 10 0 0 0 5.4-1.6"/></svg>',
-  lock: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
-  open: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/></svg>',
-  grip: '<svg width="12" height="16" viewBox="0 0 12 24" fill="currentColor"><circle cx="3" cy="7" r="1.6"/><circle cx="9" cy="7" r="1.6"/><circle cx="3" cy="12" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="3" cy="17" r="1.6"/><circle cx="9" cy="17" r="1.6"/></svg>',
-};
+/** A group this long starts folded: a file with thousands of layers opens as one row. */
+export const FOLD_AT = 60;
+const ICONS = { frame: 'frame', group: 'group', rect: 'rect', ellipse: 'ellipse', path: 'path', text: 'text' };
+export const iconOf = (n) => (n.type === 'path' && n.anchors && n.anchors.length === 2 && !n.closed ? 'line' : ICONS[n.type]);
 
-/** The rows in panel order: topmost layer first, children under their parent. */
-export function rowsOf(page) {
-  const out = [], go = (list, parent, depth) => { for (let i = list.length - 1; i >= 0; i--) { const n = list[i]; out.push({ node: n, parent, depth, index: i }); go(n.children || [], n, depth + 1); } };
+/** The rows in panel order: topmost layer first, children under their parent, without what is inside a folded one. */
+export function rowsOf(page, folded = () => false) {
+  const out = [], go = (list, parent, depth) => { for (let i = list.length - 1; i >= 0; i--) { const n = list[i], kids = (n.children || []).length, shut = kids > 0 && folded(n); out.push({ node: n, parent, depth, index: i, kids, shut }); if (kids && !shut) go(n.children, n, depth + 1); } };
   go(page.nodes || [], null, 0); return out;
 }
 
@@ -33,30 +30,53 @@ export function dropTarget(page, dragId, over, frac) {
   return { parent: over.parent ? over.parent.id : null, index: frac <= 0.5 ? at + 1 : at }; // the panel lists top first: above a row is after it in the document
 }
 
-export function renderLayers(el, { page, sel, solo, tagRgb, on }) {
-  const rows = rowsOf(page); el.textContent = '';
-  if (!rows.length) { const e = document.createElement('div'); e.className = 'lempty'; e.textContent = 'No frames yet. Press F, or pick Frame, and drag on the canvas.'; el.append(e); return; }
-  for (const r of rows) {
-    const n = r.node, row = document.createElement('div');
-    row.className = 'lrow' + (sel.has(n.id) ? ' on' : '') + (n.hidden ? ' off' : ''); row.dataset.id = n.id; row.style.paddingLeft = 6 + r.depth * 14 + 'px';
-    row.setAttribute('role', 'treeitem'); row.setAttribute('aria-selected', String(sel.has(n.id))); row.setAttribute('aria-level', String(r.depth + 1));
-    const tag = n.tag ? `<span class="ltag" title="Tagged ${n.tag}" style="background:rgb(${tagRgb(n.tag)})"></span>` : '';
-    row.innerHTML = `<button class="lgrip" data-l="grip" aria-label="Drag to reorder ${esc(n.name)}">${ICON.grip}</button><span class="lic">${ICON[n.type] || ''}</span>${tag}<span class="lname" data-l="name">${esc(n.name)}</span>`
-      + `<button class="lb${solo === n.id ? ' sol' : ''}" data-l="solo" aria-label="${solo === n.id ? 'Stop showing only' : 'Show only'} ${esc(n.name)}" title="Show only this">●</button>`
-      + `<button class="lb${n.hidden ? ' act' : ''}" data-l="eye" aria-label="${n.hidden ? 'Show' : 'Hide'} ${esc(n.name)}" title="${n.hidden ? 'Show' : 'Hide'}">${n.hidden ? ICON.shut : ICON.eye}</button>`
-      + `<button class="lb${n.locked ? ' act' : ''}" data-l="lock" aria-label="${n.locked ? 'Unlock' : 'Lock'} ${esc(n.name)}" title="${n.locked ? 'Unlock' : 'Lock'}">${n.locked ? ICON.lock : ICON.open}</button>`;
-    el.append(row);
+const folds = new Map(); // what the person folded or unfolded, by layer
+const foldedNow = (n) => folds.get(n.id) ?? (n.children || []).length > FOLD_AT;
+let shown = null; // what the panel holds now, so that a new selection only marks rows and leaves the keyboard's place alone
+/** Rows made at a time: a page of thousands of layers gets more as the list is scrolled. */
+export const AT_ONCE = 300;
+/** Everything a row shows, as text: a row whose text is the same after a change stays as it is. */
+const face = (r, solo) => [r.node.name, r.node.type, iconOf(r.node), r.depth, r.kids > 0, r.shut, !!r.node.hidden, !!r.node.locked, r.node.tag, solo === r.node.id].join('|');
+
+const button = (what, label, title, ic, cls) => { const b = el('button', cls, icon(ic, 's'), { type: 'button', 'data-l': what, 'aria-label': label, title }); return b; };
+function rowFor(r, { solo, tagRgb }) {
+  const n = r.node, row = el('div', 'lrow' + (n.hidden ? ' off' : ''), null, { role: 'treeitem', 'aria-level': r.depth + 1, 'aria-expanded': r.kids ? !r.shut : undefined }); row.dataset.id = n.id; row.style.paddingLeft = `${r.depth * 14}px`;
+  row.append(button('grip', `Drag to reorder ${n.name}`, 'Drag to reorder', 'grip', 'lgrip'));
+  if (r.kids) { const f = button('fold', `${r.shut ? 'Unfold' : 'Fold'} ${n.name}`, r.shut ? 'Unfold' : 'Fold', 'right', 'lfold'); f.setAttribute('aria-expanded', String(!r.shut)); row.append(f); } else row.append(el('span', 'lfold'));
+  row.append(el('span', 'lic', icon(iconOf(n), 's'))); if (n.tag && tagRgb(n.tag)) { const t = el('span', 'ltag', null, { title: `Tagged ${n.tag}` }); t.style.background = `rgb(${tagRgb(n.tag)})`; row.append(t); }
+  const name = el('span', 'lname', n.name, { title: n.name }); name.dataset.l = 'name'; row.append(name);
+  row.append(button('solo', `${solo === n.id ? 'Stop showing only' : 'Show only'} ${n.name}`, 'Show only this', 'solo', `lb${solo === n.id ? ' sol' : ''}`), button('eye', `${n.hidden ? 'Show' : 'Hide'} ${n.name}`, n.hidden ? 'Show' : 'Hide', n.hidden ? 'shut' : 'eye', `lb${n.hidden ? ' act' : ''}`), button('lock', `${n.locked ? 'Unlock' : 'Lock'} ${n.name}`, n.locked ? 'Unlock' : 'Lock', n.locked ? 'lock' : 'open', `lb${n.locked ? ' act' : ''}`));
+  return row;
+}
+
+export function renderLayers(tree, { page, sel, solo, tagRgb, on }) {
+  const again = () => { shown.page = null; renderLayers(tree, { page, sel, solo, tagRgb, on }); };
+  if (!shown || shown.tree !== tree) shown = { tree, page: null, els: new Map(), faces: new Map(), rows: [], limit: AT_ONCE };
+  if (shown.page !== page || shown.solo !== solo) {
+    if (shown.id !== page.id) { shown.limit = AT_ONCE; shown.id = page.id; } const had = tree.contains(document.activeElement) ? document.activeElement.closest('.lrow')?.dataset.id : null, rows = rowsOf(page, foldedNow), els = new Map(), faces = new Map();
+    for (const r of rows.slice(0, shown.limit)) { const id = r.node.id, f = face(r, solo), was = shown.faces.get(id) === f && shown.els.get(id); els.set(id, was || rowFor(r, { solo, tagRgb })); faces.set(id, f); }
+    const want = [...els.values()], now = shown.at || []; if (!rows.length) { tree.textContent = ''; tree.append(el('div', 'lempty', 'Nothing drawn yet. Every shape you draw is listed here.')); } else if (want.length !== now.length || want.some((x, i) => x !== now[i])) { tree.textContent = ''; tree.append(...want); }
+    Object.assign(shown, { page, solo, rows, els, faces, at: want }); if (had && els.has(had) && !tree.contains(document.activeElement)) els.get(had).focus();
   }
-  el.onclick = (e) => {
+  const { rows, els } = shown, first = rows.find((r) => sel.has(r.node.id) && els.has(r.node.id)) || rows[0];
+  for (const [id, row] of els) { const is = sel.has(id); if (row.classList.contains('on') !== is || !row.hasAttribute('aria-selected')) { row.classList.toggle('on', is); row.setAttribute('aria-selected', String(is)); } reach(row, !!first && id === first.node.id); }
+  tree.onscroll = () => { if (shown.limit < rows.length && tree.scrollTop + tree.clientHeight > tree.scrollHeight - 400) { shown.limit += AT_ONCE; again(); } };
+  tree.onclick = (e) => {
     const row = e.target.closest('.lrow'); if (!row) return; const id = row.dataset.id, what = e.target.closest('[data-l]')?.dataset.l;
-    if (what === 'eye' || what === 'lock' || what === 'solo') on.toggle(id, what); else if (what !== 'grip') on.pick(id, e.shiftKey || e.metaKey || e.ctrlKey);
+    if (what === 'fold') { folds.set(id, !rows.find((r) => r.node.id === id).shut); again(); } else if (what === 'eye' || what === 'lock' || what === 'solo') on.toggle(id, what); else if (what !== 'grip') on.pick(id, e.shiftKey || e.metaKey || e.ctrlKey);
   };
-  el.ondblclick = (e) => { const nm = e.target.closest('[data-l=name]'); if (!nm) return; const id = nm.closest('.lrow').dataset.id; rename(nm, (v) => on.rename(id, v)); };
-  el.onpointerdown = (e) => { // reorder by the grip
+  const startRename = (row) => rename(row.querySelector('[data-l=name]'), (v) => on.rename(row.dataset.id, v));
+  tree.ondblclick = (e) => { if (e.target.closest('[data-l=name]')) startRename(e.target.closest('.lrow')); };
+  tree.onkeydown = (e) => {
+    const row = e.target.closest('.lrow'); if (!row || e.target.matches('input') || e.ctrlKey || e.metaKey || e.altKey) return; const i = rows.findIndex((r) => r.node.id === row.dataset.id), r = rows[i], go = (k) => { if (rows[k] && k >= shown.limit) { shown.limit = k + AT_ONCE; again(); } const t = rows[k] && shown.els.get(rows[k].node.id); if (!t) return; for (const x of shown.els.values()) reach(x, x === t); t.focus(); t.scrollIntoView?.({ block: 'nearest' }); };
+    const does = { ArrowDown: () => go(i + 1), ArrowUp: () => go(i - 1), Home: () => go(0), End: () => go(rows.length - 1), F2: () => startRename(row), ArrowRight: () => { if (r.kids && r.shut) { folds.set(r.node.id, false); again(); } else if (r.kids) go(i + 1); }, ArrowLeft: () => { if (r.kids && !r.shut) { folds.set(r.node.id, true); again(); } else if (r.parent) go(rows.findIndex((x) => x.node.id === r.parent.id)); }, ...(e.target === row ? { Enter: () => on.pick(r.node.id, e.shiftKey), ' ': () => on.pick(r.node.id, e.shiftKey) } : {}) }[e.key];
+    if (does) { e.preventDefault(); e.stopPropagation(); does(); }
+  };
+  tree.onpointerdown = (e) => { // reorder by the grip
     const g = e.target.closest('[data-l=grip]'); if (!g) return; e.preventDefault(); const id = g.closest('.lrow').dataset.id; g.setPointerCapture(e.pointerId);
-    let drop = null; const mark = (t) => { for (const r of el.querySelectorAll('.lrow')) r.classList.remove('dropin', 'dropup', 'dropdown'); if (t) t.row.classList.add(t.cls); };
+    let drop = null; const mark = (t) => { for (const r of tree.querySelectorAll('.lrow')) r.classList.remove('dropin', 'dropup', 'dropdown'); if (t) t.row.classList.add(t.cls); };
     g.onpointermove = (ev) => {
-      const target = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.lrow'); if (!target || !el.contains(target)) { drop = null; mark(null); return; }
+      const target = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.lrow'); if (!target || !tree.contains(target)) { drop = null; mark(null); return; }
       const b = target.getBoundingClientRect(), frac = (ev.clientY - b.top) / b.height, over = rows.find((r) => r.node.id === target.dataset.id);
       drop = dropTarget(page, id, over, frac); mark(drop ? { row: target, cls: drop.parent === over.node.id ? 'dropin' : frac <= 0.5 ? 'dropup' : 'dropdown' } : null);
     };
@@ -64,11 +84,12 @@ export function renderLayers(el, { page, sel, solo, tagRgb, on }) {
     g.onpointercancel = () => { g.onpointermove = g.onpointerup = null; mark(null); };
   };
 }
+/** One row at a time is in the tab order, with its buttons; the arrow keys reach the others. */
+function reach(row, is) { const to = is ? 0 : -1; if (row.tabIndex === to && row.dataset.reach) return; row.dataset.reach = '1'; row.tabIndex = to; for (const b of row.querySelectorAll('button')) b.tabIndex = is ? 0 : -1; }
 
 function rename(span, done) {
-  const inp = document.createElement('input'); inp.value = span.textContent; inp.className = 'lrename'; inp.setAttribute('aria-label', 'Layer name');
+  if (!span) return; const inp = el('input', 'lrename', null, { 'aria-label': 'Layer name' }); inp.value = span.textContent; const was = inp.value, row = span.closest('.lrow');
   span.replaceWith(inp); inp.focus(); inp.select(); let gone = false;
-  const end = (ok) => { if (gone) return; gone = true; if (ok && inp.value.trim() && inp.value !== span.textContent) done(inp.value.trim()); else inp.replaceWith(span); };
-  inp.onkeydown = (e) => { if (e.key === 'Enter') end(true); if (e.key === 'Escape') end(false); e.stopPropagation(); }; inp.onblur = () => end(true);
+  const end = (ok, back) => { if (gone) return; gone = true; const v = inp.value.trim(); inp.replaceWith(span); if (back) row.focus(); if (ok && v && v !== was) done(v); };
+  inp.onkeydown = (e) => { if (e.key === 'Enter') end(true, true); if (e.key === 'Escape') end(false, true); e.stopPropagation(); }; inp.onblur = () => end(true, false);
 }
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

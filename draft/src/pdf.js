@@ -1,15 +1,18 @@
 // PDF out: a page, a frame or the picked layers as a vector PDF at true size (1 mm on screen is 1 mm on paper). Fills, strokes,
-// dashes, opacity, holes and clipping by frames are kept; text uses the PDF's own Helvetica, Times or Courier, so letters outside
-// Western European ones print as "?" (the notes say so). No DOM, no library.
-import { segments, LINE_HEIGHT } from './shapes.js';
+// dashes, opacity, holes and clipping by frames are kept; text uses the PDF's own Helvetica, Times or Courier, set left, centred or right
+// by their own widths, so letters outside Western European ones print as "?" (the notes say so). No DOM, no library.
+import { segments, asPath, LINE_HEIGHT } from './shapes.js';
+import { winAnsi, textWidth } from './pdf-fonts.js';
 import { boxOf, isEmpty } from './scene.js';
 import { strokePad } from './svg.js';
 
 const PT = 72 / 25.4, f3 = (v) => (Math.round(v * 1000) / 1000).toString();
 const rgb = (hex) => [1, 3, 5].map((i) => f3(parseInt(hex.slice(i, i + 2), 16) / 255)).join(' ');
 const BASE = { sans: ['Helvetica', 'Helvetica-Bold'], serif: ['Times-Roman', 'Times-Bold'], mono: ['Courier', 'Courier-Bold'] };
-/** Text in a PDF string, Latin-1 only (WinAnsi); anything else becomes "?". */
-const pdfText = (s, miss) => '(' + [...String(s)].map((c) => { const k = c.codePointAt(0); if (k > 255) { miss.n++; return '?'; } return c === '(' || c === ')' || c === '\\' ? '\\' + c : k < 32 ? ' ' : c; }).join('') + ')';
+/** Text in a PDF string, in the WinAnsi encoding the fonts are set to; a letter they do not have becomes "?". */
+const pdfText = (s, miss) => '(' + [...String(s)].map((c) => { if (c === '\t') return ' '; const k = winAnsi(c); if (!k) { if (c.codePointAt(0) < 32) return ' '; miss.n++; return '?'; } const t = String.fromCharCode(k); return t === '(' || t === ')' || t === '\\' ? '\\' + t : t; }).join('') + ')';
+/** Text outside a page (the title), in any script: UTF-16 as hex. */
+const pdfUnicode = (s) => '<FEFF' + Array.from({ length: String(s).length }, (_, i) => String(s).charCodeAt(i).toString(16).toUpperCase().padStart(4, '0')).join('') + '>';
 const latin1 = (s) => Uint8Array.from([...s].map((c) => c.charCodeAt(0) & 255));
 
 /** A PDF of `nodes` cropped to `box` (their box when not given). Returns { bytes: Uint8Array, notes }. */
@@ -22,9 +25,7 @@ export function toPDF(nodes, { box = null, title = 'Alloy Draft' } = {}) {
   const gs = (a) => { if (a >= 1) return ''; const k = f3(a); if (!alphas.has(k)) alphas.set(k, `GA${alphas.size}`); return `/${alphas.get(k)} gs\n`; };
   const pathOps = (n) => {
     if (n.type === 'rect' && !n.radius || n.type === 'frame') return `${X(n.x)} ${Y(n.y + n.h)} ${f3(n.w * PT)} ${f3(n.h * PT)} re\n`;
-    let a; if (n.type === 'rect') { const r = Math.min(n.radius, n.w / 2, n.h / 2), k = 0.5522847498 * r, x = n.x, y = n.y, w = n.w, h = n.h; a = { anchors: [{ x: x + r, y, ix: x + r - k, iy: y }, { x: x + w - r, y, ox: x + w - r + k, oy: y }, { x: x + w, y: y + r, ix: x + w, iy: y + r - k }, { x: x + w, y: y + h - r, ox: x + w, oy: y + h - r + k }, { x: x + w - r, y: y + h, ix: x + w - r + k, iy: y + h }, { x: x + r, y: y + h, ox: x + r - k, oy: y + h }, { x, y: y + h - r, ix: x, iy: y + h - r + k }, { x, y: y + r, ox: x, oy: y + r - k }], closed: true }; }
-    else if (n.type === 'ellipse') { const cx = n.x + n.w / 2, cy = n.y + n.h / 2, rx = n.w / 2, ry = n.h / 2, k = 0.5522847498; a = { closed: true, anchors: [[cx + rx, cy, 0, 1], [cx, cy + ry, -1, 0], [cx - rx, cy, 0, -1], [cx, cy - ry, 1, 0]].map(([x, y, tx, ty]) => ({ x, y, ix: x - tx * k * rx, iy: y - ty * k * ry, ox: x + tx * k * rx, oy: y + ty * k * ry })) }; }
-    else a = n;
+    const a = asPath(n);
     let o = '';
     for (const [list, shut] of [[a.anchors, a.closed], ...(a.rings || []).map((r) => [r, true])]) {
       if (!list.length) continue; o += `${X(list[0].x)} ${Y(list[0].y)} m\n`;
@@ -36,18 +37,18 @@ export function toPDF(nodes, { box = null, title = 'Alloy Draft' } = {}) {
   const draw = (n) => {
     if (n.hidden) return '';
     if (n.type === 'group') return (n.children || []).map(draw).join('');
-    if (n.type === 'frame') return `q\n${gs(n.fill ? n.fill.opacity : 1)}${rgb(n.fill ? n.fill.color : '#ffffff')} rg\n${pathOps(n)}f\n${pathOps(n)}W n\n${(n.children || []).map(draw).join('')}Q\n`;
+    if (n.type === 'frame') return `${n.fill ? `q\n${gs(n.fill.opacity)}${rgb(n.fill.color)} rg\n${pathOps(n)}f\nQ\n` : ''}q\n${pathOps(n)}W n\n${(n.children || []).map(draw).join('')}Q\n`; // the fill keeps its opacity to itself: what is in the frame has its own
     if (n.type === 'text') {
       const [reg, bold] = BASE[n.font] || BASE.sans, name = n.weight === 700 ? bold : reg; if (!fonts.has(name)) fonts.set(name, `F${fonts.size}`);
       const size = n.size * PT * 0.95; let o = `q\n${gs(n.fill.opacity)}${rgb(n.fill.color)} rg\nBT\n/${fonts.get(name)} ${f3(size)} Tf\n`;
-      String(n.text).split('\n').forEach((l, i) => { o += `1 0 0 1 ${X(n.x)} ${Y(n.y + (i * LINE_HEIGHT + 0.5 * (LINE_HEIGHT - 1) + 0.8) * n.size)} Tm ${pdfText(l, miss)} Tj\n`; });
+      String(n.text).split('\n').forEach((l, i) => { const room = n.w - (textWidth(l, name) * size) / PT, at = n.x + (n.align === 'center' ? room / 2 : n.align === 'right' ? room : 0); o += `1 0 0 1 ${X(at)} ${Y(n.y + (i * LINE_HEIGHT + 0.5 * (LINE_HEIGHT - 1) + 0.8) * n.size)} Tm ${pdfText(l, miss)} Tj\n`; });
       return o + 'ET\nQ\n';
     }
-    const path = pathOps(n); if (!path) return ''; let o = 'q\n';
+    const path = pathOps(n); if (!path) return ''; let o = '';
     const fill = n.fill && (n.type !== 'path' || n.closed), st = n.stroke;
-    if (fill) o += `${gs(n.fill.opacity)}${rgb(n.fill.color)} rg\n${path}f*\n`;
-    if (st) o += `${gs(st.opacity)}${rgb(st.color)} RG\n${f3(st.width * PT)} w\n${{ butt: 0, round: 1, square: 2 }[st.cap]} J\n${{ miter: 0, round: 1, bevel: 2 }[st.join]} j\n[${(st.dash || []).map((v) => f3(v * PT)).join(' ')}] 0 d\n${path}S\n`;
-    return o + 'Q\n';
+    if (fill) o += `q\n${gs(n.fill.opacity)}${rgb(n.fill.color)} rg\n${path}f*\nQ\n`; // fill and stroke each in a state of its own, so one's opacity never reaches the other
+    if (st) o += `q\n${gs(st.opacity)}${rgb(st.color)} RG\n${f3(st.width * PT)} w\n${{ butt: 0, round: 1, square: 2 }[st.cap]} J\n${{ miter: 0, round: 1, bevel: 2 }[st.join]} j\n[${(st.dash || []).map((v) => f3(v * PT)).join(' ')}] 0 d\n${path}S\nQ\n`;
+    return o;
   };
   const content = shown.map(draw).join('');
   const objs = [], add = (s) => { objs.push(s); return objs.length; };
@@ -55,7 +56,7 @@ export function toPDF(nodes, { box = null, title = 'Alloy Draft' } = {}) {
   const fontRefs = [...fonts].map(([name, key]) => `/${key} ${add(`<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`)} 0 R`).join(' ');
   const gsRefs = [...alphas].map(([a, key]) => `/${key} ${add(`<< /Type /ExtGState /ca ${a} /CA ${a} >>`)} 0 R`).join(' ');
   const page = add(`<< /Type /Page /Parent ${pages} 0 R /MediaBox [0 0 ${f3(W)} ${f3(H)}] /Contents ${stream} 0 R /Resources << /Font << ${fontRefs} >> /ExtGState << ${gsRefs} >> >> >>`);
-  const info = add(`<< /Title ${pdfText(title, { n: 0 })} /Producer (Alloy Draft) >>`);
+  const info = add(`<< /Title ${pdfUnicode(title)} /Producer (Alloy Draft) >>`);
   objs[catalog - 1] = `<< /Type /Catalog /Pages ${pages} 0 R >>`; objs[pages - 1] = `<< /Type /Pages /Kids [${page} 0 R] /Count 1 >>`;
   let out = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n'; const offs = [];
   objs.forEach((o, k) => { offs.push(latin1(out).length); out += `${k + 1} 0 obj\n${o}\nendobj\n`; });

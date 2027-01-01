@@ -46,7 +46,7 @@ test('the tools for agents open, change, save and export a drawing inside their 
     const call = async (name, args) => { const r = (await rpc('tools/call', { name, arguments: args })).result; return { err: r.isError, v: r.isError ? r.content[0].text : JSON.parse(r.content[0].text) }; };
     const pg = (await call('new_drawing', { name: 'Bracket' })).v.page;
     const a = await call('apply_ops', { ops: [{ op: 'add_shape', kind: 'rect', x: 0, y: 0, w: 30, h: 10, fill: grey, as: 'r' }, { op: 'add_constraint', type: 'distance', refs: ['$r:nw', '$r:ne'], axis: 'x', expr: '45' }], why: 'a 45 mm bracket' });
-    assert.equal(a.err, false); assert.equal(tools.doc.pages[0].nodes[0].w, 45); assert.ok(Math.abs(tools.doc.pages[0].nodes[0].x + 7.5) < 1e-9, 'the dimension grew it from the middle');
+    assert.equal(a.err, false); assert.equal(tools.doc.pages[0].nodes[0].w, 45); assert.ok(Math.abs(tools.doc.pages[0].nodes[0].x) < 1e-9, 'its first point stays where it is');
     assert.match((await call('apply_ops', { ops: [{ op: 'set_box', id: 'x', x: 0, y: 0, w: 1, h: 1 }] })).v, /Step 1 \(set_box\)/);
     assert.equal((await call('import_file', { path: 'logo.svg', at: [100, 0] })).v.log[0], 'logo.svg brought in: 1 shape');
     assert.equal((await call('read_drawing', {})).v.layers.length, 2);
