@@ -10,7 +10,7 @@ import { an } from '../../packages/core/src/article.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { libraryEntries, partTypeOf, roomBox, requirementText } from '../../packages/core/src/part-types.js';
 import { edgeConnectors } from '../../packages/core/src/port-edges.js';
-import { findNamed, sideOf, N, LEN, TO_MM } from './read-words.js';
+import { findNamed, sideOf, N, LEN, TO_MM, quotesIn, mapQuotes, labelWords } from './read-words.js';
 import { CHARSET } from '../../packages/core/src/stroke-font.js';
 
 const RULES = ' (Read by rules: no AI model was used.)';
@@ -45,7 +45,7 @@ export function typeFromWords(phrase) {
 
 /** The height and depth said of letters, and the sentence without them: 'write "V1.2" on the bottom, 5 mm high' -> { size: 5, rest }. What is inside quotes is never read as a size. */
 function letterSize(raw) {
-  const kept = [], out = {}; let t = raw.replace(new RegExp(QUOTED.source, 'g'), (q) => `\u0001${kept.push(q) - 1}\u0001`);
+  const kept = [], out = {}; let t = mapQuotes(raw, (q) => `\u0001${kept.push(q) - 1}\u0001`);
   const say = (words) => new RegExp(`\\s*,?\\s*(?:\\b(?:and|with|in|at|about|make (?:it|them)|letters?|characters?)\\s+)*(?<![\\w.])${N}\\s*${LEN}[\\s-]*(?:${words})\\b(?:\\s+(?:letters?|text|lettering|characters?))?`, 'i');
   for (const [k, words] of [['depth', 'deep|in depth'], ['size', 'high|tall|big|large|in height|in size|letters?|lettering|characters?|text']]) { const m = say(words).exec(t); if (m) { out[k] = +TO_MM(m[1], m[2]).toFixed(2); t = `${t.slice(0, m.index)} ${t.slice(m.index + m[0].length)}`; } }
   return { ...out, rest: t.replace(/\u0001(\d+)\u0001/g, (m, i) => kept[+i]).replace(/\s+/g, ' ').trim() };
@@ -58,14 +58,9 @@ function tryOps(P, ops, done) {
 }
 const enclosureHere = (P) => (P.features || []).find((f) => f.type === 'enclosure' && !f.suppressed);
 const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-const QUOTED = /["“”'‘’]([^"“”'‘’]{1,24})["“”'‘’]/;
-
-/** The label a request asks for: quoted text, else the words after the verb and the part, before "on/into/beside". */
-function labelText(raw, stop) {
-  const q = String(raw).match(QUOTED); if (q) return q[1].trim();
-  const t = String(raw).replace(stop, ' ').replace(/\s+/g, ' ').trim();
-  return t;
-}
+const QUOTED = { test: (s) => quotesIn(s).length > 0 };
+/** What goes on a label: the text in quotes, else the words as they are. */
+const labelText = (raw) => { const q = quotesIn(raw)[0]; return (q ? q.text : String(raw)).replace(/\s+/g, ' ').trim(); };
 
 /**
  * planMeaning(text, project, { part }) -> { ops, run, say, understood } | null. `part` is the name of the part pointed at (a focus), so
@@ -118,11 +113,11 @@ export function planMeaning(text, project, { part = null } = {}) {
 
   // "label the top HELLO"
   const top = /^\s*(?:please\s+)?label\s+the\s+(top|lid|bottom|base|front|rear|back|left|right)(?:\s+(?:side|face|wall|end))?\s+(?:as\s+|with\s+)?(\S.*?)\s*[.!]?$/i.exec(raw);
-  if (top) return planMeaning(`engrave ${QUOTED.test(top[2]) ? top[2] : `"${top[2]}"`} on the ${top[1]}`, project, { part });
+  if (top) return planMeaning(`engrave ${labelWords(top[2]) ? `"${labelWords(top[2])}"` : top[2]} on the ${top[1]}`, project, { part });
   // a label beside a port
   m = raw.match(/^\s*(?:please\s+)?label\s+(?:(this|that|the|it)\s+)?(?:(port|connector|socket|jack|opening|plug)\s+)?(?:([A-Za-z]+\d+[\w-]*)\s+)?(?:as\s+|with\s+)?(.+?)\s*[.!]?$/i);
   if (m) {
-    const words = labelText(m[4], /^\s*$/);
+    const words = labelText(m[4]);
     let c = m[3] ? partNamed(project, m[3]) : null;
     if (!c && pointed) c = pointed;
     if (!c && m[3]) return { ops: [], run: null, say: `Nothing changed: no part is called "${m[3]}".${RULES}`, understood: true };
@@ -131,7 +126,7 @@ export function planMeaning(text, project, { part = null } = {}) {
       // "label the usb port POWER": the port is named first, then the words that go on the case
       const ws = m[4].split(/\s+/), kind = ws.findIndex((w) => /^(?:port|connector|socket|jack|opening|plug)$/i.test(w));
       for (let k = kind > 0 ? kind : ws.length - 1; k > 0 && !m[2]; k--) {
-        const said = ws.slice(0, k).join(' '), f = findNamed(ext, said), text = labelText(ws.slice(k + (k === kind ? 1 : 0)).join(' ').replace(/^(?:as|with)\s+/i, ''), /^\s*$/); if (!text || k !== kind && f.how !== 'exact') continue;
+        const said = ws.slice(0, k).join(' '), f = findNamed(ext, said), text = labelText(ws.slice(k + (k === kind ? 1 : 0)).join(' ').replace(/^(?:as|with)\s+/i, '')); if (!text || k !== kind && f.how !== 'exact') continue;
         if (f.one) return planMeaning(`label ${JSON.stringify(text)}`, project, { part: f.one.name });
         return { ops: [], run: null, say: `Nothing changed: ${f.many ? `"${said}" fits ${f.many.map((x) => x.name).join(', ')}. Say "label ${f.many[0].name} ${text}"` : `no port is called "${said}": there is ${ext.map((x) => x.name).join(', ') || 'none'}`}, or point at it.${RULES}`, understood: true };
       }
@@ -148,13 +143,13 @@ export function planMeaning(text, project, { part = null } = {}) {
   const says = /^\s*(?:please\s+)?(?:add|put|make)\s+(?:a |the )?(?:label|text|sign)\s+(?:that\s+)?(?:says?|saying|reads?|reading)\s+(.+?)(?:\s+(?:on|in|onto)\s+(?:the\s+)?(top|lid|bottom|base|front|rear|back|left|right)(?:\s+(?:side|face|wall|end))?)?\s*[.!]?$/i.exec(raw);
   if (says) return planMeaning(`engrave ${QUOTED.test(says[1]) ? says[1] : `"${says[1]}"`} on the ${says[2] || 'top'}`, project, { part });
   const L = /^\s*(?:please\s+)?(?:engrave|emboss|write|print|put|add)\b/i.test(raw) ? letterSize(raw) : { rest: raw }, letters = { ...(L.size ? { size: L.size } : {}), ...(L.depth ? { depth: L.depth } : {}) }; // their size is not the case's
-  m = L.rest.match(/^\s*(?:please\s+)?(engrave|emboss|write|print|put|add)\s+(?:the\s+)?(?:(?:text|label|word|words|name)\s+)?(.+?)\s+(?:on|into|onto|in)\s+(?:the\s+)?(top|lid|bottom|base|underside|front|rear|back|left|right|it|case|enclosure|housing|box)(?:\s+(?:side|face|wall|end))?\s*[.!]?$/i);
+  m = L.rest.match(/^\s*(?:please\s+)?(engrave|emboss|write|print|put|add)\s+(.+?)\s+(?:on|into|onto|in)\s+(?:the\s+)?(top|lid|bottom|base|underside|front|rear|back|left|right|it|case|enclosure|housing|box)(?:\s+(?:side|face|wall|end))?\s*[.!]?$/i);
   if (m && (/^(engrave|emboss|write)$/i.test(m[1]) || QUOTED.test(m[2]) || /\b(text|label|word|name)\b/i.test(raw))) {
-    const words = labelText(m[2], /^\s*$/), side = m[3].toLowerCase().replace(/^(?:it|case|enclosure|housing|box)$/, 'top');
+    const words = labelWords(m[2]), side = m[3].toLowerCase().replace(/^(?:it|case|enclosure|housing|box)$/, 'top');
     const enc = enclosureHere(project), face = side === 'lid' && enc && (enc.architecture || 'sleeve') === 'sleeve' && enc.cap !== 'none' ? '+x' : sideOf(side, 'case'); // the lid of a sleeve is its rear cap
     const mode = /^emboss$/i.test(m[1]) ? 'emboss' : 'engrave';
-    if (!words) return null;
-    const make = (more) => tryOps(project, [{ op: 'add_text', text: words, face, mode, ...letters, ...more }], (Q) => { const f = Q.features.filter((x) => x.type === 'text').pop(); return `${mode === 'emboss' ? 'Embossed' : 'Engraved'} "${f.text}" ${f.size} mm tall on the ${side} (${f.body}, ${f.face} face), clear of the vents and openings.`; });
+    if (!words) return { ops: [], run: null, say: `Nothing changed: say the words to put there, like ${m[1].toLowerCase()} "ACME" on the ${m[3].toLowerCase()}.${RULES}`, understood: true };
+    const make = (more) => tryOps(project, [{ op: 'add_text', text: words, face, mode, ...letters, ...more }], (Q) => { const f = Q.features.filter((x) => x.type === 'text').pop(); return `${mode === 'emboss' ? 'Embossed' : 'Engraved'} "${f.text}" ${f.size} mm tall on the ${side} (${f.body}, ${f.face} face), clear of the vents and openings.${quotesIn(m[2]).length > 1 ? ' One label at a time: say the other words next.' : ''}`; });
     const r = make({}); if (r.ops.length || !(L.size > 1)) return r;
     for (let z = Math.min(12, Math.ceil(L.size * 2) / 2 - 0.5); z >= 3; z -= 0.5) if (make({ size: z }).ops.length) return { ...r, say: r.say.replace(RULES, ` ${L.size} mm letters do not fit there. The tallest that fit are ${z} mm.${RULES}`) };
     return r;

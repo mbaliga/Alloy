@@ -3,7 +3,7 @@
 import { applyOps } from '../../packages/core/src/model.js';
 import { madeBodies } from '../../packages/core/src/bodies.js';
 import { autoRows } from '../../packages/core/src/vent-rows.js';
-import { REMOVE, CASE, findNamed, flat, nameWords, sideOf, sideWord, frameOfProject } from './read-words.js';
+import { REMOVE, CASE, findNamed, flat, nameWords, sideOf, sideWord, frameOfProject, quotesIn, mapQuotes } from './read-words.js';
 import { findPartIn, manyParts, looseName, askLoose } from './part-words.js';
 
 const encOf = (P) => (P.features || []).find((f) => f.type === 'enclosure' && !f.suppressed);
@@ -79,11 +79,11 @@ export function planRemove(text, P, { inCase = [], focus = null } = {}) {
     return did(now.map((c) => ({ op: 'set_port', part: c.name, remove: true })), `closed the opening${now.length > 1 ? 's' : ''} for ${now.map((c) => c.name).join(', ')}`);
   }
   // what a person added by hand
-  const words = /["“']([^"”']+)["”']/.exec(full);
+  const words = quotesIn(full)[0];
   for (const [re, label, types, name, test] of HAND) {
-    if (!re.test(obj.replace(/\s*["“'][^"”']+["”']\s*/, '').trim() || (words ? 'text' : ''))) continue;
+    if (!re.test(mapQuotes(obj, () => ' ').replace(/ {2,}/g, ' ').trim() || (words ? 'text' : ''))) continue;
     if (exactPart.i != null && exactPart.how === 'exact') break;
-    const all = P.features.filter((f) => types.includes(f.type) && (!name || name.test(f.name || '')) && (!test || test(f)) && (!words || flat(f.text) === flat(words[1]))), hit = side ? all.filter((f) => sideOfFeature(P, f) === side) : all;
+    const all = P.features.filter((f) => types.includes(f.type) && (!name || name.test(f.name || '')) && (!test || test(f)) && (!words || flat(f.text) === flat(words.text))), hit = side ? all.filter((f) => sideOfFeature(P, f) === side) : all;
     if (!hit.length) { if (findPartIn(P, obj).i != null || findPartIn(P, obj).many) break; return no(`There is no ${label}${all.length ? at : ''} to remove.${label === 'rounding step' && e ? ' The corners of the case are part of its shape: say "corner radius 1 mm" to sharpen them.' : ''}`); }
     if (hit.length > 1 && !many && !/s$/.test(re.exec(obj)?.[1] || '')) return no(`Which one? There is ${hit.map((f) => `"${f.name}"`).slice(0, 6).join(', ')}. Nothing was removed.`);
     return drop(hit, `removed ${hit.map((f) => `"${f.name}"`).join(', ')}`);

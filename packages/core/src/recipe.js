@@ -1,6 +1,10 @@
 // What shapes a body: its own steps, the bodies and sketches those come from, the parameters in them and, for a designed case, the board. The lock on a
 // body is held against this (model.js applyOps): whatever an op is called, one that would change a locked body is refused. Pure functions over the document.
 import { bodyFieldOf, madeBy } from './bodies.js';
+import { fieldValue } from './expr.js';
+import { withPartClearance } from './part-overrides.js';
+import { partTypeOf, withTypeRoom } from './part-types.js';
+import { CLEARANCE_CLASS, frameOf, stationsFor } from '../templates/pcb-enclosure/generate.js';
 
 const LIST = (s) => String(s || '').split('|').map((x) => x.trim()).filter(Boolean);
 /** The fields that name sketches, and the names in them. */
@@ -36,16 +40,28 @@ export function shapersOf(P, name, { sketches = true } = {}) {
   return [...hit].sort((a, b) => a - b);
 }
 
-/** What a designed case is built from: the board, the room round its parts and the openings. What a part is called, is, weighs or withstands shapes the case only when it is designed again. */
-function boardPrint(pcb = {}) {
+/** What a designed case is built from: the board, its parts with the room each one is given, and the openings. What a part is called, weighs or withstands shapes the case only when it is designed again. */
+function boardPrint(pcb0 = {}) {
+  const pcb = withTypeRoom(withPartClearance(pcb0));
   const bare = (l) => (l || []).map(({ name, ...x }) => x);
   return [pcb.board, (pcb.components || []).map(({ name, mass_g, stiffness, shock_limit_g, locked, ...c }) => c), bare(pcb.cutouts), bare(pcb.supports), bare(pcb.keep)];
+}
+const CAPS = new Set(['button_cap', 'light_pipe']);
+/** What a button cap or a light pipe is as long as: its part and the room over it, the travel of the switch, and the wall of the case over it. Whatever moves that wall makes the cap another one. */
+function capPrint(P, f) {
+  const pcb = P.pcb || {}, c = (pcb.components || []).find((x) => x.name === f.part); if (!c || !c.box) return null;
+  const enc = (P.features || []).find((x) => x.type === 'enclosure' && !x.suppressed), r3 = (v) => Math.round(v * 1e3) / 1e3, out = { box: c.box, req: (partTypeOf(pcb, c.name) || {}).req }; if (!enc || !enc.spec || !enc.spec.stations) return out;
+  const wall = fieldValue(P, enc.wall, 1.6), clearance = fieldValue(P, enc.clearance, 0.3), one = withTypeRoom(withPartClearance({ ...pcb, components: [c] })).components[0];
+  const st = stationsFor(enc.spec, frameOf(pcb, { wall, clearance, xRear: enc.spec.xRear, xFront: enc.spec.xFront }), enc.style), x = (c.box[0] + c.box[1]) / 2, i = Math.max(1, st.findIndex((s, k) => k && (s.x >= x || k === st.length - 1))), a = st[i - 1], b = st[i];
+  const top = b ? a.yt + (b.yt - a.yt) * Math.max(0, Math.min(1, (x - a.x) / Math.max(b.x - a.x, 1e-9))) : a.yt;
+  return { ...out, top: r3(top), wall: r3(wall), room: r3(one.box[3] + clearance * (CLEARANCE_CLASS[c.clearance || 'normal'] ?? 1)) };
 }
 /** A text that is the same as long as what the steps make is the same: names of steps and sketches, ids and locks are left out of it. */
 function print(P, idx) {
   const F = P.features, used = new Set(), out = idx.map((i) => {
     const { id, name, locked, ...f } = F[i]; for (const n of drivers(P, F[i])) used.add(n);
     for (const k of SKETCH_FIELDS[f.type] || []) f[k] = (k === 'profiles' ? LIST(f[k]) : [f[k]]).map((n) => idx.indexOf(F.indexOf(sketchOf(P, n))));
+    if (CAPS.has(f.type)) return { ...f, part: capPrint(P, f) };
     if (f.part && F[i].type !== 'keep_from') f.part = ((P.pcb || {}).components || []).findIndex((c) => c.name === f.part);
     return f.type === 'enclosure' ? { ...f, pcb: boardPrint(P.pcb) } : f;
   });

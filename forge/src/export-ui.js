@@ -10,6 +10,7 @@ import { export3MF, ORIENT_LABEL, caseOrient } from './export-3mf.js';
 import { bedState } from '../../packages/core/src/bed.js';
 import { previewCache } from '../../packages/core/src/assembly.js';
 import { assemblyPartMesh } from './space-report.js';
+import { ventRows } from '../../packages/core/src/vents.js';
 import { sampleParts, sampledRows } from './sampled-checks.js';
 import { resolveSetup } from '../../packages/core/src/analysis/setup.js';
 import { frameOfProject } from '../../packages/core/src/sides.js';
@@ -19,8 +20,9 @@ import { assumedFor, withDefaults, ASSUMED_FOR } from '../../packages/core/src/a
 import { metricLabel, rowLabel, fmtValue, fmtRow, canonAnalysis } from '../../packages/core/src/labels.js';
 import { bedSize } from '../../packages/core/src/tokens.js';
 
-/** Rows "sampled on the real part meshes" for the scorecard: the board and the parts tagged component, against the enclosure bodies. Advisory; [] when there is nothing to sample. */
-export function sampledForBuild(P, build) {
+/** The advisory rows of a build: vents that open onto closed plastic (src/vents.js), and the rows "sampled on the real part meshes": the board and the parts tagged component, against the enclosure bodies. [] when there is nothing to say. */
+export function sampledForBuild(P, build) { return build ? [...ventRows(P, build), ...onPartMeshes(P, build)] : []; }
+function onPartMeshes(P, build) {
   try {
     const enc = (P.features || []).find((f) => f.type === 'enclosure' && !f.suppressed); if (!enc || !build) return [];
     const names = new Set([enc.body || 'Shell', enc.capBody].filter(Boolean)), shell = (build.bodies || []).filter((b) => names.has(b.name) && b.mesh).map((b) => b.mesh);

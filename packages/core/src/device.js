@@ -40,11 +40,17 @@ export const isGeneric = (n) => { const s = stemOf(n); return !s || GENERIC.test
 
 // a board file often names a solid by its place on the board alone (J1, U3) and says elsewhere what it is: p.what (idf.js)
 const saysOf = (p) => (p.what && isGeneric(p.name) ? p.what : p.name);
+const CONTACT = /\bpogos?\b|\bspring (?:loaded )?(?:pin|contact|probe)s?\b|\bcontact pins?\b|^ pins? (?:\d+ )?$/; // a contact that touches something outside. "10 pin" and "pin header" are words for other things
+/** What joins boards, chips and wires inside a case: pin headers, socket strips, sockets for chips. Nothing outside reaches them. "Header, 10-pin", "PinSocket_1x10_P2.54mm", "DIP-8_W7.62mm_Socket". */
+const HEADER = /\b(?:headers?|hdr|pinhdr?|bergs?(?: ?sti[ck]k?s?)?|goldpins?)\b|\bpin (?:strips?|rows?|sockets?|arrays?|bars?|hd|d(?= \d)|male|female|straight|\d+ x \d+)\b|\b(?:socket|female|male) (?:strips?|rows?|bars?)\b|\b(?:strips?|rows?) sockets?\b|^ \d+ (?:x \d+|pins?) $/;
+const SEATED = /\b(?:s?dip|sip|zif|plcc|soic|sop|dil|sil|ic|chip|cpu|mcu|esp|wroom|relay|crystal|module|transistor|valve|tube)\b/; // "socket" beside one of these holds a part
+const PLUGGED = /\b(?:usb|hdmi|rj|ethernet|eth|jst|molex|phoenix|barrel|jack|sma|bnc|terminal|sd|sim|power|audio|dc|vga|dvi|xt|display ?port)\b/; // named for what plugs into it from outside, so "header" says only how it is mounted
+const isHeader = (w) => (HEADER.test(w) || /\bsockets?\b/.test(w) && SEATED.test(w)) && !PLUGGED.test(w) && !CONTACT.test(w);
 const KINDS = [
   ['connector', /\b(screw terminals?|terminal blocks?|barrel|(?:micro|mini) sd|jst|molex|phoenix)\b/],
   ['battery', /\b(batter\w*|lipo|li ion|cell|accu\w*)\b/], ['magnet', /\bmagnets?\b/],
   ['hardware', /\b(bolt|nut|screw|washer|standoff|spacer|rivet|allen|thread\w*|insert)\b|\bm\s?\d\b/],
-  ['switch', /\b(switch|button|lever|sw|tact|tactile|push ?button)\b/], ['pin', /\b(pogo|spring pin|pin)\b/], ['usb', /\b(usb|jack|socket|receptacle|plug)\b/],
+  ['switch', /\b(switch|button|lever|sw|tact|tactile|push ?button)\b/], ['pin', CONTACT], ['usb', /\b(usb|jack|socket|receptacle|plug)\b/],
   ['led', /\bled\b/], ['connector', /\b(connector|conn|hdmi|display ?port|dvi|vga|rj ?\d+|ethernet|eth|sma|bnc|trr?s|d ?sub|db ?(?:9|15|25)|xt ?(?:30|60|90)|sd|(?:card|sim|sd) ?(?:slot|holder|reader|socket)|headphones?|coax\w*)\b/],
 ];
 const REFDES = /^(?:j|cn|con)\s?\d+$/; // J1, CN2: a connector by the letter it carries, and nothing more is said
@@ -58,22 +64,23 @@ export const looksLikeBoard = (name) => BOARDWORD.test(words(name)) && !LAYERWOR
 const LAYERWORD = /\b(?:copper|cu|solder ?(?:mask|resist|paste)|mask|silk(?: ?screen)?|paste ?mask|stencil|court ?yard|overlay|legend|tracks?|traces?|vias?|zones?|fills?|(?:top|bottom|inner|mid|signal|power|ground|gnd)(?: \d+)? (?:layer|plane)|(?:f|b|in \d) (?:cu|mask|silks?|paste|fab|crtyd|courtyard|adhes?))\b/;
 /** A name a board file gives to a layer of the board ("proj_copper", "F.Mask", "Top Layer"). */
 export const looksLikeLayer = (name) => LAYERWORD.test(words(name));
-const LAYER_NAMED = 0.3, LAYER_MUTE = 0.12, LAYER_SHARE = 0.25; // mm over a face of the board: a sheet called copper or mask, and one whose name says nothing; the share of the board an unknown thin sheet covers: anything smaller is a small part
+const LAYER_NAMED = 0.3, LAYER_MUTE = 0.12, LAYER_SHARE = 0.25; // mm over a face of the board: a sheet called copper or mask, and any other, which is no thicker than that either; the share of the board that other one covers
 /**
  * Copper, solder mask, silkscreen and paste come out of a board file as solids of their own: sheets on the faces of the board, or tracks and barrels in its thickness. They are the board,
- * not parts on it: nothing is wrapped, kept clear or heated for them. True when `p` is one. Both boxes stand as the case does (y up).
+ * not parts on it: nothing is wrapped, kept clear or heated for them. True when `p` is one: its name says so, or it is a thin sheet over a good share of the board, or as much of it and through the whole of its thickness (the copper of both faces with the plated holes between them). A small part is never
+ * one for being small, thin or without a name. Both boxes stand as the case does (y up).
  */
 export function isBoardLayer(p, board) {
   if (!board || !p || !p.bbox) return false; const b = arr(p.bbox), e = arr(board), named = looksLikeLayer(p.name) || looksLikeLayer(p.what || ''), over = Math.max(b[3] - e[3], e[2] - b[2]);
   if (over > (named ? LAYER_NAMED : LAYER_MUTE) + 1e-6 || b[0] < e[0] - 0.5 || b[1] > e[1] + 0.5 || b[4] < e[4] - 0.5 || b[5] > e[5] + 0.5) return false;
   if (named) return true; const kind = kindOfPart(p); if (kind !== 'part' && kind !== 'small' || /\b(?:pads?|contacts?|test ?points?|antenna|keys?|sensor|fingers?)\b/.test(words(p.name))) return false; // pads and contacts are reached by a finger or a pin
-  return (b[1] - b[0]) * (b[5] - b[4]) >= LAYER_SHARE * (e[1] - e[0]) * (e[5] - e[4]);
+  return (b[3] - b[2] <= LAYER_MUTE + 1e-3 || b[2] <= e[2] + 1e-3 && b[3] >= e[3] - 1e-3) && (b[1] - b[0]) * (b[5] - b[4]) >= LAYER_SHARE * (e[1] - e[0]) * (e[5] - e[4]);
 }
 
 /** What a solid is, from its name and size: 'battery' | 'magnet' | 'hardware' | 'switch' | 'pin' | 'usb' | 'led' | 'connector' | 'small' | 'part'. */
 export function kindOfPart(p) {
   const s = sorted(p.bbox);
-  for (const n of [p.name, p.what]) { if (!n || (isGeneric(n) && !/\b(?:sw|sd|rj|led|usb|jst|sma|bnc|dvi|vga|eth)\b/.test(words(n)))) continue; const w = words(n); for (const [k, re] of KINDS) if (re.test(w) && !(SILICON.test(w) && /^(?:usb|connector|switch)$/.test(k))) return k; }
+  for (const n of [p.name, p.what]) { if (!n || (isGeneric(n) && !/\b(?:sw|sd|rj|led|usb|jst|sma|bnc|dvi|vga|eth)\b/.test(words(n)))) continue; const w = words(n); if (isHeader(w)) break; for (const [k, re] of KINDS) if (re.test(w) && !(SILICON.test(w) && /^(?:usb|connector|switch)$/.test(k))) return k; }
   return s[2] <= SMALL_MM ? 'small' : 'part';
 }
 const STICK_KINDS = new Set(['switch', 'pin', 'usb', 'led', 'connector']);
@@ -104,7 +111,7 @@ export function reachOf(p, board) {
   if (named) return g <= EDGE_NEAR ? { sticks: true, mouth } : { sticks: kind === 'usb' };
   const id = String(p.name || '').toLowerCase().trim(), port = REFDES.test(id), mute = isGeneric(p.name) && !p.what && !/^[a-z]{1,2} ?\d+$/.test(id);
   if ((NO_AUTO_OPENING.has(kind) && !port) || !slim || BURIED.test(said) || SILICON.test(said) || /^u ?\d+$/.test(id)) return { sticks: false };
-  const tall = dimsOf(p.bbox)[1]; return (g <= -OVERHANG && tall >= 0.5) || (g <= EDGE_FLUSH && tall >= 1 && (port || mute)) ? { sticks: true, mouth } : { sticks: false };
+  const tall = dimsOf(p.bbox)[1]; return (g <= -OVERHANG && tall >= 0.5) || ![p.name, p.what || ''].some((n) => isHeader(words(n))) && (g <= EDGE_FLUSH && tall >= 1 && (port || mute)) ? { sticks: true, mouth } : { sticks: false };
 }
 /** The role a solid gets when nobody has said otherwise. */
 export const autoRoleOf = (p, board = null) => (reachOf(p, board).sticks ? 'sticks' : 'inside');

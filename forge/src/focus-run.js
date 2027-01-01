@@ -4,6 +4,7 @@ import { stepMark, undoLink } from './undo-link.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { advises } from '../../packages/core/src/labels.js';
 import { planFocus, plainLabel } from './local-focus.js';
+import { kernelNote } from '../../packages/core/src/offline-msg.js';
 
 /** The failing rows of the exact scorecard, or null when it cannot run (mesh kernel, or the check threw). */
 export async function failingRows(env, rebuild) {
@@ -21,6 +22,22 @@ export async function failingRows(env, rebuild) {
 export function landed(now, base, made, ops, actor = 'user') {
   if (now === base) return made;
   try { return applyOps(now, ops, { actor }); } catch (e) { throw new Error(`The design was changed while this was being checked, and it no longer fits: ${String(e.message || e)}`); }
+}
+/** What did not build before an edit, to hold against what does not build after it (notBuilt). */
+export const stepState = (S) => ({ steps: new Map(((S.project || {}).features || []).map((f) => [f.id, JSON.stringify(f)])), failed: new Set(Object.entries((S.result || {}).status || {}).filter(([, v]) => v && v.ok === false).map(([id]) => id)) });
+/** The steps an edit made or changed that did not build, or broke, in one sentence, or ''. Read from the build, so it holds on either kernel and without a case. */
+export function notBuilt(was, S, ops = []) {
+  const now = stepState(S), all = (S.project || {}).features || [], bad = all.filter((f) => now.failed.has(f.id) && (!was.failed.has(f.id) || was.steps.get(f.id) !== now.steps.get(f.id))); if (!bad.length) return '';
+  const each = bad.map((f) => `"${f.name || f.type}": ${String(S.result.status[f.id].error || 'no reason given').replace(/\.$/, '')}`);
+  return `${bad.length === 1 ? 'This step did not build' : `${bad.length} steps did not build`}. ${each.join('; ')}. ${ops.length > bad.length ? 'The rest was done. ' : ''}Undo, or change ${bad.length === 1 ? 'that step' : 'those steps'}.`;
+}
+/**
+ * The verdict on an edit that no design guard follows, once its build has landed: '' when it holds, else { failed: true, text } for a step or a build that failed, or { text } for the fit rows it broke.
+ * `was` = stepState before it, `rows` = failingRows before it (null: the fit is not compared).
+ */
+export async function afterEdit(env, { was, rows = null, ops = [] }) {
+  await env.rebuildDone(); const dead = kernelNote(env.S), un = dead || notBuilt(was, env.S, ops); if (un) return { failed: true, text: un };
+  const broke = rows && brokenBy(rows, await failingRows(env)); return broke ? { text: broke } : '';
 }
 /** The rows an edit broke, in one sentence, or '' when it broke none (rows that failed before it are not its doing). */
 export function brokenBy(before, after) {
@@ -67,7 +84,7 @@ export async function runFocusPrompt(env, prompt) {
   }
   S.busy = true;
   try {
-    const seen = S.project, before = await failingRows(env);
+    const seen = S.project, before = await failingRows(env), was = stepState(S);
     if (S.project !== seen) { const again = read(); if (!again.handled || !again.ops.length) { say(used(again.say || 'The design was changed while this was being checked. Point at it and ask again.')); blip(200, 0.08); return 'said'; } plan = again; } // edited during the wait: read against the design as it is now
     let r;
     try { r = applyOps(S.project, plan.ops, { actor: 'user' }); } catch (e) { say('✕ ' + String(e.message || e)); blip(150, 0.15); return 'said'; }
@@ -75,7 +92,8 @@ export async function runFocusPrompt(env, prompt) {
     commit(r.project); blip(980); const step = stepMark(S);
     const note = (extra) => say(used(plan.say) + (plan.warn ? ' ' + plan.warn : '') + (extra ? ' ' + extra : ''), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink({ h, S, undo, say }, step)));
     note('Checking the fit…');
-    const after = await failingRows(env, true);
+    const after = await failingRows(env, true), un = kernelNote(S) || notBuilt(was, S, plan.ops);
+    if (un) { say('✕ ' + used(un), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink({ h, S, undo, say }, step))); blip(150, 0.15); return 'applied'; }
     if (after == null) note('(The exact fit check runs on the B-rep kernel only.)');
     else {
       const broke = brokenBy(before, after);

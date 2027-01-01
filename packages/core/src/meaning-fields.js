@@ -38,7 +38,7 @@ export const MEANING_TYPES = {
   },
   text: {
     label: 'Text', icon: '𝐓', place: false, noCommon: true, occt: true, noAdd: true, meaning: true,
-    desc: 'A label engraved into or embossed on a face of a body, in a single-stroke font (A to Z, 0 to 9, - + . / : _).', how: 'Add it with add_text.',
+    desc: 'A label engraved into or embossed on a face of a body, in a single-stroke font (A to Z, 0 to 9, - + . / : _ and the apostrophe).', how: 'Add it with add_text.',
     fields: [
       { k: 'name', kind: 'text', def: '' },
       { k: 'text', kind: 'text', def: 'TEXT', tip: 'The label (A to Z, 0 to 9, space and - + . / : _)' },

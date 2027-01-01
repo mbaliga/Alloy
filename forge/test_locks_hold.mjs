@@ -1,9 +1,13 @@
 // A locked body keeps its shape whatever the change is called (node --test): board changes, stations, a new design, all-body cuts, sketches and splits. What does not shape it stays allowed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { applyOps, emptyProject, wizardProject, defaultFeature, clone } from '../packages/core/src/model.js';
 import { lockBroken, shapersOf } from '../packages/core/src/recipe.js';
+import { registerLibraries } from '../packages/core/src/part-types.js';
 import { starterProject } from './src/starter.js';
+import { projectFromParts } from './tools/synth-boards.mjs';
+import { standInSession } from './tools/standin/kernel.mjs';
 
 const user = { actor: 'user' };
 const lock = (P, ...names) => { const p = clone(P); p.bodies = p.bodies || {}; for (const n of names) p.bodies[n] = { ...(p.bodies[n] || {}), locked: true }; return p; };
@@ -55,4 +59,26 @@ test('renaming a part carries its type, its cap and its light pipe', () => {
 test('reading a locked body is no change to it', () => {
   const P = lock(mk(['box', { body: 'A' }], ['box', { body: 'B' }]), 'B');
   doing(P, { op: 'add_feature', feature: { type: 'combine', body: 'A', tool: 'B', keepTool: 'yes' } }); doing(P, { op: 'add_feature', feature: { type: 'align', body: 'A', to: 'B' } }); refused(P, { op: 'add_feature', feature: { type: 'combine', body: 'A', tool: 'B' } });
+});
+const MAN = JSON.parse(fs.readFileSync(new URL('./examples/ext/component-library/alloy-extension.json', import.meta.url), 'utf8')); registerLibraries(MAN.id, MAN.contributes.libraries);
+const PARTS = [['BOARD', [-30, 30, -17, 17, 0, 1.6]], ['SW1', [-27, -21, 8, 14, 1.6, 5.9]], ['LED1', [-17.5, -14.5, 2, 5, 1.6, 6.9]], ['USB_C', [23.4, 30.8, -4.5, 4.5, 1.6, 4.8]], ['C5', [5, 13, -14, -6, 1.6, 9]], ['R1', [-5, -3, 0, 1, 1.6, 2.2]]];
+const capped = (architecture) => applyOps(projectFromParts(PARTS, 'top', 'a1'), [{ op: 'design_enclosure', asset: 'a1', architecture }, { op: 'add_button', part: 'SW1', type: 'tact-6x6' }, { op: 'add_light_pipe', part: 'LED1' }], user).project;
+test('a locked button cap, light pipe or lid is the same solid after any change that goes through: room round a part, a thicker wall, a moved or retyped switch', async () => {
+  const K = standInSession(), solids = async (P) => { const b = await K.build(P), o = Object.fromEntries(b.bodies.map((x) => [x.name, [...x.bbox.min, ...x.bbox.max, x.volume].map((v) => v.toFixed(2)).join()])); K.dispose(b.id); return o; };
+  const CHANGES = [...['SW1', 'LED1', 'C5', 'R1'].flatMap((part) => [0.5, 3].map((mm) => ({ op: 'set_part_clearance', part, mm }))), { op: 'design_enclosure', wall: 2.4 }, { op: 'set_part_type', part: 'SW1', type: null }, { op: 'move_part', part: 'SW1', dz: 1 }, { op: 'set_port', part: 'USB_C', pad: 2 }];
+  for (const architecture of ['sleeve', 'snap']) {
+    const P = capped(architecture), was = await solids(P), steps = P.features.filter((f) => ['button_cap', 'light_pipe'].includes(f.type)), held = new Map(), through = new Map();
+    for (const op of CHANGES) { const free = applyOps(P, [op], user).project, now = await solids(free);
+      for (const [what, body, L] of [...['Button SW1', 'Light pipe LED1', 'Cap'].map((b) => [`body ${b}`, b, lock(P, b)]), ...steps.map((f) => [`step ${f.name}`, f.body, { ...P, features: P.features.map((x) => (x === f ? { ...x, locked: true } : x)) }])]) {
+        const on = `${architecture}, ${what}, ${JSON.stringify(op)}`; let went = true; try { applyOps(L, [op], user); } catch (e) { assert.match(e.message, /is locked by the user, and this would change it/, on); went = false; }
+        if (went) assert.equal(now[body], was[body], on); (went ? through : held).set(what, ((went ? through : held).get(what) || 0) + 1); } }
+    for (const w of ['body Button SW1', 'step Button SW1', 'body Light pipe LED1', 'step Light pipe LED1']) assert.ok(held.get(w) >= 3 && through.get(w) >= 3, `${architecture}, ${w}: ${held.get(w)} refused, ${through.get(w)} let through`);
+  }
+});
+test('a locked port keeps its opening when other parts get more room, and is refused room of its own', () => {
+  for (const architecture of ['sleeve', 'clamshell', 'slide']) {
+    const P = applyOps(projectFromParts(PARTS, 'top', 'a1'), [{ op: 'design_enclosure', asset: 'a1', architecture }, { op: 'set_port', part: 'USB_C', pad: 1.2, shift: [0, 0.3, 0] }], user).project, usb = (Q) => Q.pcb.components.find((c) => c.name === 'USB_C'), hole = (Q) => { const c = Q.pcb.cutouts.find((x) => x.name === 'port: USB_C'); return [usb(Q).opening, c.box.slice(2)]; };
+    usb(P).locked = true; for (const part of ['SW1', 'C5', 'R1']) { const Q = doing(P, { op: 'set_part_clearance', part, mm: 3 }).project; assert.deepEqual(hole(Q), hole(P), `${architecture}, ${part}`); assert.equal(usb(Q).locked, true); }
+    refused(P, { op: 'set_part_clearance', part: 'USB_C', mm: 1 }); refused(P, { op: 'set_port', part: 'USB_C', pad: 3 });
+  }
 });

@@ -33,7 +33,7 @@ import { bedState, bedLabel, bedTitle, dropToBedOps } from '../../packages/core/
 import { containCheck, realRefs } from './device-refs.js';
 import { mountAskFocus, focusForAI, focusFromHit, focusFromSelection, selectionKey } from './ask-focus.js';
 import { isUndoText, plainLabel as focusPlainLabel, plainPartName } from './local-focus.js';
-import { landed, runFocusPrompt, failingRows, brokenBy, reshapes } from './focus-run.js';
+import { landed, runFocusPrompt, failingRows, reshapes, stepState, afterEdit } from './focus-run.js';
 import { openingPickBoxes } from './focus-open.js';
 import { describeHit, distanceRows, xyzText } from './measure-hover.js';
 import { mountViewport } from './viewport.js';
@@ -1485,7 +1485,7 @@ async function designGuard({ before, lead = '' } = {}) {
 async function runLocalPlan(lp, { before } = {}) {
   const inp = $('#ask');
   try {
-    const env = { S, rebuildDone }, check = reshapes(S.project, lp.ops), was = check ? await failingRows(env) : null; // a case made taller or wider, or given a hole: no design guard follows, so the fit is compared with what it was
+    const env = { S, rebuildDone }, check = reshapes(S.project, lp.ops), rows = check ? await failingRows(env) : null, steps = stepState(S); // a case made taller or wider, or given a hole: no design guard follows, so the fit is compared with what it was
     const r = lp.ops.length ? applyOps(S.project, lp.ops, { actor: 'user' }) : null;
     if (r) { S.fitted = false; S.solo = null; commit(r.project); blip(980); } const step = stepMark(S); // the step the Undo of these replies is for
     inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
@@ -1495,7 +1495,9 @@ async function runLocalPlan(lp, { before } = {}) {
     reply(lp.say); const mine = replyCard ? replyCard.id() : 0;
     if (lp.note) addNote(lp.note);
     if (designed) await designGuard({ before, lead: lp.lead });
-    if (check) { const broke = brokenBy(was, await failingRows(env, true)); if (broke && (!replyCard || replyCard.id() === mine)) reply(`${lp.say} ${broke}`); }
+    else if (r) { // with or without a case, on either kernel: a step that did not build is never reported as done
+      const v = await afterEdit(env, { was: steps, rows, ops: lp.ops }); if (v && (!replyCard || replyCard.id() === mine)) reply(v.failed ? '✕ ' + v.text : `${lp.say} ${v.text}`); if (v.failed) return;
+    }
     const kf = designed ? kernelNote(S) : null; // designGuard has waited for the build: if the kernel failed, say so (the ops stay undoable)
     if (kf) { say('✕ ' + kf, h('div', { class: 'log' }, undoLink(UNDO, step))); return; }
     if (lp.run) { await rebuildDone(); await openAnalysis(lp.run, { run: true }); }
@@ -1573,18 +1575,19 @@ async function sendPrompt() {
     });
     S.chat.push({ role: 'user', content: 'REQUEST: ' + prompt }, { role: 'assistant', content: out.assistantText });
     S.chat = S.chat.slice(-8);
-    const env = { S, rebuildDone }, check = out.res.log.length > 0 && reshapes(S.project, out.plan.ops), was = check ? await failingRows(env) : null;
+    const env = { S, rebuildDone }, check = out.res.log.length > 0 && reshapes(S.project, out.plan.ops), was = check ? await failingRows(env) : null, steps = stepState(S);
     if (out.res.log.length) { out.res = landed(S.project, base, out.res, out.plan.ops, 'ai'); commit(out.res.project); blip(980); } const step = stepMark(S);
     const undoBtn = out.res.log.length ? undoLink(UNDO, step) : null;
     const want = ['thermal', 'airflow', 'structural'].includes(out.plan.run) ? out.plan.run : null;
     const bad = out.res.log.length ? await containmentVerdict() : null; // bodies made around the device must contain it: say so instead of "Designed…"
+    const guarded = out.res.log.some((l) => /enclosure/.test(l)) && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly'), v = !bad && !guarded && out.res.log.length ? await afterEdit(env, { was: steps, rows: was, ops: out.plan.ops }) : '';
     const depth = out.res.log.length ? depthText(base, out.res.project) : '';
     if (bad) say(convNote ? convNote + ' ' + bad : bad, h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn));
+    else if (v.failed) say((convNote ? convNote + ' ' : '') + '✕ ' + v.text, h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn));
     else say((convNote ? convNote + ' ' : '') + (out.plan.explanation || 'Done.') + (depth ? ' ' + depth : '') + (want ? ` Running ${want === 'thermal' ? 'the heat' : want} analysis…` : ''), h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? nextStrip() : null));
     inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
-    if (bad) { S.busy = false; document.body.classList.remove('thinking'); return; }
-    const guarded = out.res.log.some((l) => /enclosure/.test(l)) && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly');
-    if (guarded) await designGuard({ lead: convNote }); else if (check) { const mine = replyCard ? replyCard.id() : 0, broke = brokenBy(was, await failingRows(env, true)); if (broke && (!replyCard || replyCard.id() === mine)) addNote(broke, null, mine); }
+    if (bad || v.failed) { S.busy = false; document.body.classList.remove('thinking'); return; }
+    if (guarded) await designGuard({ lead: convNote }); else if (v) addNote(v.text, null, replyCard ? replyCard.id() : 0);
     const kf = guarded ? kernelNote(S) : null; // the kernel could not build it: say so, the ops stay undoable
     if (kf) say('✕ ' + kf, h('div', { class: 'log' }, undoLink(UNDO, step)));
     else if (want) { await rebuildDone(); await openAnalysis(want, { run: true }); }

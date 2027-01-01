@@ -13,6 +13,7 @@
 //   pcb.stale = { parts: [name], why, board } is set when a part the design was built around moved or went: the shell is out of date.
 import { orientOf, orientBox, apply3, rotInFile, mergeMeshes, boxOf, meshVolume, previewCache } from './assembly.js';
 import { stashSetup } from './yours.js';
+import { keepOutName } from './file-name.js';
 import { ROLES, ROLE_LABEL, findFamily, applyRole, roleOf } from './device.js';
 
 export const live = (p) => !p.deleted;
@@ -162,18 +163,23 @@ function followMove(P, id, i, p, delta, log) {
   if (k) { k.boxes = (k.boxes || []).map((b) => shiftBox(b, delta)); k.offset = offOf(p).slice(); log.push(`~ kept region "${k.name}" moved with the part`); }
   if (c || k) markStale(P, p.name, 'moved', c && c.role === 'board');
 }
+function heatFollows(P, was, now) { for (const h of ((P.analysis || {}).conditions || {}).heat || []) if (h.target && h.target.pcb === was) h.target.pcb = now; }
 /** Takes a keep-out out, with its opening and the heat on it. */
 function dropComp(P, c, log) {
   P.pcb.components = P.pcb.components.filter((x) => x !== c);
   P.pcb.cutouts = (P.pcb.cutouts || []).filter((x) => x.name !== 'port: ' + c.name);
-  const heat = P.analysis && P.analysis.conditions && P.analysis.conditions.heat;
-  if (heat) { const keep = heat.filter((x) => !(x.target && x.target.pcb === c.name)); if (keep.length !== heat.length) { P.analysis.conditions.heat = keep; log.push(`− heat source on "${c.name}" (the part is gone)`); } }
+  dropHeat(P, c.name, log);
   log.push(`− keep-out "${c.name}"`);
+}
+function dropHeat(P, name, log) {
+  const heat = P.analysis && P.analysis.conditions && P.analysis.conditions.heat; if (!heat) return;
+  const keep = heat.filter((x) => !(x.target && x.target.pcb === name)); if (keep.length !== heat.length) { P.analysis.conditions.heat = keep; log.push(`− heat source on "${name}" (the part is gone)`); }
 }
 /** After a part was deleted: its keep-out, opening, kept region and the heat it gave off go; the design is flagged. */
 function followDelete(P, id, i, p, log) {
   const c = compOf(P, id, i), k = keepOf(P, id, i);
   if (c && !c.members) { stashSetup(P.assets[id], c); dropComp(P, c, log); }
+  if (!c && !((P.pcb || {}).components || []).length) dropHeat(P, keepOutName(p.name, p.i), log); // watts that were given before there is a case
   if (k) { P.pcb.keep = P.pcb.keep.filter((x) => x !== k); log.push(`− kept region "${k.name}"`); }
   if (c || k) { markStale(P, p.name, 'deleted', c && c.role === 'board'); if (c && c.role === 'board') log.push('! the board was deleted: the enclosure has nothing to fit; undo, or tag another solid as the board and redesign'); }
 }
@@ -268,10 +274,11 @@ export function partOp(P, op, actor = 'ai') {
         let nn = safe, n = 2; while (taken.has(nn)) nn = `${safe} ${n++}`;
         const was = c.name; c.name = nn;
         for (const cu of P.pcb.cutouts || []) if (cu.name === 'port: ' + was) cu.name = 'port: ' + nn;
-        const heat = P.analysis && P.analysis.conditions && P.analysis.conditions.heat; for (const h of heat || []) if (h.target && h.target.pcb === was) h.target.pcb = nn;
+        heatFollows(P, was, nn);
         for (const key of ['portOverrides', 'partClearance', 'partTypes']) { const o = P.pcb[key]; if (o && typeof o === 'object' && !Array.isArray(o) && was in o) { o[nn] = o[was]; delete o[was]; } }
         for (const f of P.features || []) if (['button_cap', 'light_pipe'].includes(f.type) && f.part === was) f.part = nn; // the cap or pipe stays on its part
       }
+      if (!c && !((P.pcb || {}).components || []).length) heatFollows(P, keepOutName(old, p.i), keepOutName(name, p.i));
       log.push(`~ rename part "${old}" to "${name}"`); break;
     }
     case 'set_part_locked': {

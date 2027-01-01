@@ -12,7 +12,7 @@ import { portOverride, withPartClearance, PORT_PAD } from './part-overrides.js';
 import { effAsset, live } from './part-ops.js';
 import { partLabel } from './labels.js';
 import { ASSUMED_POWER_W, seedOps, applySeed, boardPart } from './analysis/defaults.js';
-import { kindOfPart, autoRoleOf, isBoardLayer, looksLikeCase, looksLikeBoard, openingCutouts, openingDirs, bodyPcb, organicStations, envelopeBox, familyKey, familiesOf, the } from './device.js';
+import { kindOfPart, autoRoleOf, isBoardLayer, looksLikeCase, looksLikeBoard, looksLikeLayer, openingCutouts, openingDirs, bodyPcb, organicStations, envelopeBox, familyKey, familiesOf, the } from './device.js';
 import { staysInside } from './port-edges.js';
 import { partTypeOf, growOpening, withTypeRoom } from './part-types.js'; // E7: parts with meaning
 import { syncVents, TE_ID } from './vents.js';
@@ -43,6 +43,7 @@ function allOrients() {
 
 const encloses = (a, b, tol = 0.5) => [0, 1, 2].every((k) => a.min[k] <= b.min[k] + tol && a.max[k] >= b.max[k] - tol);
 const hollow = (p) => typeof p.vol === 'number' && p.vol > 0 && p.vol < 0.4 * vol(p.bbox);
+const filled = (p) => typeof p.vol === 'number' && p.vol >= 0.6 * vol(p.bbox); // a solid plate: what lies inside its box is in its material, as the copper of a board is
 const overlapShare = (a, b) => { let v = 1; for (let k = 0; k < 3; k++) { const o = Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]); if (o <= 0) return 0; v *= o; } return v / Math.max(Math.min(vol(a), vol(b)), 1e-9); };
 const union = (list) => ({ min: [0, 1, 2].map((k) => Math.min(...list.map((b) => b.min[k]))), max: [0, 1, 2].map((k) => Math.max(...list.map((b) => b.max[k]))) });
 
@@ -63,7 +64,7 @@ export function findCase(parts, boardIdx) {
     block = (p) => covers(p.bbox) && !hollow(p) && !encloses(p.bbox, bb);
   }
   parts.forEach((p, i) => {
-    if (i === boardIdx) return;
+    if (i === boardIdx || boardIdx >= 0 && looksLikeLayer(p.name)) return;
     if (looksLikeCase(p.name) && vol(p.bbox) >= 50 && !block(p)) out.add(i);
     else if (hollow(p) && vol(p.bbox) >= 0.15 * tv) out.add(i);
   });
@@ -82,13 +83,14 @@ export function boardInfo(parts) {
   parts.forEach((p, i) => {
     const s = size(p.bbox).sort((a, b) => a - b);
     if (s[0] / Math.max(s[2], 1e-6) >= 0.1 || hollow(p) && vol(p.bbox) > 50 || looksLikeCase(p.name)) return; // a plate, solid, not named as a case
-    const wraps = parts.some((q, j) => j !== i && vol(q.bbox) < vol(p.bbox) && vol(q.bbox) >= 0.25 * vol(p.bbox) && encloses(p.bbox, q.bbox));
+    const wraps = !filled(p) && parts.some((q, j) => j !== i && vol(q.bbox) < vol(p.bbox) && vol(q.bbox) >= 0.25 * vol(p.bbox) && encloses(p.bbox, q.bbox));
     if (wraps) return;
     cands.push({ i, area: s[1] * s[2], long: s[2], named: looksLikeBoard(p.name) });
   });
   if (cands.some((c) => c.long >= 5)) cands = cands.filter((c) => c.long >= 5); // never a speck when a real plate exists
   // a sheet of copper or solder mask covers as much as the board and is no board when something thicker lies under it
   const thin = (i) => Math.min(...size(parts[i].bbox)); cands = cands.filter((c) => thin(c.i) >= 0.15 || !cands.some((d) => d !== c && thin(d.i) >= 3 * thin(c.i) && d.area >= 0.7 * c.area && near(parts[d.i].bbox, parts[c.i].bbox)));
+  if (cands.some((c) => !looksLikeLayer(parts[c.i].name))) cands = cands.filter((c) => !looksLikeLayer(parts[c.i].name)); // copper of both faces with its plated holes is as thick as the board
   if (!cands.length) return { index: -1, device: true, why: 'no thin plate that could be a board' };
   const named = cands.filter((c) => c.named), pool = named.length ? named : cands;
   pool.sort((x, y) => y.area - x.area);
@@ -144,9 +146,9 @@ export function guessTags(asset) {
   const back = (r) => ({ ...r, tags: all.map((_, k) => (map.indexOf(k) >= 0 ? r.tags[map.indexOf(k)] : '')), roles: all.map((_, k) => (map.indexOf(k) >= 0 ? r.roles[map.indexOf(k)] : '')), board: r.board >= 0 ? map[r.board] : -1 });
   if (!parts.length) return back({ tags, roles, board: -1, components: 0, cases: 0, ignored: 0, device: true, why: 'no parts' });
   if (bi >= 0) { tags[bi] = 'board'; roles[bi] = 'board'; }
-  const caseIdx = findCase(parts, bi); for (const i of caseIdx) { tags[i] = 'case'; roles[i] = 'case'; }
-  let n = 0;
   const layer = (p) => bi >= 0 && isBoardLayer(p, parts[bi].bbox); // the copper, mask and print of a board file belong to the board
+  const caseIdx = findCase(parts, bi).filter((i) => !layer(parts[i])); for (const i of caseIdx) { tags[i] = 'case'; roles[i] = 'case'; }
+  let n = 0;
   parts.forEach((p, i) => { if (tags[i]) return; if (layer(p)) { roles[i] = 'layer'; return; } tags[i] = 'component'; roles[i] = autoRoleOf(p, bi >= 0 ? parts[bi].bbox : null); n++; });
   return back({ tags, roles, board: bi, components: n, cases: caseIdx.length, ignored: 0, device: bi < 0, why: bi0.why });
 }
@@ -468,6 +470,7 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
   // 5. analysis defaults, so the heat, airflow and strength analyses work the moment the enclosure exists (a person can change all of it under Analyze).
   P.analysis = P.analysis || emptyAnalysis(); P.ext = P.ext || {};
   const cond = P.analysis.conditions;
+  for (const h of cond.heat || []) if (board && h.id === 'board' && h.target && h.target.pcb != null && !P.pcb.components.some((c) => c.name === h.target.pcb)) h.target = { pcb: board.name }; // the board's watts go with the board, also when they were given before another solid was made the board
   // A guess is only made when no heat source is set at all: one a person put on a chip, or set to 0 W, is their answer, and the board does not get heat again beside it.
   const guess = opts.power_W == null && board && !(cond.heat || []).length;
   if (guess && a.power_W > 0) { cond.heat = [{ id: 'board', target: { pcb: board.name }, power_W: a.power_W, assumed: true, basis: 'board' }]; log.push(`heat: ${a.power_W} W on the board, ASSUMED (a typical figure for it); change it under Analyze > Conditions or tell me the real watts`); }

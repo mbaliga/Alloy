@@ -144,13 +144,46 @@ function cavityShapes(k, pcb, enc, ref, bound, warn) {
   return out;
 }
 
+const RAIL = 1.5, STANDS = 1, THIN = 0.8; // mm: how far a rail reaches over the edge of the board; the gap under a part that still stands on the board; the least a cradle leaves standing
+const roomOf = (pcb, enc, comp) => enc.clearance * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1) + partExtra(pcb, comp);
+const madeByDesign = (c) => !!c.source && !!c.cradle && c.kind !== 'cylinder' && c.cradle.rear && (c.cradle.t ?? 1.2) === 1.2 && c.cradle.downTo == null && c.cradle.upTo == null && !c.cradle.zExtra;
+/**
+ * The cradles that are built. A part that stands on the board is held by the board, so a design gives it no sleeve of its own: that would only shut the air off from it. A cradle someone
+ * laid out by hand, or one for a part that sits loose (a stiffness of its own), stays.
+ */
+export function cradled(pcb) {
+  const all = pcb.components || [], boards = all.filter((c) => c.role === 'board' && Array.isArray(c.box)), on = (c, b) => {
+    const q = componentBox(c), w = [0, 4].map((i) => Math.max(0, Math.min(q[i + 1], b.box[i + 1]) - Math.max(q[i], b.box[i]))); // the ground it shares with the board
+    return w[0] * w[1] >= 0.5 * (q[1] - q[0]) * (q[5] - q[4]) && q[2] <= b.box[3] + STANDS && q[3] >= b.box[2] - STANDS;
+  };
+  return all.filter((c) => c.cradle && !(c.role !== 'board' && madeByDesign(c) && !['compliant', 'flexible'].includes(c.stiffness) && boards.some((b) => b !== c && on(c, b))));
+}
+/**
+ * What is taken out of the cradles of a design. Over and under the board a cradle is a rail along each edge and a stop at the front, not a plate: the vents of the case open onto the board and
+ * its parts, not onto more plastic. And where the way in of another part leaves less than THIN of a cradle's side standing, that sliver goes as well. Boxes [x0,x1,y0,y1,z0,z1].
+ */
+function cradleGaps(pcb, enc, ref) {
+  const xr = ref.xRear + REAR_OVERRUN, out = [], e = 0.01;
+  const ways = (pcb.components || []).filter((c) => c.kind === 'cylinder' || c.box).map((c) => { const q = componentBox(c), g = roomOf(pcb, enc, c); return { c, b: [q[0] - g, c.insert === 'rear' ? xr : q[1] + g, c.insert === 'bottom' ? enc.yBottom - 1 : q[2] - g, q[3] + g, q[4] - g, q[5] + g] }; });
+  for (const c of cradled(pcb).filter(madeByDesign)) {
+    const g = roomOf(pcb, enc, c), t = c.cradle.t ?? 1.2, [x0, , y0, y1, z0, z1] = componentBox(c), rail = Math.min(RAIL, (z1 - z0) / 4), front = Math.min(RAIL, (xr - x0) / 4);
+    for (const [lo, hi] of [[y1 + g - e, y1 + g + t + e], [y0 - g - t - e, y0 - g + e]]) out.push([x0 + front, xr + 1, lo, hi, z0 + rail, z1 - rail]);
+    // the four plates of this cradle, each with the axis it is thin along
+    const X = [x0 - g - t, xr], Y = [y0 - g - t, y1 + g + t], Z = [z0 - g - t, z1 + g + t];
+    for (const [ax, p] of [[1, [...X, y1 + g, Y[1], ...Z]], [1, [...X, Y[0], y0 - g, ...Z]], [2, [...X, ...Y, z1 + g, Z[1]]], [2, [...X, ...Y, Z[0], z0 - g]]]) for (const w of ways) {
+      if (w.c === c) continue; const i = [0, 1, 2].map((a) => [Math.max(p[2 * a], w.b[2 * a]), Math.min(p[2 * a + 1], w.b[2 * a + 1])]); if (i.some(([l, h]) => h - l < 1e-6)) continue;
+      for (const [l, h] of [[p[2 * ax], w.b[2 * ax]], [w.b[2 * ax + 1], p[2 * ax + 1]]]) if (h - l > 1e-6 && h - l < THIN) { const q = i.flat(); q[2 * ax] = l - e; q[2 * ax + 1] = h + e; out.push(q); }
+    }
+  }
+  return out;
+}
+
 /** The cradle sleeves and support blocks as boxes [x0,x1,y0,y1,z0,z1]; `n` is how many of them are cradles (they come first). */
 function cradleBoxes(pcb, enc, ref) {
-  const c = enc.clearance, xr = ref.xRear + REAR_OVERRUN;
+  const xr = ref.xRear + REAR_OVERRUN;
   const out = [];
-  for (const comp of pcb.components || []) {
-    const cr = comp.cradle; if (!cr) continue;
-    const cc = c * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1) + partExtra(pcb, comp), t = cr.t ?? 1.2;
+  for (const comp of cradled(pcb)) {
+    const cr = comp.cradle, cc = roomOf(pcb, enc, comp), t = cr.t ?? 1.2;
     const [x0, x1, y0, y1, z0, z1] = componentBox(comp);
     const ze = cr.zExtra || 0;
     out.push([x0 - cc - t, cr.rear ? xr : x1 + cc + t,
@@ -166,7 +199,7 @@ const HELD = 0.3; // of its length a cradle must run along the floor, the top or
 /**
  * Ribs for cradles that no longer reach the wall. A design puts the wall against the cradles; a case made larger afterwards moves the wall away, and a cradle
  * that touches nothing is a loose piece inside the shell. Cradles that overlap hold each other, so each group is looked at once: when none of them runs along the
- * floor, the top or a side wall, its largest one gets two ribs down to the floor and one out to each side. They run the length of the cradle, so on a sleeve that is
+ * floor, the top or a side wall, its largest one gets a rib down to the floor under each of its sides and one out to each side. They run the length of the cradle, so on a sleeve that is
  * printed standing on its rear they are plain upright walls. `inner`: the stations of the inner surface. Returns boxes; none for a case that is fitted.
  */
 export function cradleRibs(boxes, n, inner, wall, xEnd) {
@@ -183,7 +216,7 @@ export function cradleRibs(boxes, n, inner, wall, xEnd) {
     if (!cradles.length || own.some(held)) continue; // a support block on its own is where the design put it
     const b = cradles.slice().sort((p, q) => size(q) - size(p))[0], s = span(b), low = Math.min(...s.map((q) => q.yb)) - wall / 2, out1 = Math.max(...s.map((q) => q.zc + Math.max(q.hb, q.ht))) + wall / 2, out0 = Math.min(...s.map((q) => q.zc - Math.max(q.hb, q.ht))) - wall / 2;
     const w = b[5] - b[4], zm = (b[4] + b[5]) / 2, ym = (b[2] + b[3]) / 2, bite = Math.min(T, w / 4, (b[3] - b[2]) / 4);
-    for (const z of w > 4 * T ? [zm - 0.35 * w, zm + 0.35 * w] : [zm]) out.push([b[0], b[1], low, b[2] + bite, z - T / 2, z + T / 2]);
+    for (const z of w > 4 * T ? [b[4] + T / 2, b[5] - T / 2] : [zm]) out.push([b[0], b[1], low, b[2] + bite, z - T / 2, z + T / 2]);
     out.push([b[0], b[1], ym - T / 2, ym + T / 2, out0, b[4] + bite], [b[0], b[1], ym - T / 2, ym + T / 2, b[5] - bite, out1]);
   }
   return out;
@@ -324,7 +357,11 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
   const outer = stage('outer body', () => k.loftStations(st));
   const stInset = insetStations(st, wall, ref);
   const { boxes: cb, n: nCradles } = cradleBoxes(pcb, enc, ref), ribs = nCradles ? cradleRibs(cb, nCradles, stInset, wall, ref.xRear - capDepth(enc) - 0.2) : [];
-  const cradleU = stage('cradles', () => k.fuseAll([...cb, ...ribs].map((b) => k.box(...b)))); // null when nothing has a cradle (the organic body)
+  const cradleU = stage('cradles', () => { // null when nothing has a cradle (the organic body)
+    const boxes = (l) => k.fuseAll(l.map((b) => k.box(...b))), gaps = cradleGaps(pcb, enc, ref); if (!gaps.length) return boxes([...cb, ...ribs]);
+    const rails = boxes(cb.slice(0, nCradles)).cut(boxes(gaps)), rest = boxes([...cb.slice(nCradles), ...ribs]); // supports and ribs are left whole
+    return rails.solids && !rails.solids.length ? rest : rest ? rails.fuse(rest) : rails;
+  });
   let voidS = stage('inner void', () => (cradleU ? k.loftStations(stInset).cut(cradleU) : k.loftStations(stInset)));
   // the cap's seat: over the cap's depth the opening is exactly the cap pocket. The rear station is chamfered inward (0.8 mm in the starter tables) and
   // the void runs out past it, so without this the opening there was the wider station before the chamfer and the cap sat in a 1 mm slot on three sides.

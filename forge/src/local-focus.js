@@ -13,7 +13,7 @@ import { plainPlan } from './plain-reply.js';
 import { an } from '../../packages/core/src/article.js';
 import { sentenceNumbers } from '../../packages/core/src/numbers.js';
 import { plainWords } from './plain-words.js'; // limits, sizes and spoken numbers in one form
-import { splitRequests, asksAt, flat, N, inMm, dimsIn, sizesIn, changeIn, applyChange, amountIn, maskNames } from './read-words.js';
+import { splitRequests, asksAt, flat, N, inMm, dimsIn, sizesIn, changeIn, applyChange, amountIn, maskNames, quotesIn, labelWords } from './read-words.js';
 import { unreadWords, readSentence, asksToKeep } from './direct-words.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { depthText } from '../../packages/core/src/connector-depth.js';
@@ -603,9 +603,9 @@ const othersIn = (t, x) => [['vents', /\b(?:vents?|grilles?)\b/], ['hole', /\b(?
 /** Real letters on the tapped face: 'engrave "ON" here', "label this POWER", "write HELLO here". null when the sentence says no words to write. */
 const LETTERS = /^(?:engrave\w*|emboss\w*|write|letters?|lettering|label|print|text|words?|name|says?|saying|reads?|reading|as|sign|tall|high|size|place|spot|point|face|wall|top|bottom|side|front|back|rear|left|right|center(?:ed)?|centre(?:d)?)$/;
 function lettersAt(t, raw, f, project, ctx, label) {
-  const src = String(raw || t).trim(), q = /["“']([^"”']+)["”']/.exec(src);
-  const m = q || /^\s*(?:please\s+)?(?:engrave|emboss|write|letter|label|print)\s+(?:(?:this|here|it|that|the (?:spot|face|wall))\s+)?(?:(?:the|a)\s+(?:text|label|words?|name)\s+)?(?:as\s+|with\s+|saying\s+)?(?!recess|pocket)(\S.*?)(?:\s+(?:on|in|into|onto|at)\s+(?:this|it|that|here|the \w+))?(?:\s+(?:here|there|in letters|in text))*\s*[.!]?$/i.exec(src) || /\b(?:text|label|lettering|sign)\s+(?:(?:here|there)\s+)?(?:that\s+)?(?:says?|saying|reads?|reading)\s+(\S.*?)(?:\s+(?:here|there))?\s*[.!]?$/i.exec(src);
-  let words = m && m[1].trim(); if (!words) return null;
+  const src = String(raw || t).trim(), q0 = quotesIn(src)[0], q = q0 && [q0.whole, q0.text];
+  const m = q || /^\s*(?:please\s+)?(?:engrave|emboss|write|letter|label|print)\s+(?:(?:this|here|it|that|the (?:spot|face|wall))\s+)?(?:as\s+|with\s+|saying\s+)?(?!recess|pocket)(\S.*?)(?:\s+(?:on|in|into|onto|at)\s+(?:this|it|that|here|the \w+))?(?:\s+(?:here|there|in letters|in text))*\s*[.!]?$/i.exec(src) || /\b(?:text|label|lettering|sign)\s+(?:(?:here|there)\s+)?(?:that\s+)?(?:says?|saying|reads?|reading)\s+(\S.*?)(?:\s+(?:here|there))?\s*[.!]?$/i.exec(src);
+  let words = m && (q ? q[1].trim() : labelWords(m[1])); if (m && !words) return nothing('say the words to put here, like engrave "ACME" here.'); if (!words) return null;
   let size = null; if (!q) { const h = new RegExp(`(?:\\s+(?:here|there))?(?:\\s+(?:in|at|with))?\\s+${N}\\s*mm(?:\\s+(?:tall|high|letters|text))*$`, 'i').exec(words); if (h) { size = +h[1]; words = words.slice(0, h.index).trim(); } } else { const a = amountIn(inMm(src.replace(q[0], ' ').toLowerCase())); if (a) size = a.mm; }
   const other = src.replace(m[0], ' ').replace(/[^\w\s."']+/g, ' ').toLowerCase(), more = other.match(/\b(?:holes?|slots?|vents?|boss(?:es)?|standoffs?|posts?|ribs?|pads?|windows?|recess|pocket)\b/); if (more) return nothing(`two things at once here (the letters and the ${more[0]}): say one of them first.`);
   if (!words || /^(?:this|it|that|here|there|text|a label|something|recess|label|logo|a logo|the logo)$/i.test(words)) return null;

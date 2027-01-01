@@ -15,6 +15,7 @@ import { findPartIn, manyParts } from './part-words.js';
 import { MOVE_WORDS } from '../../packages/core/src/sides.js';
 import { isBoxLid, boxPorts } from './box-words.js';
 import { boardSize } from './whose-words.js';
+import { kindOfPart } from '../../packages/core/src/device.js';
 import { N, LEN, TO_MM, clauseAt, MORE, LESS, sizesIn, applyChange, fitRow, limitAlone, findNamed, flat, CASE, sideOf, sideWord, frameOfProject } from './read-words.js';
 import { coloursIn, saidOf } from './case-words.js';
 import { COMPACT_ANY } from './compact-words.js';
@@ -52,6 +53,10 @@ export function readSentence(raw, saysNo = () => false) {
 }
 
 // ───────── the case bodies a request is about
+const OPENS_FOR = [[/\b(?:switch(?:es)?|buttons?|keys?)\b/, 'switch'], [/\b(?:leds?|lights?|lamps?|indicators?)\b/, 'led'], [/\b(?:pogos?|contacts?)\b/, 'pin']]; // words for an opening by what is behind it
+// "no hole for the led" and "the pin header needs no opening" (a sentence that asks for one reads the same up to the "no")
+const NO_HOLE_FOR = /\b(?:i (?:want|need) )?no (?:openings?|holes?|cut-?outs?) (?:for|at|over|by|around) (?:the |my )?((?:(?!and\b)[\w-]+\s?){1,5}?)(?=\s*(?:[,;]|$|\band\b))/;
+const NEEDS_NO_HOLE = /(?:\bthe |\bmy )?\b((?:(?!(?:and|the|my|so|but)\b)[\w-]+ ?){1,5}?) (?:needs?|should have|must have|gets?|has|wants?|does ?n.?t need|does not need|should ?n.?t have|should not have) (?:no|an?|any) (?:openings?|holes?|cut-?outs?)\b/;
 const LID = /\b(?:lid|cap|cover|top half)\b/;
 export function caseBodies(P) {
   const e = encOf(P); if (!e) return isBoxLid(P) ? ['Base', 'Lid'] : [];
@@ -218,6 +223,16 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
     // one opening: "make the usb port bigger"
     const KINDS = '(?:ports?|openings?|connectors?|sockets?|jacks?|cut-?outs?)', OPEN = new RegExp(`\\b(?:${KINDS}|usb(?:[- ]?c)?|hdmi|ethernet)\\b`), CHANGE = /\b(?:bigger|larger|wider|taller|smaller|narrower|tighter|close[ds]?|cover|seal|fill|enlarge|widen|shrink|reopen|restore|increase|decrease|reduce)\b/;
     const inWall = ((P.pcb || {}).components || []).filter((c) => c.opening);
+    // the opening of a part, by its name or else by what the part is: "the button" is SW_Push, "the light" is D3
+    const openingNamed = (phrase) => {
+      const can = ((P.pcb || {}).components || []).filter((c) => c.opening || ((P.pcb.portOverrides || {})[c.name] || {}).remove), f = findNamed(can, phrase); if (!f.none || !phrase) return f;
+      const kind = (OPENS_FOR.find(([re]) => re.test(phrase)) || [])[1], m = kind ? can.filter((c) => { const p = c.part != null && ((P.assets || {})[c.source] || { parts: [] }).parts[c.part]; return p && kindOfPart(p) === kind; }) : [];
+      return m.length === 1 ? { one: m[0], how: 'kind' } : m.length ? { many: m } : f;
+    };
+    if (e && inWall.length) { // "the pin header needs no opening", "no hole for the led": close it
+      const shut = (all, who) => (openingNamed(who.trim()).none ? all : ` close the ${who.trim()} opening `);
+      t = t.replace(NO_HOLE_FOR, shut).replace(NEEDS_NO_HOLE, (all, who) => (/ no \S+$|n.?t (?:need|have) |\bnot (?:need|have) /.test(all) ? shut(all, who) : all));
+    }
     const opening = () => {
       const plainly = t.replace(/\b(?:without|no)\b[^,;]*/g, ' '); // "smaller without the hdmi connector" is no request about its opening
       const sized = new RegExp(`\\b(?:the |my )?(.*?)\\b${KINDS}\\s+(?:to |to be |of |at most |at least )*${N}\\s*(?:mm\\b|(?:x|by|×)\\s*\\d)`).exec(t);
@@ -225,7 +240,7 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
       if ((OPEN.test(plainly) || /\b(?:close|seal|reopen|restore)\b/.test(plainly) && inWall.some((c) => plainly.includes(flat(c.name)))) && (CHANGE.test(plainly) || sized || shifts)) {
         const phrase = (shifts ? MOVE_WORDS.reduce((q, re) => q.replace(new RegExp(re.source, 'g'), ' '), t).replace(/\b(?:move|shift|nudge|slide|raise|lower|push|to the|towards?|a (?:bit|little))\b/g, ' ') : t)
           .replace(/\bat (?:most|least)\b|\b(?:on|at) (?:each|every|both|all|either) (?:sides?|ends?)\b|\ball (?:round|around)\b/g, ' ').replace(new RegExp(`(?:\\band\\s+)?${N}\\s*${LEN}\\s*(?:wide|tall|high|long|narrow|short|bigg|larg|small)(?:e?r)?\\b`, 'g'), ' ').replace(CHANGE, ' ').replace(new RegExp(`${N}\\s*(?:${LEN}\\s*)?(?:x|by|×)\\s*${N}\\s*(?:${LEN}\\b)?`), ' ').replace(new RegExp(`${N}\\s*${LEN}\\b`), ' ').replace(new RegExp(`\\b(?:make|set|the|a|an|by|${KINDS}|hole|for|to|of|please|all|every|wide|tall|high|long|across|up|off|size)\\b`, 'g'), ' ').replace(/\s+/g, ' ').trim(), plural = /\b(?:ports|openings|connectors|sockets|jacks|cut-?outs)\b/.test(t);
-        const had = findNamed(((P.pcb || {}).components || []).filter((c) => c.opening || ((P.pcb.portOverrides || {})[c.name] || {}).remove), phrase), f = phrase ? findPartIn(P, phrase) : { none: true }, asset = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly');
+        const had = openingNamed(phrase), f = phrase ? findPartIn(P, phrase) : { none: true }, asset = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly');
         const each = !had.one && !had.many && /\band\b|,/.test(phrase) ? phrase.split(/\s*(?:,|\band\b)\s*/).filter(Boolean).flatMap((q) => { const n = findNamed(inWall, q); return n.one ? [n.one] : plural && n.many ? n.many : [null]; }) : [], pick = had.one ? [had.one] : each.length > 1 && each.every(Boolean) ? each : phrase ? had.many || [] : plural || inWall.length === 1 ? inWall : [];
         if (f.i != null && !pick.length) no(`${f.name} has no opening to change.`, true);
         else if (!pick.length || pick.length > 1 && !plural && pick !== each) no(`Which opening? ${pick.length ? `"${phrase}" fits ${pick.map((c) => c.name).join(', ')}` : phrase ? `None is called "${phrase}": there is ${inWall.map((c) => c.name).join(', ') || 'none'}` : `There is ${inWall.map((c) => c.name).join(', ') || 'none'}`}. No opening was changed.`, true);
@@ -331,22 +346,27 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
   }
 
   // the board's watts and the drop height go into the setup the analysis reads
-  let heatGone = ''; const of = (pw) => heatOf(t, pw, P);
+  let heatGone = '', early = null; const of = (pw) => heatOf(t, pw, P);
   for (let k = 0, m; k < 3 && (m = new RegExp(`${N}\\s*(?:m|k)?(?:wh|watt[- ]?hours?|w[- ]hours?|ah|amp[- ]?hours?)\\b`).exec(t)); k++) no(`"${m[0].trim()}" is what a battery holds, not heat. No power was changed. Say the watts, like "the board draws 2 W".`, m[0]);
+  if (!((P.pcb || {}).components || []).length && new RegExp(`${N}\\s*(?:mw|milliwatts?|w|watts?)\\b`).test(t)) { // no case yet: its parts as the case will have them, so what is said of them now holds when it is there
+    const asset = Object.keys(P.assets || {}).filter((k) => P.assets[k] && P.assets[k].kind === 'assembly').pop(); try { if (asset) early = applyOps(P, [{ op: 'design_enclosure', asset }], { actor: 'user' }).project.pcb; } catch (_) { /* nothing to wrap: said below */ }
+  }
+  const parts = early ? { pcb: early } : P;
   t = t.replace(new RegExp(`\\b(?:no more than|not more than|at most|up to|max(?:imum)?(?: of)?)\\s+(?=${N}\\s*(?:mw|milliwatts?|w|watts?)\\b)`, 'g'), ''); // heat is worked out for the most it draws
   for (let k = 0, pw; k < 5 && (pw = new RegExp(`${N}\\s*(mw|milliwatts?|w|watts?)\\b`).exec(t)); k++) { // "the board draws 2.5 W and the hdmi 0.3 W"
-    const w = +pw[1] * (/^m/.test(pw[2]) ? 0.001 : 1), part = boardPart(P), heat = ((P.analysis || {}).conditions || {}).heat || [], old = heat.find((h) => h.id === 'board') || heat.find((h) => h.assumed) || (part && heat.find((h) => h.target && h.target.pcb === part.name)) || (heat.length === 1 && !(part && /\b(?:board|pcb)\b/.test(t)) ? heat[0] : null);
+    const w = +pw[1] * (/^m/.test(pw[2]) ? 0.001 : 1), part = boardPart(parts), heat = ((P.analysis || {}).conditions || {}).heat || [], old = heat.find((h) => h.id === 'board') || heat.find((h) => h.assumed) || (part && heat.find((h) => h.target && h.target.pcb === part.name)) || (heat.length === 1 && !(part && /\b(?:board|pcb)\b/.test(t)) ? heat[0] : null);
     if (w > 500) { cut(pw[0]); no(`${w} W is more than Forge takes (500 W).`); }
     else if (of(pw).odd) no(`"${of(pw).odd}" is not a part of this board. No power was changed. Say a part by its name, or "the board draws ${w} W".`, pw[0]);
     else if (of(pw).who) {
-      const { who } = of(pw), f = findPartIn(P, who), c = f.i != null && ((P.pcb || {}).components || []).find((x) => x.source === f.id && x.part === f.i), was = c && heat.find((h) => h.target && h.target.pcb === c.name);
-      if (!c && f.i != null) no(e ? `${f.name} is not one of the parts the case is made round, so no power was changed.` : `There is no case yet, so ${f.name} has no place to give off heat. Design a case first.`, pw[0]);
+      const { who } = of(pw), f = findPartIn(P, who), c = f.i != null && ((parts.pcb || {}).components || []).find((x) => x.source === f.id && x.part === f.i), was = c && heat.find((h) => h.target && h.target.pcb === c.name);
+      if (!c && f.i != null) no(`${f.name} is not one of the parts the case is made round, so no power was changed.`, pw[0]);
       else if (!c) no(f.many ? `Which part draws ${w} W? "${who}" fits ${f.many.slice(0, 5).join(', ')}. No power was changed.` : /\band\b/.test(who) ? `Say the watts for one part at a time, like "${who.split(/ and /)[0]} draws ${w} W". No power was changed.` : `There is no part called "${who}" to put ${w} W on, so no power was changed.`, pw[0]);
       else { cut(pw[0]); t = t.replace(who, ' ').replace(/\b(?:power|consum\w*|draws?|dissipat\w*|uses?|heat of|increase|decrease|reduce|raise|lower)\b/g, ' '); const { assumed, basis, ...rest } = was || { id: idFor(`part-${c.name}`, (id) => [...heat, ...ops.filter((o) => o.op === 'set_condition').map((o) => o.item)].some((g) => g.id === id && (g.target || {}).pcb !== c.name)), target: { pcb: c.name } }; ops.push({ op: 'set_condition', list: 'heat', item: { ...rest, power_W: +w.toFixed(4) } }); said.push(`${+w.toFixed(4)} W of heat in ${c.name}`); for (const g of heat) if (g.assumed && g !== was && !heatGone) { heatGone = `the assumed ${g.power_W} W in ${g.target.pcb || g.target.body} is gone`; } }
     } else if (!old && !part) { no('There is no board part to put the watts on.'); break; }
     else { cut(pw[0]); t = t.replace(/\b(?:power|consum\w*|draws?|dissipat\w*|uses?|heat of|increase|decrease|reduce|raise|lower)\b/g, ' '); const { assumed, basis, ...rest } = old || { id: 'board', target: { pcb: part && part.name } }; ops.push({ op: 'set_condition', list: 'heat', item: { ...rest, power_W: +w.toFixed(4) } }); said.push(`${+w.toFixed(4)} W of heat in ${rest.target.pcb || rest.target.body}`); if (old && old.assumed) heatGone = 'set'; }
   }
   if (heatGone && heatGone !== 'set') said.push(heatGone);
+  if (early && !fresh && ops.some((o) => o.list === 'heat')) notes.push('It is used as soon as there is a case.');
   return hit ? { ops, said, notes, run, rest: t.replace(/\s+/g, ' ').trim(), failed } : null;
 }
 

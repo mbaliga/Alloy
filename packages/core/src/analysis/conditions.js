@@ -5,6 +5,7 @@
 
 import { validateDuty } from './durability.js';
 import { bodyNames } from '../bodies.js';
+import { keepOutName } from '../file-name.js';
 import { validateUse } from '../../analysis/shared/use-profile.js';
 export { USE_PRESETS, useWords, normUse, useOfHeat, fmtDur, hasUse } from '../../analysis/shared/use-profile.js';
 
@@ -42,7 +43,7 @@ export function validateConditions(c, project, { only = null } = {}) {
   num(a.airspeed_ms, 'air speed (m/s)', 0, 100);
   if (!DIRS.includes(a.gravity)) throw new Error(`gravity direction must be one of ${DIRS.join(', ')}`);
   const ids = new Set(), seen = (id, kind) => { if (!ID.test(id || '')) throw new Error(`${kind}: id must be 1 to 40 characters of A-Z a-z 0-9 _ . -`); if (ids.has(kind + id)) throw new Error(`${kind}: duplicate id "${id}"`); ids.add(kind + id); };
-  const pcb = new Set(((project && project.pcb && project.pcb.components) || []).map((x) => x.name));
+  const pcb = new Set(((project && project.pcb && project.pcb.components) || []).map((x) => x.name)), early = new Set(pcb.size ? [] : Object.values((project && project.assets) || {}).flatMap((a) => ((a && a.kind === 'assembly' && a.parts) || []).filter((p) => !p.deleted).map((p) => keepOutName(p.name, p.i)))); // a board with no case yet: a part goes by the name its keep-out will have
   const bodies = bodyNames(project), look = (list, id) => !!project && (only === null || only === `${list}:${id}`), noBody = (b) => bodies.size > 0 && !bodies.has(b);
   for (const h of c.heat || []) {
     seen(h.id, 'heat');
@@ -50,7 +51,7 @@ export function validateConditions(c, project, { only = null } = {}) {
     validateUse(h.use, `heat source ${h.id}: use`);
     const t = h.target || {};
     if (t.pcb == null === (t.body == null)) throw new Error(`heat source ${h.id}: give exactly one of target.pcb or target.body`);
-    if (t.pcb != null && look('heat', h.id) && !pcb.has(t.pcb)) throw new Error(`heat source ${h.id}: no PCB component "${t.pcb}"`);
+    if (t.pcb != null && look('heat', h.id) && !pcb.has(t.pcb) && !early.has(t.pcb) && !early.has(String(t.pcb).replace(/ \d+$/, ''))) throw new Error(`heat source ${h.id}: no PCB component "${t.pcb}"`);
     if (t.body != null && look('heat', h.id) && noBody(t.body)) throw new Error(`heat source ${h.id}: no body "${t.body}"`);
   }
   for (const m of c.mounts || []) {

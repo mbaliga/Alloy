@@ -135,6 +135,32 @@ export function dimsIn(text) {
   return out;
 }
 
+// ───────── words in quotes, and the words a label is to hold
+/**
+ * The texts in quotes in a sentence: [{ text, whole, at, double }]. An apostrophe is no quote: not inside a word ("Madhav's lamp"), and not at the end of one ('the boys' room') while a later
+ * quote closes the text.
+ */
+export function quotesIn(text) {
+  const s = String(text || ''), out = []; for (const m of s.matchAll(/["“”]([^"“”]+)["“”]/g)) out.push({ text: m[1], whole: m[0], at: m.index, double: true });
+  const inside = (i) => out.some((q) => q.double && i >= q.at && i < q.at + q.whole.length), marks = [...s.matchAll(/['‘’]/g)].map(({ index: i }) => ({ i, opens: !/[^\s("“,:;]/.test(s[i - 1] || ' ') && /\S/.test(s[i + 1] || ''), closes: /\S/.test(s[i - 1] || '') && !/[\p{L}\d]/u.test(s[i + 1] || ' ') })).filter((m) => !inside(m.i));
+  for (let k = 0; k < marks.length; k++) {
+    if (!marks[k].opens) continue; let depth = 1, end = -1;
+    for (let n = k + 1; n < marks.length; n++) { if (marks[n].closes) { depth = Math.max(0, depth - 1); if (!depth) end = n; } else if (marks[n].opens) { if (end >= 0) break; depth++; } }
+    if (end < 0) continue; const a = marks[k].i, b = marks[end].i; out.push({ text: s.slice(a + 1, b), whole: s.slice(a, b + 1), at: a, double: false }); k = end;
+  }
+  return out.filter((q) => q.text.trim()).sort((p, q) => p.at - q.at);
+}
+/** The sentence with each text in quotes put through fn(whole, index). */
+export function mapQuotes(text, fn) { let out = '', from = 0; quotesIn(text).forEach((q, i) => { out += text.slice(from, q.at) + fn(q.whole, i); from = q.at + q.whole.length; }); return out + text.slice(from); }
+const SAYS = '(?:\\s*[:,=]\\s*|\\s+(?:as|is|says?|saying|reads?|reading|that (?:says|reads)|which is|called)\\s+|\\s+|$)';
+const MINE = new RegExp(`^(?:the|a|an|my|our|your|his|her|their)\\s+(?:(?:company|brand|product|project|device|team|studio|shop|club|family|client|owner|room|first|last|full|serial|model|part|version|[a-z]+(?=['’]s))(?:['’]s)?\\s+){0,2}(?:texts?|labels?|words?|names?|initials|titles?|letters?|lettering|logo|number|message)(?![\\w'’-])${SAYS}`, 'i'), BARE = new RegExp(`^(?:text|label|words?|name)\\s*(?::\\s*|\\s(?:(?:as|says?|saying|reads?|reading)\\s+)?)(?=\\S)`, 'i');
+/** The words a label is to hold, from what was said of them: "my name MADHAV" is MADHAV, 'the text "ON"' is ON. '' when they were only spoken of ("my name") and not given. */
+export function labelWords(phrase) {
+  const t = String(phrase || '').trim(), qs = quotesIn(t), q = qs.find((x) => x.double) || qs.find((x) => x.at + x.whole.length === t.length || !t.slice(0, x.at).trim() || /(?:^|\s)(?:as|with|says?|saying|reads?|reading|called|is)$|[:,=]$/i.test(t.slice(0, x.at).trim()) || !t.slice(0, x.at).replace(MINE, '').replace(BARE, '').trim());
+  if (q) return q.text.trim();
+  return t.replace(MINE, '').replace(BARE, '').replace(/^\((.*)\)$/, '$1').replace(/[,;:]+$/, '').trim();
+}
+
 // ───────── several requests in one sentence
 const START = '(?:delete|remove|get rid of|leave out|skip|ignore|omit|rename|move|nudge|shift|hide|show|unhide|add|put|cut|drill|engrave|emboss|write|label|tag|mark|paint|colou?r|make|design|build|create|generate|round|fillet|chamfer|bevel|close|open|seal|reopen|restore|set|increase|decrease|reduce|raise|lower|widen|turn off|turn on|run|check|test|simulate|analy[sz]e|print|use|give|keep|stop|change|redesign|wrap|hollow|mirror|extrude|revolve|sketch|draw)';
 const SPLIT = new RegExp(`\\s*(?:[,;]\\s*(?:and\\s+then\\s+|and\\s+|then\\s+|also\\s+)*|\\s(?:and\\s+then|and\\s+also|and|then|plus)\\s+(?:then\\s+|also\\s+)?)(?=(?:please\\s+)?${START}\\b|(?:the|my)\\s+[\\w-]+(?:\\s+[\\w-]+){0,2}\\s+(?:draws?|uses?|consumes?|dissipates?|is|gives?)\\b)`, 'i');
@@ -142,7 +168,7 @@ const SPLIT = new RegExp(`\\s*(?:[,;]\\s*(?:and\\s+then\\s+|and\\s+|then\\s+|als
 export const asksAt = (t) => new RegExp(`^\\s*(?:please\\s+|and\\s+|then\\s+|also\\s+)*${START}\\b`, 'i').test(t);
 /** The requests in a sentence, split where the next words start one of their own. Text in quotes is never split. */
 export function splitRequests(text) {
-  const kept = [], t = String(text || '').replace(/["“][^"”]*["”]/g, (q) => { kept.push(q); return `\u0001${kept.length - 1}\u0002`; });
+  const kept = [], t = mapQuotes(String(text || ''), (q) => { kept.push(q); return `\u0001${kept.length - 1}\u0002`; });
   return t.split(SPLIT).map((x) => x.trim().replace(/\u0001(\d+)\u0002/g, (m, i) => kept[+i])).filter(Boolean);
 }
 

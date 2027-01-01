@@ -15,13 +15,14 @@ import { autoSpec } from '../templates/pcb-enclosure/index.js';
 import { orientOf, orientBox, turn, IDENTITY, previewCache } from './assembly.js';
 import { shapesMode, outlineOfVerts, partVerts } from './part-shapes.js'; // E5: keep-outs that follow the part's shadow
 import { effAsset, live, offOf } from './part-ops.js';
+import { keepOutName } from './file-name.js';
 import { putSetup, stashSetup, setupOf, forgetShapes } from './yours.js'; // what a person set on a part goes over to the keep-out made in its place
 import { isBoardLayer, isLayer, MAX_COMPONENTS, clusterBoxes, kindOfPart, reachOf, NO_AUTO_OPENING } from './device.js';
 
 export const TAGS = [['', 'Tag…'], ['board', 'board'], ['component', 'component'], ['keepout', 'keep-out'], ['keep', 'keep original'], ['case', 'original case']];
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const boxOf = (bb) => [r3(bb.min[0]), r3(bb.max[0]), r3(bb.min[1]), r3(bb.max[1]), r3(bb.min[2]), r3(bb.max[2])];
-const safe = (s, i) => (String(s || '').replace(/[^\w -]+/g, '').trim().slice(0, 64) || `part ${i}`);
+const safe = keepOutName;
 
 export function setTag(project, assetId, partIndex, tag) {
   const P = clone(project);
