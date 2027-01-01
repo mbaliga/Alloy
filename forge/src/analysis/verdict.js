@@ -256,11 +256,12 @@ function shockVerdict({ result: r }) {
 }
 /** Joint creep: does every screwed joint keep its grip. */
 function jointsVerdict({ result: r, setup }) {
-  const flags = r.flags || [], none = flags.some((f) => f.id === 'joints:none'), w = worstFlag(r), g = gapOf(r), nameOf = (f) => { const id = (/^joint:([^:]+):/.exec(f.id || '') || [])[1], j = ((setup && setup.joints) || []).find((x) => x.id === id); return j && j.name ? `"${j.name}"` : id || 'A joint'; };
+  const flags = r.flags || [], none = flags.some((f) => f.id === 'joints:none'), w = worstFlag(r, (f) => f.severity === 'high') || worstFlag(r), g = gapOf(r), nameOf = (f) => { const id = (/^joint:([^:]+):/.exec(f.id || '') || [])[1], j = ((setup && setup.joints) || []).find((x) => x.id === id); return j && j.name ? `"${j.name}"` : id || 'A joint'; };
   if (none) return { level: 'info', headline: 'There are no joints to check yet.', text: 'There are no joints to check yet. Add one under Analyze > Joints.' };
   if (!w) return { level: 'warn', headline: 'Joints: cannot say whether they hold.', text: `Joints: cannot say whether they hold. ${g ? sentence(g.why) : ''}`.trim() };
-  const does = { preload_loss: 'loses the grip it needs', self_loosening: 'can work loose', creep: 'loses its grip as the plastic gives way over time', thermal_cycling: 'strains its screw when hot' }[w.mechanism] || 'is at risk', lv = riskLevel(w);
-  const head = lv === 'bad' ? `${nameOf(w)} ${does} (margin ${times(w.margin)}, below 1 is a failure).` : lv === 'warn' ? `${nameOf(w)} holds with little to spare (margin ${times(w.margin)}).` : flags.some((f) => f.id === 'duty:missing') ? 'Every joint grips when it is new. How it ages is not known: set a duty profile.' : `Every joint keeps its grip for the life that is set (smallest margin ${times(w.margin)}), by this estimate.`;
+  const crush = /:bearing/.test(w.id || ''); // the head, not the grip
+  const does = crush ? 'presses too hard on the plastic under its head' : { preload_loss: 'loses the grip it needs', self_loosening: 'can work loose', creep: 'loses its grip as the plastic gives way over time', thermal_cycling: 'strains its screw when hot' }[w.mechanism] || 'is at risk', lv = riskLevel(w);
+  const head = lv === 'bad' ? `${nameOf(w)} ${does} (margin ${times(w.margin)}, below 1 is a failure).` : lv === 'warn' ? (w.margin < 1 ? `${nameOf(w)} may not hold (margin ${times(w.margin)}, below 1 is a failure).` : `${nameOf(w)} holds with little to spare (margin ${times(w.margin)}).`) : flags.some((f) => f.id === 'duty:missing') ? 'Every joint grips when it is new. How it ages is not known: set a duty profile.' : `Every joint keeps its grip for the life that is set (smallest margin ${times(w.margin)}), by this estimate.`;
   const low = flags.filter((f) => f.mechanism !== 'data_gap').every((f) => f.confidence === 'low');
   return { level: lv || (/not known/.test(head) ? 'info' : 'ok'), headline: head, text: `${head}${low ? ' Low confidence: typical or assumed data.' : ''}` };
 }

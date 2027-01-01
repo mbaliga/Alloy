@@ -7,8 +7,8 @@ Branch `claude/forge-extensions`, from `main`. Asked for by the owner on 25 Dec 
 | Done item | Status | Proof |
 | --- | --- | --- |
 | The 14 packages that came with Forge are audited and their faults fixed | MET | Rounds below |
-| Strain relief: a tongue that a cable tie holds the cable to | MET | `test_strain_battery.mjs`. On nine invented boards in four case types it fits 29 of 36 and says why it does not in the other 7 |
-| Battery bay: AA, AAA or 18650 cells under the case | MET | `test_strain_battery.mjs`. 32 of 36 fit, 4 say why not |
+| Strain relief: a tongue that a cable tie holds the cable to | MET | `test_strain_battery.mjs`. On nine invented boards in four case types it fits 27 of 36 and says why it does not in the other 9 |
+| Battery bay: AA, AAA or 18650 cells under the case | MET | `test_strain_battery.mjs`. It fits all 36 (nine invented boards, four case types) |
 | Print cost: filament, supports, time and money before slicing | MET | `test_print_cost.mjs`. Against PrusaSlicer 2.7.2 on cases it was not tuned on: filament within 5.2 %, supports within 13.8 %. **Time is up to 36 % off at the worst** |
 | Lichen and Kiln styles | MET | Built on four invented boards in all four case types |
 | Every package has an icon and a line in Settings, one tap to add | MET | `test_catalogue.mjs`, `npm run test:catalogue-ui` at computer and phone size |
@@ -23,7 +23,7 @@ Branch `claude/forge-extensions`, from `main`. Asked for by the owner on 25 Dec 
 4. A minimum that is missed said "over" the limit. It now says "under".
 5. Strength named the wrong side, and Joints, Modes and Shock answered with a list of metric names. `main` has since mended both in its own words, and those words are kept. In Modes, a cap that hardly moves was drawn in the color of the place that moves most, because each body had its own color scale. Bodies of one shape now share a scale.
 6. Asking for a style or a mount before there is a case answered with a sentence that began in lower case. The Workshop description promised a coarse pattern, which can be read as large holes. The demo script said 6 solids where the example board has 10 (already so on `main`, and it failed `test_demo_script.mjs`).
-7. Joined with `main` of 1 Jan 2027. Print cost takes its print orientation from the one shared file. A question about time, filament or price runs Print cost once a case is built; before that it still says that the slicer knows. The quick heat estimate counted the hole that a cable or a wire fills as a vent, which made a case with Strain relief read up to 0.2 °C cooler. It is no longer counted.
+7. Joined with `main` of 1 Jan 2027. Print cost takes its print orientation from the one shared file. A question about time, filament or price runs Print cost once a case is built; before that it still says that the slicer knows. The quick heat estimate counted the hole that a cable or a wire fills as a vent, which made a case with Strain relief read up to 0.2 °C cooler. It is no longer counted. Joints could say "holds with little to spare" above a high risk: the sentence now speaks of the high risk.
 
 ## Commands
 
