@@ -20,9 +20,10 @@ Branch `claude/forge-extensions`, from `main`. Asked for by the owner on 25 Dec 
 1. Names, one-line descriptions, icons and consent words; packages listed with file names and no order.
 2. Print cost drew its overhang smeared across flat faces. A field may now carry one value per triangle.
 3. On small cases Workshop, and any cell style, left no cells or a few stray ones. The pattern now uses fewer, larger cells. A wall that had room is unchanged.
-4. Strength said "onto its flat side" whichever side was set. It now names the side. A minimum that is missed says "under", not "over".
-5. Joints, Modes and Shock answered with a list of metric names. They now answer in a sentence. In Modes, a cap that hardly moves was drawn in the color of the place that moves most, because each body had its own color scale. Bodies of one shape now share a scale.
+4. A minimum that is missed said "over" the limit. It now says "under".
+5. Strength named the wrong side, and Joints, Modes and Shock answered with a list of metric names. `main` has since mended both in its own words, and those words are kept. In Modes, a cap that hardly moves was drawn in the color of the place that moves most, because each body had its own color scale. Bodies of one shape now share a scale.
 6. Asking for a style or a mount before there is a case answered with a sentence that began in lower case. The Workshop description promised a coarse pattern, which can be read as large holes. The demo script said 6 solids where the example board has 10 (already so on `main`, and it failed `test_demo_script.mjs`).
+7. Joined with `main` of 1 Jan 2027. Print cost takes its print orientation from the one shared file. A question about time, filament or price runs Print cost once a case is built; before that it still says that the slicer knows. The quick heat estimate counted the hole that a cable or a wire fills as a vent, which made a case with Strain relief read up to 0.2 °C cooler. It is no longer counted.
 
 ## Commands
 

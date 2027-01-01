@@ -97,7 +97,8 @@ test('battery-bay: each check fails when it should, and says what to change', as
   rs = await rows({ arm: 4 }); assert.equal(of(rs, 'bay-grip').pass, false); assert.match(of(rs, 'bay-grip').detail, /make them thinner/);
   rs = await rows({ arm: 0.5 }); assert.match(of(rs, 'bay-grip').detail, /at least 0\.8 mm/);
   rs = await rows({ count: 6 }); assert.match(of(rs, 'bay-cells').detail, /the bay holds 1 to 4/);
-  const b = await run(add(designed('snap', 3), 'battery-bay')); // S04 has a button that opens underneath
+  const under = designed('snap', 3), cut = under.pcb.cutouts.find((c) => c.name === 'port: BUTTON'); cut.box = ['0', '5', '-8', '-3', '-2.5', '2.5']; // the same button, opening underneath
+  const b = await run(add(under, 'battery-bay'));
   assert.match(row(b.sc, `${BB}:bay-fused`).detail, /the plate is in front of BUTTON/); assert.equal(b.sc.passed, false);
 });
 

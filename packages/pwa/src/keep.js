@@ -6,12 +6,13 @@
 //   const got = await keep.load();          { text, at } or null
 //   keep.save(text)                         queued; the newest text wins; resolves true when it is on disk
 //   await keep.flush()                      before a reload
-//   keep.state                              { at, bytes, error, fileAt, changed }   error: null | 'quota' | 'blocked'
+//   keep.shelf                              list(), put({ name, info }, text), text(id), drop(id): projects that made room for another one
+//   keep.state                              { at, bytes, error, fileAt, changed, unread }   error: null | 'quota' | 'blocked'; unread: the last load failed, which is not the same as nothing saved
 
-const STORE = 'work', KEY = 'project', ASIDE = 'aside';
+const STORE = 'work', KEY = 'project', ASIDE = 'aside', SHELF = 'shelf';
 
 export function createKeep({ name, idb = globalThis.indexedDB, now = () => Date.now() } = {}) {
-  const st = { at: 0, bytes: 0, error: null, fileAt: 0, changed: false }, subs = new Set();
+  const st = { at: 0, bytes: 0, error: null, fileAt: 0, changed: false, unread: false }, subs = new Set();
   let dbp = null, next = null, running = null, last = null; // last: the newest text given or loaded
   const emit = () => { for (const f of subs) { try { f(st); } catch (_) { /* a view must not break the state */ } } };
   const open = () => dbp || (dbp = new Promise((res, rej) => {
@@ -40,8 +41,9 @@ export function createKeep({ name, idb = globalThis.indexedDB, now = () => Date.
     subscribe: (f) => { subs.add(f); return () => subs.delete(f); },
     /** The saved work, or null. Never rejects: a browser that blocks storage has nothing saved. wait: give up after this many ms (iOS has had versions where the store never answers). */
     async load({ wait = 10000 } = {}) {
+      st.unread = false;
       try { const r = await Promise.race([tx('readonly', (s) => s.get(KEY)), new Promise((_, rej) => setTimeout(() => rej(new Error('no answer')), wait))]); if (r && typeof r.text === 'string') { st.at = r.at; st.bytes = r.text.length; st.fileAt = r.fileAt || 0; st.changed = r.changed !== false; last = r.text; return { text: r.text, at: r.at }; } }
-      catch (_) { /* nothing saved, or storage is blocked: save() says so */ }
+      catch (_) { st.unread = true; }
       return null;
     },
     save(text) {
@@ -64,6 +66,23 @@ export function createKeep({ name, idb = globalThis.indexedDB, now = () => Date.
     async aside() { try { const r = await tx('readonly', (s) => s.get(ASIDE)); return r && typeof r.text === 'string' ? r.text : null; } catch (_) { return null; } },
     async dropAside() { try { await tx('readwrite', (s) => s.delete(ASIDE)); } catch (_) { /* it stays until the next time */ } },
     async flush() { while (running) await running; return !st.error; },
+    /**
+     * The shelf: projects that made room for another one, newest first, until the person removes them. The list holds { id, name, info, at, bytes };
+     * the text stays apart, so showing the list never reads a large project. put() resolves the entry, or null when there is no room.
+     */
+    shelf: {
+      async list() { try { const r = await tx('readonly', (s) => s.get(SHELF)); return Array.isArray(r) ? r : []; } catch (_) { return []; } },
+      async put({ name, info = '' }, text) {
+        const at = now(), one = { id: at.toString(36) + Math.random().toString(36).slice(2, 7), name, info, at, bytes: text.length };
+        try {
+          const was = await tx('readonly', (s) => s.get(SHELF)), list = Array.isArray(was) ? was : [];
+          for (const e of list) if (e.bytes === text.length && (await tx('readonly', (s) => s.get(SHELF + e.id))) === text) return e; // the very same project is there already
+          await tx('readwrite', (s) => s.put(text, SHELF + one.id)); await tx('readwrite', (s) => s.put([one, ...list], SHELF)); return one;
+        } catch (_) { return null; }
+      },
+      async text(id) { try { const t = await tx('readonly', (s) => s.get(SHELF + id)); return typeof t === 'string' ? t : null; } catch (_) { return null; } },
+      async drop(id) { try { const list = await this.list(); await tx('readwrite', (s) => s.put(list.filter((e) => e.id !== id), SHELF)); await tx('readwrite', (s) => s.delete(SHELF + id)); } catch (_) { /* it stays until the next time */ } },
+    },
   };
 }
 

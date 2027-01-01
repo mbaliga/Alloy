@@ -4,7 +4,7 @@
 // ctx = { project, num, vec, bodies: Map(name -> shape), refs: [], warnings: [], bounds(name) }
 import { PROFILE_SOLIDS, BODY_OPS } from '../../../core/src/modelling-types.js';
 import { runBodyOp } from '../body-ops.js';
-import { sketchPlane, sketchSegs, samplePoly, ccw, toWorld, taperScale, scaleSegs, resampleRing, alignRing, segsBBox } from '../profile.js';
+import { sketchPlane, sketchSegs, samplePoly, ccw, toWorld, taperScale, scaleSegs, checkProfile, loftRings, segsBBox } from '../profile.js';
 
 const AXV = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 const AXI = { x: 0, y: 1, z: 2 };
@@ -14,7 +14,7 @@ export function makeModify(k) {
   const getSketch = (c, ref, want) => {
     const f = (c.project.features || []).find((x) => x.type === 'sketch' && (x.name === ref || x.id === ref));
     if (!f) throw new Error(`no sketch called "${ref}": add a sketch first (Add, Sketch)`);
-    const plane = sketchPlane(f, c.num, c.bounds), { segs, closed, spline } = sketchSegs(f, c.num);
+    const plane = sketchPlane(f, c.num, c.bounds), { segs, closed, spline } = sketchSegs(f, c.num); checkProfile(f, segs, closed);
     if (want === 'closed' && !closed) throw new Error(`sketch "${f.name}" is open: close it (or use it as a sweep path)`);
     if (want === 'open' && closed) throw new Error(`sketch "${f.name}" is closed: set it to open to use it as a path`);
     return { f, plane, segs, closed, spline };
@@ -37,10 +37,11 @@ export function makeModify(k) {
       const { plane: pl, segs } = getSketch(c, f.profile, 'closed');
       const d = f.mode === 'through' ? 2000 : num(f.dist);
       if (!Number.isFinite(d) || Math.abs(d) < 1e-6) throw new Error('extrude distance must not be 0');
-      const h = Math.abs(d), tp = num(f.taper || '0'), start = f.mode === 'symmetric' || f.mode === 'through' ? -h / 2 : d < 0 ? -h : 0;
+      const h = Math.abs(d), tp = num(f.taper || '0'), both = f.mode === 'symmetric' || f.mode === 'through', start = both ? -h / 2 : d < 0 ? -h : 0;
       if (tp) {
         const ts = taperScale(segs, h, tp);
-        return R.loft([wireOf(pl, segs, start), wireOf(pl, scaleSegs(segs, ts.sx, ts.sy, ts.c), start + h)], { ruled: true });
+        const [near, far] = d < 0 && !both ? [0, -h] : [start, start + h]; // the far end is the one that narrows, on whichever side it is
+        return R.loft([wireOf(pl, segs, near), wireOf(pl, scaleSegs(segs, ts.sx, ts.sy, ts.c), far)], { ruled: true });
       }
       return R.basicFaceExtrusion(R.makeFace(wireOf(pl, segs, start)), new R.Vector(pl.n.map((v) => v * h)));
     }
@@ -67,9 +68,7 @@ export function makeModify(k) {
       try { return R.loft(sks.map((s) => wireOf(s.plane, s.segs)), { ruled }); } catch (e1) {
         // profiles with different edge structure: loft through resampled polygons instead (faceted, said so)
         c.warnings.push(`${f.name}: the profiles have different edge structures, so the loft runs through resampled polygons`);
-        let rings = sks.map((s) => resampleRing(ccw(samplePoly(s.segs, true, 48)).map((p) => toWorld(s.plane, p)), 48));
-        for (let i = 1; i < rings.length; i++) rings[i] = alignRing(rings[i - 1], rings[i]);
-        return R.loft(rings.map(polyWire), { ruled });
+        return R.loft(loftRings(sks.map((s) => ccw(samplePoly(s.segs, true, 48)).map((p) => toWorld(s.plane, p)))).map(polyWire), { ruled });
       }
     }
     throw new Error('cannot build ' + f.type);
@@ -81,11 +80,12 @@ export function makeModify(k) {
     const bb = k.bounds(shape), eps = 1e-4 * Math.max(1, ...[0, 1, 2].map((i) => bb.max[i] - bb.min[i])) + 1e-6;
     const all = shape.edges, near = (v, w) => Math.abs(v - w) < Math.max(eps, 1e-3);
     const onFace = (e, ax, hi) => samples(e).every((p) => near(p[ax], hi ? bb.max[ax] : bb.min[ax]));
+    const up = AXI[f.up] ?? 2; // a case made round a board stands with y up; everything else with z
     switch (f.edges) {
       case 'all': return all;
-      case 'vertical': return all.filter((e) => { const s = samples(e); return s.every((p) => near(p[0], s[0][0]) && near(p[1], s[0][1])) && !near(s[0][2], s[4][2]); });
-      case 'top': return all.filter((e) => onFace(e, 2, true));
-      case 'bottom': return all.filter((e) => onFace(e, 2, false));
+      case 'vertical': return all.filter((e) => { const s = samples(e); return s.every((p) => [0, 1, 2].every((i) => i === up || near(p[i], s[0][i]))) && !near(s[0][up], s[4][up]); });
+      case 'top': return all.filter((e) => onFace(e, up, true));
+      case 'bottom': return all.filter((e) => onFace(e, up, false));
       case 'face': { const d = f.face || '+z'; return all.filter((e) => onFace(e, AXI[d[1]], d[0] === '+')); }
       case 'point': {
         const p0 = c.vec(f.at), dist = (e) => Math.min(...samples(e).concat([[e.startPoint.x, e.startPoint.y, e.startPoint.z]]).map((p) => Math.hypot(p[0] - p0[0], p[1] - p0[1], p[2] - p0[2])));
@@ -158,7 +158,7 @@ export function makeModify(k) {
       const s = getSketch(c, f.id);
       if (!s.closed) return true;
       const wire = wireOf({ ...s.plane }, s.segs, -0.1);
-      c.refs.push({ id: f.id, name: f.name, shape: R.basicFaceExtrusion(R.makeFace(wire), new R.Vector(s.plane.n.map((v) => v * 0.2))) });
+      c.refs.push({ id: f.id, name: f.name, sketch: true, shape: R.basicFaceExtrusion(R.makeFace(wire), new R.Vector(s.plane.n.map((v) => v * 0.2))) });
       return true;
     }
     if (f.type === 'fillet') { treat(f, c); return true; }

@@ -6,15 +6,20 @@
 //   enclosureScorecard(k, gen, pcb, enc, opts) -> { variant, checks: [{check, pass, detail}], metrics, pass }
 //
 // The scorecard has the same shape as the reference checker's JSON, so a design loop and a person read the same thing.
-import { componentBox, coord, CLEARANCE_CLASS, insetStations, outlinePrism } from '../../../core/templates/pcb-enclosure/generate.js';
+import { cellRow } from '../../../core/templates/pcb-enclosure/cells.js';
+import { componentBox, coord, CLEARANCE_CLASS, insetStations, outlinePrism, outlineOf } from '../../../core/templates/pcb-enclosure/generate.js';
 import { inwardDistance } from '../../../core/templates/pcb-enclosure/compact.js';
 import { estimateMinWall } from '../../../core/src/checks.js';
 import { partExtra, portOverride } from '../../../core/src/part-overrides.js';
-import { edgeConnectors } from '../../../core/src/port-edges.js';
+import { edgeConnectors, staysInside } from '../../../core/src/port-edges.js'; import { sealedConnectors } from '../../../core/src/device.js';
+import { advises } from '../../../core/src/labels.js';
+import { hull2 } from '../../../core/src/part-shapes.js';
+import { reachKind } from '../../../core/src/connector-depth.js';
 import { plainMsg } from '../../../core/src/plain.js';
 import { clamshellChecks } from './clamshell-checks.js'; // E3
 import { snapChecks } from './snap-checks.js'; // E4
 import { slideChecks } from './slide-checks.js'; // E4
+import { SLIDE } from '../../../core/templates/pcb-enclosure/slide.js';
 import { bedSize, BED_NAME, DENSITY } from '../../../core/src/tokens.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -62,7 +67,7 @@ export function throughWallPart(k, part, dir, outer, need) {
   const over = outer.intersect(k.box(...col));
   if (!over.solids.length) return part; // no skin over the part on that side
   const ob = k.bounds(over), face = hi ? ob.max[a] : ob.min[a], cut = col.slice(), at = hi ? face - need : face + need;
-  if (hi) { cut[2 * a] = at; cut[2 * a + 1] = face + 1; } else { cut[2 * a] = face - 1; cut[2 * a + 1] = at; }
+  if (hi) { cut[2 * a] = at; cut[2 * a + 1] = Math.max(face, bb.max[a]) + 1; } else { cut[2 * a] = Math.min(face, bb.min[a]) - 1; cut[2 * a + 1] = at; } // all of it that stands outside, however far
   if (hi ? bb.max[a] <= at : bb.min[a] >= at) return part; // the part stops short of the aperture: measured whole
   const rest = part.cut(k.box(...cut));
   if (rest.solids.length) return rest;
@@ -144,6 +149,7 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   const R = { variant: opts.variant || enc.style, checks: [], metrics: {} };
   Object.defineProperty(R, 'timings', { value: {}, enumerable: false }); // milliseconds per stage: for the person measuring a slow design, not part of the scorecard (which stays deterministic)
   const T0 = Date.now(), lap = (n) => { R.timings[n] = Date.now() - T0; };
+  let advice = null;
   const chk = (name, ok, detail, extra) => R.checks.push({ check: name, pass: !!ok, detail, ...(extra || {}) });
   const yB = enc.yBottom;
   const comps = pcb.components || [];
@@ -176,7 +182,23 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
       d = skinDistance(k, tp, outer, tb ? [tb.min[0], tb.max[0], tb.min[1], tb.max[1], tb.min[2], tb.max[2]] : tp === ko || tp === meas ? [x0, x1, y0, y1, z0, z1] : [x0, x1, minY, Math.max(y1, minY + 1e-3), z0, z1]);
     } catch (e) { R.timings.skin = (R.timings.skin || 0) + Date.now() - ts; chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, false, unmeasured(e), tag); continue; }
     R.timings.skin = (R.timings.skin || 0) + Date.now() - ts;
-    chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, d >= need - 1e-3, `min ${r2(d)} mm (${how}${rs ? `; ${said.slice(2, -1)}` : ''})`, tag);
+    // a sliding lid comes down to maxLift over the tallest part, however much room is asked for: over the parts the lid's own rule holds, and below that band the full one
+    let ok = d >= need - 1e-3, over = '';
+    if (!ok && enc.architecture === 'slide' && d >= need - Math.max(0, enc.clearance - SLIDE.maxLift) - 0.031) {
+      try {
+        const top = k.bounds(outer).max[1] - need, lo = Math.max(y0, minY), below = part.cut(k.box(x0 - 1, x1 + 1, top, Math.max(y1, top) + 1, z0 - 1, z1 + 1));
+        const e = !below.solids.length ? Infinity : skinDistance(k, below, outer, [x0, x1, lo, Math.max(Math.min(y1, top), lo + 1e-3), z0, z1]);
+        if (e >= need - 1e-3) { ok = true; over = `, up to the lid, which is kept close so the board can't lift${Number.isFinite(e) ? `; ${r2(e)} mm to the walls` : ''}`; }
+      } catch (_) { /* judged on the plain distance */ }
+    }
+    chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, ok, `min ${r2(d)} mm (${how}${rs ? `; ${said.slice(2, -1)}` : ''})${over}`, tag);
+  }
+
+  // a body of its own next to the case (a clip, a half the shell was split into) may not run through a part either
+  if (opts.others && opts.others.length) {
+    const through = [], unmO = [];
+    for (const o of opts.others) for (const c of comps) { try { const v = overlapVol(k, (opts.shapes && opts.shapes[c.name] && opts.shapes[c.name].shape) || keepouts[c.name], o.shape); if (v > OVERLAP_TOL) through.push(`${o.name} overlaps ${c.name} by ${r2(v)} mm³`); } catch (e) { unmO.push(`${o.name} and ${c.name} (${unmeasured(e)})`); } }
+    chk('the other bodies are clear of the parts', !through.length && !unmO.length, [...through, ...unmO].join('; ') || opts.others.map((o) => o.name).join(', '));
   }
 
   lap('parts');
@@ -184,8 +206,8 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   // contains it), run from the part's tip straight out past the far side of all body material (the shell and the cap, however deep the body is
   // there), must meet no material. A channel that stops short of the outer surface fails and says how far in the part's tip is.
   // A port closed on request (set_port remove) is reported as closed, not as a fault.
-  const edges = edgeConnectors(pcb);
-  if (edges.length) {
+  const edges = edgeConnectors(pcb), sealed = sealedConnectors(pcb).filter((s) => !edges.some((e) => e.comp.name === s.name)).map((s) => (staysInside(pcb, comps.find((c) => c.name === s.name)) ? { ...s, why: 'kept inside' } : s)), missed = sealed.filter((s) => !s.why), chosen = sealed.filter((s) => s.why);
+  if (edges.length || sealed.length) {
     const shut = [], asked = [], unm = [];
     const far = (() => { const bs = [shell, cap].filter(Boolean).map((s) => k.bounds(s)); return bs.length ? { min: [0, 1, 2].map((q) => Math.min(...bs.map((b) => b.min[q])) - 1), max: [0, 1, 2].map((q) => Math.max(...bs.map((b) => b.max[q])) + 1) } : null; })();
     for (const { comp, dir } of edges) {
@@ -196,8 +218,30 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
       try { const v = hit(k.box(...b)); if (v > OVERLAP_TOL) shut.push(`${comp.name} (${dir}, ${r2(v)} mm³ of body between its tip and the outside)`); } catch (e) { unm.push(`${comp.name} (${unmeasured(e)})`); }
     }
     const open = edges.length - shut.length - asked.length - unm.length;
-    chk('every part that sticks out has an opening through the wall', shut.length === 0 && unm.length === 0,
-      shut.length || unm.length ? [shut.length ? `closed: ${shut.join('; ')}` : '', unm.length ? unm.join('; ') : ''].filter(Boolean).join('; ') : `${open} of ${edges.length} open${asked.length ? `; closed on request: ${asked.join(', ')}` : ''} (${edges.map((e) => `${e.comp.name} ${e.dir}`).join(', ')})`);
+    chk('every part that sticks out has an opening through the wall', shut.length === 0 && unm.length === 0 && !missed.length,
+      shut.length || unm.length || missed.length ? [shut.length ? `closed: ${shut.join('; ')}` : '', missed.length ? `no opening: ${missed.map((s) => `${s.name} at the board's edge ${s.side}`).join(', ')}` : '', unm.length ? unm.join('; ') : ''].filter(Boolean).join('; ') : `${open} of ${edges.length} open${asked.length ? `; closed on request: ${asked.join(', ')}` : ''}${edges.length ? ` (${edges.map((e) => `${e.comp.name} ${e.dir}`).join(', ')})` : ''}${chosen.length ? `; no opening, as it was marked Inside: ${chosen.map((s) => s.name).join(', ')}` : ''}`);
+    // nor is it when the connector sits at the end of a tunnel: how far in each one is, against what reaches it (connector-depth.js). Measured on the body.
+    const plugged = opts.reach && far ? edges.filter((e) => e.comp.box && reachKind(e.comp) && !(portOverride(pcb, e.comp.name) || {}).remove) : [];
+    if (plugged.length) {
+      const deep = [], own = [], ok = [], unmD = [], skin = [shell, cap].filter(Boolean);
+      for (const { comp, dir } of plugged) {
+        const a = 'xyz'.indexOf(dir[1]), hi = dir[0] === '+', tip = comp.box[2 * a + (hi ? 1 : 0)], b = comp.box.slice(), m = 4; // the wall round the opening, 4 mm about the part
+        for (const q of [0, 1, 2]) if (q !== a) { b[2 * q] -= m; b[2 * q + 1] += m; } b[2 * a] = hi ? tip : far.min[a]; b[2 * a + 1] = hi ? far.max[a] : tip; if (!(b[2 * a + 1] - b[2 * a] > 0.02)) { ok.push(`${comp.name} 0`); continue; }
+        const depthIn = (q) => { let f = null; for (const body of skin) { const x = body.intersect(k.box(...q)); if (!x.solids.length) continue; const bb = k.bounds(x); f = f == null ? (hi ? bb.max[a] : bb.min[a]) : hi ? Math.max(f, bb.max[a]) : Math.min(f, bb.min[a]); } return f == null ? 0 : Math.max(0, r1(hi ? f - tip : tip - f)); };
+        let d, l;
+        try {
+          d = depthIn(b); l = opts.reach(comp, d);
+          if (l.deep) { // a wall stands on two sides of its opening at least; an ear or a foot on one side of it is not a tunnel
+            const sides = []; for (const q of [0, 1, 2]) if (q !== a) for (const e of [0, 1]) { const s = b.slice(), o = 3 - a - q; s[2 * o] = comp.box[2 * o]; s[2 * o + 1] = comp.box[2 * o + 1]; s[2 * q + 1 - e] = comp.box[2 * q + e]; if (s[2 * q + 1] - s[2 * q] > 0.02) sides.push(depthIn(s)); }
+            sides.sort((x, y) => y - x); if (sides.length > 1 && sides[1] < d) { d = sides[1]; l = opts.reach(comp, d); }
+          }
+        } catch (e) { unmD.push(`${comp.name} (${unmeasured(e)})`); continue; }
+        (l.deep ? (l.own ? own : deep) : ok).push(l.deep ? `${comp.name} is ${d} mm inside the outer face, and ${l.why}` : `${comp.name} ${d}`);
+      }
+      if (deep.length || unmD.length) chk('connectors close enough to the outside to plug in', false, [...deep, ...unmD].join('; ')); // a row of its own only when it fails; the depths stand on the opening's row
+      if (own.length) advice = () => chk('connectors that sit deep in this kind of case', false, `${own.join('; ')}. The board or the shape of the case holds ${own.length > 1 ? 'them' : 'it'} there: check that your plug reaches`, { severity: 'advisory' }); // the last row, so the others keep their numbers
+      if (ok.length) { const row = R.checks.findLast((c) => c.check === 'every part that sticks out has an opening through the wall'); row.detail += `; inside the outer face by, in mm: ${ok.join(', ')}`; }
+    }
     // an opening that exits is not enough: a Sticks-out contact whose tip sits behind the outer surface does not stick out (round 19 Q9: pogo pins 1.6 mm
     // below the surface, behind holes, cannot reach a charger). Measured on the body: the outermost material in a column around the part's
     // cross-section (its opening plus the wall around it) against the tip. More than 0.5 mm below it fails, with the depth and what holds the face out.
@@ -239,15 +283,12 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     const nm = `${c.paddle.label || c.name + ' paddle slot'} free`;
     try { const v = hit(probe); chk(nm, v <= OVERLAP_TOL, `${r2(v)} mm³ blocked`); } catch (e) { chk(nm, false, unmeasured(e)); }
   }
-  const rear = comps.filter((c) => c.insert === 'rear');
-  if (rear.length && !['clamshell', 'snap', 'slide'].includes(enc.architecture)) { // a two-part case is closed at the rear: the board goes in from above, not through the rear
-    let tot = 0, unmR = null;
-    try { for (const c of rear) {
-      const b = boxOf(c); const xe = ref.xRear - 0.05;
-      const sweep = c.kind === 'cylinder' ? k.cyl(c.cyl.axis || 'x', c.cyl.r, b[0], xe, c.cyl.c[0], c.cyl.c[1]) : outlinePrism(k, c, 0, b[0], xe) || k.box(b[0], xe, b[2], b[3], b[4], b[5]); // E5: a part with an outline slides out along its outline
-      tot += overlapVol(k, sweep, shell);
-    } } catch (e) { unmR = unmeasured(e); }
-    chk(`rear insertion path clear (${rear.map((c) => c.name).join(', ')})`, !unmR && tot <= OVERLAP_TOL, unmR || `${r2(tot)} mm³ of material in the way of the sweep out of the rear`);
+  // the board and every part on it go into place along one straight line: out of a sleeve's rear, or up out of the lower half of a two-part case (which the lid
+  // then comes down on). A part that keeps no way in for itself is swept like any other: it is there when the case is put together, whatever the design says of it.
+  const twoPart = ['clamshell', 'snap', 'slide'].includes(enc.architecture), goes = comps.filter((c) => c.role !== 'keepout' && c.insert !== 'bottom');
+  if (goes.length && !twoPart) {
+    const s = sweptThrough(k, goes, [[shell, [1, 0, 0], ref.xRear - 0.05]]);
+    chk(`rear insertion path clear (${goes.map((c) => c.name).join(', ')})`, !s.unm && !s.bad.length, s.unm || (s.bad.length ? `${s.bad.map((b) => `${b.name} meets ${r2(b.v)} mm³ of the case on its way in from the rear`).join('; ')}: the board can't go in. Design the case again, or take a two-part case` : '0 mm³ of material in the way of the sweep out of the rear'));
   }
 
   lap('openings');
@@ -266,10 +307,11 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     } catch (_) { vst = null; }
     const anyCradle = comps.some((c) => c.cradle) || (pcb.supports || []).length > 0;
     const inCavity = (b) => !anyCradle || cavities.some((q) => b[0] >= q[0] - 1e-6 && b[1] <= q[1] + 1e-6 && b[2] >= q[2] - 1e-6 && b[3] <= q[3] + 1e-6 && b[4] >= q[4] - 1e-6 && b[5] <= q[5] + 1e-6);
+    const grown = (b) => (opts.grown || []).some((g) => [0, 1, 2].every((q) => b[2 * q] < g[2 * q + 1] && g[2 * q] < b[2 * q + 1])); // a later feature added material there: the station table no longer says it is clear
     const noCradle = !comps.some((c) => c.cradle) && !(pcb.supports || []).length;
     for (const kp of opts.kept) {
       if (Date.now() - t0 > budget) break;
-      if (vst && !opts.keptExact && !kp.stick && kp.box && (noCradle || inCavity(kp.box)) && boxInVoid(vst, kp.box)) { fast++; done++; continue; }
+      if (vst && !opts.keptExact && !kp.stick && kp.box && !grown(kp.box) && (noCradle || inCavity(kp.box)) && boxInVoid(vst, kp.box)) { fast++; done++; continue; }
       done++; if (kp.byBox) boxed++;
       try {
         const v = hit(kp.shape);
@@ -296,7 +338,8 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   const plate = dims.filter((_, i) => i !== ua).sort((a, b) => b - a), bedPlate = [bed[0], bed[1]].sort((a, b) => b - a);
   const fits = dims[ua] < bed[2] - margin && plate[0] < bedPlate[0] - margin && plate[1] < bedPlate[1] - margin;
   const bedLabel = bed[0] === bed[1] && bed[1] === bed[2] ? `${bed[0]}³` : bed.join('×');
-  chk(`fits ${opts.bedName || enc.bedName || BED_NAME} build volume (${bedLabel})`, fits, `assembled envelope ${dims.map(r1).join(' × ')} mm`);
+  const stock = bedSize().every((v, i) => v === bed[i]), whose = opts.bedName || (stock ? enc.bedName || BED_NAME : 'your printer\'s'); // a bed someone set is not the default machine's, whatever its name was
+  chk(`fits ${whose} build volume (${bedLabel})`, fits, `assembled envelope ${dims.map(r1).join(' × ')} mm${fits ? '' : dims[ua] <= bed[2] + 1e-3 && plate.every((v, i) => v <= bedPlate[i] + 1e-3) ? `: inside the ${bed.join(' × ')} mm the printer reaches, but this row keeps ${margin} mm of it free for a brim, so up to ${bed.map((v) => v - margin).join(' × ')} mm` : `, more than the ${bed.join(' × ')} mm the printer reaches`}`);
 
   lap('volume');
   // metrics
@@ -320,6 +363,12 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   R.metrics.shell_valid = k.isValid(shell);
   const archRows = ['clamshell', 'snap', 'slide'].includes(enc.architecture) ? { clamshell: clamshellChecks, snap: snapChecks, slide: slideChecks }[enc.architecture] : null; // E3, E4
   if (archRows) for (const c of archRows(k, gen, pcb, enc)) chk(c.check, c.pass, c.detail); // before the last row, so its id stays last
+  if (twoPart && goes.length) { // the board drops into the base; the lid of a clamshell or a snap-fit comes down over it (a sliding lid has its own row)
+    const s = sweptThrough(k, goes, [[shell, [0, 1, 0], mx[1] + 1], ...(enc.architecture === 'slide' ? [] : [[cap, [0, -1, 0], mn[1] - 1]])]);
+    const shut = enc.architecture === 'slide' ? null : closesDown(k, gen);
+    chk('the board goes in from above', !s.unm && !s.bad.length && !shut, s.unm || (shut && !s.bad.length ? shut : s.bad.length ? `${s.bad.map((b) => (b.at ? `the lid meets ${b.name} on its way down (${r2(b.v)} mm³)` : `${b.name} meets ${r2(b.v)} mm³ of the base on its way in`)).join('; ')}: the case can't be put together` : `nothing of the base stands over the board or its ${goes.length > 1 ? 'parts' : 'place'}${enc.architecture === 'slide' ? '' : ', and the lid comes down clear of them'}`));
+  }
+  if (enc.style === 'cell') { const c = cellRow(gen.cells, enc.wall); chk(c.check, c.pass, c.detail, c.severity ? { severity: c.severity } : null); }
   const badSolid = [['shell', shell], ['cap', cap]].filter(([, sh]) => sh && k.isValid(sh) === false).map(([n]) => n);
   chk('solid bodies are valid', badSolid.length === 0, badSolid.length ? `invalid solid: ${badSolid.join(', ')} (the kernel's own validity check failed)` : `shell${cap ? ' and cap' : ''} pass the kernel validity check`); // last row, so the other ids keep their numbers
   if (opts.minWallSamples > 0) {
@@ -330,13 +379,66 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     } catch (_) { R.metrics.min_wall_sampled_mm = null; }
   }
   lap('metrics');
-  R.pass = R.checks.every((c) => c.pass);
+  if (advice) advice();
+  R.pass = R.checks.every((c) => c.pass || advises(c));
   return R;
+}
+
+/**
+ * Whether the lid of a two-part case comes straight down onto the base: the lid is lifted a little, three times where the wall leans, and measured against what of the base stands
+ * over the parting plane. A snap's hook bends out of the way, so it is left out. Returns '' or what is in the way.
+ */
+export function closesDown(k, gen) {
+  const base = gen.shell, lid = gen.cap, plan = gen.plan; if (!base || !lid || !plan || !plan.lip || !base.solids.length || !lid.solids.length) return '';
+  try {
+    const b = k.bounds(base); if (b.max[1] <= plan.yp + 0.02) return '';
+    let up = base.intersect(k.box(b.min[0] - 1, b.max[0] + 1, plan.yp + 0.01, b.max[1] + 1, b.min[2] - 1, b.max[2] + 1));
+    for (const s of plan.snaps || []) up = up.cut(k.box(s.x0 - 0.5, s.x1 + 0.5, plan.yp - 1, b.max[1] + 1, s.fz[0] - 0.5, s.fz[1] + 0.5));
+    if (!up.solids.length) return '';
+    const h = plan.lip.h, bad = (gen.leans ? [0.2, 0.5, 0.9] : [0.5]).map((q) => [q * h, overlapVol(k, lid.clone().translate(0, q * h, 0), up)]).find(([, v]) => v > OVERLAP_TOL);
+    return bad ? `the lid can't come straight down: held ${r2(bad[0])} mm over its place, ${r2(bad[1])} mm³ of it is where the lip stands. Design the case again, or take a plain body` : '';
+  } catch (e) { return unmeasured(e); }
+}
+/**
+ * What stands in the way of parts that move in a straight line: each part is run out from its place along `dir` to `end` and measured against the body. A part
+ * whose run lies inside one that is already clear needs no boolean of its own. `ways` = [[body, dir, end], ...]; returns { bad: [{ name, v, at }], unm }.
+ */
+export function sweptThrough(k, parts, ways) {
+  const bad = [], inside = (b, q) => [0, 1, 2].every((a) => b[2 * a] >= q[2 * a] - 1e-9 && b[2 * a + 1] <= q[2 * a + 1] + 1e-9);
+  try {
+    ways.forEach(([body, dir, end], at) => {
+      if (!body) return;
+      const a = dir.findIndex((v) => v), up = dir[a] > 0, clear = [];
+      const run = parts.map((c) => { const b = boxOf(c).slice(); b[2 * a + (up ? 1 : 0)] = up ? Math.max(b[2 * a + 1], end) : Math.min(b[2 * a], end); return { c, b, v: (b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4]) }; }).sort((p, q) => q.v - p.v);
+      for (const { c, b } of run) {
+        if (clear.some((q) => inside(b, q))) continue;
+        let v = overlapVol(k, sweepOf(k, c, a, b), body);
+        // a run that shares a face with the body can be measured wrong, so something in the way is measured twice more, a hair further in: the middle of the three counts
+        if (v > OVERLAP_TOL) v = [v, ...[0.01, 0.02].map((h) => overlapVol(k, sweepOf(k, c, a, b.map((q, i) => (i % 2 ? q - h : q + h))), body))].sort((p, q) => p - q)[1];
+        if (v > OVERLAP_TOL) bad.push({ name: c.name, v, at }); else if (!c.outline && c.kind !== 'cylinder') clear.push(b);
+      }
+    });
+  } catch (e) { return { bad, unm: unmeasured(e) }; }
+  return { bad, unm: null };
+}
+/** A part run out along axis `a` to the box `b`: along its outline (E5) or its round section where it has one, else the box. */
+function sweepOf(k, c, a, b) {
+  if (c.kind === 'cylinder') { // its round front end stays round: from its middle on, the run is as wide as the part
+    const { axis = 'x', r, a0, a1, c: at } = c.cyl, own = 'xyz'.indexOf(axis);
+    if (own === a) return k.cyl(axis, r, b[2 * a], b[2 * a + 1], at[0], at[1]);
+    const p = boxOf(c), m = (p[2 * a] + p[2 * a + 1]) / 2, half = b.slice(); half[2 * a + (b[2 * a + 1] > p[2 * a + 1] ? 0 : 1)] = m;
+    return k.box(...half).fuse(k.cyl(axis, r, a0, a1, at[0], at[1]));
+  }
+  if (a === 0) return outlinePrism(k, c, 0, b[0], b[1]) || k.box(...b);
+  const P = a === 1 ? outlineOf(c) : null; if (!P) return k.box(...b);
+  const zs = P.map((q) => q[1]), end = b[3] > c.box[3] ? b[3] : b[2]; // the outline is convex, and so is its run
+  try { const s = k.prism('x', hull2([...P, [end, Math.min(...zs)], [end, Math.max(...zs)]]), b[0], b[1]); if (s && s.solids && s.solids.length && k.isValid(s) !== false) return s; } catch (_) { /* the box */ }
+  return k.box(...b);
 }
 
 /** Adapt a scorecard to the design loop's runChecks() result shape. */
 export function scorecardToChecks(sc, features = {}) {
-  const checks = sc.checks.map((c, i) => ({ id: 'brep_' + (i + 1), label: c.check, severity: 'hard', pass: c.pass, detail: c.detail, ...(c.measured ? { measured: c.measured } : {}) })); // E5: shape, outline or box
-  const failed = checks.filter((c) => !c.pass).map((c) => c.id);
+  const checks = sc.checks.map((c, i) => ({ id: 'brep_' + (i + 1), label: c.check, severity: c.severity || 'hard', pass: c.pass, detail: c.detail, ...(c.measured ? { measured: c.measured } : {}) })); // E5: shape, outline or box
+  const failed = checks.filter((c) => !c.pass && !advises(c)).map((c) => c.id);
   return { passed: failed.length === 0, checks, failed, metrics: { ...sc.metrics, kernel: 'occt' } };
 }

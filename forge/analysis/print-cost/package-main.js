@@ -1,5 +1,5 @@
 // Print cost: filament, time and money for the current design, from its own meshes. An estimate, not a slicer.
-// Concatenated after analysis/shared/print-orient.js by tools/bundle-ext.mjs into examples/ext/print-cost/main.js.
+// Concatenated after the sides and print orientation of packages/core and analysis/shared/print-orient.js by tools/bundle-ext.mjs into examples/ext/print-cost/main.js.
 //
 // Every body is turned the way the 3MF print plate turns it, then measured layer by layer:
 //   outline   the exact area and perimeter of each layer, from the triangles the layer plane cuts

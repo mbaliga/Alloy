@@ -106,7 +106,7 @@ export function clamshellChecks(k, gen, pcb, enc) {
         if (below > 0.25) under++; if (above > 0.25) over++;
         if (below <= 0.25 || above <= 0.25) miss.push(`${c.name} (${below <= 0.25 ? 'nothing under it' : ''}${below <= 0.25 && above <= 0.25 ? ', ' : ''}${above <= 0.25 ? 'nothing over it: a part is there' : ''})`);
       }
-      row(CLAMSHELL_CHECKS[3], under >= 3 && over >= 2, `no mounting holes: edge clamps at the corners, ${under} of 4 support it from below and ${over} of 4 press it from above (needs 3 and 2)${miss.length ? '; ' + miss.join(', ') : ''}`);
+      row(CLAMSHELL_CHECKS[3], under >= 3 && over >= 2, `${plan.unused.length || plan.skipped ? 'mounting holes not used' : 'no mounting holes'}: edge clamps at the corners, ${under} of 4 support it from below and ${over} of 4 press it from above (needs 3 and 2)${miss.length ? '; ' + miss.join(', ') : ''}`);
     }
   }
 

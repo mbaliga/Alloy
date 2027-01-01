@@ -372,7 +372,7 @@ export function organicPlan(text, project) {
   }
   const sz = t.match(/\b(taller|higher|shorter|lower)\b/);
   if (sz && f && re.test(t) && (f.type === 'skin')) {
-    const up = /taller|higher/.test(sz[1]); ops.push({ op: 'update_feature', id: f.id, set: { height: String(r1(Number(f.height) * (up ? 1.25 : 0.8))) } }); said.push(up ? '25% taller' : '20% shorter');
+    const up = /taller|higher/.test(sz[1]); ops.push({ op: 'update_feature', id: f.id, set: { height: Number.isFinite(Number(f.height)) ? String(r1(Number(f.height) * (up ? 1.25 : 0.8))) : `(${f.height})*${up ? 1.25 : 0.8}` } }); said.push(up ? '25% taller' : '20% shorter');
   }
   if (!ops.length) {
     const asked = twistM || tp || sz;
@@ -385,7 +385,7 @@ export function organicPlan(text, project) {
 /** Scale the rhythm of an organic feature by k (skin: rib depth and bulge; ribbon: the rise and fall of the path; blend has no single rhythm). */
 function amplify(f, k, ops, said, label) {
   if (f.type === 'skin') {
-    const lobes = Number(f.lobes) || 0;
+    const lobes = Number.isFinite(Number(f.lobes)) ? Number(f.lobes) : f.lobes; // an expression stays one
     ops.push({ op: 'update_feature', id: f.id, set: { lobes: lobes || 5, lobeAmp: `${r2(k)}*(${lobes ? f.lobeAmp : '0.06'})`, bulge: `${r2(k)}*(${f.bulge})` } }); said.push(label);
   } else if (f.type === 'ribbon') {
     const pts = f.path.pts.map((p) => p.map(Number)); if (pts.some((p) => p.some((v) => !Number.isFinite(v)))) return;

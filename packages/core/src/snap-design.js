@@ -7,7 +7,7 @@
 import { frameOf, stationsFor } from '../templates/pcb-enclosure/generate.js';
 import { snapPlan, snapClamshell, SNAP } from '../templates/pcb-enclosure/snapfit.js';
 import { CLAM, clamshellPlan } from '../templates/pcb-enclosure/clamshell.js';
-import { shiftFront, shiftCol } from './clamshell-design.js';
+import { shiftFront, shiftCol, openFront } from './clamshell-design.js';
 import { snapStrainOf } from './analysis/materials.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -25,7 +25,7 @@ export function snapMaterialText(lim, body = 'Shell') {
 export function sizeSnap(project, spec, pcb, { wall, clearance, style = 'monolith', body = 'Shell' }) {
   const log = [];
   const lim = snapStrainOf(project, body);
-  if (lim.value == null) throw new Error(`snap-fit: the ${body} body is ${lim.material.name}, which has no allowable snap strain in the material data; set a printable plastic on it (set_body_material, for example pla or petg) or choose another architecture`);
+  if (lim.value == null) throw new Error(`snap-fit: the ${body} body is ${lim.material.name}, which has no allowable snap strain in the material data; set a printable plastic on it (for example PLA or PETG) or choose another architecture`);
   spec.clamshell = snapClamshell({});
   spec.snap = { limit: lim.value, material: lim.material.id, quality: lim.quality };
   spec.print = { ...(spec.print || {}), up: [0, 1, 0] }; // each half prints on its flat face
@@ -35,7 +35,7 @@ export function sizeSnap(project, spec, pcb, { wall, clearance, style = 'monolit
   const mF = plan.need.front, mR = plan.need.rear;
   if (mF > 0 || mR > 0) { // room in front of and behind the parts for the snaps
     const xRear0 = ref.xRear;
-    if (mF > 0) { for (const key of Object.keys(spec.stations)) spec.stations[key] = shiftFront(spec.stations[key], -mF); spec.xFront = r2(spec.xFront - mF); }
+    if (mF > 0) { const tip = stationsFor(encOf(), ref, style)[0].x; pcb.cutouts = openFront(pcb.cutouts, tip, tip - mF); for (const key of Object.keys(spec.stations)) spec.stations[key] = shiftFront(spec.stations[key], -mF); spec.xFront = r2(spec.xFront - mF); }
     if (mR > 0) {
       spec.xRear = r2(xRear0 + mR);
       // an opening through the rear end must now reach through the rear wall where it moved to

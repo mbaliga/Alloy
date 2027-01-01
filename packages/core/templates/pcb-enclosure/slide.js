@@ -81,7 +81,7 @@ export function generateSlide(k, pcb, enc, ctx = {}) {
   const plan = slidePlan(pcb, enc, st, ref);
   if (plan.topR > SLIDE.maxTopFillet + 1e-9) throw new Error(`slide lid: ${plan.notes[plan.notes.length - 1]}`);
   for (const n of plan.notes) warn(n);
-  const body = closedBody(k, pcb, enc, st, ref, { stage, warn, ctx });
+  const body = closedBody(k, pcb, enc, st, ref, { stage, warn, ctx, top: plan.ys });
   const { outer, ob, X1, Y1, cavity, whole } = body;
   const R = slideRegions(k, plan, X1, Y1);
   let lid = stage('lid', () => whole.intersect(k.fuseAll(R.lid)));
@@ -94,5 +94,5 @@ export function generateSlide(k, pcb, enc, ctx = {}) {
     base = stage('detent', () => base.fuse(k.cyl('z', d.r, plan.zc - d.hz, plan.zc + d.hz, d.x, d.y).intersect(outer)));
     lid = stage('detent notch', () => lid.cut(k.cyl('z', d.r + gs, plan.zc - d.hz - gs, plan.zc + d.hz + gs, d.x, d.y)));
   }
-  return { shell: base, cap: lid, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, warnings, timings, plan, architecture: 'slide' };
+  return { shell: base, cap: lid, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, warnings, timings, plan, cells: body.cells, architecture: 'slide' };
 }

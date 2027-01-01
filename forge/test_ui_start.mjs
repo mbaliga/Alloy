@@ -59,7 +59,7 @@ async function visit(vp, touch, full) {
   assert.equal(await page.evaluate(() => document.querySelector('#startcard').hidden), true, T + ': the card is gone once the example is loaded');
   // the board is there, with no enclosure and no box and lid
   const s0 = await page.evaluate(() => ({ f: window.__af.S.project.features.length, a: Object.values(window.__af.S.project.assets).map((a) => [a.name, a.parts.length]), box: !!window.__af.view.asmBox(), say: document.querySelector('#reply').innerText }));
-  assert.equal(s0.f, 0, T + ': no feature yet'); assert.deepEqual(s0.a, [['Raspberry Pi Zero 2 W', 6]]); assert.ok(s0.box, T + ': the board is drawn');
+  assert.equal(s0.f, 0, T + ': no feature yet'); assert.deepEqual(s0.a, [['Raspberry Pi Zero 2 W', 10]]); assert.ok(s0.box, T + ': the board is drawn');
   assert.match(s0.say, /Describe the enclosure/); { const ph = await page.evaluate(() => { const a = document.querySelector('#ask'); return { shown: a.placeholder, full: a.dataset.full || a.placeholder }; }); assert.match(ph.full, /^Describe (the|your) enclosure/); assert.ok(ph.full.startsWith(ph.shown.replace(/…$/, '')) && /^Describe (the|your)/.test(ph.shown), T + ': what is shown is a whole-word start of it: ' + JSON.stringify(ph)); } // shortened to fit the line; on a phone the tools button takes room beside the prompt (the full line is its title)
   assert.equal(await page.locator('#reply .chip').count(), 3, T + ': three example prompts');
   assert.equal(await page.textContent('#pname').catch(() => '') || await page.inputValue('#pname'), 'Pi Zero enclosure');
@@ -69,7 +69,7 @@ async function visit(vp, touch, full) {
   await page.waitForFunction(() => window.__af.S.result?.bodies?.length >= 2, null, { timeout: 90000 });
   const s1 = await page.evaluate(() => ({ types: window.__af.S.project.features.map((f) => f.type), say: document.querySelector('#reply').textContent, heat: window.__af.S.project.analysis.conditions.heat.length, bodies: window.__af.S.result.bodies.map((b) => b.name) }));
   assert.ok(s1.types.includes('enclosure') && s1.types.filter((t) => t === 'slot').length === 2, T + ': enclosure and vents ' + s1.types); assert.match(s1.say, /no AI model was used/); assert.equal(s1.heat, 1);
-  assert.equal(await page.evaluate(() => window.__af.S.project.pcb.cutouts.length), 3, T + ': openings for the three connectors');
+  assert.equal(await page.evaluate(() => window.__af.S.project.pcb.cutouts.length), 5, T + ': openings for the five connectors');
   // the heat chip under the reply does something: it opens the analysis and runs it
   await page.click('#reply [data-an=thermal]');
   // the result card is the verdict first; the numbers sit behind "All numbers" (a folded details), so wait for the verdict

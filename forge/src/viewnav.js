@@ -1,8 +1,14 @@
 // Standard views and the quick-cycle logic (pure, no DOM, no three.js), shared by the viewport, the dock and the tests.
+// The directions are the drawing's own: x right, y back, z up. sides.js turns them into the model's, where a case made round a board has y up.
+import { toModel, SIDE_AXES } from '../../packages/core/src/sides.js';
 export const VIEW_DIRS = {
   iso: [0.5, -0.7, 0.55], top: [0, -0.0001, 1], bottom: [0, -0.0001, -1],
   front: [0, -1, 0], back: [0, 1, 0], left: [-1, 0, 0], right: [1, 0, 0],
 };
+/** Where the camera stands for a view, as a direction in the model. */
+export const viewDirIn = (name, frame) => toModel(VIEW_DIRS[name] || VIEW_DIRS.iso, frame);
+/** The two view names of a model axis: { pos: 'top', neg: 'bottom' } for y of a case. */
+export const axisViews = (axis, frame) => { const at = (d) => Object.keys(SIDE_AXES[frame]).find((k) => SIDE_AXES[frame][k] === d); return { pos: at('+' + axis), neg: at('-' + axis) }; };
 export const VIEWS = [
   { id: 'iso', label: 'Iso', icon: 'box', key: '1' }, { id: 'top', label: 'Top', icon: 'panel-top', key: '2' },
   { id: 'bottom', label: 'Bottom', icon: 'panel-bottom', key: '3' }, { id: 'front', label: 'Front', icon: 'square', key: '4' },

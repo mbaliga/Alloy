@@ -30,7 +30,7 @@ const check = async (P) => { const b = await client.build(P); try { return { sc:
 const row = (sc, label) => sc.checks.find((c) => c.label === label);
 const withSpec = (P, fn) => { const f = encOf(P), sp = structuredClone(f.spec); fn(sp); return applyOps(P, [{ op: 'update_feature', id: f.id, set: { spec: sp } }], { actor: 'user' }).project; };
 const design = (name, architecture, extra = {}) => applyOps(boardProject(name), [{ op: 'design_enclosure', asset: 'a1', architecture, ...extra }], { actor: 'user' });
-const failing = (sc) => sc.checks.filter((c) => !c.pass).map((c) => `${c.label}: ${c.detail}`).join('; ');
+const failing = (sc) => sc.checks.filter((c) => !c.pass && c.severity !== 'advisory').map((c) => `${c.label}: ${c.detail}`).join('; ');
 
 // ── the words (rules reader, no model)
 test('rules: the snap-fit and sliding-lid words pick their architecture; snap-fit wins over two-part; the clamshell and the sleeve words are as they were', () => {

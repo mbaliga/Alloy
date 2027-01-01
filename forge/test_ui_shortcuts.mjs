@@ -107,7 +107,7 @@ assert.ok(await page.evaluate(() => document.querySelector('#kbdlg').contains(do
 // reset one, reset all
 await page.click(row('lock') + ' [data-act=reset]'); assert.equal(await keysOf(page, 'lock'), 'L');
 await page.click(row('m-measure') + ' [data-act=change]'); await page.keyboard.press('Escape');
-assert.equal(await page.isDisabled('#kb-reset-all'), false); await page.click('#kb-reset-all');
+assert.equal(await page.isDisabled('#kb-reset-all'), false); await page.click('#kb-reset-all'); await page.click('dialog.confirm[open] [data-act=confirm]');
 assert.equal(await keysOf(page, 'm-measure'), 'M'); assert.equal(await keysOf(page, 'section'), 'S'); assert.equal(await page.isDisabled('#kb-reset-all'), true);
 assert.equal(await page.$('[data-act=reset]'), null);
 
@@ -124,12 +124,12 @@ await page.keyboard.press('?'); await page.waitForSelector('#kbdlg[open]');
 const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#kb-export')]);
 const exported = fs.readFileSync(await dl.path(), 'utf8'); assert.equal(dl.suggestedFilename(), 'forge-keys.json');
 assert.deepEqual(JSON.parse(exported).keys, { 'm-measure': ['J'] });
-await page.click('#kb-reset-all'); assert.equal(await keysOf(page, 'm-measure'), 'M');
+await page.click('#kb-reset-all'); await page.click('dialog.confirm[open] [data-act=confirm]'); assert.equal(await keysOf(page, 'm-measure'), 'M');
 await page.setInputFiles('#kb-file', { name: 'k.json', mimeType: 'application/json', buffer: Buffer.from(exported) });
 await page.waitForFunction(() => /Loaded 1 changed key/.test(document.querySelector('#kb-note').textContent)); assert.equal(await keysOf(page, 'm-measure'), 'J');
 await page.setInputFiles('#kb-file', { name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ format: 'alloy-forge-keys', keys: { hide: ['Ctrl+W'] } })) });
 await page.waitForFunction(() => document.querySelector('#kb-note').classList.contains('bad')); assert.match(await page.textContent('#kb-note'), /browser/); assert.equal(await keysOf(page, 'm-measure'), 'J', 'a refused file changes nothing');
-await page.click('#kb-reset-all'); await page.click('#kbclose');
+await page.click('#kb-reset-all'); await page.click('dialog.confirm[open] [data-act=confirm]'); await page.click('#kbclose');
 
 // ───── 7. from Settings, light theme
 await page.click('#gear'); await page.waitForSelector('#settings[open]'); await page.click('#s-keys'); await page.waitForSelector('#kbdlg[open]');

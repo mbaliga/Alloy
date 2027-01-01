@@ -1,6 +1,8 @@
 // Headless test for src/units.js: conversions, rounding, parsing, round trips. Run: node test_units.mjs
 import assert from 'node:assert/strict';
-import { LEN, getUnits, setUnits, resetUnits, fmtLen, fmtLens, parseLen, parseAng, fmtAng, toUnit, fromUnit, normalize, onUnits } from './src/units.js';
+import fs from 'node:fs';
+import test from 'node:test';
+import { LEN, getUnits, setUnits, resetUnits, fmtLen, fmtLens, parseLen, parseAng, fmtAng, toUnit, fromUnit, normalize, onUnits, keepUnits, openUnits } from './src/units.js';
 resetUnits();
 assert.deepEqual(getUnits(), { len: 'mm', dec: 2, ang: 'deg' });
 assert.equal(fmtLen(25.4, { unit: 'in', dec: 2 }), '1.00 in');
@@ -28,3 +30,13 @@ for (const u of Object.keys(LEN)) for (const mm of [0, 0.5, 7.25, 100, 1234.5678
 setUnits({ ang: 'rad', dec: 3 }, { persist: false }); assert.equal(fmtAng(180), '3.142 rad'); assert.ok(Math.abs(parseAng('3.14159') - 180) < 0.01); assert.equal(parseAng('90deg'), 90);
 setUnits({ ang: 'deg', dec: 1 }, { persist: false }); assert.equal(fmtAng(45), '45.0°'); assert.ok(Math.abs(parseAng('1 rad') - 57.29578) < 1e-4);
 off(); resetUnits(); console.log('test_units: ok');
+
+test('the unit follows the project: one opened from a file brings its own, one without any (a new one, or back through undo) takes the unit being read', () => {
+  setUnits({ len: 'in', dec: 3 }); const plain = keepUnits({ settings: { edition: 'x' } }); assert.deepEqual(plain.settings, { edition: 'x', units: getUnits() }); assert.equal(plain.settings.units.len, 'in');
+  const old = keepUnits({ settings: { units: { len: 'mm', dec: 2, ang: 'deg' } } }); assert.equal(old.settings.units.len, 'in', 'undo does not leave the exports in another unit than the status bar'); assert.equal(getUnits().len, 'in');
+  const file = openUnits({ settings: { units: { len: 'cm', dec: 1, ang: 'deg' } } }); assert.equal(getUnits().len, 'cm'); assert.equal(file.settings.units.len, 'cm');
+  assert.equal(openUnits({ features: [] }).settings.units.len, 'cm', 'a file without a unit keeps the one on the page'); resetUnits();
+  // main.js: every place that puts another project on the page goes through one of the two
+  const main = fs.readFileSync(new URL('./src/main.js', import.meta.url), 'utf8'); for (const m of main.matchAll(/S\.project = (?!r\.project|applyOps|proj && )([^;]*);/g)) assert.match(m[1], /^keepUnits\(/, m[0].slice(0, 80));
+  for (const m of main.matchAll(/commit\((?=migrate)/g)) assert.fail('opened without its unit: ' + main.slice(m.index, m.index + 60));
+});

@@ -67,7 +67,7 @@ test('revolve: full and partial, either axis, refuses a sketch that crosses the 
 
 test('sweep along a polyline and a spline path', async () => {
   const P = mk([['sketch', { name: 'P', plane: 'xz', shape: 'points', closed: 'open', pts: [[0, 0], [0, 20], [15, 30]] }], ['sketch', { name: 'S', shape: 'circle', w: 4 }], ['sweep', { profile: 'S', path: 'P' }]]);
-  await both('sweep', P, (m, o) => { const e = Math.PI * 4 * (20 + Math.hypot(15, 10)); near(vol(o, 'Body'), e, e * 0.002, 'B-rep sweep'); near(vol(m, 'Body'), e, e * 0.08, 'mesh sweep (mitred corner)'); assert.ok(o.bodies[0].valid); });
+  await both('sweep', P, (m, o) => { const e = Math.PI * 4 * (20 + Math.hypot(15, 10)); near(vol(o, 'Body'), e, e * 0.002, 'B-rep sweep'); near(vol(m, 'Body'), e, e * 0.02, 'mesh sweep (mitred corner)'); assert.ok(o.bodies[0].valid); });
   const Q = mk([['sketch', { name: 'P', plane: 'xz', shape: 'spline', closed: 'open', pts: [[0, 0], [0, 20], [15, 30], [30, 30]] }], ['sketch', { name: 'S', shape: 'circle', w: 4 }], ['sweep', { profile: 'S', path: 'P' }]]);
   await both('sweep spline', Q, (m, o) => { assert.equal(bad(m).length + bad(o).length, 0); assert.ok(vol(m, 'Body') > 400); assert.ok(vol(o, 'Body') > 400); });
   assert.match(bad(build(mk([['sketch', { name: 'P', shape: 'circle', w: 5 }], ['sketch', { name: 'S', shape: 'circle', w: 1 }], ['sweep', { profile: 'S', path: 'P' }]]), wasm))[0].error, /is closed/);

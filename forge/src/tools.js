@@ -7,6 +7,10 @@
 // On touch the first tap shows the ghost, a second tap on it (or Place) commits. Modify opens a menu of what applies to the selection.
 import { iconSvg } from './icons.js';
 import { closePops, placePop } from './chrome.js';
+import { sideOf, frameOfProject } from '../../packages/core/src/sides.js';
+import { coveredText } from '../../packages/core/src/vents.js';
+import { headDepth, headCone } from '../../packages/core/src/hole-types.js';
+import { toolGap } from '../../packages/core/src/kernel-tools.js';
 import { TYPES, extTypes } from '../../packages/core/src/model.js';
 import { ORGANIC_ADD } from './organic-ui.js';
 import { enabledIn } from '../../packages/core/src/ext/registry.js';
@@ -36,24 +40,59 @@ export function rotInv(v, e) { return rotVec(rotVec(rotVec(v, [0, 0, -e[2]]), [0
 // ── what each tool offers. make(hit) returns the feature a click would add, hit = { point, axis ('+z'...), body }.
 const at = (hit, along, k = 1) => { const p = [...hit.point], i = AXI[hit.axis[1]]; p[i] += sgn(hit.axis) * along * k; return p; };
 const tang = (axis) => { const o = [0, 1, 2].filter((i) => i !== AXI[axis[1]]); return { ai: AXI[axis[1]], li: o[0], ri: o[1], s: sgn(axis) }; };
+/**
+ * The wall under a spot on a body: { wall, gap } in mm, how thick the plastic is straight in from it and how far the next plastic is behind that (Infinity when there is none).
+ * null when the spot is not on the mesh. A slit thinner than 0.6 mm counts as plastic.
+ */
+export function wallUnder(mesh, point, axis) {
+  if (!mesh || !mesh.idx || !mesh.idx.length) return null;
+  const a = AXI[axis[1]], [u, v] = [0, 1, 2].filter((i) => i !== a), s = -sgn(axis), M = mesh;
+  const cast = (du, dv) => {
+    const o = point.slice(); o[u] += du; o[v] += dv; const hits = [];
+    for (let t = 0; t < M.idx.length; t += 3) {
+      const [i, j, k] = [M.idx[t] * 3, M.idx[t + 1] * 3, M.idx[t + 2] * 3], P = M.pos;
+      const e1u = P[j + u] - P[i + u], e1v = P[j + v] - P[i + v], e2u = P[k + u] - P[i + u], e2v = P[k + v] - P[i + v], n = e1u * e2v - e1v * e2u; if (Math.abs(n) < 1e-9) continue;
+      const x = o[u] - P[i + u], y = o[v] - P[i + v], b = (x * e2v - y * e2u) / n, c = (e1u * y - e1v * x) / n; if (b < -1e-7 || c < -1e-7 || b + c > 1 + 1e-7) continue;
+      hits.push({ t: (P[i + a] + b * (P[j + a] - P[i + a]) + c * (P[k + a] - P[i + a]) - o[a]) * s, out: n * s * (a === 1 ? -1 : 1) > 0 }); // out: the face looks the way the ray goes, so the ray leaves the plastic there
+    }
+    hits.sort((p, q) => p.t - q.t); let depth = null, next = Infinity;
+    for (const h of hits) { if (h.t < 0.02) continue; if (depth == null || !(next < Infinity)) { if (h.out) depth = h.t; else if (depth != null) { if (h.t - depth < 0.6) continue; next = h.t; break; } } }
+    return depth == null ? null : { wall: depth, gap: next - depth };
+  };
+  const c = cast(0.013, 0.017); if (!c) return null;
+  for (const [x, y] of [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]]) { const q = cast(x + 0.013, y + 0.017); if (q && q.wall > c.wall && q.wall < c.wall + Math.min(3, c.gap / 2)) c.wall = q.wall; } // a sloped or stepped inside
+  c.thin = c.wall; for (const [x, y] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) { const q = cast(x + 0.013, y + 0.017); if (q && q.wall < c.thin) c.thin = q.wall; } // the thinnest plastic a screw head's recess would stand in
+  return c;
+}
+/** What a head's recess had to give up in a thin wall, or ''. */
+export function headText(f, under) {
+  if (!f || f.type !== 'hole' || !under) return ''; const w = r2(under.thin);
+  if (num(f.cboreD) > num(f.d) && num(f.cboreDepth) < 2.99) return `The head sits ${f.cboreDepth} mm deep. The wall there is ${w} mm.`;
+  if (num(f.cskD) > num(f.d) && num(f.cskD) < 6.49) return `The countersink is ${f.cskD} mm wide. A wider one would go through the ${w} mm wall.`;
+  return '';
+}
+/** How deep a new hole goes: through the wall under it, and never on into the wall on the other side. '0' (through everything) when nothing is behind the wall. */
+const holeDepth = (hit) => (hit.under && Number.isFinite(hit.under.gap) ? S2(hit.under.wall + Math.min(3, hit.under.gap / 2)) : '0');
+/** The hit with the wall under it, for the tools that cut. */
+export const withWall = (hit, bodies) => { const b = (bodies || []).find((x) => x.name === hit.body), under = b && b.mesh && wallUnder(b.mesh, hit.point, hit.axis); return under ? { ...hit, under } : hit; };
 const into = (hit, f) => ({ pos: hit.point.map(S2), dir: flip(hit.axis), body: hit.body, op: 'cut', ...f });
 const BOXMAKE = (hit, name, size, along, op, extra = {}) => { // an axis-aligned box standing on / sunk into the face; along = the distance of its centre from the face along the normal
   const { ai, s } = tang(hit.axis), c = [...hit.point]; c[ai] += s * along;
   return { type: 'box', name, body: hit.body, op, size: size.map(S2), anchor: 'center', pos: c.map(S2), ...extra };
 };
 export const FEATURE_ITEMS = [
-  { id: 'hole', label: 'Hole', icon: 'hole', tip: 'Round hole. Diameter and depth after placing.', make: (h) => ({ type: 'hole', name: 'Hole', ...into(h, { d: '3', depth: '0' }) }) },
-  { id: 'rect_hole', label: 'Rect hole', icon: 'rect-hole', tip: 'Rectangular hole: width and height, optional corner radius.', make: (h) => ({ type: 'rect_hole', name: 'Rect hole', ...into(h, { w: '6', h: '3', depth: '0' }) }) },
-  { id: 'slot_hole', label: 'Slot', icon: 'slot-hole', tip: 'Obround cut: length and width, with round ends.', make: (h) => ({ type: 'slot_hole', name: 'Slot', ...into(h, { length: '10', width: '3', depth: '0' }) }) },
-  { id: 'cbore', label: 'Counterbore', icon: 'cbore-hole', tip: 'Round hole with a flat-bottom recess for a screw head.', make: (h) => ({ type: 'hole', name: 'Counterbore', ...into(h, { d: '3.4', depth: '0', cboreD: '6.5', cboreDepth: '3' }) }) },
-  { id: 'csk', label: 'Countersink', icon: 'csk-hole', tip: 'Round hole with a 90 degree countersink at the surface.', make: (h) => ({ type: 'hole', name: 'Countersink', ...into(h, { d: '3.4', depth: '0', cskD: '6.5' }) }) },
+  { id: 'hole', label: 'Hole', icon: 'hole', tip: 'Round hole. Diameter and depth after placing.', make: (h) => ({ type: 'hole', name: 'Hole', ...into(h, { d: '3', depth: holeDepth(h) }) }) },
+  { id: 'rect_hole', label: 'Rect hole', icon: 'rect-hole', tip: 'Rectangular hole: width and height, optional corner radius.', make: (h) => ({ type: 'rect_hole', name: 'Rect hole', ...into(h, { w: '6', h: '3', depth: holeDepth(h) }) }) },
+  { id: 'slot_hole', label: 'Slot', icon: 'slot-hole', tip: 'Obround cut: length and width, with round ends.', make: (h) => ({ type: 'slot_hole', name: 'Slot', ...into(h, { length: '10', width: '3', depth: holeDepth(h) }) }) },
+  { id: 'cbore', label: 'Counterbore', icon: 'cbore-hole', tip: 'Round hole with a flat-bottom recess for a screw head.', make: (h) => ({ type: 'hole', name: 'Counterbore', ...into(h, { d: '3.4', depth: holeDepth(h), cboreD: '6.5', cboreDepth: S2(headDepth(h.under && h.under.thin)) }) }) },
+  { id: 'csk', label: 'Countersink', icon: 'csk-hole', tip: 'Round hole with a 90 degree countersink at the surface.', make: (h) => ({ type: 'hole', name: 'Countersink', ...into(h, { d: '3.4', depth: holeDepth(h), cskD: S2(headCone(h.under && h.under.thin, 3.4, 6.5)) }) }) },
   { id: 'standoff', label: 'Boss', icon: 'cone', tip: 'Cylindrical boss standing on the face, with a pilot hole.', make: (h) => ({ type: 'standoff', name: 'Boss', body: h.body, op: 'add', d: '6', h: '4.4', holeD: '2.5', holeDepth: '4', dir: h.axis, pos: at(h, 0.4, -1).map(S2) }) },
   { id: 'rib', label: 'Rib', icon: 'rib', tip: 'A thin wall standing on the face.', make: (h) => { const { li, ri } = tang(h.axis), sz = [0, 0, 0]; sz[tang(h.axis).ai] = 4.4; sz[li] = 16; sz[ri] = 1.6; return BOXMAKE(h, 'Rib', sz, 1.8, 'add'); } },
   { id: 'vents', label: 'Vent row', icon: 'vents', tip: 'A row of slots cut through the face.', make: (h) => {
-    const rot = DIR_ROT[h.axis], step = rotVec([0, 4.4, 0], rot).map((v) => S2(v)), p = at(h, 1, -1);
-    return { type: 'slot', name: 'Vents', body: h.body, op: 'cut', length: '12', width: '2.4', h: '4', anchor: 'center', pos: p.map(S2), rot: rot.map(String), pat: 'linear', patN: '4', patD: step };
+    const rot = DIR_ROT[h.axis], step = rotVec([0, 4.4, 0], rot).map((v) => S2(v)), deep = h.under && Number.isFinite(h.under.gap) ? +holeDepth(h) : 3, p = at(h, (deep - 1) / 2, -1); // from 1 mm outside the face to past the wall under it
+    return { type: 'slot', name: 'Vents', body: h.body, op: 'cut', length: '12', width: '2.4', h: S2(deep + 1), anchor: 'center', pos: p.map(S2), rot: rot.map(String), pat: 'linear', patN: '4', patD: step };
   } },
-  { id: 'label', label: 'Label recess', icon: 'label', tip: 'A shallow flat pocket for a sticker.', make: (h) => { const { li, ri } = tang(h.axis), sz = [0, 0, 0]; sz[tang(h.axis).ai] = 1; sz[li] = 20; sz[ri] = 8; return BOXMAKE(h, 'Label recess', sz, -0.1, 'cut'); } },
+  { id: 'label', label: 'Label recess', icon: 'label', tip: 'A shallow flat pocket for a sticker.', make: (h) => { const { li, ri } = tang(h.axis), sz = [0, 0, 0]; const deep = Math.min(0.6, h.under ? r2(h.under.wall / 2) : 0.6); sz[tang(h.axis).ai] = deep + 0.4; sz[li] = 20; sz[ri] = 8; return BOXMAKE(h, 'Label recess', sz, 0.2 - deep / 2, 'cut'); } },
 ];
 const DRAW_BASE = (type, name, icon, tip, fields, half) => ({ id: type + (name === 'Cone' ? ':cone' : ''), label: name, icon, tip, drawType: type,
   make: (h) => { // sits on the face (or the ground): the centre is half the size away along the normal
@@ -68,7 +107,7 @@ export const DRAW_ITEMS = [
   DRAW_BASE('slot', 'Slot solid', 'rectangle-horizontal', 'A stadium-shaped solid, long axis along X.', { length: '24', width: '8', h: '10' }, (f) => [num(f.length) / 2, num(f.width) / 2, num(f.h) / 2]),
   DRAW_BASE('shell_box', 'Shell box', 'package', 'A hollow rounded box, one enclosure half.', { size: ['60', '40', '20'] }, (f) => [0, 0, 0]),
   { id: 'sketch', label: 'Sketch', icon: 'pencil', tip: 'A 2D rectangle on the plane at that height. Extrude it from Modify.', drawType: 'sketch',
-    make: (h) => ({ type: 'sketch', name: 'Sketch', plane: 'xy', offset: S2(h.point[2]), cx: S2(h.point[0]), cy: S2(h.point[1]), shape: 'rect', w: '20', h: '10' }) },
+    make: (h) => ({ type: 'sketch', plane: 'xy', offset: S2(h.point[2]), cx: S2(h.point[0]), cy: S2(h.point[1]), shape: 'rect', w: '20', h: '10' }) },
 ];
 
 /** Which Modify operations exist and what they need. need(ctx) returns '' when applicable, else the reason. */
@@ -94,6 +133,15 @@ export const MODIFY_ITEMS = [
   { id: 'org:warp', label: 'Warp', icon: 'tornado', tip: 'Twist, bend or taper a body.', need: needBody },
 ];
 
+/** The type and mode of the step a menu entry adds, or null when it adds none (Move, Rotate). An organic entry by its own type; a ready-made form is a skin. */
+export function stepOf(it) {
+  if (it.act) return null; const o = ORGANIC_ADD.find((e) => e.id === it.id); if (o) return { type: o.type || 'skin' };
+  if (it.make && !it.drawType) return { type: it.make({ point: [0, 0, 0], axis: '+z', body: 'Body' }).type };
+  return { type: it.type || it.drawType || it.id, mode: (it.over || {}).mode };
+}
+/** Why the design's engine cannot run a menu entry, or ''. */
+export const engineWhy = (P, it) => { const s = stepOf(it), g = s && toolGap(P, s.type, s.mode); return (g && g.why) || ''; };
+
 const CURSOR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><path d="M14 4V24M4 14H24" stroke="${pal('mint-ink')}" stroke-width="6" stroke-linecap="round"/><path d="M14 4V24M4 14H24" stroke="${pal('mint')}" stroke-width="2.6" stroke-linecap="round"/></svg>`;
 export const PLUS_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(CURSOR_SVG)}") 14 14, crosshair`;
 
@@ -118,6 +166,26 @@ export function ghostOf(f) {
   return { at: p, euler, spin: num(f.spin), parts };
 }
 const ghostRadius = (g) => Math.max(2, ...g.parts.map((q) => Math.max(q.d || 0, q.w || 0, q.h && q.shape === 'box' ? q.h : 0, q.L || 0)) .map((v) => v / 2));
+
+/**
+ * Where a tool puts its step without a pointer: { point, axis, body } or null when there is no body to add to. A picked point comes first, then the middle of
+ * the selected (or first free) body, on the surface seen from above (up is +y for a case, `frame`); a drawn shape with nothing selected stands on the bed at the origin.
+ */
+export function centreHit(kind, { pick = null, body = null, bodies = [], free = () => true, frame = 'part' }) {
+  const b = bodies.find((x) => x.name === body && (kind === 'draw' || free(x.name))) || (kind === 'draw' || body ? null : bodies.find((x) => free(x.name)));
+  if (pick && (kind === 'draw' || free(pick.body))) return { point: pick.point.slice(), axis: axisOf(pick.normal), body: pick.body };
+  if (!b) return kind === 'draw' ? { point: [0, 0, 0], axis: '+z', body: null } : null;
+  const { min, max } = b.bbox, up = sideOf('top', frame), k = AXI[up[1]], [i0, i1] = k === 1 ? [2, 0] : [0, 1], c = [0, 1, 2].map((i) => (i === k ? max[i] : (min[i] + max[i]) / 2)), M = b.mesh; if (!M || !M.idx) return { point: c, axis: up, body: b.name };
+  let under = null, near = null, best = Infinity;
+  for (let t = 0; t < M.idx.length; t += 3) {
+    const [p, q, r] = [0, 1, 2].map((n) => [0, 1, 2].map((i) => M.pos[M.idx[t + n] * 3 + i])), u = q.map((v, i) => v - p[i]), w = r.map((v, i) => v - p[i]);
+    const nz = u[i0] * w[i1] - u[i1] * w[i0], len = Math.hypot(u[i1] * w[k] - u[k] * w[i1], u[k] * w[i0] - u[i0] * w[k], nz); if (!(nz > 0.9 * len)) continue; // faces that look up
+    const x = c[i0] - p[i0], y = c[i1] - p[i1], s = (x * w[i1] - y * w[i0]) / nz, v = (u[i0] * y - u[i1] * x) / nz, z = p[k] + s * u[k] + v * w[k];
+    if (s >= -1e-9 && v >= -1e-9 && s + v <= 1 + 1e-9) { if (!under || z > under[k]) under = c.map((q0, i) => (i === k ? z : q0)); continue; }
+    const m = [0, 1, 2].map((i) => (p[i] + q[i] + r[i]) / 3), d = Math.hypot(m[i0] - c[i0], m[i1] - c[i1]); if (d < best) { best = d; near = m; }
+  }
+  return { point: under || near || c, axis: up, body: b.name };
+}
 
 export function mountTools(env) {
   const { S, view, h, blip, say, $ } = env;
@@ -145,7 +213,7 @@ export function mountTools(env) {
   function row(kind, it, off) {
     const d = h('div', { class: 'mdesc', hidden: true }, it.tip);
     const b = h('button', { class: 'mi', type: 'button', role: 'menuitem', 'data-tool-item': it.id, 'data-tool': kind, disabled: !!off, title: off || it.tip, 'aria-label': off ? `${it.label}: ${off}` : it.label,
-      onclick: () => choose(kind, it) }, ic(it.icon || 'puzzle', 'mic'), h('span', { class: 'mtx' }, it.label), off ? h('span', { class: 'mwhy' }, off) : null);
+      onclick: (e) => choose(kind, it, e.detail === 0) }, ic(it.icon || 'puzzle', 'mic'), h('span', { class: 'mtx' }, it.label), off ? h('span', { class: 'mwhy' }, off) : null);
     const i = h('button', { class: 'mtip', type: 'button', 'aria-label': `About ${it.label}`, 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); d.hidden = !d.hidden; i.setAttribute('aria-expanded', String(!d.hidden)); } }, 'i');
     return h('div', { class: 'mrow' + (off ? ' off' : '') }, b, i, d);
   }
@@ -159,11 +227,11 @@ export function mountTools(env) {
     } else if (kind === 'draw') {
       pop.append(heading('Draw a shape'), ...DRAW_ITEMS.map((it) => row(kind, it)));
       const org = ORGANIC_ADD.filter((e) => e.id !== 'org:warp');
-      pop.append(heading('Organic'), ...org.filter((e) => e.group === 'Organic').map((e) => row(kind, { id: e.id, label: e.label.replace(/^\S+\s/, ''), icon: e.chooser ? 'sparkles' : 'spline', tip: e.chooser ? 'Ready-made organic forms.' : (TYPES[e.type] || {}).desc || e.label, organic: true })));
-      pop.append(heading('Recipes'), ...org.filter((e) => e.group === 'Recipes').map((e) => row(kind, { id: e.id, label: e.label, icon: 'sparkles', tip: `${e.label}: a ready-made organic form.`, organic: true })));
+      pop.append(heading('Organic'), ...org.filter((e) => e.group === 'Organic').map((e) => row(kind, { id: e.id, label: e.label.replace(/^\S+\s/, ''), icon: e.chooser ? 'sparkles' : 'spline', tip: e.chooser ? 'Ready-made organic forms.' : (TYPES[e.type] || {}).desc || e.label, organic: true }, engineWhy(S.project, e))));
+      pop.append(heading('Recipes'), ...org.filter((e) => e.group === 'Recipes').map((e) => row(kind, { id: e.id, label: e.label, icon: 'sparkles', tip: `${e.label}: a ready-made organic form.`, organic: true }, engineWhy(S.project, e))));
     } else {
       const c = ctx();
-      pop.append(heading(c.body ? `Modify ${c.body}` : 'Modify the selection'), ...MODIFY_ITEMS.map((it) => row(kind, it, it.need(c))));
+      pop.append(heading(c.body ? `Modify ${c.body}` : 'Modify the selection'), ...MODIFY_ITEMS.map((it) => row(kind, it, it.need(c) || engineWhy(S.project, it))));
     }
     return pop;
   }
@@ -176,12 +244,12 @@ export function mountTools(env) {
     placePop(pop, btn[kind], 'above');
     blip(740, 0.03);
   }
-  function choose(kind, it) {
+  function choose(kind, it, keys) {
     closePops();
     if (kind === 'modify') { if (it.act) it.act(env); else env.addType(it.type || it.id, it.over); blip(900); return; }
     if (it.organic) { env.addType(it.id); return; }
     if (it.ext) { env.addType(it.id); return; }
-    arm(kind, it);
+    arm(kind, it); if (keys) $('#tool-centre').focus(); // chosen with the keyboard: Enter again places it
   }
 
   // ── placement
@@ -203,8 +271,9 @@ export function mountTools(env) {
     const it = armed.it, tch = touch();
     bar.textContent = '';
     bar.append(ic(it.icon, 'tb-i'), h('b', { class: 'tb-n' }, it.label),
-      h('span', { class: 'tb-h' }, tch ? (ghost ? 'Place, or tap it' : armed.kind === 'draw' ? 'Tap a spot' : 'Tap a surface') : (armed.kind === 'draw' ? 'Click a spot. Shift keeps placing. Esc cancels.' : 'Click a surface. Shift keeps placing. Esc cancels.')));
+      h('span', { class: 'tb-h' }, tch ? (ghost ? 'Place, or tap it' : armed.kind === 'draw' ? 'Tap a spot' : 'Tap a surface') : (armed.kind === 'draw' ? 'Click a spot, or press Enter for the centre. Shift keeps placing. Esc cancels.' : 'Click a surface, or press Enter for the centre. Shift keeps placing. Esc cancels.')));
     if (tch) bar.append(h('button', { class: 'chip', id: 'tool-place', type: 'button', disabled: !ghost, onclick: () => placeGhost(false) }, 'Place'));
+    if (!tch || !ghost) bar.append(h('button', { class: 'chip', id: 'tool-centre', type: 'button', title: 'Place without pointing', onclick: () => placeCentre() }, 'Centre'));
     bar.append(h('button', { class: 'chip', id: 'tool-cancel', type: 'button', onclick: () => { cancel(); } }, 'Cancel'));
   }
   const showWhy = (text, x, y) => { if (!text) { why.hidden = true; return; } why.textContent = text; why.hidden = false; why.style.left = Math.min(innerWidth - why.offsetWidth - 8, x + 16) + 'px'; why.style.top = Math.min(innerHeight - why.offsetHeight - 8, y + 18) + 'px'; };
@@ -239,8 +308,8 @@ export function mountTools(env) {
     return true;
   }
   function setGhostAt(t, e) {
-    const draft = armed.it.make(t.hit), g = ghostOf(draft);
-    ghost = { draft, g, at: g.at, hit: t.hit };
+    const hit = armed.kind === 'feature' ? withWall(t.hit, S.result && S.result.bodies) : t.hit, draft = armed.it.make(hit), g = ghostOf(draft);
+    ghost = { draft, g, at: g.at, hit: t.hit, under: hit.under };
     view.setGhost({ ...g, tone: armed.kind === 'feature' && draft.op === 'cut' ? 'cut' : 'add' });
     if (armed.kind === 'feature' && e) { const info = env.infoFor(e); view.setHighlight(info && info.hl && info.hl.tris ? { tris: info.hl.tris, color: hexNum(pal('mint')), opacity: 0.22 } : null); } else view.setHighlight(null);
     const pl = $('#tool-place'); if (pl) pl.disabled = false;
@@ -257,13 +326,23 @@ export function mountTools(env) {
     placeGhost(!!(extra && extra.shift));
     return true;
   }
+  /** Places the armed tool with no pointer: the ghost where it is, or the middle of the selected body. */
+  function placeCentre() {
+    if (!armed) return;
+    if (!ghost) {
+      const c = ctx(), hit = centreHit(armed.kind, { pick: S.pick, body: c.body, bodies: (S.result ? S.result.bodies : []).filter((b) => !b.ghost), free: (n) => !env.bodyLocked(S.project, n), frame: frameOfProject(S.project) });
+      if (!hit) { say(c.body ? `${c.body} is locked. Unlock it or select another body.` : 'There is no body to add to. Draw a shape first.'); blip(150, 0.1); return; }
+      setGhostAt({ hit: armed.kind === 'draw' ? { ...hit, body: newBody(armed.it.label), on: hit.body } : hit });
+    }
+    placeGhost(false);
+  }
   function placeGhost(keep) {
     if (!armed || !ghost) return;
-    const { draft } = ghost, kind = armed.kind;
+    const { draft, under } = ghost, kind = armed.kind;
     try {
       const r = env.applyOps(S.project, [{ op: 'add_feature', feature: draft }], { actor: 'user' });
       const nf = r.project.features[r.project.features.length - 1];
-      S.sel = nf.id; S.selBody = null; env.commit(r.project); blip(900); env.showSheet('insp');
+      S.sel = nf.id; S.selBody = null; const over = nf.op === 'add' ? coveredText(S.project, r.project) : headText(nf, under); env.commit(r.project); blip(900); env.showSheet('insp'); if (over) say(over);
     } catch (err) { say(String(err.message || err)); return; }
     view.setGhost(null); view.setHighlight(null); ghost = null;
     if (keep) { paintBar(); return; }
@@ -272,13 +351,13 @@ export function mountTools(env) {
 
   // ── buttons
   for (const k of Object.keys(btn)) btn[k].addEventListener('click', (e) => { e.stopPropagation(); if (armed && armed.kind === k) { cancel(); return; } toggle(k); });
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && armed) { e.stopImmediatePropagation(); cancel(); } }, true);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && armed) { e.stopImmediatePropagation(); cancel(); } else if (e.key === 'Enter' && armed && !(e.target.closest && e.target.closest('button, input, textarea, select, [contenteditable], [role="menuitem"]'))) { e.preventDefault(); e.stopImmediatePropagation(); placeCentre(); } }, true);
 
   const api = {
     get armed() { return armed ? { kind: armed.kind, id: armed.it.id } : null; },
     get ghost() { return ghost ? { draft: ghost.draft, at: ghost.at } : null; },
     arm: (id) => { const it = FEATURE_ITEMS.find((x) => x.id === id), kind = it ? 'feature' : 'draw'; const t = it || DRAW_ITEMS.find((x) => x.id === id); if (t) arm(kind, t); return !!t; },
-    cancel: () => cancel(), hover, pick, place: (keep) => placeGhost(keep), openMenu: toggle, refresh: () => { for (const k of Object.keys(pops)) if (!pops[k].hidden) build(k); },
+    cancel: () => cancel(), hover, pick, place: (keep) => placeGhost(keep), centre: placeCentre, openMenu: toggle, refresh: () => { for (const k of Object.keys(pops)) if (!pops[k].hidden) build(k); },
     keyOf,
   };
   return api;

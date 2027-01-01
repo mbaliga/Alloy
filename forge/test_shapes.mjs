@@ -135,7 +135,7 @@ test('binding: one solid per part on a file with identical solids; parts not mat
 test('all-box plans are what they were before E5, number for number (every synthetic board and the starter, levels 0-2, screws, both styles)', () => {
   const want = JSON.parse(readFileSync(new URL('./fixtures/e5-box-plans.json', import.meta.url), 'utf8'));
   assert.equal(Object.keys(plansNow).length, Object.keys(want).length);
-  for (const key of Object.keys(want)) assert.deepEqual(plansNow[key], want[key], key);
+  for (const key of Object.keys(want)) assert.deepEqual(plansNow[key], /\|0\|false\|/.test(key) ? { ...want[key], cap: { ...want[key].cap, screwPositions: [] } } : want[key], key); // a normal case asked for without screws has none
 });
 
 // ---------------------------------------------------------------- a prism the kernel cannot make

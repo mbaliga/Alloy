@@ -75,7 +75,7 @@ test('describeHit: a body face reads name, size, area, facing, thickness, edge d
   assert.equal(row('Face size'), '40.0 mm x 30.0 mm'); assert.equal(row('Face area'), '1200 mm²'); assert.equal(row('Faces'), 'the top side (+Z)');
   assert.equal(row('Material thickness here'), '10.0 mm'); assert.equal(row('Size'), '40.0 mm long x 30.0 mm high x 10.0 mm wide');
   assert.match(row('Length to nearest edge'), /^5\.0 mm \(low X end\)$/); assert.equal(row('Volume'), '12.0 cm³');
-  assert.match(row('Mass (estimate)'), /^14\.9 g at 1\.24 g\/cm³$/); assert.match(row('As drawn in this top view'), /40\.0 mm across x 30\.0 mm up/);
+  assert.match(row('Mass (estimate)'), /^14\.9 g at 1\.24 g\/cm³, assumed$/); assert.match(row('As drawn in this top view'), /40\.0 mm across x 30\.0 mm up/);
   assert.equal(row('Point'), 'X 5.0, Y 15.0, Z 10.0 mm'); assert.ok(r.hl.tris.length === 18 && r.hl.box);
   for (const [, v] of r.rows.filter((x) => /\d/.test(x[1]))) assert.match(v, /mm|g|cm/, 'every row carries its unit: ' + v);
   assert.ok(!r.rows.some((x) => /^(?:pcbL|clr|wall)$/.test(x[0])), 'no raw variable names');

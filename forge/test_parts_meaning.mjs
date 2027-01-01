@@ -42,7 +42,7 @@ const ops = (P, list, actor) => applyOps(P, list, actor ? { actor } : {}).projec
 const check = async (P) => { const b = await client.build(P); try { return await b.check({}); } finally { b.dispose(); } };
 const rowOf = (sc, re) => sc.checks.find((c) => re.test(c.label));
 const rowsOf = (sc, re) => sc.checks.filter((c) => re.test(c.label));
-const failing = (sc) => sc.checks.filter((c) => !c.pass).map((c) => `${c.label}: ${c.detail}`);
+const failing = (sc) => sc.checks.filter((c) => !c.pass && c.severity !== 'advisory').map((c) => `${c.label}: ${c.detail}`);
 const OPENING = /^USB-C receptacle J1: opening passes the plug/, PATH = /^USB-C receptacle J1: plug path clear/;
 const TRAVEL = /^button over SW1: presses the switch/, CAPTIVE = /^button over SW1: free in its hole and held captive/;
 const PIPE = /^light pipe over LED1:/, PRINTS = /^text "[^"]+": prints/, FLAT = /^text "[^"]+": flat on the/;
@@ -256,15 +256,15 @@ test('break (features): too little proud fails travel, a far light pipe fails, t
 test('break (features): no flange fails "held captive", no clearance fails "free", text off the face fails "flat"', async () => {
   const sc = await check(ops(designed(), [{ op: 'add_button', part: 'SW1', flange: '0' }, { op: 'add_text', text: 'ACME', face: '+y', at: [0, 30, 0] }]));
   assert.equal(rowOf(sc, CAPTIVE).pass, false); assert.match(rowOf(sc, CAPTIVE).detail, /needs a flange/);
-  assert.equal(rowOf(sc, FLAT).pass, false); assert.match(rowOf(sc, FLAT).detail, /off the face/);
+  assert.equal(rowOf(sc, FLAT).pass, false); assert.match(rowOf(sc, FLAT).detail, /off the face|the face under the label varies by/);
   const sc2 = await check(ops(designed(), [{ op: 'add_button', part: 'SW1' }, { op: 'update_feature', id: 'Button SW1', set: { clearance: '0' } }]));
   assert.equal(rowOf(sc2, CAPTIVE).pass, false); assert.match(rowOf(sc2, CAPTIVE).detail, /fused/);
 });
 
 test('break (switch, LED): a tagged switch with no cap and a tagged LED with no pipe under a closed top fail', async () => {
-  // CR-1 merge: an LED sticks out by default (device roles), with a window over it; set to Inside, the top closes over it as on a plain board
-  const closed = ops(designed(), [{ op: 'set_part_role', part: 'LED1', role: 'inside' }, { op: 'design_enclosure', asset: 'a1' }]);
-  assert.ok(!closed.pcb.cutouts.some((c) => c.name === 'port: LED1'), 'the top is closed over LED1');
+  // an LED and a switch stick out by default (device roles), each with an opening over it; set to Inside, the top closes over them as on a plain board
+  const closed = ops(designed(), [...['LED1', 'SW1'].map((part) => ({ op: 'set_part_role', part, role: 'inside' })), { op: 'design_enclosure', asset: 'a1' }]);
+  assert.ok(!closed.pcb.cutouts.some((c) => /LED1|SW1/.test(c.name)), 'the top is closed over both');
   const sc = await check(ops(closed, [{ op: 'set_part_type', part: 'SW1', type: 'tact-6x6' }, { op: 'set_part_type', part: 'LED1', type: 'led-3mm' }]));
   assert.equal(rowOf(sc, /SW1: can be pressed/).pass, false); assert.match(rowOf(sc, /SW1: can be pressed/).detail, /add a button/);
   assert.equal(rowOf(sc, /LED1: visible from outside/).pass, false);

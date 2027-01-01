@@ -10,6 +10,7 @@ What each device can and cannot do, with sources, is in [docs/APPS.md](../../doc
 | `src/offline.js`, `src/offline-words.js` | The state of the offline copy and of updates, and the words for it, for the install state and for where the work is kept. |
 | `src/install.js` | Whether this window can be installed: the browser's own prompt, steps to show, or neither. |
 | `src/keep.js` | The person's project in IndexedDB, with errors reported; and a guard for a project that keeps closing the app. |
+| `src/tabs.js` | Two tabs of one app: the one that is behind asks before it saves over the other. |
 | `src/save-file.js` | Saves a file: the share sheet inside an iPhone or iPad app, a download everywhere else. |
 | `src/platform.js` | Which device this is, and `openFilePickers()`, without which iOS greys out `.step` and `.stl`. |
 | `src/back.js` | The Android back button closes an open sheet before it leaves the app. |

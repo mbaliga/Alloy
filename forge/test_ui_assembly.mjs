@@ -165,6 +165,16 @@ await page.evaluate((id) => { const p = JSON.parse(localStorage.getItem('af.proj
 await page.reload(); await page.waitForSelector('#asm-reimport', { timeout: 30000 });
 assert.match(await page.textContent('#p-layers .asmmiss'), /No preview/);
 assert.equal(await page.locator('#p-layers .asmrow').count(), 4, 'tags survive');
+// right after a reload undo is empty: importing over the design still asks, and Cancel leaves it as it was. Reading the same board again for its preview does not ask
+{
+  const saved = () => page.evaluate(() => JSON.stringify(window.__af.S.project)), before = await saved(); assert.equal(await page.evaluate(() => window.__af.S.undo.length), 0);
+  await page.evaluate(() => { window.__af.S.asmPending = true; }); await page.setInputFiles('#file', { name: 'other-board.step', mimeType: 'application/step', buffer: step });
+  await page.waitForSelector('dialog.confirm[open]', { timeout: 10000 }); assert.match(await page.textContent('dialog.confirm'), /other-board\.step/);
+  await page.click('dialog.confirm [data-act=cancel]'); await page.waitForTimeout(300); assert.equal(await saved(), before, 'Cancel keeps the design');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#asm-reimport')]); await chooser.setFiles({ name: FILE, mimeType: 'application/step', buffer: step });
+  await page.waitForFunction(() => window.__af.view.asmInfo().length === 1, null, { timeout: 30000 }); assert.equal(await page.locator('dialog.confirm').count(), 0, 'the same board again: nothing is replaced, nothing is asked');
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.__af.S.project.assets)), [id], 'the design keeps its board');
+}
 
 // performance: 200 parts, ~500k triangles (generated here: grid blocks). One fill and one line draw call, and hover / tag / pick are
 // writes into a vertex range or a box test, not a rebuild. Bounds are generous (software GL on CI); the numbers are printed.
@@ -196,8 +206,8 @@ await page.close();
 
 // ───── phone
 const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
-page = await open(phone);
-await page.evaluate(() => { localStorage.clear(); window.__af.commit({ ...window.__af.S.project, features: [], bodies: {} }); });
+page = await open(phone); // a new browser context: nothing is stored yet, and clearing the store would take this tab's own mark on its project with it (packages/pwa/src/tabs.js)
+await page.evaluate(() => { window.__af.commit({ ...window.__af.S.project, features: [], bodies: {} }); });
 await importAsm(page);
 // round 15 Q7/Q10: on a phone the import does not open the Layers sheet (the model fills the view); the reply card's Parts chip opens it
 const openParts = async (page) => {
@@ -221,6 +231,7 @@ assert.ok(same((await info(page)).colors[3].slice(0, 3), hex('#8ff0c4')), 'a tap
 // the Layers sheet opened from the Parts chip never blocks the prompt: import, open it, type, send, without touching the sheet
 {
   await page.close(); page = await open(phone);
+  await page.evaluate(() => { window.__af.commit({ ...window.__af.S.project, features: [], bodies: {}, assets: {} }); }); // nothing to lose, so the import does not ask
   await importAsm(page); await openParts(page);
   const probe = (sel) => page.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { rect: [r.left, r.top, r.right, r.bottom].map(Math.round), hit: e ? (e.id || e.className || e.tagName) + ' in ' + (e.closest('#left') ? 'left' : '-') : null, ok: !!(e && (e === document.querySelector(s) || document.querySelector(s).contains(e))) }; }, sel);
   for (const sel of ['#ask', '#send']) assert.ok((await probe(sel)).ok, sel + ' is not covered by the open sheet: ' + JSON.stringify(await probe(sel)));
@@ -230,6 +241,33 @@ assert.ok(same((await info(page)).colors[3].slice(0, 3), hex('#8ff0c4')), 'a tap
 }
 if (shots) await page.screenshot({ path: path.join(shots, 'assembly-phone.png') });
 await page.close();
+
+// a file always holds the shape on the page: an export pressed right after a change waits for that change to be built
+{
+  const c = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true }), pg = await open(c); await pg.waitForFunction(() => window.__af.S.result?.bodies.length > 1);
+  const [dl] = await Promise.all([pg.waitForEvent('download', { timeout: 60000 }), pg.evaluate(() => { const A = window.__af, P = JSON.parse(JSON.stringify(A.S.project)); P.params.find((x) => x.name === 'pcbL').expr = '90'; A.commit(P); document.querySelector('#exp').click(); [...document.querySelectorAll('#expm .mi')].find((b) => /^STL \(all/.test(b.textContent)).click(); })]);
+  const stl = fs.readFileSync(await dl.path()); let lo = 1e9, hi = -1e9; for (let t = 0; t < stl.readUInt32LE(80); t++) for (let v = 0; v < 3; v++) { const x = stl.readFloatLE(84 + t * 50 + 12 + v * 12); lo = Math.min(lo, x); hi = Math.max(hi, x); }
+  assert.ok(hi - lo > 94, `the new length is in the file: ${hi - lo}`);
+  // a project that makes room for another is under Recent projects, also after a reload, and comes back in exchange for the one open then
+  await pg.evaluate(() => { const A = window.__af; A.commit({ ...A.S.project, name: 'Lamp' }); }); await pg.waitForTimeout(400); await pg.click('#new'); await pg.waitForSelector('dialog.confirm[open]'); assert.match(await pg.textContent('dialog.confirm'), /put away.*Lamp.*Recent projects/s); await pg.click('dialog.confirm [data-act=confirm]');
+  await pg.waitForFunction(() => !window.__af.S.project.features.length); await pg.waitForSelector('#sc-recent:not([hidden])'); await pg.reload(); await pg.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
+  await pg.click('#imp'); await pg.click('#imp-recent'); await pg.waitForSelector('#projdlg .opt'); if (shots) await pg.screenshot({ path: path.join(shots, 'recent-projects.png') }); assert.match(await pg.textContent('#projdlg .opt'), /Lamp.*step/s); await pg.click('#projdlg .opt');
+  await pg.waitForFunction(() => window.__af.S.project.name === 'Lamp' && window.__af.S.project.features.length > 0); await pg.waitForFunction(async () => { document.querySelector('#imp-recent').click(); await new Promise((r) => setTimeout(r, 200)); return /comes here when/.test(document.querySelector('#projdlg')?.textContent || ''); }, null, { timeout: 10000, polling: 500 });
+  await pg.click('#projdlg .dact .btn'); await pg.waitForSelector('#projdlg', { state: 'detached' });
+  // a second tab: opening it says nothing; the tab that is behind asks before it saves, and both copies are kept
+  const two = await open(c); await two.waitForFunction(() => window.__af.S.project.name === 'Lamp'); await two.waitForTimeout(500); assert.equal(await pg.$('[data-act=tab-newer]'), null, 'opening a second tab is not a change');
+  await two.evaluate(() => { const A = window.__af; A.commit({ ...A.S.project, name: 'Lamp, second tab' }); }); await pg.waitForSelector('[data-act=tab-keep]', { timeout: 20000 });
+  if (shots) await pg.screenshot({ path: path.join(shots, 'two-tabs.png') });
+  await pg.click('[data-act=tab-keep]'); await pg.waitForFunction(() => JSON.parse(localStorage.getItem('af.project')).name === 'Lamp');
+  await two.waitForSelector('[data-act=tab-newer]', { timeout: 20000 }); await Promise.all([two.waitForNavigation(), two.click('[data-act=tab-newer]')]); await two.waitForFunction(() => document.body.classList.contains('ready') && window.__af.S.project.name === 'Lamp');
+  await two.click('#imp'); await two.click('#imp-recent'); await two.waitForSelector('#projdlg .opt'); assert.match(await two.textContent('#projdlg'), /Lamp, second tab/); await two.close();
+  // a key stays with its provider, and a reply is announced
+  await pg.click('#gear'); await pg.waitForSelector('#settings[open]'); await pg.selectOption('#s-provider', 'anthropic'); await pg.fill('#s-key', 'k-one'); await pg.selectOption('#s-provider', 'openai'); assert.equal(await pg.inputValue('#s-key'), '');
+  await pg.selectOption('#s-provider', 'anthropic'); assert.equal(await pg.inputValue('#s-key'), 'k-one'); await pg.fill('#s-key', ''); await pg.selectOption('#s-provider', 'rules'); await pg.click('#sclose');
+  await pg.fill('#ask', 'how big is the case?'); await pg.press('#ask', 'Enter'); await pg.waitForSelector('#reply:not([hidden])');
+  assert.equal(await pg.evaluate(() => { const l = document.querySelector('#reply-live'); return !!l && l.getAttribute('aria-live') === 'polite' && l.textContent.length > 0; }), true, 'a screen reader hears the reply');
+  await c.close();
+}
 
 await browser.close(); srv.close();
 assert.deepEqual(errors, [], 'no page errors');

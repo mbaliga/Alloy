@@ -1,7 +1,7 @@
 // Builds a package's main.js from the shared voxel core and the package's own source, because a package Worker loads ONE file:
 //   node tools/bundle-ext.mjs            writes examples/ext/<package>/main.js for every entry of TARGETS   (npm run build:ext)
 //   node tools/bundle-ext.mjs --check    exits 1 if a committed main.js is stale (run by test_thermal3d.mjs and test_structural.mjs)
-// The core files have no imports between them; `export ` is stripped so everything lands in the package function's scope.
+// The voxel core files have no imports between them; `export ` is stripped so everything lands in the package function's scope.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,11 +10,12 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CORE = ['correlations.js', 'grid.js', 'cg.js', 'gpu.js'];
 const CORE_STRUCTURAL = ['grid.js', 'cg.js', 'elastic.js', 'gpu-elastic.js'];
 const CORE_AIRFLOW = ['grid.js', 'lbm.js', 'gpu-lbm.js'];
-const strip = (s) => s.replace(/^export (async function|function\*|function|const|let|class)/gm, '$1');
+const strip = (s) => s.replace(/^import \{[^}]*\} from '\.\/[\w-]+\.js';\n/gm, '').replace(/^export (async function|function\*|function|const|let|class)/gm, '$1'); // a file from the same folder is bundled before the one that imports it
 
 // Files outside voxel-core that a package bundles: shared by the Runner server and the Forge client (one parser for both sides).
 const VENT_SHARED = ['analysis/shared/vent-account.js'];
 const USE_SHARED = ['../packages/core/analysis/shared/use-profile.js']; // the heat use profile: validation words and the lumped transient, shared by Heat and Heat 3D
+const NAME_SHARED = ['analysis/shared/names.js'];
 const RUNNER_SHARED = ['../runner/src/lib/stl.js', '../runner/src/lib/vtu.js'];
 
 export const TARGETS = {
@@ -22,14 +23,14 @@ export const TARGETS = {
   'structural': { src: 'analysis/structural/package-main.js', out: 'examples/ext/structural/main.js', core: CORE_STRUCTURAL },
   'airflow': { src: 'analysis/airflow/package-main.js', out: 'examples/ext/airflow/main.js', core: CORE_AIRFLOW, extra: VENT_SHARED },
   'thermal-estimate': { src: 'analysis/thermal-estimate/package-main.js', out: 'examples/ext/thermal-estimate/main.js', core: [], extra: [...VENT_SHARED, ...USE_SHARED] },
-  'print-cost': { src: 'analysis/print-cost/package-main.js', out: 'examples/ext/print-cost/main.js', core: [], extra: ['analysis/shared/print-orient.js'] },
+  'print-cost': { src: 'analysis/print-cost/package-main.js', out: 'examples/ext/print-cost/main.js', core: [], extra: ['../packages/core/src/sides.js', '../packages/core/src/print-orient.js', 'analysis/shared/print-orient.js'] },
   'runner': { src: 'analysis/runner/package-main.js', out: 'examples/ext/runner/main.js', core: [], extra: RUNNER_SHARED },
   // A6b: the joint model of the A6a package (everything above its end-of-library marker) plus the fatigue code
-  'fatigue': { src: 'analysis/fatigue/package-main.js', out: 'examples/ext/fatigue/main.js', core: [], lib: 'examples/ext/joint-creep/main.js' },
+  'fatigue': { src: 'analysis/fatigue/package-main.js', out: 'examples/ext/fatigue/main.js', core: [], lib: 'examples/ext/joint-creep/main.js', extra: NAME_SHARED },
   // A6c: the voxel core with the eigen solver, the model of the Structural package (everything above its end-of-model marker) plus the modal code
-  'modal': { src: 'analysis/modal/package-main.js', out: 'examples/ext/modal/main.js', core: [...CORE_STRUCTURAL, 'modal.js'], lib: 'analysis/structural/package-main.js', libMark: '// @@A3-END-OF-MODEL' },
+  'modal': { src: 'analysis/modal/package-main.js', out: 'examples/ext/modal/main.js', core: [...CORE_STRUCTURAL, 'modal.js'], lib: 'analysis/structural/package-main.js', libMark: '// @@A3-END-OF-MODEL', extra: NAME_SHARED },
   // A6d: the same voxel core and A3 model, plus the library part of the modal package (everything above its end-of-library marker: assembly, cradles, multilevel LOBPCG, solveModes), plus the shock code
-  'shock': { src: 'analysis/shock/package-main.js', out: 'examples/ext/shock/main.js', core: [...CORE_STRUCTURAL, 'modal.js'], lib: 'analysis/structural/package-main.js', libMark: '// @@A3-END-OF-MODEL', lib2: 'analysis/modal/package-main.js', lib2Mark: '// @@A6C-END-OF-LIBRARY' },
+  'shock': { src: 'analysis/shock/package-main.js', out: 'examples/ext/shock/main.js', core: [...CORE_STRUCTURAL, 'modal.js'], lib: 'analysis/structural/package-main.js', libMark: '// @@A3-END-OF-MODEL', lib2: 'analysis/modal/package-main.js', lib2Mark: '// @@A6C-END-OF-LIBRARY', extra: NAME_SHARED },
 };
 const A6A_MARK = '// @@A6A-END-OF-LIBRARY';
 

@@ -7,16 +7,34 @@
 // `assumed` is { kind: 'power', watts, heatId } when the board power is a guess (the UI offers "Assuming 1.0 W: change").
 // `other` is the latest result of the sibling heat analysis on the same design, { id, result }, to say when the two disagree.
 
-const BY_ID = { 'thermal-estimate': 'heat', 'thermal-3d': 'heat3d', airflow: 'airflow', structural: 'strength', fatigue: 'fatigue', 'print-cost': 'cost', 'joint-creep': 'joints', modal: 'modes', shock: 'shock' };
+import { fromModel, sideWord } from '../../../packages/core/src/sides.js';
+import { unusedText } from './result.js';
+import { rowLabel, fmtWatts } from '../../../packages/core/src/labels.js';
+
+const BY_ID = { 'thermal-estimate': 'heat', 'thermal-3d': 'heat3d', airflow: 'airflow', structural: 'strength', fatigue: 'fatigue', modal: 'modes', shock: 'shock', 'joint-creep': 'joints', 'print-cost': 'cost' };
 export const analysisKind = (idOrExt) => { const s = String(idOrExt || ''); const k = s.split('/').pop().split('.').pop(); return BY_ID[s] || BY_ID[k] || BY_ID[s.split('/').pop()] || null; };
 
 const rowOf = (r, m) => { const x = ((r && r.summary) || []).find((s) => s.metric === m); return x && Number.isFinite(x.value) ? x.value : null; };
+const midText = (s) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s); // a label inside a sentence
 const deg = (v) => `${Math.round(v)} °C`;
 const durText = (s) => (s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${+(s / 60).toFixed(s < 600 ? 1 : 0)} min` : s < 2 * 86400 ? `${+(s / 3600).toFixed(1)} h` : `${+(s / 86400).toFixed(1)} days`);
 const sig = (v, n = 2) => (Math.abs(v) >= 100 ? String(Math.round(v)) : String(+v.toPrecision(n)));
 // Stated uncertainty of each heat model, in K: Heat is a lumped estimate, Heat 3D follows the real walls.
 export const HEAT_UNCERTAINTY_K = 2, HEAT3D_UNCERTAINTY_K = 1.5;
+// Heat gives one temperature per wall. On the comparison cases (analysis-validation/cases, enclosures 1 to 3) the warmest spot Heat 3D finds outside is up to
+// 2.1 times as far above the room as Heat's warmest wall, so Heat alone passes the outside only when that spot would pass too.
+export const HEAT_SPOT = 2.2;
 const lim = (limits, id, d) => (limits && Number.isFinite(limits[id]) ? limits[id] : d);
+
+// A set load, mount, heat source or joint that took no part in the run (result.unused): the numbers answer another question than the one that was set. Whatever they
+// say, the sentence is then "cannot say", except that a design which already fails without it still fails.
+const CANNOT = { heat: 'Cannot say whether it stays cool enough.', strength: 'Strength: cannot say whether it holds.', fatigue: 'Cannot say how long it lasts.', airflow: 'Cannot judge the air inside.', other: 'Cannot judge this design.' };
+function leftOut(what, v, r) {
+  const out = unusedText(r); if (!out || v.level === 'invalid') return v;
+  const n = r.unused.length, fix = `Set ${n === 1 ? 'it' : 'them'} again under Analyze > Conditions${r.unused.some((u) => u.kind === 'joint') ? ' or Joints' : ''}, then run it again.`;
+  if (v.level === 'bad') return { ...v, text: `${v.text} This run left out ${out}.` };
+  return { ...v, level: 'warn', headline: CANNOT[what], text: `${CANNOT[what]} This run left out ${out}. ${fix}` };
+}
 
 /** The assumed board power, when the heat on the board was a guess (conditions.heat[].assumed). */
 export function assumedPower(setup) {
@@ -25,12 +43,13 @@ export function assumedPower(setup) {
   return { kind: 'power', watts: heat.reduce((t, h) => t + h.power_W, 0), heatId: heat[0].id, ...(heat[0].basis ? { basis: heat[0].basis } : {}) };
 }
 /** Why the board power is a guess, from the heat item's basis: an imported file carries none; a template's demo board has none of its own. */
-export const powerWhy = (basis) => (basis === 'file' ? 'the imported file has no power information' : basis === 'template' ? "the template's board power is assumed" : 'nothing sets the board power');
-const assumedText = (a) => (a ? ` Assuming ${a.watts.toFixed(1)} W of board heat (${powerWhy(a.basis)}).` : '');
+export const powerWhy = (basis) => (basis === 'file' ? 'the imported file has no power information' : basis === 'board' ? 'a typical figure for this board' : basis === 'template' ? "the template's board power is assumed" : 'nothing sets the board power');
+const assumedText = (a) => (a ? ` Assuming ${fmtWatts(a.watts)} W of board heat (${powerWhy(a.basis)}).` : '');
 
 const HEAT_LABEL = { heat: 'Heat (estimate)', heat3d: 'Heat 3D' };
 /** One heat analysis read on its own numbers: its own hottest part, its own outside, its own model margin. */
-function heatOwn(kind, { result: r, setup, limits }) {
+function heatOwn(kind, o) { return leftOut('heat', heatRead(kind, o), o.result); }
+function heatRead(kind, { result: r, setup, limits }) {
   const est = kind === 'heat', total = rowOf(r, 'total_heat'), assumed = assumedPower(setup);
   const hotId = est ? 'max-component-temp' : 'max-temp', hotKey = est ? 'max_component_temp' : 'max_temp';
   const hot = rowOf(r, hotKey) ?? rowOf(r, 'max_component_temp'), out = rowOf(r, 'max_outer_surface_temp'), board = est ? rowOf(r, 'board_temp') : null;
@@ -57,8 +76,12 @@ function heatOwn(kind, { result: r, setup, limits }) {
   else if (outOver) { text = `${parts.join(' and ')}: the outside is too hot to hold comfortably. It needs more surface, a heat path out, or less power.`; level = 'bad'; }
   else if (hotS === 'close' || outS === 'close') {
     const bits = [hotS === 'close' ? `the part ${num(hot)} of ${num(hotLim)} °C` : null, outS === 'close' ? `the outside ${num(out)} of ${num(outLim)} °C` : null].filter(Boolean).join(', ');
-    text = `${parts.join(' and ')}: close to the limit (${bits}). That is inside the model's own margin of about ${unc} K, so it is not a clear pass; a little less power or a bit more venting would make it safe.`; level = 'warn';
-  } else { text = `${parts.join(' and ')}: looks fine.`; level = 'ok'; }
+    text = `${parts.join(' and ')}: close to the limit (${bits}). That is inside the model's own margin of about ${unc} K, so it is not a clear pass; a little less power or a bit more venting would bring it clear of the limit.`; level = 'warn';
+  } else {
+    const room = setup && setup.conditions && setup.conditions.ambient && setup.conditions.ambient.temperature_K, amb = (Number.isFinite(room) ? room : 298.15) - 273.15, spot = est && out !== null ? amb + HEAT_SPOT * (out - amb) : null;
+    if (spot !== null && spot > outLim - unc) { text = `${parts.join(' and ')}: fine inside. The outside is not settled: this estimate has one temperature per wall, and a warm spot can reach about ${deg(spot)}. Run Heat 3D before you call it safe to touch.`; level = 'info'; }
+    else { text = `${parts.join(' and ')}: looks fine.`; level = 'ok'; }
+  }
   if (use) {
     const bound = contHot !== null ? ` Left running it would reach ${deg(contHot)}${contOut !== null ? ` inside and ${deg(contOut)} outside` : ''}.` : '';
     const cool = once && Number.isFinite(use.cool_s) ? ` It is within 2 K of the room again after ${durText(use.cool_s)}.` : use.kind === 'periodic' && use.settled && Number.isFinite(use.settle_s) ? ` It settles into this after about ${durText(use.settle_s)}.` : use.kind === 'periodic' && use.settled === false ? ' It had not settled in the time simulated, so the peak may still rise.' : '';
@@ -139,8 +162,9 @@ function airflowVerdict(o) {
 }
 
 /** Where a point is on a body, in words a person would use: "at the top", "at the right end". `bb` is { min:[x,y,z], max:[x,y,z] } of the design. */
-function placeWords(where, bb) {
-  if (!where || !bb || !bb.min || !bb.max) return '';
+function placeWords(where0, bb0, frame = 'part') {
+  if (!where0 || !bb0 || !bb0.min || !bb0.max) return '';
+  const where = fromModel(where0, frame), bb = { min: fromModel(bb0.min, frame), max: fromModel(bb0.max, frame) }; // a case stands with y up (sides.js)
   const names = [['left', 'right'], ['front', 'back'], ['bottom', 'top']];
   const t = [0, 1, 2].map((k) => { const size = bb.max[k] - bb.min[k]; return size > 0 ? (where[k] - bb.min[k]) / size - 0.5 : 0; });
   const k = t.reduce((m, v, i) => (Math.abs(v) > Math.abs(t[m]) ? i : m), 0);
@@ -148,30 +172,28 @@ function placeWords(where, bb) {
   return k === 2 ? `at the ${names[2][t[k] > 0 ? 1 : 0]}` : `at the ${names[k][t[k] > 0 ? 1 : 0]} end`;
 }
 
-/** What the case lands on when it falls along `dir` ("-z"): its flat side (the shortest way through it), a long edge or its end. '' when the size is not known; without a direction, the flat side (the preset's own default). */
-function landsOn(dir, bb) {
-  const k = dir ? 'xyz'.indexOf(String(dir).slice(-1)) : -1; if (k < 0) return ' onto its flat side'; if (!bb || !bb.min || !bb.max) return '';
-  const size = [0, 1, 2].map((i) => bb.max[i] - bb.min[i]), thinner = size.filter((v) => v < size[k] * 0.95).length;
-  return thinner === 0 ? ' onto its flat side' : thinner === 1 ? ' onto a long edge' : ' onto its end';
-}
-
-function strengthVerdict({ result: r, setup, settings, limits, bbox }) {
+function strengthVerdict({ result: r, setup, settings, limits, bbox, frame }) {
   const vm = rowOf(r, 'max_von_mises'), sf = rowOf(r, 'min_safety_factor'), notes = [];
   if (r.invalid) return { level: 'invalid', headline: r.invalid, text: r.invalid, notes, assumed: null };
   if (vm === null) return { level: 'info', headline: 'Strength: no stress in this result.', text: 'Strength: no stress in this result.', notes, assumed: null };
   const preset = settings && settings.preset, dropM = +((settings && settings.drop_m) || 1);
-  const event = preset === 'drop' ? `a ${dropM} m drop${landsOn(settings.preset_dir, bbox)}` : preset === 'recoil' ? 'the recoil load' : 'the loads you set';
+  const lands = sideWord((settings && settings.preset_dir) || '-z', frame), event = preset === 'drop' ? `a ${dropM} m drop onto its ${lands}${/top|bottom/.test(lands) ? '' : ' side'}` : preset === 'recoil' ? 'the recoil load' : 'the loads you set';
   const yields = ((setup && setup.bodies) || []).map((b) => b.material && b.material.props && (b.material.props.yield_strength || b.material.props.tensile_strength)).filter((v) => v > 0);
   const Y = yields.length ? Math.min(...yields) / 1e6 : null, sfLim = lim(limits, 'min-safety-factor', 2);
   const peakAt = r.summary && ((r.summary.find((s) => s.metric === 'min_safety_factor') || {}).where || (r.summary.find((s) => s.metric === 'max_von_mises') || {}).where);
-  const place = placeWords(peakAt, bbox);
+  const place = placeWords(peakAt, bbox, frame);
   let level = 'ok', text;
-  if (sf !== null && sf < 1) { level = 'bad'; text = `Strength: at risk. It would likely break in ${event}${place ? `, ${place}` : ''} (safety factor ${sig(sf, 2)}, needs at least ${sfLim}).`; }
-  else if (sf !== null && sf < sfLim) { level = 'warn'; text = `Strength: at risk${place ? ` ${place}` : ''}. It may crack or deform in ${event}: the margin is thin (safety factor ${sig(sf, 2)}, wanted at least ${sfLim}).`; }
+  if (sf === null) {
+    const who = r.noStrength && r.noStrength.length ? r.noStrength.join(', ') : 'a body';
+    return { level: 'warn', label: 'Strength', headline: 'Strength: cannot say whether it holds.', text: `Strength: cannot say whether it holds. The material of ${who} has no strength. Add its yield or tensile strength under Materials and run it again.`, tip: `Peak stress ${sig(vm)} MPa. Compare it with the strength in the material's data sheet.`, notes, assumed: null };
+  }
+  if (sf < 1) { level = 'bad'; text = `Strength: at risk. It would likely break in ${event}${place ? `, ${place}` : ''} (safety factor ${sig(sf, 2)}, needs at least ${sfLim}).`; }
+  else if (sf < sfLim) { level = 'warn'; text = `Strength: at risk${place ? ` ${place}` : ''}. It may crack or deform in ${event}: the margin is thin (safety factor ${sig(sf, 2)}, wanted at least ${sfLim}).`; }
   else {
-    const wide = sf === null || sf >= 5 * sfLim, margin = wide ? 'a wide margin' : sf >= 2.5 * sfLim ? 'a good margin' : 'a small margin';
-    text = `Strength: it survives ${event} with ${margin}${wide ? '' : ` (safety factor ${sig(sf, 2)})`}.`;
-    if (!wide && sf < 2.5 * sfLim) level = 'ok';
+    const wide = sf >= 5 * sfLim, margin = wide ? 'a wide margin' : sf >= 2.5 * sfLim ? 'a good margin' : 'a small margin';
+    // a drop is a steady push here: a wide margin compares designs, and says nothing about a real landing
+    if (preset === 'drop') { level = 'info'; text = `Strength: the plastic takes ${sf >= 99 ? 'over 99' : sig(sf, 2)} times the stress worked out for ${event}. That is a steady push on the whole side, so it does not show that it survives a real drop.`; }
+    else text = `Strength: it holds under ${event} with ${margin}${wide ? '' : ` (safety factor ${sig(sf, 2)})`}, by this estimate.`;
   }
   const peak = rowOf(r, 'peak_on_boundary') === 1 ? ' The peak sits on a voxel edge, so it may be overstated.' : '';
   const flat = preset === 'drop' ? ' A flat landing is the gentlest case. Corner and edge hits are harder and not modelled.' : '';
@@ -194,51 +216,53 @@ function fatigueVerdict({ result: r }) {
     const w = risks[0], what = `${w.mechanism.replace(/_/g, ' ')}${w.body ? ' in ' + w.body : ''}`;
     if (w.severity === 'high') { level = 'bad'; head = `At risk: ${what}, margin ${sig(w.margin, 2)} (below 1 is a failure).`; }
     else if (w.severity === 'medium') { level = 'warn'; head = `At risk: ${what}, a thin margin of ${sig(w.margin, 2)}.`; }
-    else { level = 'ok'; head = `Likely to last the target life${target !== null ? ` of ${sig(target)} years` : ''} (smallest margin ${w.margin >= 1000 ? 'over 1000' : sig(w.margin, 2)}, ${what}).`; }
+    else { level = 'ok'; head = `Likely to last the target life${target !== null ? ` of ${sig(target)} years` : ''} (smallest margin ${w.margin >= 1000 ? 'over 1000' : sig(w.margin, 2)}, ${what}), by this estimate.`; }
   }
   return { level, label: 'Fatigue', headline: head, text: `${head}${conf}${tail ? ' ' + tail + '.' : ''}`, notes, assumed: null };
 }
 
-const RANK = { high: 3, medium: 2, low: 1, info: 0 };
-/** The flags that say something about the design, worst first, and the ones that say data is missing. */
-function risksAndGaps(r) {
-  const flags = r.flags || [];
-  return { risks: flags.filter((f) => f.mechanism !== 'data_gap').sort((a, b) => (RANK[b.severity] || 0) - (RANK[a.severity] || 0) || (a.margin ?? Infinity) - (b.margin ?? Infinity)), gaps: flags.filter((f) => f.mechanism === 'data_gap') };
-}
-const said = (label, level, text) => ({ level, label, headline: text, text, notes: [], assumed: null });
+const worstFlag = (r, ok = () => true) => (r.flags || []).filter((f) => f.mechanism !== 'data_gap' && Number.isFinite(f.margin) && ok(f)).sort((a, b) => a.margin - b.margin)[0] || null, gapOf = (r) => (r.flags || []).find((f) => f.mechanism === 'data_gap' && f.why) || null;
+const sentence = (t) => `${String(t).trim().replace(/\.$/, '')}.`, riskLevel = (f) => (f.severity === 'high' ? 'bad' : f.severity === 'medium' ? 'warn' : null), times = (m) => (m >= 1000 ? 'over 1000' : sig(m, 2));
 
-/** Do the screws still hold at the end of the product's life, and is anything else about them at risk. */
-function jointsVerdict({ result: r }) {
-  const { risks, gaps } = risksAndGaps(r), end = '.preload_end_of_life_min';
-  const joints = (r.summary || []).filter((x) => x.metric.endsWith(end) && Number.isFinite(x.value)).map((x) => { const id = x.metric.slice(0, -end.length); return { id, left: x.value, need: rowOf(r, `${id}.required_clamp`) }; });
-  if (!joints.length) return said('Joints', 'warn', /^joints:none/.test((gaps[0] || {}).id || '') ? 'No screws to check yet. Add a joint below, then run this again.' : 'Not enough data to say whether the screws hold.');
-  const short = joints.filter((j) => j.need !== null && j.left < j.need).sort((a, b) => a.left / a.need - b.left / b.need);
-  if (short.length) { const w = short[0], more = short.length - 1; return said('Joints', 'bad', `At risk: ${w.id} ${w.left > 0 ? `keeps about ${sig(w.left)} N of its grip` : 'loses all its grip'} by the end of its life and needs ${sig(w.need)} N${more ? `, and ${more} more joint${more > 1 ? 's fall' : ' falls'} short` : ''}.`); }
-  const keeps = joints.length === 1 ? 'The joint keeps the grip it needs' : `${joints.length === 2 ? 'Both' : `All ${joints.length}`} joints keep the grip they need`, w = risks.find((f) => f.severity === 'high' || f.severity === 'medium');
-  if (w) return said('Joints', w.severity === 'high' ? 'bad' : 'warn', `${keeps}, but look at this: ${w.why}`);
-  return said('Joints', gaps.some((f) => f.severity === 'medium' || f.severity === 'high') ? 'info' : 'ok', `${keeps} to the end of its life.`);
-}
-
-/** The lowest frequency the case rings at, and whether anything it meets comes near it. */
+// A stress made of the shapes that were found holds nothing of the rest: when those move less than 80 % of the case, a large margin says nothing.
+const MOVED = 0.8, movesLittle = (x) => `The shapes found move only ${x < 0.01 ? 'under 1' : Math.round(x * 100)} % of the case, so the real stress is higher than the one shown.`;
+/** Vibration modes: where the case rings, and whether the vibration that was set can build up in it. */
 function modesVerdict({ result: r }) {
-  const f = rowOf(r, 'lowest_frequency') ?? rowOf(r, 'mode_1_frequency'); if (f === null) return said('Modes', 'warn', 'No frequency came back.');
-  const { risks, gaps } = risksAndGaps(r), w = risks.find((x) => x.severity === 'high' || x.severity === 'medium');
-  const head = `It rings lowest at about ${Math.round(f)} Hz.`, light = gaps.some((x) => /component-mass/.test(x.id || '')) ? ' Some parts have no weight yet, so the real one is lower.' : '';
-  return said('Modes', w ? (w.severity === 'high' ? 'bad' : 'warn') : 'info', `${head}${w ? ` At risk: ${w.why}` : ''}${light}`);
+  const f0 = rowOf(r, 'lowest_frequency'), g = gapOf(r), w = worstFlag(r), lv = w && riskLevel(w);
+  if (f0 === null) return { level: 'warn', headline: 'Vibration: no result.', text: sentence(`Vibration: no result. ${g ? g.why : 'The case has nothing that can ring'}`) };
+  const ring = `The case shakes most easily at ${sig(f0, 3)} Hz.`, on = w && w.body ? ` in ${w.body}` : '';
+  if (lv) {
+    const head = w.metric === 'sigma3_stress_margin' ? (w.margin < 1 ? `Vibration could break ${w.body || 'the case'}.` : `Vibration strains ${w.body || 'the case'} close to its limit (margin ${times(w.margin)}).`) : w.metric === 'cradle_frequency_ratio' ? 'A part inside can rattle before the case moves.' : `The vibration it is used in can build up${on} (margin ${times(w.margin)}).`;
+    return { level: lv, headline: head, text: `${head} ${ring}` };
+  }
+  const set = rowOf(r, 'sigma_vm_3_peak') !== null, moved = Math.max(...['x', 'y', 'z'].map((a) => { const l = (r.summary || []).filter((x) => new RegExp(`^mode_\\d+_eff_mass_${a}$`).test(x.metric)); return l.length ? l.reduce((t, x) => t + x.value, 0) : 1; }));
+  if (set && moved < MOVED) { const h = 'Vibration: cannot say that it holds.'; return { level: 'warn', headline: h, text: `${h} ${movesLittle(moved)} ${ring}` }; }
+  const head = set ? `It should hold in the vibration that is set, by this estimate. ${ring}` : ring;
+  return { level: set ? 'ok' : 'info', headline: head, text: head };
 }
-
-/** What the worst knock does: a part past its rating first, then the case itself. */
-function shockVerdict({ result: r, limits }) {
-  const { risks, gaps } = risksAndGaps(r), over = risks.filter((f) => f.metric === 'part_acceleration_margin' && f.margin < 1).sort((a, b) => a.margin - b.margin)[0];
-  const factors = ['drop', 'recoil'].map((k) => ({ k, sf: rowOf(r, `shock_${k}_safety_factor`) })).filter((x) => x.sf !== null).sort((a, b) => a.sf - b.sf), worst = factors[0];
-  const guess = gaps.some((x) => /gap:material/.test(x.id || '')) ? ' No material is set, so this is a rough guess.' : gaps.some((x) => /component-mass/.test(x.id || '')) ? ' Some parts have no weight yet, so their knock is not worked out.' : '';
-  const named = (id) => String(id || '').split(':').pop(), event = (k) => (k === 'recoil' ? 'the everyday knock' : 'the drop');
-  if (over) return said('Shock', 'bad', `At risk: ${named(over.id)} takes about ${Math.round(over.value)} g in ${event(String(over.id).split(':')[2])} and is rated for ${Math.round(over.limit)} g.${guess}`);
-  if (!worst) return said('Shock', 'warn', 'Not enough data to say what a knock does.');
-  const need = lim(limits, 'min-safety-factor', 2);
-  if (worst.sf < need) return said('Shock', worst.sf < 1 ? 'bad' : 'warn', `At risk: the case may crack or deform in ${event(worst.k)} (safety factor ${sig(worst.sf)}).${guess}`);
-  const w = risks.find((f) => f.severity === 'high' || f.severity === 'medium');
-  return said('Shock', w ? 'warn' : guess ? 'info' : 'ok', `The case survives ${event(worst.k)} with ${worst.sf >= need * 4 ? 'a wide' : worst.sf >= need * 2 ? 'a good' : 'a small'} margin (safety factor ${sig(worst.sf)}).${w ? ` Look at this: ${w.why}` : ''}${guess}`);
+/** Shock: does the case survive the drop and the recoil that were set. */
+function shockVerdict({ result: r }) {
+  const n = rowOf(r, 'pulses_evaluated'), g = gapOf(r), sf = (r.summary || []).map((x) => ({ id: (/^shock_(.+)_safety_factor$/.exec(x.metric) || [])[1], v: x.value })).filter((x) => x.id && Number.isFinite(x.v)).sort((a, b) => a.v - b.v)[0] || null;
+  if (n === 0) return { level: 'info', headline: 'No shock is set, so there is nothing to check yet.', text: 'No shock is set, so there is nothing to check yet. Set a drop or a recoil under Analyze > Duty profile.' };
+  const word = (id) => (id === 'drop' || id === 'recoil' ? id : 'shock'), stress = worstFlag(r, (f) => f.metric === 'shock_stress_margin'), part = worstFlag(r, (f) => f.metric === 'part_acceleration_margin'), amp = worstFlag(r, (f) => f.metric === 'dynamic_amplification'), also = part && riskLevel(part) ? ` A part on the board feels ${part.margin < 1 ? 'more than' : 'close to'} its rated shock (${sig(part.value)} of ${sig(part.limit)} g).` : '';
+  const say = (level, head) => ({ level: also && part.margin < 1 ? 'bad' : also && level === 'ok' ? 'warn' : level, headline: head, text: `${head}${also}${amp && riskLevel(amp) ? ' The case makes the shock stronger as it passes through.' : ''}` });
+  if (!sf) return say('warn', `Shock: cannot say whether it holds${g ? `. ${sentence(g.why)}` : '.'}`);
+  const lv = stress && riskLevel(stress), in_ = `the ${word(sf.id)}`;
+  if (sf.v < 1) return say('bad', `It could break in ${in_} (safety factor ${sig(sf.v)}).`);
+  const least = Math.min(...(r.summary || []).filter((x) => /^shock_.+_mass_capture$/.test(x.metric) && Number.isFinite(x.value)).map((x) => x.value));
+  if (least < MOVED) return say('warn', `Shock: cannot say that it holds in ${in_}. ${movesLittle(least)} Run Strength for the drop.`);
+  if (lv) return say('warn', `It holds in ${in_} with little to spare (safety factor ${sig(sf.v)}).`);
+  return say('ok', `It should survive the ${n === 1 ? word(sf.id) : 'shocks'} that ${n === 1 ? 'is' : 'are'} set (smallest safety factor ${times(sf.v)}), by this estimate.`);
+}
+/** Joint creep: does every screwed joint keep its grip. */
+function jointsVerdict({ result: r, setup }) {
+  const flags = r.flags || [], none = flags.some((f) => f.id === 'joints:none'), w = worstFlag(r), g = gapOf(r), nameOf = (f) => { const id = (/^joint:([^:]+):/.exec(f.id || '') || [])[1], j = ((setup && setup.joints) || []).find((x) => x.id === id); return j && j.name ? `"${j.name}"` : id || 'A joint'; };
+  if (none) return { level: 'info', headline: 'There are no joints to check yet.', text: 'There are no joints to check yet. Add one under Analyze > Joints.' };
+  if (!w) return { level: 'warn', headline: 'Joints: cannot say whether they hold.', text: `Joints: cannot say whether they hold. ${g ? sentence(g.why) : ''}`.trim() };
+  const does = { preload_loss: 'loses the grip it needs', self_loosening: 'can work loose', creep: 'loses its grip as the plastic gives way over time', thermal_cycling: 'strains its screw when hot' }[w.mechanism] || 'is at risk', lv = riskLevel(w);
+  const head = lv === 'bad' ? `${nameOf(w)} ${does} (margin ${times(w.margin)}, below 1 is a failure).` : lv === 'warn' ? `${nameOf(w)} holds with little to spare (margin ${times(w.margin)}).` : flags.some((f) => f.id === 'duty:missing') ? 'Every joint grips when it is new. How it ages is not known: set a duty profile.' : `Every joint keeps its grip for the life that is set (smallest margin ${times(w.margin)}), by this estimate.`;
+  const low = flags.filter((f) => f.mechanism !== 'data_gap').every((f) => f.confidence === 'low');
+  return { level: lv || (/not known/.test(head) ? 'info' : 'ok'), headline: head, text: `${head}${low ? ' Low confidence: typical or assumed data.' : ''}` };
 }
 
 /** "About 0.62 EUR and 2.4 h to print: 21 g of filament, 4 g of it supports." Good or bad only when the person set a limit; a price is nobody's failure. */
@@ -260,17 +284,17 @@ export function verdictFor(o) {
   if (!o.result) return null;
   let v;
   if (kind === 'heat' || kind === 'heat3d') v = heatVerdict(kind, o);
-  else if (kind === 'airflow') v = airflowVerdict(o);
-  else if (kind === 'strength') v = strengthVerdict(o);
-  else if (kind === 'fatigue') v = fatigueVerdict(o);
+  else if (kind === 'airflow') v = leftOut('airflow', airflowVerdict(o), o.result);
+  else if (kind === 'strength') v = leftOut('strength', strengthVerdict(o), o.result);
+  else if (kind === 'fatigue') v = leftOut('fatigue', fatigueVerdict(o), o.result);
   else if (kind === 'cost') v = costVerdict(o);
-  else if (kind === 'joints') v = jointsVerdict(o);
-  else if (kind === 'modes') v = modesVerdict(o);
-  else if (kind === 'shock') v = shockVerdict(o);
+  else if (kind === 'modes' || kind === 'shock' || kind === 'joints') v = leftOut('other', { notes: [], assumed: null, ...(kind === 'modes' ? modesVerdict : kind === 'shock' ? shockVerdict : jointsVerdict)(o) }, o.result);
   else {
-    const m = (o.result.summary || []).filter((s) => Number.isFinite(s.value)).slice(0, 3).map((s) => `${s.metric.replace(/_/g, ' ')} ${sig(s.value, 3)}${s.unit ? ' ' + s.unit : ''}`).join(', ');
+    const m = (o.result.summary || []).filter((s) => Number.isFinite(s.value)).slice(0, 3).map((s) => `${midText(rowLabel(o.id, s.metric, !!o.result.use))} ${sig(s.value, 3)}${s.unit ? ' ' + s.unit : ''}`).join(', ');
     v = { level: 'info', headline: m ? `Result: ${m}.` : 'Result ready.', text: m ? `Result: ${m}.` : 'Result ready.', notes: [], assumed: null };
+    v = leftOut('other', v, o.result);
   }
   if (o.result.invalid && v.level !== 'invalid') v = { ...v, level: 'invalid', text: o.result.invalid, headline: o.result.invalid };
+  if (o.setup && o.setup.shut && v.text) v = { ...v, text: `${v.text} ${o.setup.shut}` }; // the lid is drawn open and was analysed shut
   return { kind, ...v };
 }

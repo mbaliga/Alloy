@@ -1,0 +1,626 @@
+// The Alloy Draft document and the only way it changes: typed ops on the shared document base (packages/doc), each checked, applied
+// all or nothing, logged in a sentence and undoable. A model, the rules or the person all go through the same ops; locks hold for all.
+//
+// v1 of the format holds the unit, the grid and pages with their guides and layers: frames, groups and shapes (rectangles, ellipses,
+// paths and text, with a fill and a stroke). Later Draft items add to it; the file stays one JSON file with one guide per line, so a change to a guide is one line in git.
+import { defineOps, applyOps, newId, stringify, readFile, OpError } from '../../packages/doc/src/index.js';
+import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
+import { TYPES as CON_TYPES, DIM_TYPES, pageGeometry, refsProblem, measure, signOf, solvePage, constraintWords, nodeOfRef } from './constraints.js';
+import { isUnit, formatLength, UNIT_NAMES, UNITS, parseLength } from './units.js';
+import { find, walk, isLocked, isHidden, boxOf, isEmpty } from './scene.js';
+import { PRESET } from './presets.js';
+import { KINDS, FONTS, isColour, translate, scaleShape } from './shapes.js';
+import { combine, HOW } from './booleans.js';
+import { offsetClosed, offsetOpen, trimAt, filletAt } from './edit.js';
+import { outlinesOf, flatten } from './shapes.js';
+
+export const FORMAT = 'alloy-draft', VERSION = 1;
+const FILE = { format: FORMAT, version: VERSION, name: 'Alloy Draft', thing: 'drawing' };
+/** The largest coordinate a guide or grid may have: a kilometre either way. Beyond it a typo is likelier than a drawing. */
+export const LIMIT = 1e6;
+export const GRID_DEFAULT = Object.freeze({ size: 10, every: 5, show: true, snap: true });
+
+export function newDoc({ name = 'Untitled', units = 'mm' } = {}) {
+  const page = { id: newId('pg'), name: 'Page 1', guides: [], nodes: [] };
+  return { format: FORMAT, version: VERSION, id: newId('d'), name, units, grid: { ...GRID_DEFAULT }, pages: [page] };
+}
+
+const pageOf = (doc, id) => { const p = doc.pages.find((q) => q.id === id); if (!p) throw new Error('That page is not in this drawing.'); return p; };
+const guideOf = (doc, id) => { for (const p of doc.pages) { const g = p.guides.find((q) => q.id === id); if (g) return { page: p, guide: g }; } throw new Error('That guide is not in this drawing.'); };
+const finite = (v, what) => { if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`${what} has to be a number.`); if (Math.abs(v) > LIMIT) throw new Error(`${what} is more than a kilometre from the origin.`); return v; };
+const axisOk = (a) => { if (a !== 'x' && a !== 'y') throw new Error('A guide runs down (x) or across (y).'); return a; };
+const where = (doc, g) => `${g.axis === 'x' ? 'x' : 'y'} = ${formatLength(g.pos, doc.units, { withUnit: true })}`;
+export const TAGS = ['red', 'orange', 'yellow', 'green', 'blue', 'violet', 'grey'];
+const idsOk = (p, ids) => { if (!Array.isArray(ids) || !ids.length) throw new Error('Pick at least one layer.'); for (const id of ids) if (!find(p, id)) throw new Error('That layer is not on this page.'); return [...new Set(ids)]; };
+/** Drop ids whose ancestor is also listed: moving a frame already moves what is in it. */
+const topOnly = (p, ids) => { const set = new Set(ids); return ids.filter((id) => { let f = find(p, id); while (f && f.parent) { if (set.has(f.parent.id)) return false; f = find(p, f.parent.id); } return true; }); };
+const deep = (p, ids) => ids.flatMap((id) => { const f = find(p, id); return f ? [...walk([f.node])].map(({ node }) => node.id) : [id]; });
+const namesOf = (p, ids) => { const n = ids.map((id) => (find(p, id) || { node: { name: id } }).node.name); return n.length <= 2 ? n.join(' and ') : `${n.length} layers`; };
+const moveWords = (doc, dx, dy) => [dx ? `${formatLength(Math.abs(dx), doc.units, { withUnit: true })} ${dx > 0 ? 'right' : 'left'}` : '', dy ? `${formatLength(Math.abs(dy), doc.units, { withUnit: true })} ${dy > 0 ? 'down' : 'up'}` : ''].filter(Boolean).join(' and ');
+const unit01 = (v, what) => { if (typeof v !== 'number' || !(v >= 0 && v <= 1)) throw new Error(`${what} goes from 0 to 1.`); return v; };
+/** A fill { color, opacity } or null for none. */
+function fillOk(f) {
+  if (f === null) return null; if (!f || typeof f !== 'object') throw new Error('A fill is a colour, or none.');
+  if (!isColour(f.color)) throw new Error('A colour is written #rrggbb.'); return { color: f.color.toLowerCase(), opacity: unit01(f.opacity ?? 1, 'Opacity') };
+}
+/** A stroke { color, width, opacity, cap, join, dash? } or null for none. */
+function strokeOk(st) {
+  if (st === null) return null; if (!st || typeof st !== 'object') throw new Error('A stroke is a colour and a width, or none.');
+  if (!isColour(st.color)) throw new Error('A colour is written #rrggbb.');
+  const width = finite(st.width ?? 0.5, 'A stroke width'); if (!(width > 0 && width <= 1000)) throw new Error('A stroke width goes from just above 0 to 1 m.');
+  const cap = st.cap ?? 'round', join = st.join ?? 'round';
+  if (!['butt', 'round', 'square'].includes(cap)) throw new Error('A line end is butt, round or square.'); if (!['miter', 'round', 'bevel'].includes(join)) throw new Error('A corner is miter, round or bevel.');
+  const o = { color: st.color.toLowerCase(), width, opacity: unit01(st.opacity ?? 1, 'Opacity'), cap, join };
+  if (st.dash !== undefined && st.dash !== null) { if (!Array.isArray(st.dash) || st.dash.length > 8 || !st.dash.every((v) => Number.isFinite(v) && v >= 0) || !st.dash.some((v) => v > 0)) throw new Error('A dash is a short list of lengths.'); if (st.dash.length) o.dash = st.dash; }
+  return o;
+}
+const anchorsOk = (list) => {
+  if (!Array.isArray(list) || list.length < 2 || list.length > 20000) throw new Error('A path needs at least two points.');
+  return list.map((a) => { const o = { x: finite(a.x, 'A point'), y: finite(a.y, 'A point') }; for (const [h, v] of [['ix', 'iy'], ['ox', 'oy']]) if (a[h] !== undefined || a[v] !== undefined) { o[h] = finite(a[h], 'A handle'); o[v] = finite(a[v], 'A handle'); } return o; });
+};
+const textOk = (t) => { const v = String(t ?? ''); if (!v.trim()) throw new Error('Text needs at least one letter.'); if (v.length > 20000) throw new Error('That text is too long for one layer.'); return v; };
+const sizeOk = (v) => { const n = finite(v, 'A text size'); if (!(n >= 0.1 && n <= 2000)) throw new Error('A text size goes from 0.1 mm to 2 m.'); return n; };
+const fontOk = (f) => { if (!(f in FONTS)) throw new Error('A font is sans, serif or mono.'); return f; };
+const alignOk = (a) => { if (!['left', 'center', 'right'].includes(a)) throw new Error('Text lines up left, center or right.'); return a; };
+const parentOk = (p, id) => { if (id === undefined) return; const f = find(p, id); if (!f || f.node.type !== 'frame') throw new Error('A layer can go inside a frame, or on the page.'); if (isLocked(p, id)) throw new Error(`${f.node.name} is locked. Unlock it first.`); };
+const freeName = (p, base) => { let n = 1; const names = new Set([...walk(p.nodes)].map(({ node }) => node.name)); while (names.has(`${base} ${n}`)) n++; return `${base} ${n}`; };
+const KIND_NAME = { rect: 'Rectangle', ellipse: 'Ellipse', path: 'Path', text: 'Text' };
+const isShape = (n) => KINDS.includes(n.type);
+/** Move any layer (frame or shape) by dx, dy; groups have no position of their own. */
+const shiftNode = (n, dx, dy) => { if (n.type !== 'group') translate(n, dx, dy); };
+const guideWords = (doc, g) => `The ${g.axis === 'x' ? 'vertical' : 'horizontal'} guide at ${where(doc, g)}`;
+
+const RESERVED = new Set(['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'abs', 'min', 'max', 'round', 'floor', 'ceil', 'pow', 'hypot', 'pi', 'tau', ...Object.keys(UNITS)]);
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const TYPE_CAP = { coincident: 'Joined', parallel: 'Parallel', perpendicular: 'Square', equal: 'Equal', horizontal: 'Level', vertical: 'Upright', tangent: 'Touching', fixed: 'Fixed' };
+const fmtOf = (doc) => (v) => formatLength(v, doc.units, { withUnit: true });
+const exprWords = (e) => String(e && e.message ? e.message : e).replace(/^unknown parameter "(.+)"$/, 'there is no parameter called $1').replace(/^parameter cycle at "(.+)"$/, '$1 depends on itself');
+/** A dimension's number, checked: a length above 0, or an angle; angles keep the side they were drawn on. */
+function dimValue(type, v, now) {
+  const n = finite(v, type === 'angle' ? 'An angle' : 'A length');
+  if (type === 'angle') { if (!(Math.abs(n) > 0 && Math.abs(n) < 360)) throw new Error('An angle goes from just above 0° to just under 360°.'); return Math.sign(now || 1) * Math.abs(n); }
+  if (!(n > 0)) throw new Error(type === 'radius' ? 'A radius has to be above zero.' : 'A distance has to be above zero. To make two points meet, join them instead.');
+  return n;
+}
+/**
+ * A typed value or expression for a dimension: a length with or without a unit ("40", "1.5in", "10 + 2mm"), or an expression with
+ * parameters ("width / 2"), whose number is in the drawing's unit for a length and in degrees for an angle. Returns { value, expr? }.
+ */
+function valueOf(doc, type, text, now) {
+  if (type !== 'angle') { const r = parseLength(text, doc.units); if (!r.error) return { value: dimValue(type, r.mm, now), expr: null }; }
+  else { const n = Number(text.replace(/°\s*$/, '')); if (text.trim() !== '' && Number.isFinite(n)) return { value: dimValue(type, n, now), expr: null }; }
+  let v; try { v = makeScope(doc.params || []).ev(text); } catch (e) { throw new Error(`"${text}": ${exprWords(e)}.`); }
+  return { value: dimValue(type, type === 'angle' ? v : v * UNITS[doc.units], now), expr: text.trim() };
+}
+export { valueOf as dimensionValue };
+
+export const OPS = defineOps({
+  set_param: {
+    clean(op, doc) {
+      const name = String(op.name ?? '').trim(), expr = String(op.expr ?? '').trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(name)) throw new Error('A parameter name starts with a letter and has only letters, digits and _ (such as width or hole_d).');
+      if (RESERVED.has(name.toLowerCase())) throw new Error(`"${name}" is a word the expressions use already. Pick another name.`);
+      if (!expr) throw new Error(`Give ${name} a value, such as 40 or width / 2.`);
+      try { checkSyntax(expr); const params = [...(doc.params || []).filter((q) => q.name !== name), { name, expr }]; makeScope(params).get(name); } catch (e) { throw new Error(`${name}: ${exprWords(e)}`); }
+      return { op: 'set_param', name, expr };
+    },
+    apply(doc, op) { const ps = (doc.params = doc.params || []), q = ps.find((x) => x.name === op.name); if (q) q.expr = op.expr; else ps.push({ name: op.name, expr: op.expr }); },
+    say: (op, doc) => `${op.name} ${(doc.params || []).some((q) => q.name === op.name) ? 'set to' : 'added as'} ${op.expr}`,
+  },
+  remove_param: {
+    clean(op, doc) {
+      const name = String(op.name ?? ''); if (!(doc.params || []).some((q) => q.name === name)) throw new Error(`There is no parameter called ${name}.`);
+      const uses = new RegExp(`(^|[^A-Za-z0-9_])${name}([^A-Za-z0-9_]|$)`);
+      const p = (doc.params || []).find((q) => q.name !== name && uses.test(q.expr)); if (p) throw new Error(`${p.name} uses ${name}. Change ${p.name} first.`);
+      for (const pg of doc.pages) { const c = (pg.constraints || []).find((k) => k.expr && uses.test(k.expr)); if (c) throw new Error(`${cap(constraintWords(pg, c, fmtOf(doc)))} uses ${name}. Change it first.`); }
+      return { op: 'remove_param', name };
+    },
+    apply(doc, op) { doc.params = doc.params.filter((q) => q.name !== op.name); },
+    say: (op) => `${op.name} removed`,
+  },
+  add_constraint: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page), type = op.type; if (!CON_TYPES.includes(type)) throw new Error(`"${type}" is not a constraint Draft knows.`);
+      const refs = Array.isArray(op.refs) ? op.refs.map(String) : []; const geo = pageGeometry(p), why = refsProblem(type, refs, geo); if (why) throw new Error(why);
+      if (new Set(refs).size !== refs.length) throw new Error('A constraint needs two different things.');
+      const c = { op: 'add_constraint', page: op.page, id: ctx.newId('k'), type, refs };
+      if (op.axis !== undefined) { if (type !== 'distance' || !['x', 'y'].includes(op.axis) || refs.some((r) => !(r in geo.points))) throw new Error('Only a distance between two points can be taken across (x) or down (y).'); c.axis = op.axis; }
+      if (op.diameter !== undefined) { if (type !== 'radius') throw new Error('Only a circle has a diameter.'); c.diameter = !!op.diameter; }
+      if (DIM_TYPES.includes(type)) {
+        const now = measure(geo, c); c.value = now;
+        if (op.expr !== undefined && op.expr !== null && String(op.expr).trim() !== '') Object.assign(c, valueOf(doc, type, String(op.expr), now));
+        else if (op.value !== undefined) c.value = dimValue(type, op.value, now);
+        if (op.dim !== undefined) c.dim = { off: finite(op.dim && op.dim.off !== undefined ? op.dim.off : 0, 'A dimension offset') };
+        if (op.driving === false) c.driving = false;
+      }
+      return c;
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), { op: _, page, ...c } = op; const sign = signOf(p, c); if (sign !== undefined) c.sign = sign;
+      (p.constraints = p.constraints || []).push(c);
+    },
+    say: (op, doc) => `${cap(constraintWords(pageOf(doc, op.page), op, fmtOf(doc)))} added`,
+    targets: (op, doc) => [...new Set(op.refs.map(nodeOfRef))].filter((id) => find(pageOf(doc, op.page), id)),
+  },
+  set_constraint: {
+    clean(op, doc) {
+      const p = pageOf(doc, op.page), c = (p.constraints || []).find((k) => k.id === op.id); if (!c) throw new Error('That constraint is no longer on this page.');
+      const o = { op: 'set_constraint', page: op.page, id: op.id };
+      if (op.expr !== undefined || op.value !== undefined) {
+        if (!DIM_TYPES.includes(c.type)) throw new Error(`${TYPE_CAP[c.type]} has no value to change.`);
+        const now = c.value; if (op.expr !== undefined && op.expr !== null && String(op.expr).trim() !== '') Object.assign(o, valueOf(doc, c.type, String(op.expr), now)); else { o.value = dimValue(c.type, op.value, now); o.expr = null; }
+      }
+      if (op.off !== undefined) o.off = finite(op.off, 'A dimension offset');
+      if (op.driving !== undefined) { if (!DIM_TYPES.includes(c.type)) throw new Error('Only a dimension can be made reference only.'); o.driving = !!op.driving; }
+      if (Object.keys(o).length === 3) throw new Error('Nothing to change.');
+      return o;
+    },
+    apply(doc, op) {
+      const c = pageOf(doc, op.page).constraints.find((k) => k.id === op.id);
+      if (op.value !== undefined) c.value = op.value; if (op.expr === null) delete c.expr; else if (op.expr !== undefined) c.expr = op.expr;
+      if (op.off !== undefined) c.dim = { ...(c.dim || {}), off: op.off };
+      if (op.driving === false) c.driving = false; else if (op.driving === true) delete c.driving;
+    },
+    say: (op, doc) => { const p = pageOf(doc, op.page), c = p.constraints.find((k) => k.id === op.id); return op.value !== undefined ? `${cap(constraintWords(p, c, fmtOf(doc)))} set to ${c.type === 'angle' ? Math.round(Math.abs(op.value) * 100) / 100 + '°' : formatLength(op.value, doc.units, { withUnit: true })}${op.expr ? ` (${op.expr})` : ''}` : op.driving !== undefined ? `${cap(constraintWords(p, c, fmtOf(doc)))} made ${op.driving ? 'driving' : 'reference only'}` : `${cap(constraintWords(p, c, fmtOf(doc)))} moved`; },
+    targets: (op, doc) => { const p = pageOf(doc, op.page), c = p.constraints.find((k) => k.id === op.id); return op.off !== undefined && op.value === undefined && op.driving === undefined ? [] : [...new Set(c.refs.map(nodeOfRef))].filter((id) => find(p, id)); },
+  },
+  remove_constraints: {
+    clean(op, doc) { const p = pageOf(doc, op.page), ids = Array.isArray(op.ids) ? op.ids : []; if (!ids.length || !ids.every((id) => (p.constraints || []).some((k) => k.id === id))) throw new Error('Those constraints are no longer on this page.'); return { op: 'remove_constraints', page: op.page, ids: [...new Set(ids)] }; },
+    apply(doc, op) { const p = pageOf(doc, op.page); p.constraints = p.constraints.filter((k) => !op.ids.includes(k.id)); },
+    say: (op, doc) => { const p = pageOf(doc, op.page); return op.ids.length === 1 ? `${cap(constraintWords(p, p.constraints.find((k) => k.id === op.ids[0]), fmtOf(doc)))} removed` : `${op.ids.length} constraints removed`; },
+  },
+  rename_drawing: {
+    clean(op) { const name = String(op.name ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 80); if (!name) throw new Error('A drawing needs a name.'); return { op: 'rename_drawing', name }; },
+    apply(doc, op) { doc.name = op.name; },
+    say: (op) => `Drawing named ${op.name}`,
+  },
+  set_units: {
+    clean(op) { if (!isUnit(op.units)) throw new Error(`"${op.units}" is not a unit Draft knows. Use mm, cm, in, pt or px.`); return { op: 'set_units', units: op.units }; },
+    apply(doc, op) { doc.units = op.units; },
+    say: (op) => `Units set to ${UNIT_NAMES[op.units].toLowerCase()}`,
+  },
+  set_grid: {
+    clean(op, doc) {
+      const out = { op: 'set_grid' };
+      if (op.size !== undefined) { finite(op.size, 'The grid size'); if (!(op.size > 0)) throw new Error('The grid size has to be more than zero.'); if (op.size < 0.001) throw new Error('The grid size has to be at least 0.001 mm.'); out.size = op.size; }
+      if (op.every !== undefined) { if (!Number.isInteger(op.every) || op.every < 1 || op.every > 100) throw new Error('Major lines come every 1 to 100 cells.'); out.every = op.every; }
+      for (const k of ['show', 'snap']) if (op[k] !== undefined) { if (typeof op[k] !== 'boolean') throw new Error(`Grid ${k} is on or off.`); out[k] = op[k]; }
+      if (Object.keys(out).length === 1) throw new Error('Nothing to change on the grid.');
+      return out;
+    },
+    apply(doc, op) { const { op: _, ...set } = op; doc.grid = { ...doc.grid, ...set }; },
+    say(op, doc) {
+      const p = [];
+      if (op.size !== undefined) p.push(`size ${formatLength(op.size, doc.units, { withUnit: true })}`);
+      if (op.every !== undefined) p.push(`a major line every ${op.every}`);
+      if (op.show !== undefined) p.push(op.show ? 'shown' : 'hidden');
+      if (op.snap !== undefined) p.push(op.snap ? 'snapping on' : 'snapping off');
+      return `Grid: ${p.join(', ')}`;
+    },
+  },
+  add_page: {
+    clean(op, doc, ctx) { let n = 1; while (doc.pages.some((p) => p.name === `Page ${n}`)) n++; const name = String(op.name ?? '').trim() || `Page ${n}`; return { op: 'add_page', id: ctx.newId('pg'), name: name.slice(0, 80), after: op.after && doc.pages.some((p) => p.id === op.after) ? op.after : undefined }; },
+    apply(doc, op) { const p = { id: op.id, name: op.name, guides: [], nodes: [] }, i = op.after ? doc.pages.findIndex((q) => q.id === op.after) + 1 : doc.pages.length; doc.pages.splice(i, 0, p); },
+    say: (op) => `${op.name} added`,
+  },
+  rename_page: {
+    clean(op, doc) { pageOf(doc, op.id); const name = String(op.name ?? '').trim(); if (!name) throw new Error('A page needs a name.'); return { op: 'rename_page', id: op.id, name: name.slice(0, 80) }; },
+    apply(doc, op) { pageOf(doc, op.id).name = op.name; },
+    say: (op, doc) => `${pageOf(doc, op.id).name} renamed ${op.name}`,
+  },
+  remove_page: {
+    clean(op, doc) { pageOf(doc, op.id); if (doc.pages.length < 2) throw new Error('A drawing keeps at least one page.'); const p = pageOf(doc, op.id); if (p.guides.some((g) => g.locked) || [...walk(p.nodes)].some(({ node }) => node.locked)) throw new Error('This page has locked guides or layers. Unlock them first.'); return { op: 'remove_page', id: op.id }; },
+    apply(doc, op) { doc.pages = doc.pages.filter((p) => p.id !== op.id); },
+    say: (op, doc) => `${pageOf(doc, op.id).name} removed`,
+  },
+  add_guide: {
+    clean(op, doc, ctx) { const p = pageOf(doc, op.page); if (op.frame !== undefined && !(find(p, op.frame) && find(p, op.frame).node.type === 'frame')) throw new Error('A guide can belong to a frame on its page, or to the page.'); return { op: 'add_guide', page: op.page, id: ctx.newId('g'), axis: axisOk(op.axis), pos: finite(op.pos, 'A guide position'), frame: op.frame }; },
+    apply(doc, op) { const g = { id: op.id, axis: op.axis, pos: op.pos }; if (op.frame) g.frame = op.frame; pageOf(doc, op.page).guides.push(g); },
+    say: (op, doc) => `${op.axis === 'x' ? 'Vertical' : 'Horizontal'} guide added at ${where(doc, op)}`,
+  },
+  move_guide: {
+    clean(op, doc) { guideOf(doc, op.id); return { op: 'move_guide', id: op.id, pos: finite(op.pos, 'A guide position') }; },
+    apply(doc, op) { guideOf(doc, op.id).guide.pos = op.pos; },
+    say: (op, doc) => `Guide moved to ${where(doc, { ...guideOf(doc, op.id).guide, pos: op.pos })}`,
+    targets: (op) => [op.id],
+  },
+  remove_guide: {
+    clean(op, doc) { guideOf(doc, op.id); return { op: 'remove_guide', id: op.id }; },
+    apply(doc, op) { const { page } = guideOf(doc, op.id); page.guides = page.guides.filter((g) => g.id !== op.id); },
+    say: (op, doc) => `${guideWords(doc, guideOf(doc, op.id).guide)} removed`,
+    targets: (op) => [op.id],
+  },
+  lock_guide: {
+    clean(op, doc) { guideOf(doc, op.id); return { op: 'lock_guide', id: op.id }; },
+    apply(doc, op) { guideOf(doc, op.id).guide.locked = true; },
+    say: (op, doc) => `${guideWords(doc, guideOf(doc, op.id).guide)} locked`,
+  },
+  unlock_guide: { // only a person unlocks: a model or the rules cannot take a lock away to get past it
+    by: ['person'],
+    clean(op, doc) { guideOf(doc, op.id); return { op: 'unlock_guide', id: op.id }; },
+    apply(doc, op) { delete guideOf(doc, op.id).guide.locked; },
+    say: (op, doc) => `${guideWords(doc, guideOf(doc, op.id).guide)} unlocked`,
+  },
+  clear_guides: {
+    clean(op, doc) { const p = pageOf(doc, op.page); if (!p.guides.length) throw new Error('This page has no guides.'); return { op: 'clear_guides', page: op.page }; },
+    apply(doc, op) { const p = pageOf(doc, op.page); p.guides = p.guides.filter((g) => g.locked); },
+    say: (op, doc) => { const p = pageOf(doc, op.page), keep = p.guides.filter((g) => g.locked).length; return `Guides cleared from ${p.name}${keep ? `; ${keep} locked kept` : ''}`; },
+  },
+
+  add_frame: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page), pre = op.preset !== undefined ? PRESET[op.preset] : null;
+      if (op.preset !== undefined && !pre) throw new Error(`"${op.preset}" is not a frame size Draft knows.`);
+      const w = finite(op.w ?? (pre && pre.w), 'A frame width'), h = finite(op.h ?? (pre && pre.h), 'A frame height');
+      if (!(w > 0 && h > 0)) throw new Error('A frame needs a width and a height above zero.');
+      parentOk(p, op.parent);
+      const name = String(op.name ?? '').trim().slice(0, 80) || (pre ? pre.name : freeName(p, 'Frame'));
+      return { op: 'add_frame', page: op.page, id: ctx.newId('f'), name, x: finite(op.x ?? 0, 'A frame position'), y: finite(op.y ?? 0, 'A frame position'), w, h, preset: pre ? pre.id : undefined, parent: op.parent };
+    },
+    apply(doc, op) { const p = pageOf(doc, op.page), n = { id: op.id, type: 'frame', name: op.name, x: op.x, y: op.y, w: op.w, h: op.h, children: [] }; if (op.preset) n.preset = op.preset; (op.parent ? find(p, op.parent).node.children : p.nodes).push(n); },
+    say: (op, doc) => `${op.name} added, ${formatLength(op.w, doc.units, { withUnit: true })} by ${formatLength(op.h, doc.units, { withUnit: true })}`,
+  },
+  move_nodes: {
+    clean(op, doc) { const p = pageOf(doc, op.page), ids = idsOk(p, op.ids); const dx = finite(op.dx, 'A move'), dy = finite(op.dy, 'A move'); if (!dx && !dy) throw new Error('Nothing to move.'); return { op: 'move_nodes', page: op.page, ids: topOnly(p, ids), dx, dy }; },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), moved = new Set();
+      for (const id of op.ids) for (const { node } of walk([find(p, id).node])) { shiftNode(node, op.dx, op.dy); moved.add(node.id); }
+      for (const g of p.guides) if (g.frame && moved.has(g.frame)) g.pos += g.axis === 'x' ? op.dx : op.dy;
+    },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} moved ${moveWords(doc, op.dx, op.dy)}`,
+    targets: (op, doc) => deep(pageOf(doc, op.page), op.ids),
+  },
+  set_box: {
+    clean(op, doc) {
+      const p = pageOf(doc, op.page), f = find(p, op.id); if (!f) throw new Error('That layer is not on this page.');
+      const x = finite(op.x, 'A position'), y = finite(op.y, 'A position'), w = finite(op.w, 'A width'), h = finite(op.h, 'A height');
+      if (f.node.type === 'path' ? !(w >= 0 && h >= 0 && w + h > 0) : !(w > 0 && h > 0)) throw new Error('A width and a height have to be above zero.');
+      if (f.node.type === 'group' && isEmpty(boxOf(f.node))) throw new Error('An empty group has no size.');
+      return { op: 'set_box', page: op.page, id: op.id, x, y, w, h };
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), n = find(p, op.id).node, b = boxOf(n), sx = op.w / Math.max(b.x1 - b.x0, 1e-12), sy = op.h / Math.max(b.y1 - b.y0, 1e-12), nb = { x0: op.x, y0: op.y, x1: op.x + op.w, y1: op.y + op.h };
+      if (isShape(n)) { scaleShape(n, b, nb); return; }
+      if (n.type === 'frame') { // what is inside keeps its place against the frame's top left corner, as in Figma
+        const dx = op.x - n.x, dy = op.y - n.y, moved = new Set([n.id]);
+        for (const { node } of walk(n.children)) { moved.add(node.id); shiftNode(node, dx, dy); }
+        for (const g of p.guides) if (g.frame && moved.has(g.frame)) g.pos += g.axis === 'x' ? dx : dy;
+        n.x = op.x; n.y = op.y; n.w = op.w; n.h = op.h; return;
+      }
+      for (const { node } of walk(n.children)) { if (node.type === 'frame') { node.x = op.x + (node.x - b.x0) * sx; node.y = op.y + (node.y - b.y0) * sy; node.w *= sx; node.h *= sy; } else if (isShape(node)) scaleShape(node, b, nb); } // a group scales what is in it
+    },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} set to ${formatLength(op.w, doc.units, { withUnit: true })} by ${formatLength(op.h, doc.units, { withUnit: true })} at ${formatLength(op.x, doc.units)}, ${formatLength(op.y, doc.units)}`,
+    targets: (op, doc) => deep(pageOf(doc, op.page), [op.id]),
+  },
+  rename_node: {
+    clean(op, doc) { const p = pageOf(doc, op.page); if (!find(p, op.id)) throw new Error('That layer is not on this page.'); const name = String(op.name ?? '').trim(); if (!name) throw new Error('A layer needs a name.'); return { op: 'rename_node', page: op.page, id: op.id, name: name.slice(0, 80) }; },
+    apply(doc, op) { find(pageOf(doc, op.page), op.id).node.name = op.name; },
+    say: (op, doc) => `${find(pageOf(doc, op.page), op.id).node.name} renamed ${op.name}`,
+    targets: (op) => [op.id],
+  },
+  show_nodes: {
+    clean(op, doc) { const p = pageOf(doc, op.page); return { op: 'show_nodes', page: op.page, ids: idsOk(p, op.ids), hidden: !!op.hidden }; },
+    apply(doc, op) { const p = pageOf(doc, op.page); for (const id of op.ids) { const n = find(p, id).node; if (op.hidden) n.hidden = true; else delete n.hidden; } },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} ${op.hidden ? 'hidden' : 'shown'}`,
+  },
+  tag_nodes: {
+    clean(op, doc) { const p = pageOf(doc, op.page); if (op.tag !== null && !TAGS.includes(op.tag)) throw new Error(`A colour tag is one of ${TAGS.join(', ')}, or none.`); return { op: 'tag_nodes', page: op.page, ids: idsOk(p, op.ids), tag: op.tag }; },
+    apply(doc, op) { const p = pageOf(doc, op.page); for (const id of op.ids) { const n = find(p, id).node; if (op.tag) n.tag = op.tag; else delete n.tag; } },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} ${op.tag ? `tagged ${op.tag}` : 'untagged'}`,
+  },
+  lock_nodes: {
+    clean(op, doc) { const p = pageOf(doc, op.page); return { op: 'lock_nodes', page: op.page, ids: idsOk(p, op.ids) }; },
+    apply(doc, op) { const p = pageOf(doc, op.page); for (const id of op.ids) find(p, id).node.locked = true; },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} locked`,
+  },
+  unlock_nodes: {
+    by: ['person'],
+    clean(op, doc) { const p = pageOf(doc, op.page); return { op: 'unlock_nodes', page: op.page, ids: idsOk(p, op.ids) }; },
+    apply(doc, op) { const p = pageOf(doc, op.page); for (const id of op.ids) delete find(p, id).node.locked; },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} unlocked`,
+  },
+  remove_nodes: {
+    clean(op, doc) { const p = pageOf(doc, op.page); return { op: 'remove_nodes', page: op.page, ids: topOnly(p, idsOk(p, op.ids)) }; },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), gone = new Set();
+      for (const id of op.ids) { const f = find(p, id); if (!f) continue; for (const { node } of walk([f.node])) gone.add(node.id); f.list.splice(f.index, 1); }
+      p.guides = p.guides.filter((g) => !(g.frame && gone.has(g.frame)));
+    },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} deleted`,
+    targets: (op, doc) => deep(pageOf(doc, op.page), op.ids),
+  },
+  reorder_node: {
+    clean(op, doc) {
+      const p = pageOf(doc, op.page), f = find(p, op.id); if (!f) throw new Error('That layer is not on this page.');
+      const parent = op.parent ?? null;
+      if (parent !== null) { const t = find(p, parent); if (!t) throw new Error('That layer is not on this page.'); if ([...walk([f.node])].some(({ node }) => node.id === parent)) throw new Error('A layer cannot go inside itself.'); if (isLocked(p, parent)) throw new Error(`${t.node.name} is locked. Unlock it first.`); }
+      const n = (parent === null ? p.nodes : find(p, parent).node.children).filter((x) => x.id !== op.id).length;
+      if (!Number.isInteger(op.index) || op.index < 0 || op.index > n) throw new Error('That place in the layers list does not exist.');
+      return { op: 'reorder_node', page: op.page, id: op.id, parent, index: op.index };
+    },
+    apply(doc, op) { const p = pageOf(doc, op.page), f = find(p, op.id); f.list.splice(f.index, 1); (op.parent === null ? p.nodes : find(p, op.parent).node.children).splice(op.index, 0, f.node); },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} moved in the layers`,
+    targets: (op) => [op.id],
+  },
+  group_nodes: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page), ids = topOnly(p, idsOk(p, op.ids)), parents = new Set(ids.map((id) => (find(p, id).parent || { id: null }).id));
+      if (parents.size !== 1) throw new Error('Only layers side by side in one list can be grouped.');
+      let n = 1; const names = new Set([...walk(p.nodes)].map(({ node }) => node.name)); while (names.has(`Group ${n}`)) n++;
+      return { op: 'group_nodes', page: op.page, ids, id: ctx.newId('gr'), name: String(op.name ?? '').trim().slice(0, 80) || `Group ${n}` };
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), list = find(p, op.ids[0]).list, idx = Math.max(...op.ids.map((id) => list.findIndex((x) => x.id === id)));
+      const kids = list.filter((x) => op.ids.includes(x.id)), g = { id: op.id, type: 'group', name: op.name, children: kids };
+      list.splice(idx + 1, 0, g); for (let i = list.length - 1; i >= 0; i--) if (op.ids.includes(list[i].id)) list.splice(i, 1);
+    },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} grouped as ${op.name}`,
+    targets: (op, doc) => deep(pageOf(doc, op.page), op.ids),
+  },
+  ungroup: {
+    clean(op, doc) { const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'group') throw new Error('Only a group can be ungrouped.'); return { op: 'ungroup', page: op.page, id: op.id }; },
+    apply(doc, op) { const f = find(pageOf(doc, op.page), op.id); f.list.splice(f.index, 1, ...f.node.children); },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} ungrouped`,
+    targets: (op) => [op.id],
+  },
+  duplicate_nodes: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page), ids = topOnly(p, idsOk(p, op.ids)), dx = finite(op.dx ?? 0, 'A move'), dy = finite(op.dy ?? 0, 'A move'), map = {};
+      for (const id of ids) for (const { node } of walk([find(p, id).node])) map[node.id] = ctx.newId(node.type === 'group' ? 'gr' : node.type === 'frame' ? 'f' : 's');
+      return { op: 'duplicate_nodes', page: op.page, ids, dx, dy, map };
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page);
+      const copy = (n) => { const c = { ...JSON.parse(JSON.stringify({ ...n, children: undefined })), id: op.map[n.id] }; if (n.children) c.children = n.children.map(copy); delete c.locked; shiftNode(c, op.dx, op.dy); return c; };
+      for (const id of op.ids) { const f = find(p, id); f.list.splice(find(p, id).index + 1, 0, copy(f.node)); }
+      for (const g of [...p.guides]) if (g.frame && op.map[g.frame]) p.guides.push({ ...g, id: `${g.id}_${op.map[g.frame]}`, frame: op.map[g.frame], pos: g.pos + (g.axis === 'x' ? op.dx : op.dy), locked: undefined });
+    },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} duplicated`,
+  },
+  add_shape: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page); if (!KINDS.includes(op.kind)) throw new Error('A shape is a rectangle, an ellipse, a path or text.'); parentOk(p, op.parent);
+      const o = { op: 'add_shape', page: op.page, id: ctx.newId('s'), kind: op.kind, parent: op.parent };
+      if (op.kind === 'path') { o.anchors = anchorsOk(op.anchors); o.closed = !!op.closed; }
+      else {
+        o.x = finite(op.x ?? 0, 'A position'); o.y = finite(op.y ?? 0, 'A position'); o.w = finite(op.w, 'A width'); o.h = finite(op.h, 'A height');
+        if (!(o.w > 0 && o.h > 0)) throw new Error('A shape needs a width and a height above zero.');
+      }
+      if (op.kind === 'rect' && op.radius !== undefined) { o.radius = finite(op.radius, 'A corner radius'); if (o.radius < 0) throw new Error('A corner radius cannot be negative.'); }
+      if (op.kind === 'text') { o.text = textOk(op.text); o.size = sizeOk(op.size ?? 12 * 25.4 / 72); o.font = fontOk(op.font ?? 'sans'); o.weight = op.weight === 700 ? 700 : 400; o.align = alignOk(op.align ?? 'left'); }
+      o.fill = op.fill === undefined ? null : fillOk(op.fill); o.stroke = op.stroke === undefined ? null : strokeOk(op.stroke);
+      if (!o.fill && !o.stroke && op.kind !== 'text') throw new Error('A shape needs a fill, a stroke or both, or it cannot be seen.');
+      if (op.kind === 'text' && !o.fill) throw new Error('Text needs a colour.');
+      const base = op.kind === 'path' ? (o.anchors.length === 2 && !o.anchors.some((a) => a.ox !== undefined || a.ix !== undefined) ? 'Line' : 'Path') : KIND_NAME[op.kind];
+      o.name = String(op.name ?? '').trim().slice(0, 80) || (op.kind === 'text' ? o.text.split('\n')[0].trim().slice(0, 40) || 'Text' : freeName(p, base));
+      return o;
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), { op: _, page, parent, kind, ...rest } = op, n = { ...rest, type: kind };
+      for (const k of Object.keys(n)) if (n[k] === undefined) delete n[k];
+      (parent ? find(p, parent).node.children : p.nodes).push(n);
+    },
+    say: (op) => `${op.name} added`,
+  },
+  set_style: {
+    clean(op, doc) {
+      const p = pageOf(doc, op.page), ids = idsOk(p, op.ids), o = { op: 'set_style', page: op.page, ids };
+      for (const id of ids) { const n = find(p, id).node; if (n.type === 'group') throw new Error('A group has no colour of its own: pick what is in it.'); }
+      if (op.fill !== undefined) o.fill = fillOk(op.fill);
+      if (op.stroke !== undefined) o.stroke = strokeOk(op.stroke);
+      if (op.radius !== undefined) { o.radius = finite(op.radius, 'A corner radius'); if (o.radius < 0) throw new Error('A corner radius cannot be negative.'); }
+      if (Object.keys(o).length === 3) throw new Error('Nothing to change in the style.');
+      for (const id of ids) { const n = find(p, id).node; if (n.type === 'text' && o.fill === null) throw new Error('Text needs a colour.'); if (n.type === 'frame' && o.stroke !== undefined) throw new Error('A frame takes a fill, not a stroke.'); }
+      return o;
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page);
+      for (const id of op.ids) { const n = find(p, id).node; if ('fill' in op) n.fill = op.fill; if ('stroke' in op) n.stroke = op.stroke; if ('radius' in op && n.type === 'rect') { if (op.radius) n.radius = op.radius; else delete n.radius; } if (n.type === 'frame' && n.fill === null) delete n.fill; }
+    },
+    say(op, doc) {
+      const p = [], u = (v) => formatLength(v, doc.units, { withUnit: true });
+      if ('fill' in op) p.push(op.fill ? `fill ${op.fill.color}${op.fill.opacity < 1 ? ` at ${Math.round(op.fill.opacity * 100)}%` : ''}` : 'no fill');
+      if ('stroke' in op) p.push(op.stroke ? `stroke ${op.stroke.color}, ${u(op.stroke.width)}` : 'no stroke');
+      if ('radius' in op) p.push(`corners ${u(op.radius)}`);
+      return `${namesOf(pageOf(doc, op.page), op.ids)}: ${p.join(', ')}`;
+    },
+    targets: (op) => op.ids,
+  },
+  set_path: {
+    clean(op, doc) { const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'path') throw new Error('Only a path has points to change.'); return { op: 'set_path', page: op.page, id: op.id, anchors: anchorsOk(op.anchors), closed: !!op.closed }; }, // rings stay as they are
+    apply(doc, op) { const n = find(pageOf(doc, op.page), op.id).node; n.anchors = op.anchors; n.closed = op.closed; },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])}: points changed`,
+    targets: (op) => [op.id],
+  },
+  set_text: {
+    clean(op, doc) {
+      const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'text') throw new Error('Only a text layer has text to change.');
+      const o = { op: 'set_text', page: op.page, id: op.id };
+      if (op.text !== undefined) o.text = textOk(op.text); if (op.size !== undefined) o.size = sizeOk(op.size); if (op.font !== undefined) o.font = fontOk(op.font);
+      if (op.weight !== undefined) o.weight = op.weight === 700 ? 700 : 400; if (op.align !== undefined) o.align = alignOk(op.align);
+      o.w = finite(op.w ?? f.node.w, 'A width'); o.h = finite(op.h ?? f.node.h, 'A height'); if (!(o.w > 0 && o.h > 0)) throw new Error('Text needs a width and a height above zero.');
+      if (Object.keys(o).length === 5 && o.w === f.node.w && o.h === f.node.h) throw new Error('Nothing to change in the text.');
+      return o;
+    },
+    apply(doc, op) { const n = find(pageOf(doc, op.page), op.id).node; for (const k of ['text', 'size', 'font', 'weight', 'align', 'w', 'h']) if (op[k] !== undefined) n[k] = op[k]; },
+    say: (op, doc) => (op.text !== undefined ? `Text changed to "${op.text.split('\n')[0].slice(0, 40)}"` : `${namesOf(pageOf(doc, op.page), [op.id])}: text style changed`),
+    targets: (op) => [op.id],
+  },
+  combine: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page); if (!HOW.includes(op.how)) throw new Error('Shapes combine by union, subtract, intersect or exclude.');
+      const ids = topOnly(p, idsOk(p, op.ids)); if (ids.length < 2) throw new Error('Pick two or more shapes to combine.');
+      const found = ids.map((id) => find(p, id)); if (found.some((f) => !['rect', 'ellipse', 'path'].includes(f.node.type))) throw new Error('Only rectangles, ellipses and paths can be combined.');
+      if (new Set(found.map((f) => (f.parent || { id: null }).id)).size !== 1) throw new Error('Only shapes side by side in one list can be combined.');
+      const list = found[0].list, order = found.sort((a, b) => a.index - b.index), rings = combine(order.map((f) => f.node), op.how);
+      if (!rings.length) throw new Error(op.how === 'intersect' ? 'These shapes do not overlap, so nothing is left.' : 'Nothing is left of these shapes.');
+      const bottom = order[0].node, words = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
+      void list;
+      return { op: 'combine', page: op.page, ids: order.map((f) => f.node.id), how: op.how, id: ctx.newId('s'), name: freeName(p, words[op.how]), anchors: rings[0], rings: rings.slice(1), fill: bottom.fill || null, stroke: bottom.stroke || null };
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), list = find(p, op.ids[0]).list, at = Math.max(...op.ids.map((id) => list.findIndex((x) => x.id === id)));
+      const n = { id: op.id, type: 'path', name: op.name, anchors: op.anchors, closed: true, fill: op.fill, stroke: op.stroke }; if (op.rings.length) n.rings = op.rings;
+      if (!n.fill && !n.stroke) n.fill = { color: '#c9ced4', opacity: 1 };
+      list.splice(at + 1, 0, n); for (let i = list.length - 1; i >= 0; i--) if (op.ids.includes(list[i].id)) list.splice(i, 1);
+    },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} combined (${op.how}) into ${op.name}`,
+    targets: (op) => op.ids,
+  },
+  offset: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || !['rect', 'ellipse', 'path'].includes(f.node.type)) throw new Error('Offset works on rectangles, ellipses and paths.');
+      const d = finite(op.by, 'An offset'); if (!d) throw new Error('An offset needs a distance.'); const n = f.node, o = { op: 'offset', page: op.page, id: op.id, by: d, new: ctx.newId('s'), name: freeName(p, 'Offset') };
+      if (n.type === 'rect') { const w = n.w + 2 * d, h = n.h + 2 * d; if (!(w > 0 && h > 0)) throw new Error('That shrinks the rectangle to nothing.'); o.rect = { x: n.x - d, y: n.y - d, w, h, radius: Math.max(0, (n.radius || 0) + d) }; return o; } // exact: a rectangle's offset is a rectangle with its corners rounded by the distance
+      if (n.type === 'path' && !n.closed) { o.anchors = offsetOpen(n.anchors, d); if (o.anchors.length < 2) throw new Error('That path is too short to offset.'); return o; }
+      const rings = offsetClosed(n, d); if (!rings.length) throw new Error('That shrinks the shape to nothing.'); o.anchors = rings[0]; o.rings = rings.slice(1); return o;
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), f = find(p, op.id), n = f.node, base = { id: op.new, name: op.name, fill: n.fill, stroke: n.stroke };
+      const c = op.rect ? { ...base, type: 'rect', ...op.rect } : { ...base, type: 'path', anchors: op.anchors, closed: n.closed || !!op.rings }; if (op.rect && !c.radius) delete c.radius; if (op.rings && op.rings.length) c.rings = op.rings;
+      f.list.splice(f.index + 1, 0, JSON.parse(JSON.stringify(c)));
+    },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} offset ${formatLength(Math.abs(op.by), doc.units, { withUnit: true })} ${op.by > 0 ? 'out' : 'in'} as ${op.name}`,
+  },
+  trim: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'path') throw new Error('Trim works on lines and paths.');
+      const at = [finite(op.at?.[0], 'A point'), finite(op.at?.[1], 'A point')], cutters = [];
+      for (const { node } of walk(p.nodes)) {
+        if (node.id === op.id || node.hidden || isHidden(p, node.id) || !['rect', 'ellipse', 'path'].includes(node.type)) continue;
+        if (node.type === 'path' && !node.closed) cutters.push(flatten(node.anchors, false)); else for (const r of outlinesOf(node)) cutters.push([...r, r[0]]);
+      }
+      const pieces = trimAt(f.node.anchors, f.node.closed, cutters, at);
+      if (pieces === null) throw new Error('Nothing crosses this path there, so there is nothing to cut it back to.');
+      return { op: 'trim', page: op.page, id: op.id, at, pieces, ids: pieces.slice(1).map(() => ctx.newId('s')) };
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), f = find(p, op.id), n = f.node;
+      if (!op.pieces.length) { f.list.splice(f.index, 1); return; }
+      const extra = op.pieces.slice(1).map((pc, i) => ({ ...JSON.parse(JSON.stringify(n)), id: op.ids[i], name: `${n.name} ${i + 2}`, anchors: pc, closed: false }));
+      n.anchors = op.pieces[0]; n.closed = false; delete n.rings; f.list.splice(f.index + 1, 0, ...extra);
+    },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} trimmed`,
+    targets: (op) => [op.id],
+  },
+  fillet: {
+    clean(op, doc) {
+      const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'path') throw new Error('Round a corner of a path. A rectangle takes its corner radius in its card.');
+      const r = finite(op.radius, 'A rounding radius'); if (!Number.isInteger(op.index)) throw new Error('Pick a point of the path first.');
+      return { op: 'fillet', page: op.page, id: op.id, index: op.index, radius: r, anchors: filletAt(f.node.anchors, f.node.closed, op.index, r) };
+    },
+    apply(doc, op) { find(pageOf(doc, op.page), op.id).node.anchors = op.anchors; },
+    say: (op, doc) => `A corner of ${namesOf(pageOf(doc, op.page), [op.id])} rounded, ${formatLength(op.radius, doc.units, { withUnit: true })}`,
+    targets: (op) => [op.id],
+  },
+  import_nodes: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page); parentOk(p, op.parent);
+      if (!Array.isArray(op.nodes) || !op.nodes.length) throw new Error('There is nothing in that file that Draft can draw.');
+      let count = 0, at = 0;
+      // a file's layers: shapes as add_shape takes them, and frames and groups holding more ({ kind: 'frame' | 'group', name, children, x, y, w, h, fill })
+      const one = (n, depth) => {
+        if (++count > 50000) throw new Error('That file has more than 50,000 layers, which is more than one drawing should carry.');
+        if (depth > 40) throw new Error('That file nests layers more than 40 deep.');
+        const i = ++at;
+        try {
+          if (n && (n.kind === 'group' || n.kind === 'frame')) {
+            const kids = Array.isArray(n.children) ? n.children.map((k) => one(k, depth + 1)).filter(Boolean) : [];
+            const name = String(n.name ?? '').trim().slice(0, 80) || (n.kind === 'frame' ? 'Frame' : 'Group');
+            if (n.kind === 'group') return kids.length ? { id: ctx.newId('gr'), type: 'group', name, children: kids } : null;
+            const w = finite(n.w, 'A frame width'), h = finite(n.h, 'A frame height'); if (!(w > 0 && h > 0)) throw new Error('A frame needs a width and a height above zero.');
+            const f = { id: ctx.newId('f'), type: 'frame', name, x: finite(n.x, 'A frame position'), y: finite(n.y, 'A frame position'), w, h, children: kids };
+            if (n.fill !== undefined) f.fill = fillOk(n.fill); return f;
+          }
+          const c = OPS.defs.add_shape.clean({ ...n, op: 'add_shape', page: op.page, parent: undefined }, doc, ctx); const { op: _, page, parent, kind, ...rest } = c;
+          for (const k of Object.keys(rest)) if (rest[k] === undefined) delete rest[k];
+          if (kind === 'path' && Array.isArray(n.rings) && n.rings.length) rest.rings = n.rings.map(anchorsOk); else delete rest.rings;
+          return { ...rest, type: kind };
+        } catch (e) { if (/^(Layer|That file)/.test(e.message)) throw e; throw new Error(`Layer ${i} in the file${n && n.name ? ` (${String(n.name).slice(0, 40)})` : ''}: ${e.message}`); }
+      };
+      const shapes = op.nodes.map((n) => one(n, 0)).filter(Boolean); if (!shapes.length) throw new Error('There is nothing in that file that Draft can draw.');
+      const name = String(op.name ?? '').trim().slice(0, 80) || 'Imported';
+      return { op: 'import_nodes', page: op.page, parent: op.parent, id: ctx.newId('gr'), name, shapes, count };
+    },
+    apply(doc, op) { const p = pageOf(doc, op.page); (op.parent ? find(p, op.parent).node.children : p.nodes).push({ id: op.id, type: 'group', name: op.name, children: JSON.parse(JSON.stringify(op.shapes)) }); },
+    say: (op) => { const n = op.count ?? op.shapes.length; return `${op.name} brought in: ${n} ${n === 1 ? 'shape' : 'layers'}`.replace(/(\d+) layers$/, (m, k) => (op.shapes.every((x) => x.type !== 'frame' && x.type !== 'group') ? `${k} shapes` : m)); },
+  },
+  set_layout_grids: {
+    clean(op, doc) {
+      const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'frame') throw new Error('Layout grids belong to a frame.');
+      if (!Array.isArray(op.grids) || op.grids.length > 8) throw new Error('A frame takes up to 8 layout grids.');
+      const grids = op.grids.map((g) => {
+        if (!['columns', 'rows', 'square'].includes(g.kind)) throw new Error('A layout grid is columns, rows or square.');
+        if (g.kind === 'square') { const size = finite(g.size, 'A grid size'); if (!(size > 0)) throw new Error('A grid size has to be above zero.'); return { kind: 'square', size }; }
+        if (!Number.isInteger(g.count) || g.count < 1 || g.count > 100) throw new Error('A layout grid has 1 to 100 columns or rows.');
+        const gutter = finite(g.gutter ?? 0, 'A gutter'), margin = finite(g.margin ?? 0, 'A margin'); if (gutter < 0 || margin < 0) throw new Error('Gutters and margins cannot be negative.');
+        return { kind: g.kind, count: g.count, gutter, margin };
+      });
+      return { op: 'set_layout_grids', page: op.page, id: op.id, grids };
+    },
+    apply(doc, op) { const n = find(pageOf(doc, op.page), op.id).node; if (op.grids.length) n.grids = op.grids; else delete n.grids; },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])}: ${op.grids.length ? op.grids.map((g) => (g.kind === 'square' ? `a ${formatLength(g.size, doc.units, { withUnit: true })} grid` : `${g.count} ${g.kind}`)).join(' and ') : 'no layout grid'}`,
+    targets: (op) => [op.id],
+  },
+}, {
+  locked: (doc, id) => doc.pages.some((p) => p.guides.some((g) => g.id === id && g.locked) || isLocked(p, id)),
+  label: (doc, id) => { for (const p of doc.pages) { const f = find(p, id); if (f) return f.node.name; } try { return guideWords(doc, guideOf(doc, id).guide); } catch (_) { return id; } },
+});
+
+/** Apply ops as `actor` ('person' from the UI). Returns { doc, steps, log } or throws an OpError with a plain message; `doc` is untouched. */
+// Ops that move layers hold them where the step put them while the rest of the drawing settles round them.
+const HOLDS = { move_nodes: (op) => op.ids, set_box: (op) => [op.id], set_path: (op) => [op.id], set_text: (op) => [op.id], fillet: (op) => [op.id] };
+/**
+ * After the steps: every page with constraints is solved again. Expressions are read with the current parameters, what the steps moved
+ * holds still, and a page that cannot be solved refuses the whole change in words. Constraints on points that are gone are dropped.
+ */
+function settle(r) {
+  const doc = r.doc, holds = new Map(), touched = new Set();
+  for (const st of r.steps) { const p = st.op.page; if (p) touched.add(p); if (st.op.op === 'set_param' || st.op.op === 'remove_param') for (const pg of doc.pages) touched.add(pg.id); const h = HOLDS[st.op.op]; if (h && p) { const set = holds.get(p) || new Set(); const pg = doc.pages.find((q) => q.id === p); for (const id of h(st.op)) for (const d of deep(pg, [id])) set.add(d); holds.set(p, set); } }
+  let dropped = 0;
+  for (const pg of doc.pages) {
+    if (!touched.has(pg.id) || !(pg.constraints || []).length) continue;
+    const values = {};
+    for (const c of pg.constraints) if (c.expr) { try { values[c.id] = valueOf(doc, c.type, c.expr, c.value).value; c.value = values[c.id]; } catch (e) { throw new OpError(`${cap(constraintWords(pg, c, fmtOf(doc)))}: ${e.message}`, { index: r.steps.length - 1 }); } }
+    const s = solvePage(pg, { hold: holds.get(pg.id) || new Set(), values, fmt: fmtOf(doc) });
+    dropped += s.stale.length;
+    if (!s.ok) throw new OpError(`${s.words}${holds.get(pg.id) ? ' Change or delete the constraint first.' : ''}`, { index: r.steps.length - 1 });
+    if (!pg.constraints.length) delete pg.constraints;
+  }
+  if (dropped) r.log.push(`${dropped} ${dropped === 1 ? 'constraint' : 'constraints'} on points that are gone ${dropped === 1 ? 'was' : 'were'} taken off`);
+  return r;
+}
+export const act = (doc, ops, actor = 'person') => settle(applyOps(OPS, doc, ops, { actor }));
+export function tryAct(doc, ops, actor = 'person') {
+  try { return { ok: true, ...act(doc, ops, actor) }; }
+  catch (e) { if (!(e instanceof OpError)) throw e; return { ok: false, doc, error: e.message, index: e.index, op: e.op }; }
+}
+
+/** The drawing as a file: stable key order, one guide per line. */
+export const toFile = (doc) => stringify(doc, { lines: ['guides', 'nodes'] }) + '\n';
+
+/** A drawing from a file, or an Error with a plain sentence. Missing pieces of an older or hand-made file are filled in. */
+export function fromFile(text) {
+  const d = readFile(text, FILE);
+  if (!Array.isArray(d.pages) || !d.pages.length) throw new Error('This drawing is damaged: it has no pages.');
+  if (!isUnit(d.units)) throw new Error(`This drawing is damaged: "${d.units}" is not a unit.`);
+  for (const p of d.pages) {
+    if (typeof p.id !== 'string') throw new Error('This drawing is damaged: a page has no id.');
+    p.name = String(p.name || 'Page'); p.guides = Array.isArray(p.guides) ? p.guides : []; p.nodes = Array.isArray(p.nodes) ? p.nodes : [];
+    for (const { node } of walk(p.nodes)) {
+      const bad = (what) => { throw new Error(`This drawing is damaged: ${what}.`); };
+      if (typeof node.id !== 'string' || !['frame', 'group', ...KINDS].includes(node.type)) bad(`layer ${node.id ?? '?'} is not a frame, a group or a shape`);
+      if (node.type === 'frame' || node.type === 'group') node.children = Array.isArray(node.children) ? node.children : [];
+      else if (node.children !== undefined) bad(`shape ${node.name || node.id} has layers inside it`);
+      if (['frame', 'rect', 'ellipse', 'text'].includes(node.type) && ![node.x, node.y, node.w, node.h].every(Number.isFinite)) bad(`${node.type === 'frame' ? 'frame' : 'shape'} ${node.name || node.id} has no size`);
+      if (node.type === 'path') { try { node.anchors = anchorsOk(node.anchors); if (node.rings !== undefined) { if (!Array.isArray(node.rings)) throw new Error(); node.rings = node.rings.map(anchorsOk); if (!node.rings.length) delete node.rings; } } catch (_) { bad(`path ${node.name || node.id} has no points`); } node.closed = !!node.closed; }
+      if (node.type === 'text') { if (typeof node.text !== 'string' || !Number.isFinite(node.size)) bad(`text ${node.name || node.id} has no words or size`); node.font = node.font in FONTS ? node.font : 'sans'; }
+      if (KINDS.includes(node.type)) { try { node.fill = node.fill == null ? null : fillOk(node.fill); node.stroke = node.stroke == null ? null : strokeOk(node.stroke); } catch (e) { bad(`${node.name || node.id}: ${e.message}`); } }
+    }
+    for (const g of p.guides) if (typeof g.id !== 'string' || (g.axis !== 'x' && g.axis !== 'y') || !Number.isFinite(g.pos)) throw new Error(`This drawing is damaged: guide ${g.id ?? '?'} is not a guide.`);
+  }
+  d.grid = { ...GRID_DEFAULT, ...(d.grid || {}) };
+  if (d.params !== undefined) { if (!Array.isArray(d.params) || !d.params.every((q) => q && typeof q.name === 'string' && typeof q.expr === 'string')) throw new Error('This drawing is damaged: its parameters are not a list of names and values.'); }
+  for (const p of d.pages) if (p.constraints !== undefined) { if (!Array.isArray(p.constraints) || !p.constraints.every((c) => c && typeof c.id === 'string' && CON_TYPES.includes(c.type) && Array.isArray(c.refs) && c.refs.every((r) => typeof r === 'string'))) throw new Error(`This drawing is damaged: the constraints on ${p.name} cannot be read.`); }
+  return d;
+}

@@ -2,7 +2,10 @@
 // pick a result. DOM only; the loop itself lives in design-loop.js and is headless-tested. Style canon: glass panels,
 // monospace uppercase labels, explanatory copy behind `i` tips, sounds via the host's blip(), phone-first.
 
-import { LOOP_DEFINITION, runDesignLoop, runVariants, lockedIntact, DEFAULT_THRESHOLD } from './design-loop.js';
+import { LOOP_DEFINITION, runDesignLoop, runVariants, takeover, DEFAULT_THRESHOLD } from './design-loop.js';
+import { confirmDialog } from './confirm.js';
+import { undoLink } from './undo-link.js';
+import { advises } from '../../packages/core/src/labels.js';
 import { featureLocked } from '../../packages/core/src/model.js';
 import { mountLoopCanvas } from './loop-canvas.js';
 import { nameOf, defaultsOf, openDraft, exportLoops, FORGE_KINDS, fitsForge, OUTCOME_LABEL, withoutUnavailable } from './loop-library.js';
@@ -79,7 +82,7 @@ export function mountLoopPane(host) {
   const { h, root } = host;
   const st = { running: false, run: null, ac: null, rounds: [], progress: null, state: null, approval: null, variants: null, vprog: [], result: null, applied: false, form: { goal: '', styleBrief: '', maxRounds: 4, threshold: DEFAULT_THRESHOLD, maxTokens: 120000, maxCost: 1, inPerM: '', outPerM: '', minWall: '', n: 1 } };
   let graph = loopGraph();
-  const act = host.act || null, outcomes = new Map(), listeners = new Set(); let runId = null, activeNode = null;
+  const act = host.act || null, outcomes = new Map(), listeners = new Set(); let runId = null, activeNode = null, mine = null; const bases = new WeakMap(); // the project each result was made from
   const emit = () => { for (const f of listeners) f(); };
   const setActive = (id) => { activeNode = id; graph.setActive(id); emit(); };
   const lib = host.library;
@@ -87,7 +90,7 @@ export function mountLoopPane(host) {
   const selDef = () => (lib && lib.get(selId)) || LOOP_DEFINITION;
   const profileOpts = () => ({ models: !host.noModel(host.getCfg()) });
 
-  const tipBtn = (text) => { const tip = h('div', { class: 'tip', hidden: true }, text); return [h('button', { class: 'i', type: 'button', title: text, onclick: (e) => { e.preventDefault(); tip.hidden = !tip.hidden; } }, 'i'), tip]; };
+  const tipBtn = (text) => { const tip = h('div', { class: 'tip', hidden: true }, text); const btn = h('button', { class: 'i', type: 'button', title: text, 'aria-label': 'More about this', 'aria-expanded': 'false', onclick: (e) => { e.preventDefault(); tip.hidden = !tip.hidden; btn.setAttribute('aria-expanded', String(!tip.hidden)); } }, 'i'); return [btn, tip]; };
   const num = (k, label, opt = {}) => h('label', { class: 'lf' }, h('span', {}, label), h('input', { type: 'number', min: opt.min ?? 0, step: opt.step ?? 'any', value: st.form[k], placeholder: opt.ph || '', oninput: (e) => { const v = e.target.value; st.form[k] = v === '' ? '' : Number(v); } }));
 
   // ---- static form
@@ -153,7 +156,7 @@ export function mountLoopPane(host) {
       if (r.error) box.append(h('div', { class: 'warn' }, r.error));
       if (r.log && r.log.length) box.append(h('pre', { class: 'ops' }, r.log.join('\n')));
       else if (r.ops && !r.log) box.append(h('div', { class: 'faint' }, `${r.ops.length} op${r.ops.length === 1 ? '' : 's'} proposed…`));
-      for (const c of r.checks || []) box.append(h('div', { class: 'ck ' + (c.pass ? 'good' : 'bad') }, h('span', {}, c.pass ? '✓' : '✕'), h('span', {}, `${c.label}: ${c.detail}`)));
+      for (const c of r.checks || []) box.append(h('div', { class: 'ck ' + (c.pass ? 'good' : advises(c) ? '' : 'bad') }, h('span', {}, c.pass ? '✓' : advises(c) ? 'i' : '✕'), h('span', {}, `${c.label}: ${c.detail}`)));
       if (r.notes && r.notes.length) box.append(h('div', { class: 'faint' }, r.notes.join(' · ')));
       if (r.decision) box.append(h('div', { class: r.decision === 'approved' ? 'good' : 'warn' }, `You ${r.decision}${r.feedback ? ': ' + r.feedback : ''}`));
       into.append(box);
@@ -222,6 +225,7 @@ export function mountLoopPane(host) {
     record({ state: r.state, ok: r.ok, rounds: r.rounds.length, score: r.score, tokens: r.usage && r.usage.tokens, cost: r.usage && r.usage.cost, reason: r.reason });
     renderTrace(); host.blip(r.ok ? 990 : 200, 0.12);
     const prj = r.project || r.bestEffort;
+    if (prj) bases.set(prj, base);
     if (runId) { outcomes.set(runId, [...(prj ? [{ key: 'result', label: r.project ? 'Result' : 'Best attempt', project: prj, ok: !!r.ok, score: r.score, rounds: r.rounds.length }] : []), ...r.rounds.filter((x) => !x.overBudget).map((x) => ({ key: 'round' + x.n, label: 'Round ' + x.n, project: null, ok: !!x.passed, score: x.score, rounds: 1, checks: x.checks }))]);
       act.finish(runId, { state: r.state, rounds: r.rounds.filter((x) => !x.overBudget).length, outcomes: prj ? 1 : 0, score: r.score ?? null, tokens: r.usage && r.usage.tokens, cost: st.form.inPerM !== '' || st.form.outPerM !== '' ? (r.usage && r.usage.cost) ?? null : null, summary: r.ok ? 'All checks passed' + (r.score != null ? ', score ' + r.score : '') : (r.reason || STATE_LABEL[r.state] || '') }); }
     emit();
@@ -246,6 +250,7 @@ export function mountLoopPane(host) {
     record({ state: list.some((v) => v.ok) ? 'SUCCEEDED_VERIFIED' : 'STOPPED_BUDGET', ok: list.some((v) => v.ok), rounds: list.reduce((a, v) => a + v.rounds.length, 0), score: list.find((v) => v.ok)?.score ?? null, reason: `${n} variants` });
     st.variants = list; st.state = list.some((v) => v.ok) ? 'SUCCEEDED_VERIFIED' : 'STOPPED_BUDGET'; st.reason = list.some((v) => v.ok) ? '' : 'no variant passed every check';
     renderVariants(base); host.blip(list.some((v) => v.ok) ? 990 : 200, 0.12);
+    for (const v of list) if (v.project) bases.set(v.project, base);
     if (runId) { outcomes.set(runId, list.map((v) => ({ key: 'v' + (v.index + 1), label: 'Variant ' + (v.index + 1), project: v.project || null, ok: !!v.ok, score: v.score, rounds: v.rounds.length, checks: v.checks }))); const best = list.find((v) => v.ok);
       act.finish(runId, { state: st.state, rounds: list.reduce((a, v) => a + v.rounds.length, 0), outcomes: list.length, score: best?.score ?? null, tokens: list.reduce((a, v) => a + ((v.usage && v.usage.tokens) || 0), 0), summary: best ? `Variant #${best.index + 1} passed every check` : 'No variant passed every check' }); }
     emit();
@@ -260,18 +265,21 @@ export function mountLoopPane(host) {
         v.score != null ? h('span', {}, `score ${v.score}`) : null, v.usage ? h('span', { class: 'faint' }, `${fmt(v.usage.tokens)} tok`) : null,
         h('button', { class: 'btn', disabled: !v.project, onclick: () => applyResult(v.project, base, `variant #${v.index + 1}`) }, 'Use'));
       row.append(head, h('div', { class: 'faint' }, v.hint || ''));
-      const bad = (v.checks || []).filter((c) => !c.pass);
+      const bad = (v.checks || []).filter((c) => !c.pass && !advises(c));
       if (bad.length) row.append(h('div', { class: 'warn' }, bad.map((c) => c.label).join(' · ')));
       const det = h('details', {}, h('summary', {}, 'Trace')); const tr = h('div', { class: 'trace' }); renderTrace(v.rounds, tr); det.append(tr); row.append(det);
       vbox.append(row);
     });
   }
 
-  function applyResult(project, base, what = 'result') {
-    if (!lockedIntact(base, project)) { host.say('The result would change something you locked, so it was not applied.'); host.blip(150, 0.15); return false; }
+  async function applyResult(project, from, what = 'result') {
+    const now = host.getProject(), can = takeover({ base: bases.get(project) || from, now, result: project, mine });
+    if (can === 'locked') { host.say('The result would change something you locked, so it was not applied.'); host.blip(150, 0.15); return false; }
+    if (can === 'changed' && !await host.confirmReplace('Apply the loop result', ['Everything changed since the loop started. The result was made from the project as it was then'])) return false;
+    mine = project;
     host.commit(project); st.applied = true; host.blip(900); if (act && runId) act.patch(runId, { applied: true, status: 'applied', summary: 'Applied ' + what });
     after.hidden = false; after.textContent = '';
-    after.append(h('span', {}, `Applied ${what}. `), h('button', { class: 'lnk', onclick: () => { host.undo(); after.hidden = true; } }, 'Undo'));
+    after.append(h('span', {}, `Applied ${what}. `), undoLink({ h, S: host.steps, undo: () => host.undo(), say: (t) => host.say(t) }, undefined, () => { after.hidden = true; }));
     return true;
   }
 
@@ -318,7 +326,7 @@ export function mountLoopPane(host) {
         h('td', { 'data-l': 'Last' }, last ? h('span', { class: last.ok ? 'good' : 'warn' }, `${last.ok ? '✓' : '✕'} ${when(last.at)}`) : h('span', { class: 'faint' }, '—')),
         h('td', { class: 'acts' }, small('Run', () => choose(def.loopId), { disabled: !fit.runnable, tip: fit.runnable ? 'Use on the Run tab' : `This loop cannot run here: ${fit.findings[0] ? fit.findings[0].requirement + ' — ' + fit.findings[0].remediation : OUTCOME_LABEL[fit.outcome]}` }), small(source === 'built-in' ? 'View' : 'Edit', () => openCanvas(def), { tip: 'Open on the canvas' }), small('Copy', () => { try { const d = lib.duplicate(def.loopId); renderLibrary(); host.say(`Made "${nameOf(d)}".`); } catch (e) { host.say('✕ ' + e.message); } }, { tip: 'Make your own copy' }),
           small('Export', () => host.download(new Blob([exportLoops([def])], { type: 'application/json' }), `${def.loopId}.loop.json`), { tip: 'Download this loop as a file' }),
-          source === 'built-in' ? null : small('Delete', () => { lib.remove(def.loopId); if (selId === def.loopId) choose('forge.enclosure-design', { go: false }); renderLibrary(); }, { tip: 'Delete this loop' })));
+          source === 'built-in' ? null : small('Delete', async () => { if (!await confirmDialog({ title: 'Delete loop', lose: [`"${nameOf(def)}" from this device`, ...(stats.runs ? ['Its runs stay in the history'] : [])], note: 'There is no undo. Export it first to keep a copy.' })) return; lib.remove(def.loopId); if (selId === def.loopId) choose('forge.enclosure-design', { go: false }); renderLibrary(); }, { tip: 'Delete this loop' })));
     });
     libView.append(h('table', { class: 'ltable' }, h('thead', {}, h('tr', {}, ['Loop', 'From', 'Steps', 'Fits', 'Runs', 'Last run', ''].map((t) => h('th', {}, t)))), h('tbody', {}, rows)));
   }
@@ -326,7 +334,7 @@ export function mountLoopPane(host) {
     if (!lib) return; histView.textContent = '';
     const hist = lib.history();
     if (!hist.length) { histView.append(h('p', { class: 'faint' }, 'Nothing has run yet. Pick a loop in the Library and run it; every run is listed here, newest first.')); return; }
-    histView.append(h('div', { class: 'lbtns' }, small('Clear history', () => { lib.clearHistory(); renderHistory(); renderLibrary(); })));
+    histView.append(h('div', { class: 'lbtns' }, small('Clear history', async () => { if (!await confirmDialog({ title: 'Clear history', confirmLabel: 'Clear', lose: [`${hist.length} run${hist.length === 1 ? '' : 's'} from this list`], note: 'There is no undo. Your designs and loops stay.' })) return; lib.clearHistory(); renderHistory(); renderLibrary(); })));
     histView.append(h('table', { class: 'ltable' }, h('thead', {}, h('tr', {}, ['When', 'Loop', 'Goal', 'Result', 'Rounds', 'Score', 'Tokens', ''].map((t) => h('th', {}, t)))), h('tbody', {}, hist.map((e) => {
       const def = lib.get(e.loopId);
       return h('tr', {}, h('td', { 'data-l': 'When' }, when(e.at)), h('td', { 'data-l': 'Loop' }, def ? nameOf(def) : e.loopId), h('td', { class: 'ln1', 'data-l': 'Goal' }, h('small', {}, e.goal || '')),
@@ -335,7 +343,10 @@ export function mountLoopPane(host) {
     }))));
   }
   const canvas = lib ? mountLoopCanvas({ h, root: canvasView, library: lib, getProfileOpts: profileOpts, say: host.say, blip: host.blip, onSaved: (d) => { renderLibrary(); if (act && d) act.saved(d); }, onRun: (id) => choose(id) }) : null;
-  function openCanvas(def) { if (!canvas) return; canvas.open(def); show('canvas'); }
+  async function openCanvas(def) {
+    if (!canvas) return; if (canvas.isDirty() && !await confirmDialog({ title: 'Leave this loop', confirmLabel: 'Leave it', lose: ['The changes you did not save in the Editor'], note: 'Cancel, then press Save loop to keep them.' })) return;
+    canvas.open(def); show('canvas');
+  }
   if (lib) choose(selId, { go: false });
   renderLibrary(); renderHistory();
 

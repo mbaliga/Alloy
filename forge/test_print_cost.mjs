@@ -117,8 +117,8 @@ test('package: a designed case gives cost, time and filament that add up, an ove
 });
 
 test('words: the rules reader runs it for a question about cost, time or filament, and leaves design requests alone', () => {
-  const P = syntheticBoards()[0].build();
-  for (const t of ['how much will it cost to print?', 'print time', 'how long does it take to print', 'how much filament']) assert.equal(localPlan(t, P).run, 'cost', t);
+  const P = syntheticBoards()[0].build(); const BUILT = [{ name: 'Shell', volume: 9000, bbox: null }];
+  for (const t of ['how much will it cost to print?', 'print time', 'how long does it take to print', 'how much filament']) { const r = localPlan(t, P, { bodies: BUILT }); assert.equal(r.run, 'cost', t); assert.match(r.say, /^An estimate: your slicer has the last word/, t); assert.equal(localPlan(t, P).run, null, t + ' (nothing built, nothing to work out)'); }
   for (const t of ['the thinnest that prints', 'design a case that is easy to print']) assert.equal(localPlan(t, P).run, null, t);
   assert.equal(localPlan('run the heat analysis', P).run, 'thermal'); assert.equal(metricLabel('filament_Shell'), 'Filament (Shell)'); assert.equal(metricLabel('print_cost'), 'Cost to print'); assert.equal(fmtValue('print_cost', 0.5, 'EUR'), '0.50 EUR');
 });

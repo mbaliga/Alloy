@@ -2,6 +2,8 @@
 // in the viewport. Everything goes through typed ops (set_duty, set_joint, remove_joint) so it is validated, lock-checked and undoable;
 // "Apply fix" commits a flag's proposal as one op list, i.e. one undo step. Same style as the rest of the editor (docs/STYLE.md): glass,
 // mono uppercase labels, explanations behind `i` tips, phone-first, state paired with a word and a shape and never colour alone.
+import { fileName } from '../../../packages/core/src/file-name.js';
+import { linePlot } from './line-plot.js';
 import { allMaterials, materialOf } from '../../../packages/core/src/analysis/materials.js';
 import { DUTY_PRESETS, DUTY_NOTE, makeDuty, HUMIDITY, INSERTS, INSERT_LABEL, BOLTS, GRADES, newJoint, sizeKey, PULSE_SHAPES, PULSE_LABEL, DROP_SURFACES, dropPulse } from '../../../packages/core/src/analysis/durability.js';
 import { SEVERITIES, sortFlags, flagLabels, flagsToCsv, flagsToMarkdown, marginText } from './risk.js';
@@ -164,8 +166,8 @@ export function mountDurability(env, api) {
     wrap.append(h('div', { class: 'chips' },
       h('button', { class: 'chip' + (st.pins ? ' on' : ''), id: 'risk-pins', onclick: () => { st.pins = !st.pins; api.rerender(); drawPins(); } }, st.pins ? 'pins on' : 'pins off'),
       env.closeSheet ? h('button', { class: 'chip', id: 'risk-view', title: 'Close panel to see pins', onclick: () => env.closeSheet() }, 'view pins') : null,
-      h('button', { class: 'chip', id: 'risk-csv', onclick: () => { env.download(new Blob([flagsToCsv(flags)], { type: 'text/csv' }), `${String(S.project.name || 'design').replace(/[^\w-]+/g, '_')}_risk_flags.csv`); say('Risk flags saved as CSV.'); } }, 'export table (csv)'),
-      h('button', { class: 'chip', id: 'risk-md', onclick: () => { env.download(new Blob([flagsToMarkdown(flags, { validity: result.validity })], { type: 'text/markdown' }), `${String(S.project.name || 'design').replace(/[^\w-]+/g, '_')}_risk_flags.md`); say('Risk flags saved as markdown.'); } }, 'export table (md)')));
+      h('button', { class: 'chip', id: 'risk-csv', onclick: () => { env.download(new Blob([flagsToCsv(flags)], { type: 'text/csv' }), `${fileName(S.project.name, 'design')}_risk_flags.csv`); say('Risk flags saved as CSV.'); } }, 'export table (csv)'),
+      h('button', { class: 'chip', id: 'risk-md', onclick: () => { env.download(new Blob([flagsToMarkdown(flags, { validity: result.validity })], { type: 'text/markdown' }), `${fileName(S.project.name, 'design')}_risk_flags.md`); say('Risk flags saved as markdown.'); } }, 'export table (md)')));
     const labels = flagLabels(flags);
     for (const f of sortFlags(flags)) {
       const open = st.sel === f.id;
@@ -181,11 +183,9 @@ export function mountDurability(env, api) {
   function seriesBlock(c) {
     // preload against time: log time axis from the first non-zero point, drawn as a polyline with the numbers beside it
     const W = 220, H = 56, xs = c.xs.map((x) => Math.log10(Math.max(x, 0.5))), x0 = xs[0], x1 = xs[xs.length - 1], y1 = Math.max(...c.ys, 1e-9);
-    const pts = c.xs.map((_, i) => `${(((xs[i] - x0) / Math.max(x1 - x0, 1e-9)) * W).toFixed(1)},${(H - (c.ys[i] / y1) * H).toFixed(1)}`).join(' ');
-    const svg = `<svg viewBox="0 0 ${W} ${H + 2}" width="100%" height="${H + 2}" role="img" aria-label="${c.name} against ${c.x}"><polyline fill="none" stroke="currentColor" stroke-width="1.6" points="${pts}"/></svg>`;
     const d = h('div', { class: 'rseries', 'data-series': c.name });
     d.append(h('div', { class: 'hint' }, `${c.name}: ${r4(c.ys[0])} N at assembly, ${r4(c.ys[c.ys.length - 1])} N after ${r4(c.xs[c.xs.length - 1])} h (${c.y}; time axis logarithmic)`));
-    const s = h('div', { class: 'rspark', style: 'color:var(--acc)' }); s.innerHTML = svg; d.append(s);
+    d.append(h('div', { class: 'rspark', style: 'color:var(--acc)' }, linePlot({ w: W, h: H, label: `${c.name} against ${c.x}`, points: xs.map((x, i) => [((x - x0) / Math.max(x1 - x0, 1e-9)) * W, H - (c.ys[i] / y1) * H]) })));
     return d;
   }
 
@@ -193,7 +193,7 @@ export function mountDurability(env, api) {
   // ───────── the risk register (A6e): every durability package's flags in one ranked list, with history status and the exports
   const STATUS_GLYPH = { new: '✦', open: '=', worsened: '↓', improved: '↑', resolved: '✓' };
   const REG_VIEWS = [['all', 'all flags'], ['ranked', 'ranked flags only'], ['gaps', 'data gaps only'], ['new', 'new'], ['worsened', 'worsened'], ['improved', 'improved'], ['open', 'open (unchanged)'], ['resolved', 'resolved only']];
-  const fileBase = () => String(S.project.name || 'design').replace(/[^\w-]+/g, '_');
+  const fileBase = () => fileName(S.project.name, 'design');
   function registerBlock(entries, log) {
     const reg = buildRegister(entries, log), ctx = registerContext(S.project, entries), V = st.reg;
     st.regData = { reg, ctx, entries };

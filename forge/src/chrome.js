@@ -76,10 +76,10 @@ export function mountChrome(env) {
 
   // ── views: the axes triad (viewkit.js) looks along an axis, its ISO corner is the default view; Centre (navigation bar) frames the selection or everything
   S.viewName = 'iso';
-  env.onCamera = ({ name, az, el }) => {
+  env.onCamera = ({ name, az, el, frame }) => {
     if (S.ortho == null) S.ortho = false;
     S.viewName = name;
-    if (env.viewkit) env.viewkit.update({ name, az, el, ortho: S.ortho });
+    if (env.viewkit) env.viewkit.update({ name, az, el, frame, ortho: S.ortho });
   };
   // navigation tools: what a one-pointer drag does in the viewport
   const navBtns = [...document.querySelectorAll('#rail [data-nav]')];
@@ -133,6 +133,7 @@ export function mountChrome(env) {
   $('#imp-model').onclick = () => { $('#impdlg').close(); env.pickFile('model'); };
   $('#impasm').onclick = () => { $('#impdlg').close(); env.pickFile('assembly'); };
   $('#imp-proj').onclick = () => { $('#impdlg').close(); env.pickFile('project'); };
+  $('#imp-recent').onclick = () => { $('#impdlg').close(); env.recent(); };
 
   // ── shortcuts space (src/shortcuts-ui.js); tooltips follow a rebind
   const sc = mountShortcuts({ $, h, keymap, blip });

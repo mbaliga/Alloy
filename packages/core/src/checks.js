@@ -7,6 +7,7 @@
 //   features        no feature failed to build
 //   bodies          the build produced at least one solid body
 //   interference    no body overlaps a reference / keep-out part (op "ref", e.g. the PCB) or another body
+//   closed          a lid drawn above its box (the wizard's lidGap) clears the box, the board and every port once it is on
 //   min_wall        estimated minimum wall thickness >= opts.minWall (mm)
 //   print_volume    every body fits inside settings.printVolume (x, y centred on the plate, z from 0)
 //
@@ -16,8 +17,13 @@
 import { bedDetail, bedState } from './bed.js';
 import { organicRows } from './organic-checks.js'; // ORGANIC
 import { bedSize } from './tokens.js';
+import { closedRow, MIN_WALL } from './box-lid.js';
 
-export const DEFAULTS = { minWall: 1.2, interferenceTol: 0.05, maxWallSamples: 900, maxRayWork: 4e7 };
+/** The reference parts something can run into: not a sketch, whose thin plate is only drawn. */
+export const solidRefs = (result) => ((result && result.refs) || []).filter((r) => !r.sketch);
+// The rays meet a mesh: on a rounded corner its flat facets lie a little inside the curve, so a wall of exactly the limit measures a few hundredths thin.
+const WALL_TOL = 0.02;
+export const DEFAULTS = { minWall: MIN_WALL, interferenceTol: 0.05, maxWallSamples: 900, maxRayWork: 4e7 };
 
 const r2 = (v) => Math.round(v * 100) / 100;
 
@@ -119,7 +125,7 @@ export function runChecks(project, result, opts = {}) {
   const ignore = (o.ignorePairs || []).map((p) => p.join('|'));
   const hits = [];
   for (const b of bodies) {
-    for (const r of result.refs || []) {
+    for (const r of solidRefs(result)) {
       if (ignore.includes(`${b.name}|${r.name}`)) continue;
       const v = sharedVolume(b, r);
       if (v > o.interferenceTol) hits.push({ a: b.name, b: r.name, kind: 'reference', volume_mm3: r2(v) });
@@ -131,7 +137,18 @@ export function runChecks(project, result, opts = {}) {
     if (v > o.interferenceTol) hits.push({ a: bodies[i].name, b: bodies[j].name, kind: 'body', volume_mm3: r2(v) });
   }
   add({ id: 'interference', label: 'No interference with reference parts or between bodies', pass: hits.length === 0,
-    detail: hits.length ? hits.map((h) => `${h.a} overlaps ${h.b} by ${h.volume_mm3} mm³`).join('; ') : `${bodies.length} bodies, ${(result.refs || []).length} reference parts clear`, items: hits });
+    detail: hits.length ? hits.map((h) => `${h.a} overlaps ${h.b} by ${h.volume_mm3} mm³`).join('; ') : `${bodies.length} bodies, ${solidRefs(result).length} reference parts clear`, items: hits });
+
+  // 3b. a lid drawn above its box is checked shut (box-lid.js)
+  if (!skip.has('closed') && bodies.length && bodies.every((b) => b.manifold)) {
+    const vol = (a, mv, b) => { const m = a.translate(mv), x = m.intersect(b); try { return x.isEmpty() ? 0 : x.volume(); } finally { x.delete(); m.delete(); } };
+    const inBox = (a, q, mv) => { // six planes: a manifold can trim itself, but cannot make a new cube here
+      let m = a.translate(mv); for (let k = 0; k < 6; k++) { const n = [0, 0, 0], s = k % 2 ? -1 : 1; n[k >> 1] = s; const t = m.trimByPlane(n, s * q[k]); m.delete(); m = t; }
+      try { return m.isEmpty() ? 0 : m.volume(); } finally { m.delete(); }
+    };
+    const shapes = (l) => l.filter((b) => b.manifold).map((b) => ({ name: b.name, shape: b.manifold, bbox: b.bbox })), row = closedRow(project, { bodies: shapes(bodies), refs: shapes(solidRefs(result)), overlap: (a, b, mv) => vol(a, mv, b), inBox }, o.interferenceTol);
+    if (row) add(row);
+  }
 
   // 4. minimum wall thickness (estimate)
   if (!skip.has('min_wall')) {
@@ -141,9 +158,9 @@ export function runChecks(project, result, opts = {}) {
       if (w.min < worst.min) worst = { min: w.min, body: b.name, at: w.at };
     }
     const known = Number.isFinite(worst.min);
-    add({ id: 'min_wall', label: `Minimum wall thickness ≥ ${o.minWall} mm (estimate)`, pass: !known || worst.min >= o.minWall - 1e-6,
+    add({ id: 'min_wall', label: `Minimum wall thickness ≥ ${o.minWall} mm (estimate)`, pass: !known || worst.min >= o.minWall - WALL_TOL,
       detail: known ? `≈${r2(worst.min)} mm in ${worst.body} near (${worst.at.map(r2).join(', ')})` : 'no thin section found',
-      items: known && worst.min < o.minWall - 1e-6 ? [{ body: worst.body, thickness_mm: r2(worst.min), at: worst.at.map(r2) }] : [], estimate: known ? r2(worst.min) : null });
+      items: known && worst.min < o.minWall - WALL_TOL ? [{ body: worst.body, thickness_mm: r2(worst.min), at: worst.at.map(r2) }] : [], estimate: known ? r2(worst.min) : null });
   }
 
   // 5. print volume

@@ -93,7 +93,7 @@ async function run(label, ctx, touch) {
 
   // Slimmer then Organic, through the reply chips
   t1 = Date.now(); await press(page, '#import-chips [data-act=slimmer]', touch);
-  await waitReply(page, /Wrapped \d+ parts, 4 pin tips and the switch stick out; [\d.]+ x [\d.]+ x [\d.]+ mm against the old case [\d.]+ x [\d.]+ x [\d.]+; say organic or less tight to change/);
+  await waitReply(page, /Wrapped \d+ parts, 4 pin tips stick out; the switch reachable through an opening, [\d.]+ mm below the surface \(the board slides in behind the wall\); [\d.]+ x [\d.]+ x [\d.]+ mm against the old case [\d.]+ x [\d.]+ x [\d.]+; say organic or less tight to change/);
   const tSlim = Date.now() - t1; assert.ok(tSlim < 90000, `${label}: Slimmer took ${tSlim} ms`);
   const sc = await page.evaluate(async () => { const A = window.__af; await new Promise((r) => setTimeout(r, 300)); const c = A.S.result && A.S.result.check ? await A.S.result.check({}) : null; return c && { passed: c.passed, row: (c.checks.find((k) => /Every kept part is inside/.test(k.label)) || {}) }; });
   assert.ok(sc && sc.row.pass, label + ': the row "Every kept part is inside" passes: ' + JSON.stringify(sc && sc.row));
@@ -102,7 +102,7 @@ async function run(label, ctx, touch) {
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('#reply [data-act]')].map((b) => b.dataset.act).filter((a) => ['slimmer', 'organic', 'roomier'].includes(a)).join()), 'slimmer,organic,roomier', label + ': the three levers sit on the reply');
   if (shots) await page.screenshot({ path: path.join(shots, `device-${label}-slim.png`) });
   t1 = Date.now(); await press(page, '#reply [data-act=organic]', touch);
-  await waitReply(page, /Wrapped \d+ parts, 4 pin tips and the switch stick out;.*say boxy or less tight to change/);
+  await waitReply(page, /Wrapped \d+ parts, 4 pin tips stick out; the switch reachable through an opening, [\d.]+ mm below the surface \(the board slides in behind the wall\);.*say boxy or less tight to change/);
   const tOrg = Date.now() - t1; assert.ok(tOrg < 120000, label + ': Organic took ' + tOrg + ' ms');
   console.log(`${label}: 226 solids, import ${tRead} ms (${ticks} timer ticks while it read), list opened in ${tList} ms (${rows} rows), Slimmer ${tSlim} ms, Organic ${tOrg} ms`);
   const fit2 = await page.evaluate(async () => { const A = window.__af, f = A.S.project.features.find((x) => x.type === 'enclosure'); const c = await A.S.result.check({}); return { style: f.style, level: f.spec.compact.level, stations: f.spec.stations.organic.length, row: c.checks.find((k) => /Every kept part is inside/.test(k.label)), env: c.metrics.envelope_mm }; });

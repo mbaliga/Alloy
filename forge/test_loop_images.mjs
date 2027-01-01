@@ -21,7 +21,7 @@ test('parts: withImages labels each picture; text-only providers get the text; e
   assert.equal(toProvider(m, 'anthropic')[0].content[2].source.media_type, 'image/jpeg');
   assert.match(toProvider(m, 'openai')[0].content[2].image_url.url, /^data:image\/jpeg;base64,/);
   assert.equal(acceptsImages({ provider: 'anthropic' }), true); assert.equal(acceptsImages({ provider: 'alloy' }), true);
-  assert.equal(acceptsImages({ provider: 'openai', base: 'https://api.openai.com/v1', model: 'gpt-4.1' }), true);
+  assert.equal(acceptsImages({ provider: 'openai', base: 'https://api.openai.com/v1', model: 'gpt-6-luna' }), true);
   assert.equal(acceptsImages({ provider: 'openai', base: 'http://localhost:1234/v1', model: 'qwen' }), false);
   assert.equal(acceptsImages({ provider: 'openai', base: 'http://localhost:1234/v1', model: 'qwen-vl', vision: true }), true);
   for (const p of ['local', 'device', 'claude', 'rules']) assert.equal(acceptsImages({ provider: p }), false);
@@ -36,7 +36,7 @@ test('callModel: anthropic and alloy send image blocks; openai-compatible only w
     assert.equal(seen[0].messages[0].content.filter((p) => p.type === 'image').length, 2);
     await callModel({ provider: 'alloy', key: 'k', model: 'm' }, msgs, undefined, 'sys');
     assert.equal(seen[1].messages[0].content.filter((p) => p.type === 'image').length, 2);
-    await callModel({ provider: 'openai', base: 'https://api.openai.com/v1', key: 'k', model: 'gpt-4.1' }, msgs, undefined, 'sys');
+    await callModel({ provider: 'openai', base: 'https://api.openai.com/v1', key: 'k', model: 'gpt-6-luna' }, msgs, undefined, 'sys');
     assert.equal(seen[2].messages[1].content.filter((p) => p.type === 'image_url').length, 2);
     await callModel({ provider: 'openai', base: 'http://localhost:11434/v1', key: 'k', model: 'llama' }, msgs, undefined, 'sys');
     assert.equal(typeof seen[3].messages[1].content, 'string'); assert.match(seen[3].messages[1].content, /^look/); assert.ok(!JSON.stringify(seen[3]).includes('base64'));

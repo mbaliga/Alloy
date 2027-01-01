@@ -51,6 +51,6 @@ export function pickAsset(P, id) {
 export function keepFeatureFields(P, op) {
   const asset = pickAsset(P, op.asset), a = P.assets[asset];
   const idx = resolveParts(a, op.part), box = checkBox(op.box), names = idx.map((i) => a.parts[i].name);
-  return { asset, part: names.join(SEP), ...boxToMinMax(box), body: String(op.body || KEEP_DEFAULT_BODY), op: 'add', locked: op.locked !== false,
+  return { asset, part: names.join(SEP), ...boxToMinMax(box), body: String(op.body || ((P.features || []).find((f) => f.type === 'enclosure') || {}).body || KEEP_DEFAULT_BODY), op: 'add', locked: op.locked !== false,
     name: String(op.name || `Kept from ${names.length === 1 ? names[0] : names.length + ' case parts'}`) };
 }

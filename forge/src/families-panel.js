@@ -1,6 +1,7 @@
 // The families block of an imported assembly (top of the Layers panel): one plain line that says what the file holds, then one row per family of
 // solids with ONE role set in a single tap: Inside, Sticks out, Old case, Leave out. A family opens one level down to its solids. Everything is
 // a typed op (set_part_role): validated, locks enforced, undoable; the viewport tints follow the role.
+import { undoLink } from './undo-link.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { familiesOf, summaryOf, ROLES, ROLE_LABEL, ROLE_TIP, roleOf } from '../../packages/core/src/device.js';
 import { live } from '../../packages/core/src/part-ops.js';
@@ -53,7 +54,7 @@ function setRole(host, id, arg, role) {
     const tint = () => host.syncAssemblies && host.syncAssemblies(false); // the tints only: the bodies are drawn again when the build lands
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(tint, 0)); else tint(); // after the paint of the rows
     const warn = r.log.filter((l) => /^!/.test(l)).map((l) => l.slice(2));
-    host.say(`${r.log[0].replace(/^~ /, '')}.${warn.length ? ' ' + warn[0] + '.' : ''}`, host.h('div', { class: 'log' }, host.undo ? host.h('button', { class: 'lnk', onclick: () => { host.undo(); host.say('Undone.'); } }, 'Undo') : null));
+    host.say(`${r.log[0].replace(/^~ /, '')}.${warn.length ? ' ' + warn[0] + '.' : ''}`, host.h('div', { class: 'log' }, host.undo ? undoLink(host) : null));
     return r;
   } catch (e) { host.say('✕ ' + String(e.message || e)); host.blip && host.blip(200, 0.08); return null; }
 }

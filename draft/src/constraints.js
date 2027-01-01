@@ -1,0 +1,198 @@
+// Constraints and dimensions, on packages/solver2d. A page keeps a list of constraints whose refs name points and lines of its
+// shapes; the solver moves the shapes to meet them, or the change is refused in words. Nothing here touches the DOM.
+//
+// Refs (the same strings are the solver's ids):
+//   points  "<id>:<i>"   a path's i-th point        "<id>:nw|ne|se|sw"  a rectangle's or frame's corner   "<id>:c"  an ellipse's centre
+//   lines   "<id>~<i>"   a path's straight side from point i      "<id>~n|e|s|w"  a rectangle's or frame's side
+//   circles "<id>"       an ellipse whose width and height are equal
+// A constraint is { id, type, refs, value?, expr?, axis?, diameter?, sign?, dim?: { off }, driving? }. With `dim` it is drawn as a
+// dimension; `driving: false` makes it a reference dimension that only shows its measure. `expr` is resolved by the host into `value`.
+import { createSolver, captureSigns } from '../../packages/solver2d/src/index.js';
+import { find, walk, isLocked } from './scene.js';
+
+export const TYPES = ['coincident', 'parallel', 'perpendicular', 'equal', 'horizontal', 'vertical', 'tangent', 'distance', 'angle', 'radius', 'fixed'];
+export const DIM_TYPES = ['distance', 'angle', 'radius'];
+const CORNERS = ['nw', 'ne', 'se', 'sw'], SIDES = { n: ['nw', 'ne'], e: ['ne', 'se'], s: ['se', 'sw'], w: ['sw', 'nw'] };
+export const nodeOfRef = (r) => String(r).split(/[:~]/)[0];
+const isCircle = (n) => n.type === 'ellipse' && Math.abs(n.w - n.h) <= 1e-9 * Math.max(1, n.w);
+const straight = (a, b) => (a.ox === undefined || (a.ox === a.x && a.oy === a.y)) && (b.ix === undefined || (b.ix === b.x && b.iy === b.y));
+
+/** The points, lines and circles a layer offers: { points: { ref: [x, y] }, lines: { ref: [p1, p2] }, circles: { ref: { c, r } } }. */
+export function geometryOf(n) {
+  const g = { points: {}, lines: {}, circles: {} };
+  if (n.type === 'rect' || n.type === 'frame') {
+    const at = { nw: [n.x, n.y], ne: [n.x + n.w, n.y], se: [n.x + n.w, n.y + n.h], sw: [n.x, n.y + n.h] };
+    for (const k of CORNERS) g.points[`${n.id}:${k}`] = at[k];
+    for (const [s, [a, b]] of Object.entries(SIDES)) g.lines[`${n.id}~${s}`] = [`${n.id}:${a}`, `${n.id}:${b}`];
+  } else if (n.type === 'ellipse') {
+    g.points[`${n.id}:c`] = [n.x + n.w / 2, n.y + n.h / 2];
+    if (isCircle(n)) g.circles[n.id] = { c: `${n.id}:c`, r: n.w / 2 };
+  } else if (n.type === 'path') {
+    const a = n.anchors; a.forEach((p, i) => { g.points[`${n.id}:${i}`] = [p.x, p.y]; });
+    const last = n.closed ? a.length : a.length - 1;
+    for (let i = 0; i < last; i++) { const j = (i + 1) % a.length; if (a.length > 1 && straight(a[i], a[j])) g.lines[`${n.id}~${i}`] = [`${n.id}:${i}`, `${n.id}:${j}`]; }
+  }
+  return g;
+}
+/** Every point, line and circle on a page (hidden layers included), keyed by ref, with the layer each comes from. */
+export function pageGeometry(page) {
+  const all = { points: {}, lines: {}, circles: {}, owner: {} };
+  for (const { node } of walk(page.nodes)) { const g = geometryOf(node); for (const k of ['points', 'lines', 'circles']) for (const [r, v] of Object.entries(g[k])) { all[k][r] = v; all.owner[r] = node; } }
+  return all;
+}
+export const kindOfRef = (geo, r) => (r in geo.points ? 'point' : r in geo.lines ? 'line' : r in geo.circles ? 'circle' : null);
+
+/** Whether `refs` suit `type`, in words: null when they do, else why not. */
+export function refsProblem(type, refs, geo) {
+  const k = refs.map((r) => kindOfRef(geo, r)); if (k.includes(null)) return 'It names a point or side that is no longer there.';
+  const is = (...want) => k.length === want.length && want.every((w, i) => w.split('|').includes(k[i]));
+  const ok = {
+    coincident: is('point', 'point|line|circle') || is('line|circle', 'point'), parallel: is('line', 'line'), perpendicular: is('line', 'line'),
+    equal: is('line', 'line') || is('circle', 'circle'), horizontal: is('line') || is('point', 'point'), vertical: is('line') || is('point', 'point'),
+    tangent: is('line', 'circle') || is('circle', 'line') || is('circle', 'circle'), distance: is('point', 'point') || is('point', 'line') || is('line', 'point'),
+    angle: is('line', 'line'), radius: is('circle'), fixed: k.length > 0,
+  }[type];
+  return ok ? null : `${TYPE_WORDS[type] || type} does not fit what is picked.`;
+}
+export const TYPE_WORDS = { coincident: 'Joined', parallel: 'Parallel', perpendicular: 'Square to each other', equal: 'Equal', horizontal: 'Level', vertical: 'Upright', tangent: 'Touching', distance: 'A distance', angle: 'An angle', radius: 'A radius', fixed: 'Fixed in place' };
+
+/** The measure of a constraint on the drawing as it is: mm for distances and radii (or diameters), degrees for angles (signed, as the solver keeps them). */
+export function measure(geo, c) {
+  const P = (r) => geo.points[r], L = (r) => geo.lines[r].map(P);
+  if (c.type === 'radius') { const r = geo.circles[c.refs[0]].r; return c.diameter ? 2 * r : r; }
+  if (c.type === 'angle') {
+    const [[a, b], [p, q]] = [L(c.refs[0]), L(c.refs[1])], u = [b[0] - a[0], b[1] - a[1]], v = [q[0] - p[0], q[1] - p[1]];
+    return (Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]) * 180) / Math.PI;
+  }
+  if (c.type === 'distance') {
+    const kinds = c.refs.map((r) => (r in geo.points ? 'point' : 'line'));
+    if (kinds[0] === 'point' && kinds[1] === 'point') { const a = P(c.refs[0]), b = P(c.refs[1]); return c.axis === 'x' ? Math.abs(b[0] - a[0]) : c.axis === 'y' ? Math.abs(b[1] - a[1]) : Math.hypot(b[0] - a[0], b[1] - a[1]); }
+    const pt = P(c.refs[kinds.indexOf('point')]), [a, b] = L(c.refs[kinds.indexOf('line')]), len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return Math.abs((b[0] - a[0]) * (a[1] - pt[1]) - (a[0] - pt[0]) * (b[1] - a[1])) / len;
+  }
+  return null;
+}
+
+/**
+ * The solver's sketch for a page: the layers the constraints name, with what is held (moved by this change, a frame, or locked)
+ * made fixed. `values` maps constraint ids to resolved numbers. Constraints whose refs no longer exist are returned in `stale`.
+ */
+export function sketchOf(page, cons, { hold = new Set(), values = {} } = {}) {
+  const geo = pageGeometry(page), stale = [], live = [];
+  for (const c of cons) (c.refs.every((r) => kindOfRef(geo, r)) && !refsProblem(c.type, c.refs, geo) ? live : stale).push(c);
+  const nodes = new Map(); for (const c of live) for (const r of c.refs) { const n = geo.owner[r]; nodes.set(n.id, n); }
+  const sk = { v: 1, points: {}, entities: {}, constraints: [] };
+  for (const n of nodes.values()) {
+    const g = geometryOf(n), fixed = hold.has(n.id) || n.type === 'frame' || isLocked(page, n.id);
+    for (const [r, [x, y]] of Object.entries(g.points)) sk.points[r] = fixed ? { x, y, fixed: true } : { x, y };
+    for (const [r, [p1, p2]] of Object.entries(g.lines)) sk.entities[r] = { type: 'line', p1, p2 };
+    for (const [r, { c, r: rad }] of Object.entries(g.circles)) sk.entities[r] = { type: 'circle', c, r: rad };
+    if ((n.type === 'rect' || n.type === 'frame') && !fixed) { // a rectangle stays a rectangle: its sides stay level and upright
+      sk.constraints.push({ id: `_${n.id}.1`, type: 'horizontal', refs: [`${n.id}:nw`, `${n.id}:ne`] }, { id: `_${n.id}.2`, type: 'horizontal', refs: [`${n.id}:sw`, `${n.id}:se`] }, { id: `_${n.id}.3`, type: 'vertical', refs: [`${n.id}:nw`, `${n.id}:sw`] }, { id: `_${n.id}.4`, type: 'vertical', refs: [`${n.id}:ne`, `${n.id}:se`] });
+    }
+    if (n.type === 'ellipse' && fixed && isCircle(n)) sk.constraints.push({ id: `_${n.id}.r`, type: 'fixed', refs: [n.id] });
+  }
+  for (const c of live) {
+    if (c.driving === false) continue;
+    const k = { id: c.id, type: c.type, refs: [...c.refs] };
+    if (c.type === 'distance' || c.type === 'angle' || c.type === 'radius') k.value = values[c.id] ?? c.value;
+    for (const f of ['axis', 'diameter', 'sign']) if (c[f] !== undefined) k[f] = c[f];
+    sk.constraints.push(k);
+  }
+  return { sketch: sk, stale, live, nodes };
+}
+
+/** A new constraint's stored sign, read from the drawing as it is (the solver never picks a side by itself). */
+export function signOf(page, c) {
+  const { sketch } = sketchOf(page, [c]); const got = captureSigns(sketch).constraints.find((k) => k.id === c.id); return got ? got.sign : undefined;
+}
+
+const nameOf = (page, r) => { if (r.startsWith('_')) return null; const f = find(page, nodeOfRef(r)); return f ? f.node.name : 'a removed layer'; };
+/** A constraint in words: "the 40 mm distance on Line 1 and Box 2". */
+export function constraintWords(page, c, fmt = (v) => `${Math.round(v * 1000) / 1000} mm`) {
+  if (!c) return 'a rule of its own';
+  if (String(c.id).startsWith('_')) return `${nameOf(page, c.refs[0]) || 'a rectangle'} staying a rectangle`;
+  const names = [...new Set(c.refs.map((r) => nameOf(page, r)))].join(' and ');
+  if (c.type === 'distance') return `the ${fmt(c.value)} distance on ${names}`;
+  if (c.type === 'radius') return `the ${fmt(c.value)} ${c.diameter ? 'diameter' : 'radius'} of ${names}`;
+  if (c.type === 'angle') return `the ${Math.round(Math.abs(c.value) * 100) / 100}° angle between ${names}`;
+  return `${TYPE_WORDS[c.type].toLowerCase()} on ${names}`;
+}
+
+/**
+ * Solve a page in place. hold: layer ids this change moved, which stay where they are. Returns { ok, words, report, stale }:
+ * on a failure nothing moved and `words` says why. Stale constraints (their points are gone) are taken off the page.
+ */
+export function solvePage(page, { hold = new Set(), values = {}, fmt } = {}) {
+  const cons = page.constraints || [];
+  if (!cons.length) return { ok: true, stale: [] };
+  const { sketch, stale, nodes } = sketchOf(page, cons, { hold, values });
+  if (stale.length) page.constraints = cons.filter((c) => !stale.includes(c));
+  if (!sketch.constraints.some((k) => !k.id.startsWith('_'))) return { ok: true, stale };
+  let s; try { s = createSolver(sketch); } catch (e) { return { ok: false, stale, words: `The constraints could not be read: ${(e.errors || []).map((x) => x.message).join('; ') || e.message}` }; }
+  const report = s.solve();
+  const byId = new Map([...sketch.constraints.map((k) => [k.id, k]), ...(page.constraints || []).map((c) => [c.id, { ...c, value: values[c.id] ?? c.value }])]);
+  if (!report.ok) {
+    const say = (id) => constraintWords(page, byId.get(id), fmt);
+    let words;
+    if (report.conflicts.length) { const k = report.conflicts[0], ag = k.against.filter((id) => byId.has(id)); const list = [...new Set([...ag.filter((id) => !id.startsWith('_')), ...ag.filter((id) => id.startsWith('_'))].map(say))]; words = `${cap(say(k.constraint))} cannot hold${list.length ? ` together with ${list.length > 1 ? list.slice(0, -1).join(', ') + ' and ' + list.at(-1) : list[0]}` : ''}${hold.size ? ' while this moves' : ''}.`; }
+    else if (report.degenerate.length) words = `${cap(say(report.degenerate[0].constraint))} needs a line with some length or a circle with some size.`;
+    else words = 'The shapes cannot be placed to meet every constraint.';
+    return { ok: false, stale, words, report };
+  }
+  const { points, radii } = s.positions();
+  for (const n of nodes.values()) { const why = writeBack(n, points, radii); if (why) return { ok: false, stale, words: why, report }; }
+  return { ok: true, stale, report };
+}
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Put solved positions back on a layer. Returns words when the result is not a shape Draft can keep. */
+function writeBack(n, pts, radii) {
+  if (n.type === 'frame') return null;
+  if (n.type === 'rect') {
+    const a = pts[`${n.id}:nw`], b = pts[`${n.id}:se`]; if (!a || !b) return null;
+    if (!(b[0] - a[0] > 1e-9 && b[1] - a[1] > 1e-9)) return `That would turn ${n.name} inside out.`;
+    n.x = a[0]; n.y = a[1]; n.w = b[0] - a[0]; n.h = b[1] - a[1]; return null;
+  }
+  if (n.type === 'ellipse') {
+    const c = pts[`${n.id}:c`]; if (!c) return null; const r = radii[n.id];
+    if (r !== undefined && isCircle(n)) { if (!(r > 1e-9)) return `That would shrink ${n.name} to nothing.`; n.w = n.h = 2 * r; }
+    n.x = c[0] - n.w / 2; n.y = c[1] - n.h / 2; return null;
+  }
+  if (n.type === 'path') n.anchors = n.anchors.map((p, i) => { const q = pts[`${n.id}:${i}`]; if (!q) return p; const dx = q[0] - p.x, dy = q[1] - p.y, o = { ...p, x: q[0], y: q[1] }; if (p.ix !== undefined) { o.ix = p.ix + dx; o.iy = p.iy + dy; } if (p.ox !== undefined) { o.ox = p.ox + dx; o.oy = p.oy + dy; } return o; });
+  return null;
+}
+
+/** How free a layer still is: 0 when fully defined, else the directions its points can still move in (from the solver's analysis). */
+export function freedomOf(page, id, { values = {} } = {}) {
+  const cons = (page.constraints || []).filter((c) => c.refs.some((r) => nodeOfRef(r) === id));
+  if (!cons.length) return null;
+  const all = page.constraints, { sketch } = sketchOf(page, all, { values }); if (!sketch.points[Object.keys(sketch.points).find((r) => nodeOfRef(r) === id)]) return null;
+  try { const rep = createSolver(sketch).analyse(); return rep.free.filter((f) => nodeOfRef(f.point || f.entity) === id).reduce((s, f) => s + (f.dof || 1), 0); } catch (_) { return null; }
+}
+
+/** Where a dimension is drawn, in mm: { kind: 'linear', a, b, a2, b2, mid } | { kind: 'radius', c, e, mid } | { kind: 'angle', v, r, a0, a1, mid }. */
+export function dimLayout(geo, c) {
+  const off = (c.dim && c.dim.off) || 0, P = (r) => geo.points[r];
+  if (c.type === 'radius') {
+    const { c: cc, r } = geo.circles[c.refs[0]], ctr = P(cc), ang = (off * Math.PI) / 180 || -Math.PI / 4, e = [ctr[0] + r * Math.cos(ang), ctr[1] + r * Math.sin(ang)];
+    const s = c.diameter ? [ctr[0] - r * Math.cos(ang), ctr[1] - r * Math.sin(ang)] : ctr; return { kind: 'radius', s, e, mid: [(s[0] + e[0]) / 2, (s[1] + e[1]) / 2] };
+  }
+  if (c.type === 'angle') {
+    const L = (r) => geo.lines[r].map(P), [[a, b], [p, q]] = [L(c.refs[0]), L(c.refs[1])], d1 = [b[0] - a[0], b[1] - a[1]], d2 = [q[0] - p[0], q[1] - p[1]], den = d1[0] * d2[1] - d1[1] * d2[0];
+    if (Math.abs(den) < 1e-12) return null;
+    const t = ((p[0] - a[0]) * d2[1] - (p[1] - a[1]) * d2[0]) / den, v = [a[0] + t * d1[0], a[1] + t * d1[1]], rad = Math.max(Math.abs(off) || 10, 1);
+    const a0 = Math.atan2(d1[1], d1[0]), sweep = (Math.atan2(d1[0] * d2[1] - d1[1] * d2[0], d1[0] * d2[0] + d1[1] * d2[1])), m = a0 + sweep / 2;
+    return { kind: 'angle', v, r: rad, a0, a1: a0 + sweep, mid: [v[0] + rad * Math.cos(m), v[1] + rad * Math.sin(m)] };
+  }
+  if (c.type !== 'distance') return null;
+  let a, b; const k = c.refs.map((r) => (r in geo.points ? 'point' : 'line'));
+  if (k[0] === 'point' && k[1] === 'point') { a = P(c.refs[0]); b = P(c.refs[1]); }
+  else { a = P(c.refs[k.indexOf('point')]); const [p, q] = geo.lines[c.refs[k.indexOf('line')]].map(P), d = [q[0] - p[0], q[1] - p[1]], t = ((a[0] - p[0]) * d[0] + (a[1] - p[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1] || 1); b = [p[0] + t * d[0], p[1] + t * d[1]]; }
+  let dir = c.axis === 'x' ? [1, 0] : c.axis === 'y' ? [0, 1] : [b[0] - a[0], b[1] - a[1]]; const len = Math.hypot(...dir) || 1; dir = [dir[0] / len, dir[1] / len];
+  const nrm = [dir[1], -dir[0]];
+  // the line of the dimension: through the farther of the two points along the normal, plus the offset
+  const pa = a[0] * nrm[0] + a[1] * nrm[1], pb = b[0] * nrm[0] + b[1] * nrm[1], base = off >= 0 ? Math.max(pa, pb) : Math.min(pa, pb), at = base + off;
+  const a2 = [a[0] + nrm[0] * (at - pa), a[1] + nrm[1] * (at - pa)], b2 = [b[0] + nrm[0] * (at - pb), b[1] + nrm[1] * (at - pb)];
+  return { kind: 'linear', a, b, a2, b2, mid: [(a2[0] + b2[0]) / 2, (a2[1] + b2[1]) / 2] };
+}

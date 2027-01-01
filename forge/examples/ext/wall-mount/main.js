@@ -4,6 +4,10 @@
 // Frame: x = length, y = up, z = width. The case is screwed to the wall by its bottom face (y = frame.bottom.y): two ears stand out of
 // each side wall (±z), flush with that face, with a thicker strip of wall above each ear to carry it. Each ear is placed where neither
 // it nor its strip sits in front of an opening.
+//
+// A keyhole, seen from the wall into the room: the ear's own skin (`lip`) with a wide entry and a narrow slot in it, and over the skin a
+// pocket as wide as the screw head, open to the room. The head goes in through the entry; slid along the slot it stands in the pocket, in
+// front of the skin, so the case cannot be pulled off the wall.
 const SCREW = { // ISO 273 medium clearance hole; ISO 7045 / ISO 14583 pan head: diameter and height. Typical values.
   M3: { d: 3, hole: 3.4, head: 5.6, k: 2.4 },
   M4: { d: 4, hole: 4.5, head: 8.0, k: 3.1 },
@@ -11,6 +15,7 @@ const SCREW = { // ISO 273 medium clearance hole; ISO 7045 / ISO 14583 pan head:
 };
 const INTO = 1.0; // how far an ear reaches into the side wall, so it fuses (never more than the wall less 0.6 mm)
 const STRIP = 1.2; // the strip of extra wall above an ear (mm out of the wall)
+const OFF = 1.6; // STRIP and 0.4 mm: the room between a screw head and the case, so the head clears the strip too
 const r2 = (v) => Math.round(v * 100) / 100;
 const num = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
@@ -19,14 +24,14 @@ function plan(v, F) {
   const s = SCREW[v.screw] || SCREW.M4, key = v.hole === 'keyhole';
   const travel = r2(s.head / 2 + 2.5); // keyhole: from the entry to the end of the slot
   const pocket = r2(s.head + 0.6), slot = r2(s.hole), entry = r2(s.head + 0.6), pocketDepth = r2(s.k + 0.5);
-  const te = key ? Math.max(num(v.thickness, 3), pocketDepth + 1.6) : num(v.thickness, 3);
+  const te = key ? Math.max(num(v.thickness, 3), pocketDepth + 1.6) : num(v.thickness, 3), lip = r2(te - pocketDepth); // lip: the skin behind the head, against the wall
   const auto = key ? travel + pocket + 3 : s.head + 4;
   const Le = num(v.earLength, 0) > 0 ? v.earLength : auto;
   const yB = F.bottom.y, top = Math.min(F.side.y[1] - 0.5, yB + te + 4);
   const into = Math.max(0.3, Math.min(INTO, F.wall - 0.6));
   const zFace = (sd) => F.zc + sd * F.hb;
-  const zh = (sd) => F.zc + sd * (F.hb + s.head / 2 + 1); // hole centre: the head stays 1 mm off the side wall
-  const zOut = (sd) => F.zc + sd * (F.hb + s.head + 2.5);
+  const zh = (sd) => F.zc + sd * (F.hb + s.head / 2 + OFF); // hole centre: the head stays OFF mm off the side wall
+  const zOut = (sd) => F.zc + sd * (F.hb + s.head + OFF + 1.5);
   const span = (a, b) => [Math.min(a, b), Math.max(a, b)];
   // the part of an ear inside the side wall stays under the parting face of a two-part case (a keyhole ear can be taller than that)
   const rootTop = Math.min(yB + te, F.baseTop - 0.3);
@@ -59,13 +64,13 @@ function plan(v, F) {
       cuts.push({ type: 'hole', name: `${n}, keyhole entry`, d: entry, depth: r2(te + 0.4), at: [xa, yB + te + 0.2, z], dir: '-y' });
       cuts.push({ type: 'box', name: `${n}, keyhole slot`, lo: [xa, yB - 0.2, z - slot / 2], hi: [xb, yB + te + 0.2, z + slot / 2] });
       cuts.push({ type: 'hole', name: `${n}, keyhole slot end`, d: slot, depth: r2(te + 0.4), at: [xb, yB + te + 0.2, z], dir: '-y' });
-      cuts.push({ type: 'box', name: `${n}, head pocket`, lo: [xa, yB - 0.2, z - pocket / 2], hi: [xb, yB + pocketDepth, z + pocket / 2] });
-      cuts.push({ type: 'hole', name: `${n}, head pocket end`, d: pocket, depth: r2(pocketDepth + 0.2), at: [xb, yB - 0.2, z], dir: '+y' });
+      cuts.push({ type: 'box', name: `${n}, head pocket`, lo: [xa, yB + lip, z - pocket / 2], hi: [xb, yB + te + 0.2, z + pocket / 2] });
+      cuts.push({ type: 'hole', name: `${n}, head pocket end`, d: pocket, depth: r2(pocketDepth + 0.2), at: [xb, yB + te + 0.2, z], dir: '-y' });
     }
   }
   return {
-    ok: true, key, screw: v.screw in SCREW ? v.screw : 'M4', s, te: r2(te), Le: r2(Le), auto: r2(auto), travel, pocket, pocketDepth, slot, entry,
-    ears, missing, adds, cuts, headGap: 1, out: r2(F.hb + s.head + 2.5), zc: F.zc,
+    ok: true, key, screw: v.screw in SCREW ? v.screw : 'M4', s, te: r2(te), Le: r2(Le), auto: r2(auto), travel, pocket, pocketDepth, lip, stand: r2(lip + 0.3), slot, entry,
+    ears, missing, adds, cuts, headGap: OFF, out: r2(F.hb + s.head + OFF + 1.5), zc: F.zc,
   };
 }
 
@@ -84,9 +89,8 @@ forge.featureType.register('wall-ears', {
 // ─── checks: the ears in the design being checked (input.project), placed with input.frame
 const TYPE = 'xyz.mdhv.wall-mount/wall-ears';
 function earsIn(input) {
-  const doc = input.project, params = Object.fromEntries((doc.params || []).map((p) => [p.name, p.expr]));
-  const n = (e) => { const s = String(e ?? ''); const x = Number(s); if (s !== '' && Number.isFinite(x)) return x; const y = Number(params[s]); return Number.isFinite(y) ? y : undefined; };
-  return (doc.features || []).filter((f) => f.type === TYPE && !f.suppressed).map((f) => ({ f, p: plan({ hole: f.hole, screw: f.screw, thickness: n(f.thickness), earLength: n(f.earLength) }, input.frame) }));
+  const doc = input.project, values = input.values || {}; // the numbers the case was built with
+  return (doc.features || []).filter((f) => f.type === TYPE && !f.suppressed).map((f) => ({ f, p: values[f.id] ? plan(values[f.id], input.frame) : { ok: false, reason: 'one of its numbers cannot be worked out, so it is not checked' } }));
 }
 const none = { pass: true, validity: 'estimate', detail: 'no wall mount ears in this design', items: [] };
 
@@ -103,7 +107,7 @@ forge.checks.register('wall-screw', (input) => {
     } else {
       if (p.entry < s.head + 0.3) bad.push(`${f.name}: the ${p.entry} mm keyhole entry does not pass a ${s.head} mm head`);
       if (s.head - p.slot < 2) bad.push(`${f.name}: the ${p.slot} mm slot is too wide to hold a ${s.head} mm head`);
-      if (p.te - p.pocketDepth < 1.2) bad.push(`${f.name}: only ${r2(p.te - p.pocketDepth)} mm of ear over the head pocket (at least 1.2 mm)`);
+      if (p.lip < 1.2) bad.push(`${f.name}: only ${p.lip} mm of ear behind the screw head (at least 1.2 mm)`);
       if (p.Le < p.travel + p.pocket + 2) bad.push(`${f.name}: a ${p.Le} mm ear is too short for the keyhole: the entry and the ${p.travel} mm slot need ${r2(p.travel + p.pocket + 2)} mm`);
     }
   }
@@ -111,8 +115,8 @@ forge.checks.register('wall-screw', (input) => {
   return {
     pass: !bad.length, validity: 'estimate', items: bad,
     detail: bad.length ? bad.join('; ') : p0.key
-      ? `${p0.screw} keyholes: ${p0.entry} mm entry passes the ${p0.s.head} mm head, ${p0.slot} mm slot holds it after ${p0.travel} mm (hang it with the rear up), ${p0.pocketDepth} mm head pocket under ${r2(p0.te - p0.pocketDepth)} mm of ear; typical sizes`
-      : `${p0.screw}: ${p0.s.hole} mm clearance holes, the ${p0.s.head} mm head seats on a ${p0.Le} x ${p0.te} mm ear, 1 mm off the wall; typical sizes`,
+      ? `${p0.screw} keyholes: ${p0.entry} mm entry passes the ${p0.s.head} mm head, ${p0.slot} mm slot holds it after ${p0.travel} mm (hang it with the rear up), ${p0.lip} mm of ear behind the head and a ${p0.pocketDepth} mm pocket for it; leave the head ${p0.stand} mm off the wall; typical sizes`
+      : `${p0.screw}: ${p0.s.hole} mm clearance holes, the ${p0.s.head} mm head seats on a ${p0.Le} x ${p0.te} mm ear, ${p0.headGap} mm off the case; typical sizes`,
   };
 });
 

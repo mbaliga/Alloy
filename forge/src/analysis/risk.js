@@ -13,6 +13,7 @@
 // A package builds its flags with the same rules in its own file (a Worker loads one file); test_durability.mjs checks that the two agree.
 // Gating (used by the scorecard rows below): a high flag fails the verdict unless its confidence is low (then it is advisory); an
 // experimental result never gates.
+import { unusedText } from './result.js';
 import { LOW_QUALITIES } from '../../../packages/core/src/analysis/materials.js';
 
 export const MECHANISMS = ['preload_loss', 'self_loosening', 'creep', 'fatigue', 'resonance', 'shock', 'thermal_cycling', 'moisture', 'data_gap'];
@@ -90,13 +91,14 @@ export function flagRows(res, { ext, analysis, label }) {
   const base = { ext, analysis, items: [] };
   if (!res) return [{ ...base, id: `${ext}:${analysis}:risk`, label: `${label}: risk flags`, severity: 'advisory', pass: false, detail: 'not run yet (Analyze > Run)', validity: 'estimate' }];
   const flags = res.flags || [], serious = flags.filter((f) => f.severity === 'high' || f.severity === 'medium');
-  if (!serious.length) return [{ ...base, id: `${ext}:${analysis}:risk`, label: `${label}: no high or medium risk flags`, severity: res.validity === 'experimental' ? 'advisory' : 'hard', pass: true, validity: res.validity,
+  const out = unusedText(res), open = out ? [{ ...base, id: `${ext}:${analysis}:risk`, label: `${label}: cannot judge`, severity: 'advisory', pass: false, open: true, detail: `left out ${out} · ${res.validity}`, validity: res.validity }] : [];
+  if (!serious.length) return open.length ? open : [{ ...base, id: `${ext}:${analysis}:risk`, label: `${label}: no high or medium risk flags`, severity: res.validity === 'experimental' ? 'advisory' : 'hard', pass: true, validity: res.validity,
     detail: `${flags.length} flag${flags.length === 1 ? '' : 's'}, none above low · ${res.validity}` }];
-  return sortFlags(serious).map((f) => {
+  return [...open, ...sortFlags(serious).map((f) => {
     const hard = gates(f, res.validity);
     return { ...base, id: `${ext}:${analysis}:flag:${f.id}`, label: `${f.mechanism.replace('_', ' ')}: ${f.body || 'part'}`, severity: hard ? 'hard' : 'advisory', pass: false, validity: res.validity,
       detail: `${f.severity} · ${f.why} (margin ${marginText(f.margin)}, confidence ${f.confidence}${hard ? '' : f.severity === 'high' ? ', advisory' : ''}) · ${res.validity}`, items: [{ where: f.where, flag: f.id }] };
-  });
+  })];
 }
 
 const GAP_KIND = { duty: 'no duty profile', 'structural-missing': 'Strength not run', 'structural-preset': 'Strength preset', 'structural-g': 'Strength g', 'structural-extra-loads': 'extra loads', 'component-mass': 'part masses',

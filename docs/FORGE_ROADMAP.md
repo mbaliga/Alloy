@@ -45,7 +45,7 @@ Each milestone is one Claude Code session, one branch, one PR. "Done" means ever
 - [x] Component library extension format and the seeded library: `forge/examples/ext/component-library` (USB-C, micro-USB, JST-PH, barrel jack, tactile switches, LEDs, coin cells, LiPo pouches; 13 entries marked `typical`). `test_parts_meaning.mjs` ([CC-6](status/CC-6.md)). The values are typical, not measured; the owner has not confirmed them.
 - [x] **Done criterion met:** tagging a part as USB-C produces the rows "opening passes the plug" and "plug path clear", which pass on a good opening and fail on a shifted one or a blocked path (`test_parts_meaning.mjs`, [CC-6](status/CC-6.md)).
 - [x] IDF import (E6 part 1): an `.emn`/`.emp` pair becomes the same project a STEP import gives, with mounting holes and keep-outs marked (`test_idf.mjs`, `test_ui_idf.mjs`, [CX-3](status/CX-3.md)).
-- [~] Board diff on re-import (E6 part 2): the ECAD op lists moved, changed, added and removed parts and marks the enclosure out of date (`src/ecad/idf-diff.test.mjs`), and the CLI's `--watch` uses it. The browser's IDF picker does not call it yet (no hook in `src/main.js`), so re-importing in the app does not show the diff ([CX-4](status/CX-4.md)).
+- [~] Board diff on re-import (E6 part 2): the ECAD op lists moved, changed, added and removed parts and marks the enclosure out of date (`src/ecad/idf-diff.test.mjs`), and the CLI's `--watch` uses it. In the browser, **Replace board file** on the assembly brings in a new revision (STEP, or an IDF pair) and keeps the tags and settings; the diff's words are in the reply ([CX-4](status/CX-4.md)).
 
 - Schema v3 with migration from v2: `requirements` (exposed connectors, buttons, LEDs, keep-outs, min wall, process, target envelope), `components` (imported board + parts with real dimensions), `stylePack` reference.
 - PCB import: assembled-board STEP; tag faces/regions as connector, button, LED, keep-out, mounting hole in the viewport.
@@ -135,7 +135,7 @@ Audit, before this milestone against the list a person expects (checked in the c
 | Tool | Before F8 | Now |
 |---|---|---|
 | 2D profile (sketch) | no | `sketch`: xy / xz / yz or a body face; rect, rounded rect, circle, ellipse, polygon, slot, points (lines and bulge arcs), spline; point table in the Inspector. Mesh and B-rep. |
-| Extrude (taper, symmetric, through, add / cut) | no (box, cylinder only) | `extrude`. Taper is exact for circles, ellipses, rectangles, regular polygons; a scale of the far end for other shapes. Mesh and B-rep. |
+| Extrude (taper, symmetric, through, add / cut) | no (box, cylinder only) | `extrude`. Taper is exact for circles, rectangles, regular polygons; a scale of the far end for other shapes. Mesh and B-rep. |
 | Revolve | no | `revolve` (axis u or v, offset, angle). Mesh and B-rep. |
 | Sweep | no | `sweep` (closed profile along an open sketch). B-rep is exact; the mesh kernel does not widen the profile at a bend (volume a few percent low, measured in `test_modelling.mjs`). |
 | Loft | OCCT helper only (ruled, enclosure stations) | `loft` through 2+ sketches, ruled or smooth. Mesh (Catmull-Rom through resampled rings) and B-rep (different edge structures fall back to resampled polygons, with a warning). |

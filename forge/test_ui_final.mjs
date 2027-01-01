@@ -30,7 +30,7 @@ async function visit(w, h, touch, q = 'index.html?start=pizero') {
 async function design(page) { // the starter board, a fitted enclosure around it (typed op), built
   await page.evaluate(() => { const A = window.__af, id = Object.keys(A.S.project.assets)[0]; A.commit(A.applyOps(A.S.project, [{ op: 'design_enclosure', asset: id }], { actor: 'user' }).project); });
   await page.waitForFunction(() => { const A = window.__af; return A.S.result && A.S.result.bodies.some((b) => b.name === 'Shell') && !A.S.busy && Object.values(A.S.result.status || {}).every((s) => s.ok !== false); }, null, { timeout: 240000 });
-  await page.evaluate(() => window.__af.view.setView('top')); await page.waitForTimeout(500);
+  await page.evaluate(() => window.__af.view.setView('right')); await page.waitForTimeout(500);
 }
 
 // ───── (1) pick, act, pick again

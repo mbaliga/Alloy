@@ -5,6 +5,8 @@ import { profileSolid, modellingStep } from './kernel-profile.js'; // F8 modelli
 import { PROFILE_SOLIDS, isModelling } from '../../core/src/modelling-types.js';
 import { holeManifold } from '../../core/src/hole-types.js'; // HOLES
 import { isOrganic, organicSolid, organicWarp } from './kernel-organic.js'; // ORGANIC
+import { checkSizes } from '../../core/src/sizes.js';
+import { freeBody } from './body-ops.js';
 import { VIEWPORT } from '../../core/src/tokens.js';
 import { b64ToBytes, bytesToB64 } from '../../core/src/b64.js';
 export { bytesToB64 }; // the document's base64 helper (b64.js), kept here for callers that import it from the kernel
@@ -101,6 +103,7 @@ export function build(project, wasm) {
       case 'rect_hole': case 'slot_hole': return holeManifold(f, { Manifold, CrossSection, A, seg, EPS, num }); // HOLES
       case 'standoff': {
         const d = num(f.d), h = num(f.h), hd = num(f.holeD || '0');
+        if (hd > 0 && hd >= d - 1e-6) throw new Error(`the pilot hole (${hd} mm) is as wide as the standoff (${d} mm)`);
         let m = A(Manifold.cylinder(h, d / 2, d / 2, seg));
         if (hd > 0) {
           const dep = Math.min(num(f.holeDepth || '0') || h, h);
@@ -224,10 +227,26 @@ export function build(project, wasm) {
     return set.length === 1 ? set[0] : A(Manifold.union(set));
   }
 
+  /** The body map after a step: a solid the kernel could not make is empty, and joining or cutting with it would take the body with it. */
+  function guardBodies(f, before) {
+    for (const [name, m] of bodies) {
+      const had = before.get(name); if (had === m) continue;
+      if (m.status() !== 'NoError') throw new Error(`"${f.name || f.type}" does not make a solid with these numbers, so it was not applied and ${had ? `${name} is left as it was` : `${name} was not made`}`);
+      if (m.isEmpty() && had && !had.isEmpty()) throw new Error(`"${f.name || f.type}" leaves nothing of ${name}. The body is left as it was`);
+    }
+  }
   for (const f of project.features) {
     status[f.id] = { ok: true };
     if (f.suppressed) { status[f.id] = { ok: true, suppressed: true }; continue; }
+    const before = new Map(bodies);
     try {
+      step(f); guardBodies(f, before);
+    } catch (e) {
+      bodies.clear(); for (const [n, m] of before) bodies.set(n, m); // a step that fails leaves every body as it was
+      status[f.id] = { ok: false, error: String(e.message || e) };
+    }
+  }
+  function step(f) {
       if (f.type === 'transform') {
         const names = f.body === '*' ? [...bodies.keys()] : [f.body];
         for (const nm of names) {
@@ -235,27 +254,30 @@ export function build(project, wasm) {
           if (!src) throw new Error(`no body "${nm}" to transform`);
           bodies.set(nm, transformBody(src, f));
         }
-        continue;
+        return;
       }
       if (f.type === 'warp') { // ORGANIC: deform a body (src/kernel-organic.js)
         const names = f.body === '*' ? [...bodies.keys()] : [f.body];
         for (const nm of names) { const src = bodies.get(nm); if (!src) throw new Error(`no body "${nm}" to warp`); bodies.set(nm, organicWarp(src, f, { A, num })); }
-        continue;
+        return;
       }
       if (f.type === 'split') {
         const src = bodies.get(f.body);
         if (!src) throw new Error(`no body "${f.body}" to split`);
+        if (f.other) freeBody(bodies, f.other, (m) => m.isEmpty());
         const normal = f.axis === 'x' ? [1, 0, 0] : f.axis === 'y' ? [0, 1, 0] : [0, 0, 1];
         const [above, below] = src.splitByPlane(normal, num(f.offset));
         alloc.push(above, below);
         const keepA = f.keep === 'above';
         bodies.set(f.body, keepA ? above : below);
         if (f.other) bodies.set(f.other, keepA ? below : above);
-        continue;
+        return;
       }
-      if (isModelling(f.type) && modellingStep(f, mctx)) continue;
+      if (isModelling(f.type) && modellingStep(f, mctx)) return;
+      checkSizes(f, num);
       const m = copies(place(solidFor(f), f), f);
-      if (f.op === 'ref') { refs.push({ id: f.id, name: f.name, manifold: m }); continue; }
+      if (m.status() !== 'NoError' || m.isEmpty()) throw new Error(`"${f.name || f.type}" does not make a solid with these numbers`);
+      if (f.op === 'ref') { refs.push({ id: f.id, name: f.name, manifold: m }); return; }
       const targets = f.body === '*' ? [...bodies.keys()] : [f.body || 'Body'];
       for (const t of targets) {
         const cur = bodies.get(t);
@@ -263,9 +285,6 @@ export function build(project, wasm) {
         else if (!cur) { if (f.body !== '*') throw new Error(`body "${t}" is empty — add something to it before ${f.op}`); }
         else bodies.set(t, A(f.op === 'cut' ? cur.subtract(m) : cur.intersect(m)));
       }
-    } catch (e) {
-      status[f.id] = { ok: false, error: String(e.message || e) };
-    }
   }
 
   // Package results; free every intermediate that is not a final body or ref.
@@ -288,7 +307,7 @@ export function build(project, wasm) {
   };
   for (const [name, m] of bodies) if (!m.isEmpty()) result.bodies.push(pack(name, m, false));
     else keep.add(m);
-  for (const r of refs) result.refs.push(pack(r.name, r.manifold, true));
+  for (const r of refs) result.refs.push({ ...pack(r.name, r.manifold, true), ...(r.sketch ? { sketch: true } : {}) });
   const cached = new Set([...assetCache.values()].map((c) => c.manifold));
   for (const m of alloc) if (!keep.has(m) && !cached.has(m)) { try { m.delete(); } catch (_) {} }
   result.dispose = () => { for (const m of keep) { try { m.delete(); } catch (_) {} } };

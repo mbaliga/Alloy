@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { outSize, frameRect, alphaOf, withAlpha, grow, providerMask, flatten, depthMap, edgeMap, resampleCover, composite, changedInside, coverage, b64ToBytes, bytesToB64 } from './src/render/pixels.js';
 import { modelContext, buildImagePrompt, rewriteMessages, parseRewrite, colourWord, REWRITE_SYSTEM } from './src/render/prompt.js';
-import { IMAGE_PROVIDERS, buildRequest, readImage, generateImage, comfyWorkflow, imageSet, explainImageError, openaiSize, GEMINI_REVISION } from './src/render/providers.js';
+import { IMAGE_PROVIDERS, buildRequest, readImage, generateImage, comfyWorkflow, imageSet, explainImageError, openaiSize, GEMINI_REVISION, currentImageModel } from './src/render/providers.js';
 import { memoryGallery } from './src/render/gallery.js';
 import { setRenderEnabled, renderEnabled, RENDER_ENABLED } from './src/render/flag.js';
 
@@ -152,7 +152,7 @@ test('OpenAI: multipart to /v1/images/edits, image[] + mask in Faithful, maps as
   const rq = buildRequest({ provider: 'openai', key: KEY }, JOB);
   assert.equal(rq.url, 'https://api.openai.com/v1/images/edits'); assert.equal(rq.init.method, 'POST'); assert.equal(rq.init.headers.authorization, 'Bearer ' + KEY);
   const e = [...rq.init.body.entries()]; const names = e.map(([k]) => k);
-  assert.deepEqual(names, ['model', 'prompt', 'size', 'n', 'image[]', 'mask']); assert.equal(e[0][1], 'gpt-image-2'); assert.equal(e[2][1], '1536x1152'); assert.equal(e[4][1].type, 'image/png');
+  assert.deepEqual(names, ['model', 'prompt', 'size', 'n', 'image[]', 'mask']); assert.equal(e[0][1], 'gpt-image-2.6-sunburst'); assert.equal(e[2][1], '1536x1152'); assert.equal(e[4][1].type, 'image/png');
   const cr = buildRequest({ provider: 'openai', key: KEY, model: 'gpt-image-2.5-sunburst' }, { ...JOB, mode: 'creative' }); const ce = [...cr.init.body.entries()];
   assert.deepEqual(ce.map(([k]) => k), ['model', 'prompt', 'size', 'n', 'image[]', 'image[]', 'image[]']); assert.equal(ce[0][1], 'gpt-image-2.5-sunburst');
   assert.equal(openaiSize('1:1'), '1024x1024'); assert.equal(openaiSize('16:9'), '1536x864');
@@ -160,6 +160,13 @@ test('OpenAI: multipart to /v1/images/edits, image[] + mask in Faithful, maps as
   const out = await generateImage({ provider: 'openai', key: KEY }, JOB, { fetch: f });
   assert.deepEqual([...out.bytes], [...b64ToBytes(PNG)]); assert.equal(calls.length, 1); noLeak(calls, 'api.openai.com');
 });
+test('image settings saved with an OpenAI model that has ended move to the current one, at OpenAI only', () => {
+  for (const m of ['gpt-image-1', 'gpt-image-2']) assert.equal(currentImageModel({ provider: 'openai', model: m, base: '' }).model, 'gpt-image-2.6-sunburst');
+  assert.equal(currentImageModel({ provider: 'openai', model: 'gpt-image-2', base: 'https://proxy.test/v1' }).model, 'gpt-image-2');
+  assert.equal(currentImageModel({ provider: 'openai', model: '', base: '' }).model, '');
+  assert.equal(currentImageModel({ provider: 'openai', model: 'gpt-image-2.6-flare', base: '' }).model, 'gpt-image-2.6-flare');
+});
+
 test('Google: JSON to /v1beta/interactions with x-goog-api-key and Api-Revision; both answer shapes read', async () => {
   const rq = buildRequest({ provider: 'gemini', key: KEY }, JOB);
   assert.equal(rq.url, 'https://generativelanguage.googleapis.com/v1beta/interactions'); assert.equal(rq.init.headers['x-goog-api-key'], KEY); assert.equal(rq.init.headers['api-revision'], GEMINI_REVISION);

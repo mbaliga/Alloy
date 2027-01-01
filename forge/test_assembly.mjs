@@ -270,5 +270,5 @@ test('design: a file with no power information gets an ASSUMED 1 W on the board 
   assert.equal(r.project.ext['xyz.mdhv.thermal-estimate'].vents_source, 'auto');
   const again = applyOps(r.project, [{ op: 'design_enclosure' }]).project; assert.equal(again.analysis.conditions.heat.length, 1, 'asking again does not stack the assumption');
   const told = applyOps(r.project, [{ op: 'design_enclosure', power_W: 2.5 }]).project.analysis.conditions.heat; assert.deepEqual(told.map((h) => [h.power_W, h.assumed]), [[2.5, undefined]]);
-  const none = applyOps(P0, [{ op: 'design_enclosure', power_W: 0 }]).project.analysis.conditions.heat; assert.deepEqual(none, [], 'a person who says 0 W is not second-guessed');
+  const none = applyOps(P0, [{ op: 'design_enclosure', power_W: 0 }]).project.analysis.conditions.heat; assert.deepEqual(none, [{ id: 'board', target: { pcb: 'BOARD' }, power_W: 0 }], 'a person who says 0 W is not second-guessed');
 });

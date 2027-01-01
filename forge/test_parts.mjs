@@ -222,7 +222,7 @@ test('words: "delete the capacitor", "move this part 2 mm up", "hide the header"
   assert.deepEqual(w('delete the capacitor').ops, [{ op: 'delete_part', asset: 'asm1', part: 5 }]);
   assert.deepEqual(w('hide the header').ops, [{ op: 'set_part_visible', asset: 'asm1', part: 6, visible: false }]);
   assert.deepEqual(w('move this part 2 mm up', { id: 'asm1', i: 2 }).ops, [{ op: 'move_part', asset: 'asm1', part: 2, dy: 2 }]);
-  assert.deepEqual(w('move the usb 1.5 mm left').ops, [{ op: 'move_part', asset: 'asm1', part: 2, dx: -1.5 }]);
+  assert.deepEqual(w('move the usb 1.5 mm left').ops, [{ op: 'move_part', asset: 'asm1', part: 2, dz: -1.5 }]);
   assert.deepEqual(w('rename the header to J1').ops, [{ op: 'rename_part', asset: 'asm1', part: 6, name: 'J1' }]);
   assert.deepEqual(w('show all parts').ops, [{ op: 'set_part_visible', asset: 'asm1', part: 0, all: true }]);
   assert.equal(w('make it compact'), null, 'other requests are not parts');

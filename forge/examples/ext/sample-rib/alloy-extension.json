@@ -13,9 +13,9 @@
       {
         "id": "rib", "label": "Rib", "icon": "▮", "desc": "A thin stiffening wall on a flat face",
         "fields": [
-          { "k": "length", "kind": "num", "def": "20", "tip": "Length along the rib axis" },
-          { "k": "height", "kind": "num", "def": "8", "tip": "Height above the start point" },
-          { "k": "thickness", "kind": "num", "def": "1.6", "tip": "Wall thickness of the rib" },
+          { "k": "length", "kind": "num", "def": "20", "tip": "Length along the rib axis (mm)" },
+          { "k": "height", "kind": "num", "def": "8", "tip": "Height above the start point (mm)" },
+          { "k": "thickness", "kind": "num", "def": "1.6", "tip": "Wall thickness of the rib (mm)" },
           { "k": "axis", "kind": "enum", "opts": ["x", "y"], "def": "x", "tip": "Direction the rib runs" },
           { "k": "pos", "kind": "vec3", "def": ["0", "0", "0"], "tip": "Centre of the rib's base (mm)" }
         ]

@@ -36,15 +36,16 @@ test('plain words: a connector is named like a person would, and the chip says w
   const P = mk();
   assert.equal(plainLabel(P, partFocus(P, 'USB_DATA')), 'USB data connector');
   assert.equal(plainLabel(P, partFocus(P, 'RP3A0 SoC (assumed size and place)')), 'RP3A0 SoC', 'not a connector: no opening');
-  assert.equal(plainLabel(P, pointFocus()), 'Shell, top face');
-  assert.equal(faceWord('+z'), 'top'); assert.equal(faceWord('-y'), 'front'); // the names of the view buttons
+  assert.equal(plainLabel(P, pointFocus()), 'Shell, right face');
+  assert.equal(faceWord('+z', P), 'right'); assert.equal(faceWord('+y', P), 'top'); assert.equal(faceWord('-x', P), 'front'); // the names of the view buttons, for a case
+  assert.equal(faceWord('+z', { features: [], assets: {} }), 'top'); assert.equal(faceWord('-y', { features: [], assets: {} }), 'front'); // and for a part drawn on its own
 });
 
 test('a click on the model keeps its point and normal as a point focus; parts and bodies keep their kinds', () => {
   const P = mk(), S0 = { project: P };
   const f = focusFromHit(S0, { point: [1.234, 8.001, 17.85], normal: [0, 0.01, 0.99], body: 'Shell' });
   assert.equal(f.kind, 'point'); assert.equal(f.body, 'Shell'); assert.equal(f.face, '+z'); assert.deepEqual(f.point, [1.23, 8, 17.85]); assert.equal(f.normal.length, 3);
-  assert.equal(focusLabel(f), 'Shell, top face');
+  assert.equal(focusLabel(f), 'Shell, right face');
   assert.equal(focusFromHit(S0, { point: [0, 0, 0], normal: [0, -1, 0], body: 'Shell' }).face, '-y');
   const i = P.assets[asm].parts.findIndex((p) => p.name === 'USB_DATA');
   const pf = focusFromHit(S0, { asm, part: i, point: [0, 0, 0], normal: null, body: null });
@@ -71,7 +72,7 @@ test('a part maps to its pcb component and its opening, by tag order, not by gue
 test('part focus: bigger, smaller, move, remove, restore, room: each becomes the right typed op', () => {
   const P = mk(), f = partFocus(P, 'USB_DATA'), plan = (t) => planFocus(t, f, P, ctxOf(P));
   assert.deepEqual(plan('make this opening bigger').ops, [{ op: 'set_port', part: 'USB_DATA', pad: 0.8 }]);
-  assert.deepEqual(plan('make the opening 2 mm wider').ops, [{ op: 'set_port', part: 'USB_DATA', pad: 2.3 }]);
+  assert.deepEqual(plan('make the opening 2 mm wider').ops, [{ op: 'set_port', part: 'USB_DATA', pad_w: 1.3 }], 'the width alone, 1 mm on each side');
   assert.deepEqual(plan('smaller opening').ops, [{ op: 'set_port', part: 'USB_DATA', pad: 0 }]);
   assert.deepEqual(plan('move this connector opening up').ops, [{ op: 'set_port', part: 'USB_DATA', shift: [0, 1, 0] }]);
   assert.deepEqual(plan('move the opening down 2 mm').ops, [{ op: 'set_port', part: 'USB_DATA', shift: [0, -2, 0] }]);
@@ -99,7 +100,7 @@ test('part focus: a request that would change nothing says "Nothing changed: ...
 
 test('"make" and "vents" no longer misfire on a focused request: no redesign, no airflow run', () => {
   const P = mk(), f = partFocus(P, 'MINI_HDMI');
-  assert.ok(localPlan('add vents here', P).run === 'airflow', 'and would have started an airflow run');
+  assert.equal(localPlan('add vents here', P).run, null, 'and without a focus it is no airflow run either');
   for (const t of ['make this opening bigger', 'make this smaller', "make this part's wall thicker", 'make it thicker', 'add vents here', 'round this corner', 'give this part more clearance']) {
     const r = planFocus(t, f, P, ctxOf(P)); assert.ok(r.handled, t);
     assert.ok(!r.ops.some((o) => o.op === 'design_enclosure'), t + ': no redesign');
@@ -267,7 +268,8 @@ test('set_part_clearance: the room is stored per part, the shell steps out aroun
   const r = apply(P, [{ op: 'set_part_clearance', part: 'USB_DATA', mm: 0.5 }]);
   assert.deepEqual(r.project.pcb.partClearance, { USB_DATA: 0.5 }); assert.match(r.log[0], /room around "USB_DATA": \+0\.5 mm \(was \+0\)/);
   const st = (p) => p.features.find((f) => f.type === 'enclosure').spec.stations.monolith[1];
-  assert.ok(st(r.project)[1] > st(P)[1] + 0.2 && st(r.project)[7] > 0.2, 'the shell is wider where the part is wider, centred on the new span: ' + st(P) + ' -> ' + st(r.project));
+  assert.deepEqual(st(r.project), st(P), 'a plug that goes through its opening has the room in the wall that is there');
+  const head = P.pcb.components.find((c) => /^GPIO/.test(c.name)).name, g = apply(P, [{ op: 'set_part_clearance', part: head, mm: 0.5 }]).project; assert.ok(Math.abs(st(g)[4] - st(P)[4] - 0.5) < 0.02, 'the shell steps out over the tallest part: ' + st(P) + ' -> ' + st(g));
   assert.deepEqual(apply(r.project, [{ op: 'set_part_clearance', part: 'USB_DATA', mm: 0.5 }]).log, [], 'the same value again: nothing logged, so "Nothing changed"');
   assert.equal(apply(r.project, [{ op: 'set_part_clearance', part: 'USB_DATA', mm: 0 }]).project.pcb.partClearance, undefined);
   assert.throws(() => apply(P, [{ op: 'set_part_clearance', part: 'USB_DATA', mm: 6 }]), /between 0 and 5/); assert.throws(() => apply(P, [{ op: 'set_part_clearance', part: 'zz', mm: 1 }]), /no part/);

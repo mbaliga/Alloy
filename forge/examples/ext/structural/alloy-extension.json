@@ -57,12 +57,13 @@
             "label": "Print axis",
             "kind": "enum",
             "opts": [
+              "auto",
               "x",
               "y",
               "z"
             ],
-            "def": "z",
-            "tip": "Direction the layers stack when printed. Tension along it is weakened by the inter-layer factor."
+            "def": "auto",
+            "tip": "Direction the layers stack; auto is how each body stands on the plate. Tension along it is weakened by the inter-layer factor."
           },
           {
             "key": "self_weight",
@@ -166,7 +167,7 @@
       {
         "id": "set-structural",
         "label": "Structural settings",
-        "description": "Set the Structural settings in the project: quality, backend, print_axis (x|y|z), self_weight, knockdown, preset (none|drop|recoil) with preset_g, drop_m, drop_stop_mm, preset_dir, voxelizer, stress_recovery, h_mm, smooth_voxels, preloads [{ axis, center [x,y,z] mm, radius_mm, force_N, body? }]. Only keys given change. Mounts (fixed or slider) and loads use set_condition ops. Does not run it.",
+        "description": "Set the Structural settings in the project: quality, backend, print_axis (auto|x|y|z), self_weight, knockdown, preset (none|drop|recoil) with preset_g, drop_m, drop_stop_mm, preset_dir, voxelizer, stress_recovery, h_mm, smooth_voxels, preloads [{ axis, center [x,y,z] mm, radius_mm, force_N, body? }]. Only keys given change. Mounts (fixed or slider) and loads use set_condition ops. Does not run it.",
         "schema": {
           "type": "object",
           "properties": {
@@ -190,6 +191,7 @@
             "print_axis": {
               "type": "string",
               "enum": [
+                "auto",
                 "x",
                 "y",
                 "z"
