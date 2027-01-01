@@ -120,7 +120,7 @@ const buildPlan = (t) => t.look(() => { const b = window.__build; b.togglePlan(t
 const buildAt = (t, x, y, z = 0) => t.look((a) => window.__build.view.toScreen(a).slice(0, 2), [x, y, z]);
 /** The panel of a part: under 1200 px it opens only when asked for, so that is asked here. */
 const buildPart = (id) => async (t) => { await t.look((i) => { const b = window.__build; b.S.details = true; b.select([i]); }, id); await t.shown('#side'); };
-const buildDrawing = (name) => async (t) => { await t.press('[data-p=draw]'); await t.shown('#sheet svg'); if (name) { const b = `#dnames button:text-is("${name}")`; if (await t.p.locator(b).first().isVisible()) await t.press(b); else await t.p.locator('#dnames select.pick').first().selectOption({ label: name }); await t.rest(200); } };
+const buildDrawing = (name) => async (t) => { await t.press('[data-p=draw]'); await t.shown('#sheet svg'); if (name) { const b = `#dnames button:text-is("${name}")`; if (await t.p.locator(b).first().isVisible()) await t.press(b); else await t.p.locator('#dnames select.pick').first().selectOption({ label: name }); await t.until(() => document.querySelector('#sheet svg') && document.querySelector('#sheet').getAttribute('aria-busy') !== 'true'); await t.rest(200); } };
 const buildMenu = async (t, name) => { const own = `#top [aria-label="${name}"]`; if (await t.p.locator(own).first().isVisible()) return t.press(own); await t.press('#top [aria-label="History, File and Export"]'); await t.press(`.menu button:has-text("${name}")`); }; // on a phone these three share one button
 const buildTop = (name, then) => async (t) => { await buildMenu(t, name); await t.shown(then); };
 const BUILD = {
@@ -135,14 +135,16 @@ const BUILD = {
       { name: 'room', go: async (t) => { await buildPlan(t); await t.look(() => { window.__build.S.details = true; }); await t.tapAt(await buildAt(t, 8000, 2600)); await t.shown('#hands .size'); } },
       { name: 'parts', both: true, go: async (t) => { await t.look(() => document.activeElement?.blur()); await t.key('l'); await t.shown('#side'); } },
       { name: 'level', go: async (t) => { await t.press('#levels .lv button.on'); await t.shown('#dlg[open]'); } },
+      { name: 'level-menu', go: async (t) => { await t.press('#levels [data-add]'); await t.shown('.menu'); } },
       { name: 'menu', both: true, go: async (t) => { await buildPlan(t); await t.menuAt(await buildAt(t, 3200, 0)); await t.shown('.cmenu'); } },
       { name: 'finder', both: true, go: async (t) => { await t.press('#addb'); await t.shown('.finder'); } },
       { name: 'what-is-shown', go: async (t) => { await t.press('#viewb'); await t.shown('.views'); } },
       { name: 'gestures', on: 'phone', go: async (t) => { await t.press('#top [aria-label="Settings"]'); await t.press('#dlg button:text-is("Gestures")'); await t.shown('#dlg .keys'); } },
       { name: 'site', both: true, go: async (t) => { await buildMenu(t, 'File'); await t.press('.menu button:has-text("Site and plot")'); await t.shown('#dlg[open]'); } },
       { name: 'sun', both: true, tablet: false, go: async (t) => { await t.press('[data-p=sun]'); await t.shown('#side'); } },
+      { name: 'sun-place', go: async (t) => { await t.press('[data-p=sun]'); await t.press('#place summary'); await t.shown('#place input'); } },
       { name: 'night', go: async (t) => { await t.press('[data-p=sun]'); await t.press('#side button:text-is("Next full moon")'); await t.until(() => !!document.querySelector('#skynight')?.textContent && !document.querySelector('#skypanes')?.textContent.includes('…'), null, 40000); } },
-      { name: 'drawing', both: true, go: buildDrawing() }, { name: 'drawing-south', go: buildDrawing('South') }, { name: 'sheets', both: true, go: buildDrawing('Sheets') },
+      { name: 'drawing', both: true, go: buildDrawing() }, { name: 'drawing-south', go: buildDrawing('South') }, { name: 'drawing-section', go: buildDrawing('Section A') }, { name: 'sheets', both: true, go: buildDrawing('Sheets') },
       { name: 'lists', both: true, go: async (t) => { await t.press('[data-p=list]'); await t.shown('#p-list input'); } },
       { name: 'settings', both: true, go: buildTop('Settings', '#dlg[open]') }, { name: 'file-menu', go: buildTop('File', '.menu') }, { name: 'export-menu', go: buildTop('Export', '.menu') },
       { name: 'history', both: true, go: async (t) => { await t.until(() => !!window.__build.H?.session.rec); await t.look(() => { const b = window.__build; b.commit([{ op: 'set', id: 'w1', set: { t: 300 } }]); b.commit([{ op: 'set', id: 'w1', set: { h: 2800 } }]); }); await buildTop('History', '.ah-g li')(t); } },
@@ -202,6 +204,9 @@ const PLAN = {
       { name: '3d', both: true, go: planSolid }, { name: 'walk', go: (t) => t.press('[data-act=page][data-id=walk]') },
       { name: 'ground', both: true, go: planGround }, { name: 'ground-3d', go: async (t) => { await planGround(t); await planSolid(t); } },
       { name: 'history', both: true, go: async (t) => { await t.until(() => !!window.__plan.H?.session.rec); await planClosed(t); await planTop('history', '.ah')(t); } },
+      { name: 'changed', ms: 200000, go: async (t) => { await planCompared(t); await t.look(() => window.__plan.act([{ op: 'set_setting', key: 'left', value: false }])); await t.until(() => /The plan changed/.test(document.querySelector('#cmp h2').textContent)); } },
+      { name: 'mix', go: async (t) => { await planTab('drivers')(t); await t.press('[data-fold=mix] summary'); await t.look(() => document.querySelector('[data-fold=mix]').scrollIntoView({ block: 'start' })); } },
+      { name: 'survey', both: true, go: async (t) => { await t.look(() => window.__plan.ground.bring(new window.File(['Point,Easting,Northing,Elevation\n1,0,0,12.1\n2,50,0,12.4\n3,50,80,12.9\n4,0,80,12.2'], 'survey.csv'))); await t.until(() => /below the free heights/.test(document.querySelector('#gerr')?.textContent || '')); } },
       { name: 'plan-menu', go: async (t) => { await t.press('#pn'); await t.shown('#plname'); } }, { name: 'save', go: planTop('save', '#dlg[open]') }, { name: 'settings', both: true, go: planTop('settings', '#dlg[open]') },
     ].map((s) => ({ query: '?start=sample', open: async (t) => { await planReady(t); await t.until(() => !!window.__plan.sim, null, 30000); }, scenes: [s] })),
   ],
@@ -229,6 +234,7 @@ const DRAFT = {
       { name: 'drawing', both: true, tablet: true, go: () => {} },
       { name: 'picked', go: (t) => draftPick(t, 60, 35, 'Plate') }, { name: 'inspector', both: true, go: draftCard(60, 35, 'Plate') }, { name: 'inspector-text', go: draftCard(30, 101, 'Note') },
       { name: 'menu', go: async (t) => { await draftPick(t, 137, 32, 'Marker'); await t.menuAt(await draftAt(t, 137, 32)); await t.shown('#cmenu'); } },
+      { name: 'several', go: async (t) => { await draftPick(t, 60, 35, 'Plate'); await t.look(() => { window.__draft.runAction('several'); }); await t.tapAt(await draftAt(t, 137, 32)); await t.until(() => window.__draft.S.sel.size === 2, null, 5000); await t.shown('#scope'); } }, { name: 'inspector-several', both: true, go: async (t) => { await t.look(() => { window.__draft.runAction('select-all'); }); await draftDo('style', '#boxcard')(t); } },
       { name: 'dimension', go: async (t) => { await draftPick(t, 60, 92, 'Base line'); await draftDo('dimension', '#dpop')(t); } },
       { name: 'layers', both: true, go: draftDo('layers', '#layers') }, { name: 'parameters', both: true, go: draftDo('params', '#params') }, { name: 'shortcuts', on: 'desktop', go: draftDo('keys', '#keys') }, { name: 'tools', on: 'phone', go: async (t) => { await t.press('#toolsb'); await t.shown('#tmenu'); } }, { name: 'inspector-line', both: true, go: async (t) => { await draftPick(t, 60, 92, 'Base line'); await draftDo('size', '#boxcard')(t); } },
       { name: 'file', both: true, go: async (t) => { await t.press('#pn'); await t.shown('#files'); } }, { name: 'settings', both: true, go: async (t) => { await t.press('#set'); await t.shown('#sheet'); } },
