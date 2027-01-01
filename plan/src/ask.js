@@ -34,7 +34,7 @@ const CANNOT = [
   [/ (rain\w*|storm ?water|storm|floods?|flooding|flooded|drains?|drainage|runoff|groundwater|recharge|culverts?) /, 'Plan cannot work with rain, drains or groundwater yet.'],
   [/ (sewers?|sewage|sewerage|water mains?|water supply|pipes?|pipelines?|gas lines?|cables?) /, 'Plan cannot lay pipes or cables yet.'],
   [/ (bus lanes?|bus routes?|brts?|metro lines?|tram lines?|rail lines?|new line|timetables?) /, 'Plan has no bus lanes or public transport lines yet. You can add a stop on the map.'],
-  [/(?<! h| kmh| kph| km| mph|\d) (zone|zoning|rezone|land use plan|master plan|overlay district) /, 'Plan cannot set rules for a whole zone yet. Draw a plot, and set its rules there.'],
+  [/(?<! h| kmh| kph| km| mph| pedestrian| play|\d) (zone|zoning|rezone|land use plan|master plan|overlay district) /, 'Plan cannot set rules for a whole zone yet. Draw a plot, and set its rules there.'],
   [/ (encroach\w*|illegal|ownership|owners?|land records?|survey numbers?|title deeds?) /, 'Plan does not know who owns the land or what was built without permission.'],
   [/ (costs?|budget|price|prices|rupees|crores?|lakhs?|noise|pollution|emissions?|carbon|air quality) /, 'Plan does not work out money, noise or pollution.'],
   [/ (flyovers?|underpass\w*|tunnels?|grade separat\w*) /, 'Plan cannot place a flyover or an underpass from words yet.'],
@@ -77,7 +77,7 @@ const sets = (list) => { const by = new Map(); for (const [id, set] of list) { c
 
 /** What can be said about a street. Each line has to match the whole of what is left once the street and the small words are out. P: its pieces as they are by then, nm: its name. */
 const STREET = [
-  [rx(`(?:(?:close|shut|block)(?: off| down| up)?|(?:make )?closed|pedestriani[sz]e|make car free|car free|make(?: a)? pedestrian(?: only)?)${CARS}?`), (m, P, nm) => (P.every((r) => r.closed) ? { had: `${nm} is closed to cars already.` } : all(P, { closed: true }))],
+  [rx(`(?:(?:close|shut|block)(?: off| down| up)?|(?:make )?closed|pedestriani[sz]e|make car free|car free|make(?: into)?(?: an?)? pedestrian(?:s)?(?: only)?(?: street| road| zone| area)?|pedestrians? only)${CARS}?`), (m, P, nm) => (P.every((r) => r.closed) ? { had: `${nm} is closed to cars already.` } : all(P, { closed: true }))],
   [rx('(?:no|ban|remove|take|stop|keep out)(?: all)? (?:cars|vehicles|traffic|motor traffic)(?: off| away)?'), (m, P, nm) => (P.every((r) => r.closed) ? { had: `${nm} is closed to cars already.` } : all(P, { closed: true }))],
   [rx('(?:keep|leave|stay)s? open'), (m, P, nm) => (P.some((r) => r.closed) ? all(P, { closed: false }) : { had: `${nm} stays open to cars.` })],
   [rx(`(?:re ?open|open|open up)(?: up)?(?: again)?${CARS}?(?: again)?`), (m, P, nm) => (P.some((r) => r.closed) ? all(P, { closed: false }) : { had: `${nm} is open to cars already.` })],
@@ -157,11 +157,11 @@ const AREA = [
   ...Object.entries(KIND).map(([k, w]) => [rx(`${OUT}(?: all| any)? (?:${w})`), () => ({ ops: [{ op: 'set_drivers', mix: { [k]: 0 } }] })]),
 ];
 const level = (v) => (v > 5 ? { no: 'Plan goes up to 500 % of the traffic.' } : { ops: [{ op: 'set_traffic', level: Math.max(0, v) }] });
-const SMALL = new Set('a an the to of on in at for with and me my us please it is be this that here there'.split(' ')), KNOWN = new Set([...STREET, ...JUNCTION, ...AREA].flatMap(([re]) => re.source.match(/[a-z]{2,}/g)).concat([...SPEAK], 'km mph kmh percent street road junction plot'.split(' ')));
+const SMALL = new Set('a an the to of on in at for with and me my us please it is be this that here there'.split(' ')), KNOWN = new Set([...STREET, ...JUNCTION, ...AREA].flatMap(([re]) => re.source.match(/[a-z]{2,}/g)).concat([...SPEAK], 'km h m mph kmh percent street road junction plot height'.split(' ')));
 /** What to say about words that were not understood; null when none of them mean anything to Plan. */
-function lostOn(r, named, known = false) {
-  const w = r.replace(/ ?§\d+/g, '').split(' ').filter((q) => q && !SMALL.has(q)), odd = w.filter((q) => !KNOWN.has(q) && !/^\d/.test(q)); if (!named && odd.length === w.filter((q) => !/^\d/.test(q)).length) return null;
-  const street = !known && r.match(/(?:^| )(\p{L}+) (?:road|street|marg|avenue|lane)(?: |$)/u); if (street && !/^(new|a|an|to|of|on|one|two|each|every|main|side|whole|bus|cycle|bike|bicycle|extra|another|add|close|remove|more)$/.test(street[1])) return 'No street on this map has that name. Tap the street you mean, then ask again.';
+function lostOn(r, named, known = false, plot = false) {
+  const w = r.replace(/ ?§\d+/g, '').split(' ').filter((q) => q && !SMALL.has(q)), odd = w.filter((q) => !KNOWN.has(q) && !/^\d/.test(q)); if (/(?:^| )(?:everywhere|all over|all (?:the )?(?:streets|roads)|every (?:street|road)|(?:whole|entire) (?:area|map|district|town|city))(?: |$)/.test(r)) return 'Plan changes the streets you name or tap, not all of them at once.'; if (!plot && /(?:^| )(?:height|setbacks?|coverage|far|fsi)(?: |$)/.test(r)) return 'Tap the plot you mean first.'; if (!named && odd.length === w.filter((q) => !/^\d/.test(q)).length) return null;
+  const street = !known && r.match(/(?:^| )(\p{L}+) (?:road|street|marg|avenue|lane)(?: |$)/u); if (street && !/^(new|a|an|to|of|on|one|two|each|every|main|side|whole|bus|cycle|bike|bicycle|extra|another|add|close|remove|more|pedestrian|quiet|quieter|calm|calmer|safe|safer|shared|busy|narrow|wide|wider|play|shopping)$/.test(street[1])) return 'No street on this map has that name. Tap the street you mean, then ask again.';
   if (/(?:^| )(?:add|put|build|place|new|make|open)(?: |$).*(?:^| )(?:stops?|stations?|schools?|hospitals?|clinics?|shops?|markets?)(?: |$)/.test(r)) return 'Plan cannot place that from words. Pick the pin among the tools and tap the spot, or type it in from the List.'; if (/(?:^| )(?:add|build|draw|new|make)(?: |$).*(?:^| )(?:street|road)(?: |$)/.test(r)) return 'Draw a new street with the street tool, or type it in from the List.';
   if (/ (?:one|1|left|right|north|south|east|west) side(?: |$)/.test(' ' + r)) return 'Plan keeps both sides of a street alike.'; return `Plan did not understand “${(odd.length ? odd : [r]).join(' ')}”.`;
 }
@@ -218,7 +218,7 @@ export function readByRules(text, view, sel = null) {
     if (at && jn) { const c = { type: view.control?.[at.at]?.type, now: view.net?.byKey.get(at.at)?.control }, a = jn[1](jn[0], c); if (a.no) return fail(a.no); push([{ op: 'set_junction', at: at.at, ...a }]); continue; }
     if (jn) return fail('Tap the junction you mean, or name the two streets that meet there.'); if (st || speedTo(g.r, [{ speed: 30 }], '')) return fail('Tap the street you mean, or name it.'); return wrong(g.r, hits.length > 0);
   }
-  function wrong(r, named, known) { const w = lostOn(r, named, known); return w ? fail(w) : null; }
+  function wrong(r, named, known) { const w = lostOn(r, named, known, sel?.kind === 'plot'); return w ? fail(w) : null; }
   if (plot.length) { const a = readPlot(plot, view, sel); if (!a) return wrong(plot.join(' '), true); if (a.no) return fail(a.no); push(a.ops); if (a.say) says.push(a.say); }
   if (!ops.length && !run) return fail(had.join(' ')); const one = []; for (const o of ops) { const p = one[one.length - 1]; if (p?.op === 'set_street' && o.op === 'set_street' && p.ids && p.ids.join() === o.ids?.join()) one[one.length - 1] = { ...p, set: { ...p.set, ...o.set } }; else one.push(o); }
   const say = [...says, ...had].join('. ').replace(/\.\./g, '.'); return { ops: one, ...(run ? { run } : {}), ...(say && (run || ops.length === 1 || had.length || says.length) ? { say } : {}) };
@@ -228,11 +228,12 @@ const USE = [['mixed', 'homes over shops|mixed use|mixed'], ['homes', 'homes|hou
 function readPlot(parts, view, sel) {
   const id = sel.ids[0], p = { ...PLOT_DEFAULTS, ring: [[0, 0], [100, 0], [100, 100], [0, 100]], ...view.plots?.find((q) => q.id === id) }, set = {}; let t = ` ${parts.join(' and ')} `, fl = null, more = ''; if (/^ (remove|delete)(?: plot)? $/.test(t)) return { ops: [{ op: 'remove_plot', id }] };
   const take = (re, f) => { const m = t.match(new RegExp(` ${re}(?= )`)); if (!m) return; t = t.replace(m[0], ' '); f(m); }, up = '(raise|increase|lower|reduce|cut|decrease)', sign = (w) => (/^(raise|increase)$/.test(w) ? 1 : -1), r2 = (v) => Math.round(v * 100) / 100;
+  t = t.replace(new RegExp(` ${up} (?=(?:the )?(?:${RATIO}|${COVER}|setbacks?|${HIGH}|${FLOORS}) to )`, 'g'), ' '); take(`${up} ${HIGH} by ${N}(?: ?${WIDE})?`, (m) => { set.maxH = Math.max(3, r2((p.maxH || plotFacts(p).height) + sign(m[1]) * metres(m[2], m[3]))); });
   take(`${up} ${RATIO} by ${N}( percent)?`, (m) => { set.far = r2(m[3] ? p.far * (1 + (sign(m[1]) * m[2]) / 100) : p.far + sign(m[1]) * m[2]); }); take(`${up} ${COVER} by ${N}(?: percent)?`, (m) => { set.cover = r2(p.cover + (sign(m[1]) * m[2]) / (+m[2] > 1 ? 100 : 1)); }); take(`${up} setbacks? by ${N}(?: ?${WIDE})?`, (m) => { set.setback = r2(p.setback + sign(m[1]) * metres(m[2], m[3])); });
   take(`(?:no|remove|without) setbacks?`, () => { set.setback = 0; }); take(`(?:no|remove|without) ${HIGH}`, () => { set.maxH = 0; });
   take(`${RATIO}${OF} ${N}`, (m) => { set.far = +m[1]; }); take(`${N} ${RATIO}`, (m) => { set.far = +m[1]; }); take(`${N}(?: percent)? ${COVER}`, (m) => { set.cover = m[1] > 1 ? m[1] / 100 : +m[1]; }); take(`${COVER}${OF} ${N}(?: percent)?`, (m) => { set.cover = m[1] > 1 ? m[1] / 100 : +m[1]; });
   take(`${N} ?${WIDE} setbacks?`, (m) => { set.setback = metres(m[1], m[2]); }); take(`setbacks?${OF} ${N}(?: ?${WIDE})?`, (m) => { set.setback = metres(m[1], m[2]); }); take(`${HIGH}${OF} ${N}(?: ?${WIDE})?`, (m) => { set.maxH = metres(m[1], m[2]); }); take(`${N} ?${WIDE} (?:${HIGH}|high|tall)`, (m) => { set.maxH = metres(m[1], m[2]); });
-  const now = () => plotFacts({ ...p, ...set }).floors; take(`(add|remove|take off|take away|cut|drop) (?:an? |another )?(\\d+)?(?: more| extra)? ?${FLOORS}`, (m) => { fl = Math.max(0, now() + (m[1] === 'add' ? 1 : -1) * (m[2] || 1)); }); take(`(\\d+) (more|extra|fewer|less) ${FLOORS}`, (m) => { fl = Math.max(0, now() + (/^(more|extra)$/.test(m[2]) ? 1 : -1) * m[1]); }); take(`(\\d+) ${FLOORS}(?: high| tall)?`, (m) => { fl = +m[1]; });
+  const now = () => plotFacts({ ...p, ...set }).floors; take(`(add|remove|take off|take away|cut|drop) (?:an? |another )?(\\d+)?(?: more| extra)? ?${FLOORS}`, (m) => { fl = Math.max(0, now() + (m[1] === 'add' ? 1 : -1) * (m[2] || 1)); }); take(`(\\d+) (more|extra|fewer|less) ${FLOORS}`, (m) => { fl = Math.max(0, now() + (/^(more|extra)$/.test(m[2]) ? 1 : -1) * m[1]); }); take(`(\\d+) ${FLOORS}(?: high| tall)?`, (m) => { fl = +m[1]; }); take(`${FLOORS}(?: to| at)? (\\d+)`, (m) => { fl = +m[1]; });
   for (const [k, w] of USE) if (!set.use) take(`(?:${w})`, () => { set.use = k; });
   if (tidy(t).split(' ').some((w) => w && !/^(and|a|an|make|set|change|turn|into|to|with|at|of|plot|have|give|use|for|build|be|as|put|up|in|is|building|on|ratio|height|limit)$/.test(w)) || (!Object.keys(set).length && fl == null)) return null; if (fl === 0) return { no: 'That leaves no floors.' };
   if (fl) { // the floors asked for, with the ratio that takes on this plot

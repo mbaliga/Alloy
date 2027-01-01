@@ -13,6 +13,7 @@ import { vet, vetSteps } from './vet.js';
 import { headingOf } from './street.js';
 import { wayOf } from './place.js';
 import { GROUND_OPS } from './ground.js';
+import { setShares } from './shares.js';
 
 export const FORMAT = 'alloy-plan', VERSION = 1;
 const usual = (s) => ((s.like ?? (s.left ? 'mixed' : 'lanes')) === 'mixed' ? { preset: 'mixed', phasing: 'split' } : { preset: 'lanes', phasing: 'paired' }); // what Plan starts with: by the side of the road, unless the place says otherwise (settings.like)
@@ -23,7 +24,7 @@ export function newProject(base, name) {
 }
 export function readProject(text) {
   let p; try { p = JSON.parse(text); } catch { throw new SyntaxError('This plan file is damaged or cut short, so it cannot be opened.'); } if (p?.format !== FORMAT) throw new Error('This is not an Alloy Plan file.'); if (p.version > VERSION) throw new Error('This plan was made with a newer version of Alloy Plan.');
-  if (!p.base?.roads || !Array.isArray(p.options) || !p.options.length) throw new Error('This plan file is damaged: its map or its options are missing.'); return vet(p);
+  if (!p.base?.roads || !Array.isArray(p.options) || !p.options.length) throw new Error('This plan file is damaged: its map or its options are missing.'); return toldApart(vet(p));
 }
 export const optionOf = (p, id = p.active) => p.options.find((o) => o.id === id);
 
@@ -45,6 +46,14 @@ export const cornersOf = (view, net, at) => { const r = roundAt(view, at), j = n
 /** The count that was made at a junction, found by any of its corners: closing up or correcting a crossing can change the one it goes by. */
 export const countKey = (p, j) => (j ? [j.key, ...j.nodes].find((n) => p.counts?.[n]) ?? null : null);
 const named = (v, most) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, most).trim();
+/** The names of a plan's options are told apart whatever the case: a comparison, a file and the history know an option by its name. */
+const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** A name no other option has: with a number behind it when one does. */
+function ownName(options, name, most = 40) { let out = name; for (let i = 2; options.some((o) => sameName(o.name, out)); i++) { const no = ` ${i}`; out = name.slice(0, most - no.length).trim() + no; } return out; }
+/** The next letter that is free: Option A, Option B. */
+function nextLetter(options) { for (let i = 1; i <= 26; i++) { const name = `Option ${String.fromCharCode(64 + i)}`; if (!options.some((o) => sameName(o.name, name))) return name; } return ownName(options, 'Option'); }
+/** Options that came in with one name, from a file made before names were kept apart or from two plans brought together, get a number. */
+function toldApart(p) { const seen = []; let any = false; const options = p.options.map((o) => { const name = ownName(seen, String(o.name ?? 'Option')); seen.push({ name }); if (name === o.name) return o; any = true; return { ...o, name }; }); return any ? { ...p, options } : p; }
 const JTYPES = ['signal', 'priority', 'allway', 'roundabout'];
 const STREET = { f: [0, 6, 'Lanes'], b: [0, 6, 'Lanes'], speed: [5, 120, 'The speed limit'], laneW: [2.2, 5, 'Lane width'], foot: [0, 12, 'Footpath width'], cycle: [0, 5, 'Cycle track width'], park: [0, 6, 'Parking width'] };
 export const PLACES = { transit: 'Transit stop', school: 'School', health: 'Health care', food: 'Food shop', park: 'Park' };
@@ -118,7 +127,7 @@ const cutRounds = (v) => { for (const [at, c] of Object.entries(v.control)) if (
 /** Ops that hold for every option, so that options are always compared on the same day with the same drivers. */
 const SHARED = {
   set_traffic(p, op, by) { const t = p.traffic; if (op.gate !== undefined && by !== 'user') throw new Error('Only you can put in a count.'); if (op.level !== undefined) t.level = n(op.level, 0, 5, 'The traffic level'); if (op.peak !== undefined) { if (!['am', 'pm'].includes(op.peak)) throw new Error('The peak is am or pm.'); t.peak = op.peak; } if (op.drive !== undefined) t.drive = n(op.drive, 0, 1.5, 'The share of trips by vehicle'); if (op.gate !== undefined) { const k = String(op.gate); if (op.in === null) delete t.gates[k]; else { if (op.in === undefined && op.out === undefined) throw new Error('Say how many come in or go out.'); t.gates[k] = { ...t.gates[k], ...(op.in !== undefined ? { in: n(op.in, 0, 12000, 'A count') } : {}), ...(op.out !== undefined ? { out: n(op.out, 0, 12000, 'A count') } : {}) }; } } return op.drive !== undefined ? `${Math.round(t.drive * 100)} % of trips by vehicle` : op.level !== undefined ? `All traffic at ${Math.round(t.level * 100)} %` : op.peak ? (op.peak === 'am' ? 'Morning peak' : 'Evening peak') : 'Count set'; },
-  set_drivers(p, op) { const d = p.drivers; if (op.preset) { if (!PRESETS[op.preset]) throw new Error('No such set of drivers.'); p.drivers = { ...driversOf(op.preset), set: true }; return PRESETS[op.preset].label; } for (const k of ['mix', 'moods']) if (op[k]) { d[k] = { ...d[k] }; for (const q in op[k]) { if (!(q in PRESETS.mixed[k])) throw new Error(`No drivers called "${q}".`); d[k][q] = n(op[k][q], 0, 1, 'A share'); } if (!(Object.values(d[k]).reduce((a, b) => a + b, 0) > 0)) throw new Error(k === 'mix' ? 'At least one kind of vehicle has to be on the road.' : 'At least one kind of driver has to be on the road.'); } for (const k of ['free', 'informed']) if (op[k] !== undefined) d[k] = n(op[k], 0, 1, 'A share'); d.preset = 'own'; return 'Drivers changed'; },
+  set_drivers(p, op) { const d = p.drivers; if (op.preset) { if (!PRESETS[op.preset]) throw new Error('No such set of drivers.'); p.drivers = { ...driversOf(op.preset), set: true }; return PRESETS[op.preset].label; } for (const k of ['mix', 'moods']) if (op[k]) { const set = {}; for (const q in op[k]) { if (!Object.hasOwn(PRESETS.mixed[k], q)) throw new Error(`No drivers called "${q}".`); set[q] = n(op[k][q], 0, 1, 'A share'); } const now = setShares(d[k], set, PRESETS[usual(p.settings).preset][k]); if (!now) throw new Error(k === 'mix' ? 'At least one kind of vehicle has to be on the road.' : 'At least one kind of driver has to be on the road.'); d[k] = now; } for (const k of ['free', 'informed']) if (op[k] !== undefined) d[k] = n(op[k], 0, 1, 'A share'); d.preset = 'own'; return 'Drivers changed'; },
   set_setting(p, op) { if (op.key === 'left') { const was = usual(p.settings), now = usual({ ...p.settings, left: !!op.value }); p.settings.left = !!op.value; if (!p.drivers.set && p.drivers.preset === was.preset) p.drivers = driversOf(now.preset); if (!p.settings.phasingSet && p.settings.phasing === was.phasing) p.settings.phasing = now.phasing; return op.value ? 'Traffic keeps left' : 'Traffic keeps right'; } if (op.key === 'phasing') { if (!['paired', 'split'].includes(op.value)) throw new Error('Phasing is paired or split.'); p.settings.phasing = op.value; p.settings.phasingSet = true; return 'Signals changed'; } throw new Error('No such setting.'); },
   set_count(p, op) {
     let at = String(op.at); if (op.count === null) { delete p.counts[at]; if (tunedAt(p).includes(at)) untune(p); return 'Count removed'; }
@@ -127,8 +136,8 @@ const SHARED = {
   },
   add_buildings(p, op) { const list = newBuildings(p.base, op.found || [], `${op.source || 'file'}-${p.base.buildings.length}-`); if (!list.length) throw new Error('The map already has every building in that file.'); p.base = withBuildings(p.base, list, SOURCES[op.source] ? op.source : null); return `${list.length.toLocaleString('en')} buildings added`; },
   set_fit(p, op) { if (op.fit === null) { untune(p); return 'Back to the guess'; } if (!p.counts[op.fit?.at]) throw new Error('There is no count to tune to.'); if (p.traffic.fit) untune(p); const was = structuredClone(p.drivers); p.drivers = { ...p.drivers, mix: structuredClone(op.drivers.mix), pace: op.drivers.pace, preset: 'own' }; p.traffic.fit = { ...structuredClone(op.fit), was, tuned: structuredClone(p.drivers) }; return tunedAt(p).length > 1 ? `Tuned to ${tunedAt(p).length} counts` : 'Tuned to the count'; },
-  add_option(p, op) { const from = optionOf(p, op.from || p.active); let i = 1; while (p.options.some((o) => o.id === 'o' + i)) i++; const id = 'o' + i; p.options.push({ id, name: named(op.name, 40) || `Option ${String.fromCharCode(64 + Math.min(26, i))}`, ops: structuredClone((from?.id !== 'today' && from?.ops) || []) }); p.active = id; return `${p.options[p.options.length - 1].name} started`; },
-  rename_option(p, op) { const o = optionOf(p, op.id); if (!o || o.id === 'today') throw new Error('Today keeps its name.'); const name = named(op.name, 40); if (!name) throw new Error('An option needs a name.'); o.name = name; return 'Renamed'; },
+  add_option(p, op) { const from = optionOf(p, op.from || p.active); let i = 1; while (p.options.some((o) => o.id === 'o' + i)) i++; const id = 'o' + i; p.options.push({ id, name: named(op.name, 40) ? ownName(p.options, named(op.name, 40)) : nextLetter(p.options), ops: structuredClone((from?.id !== 'today' && from?.ops) || []) }); p.active = id; return `${p.options[p.options.length - 1].name} started`; },
+  rename_option(p, op) { const o = optionOf(p, op.id); if (!o || o.id === 'today') throw new Error('Today keeps its name.'); const name = named(op.name, 40); if (!name) throw new Error('An option needs a name.'); if (p.options.some((q) => q.id !== o.id && sameName(q.name, name))) throw new Error(sameName(name, 'Today') ? 'Today is the streets as they are now. Pick another name.' : `There is an option called ${name} already. Pick another name.`); o.name = name; return 'Renamed'; },
   rename_plan(p, op) { const name = named(op.name, 80); if (!name) throw new Error('A plan needs a name.'); p.name = name; return `Renamed to ${name}`; },
   remove_option(p, op) { if (op.id === 'today') throw new Error('Today stays, so there is always something to compare with.'); const i = p.options.findIndex((o) => o.id === op.id); if (i < 0) throw new Error('No such option.'); const [o] = p.options.splice(i, 1); if (p.active === o.id) p.active = p.options[Math.max(0, i - 1)].id; return `${o.name} removed`; },
   show_option(p, op) { if (!optionOf(p, op.id)) throw new Error('No such option.'); p.active = op.id; return ''; },

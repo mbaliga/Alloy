@@ -1,5 +1,6 @@
 // Reads OpenStreetMap data (Overpass JSON or an .osm file) into Plan's base map. Keeps count of what the map said and what Plan
 // had to assume, because OSM often leaves lane counts, speeds and heights out and a planner has to know which is which.
+import { NotMap } from './said.js';
 import { projector, area, centroid, bounds, dedupe, hyp, inRing } from './geo.js';
 import { keepsLeft } from './where.js';
 
@@ -35,7 +36,7 @@ export function overpassQuery([s, w, n, e]) {
 
 /** .osm XML to the same shape as Overpass JSON. */
 export function parseOsmXml(text) {
-  if (!/<osm[\s>]/.test(text)) throw new Error('This is not an OpenStreetMap file: no <osm> element.');
+  if (!/<osm[\s>]/.test(text)) throw new NotMap('This file holds no OpenStreetMap streets.');
   const un = (s) => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&#x([0-9a-f]+);/gi, (_, d) => String.fromCodePoint(parseInt(d, 16))).replace(/&amp;/g, '&');
   const elements = []; let cur = null, box = null;
   const re = /<(\/?)([a-z]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/gi; let m;
@@ -60,7 +61,7 @@ export function parseOsmXml(text) {
 export function parseOsmText(text) {
   const t = text.trimStart();
   if (!t) throw new Error('This file is empty.');
-  if (t[0] === '{') { let j; try { j = JSON.parse(t); } catch { throw new Error('This file is damaged or cut short, so it cannot be read. Get it again.'); } if (!Array.isArray(j.elements)) throw new Error('This JSON has no "elements" list. Export the area as Overpass JSON or as an .osm file.'); return j; }
+  if (t[0] === '{') { let j; try { j = JSON.parse(t); } catch { throw new Error('This file is damaged or cut short, so it cannot be read. Get it again.'); } if (!Array.isArray(j.elements)) throw new NotMap('This file holds no OpenStreetMap streets. Export the area as Overpass JSON or as an .osm file.'); return j; }
   return parseOsmXml(text);
 }
 
@@ -104,7 +105,7 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
   if (/timed out|out of memory|runtime error/i.test(json.remark || '')) throw new Error('The map server was too busy to finish. Try again in a minute, or pick a smaller size.'); // it answers 200 all the same, with nothing or only part of the area
   const nodes = new Map(), ways = new Map(), rels = [];
   for (const e of json.elements) { if (!e || typeof e !== 'object') continue; if (e.type === 'node') nodes.set(e.id, e); else if (e.type === 'way') ways.set(e.id, Array.isArray(e.nodes) ? e : { ...e, nodes: [] }); else if (e.type === 'relation') rels.push({ ...e, members: Array.isArray(e.members) ? e.members.filter((m) => m && typeof m === 'object') : [] }); } // parts that came without their points or members count for nothing
-  if (!nodes.size) throw new Error(box ? 'The map has nothing at all here. Pick somewhere else.' : 'This file has no map points in it.');
+  if (!nodes.size) throw new Error(box ? 'The map has nothing at all here. Pick somewhere else.' : 'This OpenStreetMap file has nothing in it. Export the area again.');
   if (!box && json.bounds) box = [json.bounds.minlat, json.bounds.minlon, json.bounds.maxlat, json.bounds.maxlon];
   let la0, lo0, bb;
   const roadNodes = []; for (const w of ways.values()) if (w.tags?.highway) for (const id of w.nodes) { const n = nodes.get(id); if (n) roadNodes.push([n.lon, n.lat]); }

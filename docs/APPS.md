@@ -1,6 +1,6 @@
 # Alloy on iPhone, iPad and Android
 
-The Alloy web apps install from the browser. There is no store and no second version: the same build runs in a tab and from its own icon. The shared setup is [`packages/pwa`](../packages/pwa/README.md); Forge is the first app on it.
+The Alloy web apps install from the browser. There is no store and no second version: the same build runs in a tab and from its own icon. The shared setup is [`packages/pwa`](../packages/pwa/README.md); Forge, Draft, Build and Plan are on it.
 
 Sources were read on 22 December 2026 and are listed at the end.
 
@@ -53,7 +53,18 @@ Neither is needed to install the apps. Each is the owner's choice.
 
 - Tested in CI: Forge with the screens, touch and names of three iPhones, three iPads, an Android phone and an Android tablet, in WebKit and Chromium built for Linux (`forge/test_ui_devices.mjs`). The share sheet, the install dialog and "opened from the Home Screen" are stand-ins there.
 - Tested in CI, in Chromium: load once, network off, reload, design, analyse and export; and an update that waits until it is asked for (`forge/test_ui_offline.mjs`).
+- Tested in CI, in Chromium: Plan loaded once, network off, opened again on the plan that was left, and its 3D view turned (`plan/test/ui.mjs`).
 - **Not tested on any real iPhone, iPad or Android device.** One phone, a Redmagic 11 Pro, was timed on 19 December ([FORGE_ROADMAP.md](FORGE_ROADMAP.md)): the starter board built in about 2.4 s in Chrome.
+
+## What each app needs the web for
+
+Once its copy is on the device, each app opens and works with no connection. What still has to be fetched:
+
+| App | Needs a connection for |
+|---|---|
+| Forge, Draft | The AI model you set |
+| Build | The AI model you set, a Git host you connect, and the free heights around a building |
+| Plan | The same, and a new area: the city map on the first page, the streets, and the free heights. Get them before you go to the site. The plan you left opens by itself |
 
 ## Look at every screen
 

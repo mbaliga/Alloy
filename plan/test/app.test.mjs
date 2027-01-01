@@ -1,0 +1,14 @@
+// The built page is an app: it installs on iPhone, iPad and Android and opens with no connection, and nothing of another maker's map is kept.
+import test from 'node:test'; import assert from 'node:assert/strict'; import { execFileSync } from 'node:child_process'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { checkApp } from '../../packages/pwa/tools/check-app.mjs';
+const src = (f) => fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8'), cwd = new URL('../', import.meta.url).pathname;
+const built = (args, f) => { const out = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-build-')); try { execFileSync(process.execPath, ['build.mjs', ...args(out)], { cwd, env: { ...process.env, OUT: path.join(out, 'dist') }, stdio: 'pipe' }); f(path.join(out, 'dist'), JSON.parse(/const MANIFEST = (\{.*\});/.exec(fs.readFileSync(path.join(out, 'dist/sw.js'), 'utf8'))[1]).files.map(([p]) => p)); } finally { fs.rmSync(out, { recursive: true, force: true }); } };
+
+test('the build can be installed and run offline, with every file it needs, under ids that never change', () => built(() => [], (dist, files) => {
+  assert.deepEqual(checkApp(dist, { app: 'alloy-plan' }), []); const m = JSON.parse(fs.readFileSync(path.join(dist, 'manifest.webmanifest'), 'utf8')); assert.deepEqual([m.name, m.short_name, m.id, m.start_url], ['Alloy Plan', 'Plan', './', './']); assert.deepEqual(Object.values(m.file_handlers[0].accept).flat(), ['.alloyplan', '.osm']); for (const f of ['index.html', 'cities.txt', 'manifest.webmanifest']) assert.ok(files.includes(f), f); assert.ok(files.every((f) => !/^https?:|tile|openfreemap/.test(f)));
+}));
+test('a city that came with the page is kept on the device only where the page may ask nobody else for it', () => {
+  const pack = (out) => { fs.mkdirSync(path.join(out, 'pack')); fs.writeFileSync(path.join(out, 'pack/pack.json'), '{}'); return ['--pack', path.join(out, 'pack')]; }; built(pack, (dist, files) => { assert.ok(fs.existsSync(path.join(dist, 'city/pack.json'))); assert.ok(!files.includes('city/pack.json')); }); built((out) => [...pack(out), '--only'], (dist, files) => assert.ok(files.includes('city/pack.json')));
+});
+test('the page starts its copy after the first screen, never on a Claude page, puts the plan away before a new version, and opens the saved plan at once when there is no connection', () => {
+  const main = src('src/ui/main.js'); assert.match(main, /if \(!window\.claude\) addEventListener\('load', \(\) => setTimeout\(\(\) => offline\.start\(\), 600\)\)/); assert.match(main, /beforeReload: async \(\) => \{ await keepNow\(\); if \(atRisk\(\)\)[^\n]*return false;/); assert.match(main, /!\(p && \(store\.wasIn\(\) \|\| navigator\.onLine === false\)\)/); assert.match(src('../packages/pwa/src/sw.js'), /url\.origin !== self\.location\.origin[^\n]*return;/, 'maps, streets and heights of others pass by');
+});

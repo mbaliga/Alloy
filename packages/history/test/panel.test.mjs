@@ -1,5 +1,5 @@
 // The panel over a design that goes away under it, and what it says after an undo.
-import test from 'node:test'; import assert from 'node:assert/strict';
+import fs from 'node:fs'; import test from 'node:test'; import assert from 'node:assert/strict';
 import { app } from './toy.mjs'; import { page, rest } from './dom.mjs';
 const P = page(), { createHistory } = await import('../src/panel.js');
 async function start() {
@@ -17,3 +17,4 @@ test('after an undo past the last version the panel says so, and that version ca
   const h = await start(), s = h.H.session, first = h.doc; h.put('n1', 1); await s.save('With a note'); h.doc = first; h.H.back(); h.H.toggle(true); await rest(); assert.match(P.box().textContent, /taken back since the last version/); await P.press('With a note'); assert.equal(h.shown?.notes.length, 1, 'the version, not the design as it is now');
   await P.press('Back'); await s.look(null); h.put('n1', 1); await s.save(); await rest(); assert.match(P.box().textContent, /Nothing new since the last version/);
 });
+test('the card keeps to one scale of type and three corners, as the bars and cards of the apps do', () => { const css = fs.readFileSync(new URL('../src/panel.js', import.meta.url), 'utf8').match(/const CSS = `([\s\S]*?)`;/)[1], all = (re) => [...new Set([...css.matchAll(re)].map((m) => m[1]))].sort(); assert.deepEqual(all(/(?:font-size:|font:[^;}]*?)(\d+(?:\.\d+)?)px/g), ['10.5', '12.5', '13.5', '16']); assert.deepEqual(all(/border-radius:([^;}!]+)/g), ['14px', '20px', '50%', '999px']); });

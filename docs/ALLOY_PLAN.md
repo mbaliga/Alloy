@@ -99,7 +99,7 @@ Both free servers allow selling Plan. Neither promises to answer, and a customer
 
 So: own files for the main cities, the paid street server for everywhere else once there are customers there. No provider has been signed up for or paid.
 
-**Offline.** A plan holds its own copy of the streets, so an opened plan can work without a connection. Picture tiles must not be stored that way.
+**Offline.** After one visit Plan opens with no connection: the page, the sample district and the list of cities are kept on the device by [`packages/pwa`](../packages/pwa/README.md), 4.2 MB in all. A plan holds its own copy of the streets, so the plan that was left opens at once and works: its streets, traffic, checks, comparisons and 3D, and its heights if they were fetched before. What needs the web is a new area, its heights, and the map of a city on the first page. The service worker keeps only files of Plan itself. Nothing from the map, street or height servers goes into it, because their terms allow no offline copies (see the table above); a city pack that came with the page is kept only on a page that may ask no server at all.
 
 **India.** Buildings are often missing from OpenStreetMap: one study found [about 9 % of buildings mapped in South Asia](https://pmc.ncbi.nlm.nih.gov/articles/PMC10326063/). So Plan can now add the missing ones from a second source: a [Google Open Buildings](https://sites.research.google/open-buildings/), [Overture](https://docs.overturemaps.org/attribution) or Microsoft file the user opens. All three can be used under ODbL, the same terms as OpenStreetMap, so the mix can be sold as below, with each maker credited. The outlines are traced by software, so Plan drops the unsure ones and never replaces a building already mapped. Fetching them without a file needs our own server, as street data does.
 
@@ -136,7 +136,7 @@ So: own files for the main cities, the paid street server for everywhere else on
 | P4. Send it | A review link, printed boards, a plot opened in Alloy Build with its limits, DXF and Shapefile | A client can compare two options without an account |
 | P5. Widen it | Transit, noise, shade and heat, drainage | Each result is checked against a published reference, as Forge does |
 
-**On phones and tablets.** Plan will install from the browser on iPhone, iPad and Android like the rest of the family. That setup is shared and starts with Forge, so this folder has none of its own yet.
+**On phones and tablets.** Plan installs from the browser on iPhone, iPad and Android like the rest of the family ([APPS.md](APPS.md)): Settings, On this device. A new version is fetched in the background and waits until you take it, and your plan is put away first. On an iPhone or iPad the installed app starts empty, so save the plan as a file and open it there. The name of the app's store on the device (`alloy-plan`) and the `id` in `plan/brand/manifest.webmanifest` must never change: each would make a second app on every device.
 
 ## Defaults chosen
 

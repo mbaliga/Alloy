@@ -10,7 +10,7 @@ This folder is under the [Alloy Paid Commercial Licence](LICENSE), as Forge is, 
 cd plan
 npm ci
 npm test             # map reader, plan document, plots, walking, drivers
-npm run build        # writes dist/index.html, the whole app in one file
+npm run build        # writes dist/: index.html, the whole app in one file, and what makes it an app to install
 npm run serve        # http://localhost:8766
 npm run validate     # drivers against published figures, about 40 seconds
 ```
@@ -49,13 +49,16 @@ npm run validate     # drivers against published figures, about 40 seconds
 | `src/place.js` | Streets, plots and stops typed into a form instead of drawn |
 | `src/undo.js`, `src/history.js` | Undo steps, and what the version history needs to know of a plan |
 | `src/output.js` | GeoJSON and CSV |
+| `src/opens.js`, `src/said.js` | What Plan opens, what it says about a file it does not, and the middle of one that is too big |
+| `src/shares.js` | Shares that come to 100 %: kinds of vehicle, tempers of drivers |
+| `brand/` | The manifest of the installed app. Its `id` never changes |
 | `src/ui/` | Map, 3D view, panels |
 | `validation/` | What the drivers were checked against: [`RESULTS.md`](validation/RESULTS.md) |
 | `docs/counting-sheet.html` | One page to print for counting at a real junction |
 
 ## What leaves the browser
 
-Nothing, until you ask. Opening a place asks the map server in Settings for its streets. Switching contours or heights on, or opening 3D, asks the height store for the area's heights once; they are then kept on the device. A prompt goes to the model provider you set, with your key. Plans are kept in the browser and saved as files.
+Nothing, until you ask. Opening a place asks the map server in Settings for its streets. Switching contours or heights on, opening 3D, or adding a survey, which is held against them, asks the height store for the area's heights once; they are then kept on the device. A prompt goes to the model provider you set, with your key. Plans are kept in the browser and saved as files.
 
 The first page is the one exception: it asks [OpenFreeMap](https://openfreemap.org) for the map of the part of the city you look at. Typing in the city search sends nothing. Opening a region, or asking for the wards, sends the region's box to the street server.
 

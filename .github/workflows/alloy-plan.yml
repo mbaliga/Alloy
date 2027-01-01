@@ -1,12 +1,12 @@
 name: Alloy Plan (urban planning)
 
-# plan/ bundles packages/core/src/models.js (the model connection), tokens.js and packages/tokens, and takes its logo from forge/brand.
+# plan/ bundles packages/core/src/models.js (the model connection), tokens.js, packages/tokens, packages/history and packages/pwa, and takes its logo and icons from forge/brand.
 on:
   push:
     branches: [main]
-    paths: ['plan/**', 'packages/core/**', 'packages/tokens/**', 'packages/site/**', 'forge/brand/**', '.github/workflows/alloy-plan.yml']
+    paths: ['plan/**', 'packages/core/**', 'packages/tokens/**', 'packages/site/**', 'packages/history/**', 'packages/pwa/**', 'forge/brand/**', '.github/workflows/alloy-plan.yml']
   pull_request:
-    paths: ['plan/**', 'packages/core/**', 'packages/tokens/**', 'packages/site/**', 'forge/brand/**', '.github/workflows/alloy-plan.yml']
+    paths: ['plan/**', 'packages/core/**', 'packages/tokens/**', 'packages/site/**', 'packages/history/**', 'packages/pwa/**', 'forge/brand/**', '.github/workflows/alloy-plan.yml']
   workflow_dispatch:
     inputs:
       only:
@@ -55,7 +55,8 @@ jobs:
           tools_dir="$RUNNER_TEMP/playwright"
           npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
           printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
-      - run: npm run test:ui -- --shots "$RUNNER_TEMP/shots"
+      - name: The page in a browser, with no connection too
+        run: npm run test:ui -- --shots "$RUNNER_TEMP/shots"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

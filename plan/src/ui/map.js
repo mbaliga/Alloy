@@ -181,9 +181,10 @@ export class PlanMap {
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('pointerleave', () => { if (this.o.draw) this.o.draw.hover = null; }); el.addEventListener('dblclick', () => this.on.finish?.());
   }
 }
+const UNDER = 40;
 /** Metres to pixels, and the place in metres at the upper left of the screen, for a box in the free part of it. */
 export function fitted(b, [l, t, r, d], w, h) {
-  const fw = Math.max(40, w - l - r), fh = Math.max(40, h - t - d), bw = Math.max(1, b[2] - b[0]), bh = Math.max(1, b[3] - b[1]), all = Math.min(fw / bw, fh / bh), k = w < 700 && h > w ? Math.min(all * 2.4, Math.max(all, fh / bh)) : all;
+  const fw = Math.max(40, w - l - r), fh = Math.max(40, h - t - d), bw = Math.max(1, b[2] - b[0]), bh = Math.max(1, b[3] - b[1]), all = Math.min(fw / bw, fh / bh), k = w < 700 && h > w ? Math.min(all * 2.4, Math.max(all, fh / bh)) : w >= 900 && h > 600 ? Math.max(all, Math.min(fw / bw, (fh + 2 * UNDER) / bh)) : all; // on a desktop it fills the width, and its ends may run a little way under the bars
   return { k, left: (b[0] + b[2]) / 2 - (l + fw / 2) / k, top: (b[1] + b[3]) / 2 + (t + fh / 2) / k };
 }
 export { bounds, TYPES };
