@@ -36,7 +36,7 @@ export const readPoints = (t, base) => readSurvey(t, base).points;
 
 /** Made-up ground for the made-up district: a slope to its lake, two hills and a dry hollow. */
 export function inventedHeights(base) {
-  const bump = (x, y, a, b, h, s) => h * Math.exp(-((x - a) ** 2 + (y - b) ** 2) / (2 * s * s)), lake = base.areas.find((a) => a.kind === 'water' && a.ring), c = lake ? lake.ring.reduce((s, p) => [s[0] + p[0] / lake.ring.length, s[1] + p[1] / lake.ring.length], [0, 0]) : [400, 300], [x0, y0, x1, y1] = base.box, m = 130;
+  const bump = (x, y, a, b, h, s) => h * Math.exp(-((x - a) ** 2 + (y - b) ** 2) / (2 * s * s)), lake = base.areas.find((a) => a.kind === 'water' && a.ring), c = lake ? lake.ring.reduce((s, p) => [s[0] + p[0] / lake.ring.length, s[1] + p[1] / lake.ring.length], [0, 0]) : [400, 300], [x0, y0, x1, y1] = base.box, m = 600; // far enough to run on under the cards
   const grid = gridFrom([x0 - m, y0 - m, x1 + m, y1 + m], 20, (x, y) => 512 - 0.011 * x - 0.008 * y + bump(x, y, ...c, -5, 170) + bump(x, y, -480, -230, 21, 190) + bump(x, y, 330, -330, 11, 150) + bump(x, y, -300, 330, -6, 90));
   return { id: 'free', name: 'Invented ground', grade: 'C', source: 'Invented', short: 'Invented', date: '', licence: '', credit: '', datum: '', vertical: 0.5, relative: 0.5, invented: true, points: [], breaks: [], edge: null, grid: packGrid(grid) };
 }

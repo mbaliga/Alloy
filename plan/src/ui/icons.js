@@ -1,7 +1,7 @@
 // Icons: 24 x 24, round 2 px stroke, currentColor.
 const I = {
   select: '<path d="M5 4l6 16 2.4-6.6L20 11z"/>', street: '<path d="M7 21L10 3M17 21L14 3M12 6v2M12 12v2M12 18v2"/>', plot: '<path d="M5 8l9-4 6 6-3 10H6z"/>', place: '<path d="M12 21s-6-5.6-6-11a6 6 0 0112 0c0 5.4-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>',
-  measure: '<path d="M4 16L16 4l4 4L8 20zM8 12l2 2M11 9l2 2M14 6l2 2"/>', undo: '<path d="M9 7L4 12l5 5M4 12h10a6 6 0 010 12"/>', redo: '<path d="M15 7l5 5-5 5M20 12H10a6 6 0 000 12"/>', play: '<path d="M8 5l11 7-11 7z"/>', pause: '<path d="M8 5v14M16 5v14"/>',
+  measure: '<path d="M4 16L16 4l4 4L8 20zM8 12l2 2M11 9l2 2M14 6l2 2"/>', undo: '<path d="M9 14L4 9l5-5M4 9h10.500a5.500 5.500 0 010 11H11"/>', redo: '<path d="M15 14l5-5-5-5M20 9H9.500a5.500 5.500 0 000 11H13"/>', play: '<path d="M8 5l11 7-11 7z"/>', pause: '<path d="M8 5v14M16 5v14"/>',
   map: '<path d="M4 7l5-2 6 2 5-2v12l-5 2-6-2-5 2zM9 5v12M15 7v12"/>', cube: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"/>', walk: '<circle cx="13" cy="4.5" r="1.6"/><path d="M9 21l2.5-6L10 12l1-4.5 3 2.5 3 1M14.5 21L13 16M11 7.5L8 9.5 7.5 13"/>', compare: '<path d="M5 20V10M10 20V4M15 20v-7M20 20V8"/>',
   history: '<path d="M4 12a8 8 0 1 0 2.600-5.900M4 4v4h4M12 8v4l3 2"/>', open: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/>', save: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>', spark: '<path d="M12 3c.6 5 3.4 8 9 9-5.600 1-8.400 4-9 9-.6-5-3.400-8-9-9 5.600-1 8.400-4 9-9z"/>', send: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   down: '<path d="M6 9l6 6 6-6"/>', stop: '<path d="M7 7h10v10H7z"/>',

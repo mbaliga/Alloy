@@ -15,20 +15,20 @@ function rulesOf(text, media = []) {
 }
 export const RULES = rulesOf(css);
 
-/** A screen: { w, h, touch, sat, sab, sal, sar, sheet, shown: Set of ids that are on the page }. */
+/** A screen: { w, h, touch, sat, sab, sal, sar, sheet, history (its panel is open), set: lengths the page sets itself, shown: Set of ids that are on the page }. */
 function query(m, s) { return split(m, ',').some((one) => one.split(/\s+and\s+/).every((t) => { const [, k, v] = /\(([\w-]+)\s*:\s*([^)]+)\)/.exec(t); const n = parseFloat(v); return { 'max-width': s.w <= n, 'min-width': s.w >= n, 'max-height': s.h <= n, 'min-height': s.h >= n, pointer: (v.trim() === 'coarse') === !!s.touch, 'prefers-reduced-motion': false }[k] ?? false; })); }
-const weigh = (c) => [(c.match(/#[\w-]+/g) || []).length, (c.match(/\.[\w-]+|\[[^\]]*\]|:(?!has|is|not|root)[\w-]+/g) || []).length];
+const weigh = (full, c = full.replace(/:is\(([^(),]+),[^()]*\)/g, '$1')) => [(c.match(/#[\w-]+/g) || []).length, (c.match(/\.[\w-]+|\[[^\]]*\]|:(?!has|is|not|root)[\w-]+/g) || []).length];
 /** Does one selector name the part with this id as things stand? Only what ends in the id itself counts. */
 function names(sel, id, s) {
   const tail = split(sel.replace(/\s*([>+~])\s*/g, ' '), ' ').at(-1) || '', own = tail.startsWith(':is(') ? split(tail.slice(4, -1), ',') : [tail]; if (!own.some((t) => t === '#' + id || (id === 'header' && t === 'header') || (id === 'root' && t === ':root'))) return false;
-  const lead = sel.slice(0, sel.length - tail.length); if (/body\.sheeton/.test(lead) && !s.sheet) return false; if (/body\.(ah-on|starting|light)/.test(lead)) return false;
-  for (const m of lead.matchAll(/:has\(((?:[^()]|\([^()]*\))*)\)/g)) if (!split(m[1], ',').some((q) => { const [, k] = /#([\w-]+)/.exec(q), up = s.shown.has(k); return /\[hidden\]/.test(q) && !/:not/.test(q) ? !up : up; })) return false; return true;
+  const lead = sel.slice(0, sel.length - tail.length); const on = [...lead.matchAll(/body\.([\w-]+)/g)].map(([, c]) => (c === 'sheeton' ? !!s.sheet : c === 'ah-on' ? !!s.history : false)); if (on.length && !(/^:is\(body/.test(lead) ? on.some(Boolean) : on.every(Boolean))) return false;
+  for (const m of lead.matchAll(/:has\(((?:[^()]|\([^()]*\))*)\)/g)) if (!split(m[1], ',').some((q) => { const [, k] = /[#.]([\w-]+)/.exec(q) || [], up = s.shown.has(k); return /\[hidden\]/.test(q) && !/:not/.test(q) ? !up : up; })) return false; return true;
 }
 /** The value of one property of a part, by weight and then by order; undefined when nothing sets it. */
 export function prop(id, name, s) { let best = null; RULES.forEach((r, i) => { if (!(name in r.set) || !r.media.every((m) => query(m, s))) return; for (const sel of r.sel) if (names(sel, id, s)) { const w = [...weigh(sel), i]; if (!best || w.some((v, k) => v !== best.w[k] && w.slice(0, k).every((q, n) => q === best.w[n]) && v > best.w[k])) best = { w, v: r.set[name] }; } }); return best?.v; }
 /** A length in pixels. */
 export function px(v, s) {
-  if (v == null) return null; let t = String(v); const safe = { '--sat': s.sat, '--sab': s.sab, '--sal': s.sal, '--sar': s.sar }; for (let n = 0; n < 20 && t.includes('var('); n++) t = t.replace(/var\((--[\w-]+)\)/g, (_, k) => (k in safe ? `${safe[k] || 0}px` : `(${prop('root', k, s)})`));
+  if (v == null) return null; let t = String(v); const safe = { '--sat': s.sat, '--sab': s.sab, '--sal': s.sal, '--sar': s.sar }; for (let n = 0; n < 20 && t.includes('var('); n++) t = t.replace(/var\((--[\w-]+)\)/g, (_, k) => (k in (s.set || {}) ? `${s.set[k]}px` : k in safe ? `${safe[k] || 0}px` : `(${prop('root', k, s)})`));
   const js = t.replace(/(-?[\d.]+)(dvh|vh|vw|px)/g, (_, n, u) => String(u === 'px' ? +n : (+n * (u === 'vw' ? s.w : s.h)) / 100)).replace(/calc\(/g, '(').replace(/\bclamp\(/g, 'K(').replace(/\b(min|max)\(/g, 'Math.$1('); if (!/^[\d\s.+\-*/(),KMathminx]+$/.test(js)) return null;
   return Function('K', `return ${js}`)((lo, x, hi) => Math.max(lo, Math.min(x, hi)));
 }

@@ -3,7 +3,7 @@ import { TYPES } from '../sim.js';
 import { sumOf } from '../count.js';
 import { tunedAt } from '../doc.js';
 
-const nf = (v) => Math.round(v).toLocaleString('en'), up = (s) => s[0].toUpperCase() + s.slice(1), SHORT = { car: 'Cars', two: 'Two-w.', auto: 'Autos', bus: 'Buses', truck: 'Trucks' };
+const nf = (v) => Math.round(v).toLocaleString('en'), up = (s) => s[0].toUpperCase() + s.slice(1), SHORT = { car: 'Cars', two: 'Bikes', auto: 'Autos', bus: 'Buses', truck: 'Trucks' };
 const tip = (t, esc) => `<button type="button" class="i" data-tip="${esc(t)}" aria-label="What is this?">i</button>`;
 export const armName = (a, esc) => `From the ${a.side}${a.name ? `, ${esc(a.name)}` : ''}`;
 

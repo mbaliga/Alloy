@@ -38,6 +38,7 @@ npm run validate     # drivers against published figures, about 40 seconds
 | `src/count.js`, `src/tune.js` | Counts made at junctions, and tuning the drivers and trips to all of them together |
 | `src/footprints.js` | Adds missing buildings from a Google, Microsoft or Overture file |
 | `src/people.js` | Who lives and works in the buildings that stand today, and their trips |
+| `src/ui/map.js`, `src/ui/labels.js` | The map: the still layer, the drivers over it, and the names over both, each in a place of its own |
 | `src/ground.js`, `src/ui/ground.js`, `src/ui/ground3d.js` | The ground: heights, contours, a survey over free heights, and how they are drawn ([notes](../docs/PLAN_GROUND.md)) |
 | `src/survey.js`, `src/utm.js` | A surveyor's points: which column is which, and where they are |
 | `src/land.js` | What a plot or a new street stands on: water, parks, other plots |
