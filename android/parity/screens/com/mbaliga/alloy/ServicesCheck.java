@@ -4,6 +4,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Handler;
+import android.os.PowerManager;
 
 import java.io.File;
 import java.lang.reflect.Field;
@@ -21,6 +22,7 @@ public final class ServicesCheck {
             lateCancel();
             cancelAtOnce();
             sixHours();
+            silentEngine();
             watchedPrint();
             endOfAnUpload();
             failureOfAPrint();
@@ -60,7 +62,7 @@ public final class ServicesCheck {
     // ---- slicing
 
     /** An engine that takes as long as the check wants. */
-    private static final class Slow implements SlicerEngine {
+    private static class Slow implements SlicerEngine {
         volatile boolean begun, cancelled;
         @Override public Slicer.Result slice(MeshModel model, Slicer.Config config, Slicer.ProgressListener progress) {
             begun = true;
@@ -108,9 +110,11 @@ public final class ServicesCheck {
         settle(60);
         require(!engine.cancelled && SliceJobService.ownsJob(jobId) && jobs().load().state == SliceJobStore.State.RUNNING, "a late cancel ended another slice");
         require(!service.stopped && service.shown, "a late cancel ended the service under a slice");
+        require(PowerManager.held == 1, "the phone may fall asleep under a slice: " + PowerManager.held);
         tell(service, SliceJobService.ACTION_CANCEL, jobId);
         until(() -> service.stopped, "its own cancel ends it");
         require(jobs().load().state == SliceJobStore.State.CANCELLED && !service.shown, "cancelled: " + jobs().load().state);
+        require(PowerManager.held == 0, "a slice that is over keeps the phone awake");
         service.onDestroy();
     }
 
@@ -124,6 +128,7 @@ public final class ServicesCheck {
             tell(service, SliceJobService.ACTION_CANCEL, jobId);
             until(() -> service.stopped, "a slice cancelled at once goes on");
             require(!SliceJobService.ownsAnyJob() && jobs().load().state == SliceJobStore.State.CANCELLED, "cancelled at once: " + jobs().load().state);
+            require(PowerManager.held == 0, "a slice cancelled at once keeps the phone awake");
             service.onDestroy();
         }
     }
@@ -137,8 +142,35 @@ public final class ServicesCheck {
         until(() -> engine.begun, "the slice began");
         service.onTimeout(service.newest, 1);
         require(service.stopped && !service.shown && engine.cancelled, "the service has to be gone within seconds");
+        require(PowerManager.held == 0, "out of time, and the phone stays awake");
         settle(60);
         require(jobs().load().state == SliceJobStore.State.RECOVERY_REQUIRED, "out of time: " + jobs().load().state);
+        service.onDestroy();
+    }
+
+    /** An engine that says nothing and does not listen is given up after three minutes of work, not of sleep. */
+    private static void silentEngine() throws Exception {
+        java.util.concurrent.CountDownLatch end = new java.util.concurrent.CountDownLatch(1);
+        Slow engine = new Slow() {
+            @Override public Slicer.Result slice(MeshModel model, Slicer.Config config, Slicer.ProgressListener progress) {
+                begun = true;
+                while (true) try { end.await(); throw new java.util.concurrent.CancellationException(); } catch (InterruptedException deaf) { }
+            }
+        };
+        SliceJobService service = service(engine);
+        String jobId = newSlice();
+        tell(service, SliceJobService.ACTION_START, jobId);
+        until(() -> engine.begun, "the slice began");
+        java.lang.reflect.Method look = SliceJobService.class.getDeclaredMethod("watchdogTick");
+        look.setAccessible(true);
+        look.invoke(service);
+        require(jobs().load().state == SliceJobStore.State.RUNNING && PowerManager.held == 1, "a slice that has just begun was given up");
+        android.os.SystemClock.ahead += 181_000L;
+        look.invoke(service);
+        require(engine.cancelled && jobs().load().state == SliceJobStore.State.RECOVERY_REQUIRED, "three silent minutes: " + jobs().load().state);
+        require(PowerManager.held == 0, "an engine that does not listen keeps the phone awake");
+        end.countDown();
+        until(() -> !SliceJobService.ownsAnyJob(), "the slice never ended");
         service.onDestroy();
     }
 

@@ -187,7 +187,7 @@ public final class PrinterCapabilityCatalog {
                 || genericFiber == null || !genericFiber.amsLiteStatus.toLowerCase(Locale.US).contains("unsupported"))
             throw new IOException("A1 mini AMS Lite exceptions are incomplete");
     }
-    private static boolean unavailable(String state) {
+    static boolean unavailable(String state) {
         String normalized = state.toLowerCase(Locale.US);
         return normalized.startsWith("not qualified") || normalized.startsWith("blocked");
     }

@@ -80,3 +80,9 @@ dependency coordinates and versions are pinned in `app/build.gradle`; the licens
 https://www.bouncycastle.org/licence.html. BCJSSE is used because its public
 `BCSSLSocket.setBCSessionToResume` API lets Alloy enforce Bambu's required
 control/data TLS session reuse.
+
+## Lucide
+
+The icons of the interface, `app/src/main/res/drawable/ic_*.xml`, are vector
+drawables redrawn from Lucide (ISC; some icons derive from Feather, MIT). The
+notices are in `third_party/licenses/LUCIDE_ISC.txt`.

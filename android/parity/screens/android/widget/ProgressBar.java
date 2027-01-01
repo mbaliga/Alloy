@@ -11,8 +11,19 @@ public class ProgressBar extends android.view.View {
     public void setProgress(int p) { progress = p; }
     public int getProgress() { return progress; }
     public void setIndeterminate(boolean b) { }
-    public void setProgressTintList(android.content.res.ColorStateList c) { }
-    public void setProgressBackgroundTintList(android.content.res.ColorStateList c) { }
+    private android.content.res.ColorStateList done = android.content.res.ColorStateList.valueOf(0xff888888), rest = android.content.res.ColorStateList.valueOf(0xffcccccc);
+    public void setProgressTintList(android.content.res.ColorStateList c) { done = c; }
+    public void setProgressBackgroundTintList(android.content.res.ColorStateList c) { rest = c; }
+    @Override protected void onDraw(android.graphics.Canvas c) {
+        float dp = getResources().getDisplayMetrics().density, middle = getMeasuredHeight() / 2f, left = getPaddingLeft(), right = getMeasuredWidth() - getPaddingRight();
+        android.graphics.Paint paint = new android.graphics.Paint();
+        float at = left + (right - left) * progress / Math.max(1, most);
+        paint.setColor(rest.getDefaultColor());
+        c.drawRect(left, middle - dp, right, middle + dp, paint);
+        paint.setColor(done.getDefaultColor());
+        c.drawRect(left, middle - dp, at, middle + dp, paint);
+        if (this instanceof SeekBar) c.drawCircle(at, middle, 7 * dp, paint);
+    }
     public void setIndeterminateTintList(android.content.res.ColorStateList c) { }
     protected int thick() { return 16; }
     @Override protected void onMeasure(int w, int h) {

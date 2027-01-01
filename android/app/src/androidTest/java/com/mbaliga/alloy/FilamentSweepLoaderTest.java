@@ -4,7 +4,6 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.view.View;
 
@@ -76,7 +75,7 @@ public final class FilamentSweepLoaderTest {
             Bitmap surface = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
             try {
                 loader.draw(new Canvas(surface));
-                int background = Color.rgb(5, 8, 8);
+                int background = new Look(context).ground;
                 for (int y = 0; y < height; y += 4) {
                     for (int x = 0; x < width; x += 4) {
                         if ((surface.getPixel(x, y) & 0x00ffffff) != (background & 0x00ffffff)) {

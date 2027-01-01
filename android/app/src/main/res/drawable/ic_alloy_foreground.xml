@@ -1,0 +1,4 @@
+<!-- The mark inside the middle of an adaptive icon that no launcher cuts off. Its own ground is black, like the layer under it. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/alloy_logo"
+    android:inset="14%" />

@@ -20,6 +20,7 @@ says so on every screen that could be mistaken for slicing, and its output is ne
 | Plate arrangement (best-fit shelf, 0/90 deg) | `AlloyCore.PlateArrangementPlanner` | BUILT-HERE: bit-exact float parity vs Java, refused plates and epsilon-boundary cases included |
 | STL import (binary + ASCII), bounds | `AlloyCore.StlReader` | BUILT-HERE (unit tests; not corpus-diffed against Java) |
 | Preparation session logic (import, remove, plate review) | `AlloyCore.PreparationSession` | BUILT-HERE (unit tests) |
+| Choice of printer (A1 mini, A1, P1S), the free corner of the P1S, reading files away from the main thread | `AlloyCore.PreparationSession`, `PreparationViewModel` | CODE-ONLY: added later, tests written, not compiled yet; the same rules are BUILT-HERE in the C++ core of Ubuntu Touch |
 | SwiftUI shell (Models, Plate, G-code, About) | `slicer-ports/ios/AlloyApp` | CODE-ONLY: `swiftc -parse` syntax check only; never type-checked against SwiftUI, never built with Xcode |
 | Xcode project generation | `slicer-ports/ios/AlloyApp/project.yml` (XcodeGen) | CODE-ONLY (YAML parses) |
 | CI lanes (Linux swift test, Java-golden regeneration diff, macOS build, tag-gated archive) | `.github/workflows/ios.yml` | CI-LANE-WRITTEN (YAML parses; `regen.sh` run locally and produced no diff) |

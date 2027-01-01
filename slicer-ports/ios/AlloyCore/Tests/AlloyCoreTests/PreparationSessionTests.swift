@@ -44,6 +44,42 @@ final class PreparationSessionTests: XCTestCase {
         try flat.importModel(name: "sheet.stl", data: Array("solid c\nvertex 0 0 0\nvertex 0 20 0\nvertex 0 20 20\nendsolid\n".utf8))
         XCTAssertEqual(flat.review().error, "sheet.stl is flat, so there is nothing to print")
     }
+    private func slab(_ width: Int, _ depth: Int) -> [UInt8] {
+        Array("solid c\nvertex 0 0 0\nvertex \(width) 0 0\nvertex 0 \(depth) 20\nendsolid\n".utf8)
+    }
+    func testThePlateFollowsThePrinter() throws {
+        XCTAssertEqual(Printer.all.map(\.name), ["A1 mini", "A1", "P1S"])
+        var s = PreparationSession()
+        try s.importModel(name: "tall.stl", data: cube(200))
+        XCTAssertNotNil(s.review().error)
+        s.choosePrinter(1)
+        XCTAssertNil(s.review().error); XCTAssertEqual(s.volume.bedX, 256); XCTAssertEqual(s.volume.bedLimit, 100)
+        s.choosePrinter(7)
+        XCTAssertEqual(s.printer, 1)
+    }
+    func testTheCornerThatAP1SKeepsFreeStaysFree() throws {
+        var s = PreparationSession()
+        s.choosePrinter(2)
+        for side in [30, 60, 90] { try s.importModel(name: "part.stl", data: cube(Float(side))) }
+        XCTAssertNil(s.review().error)
+        for p in s.review().placements { XCTAssertTrue(p.x >= 18 || p.y >= 28) }
+        var deep = PreparationSession()
+        deep.choosePrinter(2)
+        try deep.importModel(name: "deep.stl", data: slab(230, 250))
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(deep.review().placements.first).x, 18)
+        var most = PreparationSession()
+        most.choosePrinter(2)
+        try most.importModel(name: "most.stl", data: slab(250, 250))
+        XCTAssertEqual(most.review().error, "most.stl reaches into the corner that this printer keeps free")
+    }
+    func testReadingNeedsNoSessionAndAddingKeepsTheOrder() {
+        let good = PreparationSession.read(name: "good.stl") { self.cube(40) }
+        let bad = PreparationSession.read(name: "x.3mf") { XCTFail("nothing to read in it"); return [] }
+        var s = PreparationSession()
+        XCTAssertEqual(s.add([bad, good]), ["x.3mf: Only STL models open on iPhone and iPad."])
+        XCTAssertEqual(s.models.map(\.name), ["good.stl"])
+        XCTAssertEqual(s.add(Array(repeating: good, count: PreparationSession.maxModels)), ["good.stl: There is room for 64 models. Remove one first."])
+    }
     func testEveryFileThatDoesNotOpenIsNamedInWords() {
         var s = PreparationSession()
         let problems = s.importModels([

@@ -1699,7 +1699,7 @@ public final class MeshModel {
         if (!finite(epsilonMm) || epsilonMm <= 0f || epsilonMm > 0.1f)
             throw new IOException("Mesh repair tolerance is invalid");
         int sourceTriangleCount = triangles.length / 3;
-        if (sourceTriangleCount == 0) throw new IOException("Mesh contains no facets to repair");
+        if (sourceTriangleCount == 0) throw new IOException("There are no triangles to repair");
 
         ArrayList<Float> repairedVertices = new ArrayList<>();
         ArrayList<Integer> repairedTriangles = new ArrayList<>();
@@ -1749,9 +1749,9 @@ public final class MeshModel {
                 weldedVertices += Math.max(0, remapped.size() - (repairedVertices.size() / 3 - verticesBefore));
             }
         }
-        if (repairedTriangles.isEmpty()) throw new IOException("Mesh repair removed every facet");
+        if (repairedTriangles.isEmpty()) throw new IOException("Nothing would be left after the repair");
         if (repairedParts.size() != parts.length)
-            throw new IOException("Mesh repair removed every facet from one logical part; inspect the source manually");
+            throw new IOException("Nothing would be left of one part after the repair");
 
         ArrayList<Part> closedParts = new ArrayList<>();
         int flippedTriangles = 0;
@@ -2193,15 +2193,17 @@ public final class MeshModel {
         }
 
         public String summary() {
-            if (!changed()) return "No repair needed; mesh is already clean";
+            if (!changed()) return "Nothing to repair";
             ArrayList<String> changes = new ArrayList<>();
-            if (removedDegenerateTriangles > 0) changes.add("removed " + removedDegenerateTriangles + " degenerate facet(s)");
-            if (removedDuplicateTriangles > 0) changes.add("removed " + removedDuplicateTriangles + " duplicate facet(s)");
-            if (weldedVertices > 0) changes.add("welded " + weldedVertices + " near-duplicate vertex/vertices");
-            if (flippedTriangles > 0) changes.add("normalized " + flippedTriangles + " closed-component facet winding");
-            if (filledPlanarHoles > 0) changes.add("closed " + filledPlanarHoles + " planar hole(s)");
-            return "Geometry repaired · " + join(changes, " · ");
+            if (removedDegenerateTriangles > 0) changes.add(counted(removedDegenerateTriangles, "empty triangle") + " removed");
+            if (removedDuplicateTriangles > 0) changes.add(counted(removedDuplicateTriangles, "double triangle") + " removed");
+            if (weldedVertices > 0) changes.add(counted(weldedVertices, "loose corner") + " joined");
+            if (flippedTriangles > 0) changes.add(counted(flippedTriangles, "triangle") + " turned the right way");
+            if (filledPlanarHoles > 0) changes.add(counted(filledPlanarHoles, "hole") + " closed");
+            return "Repaired: " + join(changes, ", ");
         }
+
+        private static String counted(int count, String one) { return count + " " + one + (count == 1 ? "" : "s"); }
 
         private static String join(ArrayList<String> values, String separator) {
             StringBuilder output = new StringBuilder();

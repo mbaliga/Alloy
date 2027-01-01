@@ -22,8 +22,6 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.Locale;
 
 /**
  * Alloy-owned Stage 2 phone renderer.
@@ -39,6 +37,7 @@ final class GlesViewportSurface extends GLSurfaceView {
     private volatile float bedY = 180f;
     private volatile float buildZ = 180f;
     private static final int MAX_TOOLPATH_SEGMENTS = 80_000;
+    private static final int MAX_PICTURE_TRIANGLES = 60_000;
     /** Station interval from the supplied study; visual conveyor only. */
     private static final float STUDY_PLATE_SPACING = 450f;
     /** Handoff camera uses Three.js polar angle; this renderer stores elevation. */
@@ -384,9 +383,9 @@ final class GlesViewportSurface extends GLSurfaceView {
     private boolean partsApart() { return explodedPresentation && cleanPresentation && !machineStudy; }
 
     private int hitTest(float touchX, float touchY) {
-        MeshModel current = model;
+        MeshModel current = drawn(model);
         // From above there are only the paths of one layer to see, and a part nobody sees is not what was tapped.
-        if (current == null || toolpathOnly || current.vertices.length / 3 > 600_000) return -1;
+        if (current == null || toolpathOnly || current.parts == null) return -1;
         float[] mvp = camera.matrix(subject(getWidth(), getHeight(), toolpathOnly));
         int vertexCount = current.vertices.length / 3;
         float[] screenX = new float[vertexCount];
@@ -412,8 +411,7 @@ final class GlesViewportSurface extends GLSurfaceView {
         int best = -1;
         float bestDepth = Float.POSITIVE_INFINITY;
         int triangleCount = current.triangles.length / 3;
-        int stride = meshRenderStride(current);
-        for (int triangle = 0; triangle < triangleCount; triangle += stride) {
+        for (int triangle = 0; triangle < triangleCount; triangle++) {
             if (!renderableTriangle(current, triangle)) continue;
             int offset = triangle * 3;
             int a = current.triangles[offset];
@@ -544,7 +542,7 @@ final class GlesViewportSurface extends GLSurfaceView {
         int width = Math.max(1, Math.round(sourceWidth * Math.min(1f, 1_024f / Math.max(sourceWidth, sourceHeight))));
         int height = Math.max(1, Math.round(sourceHeight * Math.min(1f, 1_024f / Math.max(sourceWidth, sourceHeight))));
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        paint.setShader(new LinearGradient(0, 0, 0, height, Color.rgb(255, 255, 254), Color.rgb(230, 227, 220), Shader.TileMode.CLAMP));
+        paint.setShader(new LinearGradient(0, 0, 0, height, Color.rgb(246, 248, 249), Color.rgb(224, 229, 232), Shader.TileMode.CLAMP));
         canvas.drawRect(0, 0, sourceWidth, sourceHeight, paint);
         paint.setShader(null);
         float cx = sourceWidth / 2f;
@@ -565,7 +563,7 @@ final class GlesViewportSurface extends GLSurfaceView {
         canvas.drawPath(platePath, paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(Math.max(1f, sourceWidth / 720f));
-        paint.setColor(Color.argb(120, 175, 169, 158));
+        paint.setColor(Color.argb(120, 160, 169, 175));
         for (int grid = 1; grid < 9; grid++) {
             float t = grid / 9f;
             canvas.drawLine(cx - plate * 0.48f + plate * 0.88f * t,
@@ -582,7 +580,8 @@ final class GlesViewportSurface extends GLSurfaceView {
         paint.setColor(Color.argb(92, 0, 0, 0));
         canvas.drawOval(new android.graphics.RectF(cx - plate * 0.23f, cy + plate * 0.10f,
                 cx + plate * 0.27f, cy + plate * 0.27f), paint);
-        MeshModel current = model;
+        // Painted triangle by triangle, so it takes fewer of them than the screen: at this size they are smaller than a dot.
+        MeshModel current = DrawnMesh.of(model, MAX_PICTURE_TRIANGLES);
         if (current == null) return;
         float span = Math.max(current.maxX - current.minX,
                 Math.max(current.maxY - current.minY, current.maxZ - current.minZ));
@@ -608,9 +607,8 @@ final class GlesViewportSurface extends GLSurfaceView {
             z[vertex] = seen[2];
         }
         int triangleCount = current.triangles.length / 3;
-        int stride = meshRenderStride(current);
         ArrayList<Integer> order = new ArrayList<>();
-        for (int triangle = 0; triangle < triangleCount; triangle += stride)
+        for (int triangle = 0; triangle < triangleCount; triangle++)
             if (renderableTriangle(current, triangle)) order.add(triangle);
         // The nearest is painted last.
         order.sort((a, b) -> Float.compare(avgDepth(z, current.triangles, a), avgDepth(z, current.triangles, b)));
@@ -832,21 +830,15 @@ final class GlesViewportSurface extends GLSurfaceView {
                 && nx * nx + ny * ny + nz * nz > 0.00000001f;
     }
 
-    /**
-     * Keep normal meshes bounded while preserving valid surfaces in noisy
-     * community exports. A fixed stride can accidentally turn a model with
-     * many invalid facets into a dotted outline; this adaptive branch is
-     * presentation-only and never changes the source mesh or slice input.
-     */
-    private int meshRenderStride(MeshModel value) {
-        if (value == null || value.triangles == null) return 1;
-        int triangleCount = value.triangles.length / 3;
-        int stride = Math.max(1, (triangleCount + maxDrawTriangles - 1) / maxDrawTriangles);
-        if (stride > 1 && triangleCount <= 250_000) {
-            MeshModel.GeometryReport report = value.geometryReport();
-            if (report.degenerateTriangles >= Math.max(1, triangleCount / 5)) return 1;
+    private MeshModel drawnFrom, drawn;
+
+    /** What is drawn for a model, made once. The tap test uses the same, so a tap finds what is seen. */
+    private synchronized MeshModel drawn(MeshModel value) {
+        if (value != drawnFrom) {
+            drawn = DrawnMesh.of(value, maxDrawTriangles);
+            drawnFrom = value;
         }
-        return stride;
+        return drawn;
     }
 
     /** Build stable, bounded offsets for the renderer-only exploded study. */
@@ -910,6 +902,7 @@ final class GlesViewportSurface extends GLSurfaceView {
         private int linePosition;
         private int lineColor;
         private int lineMvp;
+        private final LayerLines layerLines = new LayerLines(MAX_TOOLPATH_SEGMENTS);
         private FloatBuffer machineBuffer;
         private FloatBuffer backdropVertices;
         private int machineVertexCount;
@@ -933,7 +926,7 @@ final class GlesViewportSurface extends GLSurfaceView {
         private int studyGridVertexCount;
         private FloatBuffer studyShadowBuffer;
         private int studyShadowVertexCount;
-        private FloatBuffer meshBuffer;
+        private int meshVbo;
         private int meshVertexCount;
         private MeshModel uploadedModel;
         private boolean uploadedExplodedPresentation;
@@ -944,7 +937,12 @@ final class GlesViewportSurface extends GLSurfaceView {
 
         @Override public void onSurfaceCreated(javax.microedition.khronos.opengles.GL10 unused,
                                                javax.microedition.khronos.egl.EGLConfig config) {
-            GLES20.glClearColor(0.965f, 0.958f, 0.94f, 1f);
+            // A new context has none of what the old one kept.
+            meshVbo = 0;
+            meshVertexCount = 0;
+            uploadedModel = null;
+            if (nightStage) GLES20.glClearColor(0.055f, 0.071f, 0.082f, 1f);
+            else GLES20.glClearColor(0.933f, 0.945f, 0.953f, 1f);
             GLES20.glEnable(GLES20.GL_DEPTH_TEST);
             GLES20.glDepthFunc(GLES20.GL_LEQUAL);
             GLES20.glEnable(GLES20.GL_BLEND);
@@ -974,7 +972,7 @@ final class GlesViewportSurface extends GLSurfaceView {
             machineSolidVertexCount = machineSolidBuffer.limit() / 7;
             referenceMachineModel = referencePresentationModel;
             if (referenceMachineModel != null) {
-                referenceMachineBuffer = machineMeshBuffer(referenceMachineModel);
+                referenceMachineBuffer = machineMeshBuffer(DrawnMesh.of(referenceMachineModel, maxDrawTriangles));
                 referenceMachineVertexCount = referenceMachineBuffer.limit() / 7;
             }
             // The handoff uses familiar objects to communicate scale. Keep
@@ -1067,7 +1065,7 @@ final class GlesViewportSurface extends GLSurfaceView {
                 Slicer.Result currentResult = result;
                 if (currentResult != null && selectedLayer >= 0 && selectedLayer < currentResult.layers.size())
                     drawToolpath(currentResult.layers.get(selectedLayer), mvp);
-            } else if (current != null && meshBuffer != null) {
+            } else if (current != null && meshVertexCount > 0) {
                 drawMesh(current, mvp);
                 Slicer.Result currentResult = result;
                 if (currentResult != null && selectedLayer >= 0 && selectedLayer < currentResult.layers.size())
@@ -1097,20 +1095,18 @@ final class GlesViewportSurface extends GLSurfaceView {
             return backdropVertices;
         }
 
-        private void uploadMesh(MeshModel value) {
-            uploadedModel = value;
+        private void uploadMesh(MeshModel whole) {
+            uploadedModel = whole;
             uploadedExplodedPresentation = explodedPresentation;
-            meshBuffer = null;
             meshVertexCount = 0;
+            MeshModel value = drawn(whole);
             if (value == null || value.triangles.length < 3) return;
             int triangleCount = value.triangles.length / 3;
-            int stride = meshRenderStride(value);
-            int drawnTriangles = (triangleCount + stride - 1) / stride;
-            ByteBuffer bytes = ByteBuffer.allocateDirect(drawnTriangles * 3 * 7 * 4).order(ByteOrder.nativeOrder());
+            ByteBuffer bytes = ByteBuffer.allocateDirect(triangleCount * 3 * 7 * 4).order(ByteOrder.nativeOrder());
             FloatBuffer buffer = bytes.asFloatBuffer();
             float[] creaseNormals = displayNormals(value);
             float[] explode = partsApart() ? presentationExplodeOffsets(value) : null;
-            for (int triangle = 0; triangle < triangleCount; triangle += stride) {
+            for (int triangle = 0; triangle < triangleCount; triangle++) {
                 if (!renderableTriangle(value, triangle)) continue;
                 int offset = triangle * 3;
                 int a = value.triangles[offset];
@@ -1149,7 +1145,15 @@ final class GlesViewportSurface extends GLSurfaceView {
                 }
             }
             buffer.flip();
-            meshBuffer = buffer;
+            // Kept by the graphics chip, so that turning the model does not send all of it again for every picture.
+            if (meshVbo == 0) {
+                int[] made = new int[1];
+                GLES20.glGenBuffers(1, made, 0);
+                meshVbo = made[0];
+            }
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, meshVbo);
+            GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, buffer.limit() * 4, buffer, GLES20.GL_STATIC_DRAW);
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
             meshVertexCount = buffer.limit() / 7;
         }
 
@@ -1157,12 +1161,10 @@ final class GlesViewportSurface extends GLSurfaceView {
         private FloatBuffer machineMeshBuffer(MeshModel value) {
             if (value == null || value.triangles.length < 3) return floatBuffer(new float[0]);
             int triangleCount = value.triangles.length / 3;
-            int stride = Math.max(1, (triangleCount + maxDrawTriangles - 1) / maxDrawTriangles);
-            int drawnTriangles = (triangleCount + stride - 1) / stride;
-            ByteBuffer bytes = ByteBuffer.allocateDirect(drawnTriangles * 3 * 7 * 4).order(ByteOrder.nativeOrder());
+            ByteBuffer bytes = ByteBuffer.allocateDirect(triangleCount * 3 * 7 * 4).order(ByteOrder.nativeOrder());
             FloatBuffer buffer = bytes.asFloatBuffer();
             float[] creaseNormals = displayNormals(value);
-            for (int triangle = 0; triangle < triangleCount; triangle += stride) {
+            for (int triangle = 0; triangle < triangleCount; triangle++) {
                 if (!renderableTriangle(value, triangle)) continue;
                 int offset = triangle * 3;
                 int a = value.triangles[offset], b = value.triangles[offset + 1], c = value.triangles[offset + 2];
@@ -1263,8 +1265,9 @@ final class GlesViewportSurface extends GLSurfaceView {
         private void drawMesh(MeshModel value, float[] mvp) {
             // Grey says that the model is larger than the printer. The Hero view is an object study and never says it.
             boolean placementWarning = !cleanPresentation && !ViewCamera.fits(value, bedX, bedY, buildZ);
-            drawMeshBuffer(meshBuffer, meshVertexCount, mvp, selectedPart,
-                    placementWarning ? 1 : 0, 0);
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, meshVbo);
+            drawMeshBuffer(null, meshVertexCount, mvp, selectedPart, placementWarning ? 1 : 0, 0, 1f);
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
         }
 
         private void drawMachineSolids(FloatBuffer buffer, int vertexCount, float[] mvp) {
@@ -1277,14 +1280,10 @@ final class GlesViewportSurface extends GLSurfaceView {
             GLES20.glDepthMask(true);
         }
 
-        private void drawMeshBuffer(FloatBuffer buffer, int vertexCount, float[] mvp,
-                                    int selectedPart, int outOfBounds, int machine) {
-            drawMeshBuffer(buffer, vertexCount, mvp, selectedPart, outOfBounds, machine, 1f);
-        }
-
+        /** @param buffer null for what the graphics chip holds in the buffer that is bound now */
         private void drawMeshBuffer(FloatBuffer buffer, int vertexCount, float[] mvp,
                                     int selectedPart, int outOfBounds, int machine, float alpha) {
-            if (buffer == null || vertexCount <= 0) return;
+            if (vertexCount <= 0) return;
             GLES20.glUseProgram(meshProgram);
             GLES20.glUniformMatrix4fv(meshMvp, 1, false, mvp, 0);
             GLES20.glUniform1i(meshSelectedPart, selectedPart);
@@ -1293,58 +1292,28 @@ final class GlesViewportSurface extends GLSurfaceView {
             GLES20.glUniform1f(meshAlpha, alpha);
             GLES20.glUniform1i(meshFinish, finishMode);
             GLES20.glUniform1i(meshNight, nightStage ? 1 : 0);
-            buffer.position(0);
-            GLES20.glEnableVertexAttribArray(meshPosition);
-            GLES20.glVertexAttribPointer(meshPosition, 3, GLES20.GL_FLOAT, false, 28, buffer);
-            buffer.position(3);
-            GLES20.glEnableVertexAttribArray(meshNormal);
-            GLES20.glVertexAttribPointer(meshNormal, 3, GLES20.GL_FLOAT, false, 28, buffer);
-            buffer.position(6);
-            GLES20.glEnableVertexAttribArray(meshPart);
-            GLES20.glVertexAttribPointer(meshPart, 1, GLES20.GL_FLOAT, false, 28, buffer);
+            attribute(meshPosition, 3, 0, buffer);
+            attribute(meshNormal, 3, 3, buffer);
+            attribute(meshPart, 1, 6, buffer);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount);
             GLES20.glDisableVertexAttribArray(meshPosition);
             GLES20.glDisableVertexAttribArray(meshNormal);
             GLES20.glDisableVertexAttribArray(meshPart);
         }
 
-        private void drawToolpath(Slicer.Layer layer, float[] mvp) {
-            boolean classified = layer.perimeterSegments != null && !layer.perimeterSegments.isEmpty()
-                    || layer.supportSegments != null && !layer.supportSegments.isEmpty();
-            if (classified) {
-                drawSegments(layer.perimeterSegments, layer.z + 0.35f, 0.38f, 0.86f, 0.70f, 1f, mvp);
-                drawSegments(layer.supportSegments, layer.z + 0.45f, 0.95f, 0.64f, 0.22f, 1f, mvp);
-                HashSet<Slicer.Segment> classifiedSegments = new HashSet<>();
-                if (layer.perimeterSegments != null) classifiedSegments.addAll(layer.perimeterSegments);
-                if (layer.supportSegments != null) classifiedSegments.addAll(layer.supportSegments);
-                ArrayList<Slicer.Segment> other = new ArrayList<>();
-                if (layer.segments != null) {
-                    for (Slicer.Segment segment : layer.segments)
-                        if (!classifiedSegments.contains(segment)) other.add(segment);
-                }
-                drawSegments(other, layer.z + 0.30f, 0.30f, 0.62f, 0.96f, 1f, mvp);
-            } else {
-                drawSegments(layer.segments, layer.z + 0.35f, 0.38f, 0.86f, 0.70f, 1f, mvp);
+        private void attribute(int place, int size, int from, FloatBuffer buffer) {
+            GLES20.glEnableVertexAttribArray(place);
+            if (buffer == null) {
+                GLES20.glVertexAttribPointer(place, size, GLES20.GL_FLOAT, false, 28, from * 4);
+                return;
             }
+            buffer.position(from);
+            GLES20.glVertexAttribPointer(place, size, GLES20.GL_FLOAT, false, 28, buffer);
         }
 
-        private void drawSegments(ArrayList<Slicer.Segment> segments, float z,
-                                  float r, float g, float b, float a, float[] mvp) {
-            if (segments == null || segments.isEmpty()) return;
-            int count = Math.min(MAX_TOOLPATH_SEGMENTS, segments.size());
-            float[] move = ViewCamera.fileToModel(model, bedX, bedY);
-            ByteBuffer bytes = ByteBuffer.allocateDirect(count * 2 * 7 * 4).order(ByteOrder.nativeOrder());
-            FloatBuffer buffer = bytes.asFloatBuffer();
-            int written = 0;
-            for (int index = 0; index < count; index++) {
-                Slicer.Segment segment = segments.get(index);
-                if (segment == null || segment.a == null || segment.b == null) continue;
-                putLineVertex(buffer, segment.a.x + move[0], segment.a.y + move[1], z + move[2], r, g, b, a);
-                putLineVertex(buffer, segment.b.x + move[0], segment.b.y + move[1], z + move[2], r, g, b, a);
-                written += 2;
-            }
-            buffer.flip();
-            drawLines(buffer, written, mvp);
+        private void drawToolpath(Slicer.Layer layer, float[] mvp) {
+            FloatBuffer lines = layerLines.of(layer, ViewCamera.fileToModel(model, bedX, bedY));
+            drawLines(lines, lines.limit() / LayerLines.STRIDE, mvp);
         }
 
         private void drawLines(FloatBuffer buffer, int vertexCount, float[] mvp) {
@@ -1862,11 +1831,11 @@ final class GlesViewportSurface extends GLSurfaceView {
     private static final String BACKDROP_FRAGMENT_SHADER =
             "precision mediump float; uniform int uTheme; varying vec2 vUv;"
                     + "void main(){"
-                    + "vec3 top=uTheme==1?vec3(0.040,0.047,0.070):vec3(0.985,0.983,0.978);"
-                    + "vec3 bottom=uTheme==1?vec3(0.010,0.012,0.020):vec3(0.875,0.850,0.812);"
+                    + "vec3 top=uTheme==1?vec3(0.082,0.102,0.118):vec3(0.965,0.973,0.980);"
+                    + "vec3 bottom=uTheme==1?vec3(0.035,0.047,0.055):vec3(0.878,0.898,0.910);"
                     + "vec3 color=mix(bottom,top,smoothstep(0.0,1.0,vUv.y));"
                     + "float glow=1.0-smoothstep(0.02,0.72,distance(vUv,vec2(0.50,0.52)));"
-                    + "color+=vec3(0.045,0.060,0.085)*glow*(uTheme==1?1.0:0.20);"
+                    + "color+=vec3(0.030,0.040,0.045)*glow*(uTheme==1?1.0:0.20);"
                     + "float edge=smoothstep(0.30,0.82,distance(vUv,vec2(0.50,0.48)));"
                     + "color*=1.0-edge*(uTheme==1?0.22:0.08);"
                     // An almost imperceptible studio grid gives the light

@@ -107,6 +107,8 @@ private slots:
             setText(find("modelPath"), path);
             click(find("modelButton"));
         }
+        // Files are read on another thread, one pick after the other.
+        QTRY_VERIFY_WITH_TIMEOUT(!backend_.importing(), 5000);
         QCOMPARE(backend_.models().size(), 2);
         QVERIFY(backend_.plateError().isEmpty());
         QCOMPARE(backend_.placements().size(), 2);
@@ -123,6 +125,7 @@ private slots:
     void rejectsNonStlWithAVisibleError() {
         setText(find("modelPath"), write("x.3mf", "PK"));
         click(find("modelButton"));
+        QTRY_VERIFY_WITH_TIMEOUT(!backend_.importing(), 5000);
         QVERIFY(backend_.importError().contains("only STL"));
         QVERIFY(find("importError")->isVisible());
         QCOMPARE(backend_.models().size(), 2);
@@ -134,9 +137,17 @@ private slots:
         snapshot("3-plate");
         // 200 mm tall part exceeds the 180 mm build height.
         backend_.importModels(write("tall.stl", asciiTri(200)));
+        QTRY_VERIFY_WITH_TIMEOUT(!backend_.importing(), 5000);
         QVERIFY2(backend_.plateError().contains("taller"), qPrintable(backend_.plateError()));
         QVERIFY(find("plateError")->isVisible());
         snapshot("4-plate-error");
+        // An A1 is taller, and its plate is drawn instead.
+        backend_.choosePrinter(1);
+        QVERIFY(backend_.plateError().isEmpty());
+        QCOMPARE(backend_.bedX(), 256.0);
+        QCOMPARE(find("printerChoice")->property("currentIndex").toInt(), 1);
+        snapshot("4-plate-a1");
+        backend_.choosePrinter(0);
         backend_.removeModel(backend_.models().last().toMap()["id"].toInt());
         QVERIFY(backend_.plateError().isEmpty());
     }

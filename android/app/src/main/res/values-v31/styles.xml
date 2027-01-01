@@ -1,13 +1,14 @@
 <resources>
-    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+    <style name="AppTheme" parent="AlloyWindow">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">@color/slicer_accent</item>
-        <item name="android:navigationBarColor">@color/slicer_system_bar</item>
-        <item name="android:statusBarColor">@color/slicer_system_bar</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">@color/look_accent</item>
+        <item name="android:colorControlHighlight">@color/look_control</item>
+        <item name="android:navigationBarColor">@color/look_ground</item>
+        <item name="android:statusBarColor">@color/look_ground</item>
+        <item name="android:windowLightStatusBar">@bool/look_is_light</item>
         <item name="android:alertDialogTheme">@style/AlloyDialog</item>
-        <item name="android:windowSplashScreenBackground">@color/splash_black</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/alloy_logo</item>
-        <item name="android:windowSplashScreenBrandingImage">@drawable/alloy_logo</item>
+        <item name="android:windowSplashScreenBackground">@color/look_ground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/splash_black</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_alloy_foreground</item>
     </style>
 </resources>

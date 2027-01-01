@@ -1126,6 +1126,12 @@ public final class ProfileCatalog {
         /** Safe scalar settings projected from the pinned upstream profile chain. */
         public final Map<String, String> nativeSettings;
 
+        /** Where it came from, in words; the address and the revision are in the profile itself. */
+        String sourceName() {
+            return provenanceSource.contains("github.com/OrcaSlicer/") ? "OrcaSlicer's Bambu Lab profiles"
+                    : provenanceSource.contains("github.com/bambulab/") ? "Bambu Studio's profiles" : provenanceSource;
+        }
+
         Profile(String id, String name, boolean verified, String provenanceSource, String provenanceRevision,
                 String printerId, double bedX, double bedY, double buildZ, double nozzle,
                 double layerHeight, double firstLayerHeight, double infillPercent, int perimeters, int topLayers,

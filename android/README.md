@@ -67,7 +67,9 @@ A model is printed in the middle of the plate, wherever its own file has it, and
 paths of a slice are drawn on it there. The layer line shows the height each layer is
 printed at. A file with more than a million lines is shown up to the last layer that
 fits, and the line says which one; the file itself is complete. **Back** first leaves the
-view from above, then puts the slice away; **Show last slice** brings it back.
+view from above, then puts the slice away; **Show the last slice** brings it back. While a slice,
+a project file or a print is under way, **Back** only puts the app aside: the work is stopped
+from the bar or from **More**, after a question. A running slice keeps the phone awake.
 The working files of older slices are deleted when a new one starts.
 
 The setup review stops a nozzle below 150 °C, a bed hotter than the printer's record
@@ -92,7 +94,29 @@ Bodies that overlap in one mesh print as one solid, and closed hollows inside a
 body stay hollow. A body that was saved inside out is turned the right way round for the
 slice. **Lay flat** rests a model on the widest flat side it can stand on.
 
-On a phone held sideways the rows of the main screen move beside the 3D view and scroll.
+## The screen
+
+The header has the project name, **Undo**, **Redo** and the **Menu** (project, printer, workshop,
+theme, Learn). Around the model stand the plate, the layers, the supports, the material and the
+printer, and a tap opens each. The middle of the bar below always does the next step: **Add a
+model**, **Slice**, **Export**, or what is running. **Find** opens the Library, **Check** lists what is
+missing before a file can be sent, and the five places are Home, Library, Prepare, History and More.
+
+**More** has **Add to this plate**, **Parts** (move, turn or remove one), and the plates can be
+deleted and brought back. A step of the **History** can be tapped to go straight to it.
+
+The **Recipe** opens at what was tapped, with the settings most prints need; the rest is under
+**All settings**. Settings the offline engine does not follow are not offered there, and the recipe
+keeps them. What is the same for every model of a recipe, such as that its profile is not approved
+for printing, is said before the first slice and again at every export; what is wrong with the model
+stops every slice until it is answered. None of the gates on sending depends on those notes.
+
+The app follows the light or dark theme of the phone, or the one chosen in the menu. The colours
+come from `packages/tokens/theme.json` by way of `ci/generate_android_colors.py`; every view takes
+them from `Look.java`. Whatever goes wrong is said in a window that stays until it is closed.
+
+On a phone held sideways the rows of the main screen move beside the 3D view and scroll. On half a
+screen the bar becomes one row, so that the model keeps its room.
 
 This is a personal-use v1 foundation, not yet a production replacement for Bambu Studio. The optional Android-native path now embeds the pinned Orca `libslic3r` engine with Arachne and TreeSupport3D support generation; the default offline path remains a conservative grid-support fallback. Automatic hole filling, full multi-object arrangement, modifiers, multi-material, advanced cooling/seam logic, exact Bambu metadata, and printer-specific parity are still incomplete. Exported jobs must be opened and checked before any physical print. The app intentionally does not expose a one-tap Print action until engine/profile, support parity, LAN transport, and real-printer gates are proven.
 
@@ -130,29 +154,25 @@ and publishes a SHA-256 manifest on `v*` tags or manual dispatch. Signing,
 hardware acceptance and native parity are still required before distribution;
 see `docs/RELEASE.md`.
 
-On a fresh install, the owner’s visual-review build opens the supplied Redmagic Keyboard Case v0.4 editable STEP assembly first when the native OCCT importer is present, and now opens that assembly directly into the immersive Hero view so the complete multi-part design is visible immediately; it falls back to the main chassis STL if that importer is omitted. Ordinary builds open the Alloy-authored box-and-lid assembly because owner assets and the unlicensed A1 reference are omitted. Tap **Import model** to choose an STL, OBJ, 3MF or STEP; native-enabled builds tessellate STEP through the bundled OCCT reader into the same live mesh workspace. A newly imported model now opens directly into the clean, object-first Hero view so the supplied box, parts or CAD conversion is visible before the preparation controls; close that view or tap **Machine view** to continue into printer context. Or tap **Library** to browse the bundled box, box-and-lid assembly, mounting block, overhang/support calibration fixture, and thin-wall fixture in a live, presentation-style 3D surface. The private library also includes the exact owner-supplied A1 Mini v5 3MF as a checksum-verified model-library item; it remains excluded from ordinary/public APKs. Selecting **Use & open 3D** takes the chosen model straight into the clean Hero view; the header **3D** button returns there at any time. Alloy preserves 3MF build-item/component transforms, preserves OBJ object/group names, and infers disconnected solids in ordinary STL files for the Parts inspector. Tap **Parts** to focus the box or lid in the 3D view, then use **Transform** to scale, rotate, or move the selected part; the transform is saved with the plate and the result is leveled to the bed before slicing. Tap the **Plate** marker or choose **Print plates** from the project menu to keep separate model sets for a box, lid, bow components or other assemblies. Bundled examples and imported models are copied into the app-private content-addressed cache, so **Save project archive** can embed the current model directly; **Open project archive** restores embedded models, plates, transforms, recipe and bounded modeling history on the phone. Adjust **Recipe** if needed; the scrollable phone editor exposes the typed process/material/motion values that will be passed to the native engine. Tap **Slice**, review layers with **Layer − / Layer +**, and use **Export .3mf**. The model is centered automatically on the 180 × 180 × 180 mm A1 Mini volume.
+On a fresh install, the owner’s visual-review build opens the supplied Redmagic Keyboard Case v0.4 editable STEP assembly first when the native OCCT importer is present, and now opens that assembly directly into the immersive Hero view so the complete multi-part design is visible immediately; it falls back to the main chassis STL if that importer is omitted. Ordinary builds open the Alloy-authored box-and-lid assembly because owner assets and the unlicensed A1 reference are omitted. Tap **Open another model** under **More** (or **Add a model** on an empty plate) to choose an STL, OBJ, 3MF or STEP; native-enabled builds tessellate STEP through the bundled OCCT reader into the same live mesh workspace. A newly imported model now opens directly into the clean, object-first Hero view so the supplied box, parts or CAD conversion is visible before the preparation controls; close that view to continue into printer context. Or tap **Library** to browse the bundled box, box-and-lid assembly, mounting block, overhang/support calibration fixture, and thin-wall fixture in a live, presentation-style 3D surface. The private library also includes the exact owner-supplied A1 Mini v5 3MF as a checksum-verified model-library item; it remains excluded from ordinary/public APKs. **Open** puts the chosen model on the plate; **Full** beside the model opens the clean full view at any time. Alloy preserves 3MF build-item/component transforms, preserves OBJ object/group names, and infers disconnected solids in ordinary STL files for the Parts inspector. Tap **Parts** to focus the box or lid in the 3D view, then use **Move, turn or scale** to scale, rotate, or move the selected part; the transform is saved with the plate and the result is leveled to the bed before slicing. Tap the **Plate** marker or choose **Plates** from the menu to keep separate model sets for a box, lid, bow components or other assemblies. Bundled examples and imported models are copied into the app-private content-addressed cache, so **Save the project** can embed the current model directly; **Open a project** restores embedded models, plates, transforms, recipe and bounded modeling history on the phone. Adjust **Recipe** if needed; the scrollable phone editor exposes the typed process/material/motion values that will be passed to the native engine. Tap **Slice**, review the layers with the slider below the model, and use **Export**. The model is centered automatically on the 180 × 180 × 180 mm A1 Mini volume.
 
 The **3D study** action opens the full-screen Hero view and the Machine view. Hero is an object-first presentation with a quiet studio field, contact shadow, callouts, and in-stage material/theme controls; multi-part assemblies also expose an **Explode / Assemble** inspection toggle that never changes printable geometry. Machine shows the selected object in its printer context. The same controls are available in the standalone A1 Mini study. Visual-review builds can load the supplied 16,054-triangle A1 mini reference mesh by first running `python3 tools/import_a1_preview_reference.py <preview.zip> app/src/debug/assets/visuals/a1-mini-reference.mesh`. The Android path preserves that handoff's baked 42° crease normals, uses presentation-only region materials for the PEI, frame, carriage/nozzle and spool, adds bounded procedural PEI grain and Alloy-authored can/ball/key scale props, and applies a restrained key/fill/rim studio light pass so the machine study reads as a product view rather than a flat technical mesh. Saved project and BYOK reference thumbnails use the same perspective/depth ordering, per-part material palette and three-point lighting direction so the visual quality does not collapse when the live GLES surface is unavailable. Ordinary releases still omit the unlicensed reference; the owner can build a private visual-review release with `-PalloyIncludeSuppliedReferenceVisuals=true`, and the study labels whether the supplied mesh or Alloy-owned shell is active. The same private build includes the supplied Redmagic Keyboard Case v0.4 assets: the real main chassis opens first in Hero view, while the bezel, phone sled, service hatch, fit coupon, and editable STEP assembly appear in Model Atlas. These files are SHA-256 checked and remain excluded from ordinary/public APKs.
 
 Tap **Model** to create a bounded box, chamfered box with an explicit corner parameter, open-top enclosure with explicit wall and floor thickness, cylinder, sphere, wedge or tube, extrude a convex 2D sketch, duplicate the current model into a bounded array, add a generated part to the current assembly, or (in the optional native build) perform an exact OCCT union, subtraction or intersection against a primitive tool. Generated and boolean-result STLs use the same cache, 3D preview, project, repair and slicing gates as imported geometry. After a model is loaded, **Visualize** offers an on-device studio preview with finish and environment presets plus an opt-in BYOK HTTPS image-edit path; BYOK uploads only the rendered thumbnail and prompt, with the endpoint/model/key stored in Android Keystore-backed preferences. The current APK does not bundle a generative local model, so it reports that capability as unavailable until an approved signed runtime is shipped.
 
-The **Print readiness** action explains every physical-send prerequisite in one place: native engine/profile promotion, verified slice and package, support parity when supports are requested, printer pairing, certificate pin and recovery state. The same checklist is evaluated again at the send boundary, so a stale or unverified screen cannot authorize a physical job.
+The **Check** action (**Printer check**) explains every physical-send prerequisite in one place: native engine/profile promotion, verified slice and package, support parity when supports are requested, printer pairing, certificate pin and recovery state. The same checklist is evaluated again at the send boundary, so a stale or unverified screen cannot authorize a physical job.
 
 Alloy does not interrupt the first 3D study with a notification prompt. Android requests notification access only when the user starts a foreground Slice or Slice all operation; declining still permits the operation, with progress retained inside the app.
 Tap **Undo**, **Redo**, or **History** after a modeling edit to move through the current plate's bounded validated snapshot timeline. Historical model files remain protected in the app-private cache until the branch is pruned; part focus selection itself is treated as view state and does not destroy the edit branch.
 
-From **Print plates**, **Slice all** processes every populated plate in sequence. **Export batch** then writes a portable `.alloy-batch.zip` containing one independently validated `.gcode.3mf` per plate. The batch is not a multi-plate printer transaction; select one plate for the normal upload/start confirmation flow. In **Parts**, **Repair geometry** applies the conservative cleanup pass to the source mesh and persists the choice with the plate; **Original geometry** restores the imported source. Open boundaries are intentionally retained and shown as a review warning.
+From **Plates**, **Slice all plates** processes every populated plate in sequence. **Export all plates** then writes a portable `.alloy-batch.zip` containing one independently validated `.gcode.3mf` per plate. The batch is not a multi-plate printer transaction; select one plate for the normal upload/start confirmation flow. In **Parts**, **Repair the model** applies the conservative cleanup pass to the source mesh and persists the choice with the plate; **Undo the repair** restores the imported source. Open boundaries are intentionally retained and shown as a review warning.
 
-The **Model library** also has a **Community sources** directory for curated
-recurve and compound-bow pages. These are source links, not mirrored APK
-assets: download on the phone, then share/open the STL, OBJ, 3MF or STEP with Alloy.
-License and mechanical-safety caveats are shown before opening each source;
-see [`docs/MODEL_LIBRARY.md`](docs/MODEL_LIBRARY.md).
+The app links to no other model sites. A model found elsewhere is downloaded in the browser and
+opened or shared into Alloy; see [`docs/MODEL_LIBRARY.md`](docs/MODEL_LIBRARY.md).
 
 ## Learn and initial printer scope
 
-**Learn** is an offline, versioned field guide available from the action rail
-and the Workshop status label. It contains a short start path, beginner cheat
+**Learn** is an offline, versioned field guide in the menu. It contains a short start path, beginner cheat
 sheet, symptom-first troubleshooting search and source/scope labels. It uses
 the reviewed first-layer and material-feed illustrations only as teaching
 visuals; text remains the complete accessible equivalent. Learning is strictly
@@ -162,7 +182,7 @@ printer gate. The editorial contract is in
 initial reviewed copy is in
 [`docs/LEARNING_CONTENT_FINAL.md`](docs/LEARNING_CONTENT_FINAL.md).
 
-On a normal first launch, Alloy presents a five-step, skippable onboarding
+On a normal first launch, Alloy presents a three-step, skippable onboarding
 route before asking for a printer permission or opening a pairing flow. It
 explains the current boundary plainly: import, arrangement, planning and
 inspection are available; physical sending remains fail-closed. The route can

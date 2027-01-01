@@ -8,6 +8,7 @@ public class EditText extends TextView {
         super(c);
         float dp = getResources().getDisplayMetrics().density;
         setTextSize(18);
+        setGravity(android.view.Gravity.CENTER_VERTICAL);
         setMinHeight(Math.round(45 * dp));
         setPadding(Math.round(4 * dp), Math.round(10 * dp), Math.round(4 * dp), Math.round(11 * dp));
     }

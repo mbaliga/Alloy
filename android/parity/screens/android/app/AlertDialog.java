@@ -79,6 +79,7 @@ public class AlertDialog extends Dialog {
             TextView view = new TextView(c);
             view.setText(text);
             view.setTextSize(size);
+            view.setTextColor(android.content.res.Resources.night ? 0xffffffff : 0xff202124);
             view.setPadding(Math.round(24 * dp), Math.round(18 * dp), Math.round(24 * dp), 0);
             return view;
         }

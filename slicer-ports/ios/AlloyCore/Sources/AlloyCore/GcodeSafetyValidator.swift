@@ -7,7 +7,7 @@ import Foundation
 
 /// Build volume used by the strict preflight. Defaults are the Bambu A1 Mini
 /// plate that `Slicer.Config` uses on Android (180 x 180 x 180 mm).
-public struct BuildVolume: Equatable {
+public struct BuildVolume: Equatable, Sendable {
     public var bedX: Float
     public var bedY: Float
     public var bedZ: Float
@@ -27,6 +27,12 @@ public struct BuildVolume: Equatable {
         self.bedX = bedX; self.bedY = bedY; self.bedZ = bedZ
     }
 
+    public static var a1: BuildVolume {
+        var plate = BuildVolume(bedX: 256, bedY: 256, bedZ: 256)
+        plate.bedLimit = 100
+        return plate
+    }
+
     /// The plate of a P1S. Its front left corner is the bed_exclude_area of "Bambu Lab P1S 0.4 nozzle.json" of Bambu Studio at the
     /// revision that the Android app's P1S profiles name (da8b44ee34dd349f2ae0df3f1cbae366df482354).
     public static var p1s: BuildVolume {
@@ -41,7 +47,7 @@ public struct BuildVolume: Equatable {
 }
 
 /// A part of the plate where the printer cannot print, although the head can go there, in millimetres from the front left of the plate.
-public struct NoPrintRectangle: Equatable {
+public struct NoPrintRectangle: Equatable, Sendable {
     public var left, front, right, back: Double
     public init(left: Double, front: Double, right: Double, back: Double) {
         self.left = left; self.front = front; self.right = right; self.back = back
@@ -83,7 +89,7 @@ struct HeadReach {
     func goesDownTo(_ z: Double) -> Bool { z >= low - HeadReach.roundingMm }
 }
 
-public struct GcodeSafetyReport: Equatable {
+public struct GcodeSafetyReport: Equatable, Sendable {
     public let errors: [String]
     public let hasAbsolutePositioning: Bool
     public let hasExtrusionMode: Bool

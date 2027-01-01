@@ -86,6 +86,13 @@ public final class PlateStore {
         throw new IllegalStateException("A project may contain at most " + MAX_PLATES + " plates");
     }
 
+    /** Takes a plate out of the project; the others keep their numbers. */
+    public void remove(int index) {
+        ArrayList<Plate> left = plates();
+        left.removeIf(plate -> plate.index == index);
+        write(left);
+    }
+
     public void save(Plate plate) {
         validate(plate);
         ArrayList<Plate> values = plates();
@@ -98,6 +105,10 @@ public final class PlateStore {
             }
         }
         if (!replaced) values.add(plate);
+        write(values);
+    }
+
+    private void write(ArrayList<Plate> values) {
         JSONArray encoded = new JSONArray();
         try {
             for (Plate value : values) encoded.put(encode(value));
@@ -373,7 +384,7 @@ public final class PlateStore {
         }
 
         public String summary() {
-            return name + (uris.isEmpty() ? "  ·  empty" : "  ·  " + uris.size() + " model source" + (uris.size() == 1 ? "" : "s"));
+            return uris.isEmpty() ? "Plate " + (index + 1) + "  ·  empty" : name;
         }
     }
 }

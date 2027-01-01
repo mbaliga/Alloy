@@ -10,12 +10,15 @@ final class PreparationViewModel: ObservableObject {
     /// One line for each file that did not open.
     @Published var importErrors: [String] = []
     @Published var gcode: GcodeCheck?
+    /// Files are read and checked away from the main thread, so the screen stays alive under a large one.
+    @Published private(set) var importing = false
+    @Published private(set) var checking = false
 
     static let stlType = UTType(filenameExtension: "stl") ?? .data
     static let gcodeTypes: [UTType] = [UTType(filenameExtension: "gcode") ?? .plainText, .plainText]
 
     /// Reads a user-picked file under security scope. Size-capped before reading.
-    private func read(_ url: URL, limit: Int) throws -> Data {
+    private nonisolated static func read(_ url: URL, limit: Int) throws -> Data {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let size = (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -27,11 +30,24 @@ final class PreparationViewModel: ObservableObject {
         switch result {
         case .failure(let e): importErrors = [e.localizedDescription]
         case .success(let urls):
-            importErrors = session.importModels(urls.map { url in
-                (name: url.lastPathComponent, read: { [UInt8](try self.read(url, limit: 200 * 1024 * 1024)) })
-            })
-            review = session.review()
+            importing = true
+            Task {
+                let found = await Task.detached(priority: .userInitiated) {
+                    urls.map { url in PreparationSession.read(name: url.lastPathComponent) { [UInt8](try Self.read(url, limit: 200 * 1024 * 1024)) } }
+                }.value
+                importErrors = session.add(found)
+                review = session.review()
+                importing = false
+            }
         }
+    }
+
+    /// The plate is laid out for it, and a verdict that was about another printer goes.
+    func choosePrinter(_ index: Int) {
+        guard index != session.printer else { return }
+        session.choosePrinter(index)
+        review = session.review()
+        gcode = nil
     }
 
     func remove(_ id: Int) { session.remove(id: id); review = session.review() }
@@ -41,7 +57,15 @@ final class PreparationViewModel: ObservableObject {
         case .failure(let e): gcode = GcodeCheck(failure: e)
         case .success(let urls):
             guard let url = urls.first else { return }
-            gcode = GcodeCheck(name: url.lastPathComponent, volume: session.volume) { try read(url, limit: 128 * 1024 * 1024) }
+            let volume = session.volume, printer = session.printer
+            checking = true
+            Task {
+                let check = await Task.detached(priority: .userInitiated) {
+                    GcodeCheck(name: url.lastPathComponent, volume: volume) { try Self.read(url, limit: 128 * 1024 * 1024) }
+                }.value
+                if printer == session.printer { gcode = check }
+                checking = false
+            }
         }
     }
 }

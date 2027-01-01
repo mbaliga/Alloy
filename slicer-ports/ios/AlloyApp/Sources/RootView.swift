@@ -30,6 +30,7 @@ struct ModelsView: View {
         NavigationStack {
             List {
                 Section { HonestyBanner() }
+                if vm.importing { ProgressView("Reading the models") }
                 if !vm.importErrors.isEmpty {
                     Section("Not opened") { ForEach(Array(vm.importErrors.enumerated()), id: \.offset) { Text($0.element).foregroundColor(.red) } }
                 }
@@ -42,7 +43,7 @@ struct ModelsView: View {
                 }.onDelete { idx in idx.map { vm.session.models[$0].id }.forEach(vm.remove) }
             }
             .navigationTitle("Models")
-            .toolbar { Button("Import STL") { picking = true } }
+            .toolbar { Button("Import STL") { picking = true }.disabled(vm.importing) }
             .fileImporter(isPresented: $picking, allowedContentTypes: [PreparationViewModel.stlType], allowsMultipleSelection: true) { vm.importModels($0) }
         }
     }
@@ -54,6 +55,9 @@ struct PlateView: View {
         NavigationStack {
             VStack(alignment: .leading) {
                 HonestyBanner()
+                Picker("Printer", selection: Binding(get: { vm.session.printer }, set: { vm.choosePrinter($0) })) {
+                    ForEach(Printer.all.indices, id: \.self) { Text(Printer.all[$0].name).tag($0) }
+                }.pickerStyle(.segmented).padding(.horizontal)
                 if let e = vm.review.error { Text(e).padding() }
                 // Colour never carries meaning alone: each part also carries its index label and a stroke pattern.
                 Canvas { ctx, size in
@@ -69,7 +73,7 @@ struct PlateView: View {
                     }
                 }.aspectRatio(1, contentMode: .fit).padding()
                 Text("Packing is a footprint check. It never tilts or stands a part up.").font(.footnote).padding(.horizontal)
-            }.navigationTitle("Plate (A1 Mini 180 mm)")
+            }.navigationTitle("Plate of the \(Printer.all[vm.session.printer].name)")
         }
     }
 }
@@ -81,6 +85,8 @@ struct GcodeView: View {
         NavigationStack {
             List {
                 Section { HonestyBanner() }
+                Section { Text("Checked for the \(Printer.all[vm.session.printer].name), which is chosen on the Plate tab.").font(.footnote) }
+                if vm.checking { ProgressView("Checking the file") }
                 if let check = vm.gcode {
                     Section(check.name) {
                         if let r = check.report {
@@ -94,7 +100,7 @@ struct GcodeView: View {
                 }
             }
             .navigationTitle("G-code check")
-            .toolbar { Button("Open G-code") { picking = true } }
+            .toolbar { Button("Open G-code") { picking = true }.disabled(vm.checking) }
             .fileImporter(isPresented: $picking, allowedContentTypes: PreparationViewModel.gcodeTypes) { vm.inspectGcode($0.map { [$0] }) }
         }
     }

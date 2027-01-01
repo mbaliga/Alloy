@@ -135,7 +135,7 @@ public final class AppViewCheck {
         require(read.layers.size() == made.layers.size(), read.layers.size() + " layers of " + made.layers.size());
         for (int layer = 0; layer < read.layers.size(); layer++)
             near(0.28f + layer * 0.16f, read.layers.get(layer).z, 0.002f, "height of layer " + (layer + 1));
-        require(ViewWords.layer(read, 9).startsWith("layer 10 / " + read.layers.size() + "  ·  Z 1.72 mm"), ViewWords.layer(read, 9));
+        require(ViewWords.layer(read, 9).startsWith("Layer 10 of " + read.layers.size() + "  ·  1.72 mm"), ViewWords.layer(read, 9));
         require(ViewWords.previewEnd(read).isEmpty(), ViewWords.previewEnd(read));
     }
 
@@ -174,8 +174,24 @@ public final class AppViewCheck {
         Slicer.Result read = SliceResultStore.read(job, new Slicer.Config());
         require(read.layers.size() == layers, read.layers.size() + " layers");
         require(read.previewLayers == 12, "whole layers " + read.previewLayers);
-        require(ViewWords.layer(read, 13).endsWith("preview stops after layer 12; the file is complete"), ViewWords.layer(read, 13));
+        require(ViewWords.layer(read, 13).endsWith("the picture stops after layer 12, the file is complete"), ViewWords.layer(read, 13));
         require(NativeSlicerEngine.withEngineVerification(read, true).previewLayers == 12, "lost with the engine's mark");
+    }
+
+    /** Turning the view reads the same lines again; only another layer, or a model that was moved, makes new ones. */
+    static void theLinesOfALayerAreMadeOnce() throws Exception {
+        Slicer.Result result = AppFilesCheck.slice(AppFilesCheck.box20(), new Slicer.Config());
+        LayerLines lines = new LayerLines(80_000);
+        Slicer.Layer first = result.layers.get(0), second = result.layers.get(1);
+        java.nio.FloatBuffer made = lines.of(first, new float[]{0, 0, 0});
+        int ends = made.limit() / LayerLines.STRIDE;
+        require(ends == 2 * first.segments.size(), ends + " ends of " + first.segments.size() + " lines");
+        require(lines.of(first, new float[]{0, 0, 0}) == made, "made again for the same picture");
+        java.nio.FloatBuffer moved = lines.of(first, new float[]{5, 0, 0});
+        require(moved != made, "the model moved and its paths did not");
+        near(made.get(0) + 5, moved.get(0), .001f, "where they lie now");
+        require(lines.of(second, new float[]{5, 0, 0}) != moved, "another layer with the lines of the first");
+        require(new LayerLines(3).of(first, new float[3]).limit() / LayerLines.STRIDE <= 3 * 2 * 3, "more lines than are allowed");
     }
 
     static void theViewIsDescribedInWords() throws Exception {
@@ -219,5 +235,84 @@ public final class AppViewCheck {
                 if (Math.abs(seen[2]) > 1f) require(seen[2] > 0f == depth < 0f, "nearer to the eye");
             }
         }
+    }
+
+    /** A ball of this many rings, with points of their own for each triangle or shared ones. */
+    private static MeshModel ball(float middle, float radius, int rings, boolean shared, String name) throws IOException {
+        int around = rings * 2;
+        ArrayList<Float> points = new ArrayList<>();
+        ArrayList<Integer> faces = new ArrayList<>();
+        for (int ring = 0; ring <= rings; ring++) for (int step = 0; step < around; step++) {
+            double up = Math.PI * ring / rings, turn = 2 * Math.PI * step / around;
+            points.add(middle + radius * (float) (Math.sin(up) * Math.cos(turn)));
+            points.add(middle + radius * (float) (Math.sin(up) * Math.sin(turn)));
+            points.add(radius - radius * (float) Math.cos(up));
+        }
+        for (int ring = 0; ring < rings; ring++) for (int step = 0; step < around; step++) {
+            int a = ring * around + step, b = ring * around + (step + 1) % around, c = a + around, d = b + around;
+            if (ring > 0) { faces.add(a); faces.add(b); faces.add(d); }
+            if (ring < rings - 1) { faces.add(a); faces.add(d); faces.add(c); }
+        }
+        MeshModel made = MeshModel.generated(name, points, faces, null);
+        return shared ? made : PlateModel.forEngine(made);
+    }
+
+    private static double area(MeshModel model) {
+        double sum = 0;
+        for (int corner = 0; corner < model.triangles.length; corner += 3) {
+            float[] v = model.vertices;
+            int a = model.triangles[corner] * 3, b = model.triangles[corner + 1] * 3, c = model.triangles[corner + 2] * 3;
+            double ux = v[b] - v[a], uy = v[b + 1] - v[a + 1], uz = v[b + 2] - v[a + 2], wx = v[c] - v[a], wy = v[c + 1] - v[a + 1], wz = v[c + 2] - v[a + 2];
+            sum += Math.sqrt(Math.pow(uy * wz - uz * wy, 2) + Math.pow(uz * wx - ux * wz, 2) + Math.pow(ux * wy - uy * wx, 2)) / 2;
+        }
+        return sum;
+    }
+
+    /** How many edges have no second triangle beside them: each is the rim of a hole. */
+    private static int rims(MeshModel model) {
+        java.util.HashMap<Long, Integer> edges = new java.util.HashMap<>();
+        for (int corner = 0; corner < model.triangles.length; corner++) {
+            long from = model.triangles[corner], to = model.triangles[corner % 3 == 2 ? corner - 2 : corner + 1];
+            edges.merge(Math.min(from, to) << 32 | Math.max(from, to), 1, Integer::sum);
+        }
+        int open = 0;
+        for (int count : edges.values()) if (count % 2 != 0) open++;
+        return open;
+    }
+
+    static void aLargeModelIsDrawnWithoutHoles() throws Exception {
+        for (boolean shared : new boolean[]{true, false}) {
+            MeshModel ball = ball(90f, 60f, 260, shared, "Ball");
+            require(ball.triangles.length / 3 > 250_000, "the ball is large");
+            for (int most : new int[]{200_000, 40_000}) {
+                MeshModel drawn = DrawnMesh.of(ball, most);
+                int count = drawn.triangles.length / 3;
+                require(count <= most && count > most / 4, count + " triangles are drawn where " + most + " may be");
+                require(rims(drawn) == 0, rims(drawn) + " edges of a hole in a closed ball" + (shared ? "" : " of loose triangles"));
+                near((float) (area(ball) / area(drawn)), 1f, 0.01f, "the surface that is drawn");
+                near(ball.minX, drawn.minX, 0.7f, "left side");
+                near(ball.maxZ, drawn.maxZ, 0.7f, "top");
+            }
+        }
+        MeshModel small = ball(90f, 10f, 12, true, "Small");
+        require(DrawnMesh.of(small, 200_000) == small, "a small model is drawn as it is");
+        require(DrawnMesh.of(null, 10) == null, "nothing is drawn as nothing");
+    }
+
+    static void everyPartOfALargeModelIsDrawn() throws Exception {
+        ArrayList<MeshModel> sources = new ArrayList<>();
+        sources.add(ball(40f, 30f, 120, true, "Left"));
+        sources.add(ball(120f, 0.02f, 8, true, "Crumb"));
+        sources.add(ball(140f, 30f, 120, true, "Right"));
+        MeshModel all = MeshModel.combine("Three", sources, null, 200f);
+        MeshModel drawn = DrawnMesh.of(all, 20_000);
+        require(drawn.parts.length == all.parts.length, "parts: " + drawn.parts.length);
+        int next = 0;
+        for (int part = 0; part < all.parts.length; part++) {
+            require(drawn.parts[part].name.equals(all.parts[part].name) && drawn.parts[part].triangleStart == next && drawn.parts[part].triangleCount >= 4, "part " + part + " has " + drawn.parts[part].triangleCount);
+            next += drawn.parts[part].triangleCount;
+            near(all.partBounds(part).minX, drawn.partBounds(part).minX, 1f, "where part " + part + " begins");
+        }
+        require(next * 3 == drawn.triangles.length && rims(drawn) == 0, "the parts are the whole model, and closed");
     }
 }

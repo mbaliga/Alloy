@@ -1,0 +1,3 @@
+<resources>
+    <bool name="look_is_light">false</bool>
+</resources>

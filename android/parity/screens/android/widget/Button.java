@@ -9,5 +9,6 @@ public class Button extends TextView {
         setMinHeight(Math.round(48 * dp));
         setPadding(Math.round(12 * dp), Math.round(10 * dp), Math.round(12 * dp), Math.round(10 * dp));
         setAllCaps(true);
+        setGravity(android.view.Gravity.CENTER);
     }
 }

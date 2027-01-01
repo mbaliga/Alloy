@@ -274,7 +274,7 @@ public final class AppImportCheck {
         Slicer.Config config = new Slicer.Config();
         mini.applyTo(config);
         config.nativeSettings.put("fill_pattern", "gyroid");
-        String warnings = "" + PreparationValidator.validate(AppFilesCheck.box20(), config, mini).warnings;
+        String warnings = PreparationValidator.validate(AppFilesCheck.box20(), config, mini).message();
         require(!warnings.contains("does not know"), warnings);
         for (String setting : EngineChoices.settings()) {
             String before = config.nativeSettings.put(setting, "swirl");
@@ -412,7 +412,7 @@ public final class AppImportCheck {
         for (Object[] item : asked) {
             Slicer.Config config = new Slicer.Config();
             read(mini, preset("process", "Mine", "0.20mm Standard @BBL A1M", Arrays.copyOfRange(item, 1, item.length))).profile.applyTo(config);
-            String warnings = "" + PreparationValidator.validate(AppFilesCheck.box20(), config, mini).warnings;
+            String warnings = PreparationValidator.validate(AppFilesCheck.box20(), config, mini).message();
             if (item[0] == null) require(!warnings.contains("cannot print"), item[1] + ": " + warnings);
             else require(warnings.contains("asks for " + item[0] + ", which this version cannot print"), item[1] + ": " + warnings);
         }

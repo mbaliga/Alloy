@@ -12,6 +12,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import java.io.File;
 import java.util.concurrent.CancellationException;
@@ -47,7 +48,9 @@ public final class SliceJobService extends Service {
     private volatile SlicerEngine engine;
     private volatile boolean cancelRequested;
     private volatile boolean watchdogTriggered;
+    /** On the clock that stands still while the phone sleeps and that nobody can set. */
     private volatile long lastProgressAt;
+    private StayAwake awake;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable watchdog = this::watchdogTick;
 
@@ -78,6 +81,7 @@ public final class SliceJobService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        awake = new StayAwake(this, "slice");
         store = new SliceJobStore(getSharedPreferences("alloy_slice_job", MODE_PRIVATE));
         engine = BuildConfig.NATIVE_ENGINE_ENABLED
                 ? new NativeSlicerEngine(getCacheDir(), BuildConfig.NATIVE_ENGINE_VERIFIED)
@@ -92,13 +96,13 @@ public final class SliceJobService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         lastStartId = startId;
-        startForegroundCompat("Alloy slice", "Preparing foreground model processing");
+        startForegroundCompat("Slicing", "Getting ready");
         if (intent == null) { stopWhenIdle(null); return START_NOT_STICKY; }
         String action = intent.getAction();
         String jobId = intent.getStringExtra(EXTRA_JOB_ID);
         if ((!ACTION_START.equals(action) && !ACTION_CANCEL.equals(action))
                 || jobId == null || !jobId.matches("[0-9a-fA-F-]{36}")) {
-            publish(jobId, SliceJobStore.State.FAILED, "Invalid slice service request", -1, "");
+            publish(jobId, SliceJobStore.State.FAILED, "This slice cannot be started. Slice again.", -1, "");
             stopWhenIdle(null);
             return START_NOT_STICKY;
         }
@@ -119,12 +123,12 @@ public final class SliceJobService extends Service {
         }
         if (ownsJob(jobId)) return START_NOT_STICKY;
         if (activeJobId != null) {
-            publish(jobId, SliceJobStore.State.FAILED, "Another slice is already running", -1, "");
+            publish(jobId, SliceJobStore.State.FAILED, "Another slice is still running.", -1, "");
             return START_NOT_STICKY;
         }
         SliceJobStore.Job checkpoint = store.load();
         if (checkpoint == null || !jobId.equals(checkpoint.jobId)) {
-            publish(jobId, SliceJobStore.State.FAILED, "Slice request checkpoint is unavailable", -1, "");
+            publish(jobId, SliceJobStore.State.FAILED, "The model for this slice is gone. Slice again.", -1, "");
             stopWhenIdle(null);
             return START_NOT_STICKY;
         }
@@ -144,7 +148,8 @@ public final class SliceJobService extends Service {
         activeJobId = jobId;
         cancelRequested = false;
         watchdogTriggered = false;
-        lastProgressAt = System.currentTimeMillis();
+        lastProgressAt = SystemClock.uptimeMillis();
+        awake.hold();
         executor.execute(() -> run(jobId));
         return START_NOT_STICKY;
     }
@@ -152,8 +157,7 @@ public final class SliceJobService extends Service {
     private void watchdogTick() {
         String jobId = activeJobId;
         if (jobId == null || store == null) return;
-        long elapsed = System.currentTimeMillis() - lastProgressAt;
-        if (hasStalled(System.currentTimeMillis(), lastProgressAt)) {
+        if (hasStalled(SystemClock.uptimeMillis(), lastProgressAt)) {
             giveUp(jobId);
             return;
         }
@@ -173,8 +177,10 @@ public final class SliceJobService extends Service {
     private void giveUp(String jobId) {
         watchdogTriggered = true;
         stopEngine();
+        // An engine that does not listen must not keep the phone on as well.
+        awake.letGo();
         SliceJobStore.Job recovered = store.recoverAfterRestart(false);
-        String detail = "Slicing stopped reporting progress; review the job and start again.";
+        String detail = "Slicing stopped without an answer. Slice again.";
         if (recovered != null && recovered.state == SliceJobStore.State.RECOVERY_REQUIRED)
             detail = recovered.detail;
         publish(jobId, SliceJobStore.State.RECOVERY_REQUIRED, detail,
@@ -206,19 +212,19 @@ public final class SliceJobService extends Service {
             SliceRequestStore.Request request = SliceRequestStore.read(filesDir, jobId);
             handler.removeCallbacks(watchdog);
             handler.postDelayed(watchdog, WATCHDOG_INTERVAL_MS);
-            publish(jobId, SliceJobStore.State.RUNNING, "Slicing in the foreground", 1, "Preparing geometry");
+            publish(jobId, SliceJobStore.State.RUNNING, "Slicing", 1, "Preparing the model");
             Slicer.Result result = engine.slice(request.model, request.config, (percent, phase) -> {
                 if (cancelRequested || Thread.currentThread().isInterrupted()) throw new CancellationException("Slice cancelled");
-                lastProgressAt = System.currentTimeMillis();
+                lastProgressAt = SystemClock.uptimeMillis();
                 store.progress(jobId, percent, phase);
                 publish(jobId, SliceJobStore.State.RUNNING, phase, percent, phase);
             });
             if (cancelRequested || Thread.currentThread().isInterrupted()) throw new CancellationException("Slice cancelled");
             File jobDir = SliceRequestStore.jobDirectory(filesDir, jobId);
-            lastProgressAt = System.currentTimeMillis();
+            lastProgressAt = SystemClock.uptimeMillis();
             publish(jobId, SliceJobStore.State.RUNNING, "Checking and saving the file", 99, "Checking the file");
             SliceResultStore.write(jobDir, result);
-            lastProgressAt = System.currentTimeMillis();
+            lastProgressAt = SystemClock.uptimeMillis();
             PrinterTransport.Artifact artifact = ArtifactStore.stage(filesDir, request.model, result, request.config,
                     request.displayName + "-foreground", null);
             store.complete(jobId, artifact, "Slice complete");
@@ -229,7 +235,7 @@ public final class SliceJobService extends Service {
                 if (recovered == null || recovered.state != SliceJobStore.State.RECOVERY_REQUIRED)
                     recovered = store.recoverAfterRestart(false);
                 publish(jobId, SliceJobStore.State.RECOVERY_REQUIRED,
-                        recovered == null ? "Slicing stopped reporting progress; review the job and start again." : recovered.detail,
+                        recovered == null ? "Slicing stopped without an answer. Slice again." : recovered.detail,
                         recovered == null ? -1 : recovered.progress, "Recovery review");
             } else {
                 store.cancel(jobId, "Slice cancelled");
@@ -242,6 +248,7 @@ public final class SliceJobService extends Service {
             handler.removeCallbacks(watchdog);
             worker = null;
             if (jobId.equals(activeJobId)) activeJobId = null;
+            awake.letGo();
             stopWhenIdle(jobId);
         }
     }
@@ -272,7 +279,7 @@ public final class SliceJobService extends Service {
     private Notification notification(String title, String detail) {
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this);
-        return builder.setSmallIcon(android.R.drawable.ic_menu_manage).setContentTitle(title)
+        return builder.setSmallIcon(R.drawable.ic_slice).setContentTitle(title)
                 .setContentText(detail).setContentIntent(openAlloy()).setOngoing(true).setOnlyAlertOnce(true).build();
     }
 
@@ -284,7 +291,7 @@ public final class SliceJobService extends Service {
         if (notice == null || manager == null || MainActivity.onScreen) return;
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, RESULT_CHANNEL_ID) : new Notification.Builder(this);
-        manager.notify(RESULT_NOTIFICATION_ID, builder.setSmallIcon(android.R.drawable.ic_menu_manage).setContentTitle(notice.title)
+        manager.notify(RESULT_NOTIFICATION_ID, builder.setSmallIcon(R.drawable.ic_slice).setContentTitle(notice.title)
                 .setContentText(notice.text).setStyle(new Notification.BigTextStyle().bigText(notice.text))
                 .setContentIntent(openAlloy()).setAutoCancel(true).build());
     }
@@ -298,7 +305,7 @@ public final class SliceJobService extends Service {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (manager == null) return;
-        manager.createNotificationChannel(new NotificationChannel(CHANNEL_ID, "Slice jobs", NotificationManager.IMPORTANCE_LOW));
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL_ID, "Slicing", NotificationManager.IMPORTANCE_LOW));
         manager.createNotificationChannel(new NotificationChannel(RESULT_CHANNEL_ID, "Finished slices", NotificationManager.IMPORTANCE_DEFAULT));
     }
 
@@ -313,6 +320,7 @@ public final class SliceJobService extends Service {
             activeJobId = null;
         }
         if (executor != null) executor.shutdownNow();
+        awake.letGo();
         super.onDestroy();
     }
 }

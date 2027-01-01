@@ -67,9 +67,9 @@ public final class BambuHandyHandoffTest {
     @Test public void externalPackageHandoffRequiresEveryReadinessDimension() {
         Assert.assertNull(BambuHandyHandoff.validationBlockReason(true, true, true, true));
         Assert.assertTrue(BambuHandyHandoff.validationBlockReason(false, true, true, true)
-                .contains("structural"));
+                .contains("safety checks"));
         Assert.assertTrue(BambuHandyHandoff.validationBlockReason(true, false, true, true)
-                .contains("parity"));
+                .contains("engine"));
         Assert.assertTrue(BambuHandyHandoff.validationBlockReason(true, true, false, true)
                 .contains("profile"));
         Assert.assertTrue(BambuHandyHandoff.validationBlockReason(true, true, true, false)

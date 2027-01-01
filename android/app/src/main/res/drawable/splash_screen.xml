@@ -1,7 +1,10 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@color/splash_black" />
+    <item android:drawable="@color/look_ground" />
+    <item android:gravity="center" android:width="168dp" android:height="168dp">
+        <shape android:shape="oval"><solid android:color="@color/splash_black" /></shape>
+    </item>
     <item android:drawable="@drawable/alloy_logo"
         android:gravity="center"
-        android:width="220dp"
-        android:height="220dp" />
+        android:width="116dp"
+        android:height="116dp" />
 </layer-list>

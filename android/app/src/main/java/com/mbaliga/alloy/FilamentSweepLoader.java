@@ -4,13 +4,11 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
-import android.os.SystemClock;
 import android.view.View;
 
 import java.util.ArrayList;
@@ -22,29 +20,20 @@ import java.util.List;
  * it is not a fake completion animation.
  */
 public final class FilamentSweepLoader extends View {
-    private static final int BACKGROUND = Color.rgb(5, 8, 8);
-    private static final int COPY = Color.rgb(221, 224, 220);
-    private static final int MUTED = Color.rgb(146, 153, 148);
-    private static final int RAIL = Color.rgb(68, 72, 70);
-    private static final String[] WAITING_COPY = {
-            "Tinkering with the toolpath",
-            "Checking every layer",
-            "Noodling the travel moves",
-            "Making room for a clean first layer"
-    };
-
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Bitmap hothead;
     private final Rect source = new Rect();
     private final RectF rail = new RectF();
     private final RectF filament = new RectF();
     private final RectF hotheadBounds = new RectF();
+    private final Look look;
     private int progress;
-    private String phase = "Preparing slice";
+    private String phase = "Getting ready";
 
     public FilamentSweepLoader(Context context) {
         super(context);
-        setBackgroundColor(BACKGROUND);
+        look = new Look(context);
+        setBackgroundColor(look.ground);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         hothead = BitmapFactory.decodeResource(getResources(), R.drawable.alloy_hothead_extruding);
         if (hothead != null) source.set(0, 0, hothead.getWidth(), hothead.getHeight());
@@ -55,7 +44,7 @@ public final class FilamentSweepLoader extends View {
     public void setProgress(int percent, String nextPhase) {
         progress = Math.max(0, Math.min(100, percent));
         if (nextPhase != null && nextPhase.trim().length() > 0) phase = nextPhase.trim();
-        setContentDescription("Slicing model: " + progress + " percent. " + phase);
+        setContentDescription("Slicing, " + progress + " percent. " + phase);
         invalidate();
     }
 
@@ -80,20 +69,15 @@ public final class FilamentSweepLoader extends View {
         float railTop = height - 86f * density;
         rail.set(side, railTop, width - side, railTop + railHeight);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(RAIL);
+        paint.setColor(look.control);
         canvas.drawRoundRect(rail, railHeight / 2f, railHeight / 2f, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1f, density));
-        paint.setColor(Color.rgb(132, 138, 134));
-        canvas.drawRoundRect(rail, railHeight / 2f, railHeight / 2f, paint);
-
         float nozzleX = sweepCenter(rail.left, rail.right, progress);
         float headLeft = headLeftForCenter(nozzleX, hotheadSize);
         if (progress > 0) {
             filament.set(rail.left, rail.top, nozzleX, rail.bottom);
             paint.setStyle(Paint.Style.FILL);
             paint.setShader(new LinearGradient(filament.left, filament.top, filament.right, filament.top,
-                    new int[]{Color.rgb(154, 81, 20), Color.rgb(255, 150, 42), Color.rgb(255, 104, 20)},
+                    new int[]{look.accent, look.accent},
                     null, Shader.TileMode.CLAMP));
             canvas.drawRoundRect(filament, railHeight / 2f, railHeight / 2f, paint);
             paint.setShader(null);
@@ -109,11 +93,13 @@ public final class FilamentSweepLoader extends View {
 
         paint.setTextAlign(Paint.Align.CENTER);
         paint.setTypeface(android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL));
-        paint.setTextSize(22f * density);
-        paint.setColor(COPY);
+        // As large as the phone's letters are, as far as the page has room for them.
+        float letters = getResources().getDisplayMetrics().scaledDensity;
+        paint.setTextSize(Math.min(22f * letters, width / 12f));
+        paint.setColor(look.ink);
         float centerX = width / 2f;
         float copyCenterY = height * 0.47f;
-        List<String> copyLines = wrapCopy(waitingCopy(), paint, Math.max(1f, width - 32f * density));
+        List<String> copyLines = wrapCopy(phase, paint, Math.max(1f, width - 32f * density));
         Paint.FontMetrics metrics = paint.getFontMetrics();
         float lineHeight = (metrics.descent - metrics.ascent) * 1.08f;
         // On a phone held sideways the words stand higher, clear of the hothead that passes under them.
@@ -123,15 +109,11 @@ public final class FilamentSweepLoader extends View {
         for (int i = 0; i < copyLines.size(); i++) {
             canvas.drawText(copyLines.get(i), centerX, firstBaseline + i * lineHeight, paint);
         }
-        paint.setTextSize(13f * density);
-        paint.setColor(MUTED);
-        String statusCopy = fitCopy(phase + "  ·  " + progress + "%", paint, width - 32f * density);
-        float statusBaseline = copyCenterY + copyLines.size() * lineHeight * 0.5f + 20f * density;
+        paint.setTextSize(Math.min(15f * letters, width / 16f));
+        paint.setColor(look.dim);
+        String statusCopy = progress + "%";
+        float statusBaseline = copyCenterY + copyLines.size() * lineHeight * 0.5f + 22f * letters;
         canvas.drawText(statusCopy, centerX, statusBaseline, paint);
-        if (progress == 0) {
-            long cycleMs = 6_000L;
-            postInvalidateDelayed(cycleMs - (SystemClock.uptimeMillis() % cycleMs));
-        }
     }
 
     static float sweepCenter(float railLeft, float railRight, int percent) {
@@ -168,11 +150,5 @@ public final class FilamentSweepLoader extends View {
         }
         if (!fitted.equals(value) && fitted.length() > 1) fitted = fitted.substring(0, fitted.length() - 1) + "…";
         return fitted;
-    }
-
-    private String waitingCopy() {
-        if (progress >= 90) return "Putting the finishing touches on the toolpath";
-        if (progress > 0) return WAITING_COPY[Math.min(WAITING_COPY.length - 1, progress / 25)];
-        return WAITING_COPY[(int) ((SystemClock.uptimeMillis() / 6_000L) % WAITING_COPY.length)];
     }
 }

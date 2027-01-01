@@ -17,7 +17,7 @@ ApplicationWindow {
         Label {
             anchors.centerIn: parent
             text: tabs.currentIndex === 0 ? qsTr("Models")
-                : tabs.currentIndex === 1 ? qsTr("Plate (A1 Mini 180 mm)")
+                : tabs.currentIndex === 1 ? qsTr("Plate of the %1").arg(backend.printerName)
                 : tabs.currentIndex === 2 ? qsTr("G-code check") : qsTr("About")
             font.bold: true
             Accessible.role: Accessible.Heading

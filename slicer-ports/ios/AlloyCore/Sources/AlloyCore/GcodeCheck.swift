@@ -2,7 +2,7 @@
 // What the G-code screen shows for the file that was picked last: a verdict, or why the file could not be read.
 import Foundation
 
-public struct GcodeCheck: Equatable {
+public struct GcodeCheck: Equatable, Sendable {
     public let name: String
     public let report: GcodeSafetyReport?
     /// Why there is no verdict. Shown on the G-code screen, where the file was picked.

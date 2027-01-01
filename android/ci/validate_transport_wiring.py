@@ -64,7 +64,7 @@ def main() -> None:
         "stopPayload",
         "readStatus",
         "STATUS_TIMEOUT_MS",
-        "Telemetry · state",
+        "The printer says ",
         "telemetrySummary",
         "mc_percent",
         "nozzle_temper",
@@ -110,8 +110,8 @@ def main() -> None:
     require(manifest, 'android:allowBackup="false"', manifest_path)
     for token in ("cancelPrint()", "pausePrint()", "resumePrint()", "Cancel print", "Pause print", "Resume print", "activePrinterTarget", "printerBusy",
                   "PrinterJobService.startUpload", "PrinterJobService.startPrint", "PrinterJobService.pausePrint", "PrinterJobService.resumePrint", "PrinterJobService.cancelPrint",
-                  "refreshPrinterStatus", "Refresh telemetry", "readStatus", "STATUS_UNCONFIRMED",
-                  "activePrinterTarget = null", "Upload controlled pilot package?", "A1MiniNoSupportPilot.evaluate",
+                  "refreshPrinterStatus", "Read the status", "readStatus", "STATUS_UNCONFIRMED",
+                  "activePrinterTarget = null", "Send the pilot print?", "A1MiniNoSupportPilot.evaluate",
                   "printerBusy = false"):
         require(activity, token, activity_path)
     for token in (

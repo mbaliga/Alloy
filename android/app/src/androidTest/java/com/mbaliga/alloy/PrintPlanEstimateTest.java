@@ -16,9 +16,9 @@ public final class PrintPlanEstimateTest {
                 "native", false, 120f, Slicer.Result.PRINT_TIME_SOURCE_ESTIMATED, 0f);
         PrintPlanEstimate estimate = PrintPlanEstimate.from(slice, config);
         Assert.assertEquals(3.03f, estimate.approximateReportedFilamentGrams, 0.02f);
-        Assert.assertEquals("MODEL TOOLPATH FILAMENT", estimate.filamentScope);
-        Assert.assertEquals("0 g  ·  supports are off for this recipe.", estimate.supportMaterial);
-        Assert.assertEquals("2m 00s  ·  slicer estimate; actual time may vary", estimate.time);
+        Assert.assertEquals("FILAMENT", estimate.filamentScope);
+        Assert.assertEquals("Off", estimate.supportMaterial);
+        Assert.assertEquals("2m 00s  ·  an estimate", estimate.time);
     }
 
     @Test public void modelTimeSourceIsVisibleWithoutClaimingPrinterVerification() {
@@ -26,7 +26,7 @@ public final class PrintPlanEstimateTest {
         Slicer.Result slice = new Slicer.Result("", new ArrayList<>(), 100f, 0,
                 "native", false, 3720f, Slicer.Result.PRINT_TIME_SOURCE_MODEL, 12f);
         PrintPlanEstimate estimate = PrintPlanEstimate.from(slice, config);
-        Assert.assertEquals("1h 02m  ·  model time from file; actual time may vary", estimate.time);
+        Assert.assertEquals("1h 02m  ·  an estimate, without heating up", estimate.time);
     }
 
     @Test public void unsupportedSeparateConsumablesRemainExplicitlyUnavailable() {
@@ -37,11 +37,11 @@ public final class PrintPlanEstimateTest {
                 "native", false, -1f, -1f);
         PrintPlanEstimate estimate = PrintPlanEstimate.from(slice, config);
         Assert.assertEquals(0f, estimate.approximateReportedFilamentGrams, 0f);
-        Assert.assertTrue(estimate.supportMaterial.contains("Not reported separately"));
-        Assert.assertEquals("ENGINE FILAMENT TOTAL", estimate.filamentScope);
-        Assert.assertTrue(estimate.primePurgeCleaning.startsWith("Not included in this estimate"));
-        Assert.assertTrue(estimate.primePurgeCleaning.contains("Startup priming, purge and cleaning waste"));
-        Assert.assertEquals("No time estimate reported", estimate.time);
+        Assert.assertTrue(estimate.supportMaterial.equals("Part of the filament above"));
+        Assert.assertEquals("FILAMENT, WITH SUPPORTS", estimate.filamentScope);
+        Assert.assertTrue(estimate.primePurgeCleaning.startsWith("Not counted"));
+        Assert.assertTrue(estimate.primePurgeCleaning.contains("at the start and for cleaning"));
+        Assert.assertEquals("Time not known", estimate.time);
     }
 
     @Test public void reportedSupportAndPreLayerExtrusionAreSeparatedFromEngineTotal() {
@@ -58,8 +58,8 @@ public final class PrintPlanEstimateTest {
         Assert.assertEquals(100f, estimate.reportedFilamentMm, 0f);
         Assert.assertTrue(estimate.supportMaterial.startsWith("20.0 mm"));
         Assert.assertTrue(estimate.supportMaterial.contains("about"));
-        Assert.assertTrue(estimate.primePurgeCleaning.startsWith("3.0 mm pre-layer positive-E"));
-        Assert.assertTrue(estimate.primePurgeCleaning.contains("outside this G-code are not included"));
+        Assert.assertTrue(estimate.primePurgeCleaning.startsWith("3.0 mm"));
+        Assert.assertTrue(estimate.primePurgeCleaning.contains("comes on top"));
     }
 
     @Test public void emittedSupportMovesOverrideARecipeThatClaimsSupportsAreOff() {
@@ -72,6 +72,6 @@ public final class PrintPlanEstimateTest {
         PrintPlanEstimate estimate = PrintPlanEstimate.from(slice, config);
 
         Assert.assertTrue(estimate.supportMaterial.startsWith("20.0 mm"));
-        Assert.assertEquals("ENGINE FILAMENT TOTAL", estimate.filamentScope);
+        Assert.assertEquals("FILAMENT, WITH SUPPORTS", estimate.filamentScope);
     }
 }

@@ -526,8 +526,10 @@ public final class ModelWorkbench {
 
     private static void addSphere(ArrayList<Float> v, ArrayList<Integer> t,
                                   float rx, float ry, float rz, int segments, int rings) {
+        // The poles are one point each: a ring of points in one place makes triangles without a surface.
+        int bottom = vertex(v, 0f, 0f, 0f), top = vertex(v, 0f, 0f, 2f * rz);
         int[][] grid = new int[rings + 1][segments];
-        for (int ring = 0; ring <= rings; ring++) {
+        for (int ring = 1; ring < rings; ring++) {
             double latitude = -Math.PI / 2d + Math.PI * ring / rings;
             float z = (float) Math.sin(latitude) * rz;
             float radius = (float) Math.cos(latitude);
@@ -537,11 +539,12 @@ public final class ModelWorkbench {
                         (float) Math.sin(longitude) * radius * ry, z + rz);
             }
         }
-        for (int ring = 0; ring < rings; ring++) {
-            for (int segment = 0; segment < segments; segment++) {
-                int next = (segment + 1) % segments;
+        for (int segment = 0; segment < segments; segment++) {
+            int next = (segment + 1) % segments;
+            triangle(t, bottom, grid[1][next], grid[1][segment]);
+            for (int ring = 1; ring < rings - 1; ring++)
                 quad(t, grid[ring][segment], grid[ring][next], grid[ring + 1][next], grid[ring + 1][segment]);
-            }
+            triangle(t, grid[rings - 1][segment], grid[rings - 1][next], top);
         }
     }
 }

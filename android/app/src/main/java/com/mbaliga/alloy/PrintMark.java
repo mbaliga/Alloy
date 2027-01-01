@@ -9,7 +9,7 @@ import java.util.Locale;
 final class PrintMark {
     static final String RESULT = "Not for printing";
     static final String TITLE = "This file is not for printing";
-    static final String MESSAGE = "Alloy's engine has not passed its print checks yet, so the file can fail or damage a printer. Save it only to look at it.";
+    static final String MESSAGE = "Alloy's slicing engine is not approved for printing yet. A file like this can fail or damage a printer, so save it only to look at it.";
     static final String SAVED = "Saved to look at. Not for printing.";
     private static final String NAME_MARK = " NOT FOR PRINTING";
 

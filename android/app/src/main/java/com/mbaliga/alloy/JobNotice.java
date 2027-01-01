@@ -11,7 +11,7 @@ final class JobNotice {
     static JobNotice of(String state, String detail, boolean batch) {
         String job = batch ? "Plates" : "Slice", why = reason(detail);
         if ("COMPLETED".equals(state)) return new JobNotice(job + " ready", batch && why.length() > 0 ? why : "Open Alloy to look at the layers.");
-        if ("FAILED".equals(state)) return new JobNotice(batch ? "Plates could not be sliced" : "Slice failed", why.length() > 0 ? why : "Open Alloy and slice again.");
+        if ("FAILED".equals(state)) return new JobNotice(batch ? "Plates could not be sliced" : "The model was not sliced", why.length() > 0 ? why : "Open Alloy and slice again.");
         if ("RECOVERY_REQUIRED".equals(state)) return new JobNotice(job + " stopped", why.length() > 0 ? why : "Open Alloy and slice again.");
         return null;
     }
@@ -19,7 +19,7 @@ final class JobNotice {
     /** What stands on screen until the next slice or a change to the model. */
     static String onScreen(String detail, boolean batch) {
         String why = reason(detail);
-        return (batch ? "Prepare  ·  batch slice failed" : "Prepare  ·  slice failed") + (why.length() == 0 ? "" : ": " + why);
+        return (batch ? "The plates were not sliced" : "Not sliced") + (why.length() == 0 ? "" : ": " + why);
     }
 
     /** Where a job with the printer stands, in words. */
@@ -52,12 +52,12 @@ final class JobNotice {
     /** The notification of a slice while it runs and at the moment it ends. */
     static String slicing(String state, boolean batch) {
         if ("RUNNING".equals(state) || "QUEUED".equals(state)) return batch ? "Slicing plates" : "Slicing model";
-        if ("CANCELLED".equals(state)) return "Slicing cancelled";
+        if ("CANCELLED".equals(state)) return "Slicing stopped";
         JobNotice end = of(state, "", batch);
         return end == null ? "Slicing" : end.title;
     }
 
     private static String reason(String detail) {
-        return detail == null ? "" : detail.trim().replaceFirst("^(?:Batch slice|Slice) failed: ", "");
+        return detail == null ? "" : detail.trim().replaceFirst("^(?:(?:Batch slice|Slice) failed|The plates could not be sliced): ", "");
     }
 }

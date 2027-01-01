@@ -11,6 +11,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.TextView;
 
 import java.io.File;
 import java.lang.reflect.Field;
@@ -22,13 +23,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
 
-/** Closes the app and opens it again, on its own and with a file from another app. parity/test_screens.py runs it: StartCheck folder assets. */
+/** Closes the app and opens it again, on its own and with a file from another app. parity/test_screens.py runs it: StartCheck folder assets res. */
 public final class StartCheck {
     private static MainActivity activity;
     private static File folder;
 
     public static void main(String[] args) throws Exception {
         Context.assets = new File(args[1]);
+        Resources.res = new File(args[2]);
         Resources.widthDp = 411;
         Resources.heightDp = 891;
         try {
@@ -95,7 +97,7 @@ public final class StartCheck {
         start(null);
         put("block.stl", 20);
         start(new Intent(Intent.ACTION_VIEW, file("cube.stl", 10)));
-        press("Use a new plate");
+        press("Put it on a new plate");
         same("[block.stl][cube.stl]", names(), "a new plate for a shared file");
     }
 
@@ -138,11 +140,8 @@ public final class StartCheck {
         try {
             start(new Intent(Intent.ACTION_VIEW, file("cube.stl", 10)));
             same(true, get("slicing"), "the slice goes on without its screen");
-            for (Dialog dialog : new ArrayList<>(Dialog.OPENED)) if (dialog instanceof AlertDialog)
-                for (int which = -3; which < 0; which++) {
-                    Button button = ((AlertDialog) dialog).getButton(which);
-                    if (button != null && dialog.isShowing() && button.getText().toString().equals("Use a new plate")) button.performClick();
-                }
+            View choice = find("Put it on a new plate");
+            if (choice != null) choice.performClick();
             settle();
             same("[block.stl]", names(), "the plate that is being sliced");
         } finally {
@@ -153,16 +152,34 @@ public final class StartCheck {
     // ---- help
 
     private static void press(String text) throws Exception {
-        for (Dialog dialog : new ArrayList<>(Dialog.OPENED)) if (dialog instanceof AlertDialog && dialog.isShowing())
-            for (int which = -3; which < 0; which++) {
+        View found = find(text);
+        if (found == null) throw new AssertionError("nobody asked: " + text);
+        found.performClick();
+        settle();
+    }
+
+    /** A button or a row of an open window by its words, or null. */
+    static View find(String text) {
+        for (Dialog dialog : new ArrayList<>(Dialog.OPENED)) if (dialog.isShowing()) {
+            for (int which = -3; which < 0 && dialog instanceof AlertDialog; which++) {
                 Button button = ((AlertDialog) dialog).getButton(which);
-                if (button != null && button.getText().toString().equals(text)) {
-                    button.performClick();
-                    settle();
-                    return;
-                }
+                if (button != null && button.getText().toString().equals(text)) return button;
             }
-        throw new AssertionError("nobody asked: " + text);
+            View found = find(dialog.content(), text);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    static View find(View view, String text) {
+        if (view == null) return null;
+        String said = view.getContentDescription() != null ? view.getContentDescription().toString() : view instanceof TextView ? ((TextView) view).getText().toString() : "";
+        if (view.hasOnClickListeners() && (said.equals(text) || said.startsWith(text + "."))) return view;
+        if (view instanceof ViewGroup) for (int index = 0; index < ((ViewGroup) view).getChildCount(); index++) {
+            View found = find(((ViewGroup) view).getChildAt(index), text);
+            if (found != null) return found;
+        }
+        return null;
     }
 
     private static List<PlateStore.Plate> plates() throws Exception { return ((PlateStore) get("plateStore")).plates(); }

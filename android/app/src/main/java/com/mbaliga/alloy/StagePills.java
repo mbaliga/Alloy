@@ -102,33 +102,4 @@ final class StagePills extends HorizontalScrollView {
     private static boolean meet(int[] one, int[] other, int gap) {
         return one[0] < other[2] + gap && other[0] < one[2] + gap && one[1] < other[3] + gap && other[1] < one[3] + gap;
     }
-
-    /**
-     * Hides what only decorates a stage wherever it would cover something else. What comes first stays.
-     *
-     * @param marks what stands along the edges
-     * @param names what stands around the model, which needs a tall stage
-     */
-    static void keepClear(FrameLayout stage, View[] controls, View[] marks, View... names) {
-        View[] decoration = java.util.Arrays.copyOf(marks, marks.length + names.length);
-        System.arraycopy(names, 0, decoration, marks.length, names.length);
-        int gap = Math.round(2 * stage.getResources().getDisplayMetrics().density);
-        stage.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            int width = right - left, height = bottom - top;
-            int[][] taken = new int[controls.length + decoration.length][];
-            int count = 0;
-            for (View control : controls) if (control.getVisibility() == View.VISIBLE) taken[count++] = placeOf(control, control.getLayoutParams(), width, height);
-            boolean tall = ScreenLayout.roomForNames(Math.round(height / stage.getResources().getDisplayMetrics().density));
-            for (int index = 0; index < decoration.length; index++) {
-                View each = decoration[index];
-                int[] place = placeOf(each, each.getLayoutParams(), width, height);
-                boolean clear = (index < marks.length || tall) && place[0] >= 0 && place[1] >= 0 && place[2] <= width && place[3] <= height;
-                for (int other = 0; clear && other < count; other++) clear = !meet(place, taken[other], gap);
-                if (clear) taken[count++] = place;
-                // Hidden, not gone, so that it keeps its size and can come back.
-                int next = clear ? View.VISIBLE : View.INVISIBLE;
-                if (each.getVisibility() != next) each.setVisibility(next);
-            }
-        });
-    }
 }

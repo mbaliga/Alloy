@@ -14,8 +14,9 @@ Nothing below has been run on a device or in the Lomiri emulator. Tick only what
       file sources, note which apps you have installed; the fallback path field should NOT appear on device.
 - [ ] A binary STL and an ASCII STL import; dimensions match your CAD to 0.1 mm.
 - [ ] A file over 200 MB is refused with a message, no crash (memory behaviour on a phone is unknown).
-- [ ] Two or three parts arranged on the 180 mm plate; rotated parts show a dashed outline and "(90 deg)".
-- [ ] A part taller than 180 mm is reported on the Plate tab.
+- [ ] Two or three parts arranged on the plate of the A1 mini, and of the A1 and P1S after choosing them (nothing in the front left corner of the P1S); rotated parts show a dashed outline and "(90 deg)".
+- [ ] A part taller than the chosen printer is reported on the Plate tab.
+- [ ] A large STL does not stall the screen (it is read on a worker thread), and a spinner shows meanwhile.
 - [ ] Remove button updates the Plate tab.
 - [ ] Touch targets (Remove, tab buttons) are comfortable; text is legible in your system theme (light and dark).
 

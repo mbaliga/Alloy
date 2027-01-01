@@ -1,7 +1,6 @@
 package com.mbaliga.alloy;
 
 import android.content.Context;
-import android.graphics.Color;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -12,8 +11,8 @@ import android.widget.TextView;
  * the rendering implementation.
  */
 public final class ViewportView extends FrameLayout {
-    /** Maximum mesh triangles the phone renderer submits in one frame. */
-    public static final int MAX_DRAW_TRIANGLES = 120_000;
+    /** The most triangles one picture is made of; a larger model is drawn with points joined, see {@link DrawnMesh}. */
+    public static final int MAX_DRAW_TRIANGLES = 200_000;
 
     public interface PartSelectionListener {
         void onPartSelected(int part);
@@ -32,17 +31,18 @@ public final class ViewportView extends FrameLayout {
 
     public ViewportView(Context context) {
         super(context);
-        setBackgroundColor(android.graphics.Color.rgb(250, 249, 246));
+        Look look = new Look(context);
+        setBackgroundColor(look.ground);
         setClipChildren(true);
         surface = new GlesViewportSurface(context, MAX_DRAW_TRIANGLES);
         addView(surface, new FrameLayout.LayoutParams(-1, -1));
         emptyHint = new TextView(context);
-        emptyHint.setText("Import a model to begin  ·  " + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED));
-        emptyHint.setTextColor(Color.rgb(88, 82, 73));
-        emptyHint.setTextSize(16f);
+        emptyHint.setText("Add a model to begin  ·  " + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED));
+        emptyHint.setTextColor(look.dim);
+        emptyHint.setTextSize(15f);
         emptyHint.setGravity(android.view.Gravity.CENTER);
-        emptyHint.setPadding(24, 18, 24, 18);
-        emptyHint.setContentDescription("Import a model to begin  ·  " + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED));
+        emptyHint.setPadding(look.dp(24), look.dp(18), look.dp(24), look.dp(18));
+        emptyHint.setContentDescription("Add a model to begin  ·  " + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED));
         addView(emptyHint, new FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER));
         describe();
     }

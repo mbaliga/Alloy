@@ -46,7 +46,7 @@ public final class BatchSliceJobStore {
     public synchronized Job markRunning(String jobId) {
         Job current = require(jobId);
         Job next = copy(current, State.RUNNING, current.completedPlates, current.progress,
-                "Slicing plates in the foreground", current.phase);
+                "Slicing plates", current.phase);
         write(next);
         return next;
     }
@@ -98,7 +98,7 @@ public final class BatchSliceJobStore {
         if (current == null || serviceOwnsJob
                 || (current.state != State.QUEUED && current.state != State.RUNNING)) return current;
         Job next = copy(current, State.RECOVERY_REQUIRED, current.completedPlates, current.progress,
-                "Alloy restarted before all plates completed; review and start the batch again.",
+                "The phone closed Alloy before all plates were done. Start again.",
                 "Recovery review");
         write(next);
         return next;
@@ -127,7 +127,7 @@ public final class BatchSliceJobStore {
             long now = Math.max(1L, System.currentTimeMillis());
             return new Job("00000000-0000-0000-0000-000000000000", State.RECOVERY_REQUIRED,
                     "Unreadable batch", 0, 0, 0,
-                    "The batch checkpoint is unreadable; start a new batch or clear it.",
+                    "The last plates cannot be read. Slice them again.",
                     "Recovery review", now, now);
         }
     }

@@ -54,7 +54,7 @@ Page {
             Layout.leftMargin: 8; Layout.rightMargin: 8
             wrapMode: Text.WordWrap
             font.pixelSize: 11
-            text: qsTr("Checks the A1 Mini 180 mm volume: homing, heaters off, every move and arc inside the plate. A pass is not a print qualification.")
+            text: qsTr("Checks the file for the %1, which is chosen on the Plate tab: homing, heaters off, every move and arc inside the plate. A pass is not a print qualification.").arg(backend.printerName)
         }
     }
 }

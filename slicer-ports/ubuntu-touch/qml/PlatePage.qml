@@ -17,6 +17,15 @@ Page {
             width: parent.width
             spacing: 8
             HonestyBanner { Layout.fillWidth: true }
+            ComboBox {
+                objectName: "printerChoice"
+                Layout.fillWidth: true
+                Layout.leftMargin: 8; Layout.rightMargin: 8
+                model: backend.printers
+                currentIndex: backend.printer
+                onActivated: backend.choosePrinter(index)
+                Accessible.name: qsTr("Printer")
+            }
             Label {
                 objectName: "plateError"
                 visible: backend.plateError.length > 0
@@ -34,6 +43,8 @@ Page {
                 Layout.margins: 8
                 Accessible.name: qsTr("Plate preview: %1 part(s) on the build plate").arg(backend.placements.length)
                 property var parts: backend.placements
+                property real bedX: backend.bedX
+                onBedXChanged: requestPaint()
                 onPartsChanged: requestPaint()
                 onWidthChanged: requestPaint()
                 onHeightChanged: requestPaint()

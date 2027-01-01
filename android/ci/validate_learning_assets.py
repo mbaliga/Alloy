@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "app/src/main/assets/learn/catalog-v1.json"
 MANIFEST = ROOT / "docs/LEARNING_ASSET_MANIFEST.md"
-ASSET_RE = re.compile(r"learn/[a-z0-9][a-z0-9-]{0,63}\.(?:png|jpe?g)\Z")
+ASSET_RE = re.compile(r"learn/[a-z0-9][a-z0-9-]{0,63}\.webp\Z")
 SECTION_RE = re.compile(r"^## `(?P<path>learn/[^`]+)`\s*$", re.MULTILINE)
 HASH_RE = re.compile(r"^- \*\*SHA-256:\*\* `(?P<sha>[0-9a-f]{64})`\s*$", re.MULTILINE)
 
@@ -94,10 +94,8 @@ def main() -> None:
         actual_hash = hashlib.sha256(data).hexdigest()
         if actual_hash != expected_hash:
             fail(f"SHA-256 mismatch for {relative}: expected {expected_hash}, got {actual_hash}")
-        if relative.endswith(".png") and not data.startswith(b"\x89PNG\r\n\x1a\n"):
-            fail(f"file extension does not match PNG data: {relative}")
-        if relative.endswith((".jpg", ".jpeg")) and not data.startswith(b"\xff\xd8\xff"):
-            fail(f"file extension does not match JPEG data: {relative}")
+        if data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+            fail(f"file extension does not match WebP data: {relative}")
 
     print(f"validated {len(referenced)} offline learning illustrations and manifest hashes")
 

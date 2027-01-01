@@ -52,10 +52,8 @@ public final class PrinterReadiness {
         }
 
         public String summary() {
-            return canSend()
-                    ? "READY · all physical-print gates passed"
-                    : "BLOCKED · " + (checks.size() - passedCount()) + " gate"
-                            + (checks.size() - passedCount() == 1 ? "" : "s") + " need review";
+            int open = checks.size() - passedCount();
+            return open == 0 ? "Everything is ready. You can send." : "Not ready to send. " + (open == 1 ? "One thing is" : open + " things are") + " missing.";
         }
     }
 
@@ -119,27 +117,27 @@ public final class PrinterReadiness {
                                                        boolean certificatePinned,
                                                        boolean recoveryClear) {
         ArrayList<Check> checks = new ArrayList<>();
-        add(checks, "Physical pilot build", pilotBuild,
-                pilotBuild ? "CI-debug acceptance build; never a production release"
-                        : "This APK is not compiled for the controlled pilot");
-        add(checks, "Native engine", nativeEngineIncluded,
-                nativeEngineIncluded ? "Included for controlled pilot evidence only" : "Not included in this APK");
+        add(checks, "Pilot version", pilotBuild,
+                pilotBuild ? "Made for the controlled pilot only"
+                        : "This version is not made for the pilot");
+        add(checks, "Slicing engine", nativeEngineIncluded,
+                nativeEngineIncluded ? "Here, for the pilot only" : "The full engine is not in this version");
         boolean scoped = scope != null && scope.allowed;
-        add(checks, "Pilot scope", scoped,
-                scope == null ? "Reopen an eligible bundled fixture" : scope.detail);
+        add(checks, "Pilot job", scoped,
+                scope == null ? "Open one of the pilot models from the Library" : scope.detail);
         add(checks, "Supports", scoped,
-                scoped ? "Disabled by the controlled pilot recipe" : "Pilot jobs cannot include supports");
-        add(checks, "Printer package", artifactReady, artifactReady
-                ? "Structurally validated pilot .gcode.3mf is staged"
-                : "Slice and stage the controlled pilot package first");
-        add(checks, "Printer pairing", printerPaired, printerPaired
-                ? "Target credentials are present" : "Pair an A1 Mini before sending");
-        add(checks, "Printer model", a1MiniModelConfirmed, a1MiniModelConfirmed
-                ? "A1 Mini confirmed" : "Confirm the discovered model is N1 (A1 Mini)");
-        add(checks, "Certificate pin", certificatePinned, certificatePinned
-                ? "Leaf SHA-256 pin configured" : "Read and save the printer's leaf SHA-256 fingerprint");
-        add(checks, "Recovery lock", recoveryClear, recoveryClear
-                ? "No unconfirmed printer transaction" : "Review the unconfirmed transaction before sending again");
+                scoped ? "Off, as the pilot needs" : "Turn supports off for the pilot");
+        add(checks, "Sliced file", artifactReady, artifactReady
+                ? "Checked and ready"
+                : "Slice the pilot model first");
+        add(checks, "Printer", printerPaired, printerPaired
+                ? "Connected" : "Connect an A1 mini");
+        add(checks, "Model of the printer", a1MiniModelConfirmed, a1MiniModelConfirmed
+                ? "A1 mini" : "Its model code has to be N1, the A1 mini");
+        add(checks, "Certificate", certificatePinned, certificatePinned
+                ? "Saved on this phone" : "Read and save the printer's fingerprint");
+        add(checks, "Last job", recoveryClear, recoveryClear
+                ? "Nothing left open" : "Look at the last job first: the printer never said how it ended");
         return new Report(checks);
     }
 
@@ -158,39 +156,39 @@ public final class PrinterReadiness {
                                            String supportParityDetail,
                                            boolean includeSupportParityCheck) {
         ArrayList<Check> checks = new ArrayList<>();
-        add(checks, "Native engine", nativeEngineIncluded && nativeEngineVerified,
+        add(checks, "Slicing engine", nativeEngineIncluded && nativeEngineVerified,
                 nativeEngineIncluded
-                        ? (nativeEngineVerified ? "Verified build" : "Included, but not promoted for physical printing")
-                        : "Not included in this APK");
-        add(checks, "A1 Mini profile", profileLoaded && profileVerified,
+                        ? (nativeEngineVerified ? "Approved for printing" : "Here, but not approved for printing")
+                        : "The full engine is not in this version");
+        add(checks, "Printer profile", profileLoaded && profileVerified,
                 profileLoaded
-                        ? (profileVerified ? "Verified profile" : "Loaded, but not approved for physical printing")
-                        : "No packaged profile loaded");
+                        ? (profileVerified ? "Approved for printing" : "Not approved for printing")
+                        : "None is open");
         add(checks, "Slice", sliceReady && sliceVerified,
                 sliceReady
-                        ? (sliceVerified ? "Verified native result" : "Result is not marked engine-verified")
+                        ? (sliceVerified ? "Approved for printing" : "Made by an engine that is not approved for printing")
                         : "Slice a model first");
         if (includeSupportParityCheck) {
-        add(checks, "Support parity", supportParityReady,
+        add(checks, "Supports", supportParityReady,
                     supportParityDetail == null || supportParityDetail.trim().length() == 0
-                            ? (supportParityReady ? "Support parity is covered" : "Production support parity is not available")
+                            ? (supportParityReady ? "Checked" : "Not checked for printing yet")
                             : supportParityDetail);
         }
-        add(checks, "Printer package", artifactReady, artifactReady
-                ? "Validated .gcode.3mf is staged"
-                : "Validated .gcode.3mf is not staged");
-        add(checks, "Printer pairing", printerPaired, printerPaired
-                ? "Target credentials are present"
-                : "Pair an A1 Mini before sending");
-        add(checks, "Printer model", a1MiniModelConfirmed, a1MiniModelConfirmed
-                ? "A1 Mini confirmed"
-                : "Confirm the discovered model is N1 (A1 Mini)");
-        add(checks, "Certificate pin", certificatePinned, certificatePinned
-                ? "Leaf SHA-256 pin configured"
-                : "Read and save the printer's leaf SHA-256 fingerprint");
-        add(checks, "Recovery lock", recoveryClear, recoveryClear
-                ? "No unconfirmed printer transaction"
-                : "Review the unconfirmed transaction before sending again");
+        add(checks, "Sliced file", artifactReady, artifactReady
+                ? "Checked and ready"
+                : "Not ready yet");
+        add(checks, "Printer", printerPaired, printerPaired
+                ? "Connected"
+                : "Connect an A1 mini");
+        add(checks, "Model of the printer", a1MiniModelConfirmed, a1MiniModelConfirmed
+                ? "A1 mini"
+                : "Its model code has to be N1, the A1 mini");
+        add(checks, "Certificate", certificatePinned, certificatePinned
+                ? "Saved on this phone"
+                : "Read and save the printer's fingerprint");
+        add(checks, "Last job", recoveryClear, recoveryClear
+                ? "Nothing left open"
+                : "Look at the last job first: the printer never said how it ended");
         return new Report(checks);
     }
 

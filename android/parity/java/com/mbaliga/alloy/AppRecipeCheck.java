@@ -456,15 +456,20 @@ public final class AppRecipeCheck {
             if (layout.beside) {
                 require(screen[0] > screen[1] && screen[0] - layout.columnWidth - 12 >= 200 && layout.columnWidth >= 240, name + ": the view beside the column");
                 require(screen[1] - 116 >= 56 + 76, name + ": rows above the bar");
-            } else {
+            } else if (screen[1] >= 400) {
                 require(layout.rowsHeight >= 56, name + ": the rows can be reached");
-                if (screen[1] >= 540) require(screen[1] - 276 - layout.rowsHeight >= 200, name + ": the view above the rows");
+                if (screen[1] >= 540) require(screen[1] - 108 - layout.barHeight - layout.rowsHeight >= 200, name + ": the view above the rows");
             }
         }
         require(ScreenLayout.of(760, 340, 0).beside && !ScreenLayout.of(412, 850, 0).beside && !ScreenLayout.of(1240, 740, 0).beside, "which is which");
-        require(ScreenLayout.of(412, 850, 178).rowsHeight == ScreenLayout.of(412, 850, 0).rowsHeight - 50, "rows above that grew with the letters");
+        require(ScreenLayout.of(412, 850, 178).rowsHeight == ScreenLayout.of(412, 850, 0).rowsHeight - 90, "rows above that grew with the letters");
         require(ScreenLayout.of(284, 420, 0).tight && !ScreenLayout.of(284, 540, 0).tight, "the status line scrolls on the lowest screens");
-        require(!ScreenLayout.roomForNames(300) && ScreenLayout.roomForNames(700), "names");
+        // Half a screen: the bar becomes one row, and where even that is too little the rows go and the view stays.
+        for (int[] half : new int[][]{{328, 268}, {379, 328}, {379, 278}, {400, 380}}) {
+            ScreenLayout layout = ScreenLayout.of(half[0], half[1], 0);
+            int left = half[1] - ScreenLayout.HEADER - layout.barHeight - 20 - layout.rowsHeight;
+            require(layout.barHeight == ScreenLayout.FLAT_BAR && left >= ScreenLayout.LEAST_VIEW, half[0] + " x " + half[1] + ": " + left + " for the view");
+        }
     }
 
     // Long results

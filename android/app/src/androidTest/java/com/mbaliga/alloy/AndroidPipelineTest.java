@@ -339,7 +339,7 @@ public final class AndroidPipelineTest {
             jobs.markRunning(jobId);
             SliceJobStore.Job recovered = jobs.recoverAfterRestart(false);
             Assert.assertEquals(SliceJobStore.State.RECOVERY_REQUIRED, recovered.state);
-            Assert.assertTrue(recovered.detail.contains("restarted"));
+            Assert.assertTrue(recovered.detail.contains("closed Alloy"));
             Assert.assertFalse(recovered.isTerminal());
         } finally {
             preferences.edit().clear().commit();
@@ -724,7 +724,7 @@ public final class AndroidPipelineTest {
         MeshModel.RepairResult repaired = mesh.repair("open-box.obj");
         Assert.assertEquals(1, repaired.report.filledPlanarHoles);
         Assert.assertTrue(repaired.mesh.geometryReport().isWatertight());
-        Assert.assertTrue(repaired.report.summary().contains("closed 1 planar hole"));
+        Assert.assertTrue(repaired.report.summary().contains("1 hole closed"));
     }
 
     @Test
@@ -766,7 +766,7 @@ public final class AndroidPipelineTest {
         String summary = BambuLanTransport.telemetrySummary(
                 "{\"print\":{\"gcode_state\":\"RUNNING\",\"mc_percent\":42,"
                         + "\"nozzle_temper\":220.5,\"bed_temper\":60,\"mc_remaining_time\":615}}");
-        Assert.assertEquals("Telemetry · state RUNNING · 42% · nozzle 220.5°C · bed 60.0°C · 10 h 15 min left", summary);
+        Assert.assertEquals("The printer says RUNNING · 42% · nozzle 220.5°C · bed 60.0°C · 10 h 15 min left", summary);
         Assert.assertEquals("", BambuLanTransport.telemetrySummary("not-json"));
         Assert.assertFalse(BambuLanTransport.telemetrySummary(
                 "{\"print\":{\"gcode_state\":\"RUNNING\",\"mc_percent\":999999}}").contains("999999"));
@@ -1773,7 +1773,7 @@ public final class AndroidPipelineTest {
         config.bedX = 10f;
         PreparationValidator.Report report = PreparationValidator.validate(mesh, config, null);
         Assert.assertFalse(report.isReady());
-        Assert.assertTrue(report.message().contains("build volume"));
+        Assert.assertTrue(report.message().contains("the printer has room for"));
     }
 
     @Test
@@ -2485,8 +2485,8 @@ public final class AndroidPipelineTest {
         Assert.assertFalse(blocked.canSend());
         Assert.assertEquals("every physical prerequisite should be represented", 8, blocked.checks().size());
         Assert.assertEquals("the staged package is the only passing prerequisite in this fixture", 1, blocked.passedCount());
-        Assert.assertTrue(blocked.summary().startsWith("BLOCKED"));
-        Assert.assertTrue(blocked.checks().get(0).detail.contains("not promoted"));
+        Assert.assertTrue(blocked.summary().startsWith("Not ready to send. 7 things are missing"));
+        Assert.assertTrue(blocked.checks().get(0).detail.contains("not approved for printing"));
         Assert.assertTrue(blocked.checks().get(6).detail.contains("fingerprint"));
 
         PrinterReadiness.Report ready = PrinterReadiness.evaluate(
@@ -2494,7 +2494,7 @@ public final class AndroidPipelineTest {
                 true, true, true, true);
         Assert.assertTrue(ready.canSend());
         Assert.assertEquals(8, ready.passedCount());
-        Assert.assertTrue(ready.summary().startsWith("READY"));
+        Assert.assertTrue(ready.summary().startsWith("Everything is ready"));
     }
 
     @Test
@@ -2505,7 +2505,7 @@ public final class AndroidPipelineTest {
         Slicer.Result legacy = new Slicer.Result("G90\n", new ArrayList<>(), 0f, 0,
                 "prusa-slicebeam-native", true);
         Assert.assertFalse(SupportEngineStatus.physicalPrintReady(config, legacy));
-        Assert.assertTrue(SupportEngineStatus.detail(config, legacy).contains("Bambu tree(auto) parity"));
+        Assert.assertTrue(SupportEngineStatus.detail(config, legacy).contains("not the same as Bambu Studio's tree(auto)"));
 
         Slicer.Result verified = new Slicer.Result("G90\n", new ArrayList<>(), 0f, 0,
                 SupportEngineStatus.BAMBU_TREESUPPORT3D_ENGINE_ID, true);
@@ -2530,7 +2530,7 @@ public final class AndroidPipelineTest {
                 true, true, true, true, true, true, true,
                 true, true, true, true, false, null);
         Assert.assertFalse(nullDetail.canSend());
-        Assert.assertEquals("Production support parity is not available", nullDetail.checks().get(3).detail);
+        Assert.assertEquals("Not checked for printing yet", nullDetail.checks().get(3).detail);
     }
 
     @Test
@@ -2990,7 +2990,7 @@ public final class AndroidPipelineTest {
             Assert.assertEquals(1.5f, redone.scale, 0.001f);
             Assert.assertTrue(restored.append(0, branched, "Branch edit"));
             Assert.assertFalse("a new edit must discard the redo branch", restored.canRedo(0));
-            Assert.assertTrue(restored.labels(0).get(0).contains("Branch edit"));
+            Assert.assertTrue(restored.labels(0).get(restored.current(0)).contains("Branch edit"));
             Assert.assertFalse(restored.referencedPlates().isEmpty());
         } finally {
             preferences.edit().clear().commit();

@@ -67,7 +67,7 @@ public final class AppHelpersCheck {
             try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(packed.toByteArray()))) {
                 while (zip.getNextEntry() != null) inside.append(new String(zip.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
             }
-            String review = "" + PreparationValidator.validate(AppFilesCheck.box20(), config, null).warnings;
+            String review = PreparationValidator.validate(AppFilesCheck.box20(), config, null).message();
             for (String text : new String[]{review, SupportEngineStatus.detail(config, result), inside.toString()}) {
                 require(!text.contains("SliceBeam") && !text.contains("organic output") && !text.contains("tree path"), style + " is said to come from another engine");
                 require(text.contains("simple grid"), style + " does not name the grid");

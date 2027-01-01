@@ -11,6 +11,7 @@ using alloy::GcodeStream;
 
 AlloyBackend::AlloyBackend(QObject* parent) : QObject(parent) {
     connect(&watcher_, &QFutureWatcher<GcodeOutcome>::finished, this, &AlloyBackend::onGcodeDone);
+    connect(&reader_, &QFutureWatcher<std::vector<alloy::ReadModel>>::finished, this, &AlloyBackend::onModelsRead);
     refreshReview();
 }
 
@@ -97,25 +98,74 @@ void AlloyBackend::refreshReview() {
     emit modelsChanged();
 }
 
+QStringList AlloyBackend::printers() const {
+    QStringList names;
+    for (const auto& each : alloy::PreparationSession::printers()) names << QString::fromStdString(each.name);
+    return names;
+}
+
+void AlloyBackend::choosePrinter(int index) {
+    if (index == session_.printer()) return;
+    session_.choosePrinter(index);
+    refreshReview();
+    // A file that is being checked now was asked about the other printer.
+    ++question_;
+    gcodeChecked_ = gcodeValid_ = false;
+    gcodeErrors_.clear();
+    gcodeReadError_.clear();
+    emit gcodeChanged();
+}
+
 void AlloyBackend::importModels(const QVariant& urls) {
     const QVariant plain = unwrap(urls);
-    QVariantList list = plain.type() == QVariant::List ? plain.toList() : QVariantList{plain};
-    QStringList errors;
-    for (const QVariant& v : list) {
-        QString path = toLocalPath(v);
+    const QVariantList list = plain.type() == QVariant::List ? plain.toList() : QVariantList{plain};
+    for (const QVariant& v : list) waiting_ << toLocalPath(v);
+    if (!reader_.isRunning()) readWaiting();
+}
+
+void AlloyBackend::readWaiting() {
+    if (waiting_.isEmpty()) return;
+    const QStringList paths = waiting_;
+    waiting_.clear();
+    reader_.setFuture(QtConcurrent::run(&AlloyBackend::readFiles, paths));
+    emit importingChanged();
+}
+
+std::vector<alloy::ReadModel> AlloyBackend::readFiles(const QStringList& paths) {
+    std::vector<alloy::ReadModel> read;
+    for (const QString& path : paths) {
         QFileInfo info(path);
-        QString name = info.fileName();
-        if (!info.isFile()) { errors << name + ": file not found or not readable"; continue; }
-        if (info.size() > kMaxModelBytes) { errors << name + ": larger than the 200 MB limit"; continue; }
+        const QString name = info.fileName();
+        QString problem;
+        QByteArray bytes;
         QFile f(path);
-        if (!f.open(QIODevice::ReadOnly)) { errors << name + ": " + f.errorString(); continue; }
-        QByteArray bytes = f.readAll();
-        std::vector<std::uint8_t> data(bytes.begin(), bytes.end());
-        auto r = session_.importModel(name.toStdString(), data);
-        if (!r.ok) errors << QString::fromStdString(r.error);
+        if (!info.isFile()) problem = name + ": file not found or not readable";
+        else if (info.size() > kMaxModelBytes) problem = name + ": larger than the 200 MB limit";
+        else if (!f.open(QIODevice::ReadOnly)) problem = name + ": " + f.errorString();
+        else bytes = f.readAll();
+        if (problem.isEmpty()) {
+            read.push_back(alloy::PreparationSession::read(name.toStdString(), std::vector<std::uint8_t>(bytes.begin(), bytes.end())));
+        } else {
+            alloy::ReadModel none;
+            none.name = name.toStdString();
+            none.error = problem.toStdString();
+            read.push_back(none);
+        }
+    }
+    return read;
+}
+
+void AlloyBackend::onModelsRead() {
+    for (const auto& each : reader_.result()) {
+        const auto added = session_.add(each);
+        if (!added.ok) errors_ << QString::fromStdString(added.error);
     }
     refreshReview();
-    setImportError(errors.join('\n'));
+    if (!waiting_.isEmpty()) { readWaiting(); return; }
+    setImportError(errors_.join('\n'));
+    errors_.clear();
+    emit importingChanged();
+    emit importFinished();
 }
 
 void AlloyBackend::removeModel(int id) {
@@ -149,6 +199,7 @@ void AlloyBackend::inspectGcode(const QVariant& url) {
     if (busy_) return;
     QString path = toLocalPath(url);
     busy_ = true;
+    asked_ = question_;
     emit busyChanged();
     watcher_.setFuture(QtConcurrent::run(&AlloyBackend::scanFile, path, session_.volume));
 }
@@ -156,6 +207,7 @@ void AlloyBackend::inspectGcode(const QVariant& url) {
 void AlloyBackend::onGcodeDone() {
     GcodeOutcome o = watcher_.result();
     busy_ = false;
+    if (asked_ != question_) { emit busyChanged(); emit gcodeFinished(); return; }
     // Whatever the last file came to is not about this one.
     gcodeReadError_ = o.readError;
     gcodeChecked_ = o.readError.isEmpty();

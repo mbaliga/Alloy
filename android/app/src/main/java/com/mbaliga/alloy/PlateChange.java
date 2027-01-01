@@ -27,7 +27,7 @@ final class PlateChange {
     /** The plate on screen gives way to another one. */
     void begin(PlateStore.Plate onScreen, PlateStore.Plate target) { begin(onScreen, target, 0); }
 
-    /** Step is -1 for an undo and 1 for a redo that has already moved through the plate's edits. */
+    /** Step is how far it has already moved through the plate's edits: -1 for an undo, 1 for a redo, more for a tap in the history. */
     void begin(PlateStore.Plate onScreen, PlateStore.Plate target, int step) {
         underWay = true;
         before = onScreen;
@@ -50,8 +50,7 @@ final class PlateChange {
     PlateStore.Plate goBack() {
         if (!underWay || before == null) return null;
         PlateStore.Plate kept = before;
-        if (historyStep < 0) history.redo(kept.index);
-        else if (historyStep > 0) history.undo(kept.index);
+        if (historyStep != 0) history.goTo(kept.index, history.current(kept.index) - historyStep);
         plates.save(kept);
         plates.setActiveIndex(kept.index);
         checkpoint(kept);

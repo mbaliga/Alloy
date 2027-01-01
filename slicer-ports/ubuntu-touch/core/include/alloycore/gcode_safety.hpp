@@ -53,6 +53,13 @@ struct BuildVolume {
     bool heatsBed = true;
     std::vector<NoPrintRectangle> noPrint;
 
+    static BuildVolume a1() {
+        BuildVolume plate;
+        plate.bedX = plate.bedY = plate.bedZ = 256;
+        plate.bedLimit = 100;
+        return plate;
+    }
+
     /// The plate of a P1S. Its front left corner is the bed_exclude_area of "Bambu Lab P1S 0.4 nozzle.json" of Bambu Studio at the
     /// revision that the Android app's P1S profiles name (da8b44ee34dd349f2ae0df3f1cbae366df482354).
     static BuildVolume p1s() {

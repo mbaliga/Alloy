@@ -1,17 +1,23 @@
 <resources>
-    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+    <!-- The light theme of the platform; values-night has the dark one. -->
+    <style name="AlloyWindow" parent="android:style/Theme.Material.Light.NoActionBar" />
+    <style name="AlloyDialogWindow" parent="android:style/Theme.Material.Light.Dialog.Alert" />
+
+    <style name="AppTheme" parent="AlloyWindow">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">@color/slicer_accent</item>
-        <item name="android:navigationBarColor">@color/slicer_system_bar</item>
-        <item name="android:statusBarColor">@color/slicer_system_bar</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">@color/look_accent</item>
+        <item name="android:colorControlHighlight">@color/look_control</item>
+        <item name="android:navigationBarColor">@color/look_ground</item>
+        <item name="android:statusBarColor">@color/look_ground</item>
+        <item name="android:windowLightStatusBar">@bool/look_is_light</item>
         <item name="android:alertDialogTheme">@style/AlloyDialog</item>
         <item name="android:windowBackground">@drawable/splash_screen</item>
     </style>
 
-    <!-- Light, because the fields and text built in code use ink colours. -->
-    <style name="AlloyDialog" parent="android:style/Theme.Material.Light.Dialog.Alert">
+    <!-- Dialogs follow the theme like everything else, with the corners of a card. -->
+    <style name="AlloyDialog" parent="AlloyDialogWindow">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">@color/alloy_light_acc</item>
+        <item name="android:colorAccent">@color/look_accent</item>
+        <item name="android:windowBackground">@drawable/dialog_background</item>
     </style>
 </resources>

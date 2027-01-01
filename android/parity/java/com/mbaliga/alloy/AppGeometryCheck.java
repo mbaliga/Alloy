@@ -187,10 +187,10 @@ public final class AppGeometryCheck {
         require(hollow.parts.length == 2, hollow.parts.length + " parts, not a hollow box and a block");
         require(hollow.parts[0].triangleCount == 24, "the hollow belongs to its box");
         String warnings = String.join("\n", PreparationValidator.validate(hollow, new Slicer.Config(), null).warnings);
-        require(!warnings.contains("collision"), warnings);
+        require(!warnings.contains("run into each other"), warnings);
         // Two solids in the same place are still reported.
         String clash = String.join("\n", PreparationValidator.validate(asStl(boxes(box(0, 30, 0, 30, 0, 10, 1), box(5, 25, 5, 25, 2, 8, 1))), new Slicer.Config(), null).warnings);
-        require(clash.contains("collision"), clash);
+        require(clash.contains("run into each other"), clash);
         // Files that name their parts can give the hollow a name too.
         ArrayList<Float> vertices = new ArrayList<>();
         ArrayList<Integer> triangles = new ArrayList<>();
@@ -200,7 +200,7 @@ public final class AppGeometryCheck {
         ArrayList<MeshModel.Part> named = new ArrayList<>();
         named.add(new MeshModel.Part("Body", 0, 12)); named.add(new MeshModel.Part("Inside", 12, 12));
         String text = String.join("\n", PreparationValidator.validate(MeshModel.generated("named", vertices, triangles, named), new Slicer.Config(), null).warnings);
-        require(!text.contains("collision"), text);
+        require(!text.contains("run into each other"), text);
     }
 
     static void repairKeepsHollowsAndTurnsBodiesOutwards() throws Exception {
@@ -486,5 +486,13 @@ public final class AppGeometryCheck {
         require(PlateStore.packingWidth(config) == 420f, "files are laid out over the whole bed: " + PlateStore.packingWidth(config));
         for (float[] side : new float[][]{{420f, 420f}, {180f, 180f}, {Float.NaN, 180f}, {0f, 0.5f}, {9_000f, 5_000f}})
             require(ModelWorkbench.room(side[0]) == side[1], side[0] + " gives " + ModelWorkbench.room(side[0]));
+    }
+
+    /** What the app makes itself gives it nothing to warn about. */
+    static void everyShapeOfTheWorkbenchIsSound() throws Exception {
+        for (ModelWorkbench.Primitive shape : ModelWorkbench.Primitive.values()) for (float size : new float[]{8f, 40f, 150f}) {
+            MeshModel made = MeshModel.read("made.stl", new java.io.ByteArrayInputStream(ModelWorkbench.toStoredStl(ModelWorkbench.create(shape, shape.label, size, size, size))));
+            AppFilesCheck.require(!made.geometryReport().hasFaults(), shape + " of " + size + " mm: " + made.geometryReport().summary());
+        }
     }
 }

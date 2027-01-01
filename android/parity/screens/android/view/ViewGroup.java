@@ -46,6 +46,15 @@ public abstract class ViewGroup extends View implements ViewParent {
         return p instanceof MarginLayoutParams ? (MarginLayoutParams) p : new MarginLayoutParams(p.width, p.height);
     }
 
+    @Override protected void dispatchDraw(android.graphics.Canvas c) {
+        c.save();
+        c.clipRect(0, 0, getMeasuredWidth(), getMeasuredHeight());
+        for (View child : children) { c.save(); c.translate(child.left - scrolledX(), child.top - scrolledY()); child.draw(c); c.restore(); }
+        c.restore();
+    }
+    protected int scrolledX() { return 0; }
+    protected int scrolledY() { return 0; }
+
     /** What a child may take of the room its parent has. */
     protected static int childSpec(int spec, int used, int wanted) {
         int mode = MeasureSpec.getMode(spec), room = Math.max(0, MeasureSpec.getSize(spec) - used);

@@ -117,6 +117,23 @@ public final class ModelHistoryStore {
         return copy(document.entries.get(document.cursor).plate);
     }
 
+    /** To any step of the list, back or forth; null when there is no such step or it is the one on screen. */
+    public synchronized PlateStore.Plate goTo(int plateIndex, int step) {
+        validatePlateIndex(plateIndex);
+        ArrayList<Document> documents = readDocuments();
+        Document document = documentFor(documents, plateIndex, false);
+        if (document == null || step < 0 || step >= document.entries.size() || step == document.cursor) return null;
+        document.cursor = step;
+        saveDocuments(documents);
+        return copy(document.entries.get(step).plate);
+    }
+
+    /** The step that is on screen, or -1. */
+    public synchronized int current(int plateIndex) {
+        Document document = documentFor(readDocuments(), plateIndex, false);
+        return document == null || document.entries.isEmpty() ? -1 : document.cursor;
+    }
+
     public synchronized boolean canUndo(int plateIndex) {
         Document document = documentFor(readDocuments(), plateIndex, false);
         return document != null && document.cursor > 0;
@@ -127,22 +144,11 @@ public final class ModelHistoryStore {
         return document != null && document.cursor + 1 < document.entries.size();
     }
 
-    public synchronized String summary(int plateIndex) {
-        Document document = documentFor(readDocuments(), plateIndex, false);
-        if (document == null || document.entries.isEmpty()) return "No edit history";
-        return "Undo " + document.cursor + "  ·  Redo " + (document.entries.size() - document.cursor - 1);
-    }
-
-    /** Human-readable newest-first entries for the in-app history inspector. */
+    /** What was done to a plate, the first step first. */
     public synchronized ArrayList<String> labels(int plateIndex) {
         ArrayList<String> result = new ArrayList<>();
         Document document = documentFor(readDocuments(), plateIndex, false);
-        if (document == null) return result;
-        for (int index = document.entries.size() - 1; index >= 0; index--) {
-            Entry entry = document.entries.get(index);
-            String marker = index == document.cursor ? "CURRENT" : index < document.cursor ? "UNDO" : "REDO";
-            result.add(marker + "  ·  " + entry.label);
-        }
+        if (document != null) for (Entry entry : document.entries) result.add(entry.label);
         return result;
     }
 

@@ -18,7 +18,8 @@ public class Dialog implements android.content.DialogInterface {
     public Dialog(android.content.Context c) { context = c; }
     public Dialog(android.content.Context c, int t) { context = c; }
     public boolean requestWindowFeature(int f) { return true; }
-    public void setCancelable(boolean b) { }
+    private boolean cancelable = true;
+    public void setCancelable(boolean b) { cancelable = b; }
     public void setCanceledOnTouchOutside(boolean b) { }
     public void setContentView(View v) { content = v; }
     public View content() { return content; }
@@ -31,6 +32,14 @@ public class Dialog implements android.content.DialogInterface {
     public void setOnShowListener(OnShowListener l) { shown = l; }
     public void setOnCancelListener(OnCancelListener l) { cancelled = l; }
     public void setTitle(CharSequence s) { }
+    private OnKeyListener keys;
+    public void setOnKeyListener(OnKeyListener l) { keys = l; }
+    /** A press of Back. */
+    public void back() {
+        for (int action : new int[]{android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP})
+            if (keys != null && keys.onKey(this, android.view.KeyEvent.KEYCODE_BACK, new android.view.KeyEvent(action, android.view.KeyEvent.KEYCODE_BACK))) return;
+        if (cancelable) cancel();
+    }
     public android.content.Context getContext() { return context; }
     public <T extends View> T findViewById(int i) { return null; }
 }

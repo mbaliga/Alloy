@@ -41,13 +41,13 @@ public final class SliceJobStore {
             throw new IllegalStateException("Another slice job needs attention first");
         long now = System.currentTimeMillis();
         write(new Job(jobId, State.QUEUED, bounded(displayName, MAX_DISPLAY_NAME), modelSha256.toLowerCase(Locale.US),
-                "Queued for foreground slicing", "Queued", 0, "", 0L, "", now, now));
+                "Waiting to start", "Queued", 0, "", 0L, "", now, now));
     }
 
     public synchronized Job markRunning(String jobId) {
         Job current = require(jobId);
         if (current.state != State.QUEUED) return current;
-        Job next = copy(current, State.RUNNING, "Slicing in the foreground", "Preparing geometry", 0,
+        Job next = copy(current, State.RUNNING, "Slicing", "Preparing the model", 0,
                 current.artifactName, current.artifactSize, current.artifactSha256);
         write(next);
         return next;
@@ -91,7 +91,7 @@ public final class SliceJobStore {
         Job current = load();
         if (current != null && (current.state == State.QUEUED || current.state == State.RUNNING) && !activeService) {
             Job next = copy(current, State.RECOVERY_REQUIRED,
-                    "Alloy restarted before the slice completed; review and start the slice again.",
+                    "The phone closed Alloy before the slice was done. Slice again.",
                     "Recovery review", current.progress, current.artifactName, current.artifactSize, current.artifactSha256);
             write(next);
             return next;
@@ -126,7 +126,7 @@ public final class SliceJobStore {
         } catch (Exception ignored) {
             long now = Math.max(1L, System.currentTimeMillis());
             return new Job("00000000-0000-0000-0000-000000000000", State.RECOVERY_REQUIRED,
-                    "Unreadable slice", "", "The slice checkpoint is unreadable; start a new project or clear it.",
+                    "Unreadable slice", "", "The last slice cannot be read. Slice again.",
                     "Recovery review", 0, "", 0L, "", now, now);
         }
     }

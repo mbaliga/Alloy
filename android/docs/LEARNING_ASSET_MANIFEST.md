@@ -1,13 +1,13 @@
 # Alloy learning-asset manifest
 
-## `learn/first-layer-hotend-v1.png`
+## `learn/first-layer-hotend-v1.webp`
 
 - **Asset ID:** `scene-first-layer-hotend-v1`
 - **Used by:** `start-inspect`, `first-layer`, `symptom-plate-residue`, and
   `faq-slicing`
-- **Type:** existing bundled explanatory illustration, offline PNG
-- **SHA-256:** `3dcb86cdf1fc9479588622d25fae1d7c5744c74ebbe9cb381037f00fc041c646`
-- **Size:** 1211 × 1299 px, RGBA PNG, 1,099,588 bytes
+- **Type:** existing bundled explanatory illustration, offline WebP
+- **SHA-256:** `814259fb4e79320196dfa79bd185c2124d083510247f66f20514b8fda995ca4c`
+- **Size:** 955 × 1024 px, RGBA WebP, 85,356 bytes
 - **Alt text:** “A generic hotend lays a single orange filament line on a dark
   build plate.”
 - **Review status:** visually inspected; image is illustrative, not a slice,
@@ -15,15 +15,15 @@
 - **Rights/provenance:** source/master and usage-rights record are not present
   in the repository; confirm before release claims about ownership
 
-## `learn/material-feed-route-v1.png`
+## `learn/material-feed-route-v1.webp`
 
 - **Asset ID:** `scene-material-feed-route-v1`
 - **Used by:** `start-recipe`, `start-material`, `materials-basics`,
   `symptom-feed-route`, `symptom-runout`, `symptom-moisture`, and
   `faq-spools`
-- **Type:** existing bundled explanatory illustration, offline PNG
-- **SHA-256:** `4e089649afc6c23711d089fa64858ebde4bab9f89e6987ce6462c9ea4a6db3b2`
-- **Size:** 1145 × 1374 px, RGB PNG, 1,516,744 bytes
+- **Type:** existing bundled explanatory illustration, offline WebP
+- **SHA-256:** `85172a3c8e17be7a05dd5089ca2d5cf51d47c01acffe7b4db986abc9d3c0f00b`
+- **Size:** 853 × 1024 px, RGB WebP, 43,592 bytes
 - **Alt text:** “An orange filament spool feeds a generic hotend above a
   dark grid.”
 - **Review status:** visually inspected; illustration cannot prove spool
@@ -31,16 +31,16 @@
 - **Rights/provenance:** source/master and usage-rights record are not present
   in the repository; confirm before release claims about ownership
 
-## `learn/build-plate-boundary-v1.png`
+## `learn/build-plate-boundary-v1.webp`
 
 - **Asset ID:** `scene-build-plate-boundary-v1`
 - **Used by:** `start-place`, `concept-model`, `faq-import-printable`, and
   `faq-printer-profile`
-- **Type:** original generated explanatory illustration, offline PNG
+- **Type:** original generated explanatory illustration, offline WebP
 - **Source/master:** built-in Image Generation output, generated 2026-10-07;
   original retained in the Codex generated-image store
-- **SHA-256:** `44f3692ba4079d82f36aa12161648fafbfa815d59e52ee4709df8df48e389e2b`
-- **Size:** 512 × 512 px, RGB PNG, 311,743 bytes
+- **SHA-256:** `1f0c3a5ca48dbd3c8c2805f2c51af955a5baef01c7ad939b5dbbb34724d5ec81`
+- **Size:** 512 × 512 px, RGB WebP, 11,222 bytes
 - **Alt text:** “An orange sample model centered within the printable boundary
   on a dark build plate.”
 - **Review status:** conceptual artwork; it does not prove physical fit,
@@ -69,17 +69,17 @@ This manifest records project-bound learning artwork. It is deliberately kept
 separate from printer qualification evidence: an illustration may clarify a
 boundary, but it never proves a printer state, material condition, or print.
 
-## `learn/printer-phone-recovery-v1.png`
+## `learn/printer-phone-recovery-v1.webp`
 
 - **Asset ID:** `scene-printer-phone-recovery-v1`
 - **Used by:** `connection-not-confirmed`, `symptom-export-rejected`,
   `symptom-printer-busy`, `symptom-app-interrupted`, `faq-send-share`, and
   `faq-unsafe`
-- **Type:** original generated explanatory illustration, offline PNG
+- **Type:** original generated explanatory illustration, offline WebP
 - **Source/master:** built-in Image Generation output, generated 2026-09-29;
   non-project exploratory master remains in the Codex generated-image store
-- **SHA-256:** `3590773fb59694a8ab233f5ade00e9c0d6d3ee99902b00c8b9e771aeab23eb21`
-- **Size:** 1254 × 1254 px, RGB PNG, 1,360,212 bytes
+- **SHA-256:** `07d5dfa751a57f24762c4b738891abd5304c797a6cb8a9153b07ecec8ec51843`
+- **Size:** 1024 × 1024 px, RGB WebP, 34,086 bytes
 - **Alt text:** “A generic idle 3D printer and a blank phone separated by
   teal wireless arcs, showing that connection state needs review.”
 - **Review status:** visual/source review pending a named human reviewer;
@@ -109,15 +109,15 @@ boundary, but it never proves a printer state, material condition, or print.
   checksum, review record, and explicit contrast check.
 
 
-## `learn/first-layer-adhesion-v1.jpg`
+## `learn/first-layer-adhesion-v1.webp`
 
 - **Asset ID:** `scene-first-layer-adhesion-v1`
 - **Used by:** `symptom-not-sticking`
-- **Type:** original generated explanatory illustration, offline JPEG
+- **Type:** original generated explanatory illustration, offline WebP
 - **Source/master:** built-in Image Generation output, generated 2026-10-13;
   original master remains in the Codex generated-image store
-- **SHA-256:** `6f759139a6e0f9719b5b71172a9648ce4c1fbbfcd51fd529ebc8795d2507fa33`
-- **Size:** 512 × 512 px, RGB JPEG, 70,965 bytes
+- **SHA-256:** `9744de32cf9ca8a1de6df8d0bd00fe824c9a4df1d276574c58194be10c1149ae`
+- **Size:** 512 × 512 px, RGB WebP, 31,020 bytes
 - **Alt text:** “Two orange first-layer test patches on a dark textured plate:
   one continuous and evenly spaced, the other separated and lifting at an edge.”
 - **Review status:** generated artwork visually inspected; technical/source
@@ -150,16 +150,16 @@ boundary, but it never proves a printer state, material condition, or print.
 - Any replacement must be versioned, re-reviewed, and re-hashed.
 
 
-## `learn/first-layer-symptoms-v1.jpg`
+## `learn/first-layer-symptoms-v1.webp`
 
 - **Asset ID:** `scene-first-layer-symptoms-v1`
 - **Used by:** `symptom-first-layer-gaps`, `symptom-first-layer-bunched`, and
   `symptom-warping`
-- **Type:** original generated explanatory illustration, offline PNG
+- **Type:** original generated explanatory illustration, offline WebP
 - **Source/master:** built-in Image Generation output, generated 2026-10-18;
   original retained in the Codex generated-image store
-- **SHA-256:** `3c3d520d953c697b15122744ce2a06ddf90b8727bb4d5b98d0812b84cd6a7e49`
-- **Size:** 768 × 512 px, RGB JPEG, 161,757 bytes
+- **SHA-256:** `fb8823a477bc4f7a142d6a8bbf6933aaf4c7286bc46d2e680cd541484f16730a`
+- **Size:** 768 × 512 px, RGB WebP, 86,334 bytes
 - **Alt text:** “Four close-up first-layer outcomes on a dark build plate:
   smooth attached lines, separated lines, material bunched at the nozzle, and
   a patch curling up at one corner.”
@@ -189,15 +189,15 @@ boundary, but it never proves a printer state, material condition, or print.
 - Any replacement must be versioned, reviewed, and re-hashed.
 
 
-## `learn/support-styles-v1.jpg`
+## `learn/support-styles-v1.webp`
 
 - **Asset ID:** `scene-support-styles-v1`
 - **Used by:** `concept-supports`, `symptom-bridge-droop`, and `faq-supports`
-- **Type:** original generated explanatory illustration, offline JPEG
+- **Type:** original generated explanatory illustration, offline WebP
 - **Source/master:** built-in Image Generation output, generated 2026-10-13;
   original master remains in the Codex generated-image store
-- **SHA-256:** `35be1228fe45ca850224e751da9bcf39f6e41faaf84f4f1029232f4a3c1103aa`
-- **Size:** 512 × 512 px, RGB JPEG, 38,407 bytes
+- **SHA-256:** `b8534d7406bcbfce69420f68825b8c89a2e532362fb54b357320b7e300272a4c`
+- **Size:** 512 × 512 px, RGB WebP, 10,496 bytes
 - **Alt text:** “A simple orange overhang shown on two plates, held up by gray
   straight-grid supports on one and a branched tree support on the other.”
 - **Review status:** visually inspected; technical/source review remains

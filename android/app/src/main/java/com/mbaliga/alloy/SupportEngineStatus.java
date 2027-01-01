@@ -26,27 +26,27 @@ final class SupportEngineStatus {
     }
 
     static String detail(Slicer.Config config, Slicer.Result result) {
-        if (!requested(config)) return "Supports are disabled for this recipe";
-        if (result == null) return "Slice with the production support engine first";
+        if (!requested(config)) return "Off in this recipe";
+        if (result == null) return "Slice first";
         if (BAMBU_TREESUPPORT3D_ENGINE_ID.equals(result.engineId)) {
             return result.engineVerified
-                    ? "Bambu TreeSupport3D result is verified"
-                    : "Bambu TreeSupport3D result is not yet verified for physical printing";
+                    ? "Checked"
+                    : "Not checked for printing yet";
         }
         if (Slicer.ENGINE_ID.equals(result.engineId)) return GRID;
         if (tree(config)) {
-            return "Current result uses the legacy SliceBeam organic/tree path; Bambu tree(auto) parity is not available";
+            return "Made by this engine's own method, which is not the same as Bambu Studio's tree(auto)";
         }
-        return "Current support result is not produced by Bambu TreeSupport3D";
+        return "Not made the way Bambu Studio makes them";
     }
 
     static String preparationWarning(Slicer.Config config) {
         if (!requested(config)) return "";
         if (!BuildConfig.NATIVE_ENGINE_ENABLED) return GRID;
         if (tree(config)) {
-            return "Tree supports are currently legacy SliceBeam organic output; Bambu tree(auto) parity is not available for production printing";
+            return "Tree supports are made by this engine's own method, not by Bambu Studio's, and are not approved for printing.";
         }
-        return "Support output is not yet verified against Bambu Studio for production printing";
+        return "Supports have not been compared with Bambu Studio's yet and are not approved for printing.";
     }
 
     private static boolean tree(Slicer.Config config) {

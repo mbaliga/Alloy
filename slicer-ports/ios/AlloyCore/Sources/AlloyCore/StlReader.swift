@@ -4,14 +4,14 @@
 // and plate arrangement. It does NOT repair, slice or infer parts.
 import Foundation
 
-public struct MeshBounds: Equatable {
+public struct MeshBounds: Equatable, Sendable {
     public var minX: Float, maxX: Float, minY: Float, maxY: Float, minZ: Float, maxZ: Float
     public var width: Float { maxX - minX }
     public var depth: Float { maxY - minY }
     public var height: Float { maxZ - minZ }
 }
 
-public struct TriangleMesh: Equatable {
+public struct TriangleMesh: Equatable, Sendable {
     /// xyz-interleaved, three vertices per triangle (triangle soup).
     public let vertices: [Float]
     public var triangleCount: Int { vertices.count / 9 }

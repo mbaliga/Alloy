@@ -15,7 +15,13 @@ public class Activity extends android.view.ContextThemeWrapper {
     protected void onPause() { }
     protected void onResume() { }
     protected void onDestroy() { }
-    public void onBackPressed() { }
+    public void onBackPressed() { left = true; }
+    /** Whether Back closed it, how often it stepped aside instead, and whether it asked to start anew. */
+    public boolean left, recreated;
+    public int aside;
+    public boolean moveTaskToBack(boolean always) { aside++; return true; }
+    public void recreate() { recreated = true; }
+    protected void attachBaseContext(android.content.Context base) { }
     public void onRequestPermissionsResult(int r, String[] p, int[] g) { }
     public void onConfigurationChanged(android.content.res.Configuration c) { }
     public android.view.Window getWindow() { return window; }

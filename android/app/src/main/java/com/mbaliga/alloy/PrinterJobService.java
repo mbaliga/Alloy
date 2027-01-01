@@ -59,7 +59,7 @@ public final class PrinterJobService extends Service {
     private volatile String workerId;
     /** The newest command, so that a service with another one on its way is not stopped under it. */
     private volatile int lastStartId;
-    private volatile String shownTitle = "Printer job", shownDetail = "";
+    private volatile String shownTitle = "Printer", shownDetail = "";
 
     /** True only while a service instance in this app process owns the job. */
     public static boolean ownsJob(String jobId) {
@@ -114,7 +114,7 @@ public final class PrinterJobService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         lastStartId = startId;
         // Every command has to show the notification again. One for a print that is being watched leaves its words alone.
-        if (workerJobId == null) startForegroundCompat("Printer job", "Preparing secure LAN connection");
+        if (workerJobId == null) startForegroundCompat("Printer", "Connecting");
         else startForegroundCompat(shownTitle, shownDetail);
         if (intent == null) {
             stopWhenIdle();
@@ -125,7 +125,7 @@ public final class PrinterJobService extends Service {
         if ((!ACTION_UPLOAD.equals(action) && !ACTION_START.equals(action) && !ACTION_PAUSE.equals(action)
                 && !ACTION_RESUME.equals(action) && !ACTION_CANCEL.equals(action))
                 || jobId == null || !jobId.matches("[0-9a-fA-F-]{36}")) {
-            publish(jobId, PrinterTransport.State.FAILED, "Invalid printer service request", -1, "");
+            publish(jobId, PrinterTransport.State.FAILED, "This cannot be sent to the printer", -1, "");
             stopWhenIdle();
             return START_NOT_STICKY;
         }
@@ -148,7 +148,7 @@ public final class PrinterJobService extends Service {
         try {
             claimedWorker = jobStore.claim(jobId);
         } catch (Exception error) {
-            recordFailure(jobId, "Could not claim printer job: " + safeMessage(error));
+            recordFailure(jobId, "The job could not be started: " + safeMessage(error));
             stopWhenIdle();
             return START_NOT_STICKY;
         }
@@ -173,7 +173,7 @@ public final class PrinterJobService extends Service {
     private void run(String action, String jobId, String lease) {
         if (ACTION_UPLOAD.equals(action)) uploadJob(jobId, lease);
         else if (ACTION_START.equals(action)) startJob(jobId, lease);
-        else failJob(jobId, lease, "Unsupported printer operation");
+        else failJob(jobId, lease, "The printer cannot do this");
     }
 
     private void uploadJob(String jobId, String lease) {
@@ -193,7 +193,7 @@ public final class PrinterJobService extends Service {
                     (state, detail) -> onTransportState(jobId, lease, target, artifact, state, detail,
                             state == PrinterTransport.State.UPLOADED ? "/" + artifact.displayName : null));
         } catch (Exception error) {
-            failJob(jobId, lease, "Printer upload failed: " + safeMessage(error));
+            failJob(jobId, lease, "The file was not sent: " + safeMessage(error));
         }
     }
 
@@ -482,8 +482,8 @@ public final class PrinterJobService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this);
-        return builder.setSmallIcon(android.R.drawable.ic_menu_upload)
-                .setContentTitle(title == null ? "Printer job" : title)
+        return builder.setSmallIcon(R.drawable.ic_printer)
+                .setContentTitle(title == null ? "Printer" : title)
                 .setContentText(detail == null ? "" : detail)
                 .setContentIntent(pending)
                 .setOngoing(true)
@@ -495,7 +495,7 @@ public final class PrinterJobService extends Service {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (manager != null) manager.createNotificationChannel(new NotificationChannel(
-                CHANNEL_ID, "Printer jobs", NotificationManager.IMPORTANCE_LOW));
+                CHANNEL_ID, "Printer", NotificationManager.IMPORTANCE_LOW));
     }
 
     @Override public IBinder onBind(Intent intent) { return null; }

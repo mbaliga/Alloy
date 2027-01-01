@@ -27,7 +27,7 @@ import java.util.TreeMap;
 
 /**
  * Opens every page of the app without a phone, lays it out for small, large and sideways screens and for large letters, and says what is
- * cut off, squeezed or out of reach. parity/test_screens.py runs it. Usage: ScreensCheck folder assets width,height,letters ...
+ * cut off, squeezed or out of reach. parity/test_screens.py runs it. Usage: ScreensCheck folder assets res width,height,letters ...
  */
 public final class ScreensCheck {
     private static final TreeMap<String, LinkedHashSet<String>> FAULTS = new TreeMap<>();
@@ -36,8 +36,9 @@ public final class ScreensCheck {
 
     public static void main(String[] args) throws Exception {
         Context.assets = new File(args[1]);
+        Resources.res = new File(args[2]);
         int pages = 0;
-        for (int index = 2; index < args.length; index++) {
+        for (int index = 3; index < args.length; index++) {
             String[] size = args[index].split(",");
             Resources.widthDp = Integer.parseInt(size[0]);
             Resources.heightDp = Integer.parseInt(size[1]);
@@ -75,6 +76,8 @@ public final class ScreensCheck {
             if (method.getName().matches("show[A-Z]\\w*") && method.getParameterCount() == 0 && !method.getName().equals("showEmptyPlate")) pages.put(method.getName(), () -> call(method.getName(), new Class<?>[0]));
         // Pages that belong to something.
         for (int step = 0; step < 3; step++) { final int at = step; pages.put("showFirstRunOnboarding " + step, () -> call("showFirstRunOnboarding", new Class<?>[]{int.class}, at)); }
+        for (RecipeSection section : RecipeSection.values()) pages.put("showRecipe " + section.name(), () -> call("showRecipe", new Class<?>[]{RecipeSection.class}, section));
+        pages.put("showPart", () -> call("showPart", new Class<?>[]{int.class}, 0));
         pages.put("showPartTransform", () -> call("showPartTransform", new Class<?>[]{int.class}, 0));
         for (ModelWorkbench.Primitive primitive : ModelWorkbench.Primitive.values())
             pages.put("showPrimitiveDimensions " + primitive.name(), () -> call("showPrimitiveDimensions", new Class<?>[]{ModelWorkbench.Primitive.class}, primitive));
@@ -173,10 +176,15 @@ public final class ScreensCheck {
     private static void walk(View view, boolean aside, boolean down) {
         if (view.getVisibility() != View.VISIBLE) return;
         if (view instanceof TextView && ((TextView) view).fault != null) fault(view, ((TextView) view).fault.replaceAll("\\d+", "#"));
-        if (view.hasOnClickListeners() && (view.getMeasuredWidth() < dp(40) || view.getMeasuredHeight() < dp(36)))
-            fault(view, "is too small to tap, " + (view.getMeasuredWidth() < dp(40) ? "across" : "in height"));
+        if (view.hasOnClickListeners() && (view.getWidth() < dp(44) || view.getHeight() < dp(44)))
+            fault(view, "is too small to tap, " + (view.getWidth() < dp(44) ? "across" : "in height"));
         if (view instanceof ViewportView && view.getMeasuredHeight() < dp(110)) fault(view, "the 3D view is too low");
-        if (!(view instanceof ViewGroup) || view instanceof ViewportView || view instanceof ArcNavigationBar) return;
+        if (!(view instanceof ViewGroup) || view instanceof ViewportView) return;
+        if (view instanceof ArcNavigationBar) {
+            // Its places lie over each other's corners, because the curves do.
+            for (int index = 0; index < ((ViewGroup) view).getChildCount(); index++) walk(((ViewGroup) view).getChildAt(index), aside, down);
+            return;
+        }
         ViewGroup group = (ViewGroup) view;
         boolean sideways = group instanceof HorizontalScrollView, scrolls = group instanceof ScrollView || group instanceof ListView;
         for (int index = 0; index < group.getChildCount(); index++) {

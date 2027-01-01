@@ -26,6 +26,31 @@ class AndroidColourTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         xml.dom.minidom.parse(str(g.DEFAULT_OUT))
 
+    def test_both_themes_have_the_same_look_and_read_well(self) -> None:
+        self.assertEqual(g.DEFAULT_NIGHT.read_text(encoding="utf-8"), g.render_night(THEME), "run python3 ci/generate_android_colors.py")
+
+        def light(colour):
+            parts = [int(colour[-6:][i:i + 2], 16) / 255 for i in (0, 2, 4)]
+            parts = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts]
+            return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+        def contrast(one, other):
+            high, low = sorted((light(one), light(other)), reverse=True)
+            return (high + 0.05) / (low + 0.05)
+
+        names = []
+        for mode in ("light", "dark"):
+            look = {name[5:]: colour for name, colour, _ in g.look(THEME, mode)}
+            names.append(sorted(look))
+            for text in ("ink", "dim", "accent", "ok", "warn", "bad"):
+                for ground in ("ground", "panel", "control", "glass"):
+                    if (text, ground) == ("ok", "control"): continue  # it marks a state and never stands on a button
+                    with self.subTest(theme=mode, text=text, ground=ground):
+                        self.assertGreaterEqual(contrast(look[text], look[ground]), 4.5)
+            self.assertGreaterEqual(contrast(look["on_accent"], look["accent"]), 4.5)
+            self.assertGreaterEqual(contrast(look["accent"], look["panel"]), 3)
+        self.assertEqual(names[0], names[1])
+
     def test_the_existing_resource_keeps_its_name_and_value(self) -> None:
         text = g.render(THEME)
         self.assertIn('<color name="splash_black">#000000</color>', text)

@@ -11,6 +11,7 @@ public abstract class CompoundButton extends Button {
         setMinHeight(0);
         setPadding(0, 0, 0, 0);
         setAllCaps(false);
+        setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.LEFT);
     }
 
     public interface OnCheckedChangeListener { void onCheckedChanged(CompoundButton b, boolean c); }
@@ -18,6 +19,17 @@ public abstract class CompoundButton extends Button {
     public void setChecked(boolean b) { boolean changed = checked != b; checked = b; if (changed && listener != null) listener.onCheckedChanged(this, b); }
     public boolean isChecked() { return checked; }
     public void setOnCheckedChangeListener(OnCheckedChangeListener l) { listener = l; }
-    public void setButtonTintList(android.content.res.ColorStateList c) { }
+    private android.content.res.ColorStateList tint = android.content.res.ColorStateList.valueOf(0xff888888);
+    public void setButtonTintList(android.content.res.ColorStateList c) { tint = c; }
+    @Override protected void onDraw(android.graphics.Canvas c) {
+        super.onDraw(c);
+        float dp = getResources().getDisplayMetrics().density, middle = getMeasuredHeight() / 2f, left = getPaddingLeft() + 6 * dp;
+        android.graphics.Paint paint = new android.graphics.Paint();
+        paint.setColor(tint.getColorForState(checked ? new int[]{android.R.attr.state_enabled, android.R.attr.state_checked} : getDrawableState(), 0xff888888));
+        paint.setStyle(checked ? android.graphics.Paint.Style.FILL : android.graphics.Paint.Style.STROKE);
+        paint.setStrokeWidth(2 * dp);
+        float corners = this instanceof RadioButton ? 9 * dp : 2 * dp;
+        c.drawRoundRect(left, middle - 9 * dp, left + 18 * dp, middle + 9 * dp, corners, corners, paint);
+    }
     @Override protected int beside() { return Math.round(32 * getResources().getDisplayMetrics().density); }
 }

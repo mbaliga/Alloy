@@ -51,7 +51,7 @@ public final class ArcNavigationBarTest {
                     Assert.assertTrue("Arc child bottom edge is clipped", child.getBottom() <= height);
                 }
 
-                float scale = Math.min((width - 2f * Math.round(22f * density)) / 400f, height / 150f);
+                float scale = Math.min((width - 2f * Math.round(8f * density)) / 400f, height / 150f);
                 float stageLeft = (width - 400f * scale) / 2f;
                 float stageTop = (height - 150f * scale) / 2f;
                 assertCenter("Search must sit on the left upper-arc endpoint", bar.getChildAt(1),
@@ -61,18 +61,19 @@ public final class ArcNavigationBarTest {
 
                 Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                 bar.draw(new Canvas(bitmap));
-                float sampleT = .82f;
-                int sampleX = Math.round(stageLeft + (22f + 356f * sampleT) * scale);
-                int upperY = Math.round(stageTop + ArcNavigationBar.upperArcY(sampleT) * scale);
-                int lowerY = Math.round(stageTop + ArcNavigationBar.lowerArcY(sampleT) * scale);
+                // Beside the words of the next step, and between two places.
+                float upperT = .33f, lowerT = .39f;
+                int upperX = Math.round(stageLeft + ArcNavigationBar.arcX(upperT) * scale);
+                int lowerX = Math.round(stageLeft + ArcNavigationBar.arcX(lowerT) * scale);
+                int upperY = Math.round(stageTop + ArcNavigationBar.upperArcY(upperT) * scale);
+                int lowerY = Math.round(stageTop + ArcNavigationBar.lowerArcY(lowerT) * scale);
                 Assert.assertTrue("Upper arc paint must remain in the rendered view", upperY >= 0 && upperY < height);
                 Assert.assertTrue("Lower arc paint must remain in the rendered view", lowerY >= 0 && lowerY < height);
-                int upperPixel = bitmap.getPixel(sampleX, upperY);
-                int lowerPixel = bitmap.getPixel(sampleX, lowerY);
-                Assert.assertTrue("Expected the actual upper rail at its path center",
-                        Color.red(upperPixel) > 220 && Color.green(upperPixel) > 220 && Color.blue(upperPixel) > 220);
-                Assert.assertTrue("Expected the actual lower rail at its path center",
-                        Color.red(lowerPixel) < 80 && Color.green(lowerPixel) < 80 && Color.blue(lowerPixel) < 80);
+                int upperPixel = bitmap.getPixel(upperX, upperY);
+                int lowerPixel = bitmap.getPixel(lowerX, lowerY);
+                Look look = new Look(context);
+                assertColor("the next step in the accent of the theme", look.accent, upperPixel);
+                assertColor("the lower band in the colour of a panel", look.panel, lowerPixel);
                 bitmap.recycle();
             }
         });
@@ -83,7 +84,7 @@ public final class ArcNavigationBarTest {
             Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
             float density = context.getResources().getDisplayMetrics().density;
             ArcNavigationBar bar = layout(context, Math.round(360f * density), Math.round(116f * density));
-            bar.setContextLabel("Saved Model");
+            bar.setContextLabel("Export");
             View library = bar.getChildAt(4);
             View more = bar.getChildAt(7);
             long now = SystemClock.uptimeMillis();
@@ -95,9 +96,39 @@ public final class ArcNavigationBarTest {
             Assert.assertEquals("More", bar.displayedContextLabel());
             dispatch(bar, MotionEvent.ACTION_UP, more.getLeft() + more.getWidth() / 2f,
                     more.getTop() + more.getHeight() / 2f, now + 80);
-            Assert.assertEquals("Saved Model", bar.displayedContextLabel());
+            Assert.assertEquals("Export", bar.displayedContextLabel());
             Assert.assertTrue("Release must select the destination under the finger", more.isSelected());
             Assert.assertTrue(more.getContentDescription().toString().contains("selected"));
+        });
+    }
+
+    @Test public void onALowScreenEverythingStandsInOneRow() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+            float density = context.getResources().getDisplayMetrics().density;
+            int width = Math.round(328f * density);
+            ArcNavigationBar bar = layout(context, width, Math.round(ArcNavigationBar.FLAT * density));
+            int end = bar.getChildAt(0).getRight();
+            Assert.assertTrue("The next step has room for its word", end >= Math.round(60f * density));
+            for (int place = 3; place < 8; place++) {
+                View child = bar.getChildAt(place);
+                Assert.assertTrue("The places stand side by side", child.getLeft() >= end);
+                Assert.assertTrue("Each is wide enough for a finger", child.getWidth() >= Math.round(44f * density) - 1);
+                end = child.getRight();
+            }
+            Assert.assertTrue(end <= width);
+        });
+    }
+
+    @Test public void comingBackToTheBarIsComingHome() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+            ArcNavigationBar bar = layout(context, 900, 320);
+            bar.getChildAt(4).performClick();
+            Assert.assertTrue(bar.getChildAt(4).isSelected());
+            bar.onWindowFocusChanged(true);
+            Assert.assertFalse(bar.getChildAt(4).isSelected());
+            Assert.assertTrue(bar.getChildAt(3).isSelected());
         });
     }
 
@@ -112,6 +143,12 @@ public final class ArcNavigationBarTest {
     private static void assertCenter(String message, View child, float x, float y) {
         Assert.assertEquals(message + " (x)", x, child.getLeft() + child.getWidth() / 2f, 1.5f);
         Assert.assertEquals(message + " (y)", y, child.getTop() + child.getHeight() / 2f, 1.5f);
+    }
+
+    private static void assertColor(String message, int expected, int actual) {
+        Assert.assertEquals(message, Color.red(expected), Color.red(actual), 2);
+        Assert.assertEquals(message, Color.green(expected), Color.green(actual), 2);
+        Assert.assertEquals(message, Color.blue(expected), Color.blue(actual), 2);
     }
 
     private static void dispatch(ArcNavigationBar bar, int action, float x, float y, long time) {

@@ -93,7 +93,10 @@ public final class AppPlacementCheck {
             // What is left is about the recipe and the version, and is the same for a plain cube.
             java.util.HashSet<String> ofTheRecipe = new java.util.HashSet<>(PreparationValidator.validate(AppFilesCheck.box20(), recipe, profile).warnings);
             for (String warning : report.warnings) require(ofTheRecipe.contains(warning), asset + ": " + warning);
-            require(report.errors.isEmpty() && report.notes.isEmpty(), asset + ": " + report.message());
+            java.util.ArrayList<String> ofThePlan = PreparationValidator.validate(AppFilesCheck.box20(), recipe, profile).notes;
+            require(report.errors.isEmpty() && report.notes.equals(ofThePlan), asset + ": " + report.message());
+            // None of it stops a slice, and that the files are not for printing is among it.
+            require(report.warnings.isEmpty() && (profile.verified || report.notes.toString().contains("not approved for printing")), asset + ": " + report.message());
         }
         Slicer.Result result = AppFilesCheck.slice(starter, new Slicer.Config());
         require(result.warnings == 0 && result.layers.size() == 150, result.warnings + " warnings, " + result.layers.size() + " layers");
@@ -341,9 +344,9 @@ public final class AppPlacementCheck {
         ArrayList<MeshModel.Part> parts = new ArrayList<>();
         piecesOfABox(vertices, triangles, parts, 0, 0, 20, 20, 20);
         for (MeshModel solid : new MeshModel[]{MeshModel.generated("box", vertices, triangles, parts), cylinder()})
-            require(!review(solid).contains("collision"), solid.displayName + ": " + review(solid));
+            require(!review(solid).contains("run into each other"), solid.displayName + ": " + review(solid));
         // Two whole boxes in the same place are.
-        require(review(parts(new float[]{0, 20, 0, 20, 0, 20}, new float[]{10, 30, 0, 20, 0, 20})).contains("collision"), "boxes through each other");
+        require(review(parts(new float[]{0, 20, 0, 20, 0, 20}, new float[]{10, 30, 0, 20, 0, 20})).contains("run into each other"), "boxes through each other");
     }
 
     static void arrangingKeepsASolidOfSeveralColoursTogether() throws Exception {
@@ -361,7 +364,7 @@ public final class AppPlacementCheck {
             MeshModel arranged = place(boxes, plate, PartPlacement.arranged(boxes, plate, none, 175f, 220f, 2f));
             for (int part = 0; part < 6; part += 2) sameSize(size(base, part, part + 2), size(arranged, part, part + 2), "box " + part / 2);
             require(arranged.geometryReport().boundaryEdges == 0, "boxes: " + arranged.geometryReport().summary());
-            require(!review(arranged).contains("collision"), review(arranged));
+            require(!review(arranged).contains("run into each other"), review(arranged));
             // The whole plate is turned, tilted and scaled afterwards.
             float[] next = {plate[0] * 1.3f, plate[1] + 40, plate[2] + 25, plate[3] - 10};
             MeshModel after = place(boxes, next, PartPlacement.carried(boxes, PartPlacement.arranged(boxes, plate, none, 175f, 220f, 2f), plate, next));

@@ -24,7 +24,7 @@ final class ListDialog {
         TextView words = new TextView(builder.getContext());
         words.setText(text);
         words.setTextSize(14f);
-        words.setTextColor(context.getColor(R.color.alloy_light_dim));
+        words.setTextColor(context.getColor(R.color.look_dim));
         float density = context.getResources().getDisplayMetrics().density;
         words.setPadding(Math.round(24 * density), Math.round(8 * density), Math.round(24 * density), Math.round(8 * density));
         list.addHeaderView(words, null, false);

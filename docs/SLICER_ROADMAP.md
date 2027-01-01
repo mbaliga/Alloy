@@ -6,6 +6,8 @@ Built on 2026-11-25 from the gate documents the slicer carried on its branches (
 
 The Android app exists and works as software: import (STL, OBJ, 3MF, STEP with the native OCCT importer), prepare, slice with an optional native engine, inspect, export a `.gcode.3mf`, and LAN transport code for the A1 Mini. Its exact-head Android acceptance run passed 222 connected instrumentation tests with 0 failures and 15 skipped (`GATE_STATUS.md`, 2026-10-25, head `67c464b`).
 
+The screens follow `docs/STYLE.md` in a light and a dark theme, with colours from `packages/tokens/theme.json`. Every page is drawn and measured without a phone by `android/parity/test_screens.py`, on small, large, sideways and split screens and with large letters; that run says nothing about the 3D view or a real device. The instrumentation tests were changed along with the screens and have to pass once more online before the count above holds for them.
+
 **It is not qualified to print.** The newest gate status reads "Android PASS, native instrumentation PASS, **strict G3 FAIL / NO-GO**" and "**Status: NO-GO for printing and Handy handoff.**" A real A1 Mini physical acceptance, A1/P1S runtime qualification, Bambu Handy acceptance, production signing and release approval are all open. No newer status exists than 2026-10-25.
 
 ## 2. Which engine

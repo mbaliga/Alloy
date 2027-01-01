@@ -15,6 +15,7 @@ Page {
             buttonText: qsTr("Import STL")
             onPicked: backend.importModels(urls)
         }
+        BusyIndicator { running: backend.importing; visible: backend.importing; Layout.alignment: Qt.AlignHCenter; Accessible.name: qsTr("Reading the models") }
         Label {
             objectName: "importError"
             visible: backend.importError.length > 0
@@ -27,7 +28,7 @@ Page {
             Accessible.role: Accessible.AlertMessage
         }
         Label {
-            visible: backend.models.length === 0
+            visible: backend.models.length === 0 && !backend.importing
             Layout.fillWidth: true
             Layout.leftMargin: 8; Layout.rightMargin: 8
             wrapMode: Text.WordWrap

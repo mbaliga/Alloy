@@ -288,9 +288,10 @@ public final class AppJobsCheck {
         require(JobNotice.of("RUNNING", "Slicing", false) == null && JobNotice.of("CANCELLED", "Slice cancelled", false) == null, "news about nothing");
         require(JobNotice.of("COMPLETED", "Slice complete", false).title.equals("Slice ready"), "ready");
         JobNotice failed = JobNotice.of("FAILED", "Slice failed: The model has holes", false);
-        require(failed.title.equals("Slice failed") && failed.text.equals("The model has holes"), failed.title + " / " + failed.text);
+        require(failed.title.equals("The model was not sliced") && failed.text.equals("The model has holes"), failed.title + " / " + failed.text);
         require(JobNotice.of("FAILED", "Batch slice failed: Plate 2 is empty", true).text.equals("Plate 2 is empty"), "batch");
-        require(JobNotice.onScreen("Slice failed: The model has holes", false).equals("Prepare  ·  slice failed: The model has holes"), JobNotice.onScreen("Slice failed: The model has holes", false));
+        require(JobNotice.onScreen("The plates could not be sliced: Plate 2 is empty", true).equals("The plates were not sliced: Plate 2 is empty"), "said once");
+        require(JobNotice.onScreen("Slice failed: The model has holes", false).equals("Not sliced: The model has holes"), JobNotice.onScreen("Slice failed: The model has holes", false));
     }
 
     // ---- opening files

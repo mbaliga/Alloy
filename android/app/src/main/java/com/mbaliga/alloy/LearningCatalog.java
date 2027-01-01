@@ -46,7 +46,7 @@ public final class LearningCatalog {
             if (title.length() > 120 || summary.length() > 800 || scope.length() > 1000
                     || source.length() > 1000 || safety.length() > 80 || visualNote.length() > 240)
                 throw new IllegalArgumentException("Learning article text exceeds offline UI limits: " + id);
-            if (artwork.length() > 0 && !artwork.matches("learn/[a-z0-9][a-z0-9-]{0,63}\\.(?:png|jpe?g)"))
+            if (artwork.length() > 0 && !artwork.matches("learn/[a-z0-9][a-z0-9-]{0,63}\\.webp"))
                 throw new IllegalArgumentException("Invalid learning artwork path: " + artwork);
             keywords = strings(value.optJSONArray("keywords"));
             steps = strings(value.optJSONArray("steps"));

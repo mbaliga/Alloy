@@ -159,8 +159,7 @@ class SourceRulesTest(unittest.TestCase):
         self.assertNotIn("synchronized (ModelStore.class)", (JAVA / "ModelBundleExtractor.java").read_text(encoding="utf-8"))
         # Whatever is under way can be given up from the bar and with Back.
         methods = dict(java_methods(JAVA / "MainActivity.java"))
-        for name in ("refreshActions", "onBackPressed"):
-            self.assertIn("cancelTransfer()", methods[name], name)
+        self.assertIn("this::cancelTransfer", methods["refreshActions"])
         self.assertIn("nothingSaved(transferTo)", methods["cancelTransfer"])
 
     def test_a_tap_finds_what_is_drawn(self):
@@ -218,26 +217,33 @@ class SourceRulesTest(unittest.TestCase):
         self.assertRegex(text, r'withPackage\("Share[^"]*", "[^"]*", artifact -> \{\s*try \{\s*GcodePackageValidator')
 
     def test_controls_are_large_enough_to_touch_and_text_to_read(self):
-        text = (JAVA / "MainActivity.java").read_text(encoding="utf-8")
-        self.assertGreaterEqual(int(re.search(r"int TOUCH = (\d+);", text)[1]), 48)
-        self.assertGreaterEqual(float(re.search(r"float SMALLEST_TEXT = (\d+)f;", text)[1]), 10)
-        self.assertIn("setTextSize(Math.max(SMALLEST_TEXT, size))", text)
-        names = set(re.findall(r"TextView (\w+) = control\(", text)) | {"layerSeek", "favouriteToggle"}
-        checked = 0
-        for name in names:
-            for at in re.finditer(r"\.addView\(" + name + r", (new LinearLayout\.LayoutParams\((.*?)\)\)|(\w+))", text):
-                size = at[2]
-                if size is None:
-                    before = text[:at.start()]
-                    if f"LayoutParams {at[3]} = " not in before:
-                        continue  # a parameter of a helper
-                    size = re.search(r".*?\(([^;]*)\);", before[before.rindex(f"LayoutParams {at[3]} = "):])[1]
-                checked += 1
-                self.assertNotRegex(size, r"dp\((?:[0-9]|[1-3][0-9]|4[0-7])\)", name)
-        self.assertGreaterEqual(checked, 12)
+        # ScreensCheck measures what each screen makes of it; here stands that everything comes from one place.
+        look = (JAVA / "Look.java").read_text(encoding="utf-8")
+        self.assertGreaterEqual(int(re.search(r"TOUCH = (\d+);", look)[1]), 48)
+        self.assertGreaterEqual(float(re.search(r"float SMALLEST_TEXT = (\d+)f;", look)[1]), 10)
+        self.assertIn("setTextSize(Math.max(SMALLEST_TEXT, size))", look)
         arc = (JAVA / "ArcNavigationBar.java").read_text(encoding="utf-8")
-        self.assertIn("int hit = dp(48);", arc)
-        self.assertIn("labelSize(13f * getResources().getDisplayMetrics().scaledDensity", arc)
+        self.assertIn("int hit = look.dp(Look.TOUCH);", arc)
+        self.assertIn("labelSize(size * getResources().getDisplayMetrics().scaledDensity", arc)
+
+    def test_nothing_newer_than_the_oldest_phone_is_called_unasked(self):
+        oldest = int(re.search(r"minSdk (\d+)", (ROOT / "app/build.gradle").read_text(encoding="utf-8"))[1])
+        since = {"setAccessibilityHeading": 28, "setAccessibilityPaneTitle": 28, "setStateDescription": 30, "WindowInsets.Type": 30, "getInsetsController": 30, "setDecorFitsSystemWindows": 30}
+        for path in JAVA.glob("*.java"):
+            for name, body in java_methods(path):
+                for call, level in since.items():
+                    if level > oldest and call in body:
+                        self.assertRegex(body[:body.index(call)], r"SDK_INT (?:>=|<) \d+", f"{path.name} {name}: {call}")
+
+    def test_every_view_takes_its_colours_from_the_theme(self):
+        # Colours with a number of their own are those of things: what is printed, drawn in a picture or lit in the 3D view.
+        things = {"Look.java", "StudioPreviewRenderer.java", "GlesViewportSurface.java"}
+        for path in JAVA.glob("*.java"):
+            if path.name not in things:
+                self.assertNotRegex(path.read_text(encoding="utf-8"), r"Color\.(?:rgb|argb|parseColor|WHITE|BLACK|GRAY)\b|(?:setTextColor|setBackgroundColor|setColor)\(0x(?!22000000)", path.name)
+        # Sizes too: a number of pixels is another size on every phone.
+        for path in JAVA.glob("*.java"):
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"\.setCornerRadius\(\d", path.name)
 
     def test_the_3d_view_is_described_whenever_it_changes(self):
         text = (JAVA / "ViewportView.java").read_text(encoding="utf-8")
@@ -270,27 +276,25 @@ class SourceRulesTest(unittest.TestCase):
         self.assertTrue(calls(bad) >= {"setMessage", "setItems"})
         self.assertNotIn("setItems", calls(good))
 
-    def test_text_in_dialogs_reads_on_their_background(self):
-        colours = {}
-        for name, r, g, b in re.findall(r"int ([A-Z]+) = Color\.rgb\((\d+), (\d+), (\d+)\)", (JAVA / "MainActivity.java").read_text(encoding="utf-8")):
-            colours[name] = tuple(int(v) for v in (r, g, b))
-        named = dict(re.findall(r'<color name="(\w+)">#([0-9A-Fa-f]{6})</color>', (RES / "values/colors.xml").read_text(encoding="utf-8")))
-        for name in ("alloy_light_acc", "alloy_light_dim"):
-            colours[name] = tuple(int(named[name][i:i + 2], 16) for i in (0, 2, 4))
-
-        def light(rgb):
-            parts = [c / 255 / 12.92 if c / 255 <= 0.04045 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in rgb]
+    def test_text_reads_on_every_ground_in_both_themes(self):
+        def light(colour):
+            parts = [int(colour[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+            parts = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts]
             return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
 
-        # The light dialog of the platform is white.
-        for name in ("TEXT", "MUTED", "INK", "GOLD", "GREEN", "AMBER", "RED", "alloy_light_acc", "alloy_light_dim"):
-            with self.subTest(name):
-                self.assertGreaterEqual(1.05 / (light(colours[name]) + 0.05), 4.5)
+        for folder in ("values", "values-night"):
+            named = dict(re.findall(r'<color name="look_(\w+)">#(?:FF)?([0-9A-Fa-f]{6})</color>', (RES / folder / "colors.xml").read_text(encoding="utf-8")))
+            pairs = [(text, ground) for text in ("ink", "dim", "accent", "ok", "warn", "bad") for ground in ("ground", "panel")] + [("ink", "control"), ("on_accent", "accent")]
+            for text, ground in pairs:
+                with self.subTest(f"{folder}: {text} on {ground}"):
+                    a, b = sorted((light(named[text]), light(named[ground])))
+                    self.assertGreaterEqual((b + 0.05) / (a + 0.05), 4.5)
 
-    def test_every_dialog_is_light(self):
+    def test_dialogs_follow_the_theme(self):
         for folder in ("values", "values-v31"):
             self.assertIn('<item name="android:alertDialogTheme">@style/AlloyDialog</item>', (RES / folder / "styles.xml").read_text(encoding="utf-8"), folder)
-        self.assertIn('name="AlloyDialog" parent="android:style/Theme.Material.Light.Dialog.Alert"', (RES / "values/styles.xml").read_text(encoding="utf-8"))
+        self.assertIn('name="AlloyDialogWindow" parent="android:style/Theme.Material.Light.Dialog.Alert"', (RES / "values/styles.xml").read_text(encoding="utf-8"))
+        self.assertIn('name="AlloyDialogWindow" parent="android:style/Theme.Material.Dialog.Alert"', (RES / "values-night/styles.xml").read_text(encoding="utf-8"))
 
     def test_the_app_stays_open_when_a_file_or_a_keyboard_arrives(self):
         manifest = (ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
@@ -315,7 +319,8 @@ class SourceRulesTest(unittest.TestCase):
         self.assertGreaterEqual(len(changing), 7)
         for name, body in changing.items():
             with self.subTest(name):
-                self.assertRegex(body, r"discardResults\(OpenForms\.About\.|applyLoadedModel\(")
+                self.assertRegex(body, r"discardResults\(OpenForms\.About\.|applyLoadedModel\(|clearLoadedModelForPlate\(")
+        self.assertIn("discardResults(OpenForms.About.MODEL)", dict(methods)["clearLoadedModelForPlate"])
         dropped = "".join(dict(methods)[name] for name in ("discardResults", "hideResult", "takeSliceOffScreen"))
         for what in ("slice = null", "stagedArtifact = null", "lastBatch = null", "setResult(null)", "shownSlice.dropped()", "cancelPackage()"):
             self.assertIn(what, dropped)
@@ -352,19 +357,27 @@ class SourceRulesTest(unittest.TestCase):
                 self.assertEqual(bool(re.search(r"\}, OpenForms\.About\.\w+\)$", chain)), name not in alone, name)
         self.assertGreaterEqual(forms, 11)
         # Lists and questions whose buttons act on the recipe, the plate or the slice they were opened for.
-        for name in ("showParts", "showBundledProfilePicker", "showMaterialRecipePicker", "showMaterialScopeReview", "showProfileReview", "resetImportedProfile",
-                     "reviewBeforeSlicing", "beginBatchSliceAfterPermission", "showPlates", "showMirrorModel", "showPrintPlan", "showInspection", "askIfNotPrintable",
-                     "showInventoryItem", "forgetSavedModel"):
+        for name in ("showParts", "showPart", "showBundledProfilePicker", "showMaterialRecipePicker", "showProfileReview", "resetImportedProfile",
+                     "reviewBeforeSlicing", "beginBatchSliceAfterPermission", "showPlates", "showMirrorModel", "showModelHistory", "showMoreActions", "showPrintPlan",
+                     "showInspection", "askIfNotPrintable", "showInventoryItem"):
             body = methods[name]
             self.assertEqual(body.count(".show()"), body.count("follow(") + body.count("Toast.makeText(") + body.count("bundled fallback profile is unavailable"), name)
 
-    def test_back_cancels_whatever_cancel_would(self):
+    def test_back_gives_up_what_is_short_and_keeps_what_is_long(self):
         methods = dict(java_methods(JAVA / "MainActivity.java"))
         back = methods["onBackPressed"]
-        offered = set(re.findall(r'action\("Cancel", v -> (cancel\w+)\(\)', methods["refreshActions"]))
-        self.assertLessEqual({"cancelVisualization", "cancelModeling", "cancelGeometryRepair", "cancelImportOnRequest"}, offered)
-        for cancel in offered | {"cancelProfileImport", "cancelSlice", "cancelBatchSlice"}:
+        offered = set(re.findall(r'action\("", "Cancel", this::(\w+)\)', methods["refreshActions"]))
+        long = {"cancelTransfer", "cancelSlice", "cancelBatchSlice"}
+        self.assertLessEqual({"cancelVisualization", "cancelModeling", "cancelGeometryRepair", "cancelImportOnRequest", "stopPackage"} | long, offered)
+        for cancel in offered - long | {"cancelProfileImport"}:
             self.assertIn(cancel + "()", back)
+        for cancel in long:
+            self.assertNotIn(cancel, back)
+        for state in ("projectTransferring", "batchTransferring", "batchSlicing", "slicing", "printerBusy"):
+            self.assertRegex(back, rf"\b{state}\b[^{{]*\{{\s*moveTaskToBack\(true\);")
+        # Every button that ends work asks first.
+        for name in ("showMoreActions", "showActiveArcOperation"):
+            self.assertIn("askToStop(", methods[name], name)
 
     def test_a_cancelled_batch_is_not_started_by_its_writer(self):
         methods = dict(java_methods(JAVA / "MainActivity.java"))
@@ -447,7 +460,7 @@ class SourceRulesTest(unittest.TestCase):
                 self.assertIn(request, answers)
         # Android may have closed the app while the picker was open. Nothing in the answer may look at the plate before it is there.
         for call in re.findall(r"\b((?:write|read|import)\w+)\((?:chosen|sources|uris)\b", answers):
-            self.assertRegex(answers, r"(whenRestored|whenSliceIsBack)\(\(\) -> " + call + r"\(", call)
+            self.assertRegex(answers, r"(whenRestored|whenSliceIsBack)\(\(\) -> (?:\{[^}]*?)?" + call + r"\(", call)
         for needs_slice in ("writeExport", "writeBatchArchive", "writeViewExport"):
             self.assertIn(f"whenSliceIsBack(() -> {needs_slice}(chosen))", answers)
         waits = methods["whenSliceIsBack"]

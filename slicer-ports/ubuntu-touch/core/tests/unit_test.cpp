@@ -265,8 +265,48 @@ static void sessionTests() {
     CHECK_EQ(PreparationSession().review().error, std::string("No models imported"));
 }
 
+static void printerTests() {
+    CHECK_EQ(PreparationSession::printers().size(), std::size_t(3));
+    PreparationSession s;
+    CHECK_EQ(s.printer(), 0);
+    CHECK_EQ(s.volume.bedX, 180.0f);
+    CHECK(s.importModel("tall.stl", tri(200)).ok);
+    CHECK(!s.review().ok());
+    s.choosePrinter(1);
+    CHECK(s.review().ok() && s.volume.bedX == 256.0f && s.volume.bedLimit == 100);
+    s.choosePrinter(7);
+    CHECK_EQ(s.printer(), 1);
+    // The corner that a P1S keeps free stays free, whichever way the parts go round it.
+    s.choosePrinter(2);
+    for (float side : {30.0f, 60.0f, 90.0f}) CHECK(s.importModel("part.stl", tri(side)).ok);
+    s.remove(0);
+    auto rv = s.review();
+    CHECK_MSG(rv.ok(), rv.error);
+    for (auto& p : rv.placements) CHECK_MSG(p.x >= 18 || p.y >= 28, "a part stands in the corner");
+    PreparationSession wide, deep, most;
+    for (PreparationSession* each : {&wide, &deep, &most}) each->choosePrinter(2);
+    CHECK(wide.importModel("wide.stl", bytes("solid c\nvertex 0 0 0\nvertex 250 0 0\nvertex 0 220 20\nendsolid\n")).ok);
+    CHECK(wide.review().ok() && (wide.review().placements[0].y >= 28 || wide.review().placements[0].x >= 18));
+    CHECK(deep.importModel("deep.stl", bytes("solid c\nvertex 0 0 0\nvertex 230 0 0\nvertex 0 250 20\nendsolid\n")).ok);
+    CHECK(deep.review().ok() && deep.review().placements[0].x >= 18);
+    CHECK(most.importModel("most.stl", bytes("solid c\nvertex 0 0 0\nvertex 250 0 0\nvertex 0 250 20\nendsolid\n")).ok);
+    CHECK_EQ(most.review().error, std::string("most.stl reaches into the corner that this printer keeps free"));
+}
+
+/// Reading needs no session, so another thread can do it; what it found is added later, in order.
+static void readTests() {
+    ReadModel good = PreparationSession::read("good.stl", tri(40)), bad = PreparationSession::read("x.3mf", {});
+    CHECK(good.error.empty() && good.mesh.triangleCount() == 1);
+    CHECK(contains(bad.error, "only STL"));
+    PreparationSession s;
+    CHECK(!s.add(bad).ok && s.models().empty());
+    CHECK(s.add(good).ok && s.models().size() == 1);
+    for (std::size_t i = 1; i < PreparationSession::kMaxModels; ++i) CHECK(s.add(good).ok);
+    CHECK(contains(s.add(good).error, "there is room for 64 models"));
+}
+
 int main() {
-    gcodeTests(); stlTests(); planTests(); sessionTests();
+    gcodeTests(); stlTests(); planTests(); sessionTests(); printerTests(); readTests();
     std::printf("unit_test: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

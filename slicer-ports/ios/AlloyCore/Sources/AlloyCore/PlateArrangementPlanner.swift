@@ -26,6 +26,10 @@ public enum PlateArrangementPlanner {
         public let rotationDegrees: Float
         public var maxX: Float { x + width }
         public var maxY: Float { y + depth }
+
+        func moved(_ right: Float, _ back: Float) -> Placement {
+            Placement(sourceIndex: sourceIndex, x: x + right, y: y + back, width: width, depth: depth, rotationDegrees: rotationDegrees)
+        }
     }
 
     public enum PlanError: Error, Equatable {

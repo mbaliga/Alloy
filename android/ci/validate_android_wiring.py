@@ -24,7 +24,6 @@ def main() -> None:
     pipeline_test_path = ROOT / "app/src/androidTest/java/com/mbaliga/alloy/AndroidPipelineTest.java"
     native_smoke_test_path = ROOT / "app/src/androidTest/java/com/mbaliga/alloy/NativeEngineSmokeTest.java"
     catalog_path = ROOT / "app/src/main/java/com/mbaliga/alloy/ModelCatalog.java"
-    community_catalog_path = ROOT / "app/src/main/java/com/mbaliga/alloy/CommunityModelCatalog.java"
     model_store_path = ROOT / "app/src/main/java/com/mbaliga/alloy/ModelStore.java"
     model_history_path = ROOT / "app/src/main/java/com/mbaliga/alloy/ModelHistoryStore.java"
     studio_preview_path = ROOT / "app/src/main/java/com/mbaliga/alloy/StudioPreviewRenderer.java"
@@ -59,7 +58,6 @@ def main() -> None:
     pipeline_test = pipeline_test_path.read_text()
     native_smoke_test = native_smoke_test_path.read_text()
     catalog = catalog_path.read_text()
-    community_catalog = community_catalog_path.read_text()
     model_store = model_store_path.read_text()
     model_history = model_history_path.read_text()
     studio_preview = studio_preview_path.read_text()
@@ -97,7 +95,7 @@ def main() -> None:
         "maxVolumetricSpeed",
         "updateRecipeMarkers()",
         "inventoryStatusDot",
-        "setContentDescription(summary)", "setBuildVolume(config.bedX, config.bedY, config.bedZ)",
+        "setContentDescription(\"Inventory: \" + summary", "setBuildVolume(config.bedX, config.bedY, config.bedZ)",
         "setOnApplyWindowInsetsListener",
         "WindowInsets.Type.systemBars()",
         "requestApplyInsets()",
@@ -151,7 +149,6 @@ def main() -> None:
         "redoModel",
         "showModelHistory",
         "referencedPlates",
-        "showCommunityModelSources()",
         "repairGeometry()",
         "restoreOriginalGeometry()",
         "cancelGeometryRepair()",
@@ -217,7 +214,7 @@ def main() -> None:
     mesh = mesh_path.read_text()
     for token in ("if (isZip(data)) return read3mf(name + \".3mf\", data)", "if (isLikelyObj(data)) return readObj(name + \".obj\", data)", "return readStl(name + \".stl\", data)", "if (lower.endsWith(\".obj\")) return readObj(name, data)", "private static MeshModel readObj", "MAX_3MF_RELATIONSHIPS_BYTES", "readEntryBytes", "root relationships name a model that is not in the file", "MAX_STL_LINE_CHARS", "MAX_OBJ_LINE_CHARS", "public RepairResult repair", "removedDegenerateTriangles", "normalizeClosedWinding", "RepairVertexKey", "RepairTriangleKey"):
         require(mesh, token, mesh_path)
-    for token in ("public static Report validate", "isReady", "build volume", "profile.verified", "config.supports"):
+    for token in ("public static Report validate", "isReady", "the printer has room for", "profile.verified", "config.supports"):
         require(preparation, token, preparation_path)
     for token in ("MAX_PLATES", "activePlate()", "createNext()", "tilt_x", "tilt_y", "part_transforms", "geometry_repair", "geometryRepairEnabled", "validUri"):
         require(plate, token, plate_path)
@@ -271,11 +268,6 @@ def main() -> None:
         require(safety, token, safety_path)
     for token in ("normalizeAssetPath", "verify(AssetManager assets, Entry entry)", "sha256", "MAX_CATALOG_BYTES"):
         require(catalog, token, catalog_path)
-    for token in ("Collections.unmodifiableList", "https://pinshape.com/items/33841-3d-printed-recurve-bow",
-                  "https://cults3d.com/en/3d-model/game/100-3d-printed-compound-bow",
-                  "https://makerworld.com/es/models/1140708-compound-bow", "licenseNote", "safetyNote",
-                  "browserIntent()"):
-        require(community_catalog, token, community_catalog_path)
     for token in ("MAX_MODEL_BYTES", "MAX_TOTAL_BYTES", "ATOMIC_MOVE", "content-addressed", "getFD().sync()", ".part",
                   "isInside", "SAFE_NAME", "detectExtension", "parserName", "extension", "Model source must not be a symbolic link"):
         require(model_store, token, model_store_path)
@@ -333,9 +325,9 @@ def main() -> None:
         raise SystemExit(f"{gles_viewport_path}: two-finger pan must apply exactly once")
     for token in (
         'android:allowBackup="false"',
-        'android:icon="@drawable/ic_alloy_launcher"',
+        'android:icon="@mipmap/ic_launcher"',
         'android:label="@string/app_name"',
-        'android:roundIcon="@drawable/ic_alloy_launcher"',
+        'android:roundIcon="@mipmap/ic_launcher"',
         'android:usesCleartextTraffic="false"',
         'android:exported="true"',
         'android:name=".PrinterJobService"',
@@ -349,6 +341,7 @@ def main() -> None:
         'android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE',
         'android.permission.CHANGE_NETWORK_STATE',
         'android.permission.POST_NOTIFICATIONS',
+        'android.permission.WAKE_LOCK',
         'android.intent.action.VIEW',
         'android.intent.action.SEND"',
         'android.intent.action.SEND_MULTIPLE',

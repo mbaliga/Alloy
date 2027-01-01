@@ -6,11 +6,11 @@ import java.util.Locale;
 final class ViewWords {
     private ViewWords() { }
 
-    /** "layer 12 / 200  ·  Z 2.40 mm  ·  310 segments", and where the preview ends if the file holds more paths than fit in memory. */
+    /** "Layer 12 of 200  ·  2.4 mm", and where the preview ends if the file holds more paths than fit in memory. */
     static String layer(Slicer.Result result, int selected) {
         int count = result.layers.size(), at = Math.max(0, Math.min(count - 1, selected));
         Slicer.Layer layer = result.layers.get(at);
-        String text = String.format(Locale.US, "layer %d / %d  ·  Z %.2f mm  ·  %d segments", at + 1, count, layer.z, layer.segments.size());
+        String text = String.format(Locale.US, "Layer %d of %d  ·  %s mm", at + 1, count, FieldValues.text(layer.z, 2));
         String note = previewEnd(result);
         return note.length() == 0 ? text : text + "  ·  " + note;
     }
@@ -18,8 +18,8 @@ final class ViewWords {
     /** Empty when every layer can be looked at. */
     static String previewEnd(Slicer.Result result) {
         if (result.previewLayers < 0) return "";
-        return result.previewLayers == 0 ? "preview stops in layer 1; the file is complete"
-                : "preview stops after layer " + result.previewLayers + "; the file is complete";
+        return result.previewLayers == 0 ? "the picture stops in layer 1, the file is complete"
+                : "the picture stops after layer " + result.previewLayers + ", the file is complete";
     }
 
     static String description(MeshModel model, Slicer.Result result, int selected, boolean pathsOnly) {
