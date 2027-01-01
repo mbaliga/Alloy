@@ -76,7 +76,7 @@ public final class PreparationValidator {
         if (!BuildConfig.NATIVE_ENGINE_ENABLED) {
             String missing = OfflineLimits.warning(config);
             if (missing != null) warnings.add(missing);
-        }
+        } else warnings.addAll(EngineChoices.unknown(config));
         if (config.supports) {
             String supportWarning = SupportEngineStatus.preparationWarning(config);
             if (supportWarning.length() > 0) warnings.add(supportWarning);

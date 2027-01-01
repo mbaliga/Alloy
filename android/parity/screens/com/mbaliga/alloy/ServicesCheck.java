@@ -24,6 +24,7 @@ public final class ServicesCheck {
             watchedPrint();
             endOfAnUpload();
             failureOfAPrint();
+            printerOutOfReach();
         } catch (Throwable error) {
             // Threads of the services would keep this program alive.
             error.printStackTrace();
@@ -217,6 +218,40 @@ public final class ServicesCheck {
         require(prints().load().state == PrinterTransport.State.COMPLETED, "a finished print became " + prints().load().state);
         fail.invoke(service, newPrint(PrinterTransport.State.UPLOADING), "no lease");
         require(prints().load().state == PrinterTransport.State.FAILED, "an upload became " + prints().load().state);
+        service.onDestroy();
+    }
+
+    /** While a lost connection is looked for the print keeps its state, and what is tapped changes nothing. */
+    private static void printerOutOfReach() throws Exception {
+        String jobId = newPrint(PRINTING);
+        PrinterJobService service = watching(jobId);
+        PrinterJobStore.Job job = prints().load();
+        PrinterTransport.PrinterTarget target = new PrinterTransport.PrinterTarget(job.printerName, job.host, job.serial);
+        PrinterTransport.Artifact artifact = new PrinterTransport.Artifact(null, job.artifactName, job.artifactSize, job.artifactSha256);
+        java.lang.reflect.Method heard = PrinterJobService.class.getDeclaredMethod("onTransportState", String.class, String.class, PrinterTransport.PrinterTarget.class,
+                PrinterTransport.Artifact.class, PrinterTransport.State.class, String.class, String.class);
+        heard.setAccessible(true);
+        String lease = (String) get(service, "workerId"), lost = BambuLanTransport.RECONNECTING + " (try 1)";
+        heard.invoke(service, jobId, lease, target, artifact, PrinterTransport.State.CONNECTING, lost, null);
+        require(prints().load().state == PrinterTransport.State.RUNNING && prints().load().detail.equals(lost), "a lost connection makes the print " + prints().load().state);
+        require(get(service, "shownTitle").equals("Printing") && get(service, "shownDetail").equals(lost), "the notification says " + get(service, "shownDetail"));
+
+        BambuLanTransport transport = new BambuLanTransport(new PrinterCredentialStore.Credentials(job.printerName, job.host, job.serial, "12345678"),
+                (javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault(), 1, 1, false);
+        set(transport, "outOfReach", target);
+        set(service, "transport", transport);
+        for (String action : new String[]{PrinterJobService.ACTION_CANCEL, PrinterJobService.ACTION_PAUSE}) {
+            tell(service, action, jobId);
+            for (int wait = 0; wait < 100 && !get(service, "shownDetail").equals(BambuLanTransport.OUT_OF_REACH); wait++) settle(10);
+            require(get(service, "shownDetail").equals(BambuLanTransport.OUT_OF_REACH), action + " says " + get(service, "shownDetail"));
+            require(prints().load().state == PrinterTransport.State.RUNNING && PrinterJobService.ownsJob(jobId) && !service.stopped, action + " ends the watch");
+            heard.invoke(service, jobId, lease, target, artifact, PrinterTransport.State.CONNECTING, lost, null);
+        }
+        set(transport, "outOfReach", null);
+        for (PrinterTransport.State next : new PrinterTransport.State[]{PrinterTransport.State.RUNNING, PrinterTransport.State.PAUSED, PrinterTransport.State.RUNNING}) {
+            heard.invoke(service, jobId, lease, target, artifact, next, "at the printer", null);
+            require(prints().load().state == next && prints().load().detail.equals("at the printer"), "a report of " + next + " leaves " + prints().load().state);
+        }
         service.onDestroy();
     }
 }

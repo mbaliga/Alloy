@@ -212,6 +212,91 @@ public final class AppImportCheck {
         } catch (IllegalArgumentException | IOException expected) { require(expected.getMessage().contains("fan"), expected.getMessage()); }
     }
 
+    // ---- the engine's names
+
+    /** What a setting with a choice is called in Bambu's files, which is also what the engine calls it. */
+    private static String engineKey(String setting) {
+        if (setting.equals("support_material_style")) return "support_style";
+        for (java.util.Map.Entry<String, String> names : ProfileCatalog.RENAMED.entrySet()) if (names.getValue().equals(setting)) return names.getKey();
+        return setting;
+    }
+
+    private static String told(ProfileCatalog.Imported file, String key) throws Exception {
+        Slicer.Config config = new Slicer.Config();
+        file.profile.applyTo(config);
+        java.io.File written = new java.io.File(AppFilesCheck.folder, "engine.ini");
+        NativeSlicerEngine.writeConfig(config, written);
+        for (String line : new String(java.nio.file.Files.readAllBytes(written.toPath()), "UTF-8").split("\n")) if (line.startsWith(key + " = ")) return line.substring(key.length() + 3);
+        return null;
+    }
+
+    static void theEngineIsToldWhatTheFileSays() throws Exception {
+        ProfileCatalog.Profile mini = AppRecipeCheck.bundled("a1-mini-0.4-pla-basic.json");
+        String engine = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("app/src/main/jni/libslic3r/PrintConfig.cpp")), "UTF-8");
+        for (String setting : EngineChoices.settings()) {
+            String key = engineKey(setting);
+            int at = engine.indexOf("this->add(\"" + key + "\"");
+            require(at > 0, "the engine has no " + key);
+            Set<String> names = new java.util.TreeSet<>();
+            java.util.regex.Matcher name = java.util.regex.Pattern.compile("enum_values\\.(?:push|emplace)_back\\(\"([^\"]+)\"\\)").matcher(engine.substring(at, engine.indexOf("this->add(", at + 10)));
+            while (name.find()) names.add(name.group(1));
+            // These two take over the list of the top surface.
+            if (names.isEmpty()) names.addAll(EngineChoices.names("top_fill_pattern"));
+            require(names.equals(new java.util.TreeSet<>(EngineChoices.names(setting))), key + ": the engine has " + names);
+            for (String value : names) {
+                // Without a type, the default style says nothing.
+                if (setting.equals("support_material_style") && value.equals("default")) continue;
+                // The engine draws organic supports without a pattern of ours.
+                byte[] process = setting.equals("support_material_pattern") ? preset("process", "Other", null, key, value, "support_style", "grid")
+                        : preset("process", "Other", null, key, value);
+                ProfileCatalog.Imported file = read(mini, process);
+                require(value.equals(told(file, key)), key + " " + value + " reaches the engine as " + told(file, key));
+                require(!String.join(" ", file.notes).contains("does not know"), file.notes.toString());
+            }
+            ProfileCatalog.Imported odd = read(mini, preset("process", "Odd", null, key, "swirl"));
+            String notes = String.join(" ", odd.notes);
+            require(notes.contains("does not know") && notes.contains("“swirl”"), key + ": " + notes);
+            require(EngineChoices.names(setting).contains(told(odd, key)), key + " swirl reaches the engine as " + told(odd, key));
+        }
+        // Names of older files, and of the recipes here.
+        for (String[] old : new String[][]{{"sparse_infill_pattern", "zig-zag", "rectilinear"}, {"top_surface_pattern", "monotoniclines", "monotonicline"}, {"seam_position", "rear", "back"},
+                {"ironing_type", "no ironing", "no ironing"}, {"support_style", "tree", "tree_slim"}, {"support_base_pattern", "none", "hollow"}}) {
+            ProfileCatalog.Imported file = read(mini, preset("process", "Older", null, old[0], old[1]));
+            require(old[2].equals(told(file, old[0])), old[1] + " reaches the engine as " + told(file, old[0]));
+            require(!String.join(" ", file.notes).contains("does not know"), file.notes.toString());
+        }
+    }
+
+    /** Run with the native engine's build flag on. */
+    static void aSavedRecipeWithAnUnknownNameIsToldBeforeSlicing() throws Exception {
+        require(BuildConfig.NATIVE_ENGINE_ENABLED, "this is not a build with the native engine");
+        ProfileCatalog.Profile mini = AppRecipeCheck.bundled("a1-mini-0.4-pla-basic.json");
+        Slicer.Config config = new Slicer.Config();
+        mini.applyTo(config);
+        config.nativeSettings.put("fill_pattern", "gyroid");
+        String warnings = "" + PreparationValidator.validate(AppFilesCheck.box20(), config, mini).warnings;
+        require(!warnings.contains("does not know"), warnings);
+        for (String setting : EngineChoices.settings()) {
+            String before = config.nativeSettings.put(setting, "swirl");
+            warnings = "" + PreparationValidator.validate(AppFilesCheck.box20(), config, mini).warnings;
+            require(warnings.split("“swirl”", -1).length == 2, setting + ": " + warnings);
+            if (before == null) config.nativeSettings.remove(setting);
+            else config.nativeSettings.put(setting, before);
+        }
+    }
+
+    static void ordinarySupportsStayOrdinary() throws Exception {
+        ProfileCatalog.Profile mini = AppRecipeCheck.bundled("a1-mini-0.4-pla-basic.json");
+        for (String[] type : new String[][]{{"tree(auto)", "organic", "tree(auto)"}, {"normal(auto)", "grid", "normal(auto)"}, {"hybrid(auto)", "tree_hybrid", "tree(auto)"}})
+            for (boolean style : new boolean[]{false, true}) {
+                byte[] process = style ? preset("process", "Supported", null, "enable_support", "1", "support_type", type[0], "support_style", "default")
+                        : preset("process", "Supported", null, "enable_support", "1", "support_type", type[0]);
+                ProfileCatalog.Imported file = read(mini, process);
+                require(type[1].equals(told(file, "support_style")) && type[2].equals(told(file, "support_type")),
+                        type[0] + " becomes " + told(file, "support_style") + ", " + told(file, "support_type"));
+            }
+    }
+
     // ---- what becomes of a setting
 
     /** Values to try until one makes a difference: numbers, words and lists as the files of the maker have them. */

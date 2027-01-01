@@ -302,11 +302,11 @@ public final class NativeSlicerEngine implements SlicerEngine {
         setting(settings, "bottom_shell_layers", Integer.toString(config.bottomLayers));
         setting(settings, "sparse_infill_density", number(config.infill * 100f) + "%");
         setting(settings, "sparse_infill_pattern",
-                currentSparseInfillPattern(config.nativeSettings.get("fill_pattern")));
+                EngineChoices.used("fill_pattern", config.nativeSettings.get("fill_pattern")));
         setting(settings, "infill_direction",
                 config.nativeSettings.getOrDefault("fill_angle", "45"));
         setting(settings, "wall_generator",
-                currentWallGenerator(config.nativeSettings.get("perimeter_generator")));
+                EngineChoices.used("perimeter_generator", config.nativeSettings.get("perimeter_generator")));
         // Project the source-facing compatibility names to the current
         // Orca config vocabulary as well. The importer intentionally stores
         // the reviewed legacy names, but the native core consumes the newer
@@ -334,22 +334,8 @@ public final class NativeSlicerEngine implements SlicerEngine {
         // TreeSupport3D route: support_material is no longer the enable key
         // and support_material_style is no longer the style key.
         setting(settings, "enable_support", config.supports ? "1" : "0");
-        String requestedSupportStyle = config.nativeSettings.get("support_material_style");
-        String normalizedSupportStyle = requestedSupportStyle == null
-                ? "organic" : requestedSupportStyle.trim().toLowerCase(Locale.US);
-        String currentSupportStyle;
-        if ("grid".equals(normalizedSupportStyle) || "rectilinear".equals(normalizedSupportStyle)
-                || "rectilinear-grid".equals(normalizedSupportStyle)) {
-            currentSupportStyle = "grid";
-        } else if ("snug".equals(normalizedSupportStyle)) {
-            currentSupportStyle = "snug";
-        } else if ("tree".equals(normalizedSupportStyle)) {
-            currentSupportStyle = "tree_slim";
-        } else if ("organic".equals(normalizedSupportStyle)) {
-            currentSupportStyle = "organic";
-        } else {
-            currentSupportStyle = "default";
-        }
+        String currentSupportStyle = EngineChoices.used("support_material_style",
+                config.nativeSettings.getOrDefault("support_material_style", "organic"));
         setting(settings, "support_type",
                 config.supports && ("organic".equals(currentSupportStyle)
                         || currentSupportStyle.startsWith("tree_"))
@@ -396,9 +382,9 @@ public final class NativeSlicerEngine implements SlicerEngine {
             if ("organic".equals(currentSupportStyle) && "rectilinear".equalsIgnoreCase(supportBasePattern))
                 supportBasePattern = "default";
         }
-        setting(settings, "support_base_pattern", supportBasePattern);
+        setting(settings, "support_base_pattern", EngineChoices.used("support_material_pattern", supportBasePattern));
         setting(settings, "support_interface_pattern",
-                config.nativeSettings.getOrDefault("support_material_interface_pattern", "auto"));
+                EngineChoices.used("support_material_interface_pattern", config.nativeSettings.get("support_material_interface_pattern")));
         String supportInterfaceSpacing = config.nativeSettings.getOrDefault(
                 "support_interface_spacing", config.nativeSettings.getOrDefault(
                         "support_material_interface_spacing", number(Math.max(0.5f, config.nozzle))));
@@ -476,8 +462,10 @@ public final class NativeSlicerEngine implements SlicerEngine {
         String singleWallTop = config.nativeSettings.get("top_one_perimeter_type");
         if (singleWallTop != null) setting(settings, "only_one_wall_top", "none".equals(singleWallTop.trim()) || "0".equals(singleWallTop.trim()) ? "0" : "1");
         String seam = config.nativeSettings.get("seam_position");
-        if (seam != null) setting(settings, "seam_position", seamPosition(seam));
-        setting(settings, "ironing_type", ironingType(config.nativeSettings.get("ironing")));
+        if (seam != null) setting(settings, "seam_position", EngineChoices.used("seam_position", seam));
+        String insideSolid = config.nativeSettings.get("internal_solid_infill_pattern");
+        if (insideSolid != null) setting(settings, "internal_solid_infill_pattern", EngineChoices.used("internal_solid_infill_pattern", insideSolid));
+        setting(settings, "ironing_type", EngineChoices.used("ironing", config.nativeSettings.get("ironing")));
         // The pinned Bambu resolved recipe may use legacy `skirts`, while the
         // Orca core consumes `skirt_loops`. Preserve the resolved count
         // exactly: auto-brim is not evidence that the desktop output adds a
@@ -526,9 +514,9 @@ public final class NativeSlicerEngine implements SlicerEngine {
         setting(settings, "first_layer_speed", number(config.initialLayerSpeed));
         setting(settings, "initial_layer_speed", number(config.initialLayerSpeed));
         setting(settings, "top_surface_pattern",
-                currentSurfacePattern(config.nativeSettings.get("top_fill_pattern"), "monotonicline"));
+                EngineChoices.used("top_fill_pattern", config.nativeSettings.get("top_fill_pattern")));
         setting(settings, "bottom_surface_pattern",
-                currentSurfacePattern(config.nativeSettings.get("bottom_fill_pattern"), "monotonic"));
+                EngineChoices.used("bottom_fill_pattern", config.nativeSettings.get("bottom_fill_pattern")));
         setting(settings, "ironing_flow",
                 config.nativeSettings.getOrDefault("ironing_flowrate", "10%"));
         setting(settings, "spiral_mode",
@@ -662,12 +650,9 @@ public final class NativeSlicerEngine implements SlicerEngine {
     }
 
     private static String normalizedBrimType(String raw) {
-        String value = raw == null ? "" : raw.trim().toLowerCase(Locale.US);
-        if ("no_brim".equals(value) || "outer_only".equals(value)
-                || "inner_only".equals(value) || "outer_and_inner".equals(value)
-                || "auto_brim".equals(value) || "brim_ears".equals(value)
-                || "painted".equals(value)) return value;
-        throw new IllegalArgumentException("Unsupported brim_type: " + raw);
+        String value = EngineChoices.known("brim_type", raw);
+        if (value == null) throw new IllegalArgumentException("Unsupported brim_type: " + raw);
+        return value;
     }
 
     private static String selectedBedTemperature(Slicer.Config config, boolean initialLayer) {
@@ -754,52 +739,6 @@ public final class NativeSlicerEngine implements SlicerEngine {
                                         Map<String, String> source, String sourceKey, String nativeKey) {
         String value = source.get(sourceKey);
         if (value != null && value.trim().length() > 0) setting(settings, nativeKey, value);
-    }
-
-    private static String currentSparseInfillPattern(String value) {
-        String normalized = value == null ? "" : value.trim().toLowerCase(Locale.US);
-        if ("zig-zag".equals(normalized)) normalized = "zigzag";
-        if ("monotoniclines".equals(normalized) || "monotonic".equals(normalized)) normalized = "grid";
-        if ("rectilinear".equals(normalized) || "alignedrectilinear".equals(normalized)
-                || "zigzag".equals(normalized) || "crosszag".equals(normalized)
-                || "lockedzag".equals(normalized) || "line".equals(normalized)
-                || "grid".equals(normalized) || "triangles".equals(normalized)
-                || "tri-hexagon".equals(normalized) || "cubic".equals(normalized)
-                || "adaptivecubic".equals(normalized) || "quartercubic".equals(normalized)
-                || "supportcubic".equals(normalized) || "lightning".equals(normalized)
-                || "honeycomb".equals(normalized)) return normalized;
-        return "grid";
-    }
-
-    private static String currentSurfacePattern(String value, String fallback) {
-        String normalized = value == null ? "" : value.trim().toLowerCase(Locale.US);
-        if ("monotoniclines".equals(normalized)) normalized = "monotonicline";
-        if ("zig-zag".equals(normalized)) normalized = "rectilinear";
-        if ("monotonic".equals(normalized) || "monotonicline".equals(normalized)
-                || "rectilinear".equals(normalized) || "alignedrectilinear".equals(normalized)
-                || "concentric".equals(normalized) || "hilbertcurve".equals(normalized)
-                || "archimedeanchords".equals(normalized) || "octagramspiral".equals(normalized))
-            return normalized;
-        return fallback;
-    }
-
-    /** The engine calls the rear of the bed the back. */
-    static String seamPosition(String value) {
-        String normalized = value.trim().toLowerCase(Locale.US);
-        if ("rear".equals(normalized)) return "back";
-        return "nearest".equals(normalized) || "aligned_back".equals(normalized) || "back".equals(normalized) || "random".equals(normalized)
-                ? normalized : "aligned";
-    }
-
-    /** Recipes say 0 or 1 where the engine tells apart which surfaces are ironed. */
-    static String ironingType(String value) {
-        String normalized = value == null ? "" : value.trim().toLowerCase(Locale.US);
-        if ("1".equals(normalized) || "true".equals(normalized) || "yes".equals(normalized)) return "top";
-        return "top".equals(normalized) || "topmost".equals(normalized) || "solid".equals(normalized) ? normalized : "no ironing";
-    }
-
-    private static String currentWallGenerator(String value) {
-        return "arachne".equalsIgnoreCase(value == null ? "" : value.trim()) ? "arachne" : "classic";
     }
 
     private static String booleanValue(String value) {

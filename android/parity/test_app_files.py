@@ -66,10 +66,14 @@ class AppJavaTest(unittest.TestCase):
                     result.result()
 
 
+# The flag of a build, for the checks that are about that build.
+BUILDS = {"thePilotBuildSendsItsOwnPackageAndNoOther": ["-Dalloy.pilot=true"],
+          "aSavedRecipeWithAnUnknownNameIsToldBeforeSlicing": ["-Dalloy.native=true"]}
+
 for _name in ("AppFilesCheck", "AppFacesCheck", "AppProjectCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck", "AppPlacementCheck", "AppPrintCheck", "AppPrinterCheck", "AppViewCheck", "AppJobsCheck", "AppRouteCheck", "AppImportCheck", "AppSupportCheck", "AppWallCheck", "AppWaitCheck", "AppRoundTripCheck"):
     for _check in java_checks(_name):
         _words = re.sub(r"([A-Z0-9]+)", r"_\1", _check).lower()
-        setattr(AppJavaTest, f"test_{_words}", lambda self, name=_name, check=_check: self.run_check(name, check))
+        setattr(AppJavaTest, f"test_{_words}", lambda self, name=_name, check=_check: self.run_check(name, check, *BUILDS.get(check, [])))
 
 
 def chains(text, opening):

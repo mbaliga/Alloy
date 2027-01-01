@@ -44,6 +44,11 @@ final class JobNotice {
         }
     }
 
+    /** The same for the line on screen, which also says when Alloy has lost sight of the print. */
+    static String printer(PrinterTransport.State state, String detail) {
+        return printer(state) + (detail != null && detail.startsWith(BambuLanTransport.RECONNECTING) ? "  ·  reconnecting" : "");
+    }
+
     /** The notification of a slice while it runs and at the moment it ends. */
     static String slicing(String state, boolean batch) {
         if ("RUNNING".equals(state) || "QUEUED".equals(state)) return batch ? "Slicing plates" : "Slicing model";

@@ -842,34 +842,34 @@ public final class AndroidPipelineTest {
 
         PrinterTelemetryReducer.Decision prepare = PrinterTelemetryReducer.observe(target,
                 "{\"print\":{\"gcode_state\":\"PREPARE\",\"subtask_name\":\"box\"}}",
-                accepted, running, matching, false, control);
+                accepted, running, false, matching, false, control);
         Assert.assertEquals(PrinterTelemetryReducer.Event.IGNORE, prepare.event);
         Assert.assertTrue(prepare.accepted);
         accepted = prepare.accepted; running = prepare.running; matching = prepare.matchingJobSeen;
 
         PrinterTelemetryReducer.Decision started = PrinterTelemetryReducer.observe(target,
                 "{\"print\":{\"gcode_state\":\"RUNNING\",\"url\":\"ftp:///box.gcode.3mf\"}}",
-                accepted, running, matching, false, control);
+                accepted, running, false, matching, false, control);
         Assert.assertEquals(PrinterTelemetryReducer.Event.RUNNING, started.event);
         accepted = started.accepted; running = started.running; matching = started.matchingJobSeen;
 
         PrinterTelemetryReducer.Decision paused = PrinterTelemetryReducer.observe(target,
                 "{\"print\":{\"gcode_state\":\"PAUSED\",\"file\":\"/box.gcode.3mf\"}}",
-                accepted, running, matching, false, PrinterTelemetryReducer.ControlRequest.PAUSE);
+                accepted, running, false, matching, false, PrinterTelemetryReducer.ControlRequest.PAUSE);
         Assert.assertEquals(PrinterTelemetryReducer.Event.PAUSED, paused.event);
         Assert.assertEquals(PrinterTelemetryReducer.ControlRequest.NONE, paused.controlRequest);
         accepted = paused.accepted; running = paused.running; matching = paused.matchingJobSeen;
 
         PrinterTelemetryReducer.Decision resumed = PrinterTelemetryReducer.observe(target,
                 "{\"print\":{\"gcode_state\":\"PREPARE\",\"subtask_name\":\"box\"}}",
-                accepted, running, matching, false, PrinterTelemetryReducer.ControlRequest.RESUME);
+                accepted, running, true, matching, false, PrinterTelemetryReducer.ControlRequest.RESUME);
         Assert.assertEquals(PrinterTelemetryReducer.Event.RESUMED, resumed.event);
         Assert.assertTrue(resumed.running);
         accepted = resumed.accepted; running = resumed.running; matching = resumed.matchingJobSeen;
 
         PrinterTelemetryReducer.Decision finished = PrinterTelemetryReducer.observe(target,
                 "{\"print\":{\"gcode_state\":\"FINISH\",\"subtask_name\":\"box\"}}",
-                accepted, running, matching, false, PrinterTelemetryReducer.ControlRequest.NONE);
+                accepted, running, false, matching, false, PrinterTelemetryReducer.ControlRequest.NONE);
         Assert.assertEquals(PrinterTelemetryReducer.Event.COMPLETED, finished.event);
     }
 
@@ -877,25 +877,25 @@ public final class AndroidPipelineTest {
     public void telemetryReducerRequiresMatchingIdentityForCancelAndIgnoresNoise() {
         String target = "box.gcode.3mf";
         PrinterTelemetryReducer.Decision noise = PrinterTelemetryReducer.observe(target, "not-json",
-                true, true, true, true, PrinterTelemetryReducer.ControlRequest.NONE);
+                true, true, false, true, true, PrinterTelemetryReducer.ControlRequest.NONE);
         Assert.assertEquals(PrinterTelemetryReducer.Event.IGNORE, noise.event);
         Assert.assertTrue(noise.matchingJobSeen);
 
         PrinterTelemetryReducer.Decision unrelated = PrinterTelemetryReducer.observe(target,
                 "{\"print\":{\"gcode_state\":\"IDLE\",\"subtask_name\":\"other\"}}",
-                true, true, false, true, PrinterTelemetryReducer.ControlRequest.NONE);
+                true, true, false, false, true, PrinterTelemetryReducer.ControlRequest.NONE);
         Assert.assertEquals(PrinterTelemetryReducer.Event.IGNORE, unrelated.event);
         Assert.assertFalse(unrelated.matchingJobSeen);
 
         PrinterTelemetryReducer.Decision identified = PrinterTelemetryReducer.observe(target,
                 "{\"print\":{\"gcode_state\":\"RUNNING\",\"subtask_name\":\"box\"}}",
-                true, true, false, true, PrinterTelemetryReducer.ControlRequest.NONE);
+                true, true, false, false, true, PrinterTelemetryReducer.ControlRequest.NONE);
         Assert.assertEquals(PrinterTelemetryReducer.Event.IGNORE, identified.event);
         Assert.assertTrue(identified.matchingJobSeen);
 
         PrinterTelemetryReducer.Decision cancelled = PrinterTelemetryReducer.observe(target,
                 "{\"print\":{\"gcode_state\":\"IDLE\"}}",
-                identified.accepted, identified.running, identified.matchingJobSeen,
+                identified.accepted, identified.running, identified.paused, identified.matchingJobSeen,
                 true, PrinterTelemetryReducer.ControlRequest.NONE);
         Assert.assertEquals(PrinterTelemetryReducer.Event.CANCELLED, cancelled.event);
     }

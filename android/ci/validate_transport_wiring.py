@@ -82,7 +82,9 @@ def main() -> None:
     package_writer = (ROOT / "app/src/main/java/com/mbaliga/alloy/GcodePackageWriter.java").read_text()
     for token in ("writePackageModelXml", "writeObjectModelXml", "OutputStreamWriter", "mesh_health", "nozzle_temperature_c", "first_layer_height_mm", "Metadata/plate_1.png", "Metadata/plate_1_small.png", "Metadata/bbl_thumbnail.png", "Metadata/plate_1.gcode.md5", "Metadata/cut_information.xml", "Metadata/filament_sequence.json", "printProfileConfig", "projectSettingsConfig", "modelSettingsConfig", "sliceInfoConfig", "rootRelationships", "modelRelationships", "image/png"):
         require(package_writer, token, ROOT / "app/src/main/java/com/mbaliga/alloy/GcodePackageWriter.java")
-    require(transport, "GcodePackageValidator.validate", transport_path)
+    # Only the pilot build may send its unverified package, and it may send no other.
+    require(transport, "if (A1MiniNoSupportPilot.enabled()) GcodePackageValidator.validateForA1MiniNoSupportPilot(source, ArtifactStore.sendTarget());\n"
+                       "        else GcodePackageValidator.validateForPhysicalPrint(source, ArtifactStore.sendTarget());", transport_path)
     for token in ("ZipInputStream", "MAX_ENTRY_BYTES", "MAX_ENTRY_COUNT", "MAX_VALIDATION_TEXT_BYTES", "MAX_THUMBNAIL_BYTES", "isPng",
                   "GcodeSafetyValidator.Stream", "gcodeScanner.finish()", "unsafe or duplicate", "validateContentTypes", "validateRootRelationships",
                   "validateModelRelationships", "validatePackageModel", "validateObjectModel", "validateMetadata", "validateConfig",
@@ -117,6 +119,7 @@ def main() -> None:
         "telemetry",
         "session reuse",
         "must not treat an MQTT publish as proof",
+        "Nothing in this document has been tried on a real printer",
     ):
         require(docs, token, docs_path)
     for token in ("build_curl_config", "validate_remote", "validate_host", "validate_access_code", "build_start_payload", "telemetry_matches_job", "client.on_message", "accepted.wait", "--telemetry-timeout", "--config", "paho-mqtt"):
@@ -131,6 +134,12 @@ def main() -> None:
     handshake_at = data_block.find("data.startHandshake()")
     if resume_at < 0 or handshake_at < 0 or resume_at > handshake_at:
         raise SystemExit(f"{transport_path}: FTPS data session must be selected before handshake")
+    # Ordinary FTP servers answer STOR before they turn to the data connection.
+    store_at = data_block.find('send("STOR /" + name)')
+    compare_at = data_block.find("FTPS data TLS session was not resumed")
+    write_at = data_block.find("data.getOutputStream().write(")
+    if not 0 <= store_at < handshake_at < compare_at < write_at:
+        raise SystemExit(f"{transport_path}: FTPS upload must send STOR, shake hands, compare the sessions and only then write")
     if "TrustAll" in transport or "ALLOW_ALL" in transport:
         raise SystemExit(f"{transport_path}: insecure trust-all TLS shortcut detected")
     print("validated Bambu LAN transport wiring")

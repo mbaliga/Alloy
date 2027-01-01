@@ -53,6 +53,7 @@ public final class BambuLanTransportFakePrinterTest {
     // Keeping a small structurally valid fixture here avoids spending most of
     // its wall-clock budget in LegacyOfflineEngine before the fake printer is
     // even contacted on a cold hosted emulator.
+    private static final int HANDSHAKE = 0x16;
     private static final String LOOPBACK_GCODE = "G90\n"
             + "M82\n"
             + "G28\n"
@@ -490,6 +491,8 @@ public final class BambuLanTransportFakePrinterTest {
                 credentials.name, credentials.host, credentials.serial);
         BambuLanTransport transport = new BambuLanTransport(credentials, new PlaintextSocketFactory(),
                 fake.ftpPort(), fake.mqttPort(), false);
+        // Ten minutes in the app; here the printer stays away for as long as it is looked for.
+        transport.reconnectForMs = 2_000L;
         List<PrinterTransport.State> states = Collections.synchronizedList(new ArrayList<>());
         AtomicReference<String> terminal = new AtomicReference<>("");
         CountDownLatch recovered = new CountDownLatch(1);
@@ -753,6 +756,7 @@ public final class BambuLanTransportFakePrinterTest {
                 for (int session = 0; session < 2; session++) {
                     try (Socket control = ftp.accept()) {
                 control.setSoTimeout(10_000);
+                shakeHands(control);
                 BufferedReader input = new BufferedReader(new InputStreamReader(
                         control.getInputStream(), StandardCharsets.US_ASCII));
                 BufferedWriter output = new BufferedWriter(new OutputStreamWriter(
@@ -772,8 +776,10 @@ public final class BambuLanTransportFakePrinterTest {
                             String store = input.readLine();
                             if (store == null || !store.toUpperCase(java.util.Locale.US).startsWith("STOR "))
                                 throw new IOException("fake FTP expected STOR");
-                            line(output, "150 Opening data channel");
+                            // As ordinary servers do: the answer to STOR first, then the handshake on the data connection.
                             try (Socket data = dataServer.accept()) {
+                                line(output, "150 Opening data channel");
+                                shakeHands(data);
                                 InputStream bytes = data.getInputStream();
                                 byte[] buffer = new byte[16 * 1024];
                                 long total = 0L;
@@ -807,6 +813,7 @@ public final class BambuLanTransportFakePrinterTest {
             try {
                 try (Socket socket = mqtt.accept()) {
                 socket.setSoTimeout(10_000);
+                shakeHands(socket);
                 InputStream input = socket.getInputStream();
                 OutputStream output = socket.getOutputStream();
                 MqttFrame connect = readFrame(input);
@@ -867,6 +874,7 @@ public final class BambuLanTransportFakePrinterTest {
                 if (reconnectMode && reconnectRemoteName != null && !reconnectExhaustionMode) {
                     try (Socket socket = mqtt.accept()) {
                     socket.setSoTimeout(10_000);
+                    shakeHands(socket);
                     InputStream input = socket.getInputStream();
                     OutputStream output = socket.getOutputStream();
                     MqttFrame connect = readFrame(input);
@@ -889,6 +897,13 @@ public final class BambuLanTransportFakePrinterTest {
             } finally {
                 mqttDone.countDown();
             }
+        }
+
+        /** The server's half of the stand-in for a TLS handshake: it only comes about when both sides are at it. */
+        private static void shakeHands(Socket socket) throws IOException {
+            if (socket.getInputStream().read() != HANDSHAKE) throw new IOException("fake printer expected a handshake");
+            socket.getOutputStream().write(HANDSHAKE);
+            socket.getOutputStream().flush();
         }
 
         private static void assertFullReportRequest(MqttFrame frame) throws Exception {
@@ -1007,7 +1022,12 @@ public final class BambuLanTransportFakePrinterTest {
         @Override public SSLSession getSession() { return null; }
         @Override public void addHandshakeCompletedListener(HandshakeCompletedListener listener) { }
         @Override public void removeHandshakeCompletedListener(HandshakeCompletedListener listener) { }
-        @Override public void startHandshake() { }
+        /** One byte each way, so that a handshake at the wrong moment hangs here as it does with real TLS. */
+        @Override public void startHandshake() throws IOException {
+            delegate.getOutputStream().write(HANDSHAKE);
+            delegate.getOutputStream().flush();
+            if (delegate.getInputStream().read() != HANDSHAKE) throw new IOException("the handshake was not answered");
+        }
         @Override public void setUseClientMode(boolean mode) { }
         @Override public boolean getUseClientMode() { return true; }
         @Override public void setNeedClientAuth(boolean need) { needClientAuth = need; }

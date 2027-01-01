@@ -246,7 +246,7 @@ def main() -> int:
     parser.add_argument("--serial", required=True, help="Printer serial number")
     parser.add_argument("--access-code", required=True, help="Developer/LAN access code")
     parser.add_argument("--file", required=True, type=Path, help="Known-good .gcode.3mf")
-    parser.add_argument("--remote", help="Remote SD path; defaults to cache/<filename>")
+    parser.add_argument("--remote", help="Remote SD path; defaults to the file name, in the root of the storage")
     parser.add_argument("--plate", type=int, default=1, help="Plate number inside the 3MF")
     parser.add_argument(
         "--upload-only",

@@ -266,7 +266,12 @@ public final class PrinterJobService extends Service {
             if (!canRequestCancel(job.state))
                 throw new IllegalStateException("The printer job is not in a cancellable state");
             PrinterTransport.PrinterTarget target = target(job);
-            PrinterTransport.Artifact artifact = artifact(job);
+            if (active.isOutOfReach(target)) {
+                // Not written down as asked for: nothing is sent now, and nothing is sent later on its own.
+                refused(jobId, BambuLanTransport.OUT_OF_REACH);
+                return;
+            }
+            PrinterTransport.Artifact artifact = identity(job);
             jobStore.update(PrinterTransport.State.CANCEL_REQUESTED, "Stop command requested", job.remotePath);
             active.cancel(target, (state, detail) -> {
                 if (state == PrinterTransport.State.FAILED) failJob(jobId, lease, "The print could not be stopped from here: " + detail);
@@ -306,7 +311,7 @@ public final class PrinterJobService extends Service {
         }
         try {
             PrinterTransport.PrinterTarget target = target(job);
-            PrinterTransport.Artifact artifact = artifact(job);
+            PrinterTransport.Artifact artifact = identity(job);
             PrinterTransport.Callback answer = (state, detail) -> {
                 if (state == PrinterTransport.State.FAILED) refused(jobId, detail);
                 else onTransportState(jobId, lease, target, artifact, state, detail, job.remotePath);
@@ -322,8 +327,12 @@ public final class PrinterJobService extends Service {
                                   PrinterTransport.Artifact artifact, PrinterTransport.State state,
                                   String detail, String remotePath) {
         if (state == null) return;
-        boolean applied = jobStore.updateIfMatches(jobId, lease, target, artifact, state, detail, remotePath);
         PrinterJobStore.Job current = jobStore.load();
+        // Looking for a lost connection changes nothing about the print, so it keeps its state and only the words change.
+        PrinterTransport.State kept = state == PrinterTransport.State.CONNECTING && current != null
+                && jobId.equals(current.jobId) && current.mayBePrinting() ? current.state : state;
+        boolean applied = jobStore.updateIfMatches(jobId, lease, target, artifact, kept, detail, remotePath);
+        current = jobStore.load();
         if (applied && current != null) publish(jobId, current.state, current.detail, -1, "");
         else if (current != null && jobId.equals(current.jobId)) publish(jobId, current.state, current.detail, -1, "");
         if (applied && state == PrinterTransport.State.COMPLETED && current != null) {
@@ -396,6 +405,11 @@ public final class PrinterJobService extends Service {
                     job.artifactSize, job.artifactSha256);
         }
         return ArtifactStore.recoverForPhysicalPrint(getFilesDir(), job.artifactName, job.artifactSize, job.artifactSha256);
+    }
+
+    /** Which file a print is of. A stop, pause or resume must not depend on the file still being on this phone. */
+    private static PrinterTransport.Artifact identity(PrinterJobStore.Job job) {
+        return new PrinterTransport.Artifact(null, job.artifactName, job.artifactSize, job.artifactSha256);
     }
 
     private void publish(String jobId, PrinterTransport.State state, String detail, int progress, String phase) {

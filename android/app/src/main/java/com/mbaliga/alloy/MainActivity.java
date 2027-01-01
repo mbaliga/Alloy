@@ -887,7 +887,7 @@ public final class MainActivity extends Activity {
                     || state == PrinterTransport.State.PAUSED || state == PrinterTransport.State.RESUME_REQUESTED
                     || state == PrinterTransport.State.CANCEL_REQUESTED;
             printerBusy = true;
-            status.setText("Printer  ·  " + JobNotice.printer(state));
+            status.setText("Printer  ·  " + JobNotice.printer(state, detail));
             // The print goes on, so the state alone would not say that the tap did nothing.
             if (intent.getBooleanExtra(PrinterJobService.EXTRA_REFUSED, false) && detail != null && detail.length() > 0)
                 Toast.makeText(this, detail, Toast.LENGTH_LONG).show();
@@ -929,7 +929,7 @@ public final class MainActivity extends Activity {
                     || job.state == PrinterTransport.State.PAUSED || job.state == PrinterTransport.State.RESUME_REQUESTED
                     || job.state == PrinterTransport.State.CANCEL_REQUESTED;
             printerBusy = true;
-            status.setText("Printer  ·  " + JobNotice.printer(job.state));
+            status.setText("Printer  ·  " + JobNotice.printer(job.state, job.detail));
         } else if (job.state == PrinterTransport.State.UPLOADED) {
             activePrinterJobId = job.jobId;
             activePrinterTarget = printerTarget(job);
@@ -6273,7 +6273,7 @@ public final class MainActivity extends Activity {
         CheckBox ironing = new CheckBox(dialogContext());
         ironing.setText("Iron top surfaces");
         ironing.setTextColor(TEXT);
-        ironing.setChecked(!"no ironing".equals(NativeSlicerEngine.ironingType(config.nativeSettings.get("ironing"))));
+        ironing.setChecked(!"no ironing".equals(EngineChoices.used("ironing", config.nativeSettings.get("ironing"))));
         EditText ironingFlow = field(RecipeNumber.IRONING_FLOW.shown(config.nativeSettings), "Ironing flow (%)");
         EditText bridgeSpeed = field(RecipeNumber.BRIDGE_SPEED.shown(config.nativeSettings), "Bridge speed (mm/s)");
         EditText defaultAcceleration = field(RecipeNumber.DEFAULT_ACCELERATION.shown(config.nativeSettings), "Default acceleration (mm/s²)");

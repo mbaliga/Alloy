@@ -364,6 +364,11 @@ public final class ProfileCatalog {
             String nativeKey = importedNativeKey(entry.getKey(), all);
             if (nativeKey == null || !NativeSettings.isApprovedKey(nativeKey)) continue;
             String value = importedNativeValue(nativeKey, entry.getKey(), entry.getValue(), all);
+            String unknown = EngineChoices.unknown(nativeKey, value);
+            if (unknown != null) {
+                if (!notes.contains(unknown)) notes.add(unknown);
+                value = EngineChoices.used(nativeKey, value);
+            }
             if (value.length() <= 4_096 && value.indexOf('\n') < 0 && value.indexOf('\r') < 0)
                 nativeSettings.put(nativeKey, value);
         }
@@ -822,23 +827,15 @@ public final class ProfileCatalog {
                 // more specific value. Avoid making JSON member order change
                 // the resulting recipe.
                 if (all.containsKey("support_style")) return null;
-                String value = scalar(all.get(key)).trim().toLowerCase(Locale.US);
-                return value.startsWith("tree") ? "support_material_style" : null;
+                return scalar(all.get(key)).trim().isEmpty() ? null : "support_material_style";
             }
             case "support_style": {
                 String value = scalar(all.get(key)).trim().toLowerCase(Locale.US);
                 if ("default".equals(value)) {
-                    String type = scalar(all.get("support_type")).trim().toLowerCase(Locale.US);
-                    if (type.startsWith("tree")) return "support_material_style";
-                    return null;
+                    // Which style that is depends on the type.
+                    return scalar(all.get("support_type")).trim().isEmpty() ? null : "support_material_style";
                 }
-                if ("tree_slim".equals(value) || "tree_strong".equals(value)
-                        || "tree_hybrid".equals(value)) return "support_material_style";
-                if ("tree_organic".equals(value)) return "support_material_style";
-                if ("snug".equals(value) || "grid".equals(value)
-                        || "organic".equals(value) || "tree".equals(value))
-                    return "support_material_style";
-                return null;
+                return value.isEmpty() ? null : "support_material_style";
             }
             default: return RENAMED.get(key);
         }
@@ -882,10 +879,10 @@ public final class ProfileCatalog {
         if ("support_type".equals(sourceKey) || "default".equals(normalized)) {
             String type = scalar(all.get("support_type")).trim().toLowerCase(Locale.US);
             if (type.startsWith("tree")) return "organic";
+            if (type.startsWith("hybrid")) return "tree_hybrid";
             return "grid";
         }
-        if ("tree_slim".equals(normalized) || "tree_strong".equals(normalized)
-                || "tree_hybrid".equals(normalized) || "tree".equals(normalized)) return "tree";
+        if ("tree_slim".equals(normalized) || "tree".equals(normalized)) return "tree";
         if ("tree_organic".equals(normalized)) return "organic";
         return normalized;
     }

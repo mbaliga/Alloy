@@ -452,9 +452,12 @@ missing or replaced, the start is blocked and the durable checkpoint moves to
 `RECOVERY_REQUIRED`, requiring a fresh upload. The loopback fake-printer test
 asserts both the upload-time and pre-start remote-size checks.
 
-Once the MQTT `project_file` packet is attempted, any subsequent write or
-telemetry failure is also reported as `RECOVERY_REQUIRED`, because delivery is
-ambiguous and an automatic retry could duplicate a physical print. The
+Once the MQTT `project_file` packet is attempted, a write failure is also
+reported as `RECOVERY_REQUIRED`, because delivery is ambiguous and an automatic
+retry could duplicate a physical print. A telemetry connection that is lost
+later is looked for again for ten minutes without sending any command a second
+time; only then, or when the printer no longer names this print, does the job
+become `RECOVERY_REQUIRED` (`BAMBU_LAN_TRANSPORT.md`). The
 loopback suite simulates a failed start-packet flush and verifies that Alloy
 does not expose it as a retryable `FAILED` state.
 
@@ -469,11 +472,13 @@ The active printer session also has pause/resume controls. Alloy records
 `PAUSE_REQUESTED` or `RESUME_REQUESTED` first and changes the durable state to
 `PAUSED` or `RUNNING` only after matching job telemetry confirms the transition;
 the firmware vocabulary and physical behavior remain part of the open A1 Mini
-acceptance gate.
+acceptance gate. A pause, resume or stop made at the printer, and a pause
+because filament ran out, change the job in the same way.
 
 The pinned FTPS path now uses Bouncy Castle JSSE's explicit session-resumption
 API, forces TLS 1.2 for the Bambu file service, and verifies that the data
-channel resumed the exact control-channel session before accepting `STOR`.
+channel resumed the exact control-channel session after `STOR` is answered and
+before any byte of the file is sent.
 This closes the implementation gap, but the hardware gate is still open until
 an A1 Mini upload proves the behavior end to end.
 
