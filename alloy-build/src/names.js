@@ -44,13 +44,14 @@ export function relearnNames(d) {
 }
 /** Names whose walls all move take the same step. */
 export function carryNames(d, ids, by) { const on = new Set(ids); for (const t of d.rooms) if (t.walls?.length && t.walls.every((i) => on.has(first(i)))) t.at = add(t.at, by); }
-/** Gives each room of a level its name: a name just given first, then by the walls round the room, then by the point alone. rooms: { poly, walls, at }, largest first. */
+/** Gives each room of a level its name: a name just given first, then by the walls round the room, then by the point alone, or beside it. rooms: { poly, holes, walls, at }, largest first. */
 export function matchNames(rooms, tags) {
-  const R = new Set(rooms), T = new Set(tags), give = (r, t) => { if (R.has(r) && T.has(t)) { r.tag = t; R.delete(r); T.delete(t); } }, here = (r, t) => inside(t.at, r.poly), pairs = (f) => rooms.flatMap((r) => (R.has(r) ? tags.filter((t) => T.has(t) && t.walls && f(r, t)).map((t) => ({ r, t, in: here(r, t), n: tags.indexOf(t) })) : []));
+  const R = new Set(rooms), T = new Set(tags), give = (r, t) => { if (R.has(r) && T.has(t)) { r.tag = t; R.delete(r); T.delete(t); } }, here = (r, t) => inside(t.at, r.poly) && !r.holes?.some((h) => inside(t.at, h)), pairs = (f) => rooms.flatMap((r) => (R.has(r) ? tags.filter((t) => T.has(t) && t.walls && f(r, t)).map((t) => ({ r, t, in: here(r, t), n: tags.indexOf(t) })) : []));
   for (const r of rooms) { const t = tags.find((x) => T.has(x) && !x.walls && here(r, x)); if (t) give(r, t); }
   pairs((r, t) => same(r.walls, t.walls)).sort((a, b) => b.in - a.in || (a.in ? a.n - b.n : dist(a.r.at, a.t.at) - dist(b.r.at, b.t.at))).forEach((x) => give(x.r, x.t));
   const alike = (a, b) => { const n = a.filter((x) => b.includes(x)).length; return n / (a.length + b.length - n || 1); };
   pairs(here).map((x) => ({ ...x, k: alike(x.r.walls, x.t.walls) })).sort((a, b) => b.k - a.k || a.n - b.n).forEach((x) => give(x.r, x.t));
+  for (const t of tags) if (T.has(t) && t.walls && !rooms.some((r) => here(r, t))) { const r = rooms.find((r) => R.has(r) && r.poly.some((p, i) => onSegment(t.at, p, r.poly[(i + 1) % r.poly.length]).d < 300) && r.walls.filter((w) => t.walls.includes(w)).length > 1); if (r) give(r, t); } // a wall now stands on the point of the name: the larger part of the room keeps it
 }
 /** The walls that make the sides of a room, round it and round what stands free in it. */
 export function wallsOf(l, poly, holes = []) {

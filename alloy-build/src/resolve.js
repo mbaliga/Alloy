@@ -68,7 +68,7 @@ export function ringOf(w, d0, d1, E = w.ends) {
   return [a[0], ...run(d0, a[0], b[0]), ...b, ...run(d1, a.at(-1), b.at(-1)).reverse(), ...a.slice(1).reverse()];
 }
 
-const WALL = 'wall';
+export const WALL = 'wall';
 /** What is just beyond a face of a wall at q (from w.path): a room, WALL for the end or the thickness of another wall, or null for the open air, also that of a courtyard. s: 1 = left, -1 = right. */
 function beyond(w, q, s) {
   const p = along(q.p, q.n, s * (w.t / 2 + 60)), r = w.lv.rooms.find((x) => inside(p, x.poly)), room = (x) => (x?.open === 'sky' ? null : x); if (r && !r.holes.some((h) => inside(p, h))) return room(r); if (r) { const q = w.lv.rooms.find((x) => x !== r && inside(p, x.poly)); return q ? room(q) : WALL; } return w.lv.tops.some((o) => inside(p, o)) ? WALL : null;
@@ -76,7 +76,7 @@ function beyond(w, q, s) {
 /** Whether a point of a level is outdoors: beyond its walls, or in a space that is open to the sky. */
 export const openAir = (l, p) => !l.tops.some((o) => inside(p, o)) || l.rooms.some((r) => r.open === 'sky' && inside(p, r.poly) && !r.holes.some((h) => inside(p, h)));
 /** A stretch of a wall, from s0 to s1 along it, parted where what is beyond either face changes: [{ s0, s1, left, right }]. */
-function stretches(w, s0, s1) {
+export function stretches(w, s0, s1) {
   const at = (s) => { const q = w.path.at(s); return [beyond(w, q, 1), beyond(w, q, -1)]; }, same = (a, b) => a[0] === b[0] && a[1] === b[1], n = Math.max(4, Math.ceil((s1 - s0) / 60)), out = []; let a = s0 + 1, A = at(a), from = s0;
   for (let i = 1; i <= n; i++) { const b = i === n ? s1 - 1 : s0 + (s1 - s0) * i / n, B = at(b); if (!same(A, B)) { let lo = a, hi = b; while (hi - lo > 0.5) { const m = (lo + hi) / 2; if (same(at(m), A)) lo = m; else hi = m; } out.push({ s0: from, s1: lo, left: A[0], right: A[1] }); from = lo; } a = b; A = B; }
   out.push({ s0: from, s1, left: A[0], right: A[1] }); return out;
@@ -257,7 +257,7 @@ export function resolve(doc, wasm) {
     const up = levels.filter((l) => l.index && l.rooms.length && levels[l.index - 1].rooms.length && !items.some((x) => x.type === 'stair' && x.to === l.id)), N = up.map((l) => l.name); if (N.length && items.some((x) => x.type === 'stair')) note(`No stair leads up to ${(N.length > 4 ? [...N.slice(0, 4), `${N.length - 4} more`] : N).join(', ').replace(/, ([^,]*)$/, ' and $1')}`, []);
   }
   const low = levels.find((l) => l.walls.length), hs = low && land?.surface ? low.outlines.flat().map(groundAt) : [flat], ground = Math.max(...hs), rise = low ? low.elev - ground : 0, deep = (pts) => low.elev - Math.min(...pts.map(groundAt)); // the outside walls of a raised floor, and columns outside them, go down to the ground: the plinth
-  if (low && (land?.surface ? deep(low.outlines.flat()) : rise) > 1 && rise <= PLINTH) { for (const w of low.walls) if (w.outer.length && !w.base) w.down = Math.max(0, deep(w.poly), w.down || 0); for (const c of items) if (c.type === 'column' && c.lv === low && !low.outlines.some((o) => inside(c.at, o))) c.down = Math.max(0, deep([c.at]), c.down || 0); } else if (rise > PLINTH) { const ids = low.walls.filter((w) => w.outer.length && !w.of).map((w) => w.id), more = ids.length - 6; note(`${low.name} stands ${(rise / 1000).toFixed(2)} m above the ground with nothing under it: ${ids.slice(0, 6).join(', ')}${more > 0 ? ` and ${more} more` : ''}`, ids); }
+  if (low && (land?.surface ? deep(low.outlines.flat()) : rise) > 1 && rise <= PLINTH) { for (const w of low.walls) if (w.outer.length && !w.base) w.down = Math.max(0, deep(w.poly), w.down || 0); for (const c of items) if (c.type === 'column' && c.lv === low && !low.outlines.some((o) => inside(c.at, o))) c.down = Math.max(0, deep([c.at]), c.down || 0); } else if (rise > PLINTH && !items.some((o) => (o.type === 'column' || (o.type === 'volume' && o.mode !== 'cut')) && o.z0 < low.elev - 1 && o.z1 > low.elev - 600)) { const ids = low.walls.filter((w) => w.outer.length && !w.of).map((w) => w.id), more = ids.length - 6; note(`${low.name} stands ${(rise / 1000).toFixed(2)} m above the ground with nothing under it: ${ids.slice(0, 6).join(', ')}${more > 0 ? ` and ${more} more` : ''}`, ids); }
   if (land?.surface && low && rise < -1 && rise > -low.height / 2) notes.push(`The ground stands up to ${(-rise / 1000).toFixed(2)} m above the ${low.name} floor at its walls. Raise the floor, or keep the earth off the wall`);
   if (land?.plot?.none) notes.push('The setbacks leave nothing of the plot to build on');
   return { doc, levels, items, byId, notes, about, ground, groundAt, land, level: (id) => L.get(id) };

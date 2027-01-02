@@ -45,7 +45,7 @@ function chain(lines) {
 /** What a view of these bodies shows. Kept for as long as the bodies are, since a change of scale draws the same lines again. */
 const shown = new WeakMap();
 function projected(bodies, key, make) { let m = shown.get(bodies); if (!m) shown.set(bodies, m = new Map()); if (!m.has(key)) m.set(key, make()); return m.get(key); }
-const boxOf = (items) => bounds(items.flatMap((i) => (i.k === 'fill' ? i.loops.flat() : i.k === 'text' ? [i.at] : i.pts)));
+const boxOf = (items) => (!items.length ? { min: [0, 0], max: [1000, 1000] } : bounds(items.flatMap((i) => (i.k === 'fill' ? i.loops.flat() : i.k === 'text' ? [i.at] : i.pts))));
 /** Cut faces with their hatch. Layers inside one wall get a fine line between them and one heavy outline round the whole, air gaps included. */
 const cutItems = (cuts, scale, wasm) => {
   const W = cuts.filter((c) => c.key.startsWith('WALL|')), layered = W.length > 1 && wasm, out = cutFaces(cuts, scale, layered); if (!layered) return out;
@@ -159,7 +159,8 @@ function roomWords(o, sets, solid, scale, swings) {
   for (const off of [[...near, ...close(swings)], near]) for (const l of sets) { const h = w(l) + 0.4 * scale, up = Math.max(...l.map((t) => t.y + t.size * 0.8)) * scale, lo = Math.min(...l.map((t) => t.y - 0.4)) * scale, at = spots.find((p) => { const r = [p[0] - h, p[1] + lo, p[0] + h, p[1] + up]; return inside(p, o.poly) && inside([r[0], r[1]], o.poly) && !o.poly.some((q, i) => touches(r, [q, o.poly[(i + 1) % o.poly.length]])) && ![...o.holes, ...off].some((q) => touches(r, q)); }); if (at) return put(l, at); }
   return put(sets.at(-1), o.at);
 }
-export function plan(model, bodies, wasm, levelId, { scale = 100, cut = 1200, notes = true } = {}) {
+const CUT = 1200; // how far over its floor a plan is cut
+export function plan(model, bodies, wasm, levelId, { scale = 100, cut = CUT, notes = true } = {}) {
   const l = model.level(levelId), z = l.elev + cut, units = model.doc.units, items = [], f = frameOf([0, 0, 1], [0, 1, 0]);
   const vis = bodies.filter((b) => !['window', 'glass', 'door', 'leaf'].includes(b.role) && !(b.role === 'roof' && b.bbox.min[2] > z) && !(b.role === 'stair' && b.el.to === l.id) && b.bbox.min[2] < z);
   const r = projected(bodies, `plan|${levelId}|${cut}`, () => project(byMat(vis), f, wasm, { at: z, far: l.elev - 400 })); items.push(...seen(r.lines), ...cutItems(r.cuts, scale, wasm));
@@ -279,13 +280,15 @@ export function sitePlan(model, bodies, wasm, { scale = 200 } = {}) {
     const off = [...(low?.outlines || []), ...L.neighbours.map((n) => n.outline), ...items.filter((t) => t.k === 'text').map((t) => lies(t, scale, t.layer === 'CONTOUR' ? 0.2 : 0.9))]; items.unshift(...contours.flatMap(([pts, w]) => outsideOf(pts, off).map((q) => { const closed = q.length > 3 && dist(q[0], q.at(-1)) < 0.5; return { k: 'line', pts: closed ? q.slice(0, -1) : q, w, layer: 'CONTOUR', closed }; })));
   }
   items.push(...zeroItem(model, items, scale));
-  if (!items.length) return { id: 'site', kind: 'plan', title: 'Site plan', items, box: { min: [0, 0], max: [1000, 1000] }, scale, north: model.doc.site.north }; return { id: 'site', kind: 'plan', title: 'Site plan', items, box: boxOf(items), scale, north: model.doc.site.north };
+  return { id: 'site', kind: 'plan', title: 'Site plan', items, box: boxOf(items), scale, north: model.doc.site.north };
 }
 /** What the plan of a level is called: “First floor plan”, but “Roof terrace plan”. */
 export const planTitle = (name) => (/\b(floor|level|basement|cellar|roof|terrace|store?y|attic|loft|mezzanine|deck|podium)\b/i.test(name) ? `${name} plan` : `${name} floor plan`);
+/** Whether the plan of a level has anything in it: walls, or a part that is not all above the height it is cut at. */
+const planned = (model, l) => !!l.outline || l.walls.some((w) => w.z0 < l.elev + CUT) || model.items.some((o) => o.level === l.id && !o.empty && (o.type === 'roof' ? o === l.roof && o.overhang > 0 : o.type !== 'wall' && !(o.type === 'volume' && o.mode === 'cut') && !(o.z0 >= l.elev + CUT)));
 /** Everything worth drawing: [{ id, title }]. An elevation's id is the side of the page, its title what it faces. */
 export function drawingList(model) {
-  return [...(model.land && (model.land.plot || model.land.surface || model.land.neighbours.length) ? [{ id: 'site', title: 'Site plan' }] : []), ...model.levels.filter((l) => l.walls.length || model.items.some((o) => o.level === l.id && !o.empty)).map((l) => ({ id: 'plan-' + l.id, title: planTitle(l.name) })), ...Object.keys(SIDE).map((s) => ({ id: 'elev-' + s, title: sideName(model, s) })), { id: 'sect-long', title: 'Section A' }, { id: 'sect-cross', title: 'Section B' }];
+  return [...(model.land && (model.land.plot || model.land.surface || model.land.neighbours.length) ? [{ id: 'site', title: 'Site plan' }] : []), ...model.levels.filter((l) => planned(model, l)).map((l) => ({ id: 'plan-' + l.id, title: planTitle(l.name) })), ...Object.keys(SIDE).map((s) => ({ id: 'elev-' + s, title: sideName(model, s) })), { id: 'sect-long', title: 'Section A' }, { id: 'sect-cross', title: 'Section B' }];
 }
 /** One drawing. Its `note` names the parts that could not be built and so are not in it. */
 export function draw(model, bodies, wasm, id, opts = {}) { return { ...drawn(model, bodies, wasm, id, opts), units: model.doc.units, note: missing(model) }; }

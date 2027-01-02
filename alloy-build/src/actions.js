@@ -3,9 +3,10 @@
 // group, on (kinds of target it fits), when(c), run(c), row (shown beside the part), hover (offered over a wall), danger }.
 // c is what it works on: { kind: 'part' | 'parts' | 'room' | 'empty', o, list, ids, room, lv, p (plan point under the pointer), at (mm along o) }.
 import { TYPES } from './doc.js';
-import { neighbours, joinOps, divideOp, wallsOf, besideStep, sidesOf, thickened } from './rooms.js';
+import { neighbours, joinOps, divideOp, ownWalls, besideSteps, sidesOf, centreLoop, thickened } from './rooms.js';
 import { inside, add, along, dot, unit, dist } from './geom.js';
 import { clearOf } from './grips.js';
+import { spotIn } from './place.js';
 import { LOOKS, looksOf } from './looks.js';
 import { icon } from './icons.js';
 
@@ -13,17 +14,25 @@ const whole = (c) => c.list.length > 0 && c.list.every((o) => !o.around && !o.au
 
 export function createActions(app) {
   const set = (c, more) => app.commit(c.ids.map((id) => ({ op: 'set', id, set: more }))), pickNew = (ids) => ids && (app.select(ids), ids), G = () => app.grid(), wallAt = (c) => c.at ?? c.o.len / 2, clampOpen = (w, at, W) => { const probe = { id: '', host: w, at, w: W, z0: w.z0, z1: w.z0 + 2000 }, [lo, hi] = clearOf(probe); return Math.max(lo + W / 2, Math.min(hi - W / 2, at)); };
-  const opening = (type) => (c) => { const w = c.kind === 'room' ? longest(c, type) : c.o; if (!w) return app.say('There is no wall free for it', true); const Z = app.start(type), W = Z.w ?? app.defOf(type, 'w'), at = Math.round(clampOpen(w, c.kind === 'room' ? w.len / 2 : wallAt(c), W) / 10) * 10; return pickNew(app.commit([app.openingAt(type, w, at)])); };
-  const longest = (c, type) => { const S = sidesOf(c.room, c.lv.walls).filter((s) => s.wall && !s.wall.of && !s.wall.locked && s.len > 1200 && (type !== 'window' || s.wall.outer.length)), free1 = S.filter((s) => !s.wall.openings.some((o) => o.at > s.s0 && o.at < s.s1)); return (free1.length ? free1 : S).sort((a, b) => b.len - a.len)[0]?.wall; };
+  const opening = (type) => (c) => {
+    const W = app.start(type).w ?? app.defOf(type, 'w'); if (c.kind !== 'room') return pickNew(app.commit([app.openingAt(type, c.o, Math.round(clampOpen(c.o, wallAt(c), W) / 10) * 10)]));
+    const s = spotIn(c.room, c.lv, type, W); return s ? pickNew(app.commit([app.openingAt(type, s.w, s.at, s.side)])) : app.say(`${c.room.name} has no ${type === 'window' ? 'outside wall' : 'wall'} with room for a ${type}`, true);
+  };
   const nextLook = (c) => { const l = looksOf(c.o.src)[0]; if (!l) return; const i = l.opts.findIndex((x) => x[0] === c.o.src[l.field]), n = l.opts[(i + 1) % l.opts.length]; if (set(c, { [l.field]: n[0] })) app.say(n[1]); };
   const turn = (deg) => (c) => { if (c.kind === 'part' && ['stair', 'column'].includes(c.o.type)) return set(c, { dir: ((c.o.dir || 0) + deg) % 360 }); return app.commit([{ op: 'turn', ids: c.ids, turn: deg, about: app.middle(c.ids).map(Math.round) }]); };
   const flip = (axis) => (c) => app.commit([{ op: 'turn', ids: c.ids, mirror: axis, about: app.middle(c.ids).map(Math.round) }]), swap = { left: 'right', right: 'left', start: 'end', end: 'start' };
-  /** A copy of a room that shares a wall with it and keeps its size: a wall between rooms whose copy stands outdoors is as thick as one there, and where the wall it comes to share is thicker than its own, it stands that much further off. */
+  /**
+   * A copy of a room that shares a wall with it and keeps its size: its own stretch of every wall, with what stands in it. A wall between rooms whose copy stands outdoors is as thick as one there, and where the
+   * wall it comes to share is thicker than its own, it stands that much further off. With a room on every side it goes where it covers the least, and the choices of two rooms that overlap are offered.
+   */
   const copyBeside = (c) => {
-    const W = wallsOf(c.room, c.lv), t = app.outerWall(), step = besideStep(c.room, c.lv).map(Math.round), u = unit(step), back = sidesOf(c.room, c.lv.walls).find((s) => s.wall && !s.wall.path.arc && dot(s.n, u) < -0.99)?.wall, on = back && c.lv.walls.find((w) => !w.path.arc && Math.abs(dot(w.u, u)) < 0.01 && w.path.near(add(back.mid, step)).d < 2), more = on ? (on.t - back.t) / 2 : 0, at = (by) => add(c.room.at, by), op = (by, as) => ({ op: 'copy', ids: W.map((w) => w.src.id), by, ...(as && Object.keys(as).length ? { as } : {}) });
-    const look = (o) => { const ok = app.preview([o], true), lv = ok && app.model().level(c.lv.id), room = lv && lv.rooms.find((q) => inside(at(o.by), q.poly)), got = room && { kept: Math.abs(room.area - c.room.area) < 0.005, out: W.filter((w) => !w.outer.length && !w.src.build && w.kind !== 'curtain' && w.t < t && lv.walls.some((x) => x.outer.length && dist(x.mid, add(w.mid, o.by)) < 2)) }; app.preview(null); return got; };
-    let pick = null; for (const by of more > 0 ? [step, along(step, u, more)] : [step]) { const plain = look(op(by)), as = plain?.out.length ? thickened(c.room, c.lv, W, plain.out, t, by) : null, o = op(by, as); pick ||= plain?.out.length ? op(by, Object.fromEntries(plain.out.map((w) => [w.src.id, { t }]))) : o; if (as ? look(o)?.kept : plain?.kept) { pick = o; break; } }
-    if (app.commit([pick])) app.selectRoomAt(at(pick.by));
+    const W = ownWalls(c.room, c.lv); if (W.some((w) => w.of)) return app.say(`Some walls of ${c.room.name} come from a repeat. Turn it into separate parts first`, true); const t = app.outerWall(), S = besideSteps(c.room, c.lv), before = app.model(), at = (by) => add(c.room.at, by), skip = W.flatMap((w) => c.lv.walls.find((x) => x.id === w.id).openings.filter((o) => !w.openings.some((x) => x.id === o.id)).map((o) => o.src.id));
+    const op = (by, as = {}) => { const all = {}, put = (id, o) => { all[id] = { ...all[id], ...o }; }; for (const w of W) if (!w.whole) { put(w.src.id, { a: add(w.a, by), b: add(w.b, by), ...(w.path.arc ? { bow: w.bow } : {}) }); for (const o of w.openings) put(o.src.id, { at: o.at }); } for (const [id, o] of Object.entries(as)) put(id, o); return { op: 'copy', ids: W.map((w) => w.src.id), by, ...(Object.keys(all).length ? { as: all } : {}), ...(skip.length ? { skip } : {}) }; };
+    const look = (o) => { const ok = app.preview([o], true), lv = ok && app.model().level(c.lv.id), room = lv && lv.rooms.find((q) => inside(at(o.by), q.poly)), got = room && { kept: Math.abs(room.area - c.room.area) < 0.005, out: W.filter((w) => !w.outer.length && !w.src.build && w.kind !== 'curtain' && w.t < t && lv.walls.some((x) => x.outer.length && dist(x.mid, add(w.mid, o.by)) < 2)) }; app.preview(null); return got || null; };
+    const ways = (step) => { const u = unit(step), side = sidesOf(c.room, c.lv.walls).find((s) => s.wall && !s.wall.path.arc && dot(s.n, u) < -0.99)?.wall, back = side && W.find((w) => w.id === side.id), on = back && c.lv.walls.find((w) => !w.path.arc && Math.abs(dot(w.u, u)) < 0.01 && w.path.near(add(back.mid, step)).d < 2), more = on ? (on.t - back.t) / 2 : 0; return more > 0 ? [step, along(step, u, more)] : [step]; };
+    let pick = null; for (const by of (S.free.length ? S.free : [S.best]).flatMap(ways)) { const plain = look(op(by)), as = plain?.out.length ? thickened(c.room, c.lv, W, plain.out, t, by) : null, o = op(by, as || {}); pick ||= plain?.out.length ? op(by, Object.fromEntries(plain.out.map((w) => [w.src.id, { t }]))) : o; if (as ? look(o)?.kept : plain?.kept) { pick = o; break; } }
+    if (!S.free.length && !app.preview([pick], true)) { app.preview(null); return app.say(`There is a room on every side of ${c.room.name}`, true); }
+    const ids = app.commit([pick]); if (!ids) return; app.selectRoomAt(at(pick.by)); if (!S.free.length) app.offer(ids.filter((i) => app.model().byId.get(i)?.type === 'wall'), { before, pts: centreLoop(c.room, c.lv.walls).map((p) => add(p, pick.by)) });
   };
   const beside = (c) => neighbours(c.room, c.lv)[0], cutRoom = (c) => divideOp(c.room, c.lv, c.p || c.room.at, app.innerWall());
   const A = [

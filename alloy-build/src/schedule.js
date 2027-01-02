@@ -4,7 +4,7 @@ import { compass, missing, lights, OPEN } from './resolve.js';
 import { mul } from './geom.js';
 import { dormerPane } from './parts.js';
 import { isBulk, volumes, sharedNote } from './volumes.js';
-import { plotRows, plotNote, plotUnsure, plotRule } from './land.js';
+import { plotRows, inRow, plotNote, plotUnsure, plotRule } from './land.js';
 import { fmtLen } from './drawings.js';
 
 export function rooms(model) {
@@ -43,8 +43,8 @@ export function csv(model, bodies) {
     ['Materials'], ['Element', 'Material', `Volume ${U.vol}`], ...materials(bodies).map((m) => [m.role, m.label, V(m.volume, 3)]),
     ...[sharedNote(bodies), missing(model)].filter(Boolean).flatMap((n) => [[], [n]])];
   const P = plotRows(model); if (P) {
-    const far = (x) => x.what === 'height' || x.what === 'side', num = (x, v) => (v == null ? '' : far(x) ? Number(R(v)) : Number(v.toFixed(3)));
-    L.unshift(['Plot'], ['What', 'Used', 'Limit', 'Inside the limit', 'Note'], [`Area ${U.area}`, A(P.area), '', '', ''], ...P.rows.map((x) => [x.what === 'side' ? `From side ${x.side} (${x.faces}) ${U.run}` : { coverage: 'Ground covered', far: 'Floor space ratio', height: `Height to the highest point ${U.run}` }[x.what], num(x, x.value), num(x, x.limit), x.ok == null ? '' : x.ok ? 'yes' : 'no', plotNote(x, (v) => fmtLen(v, model.doc.units))]), ...(P.dig && !P.dig.why ? [[`Dug out ${U.vol}`, V(P.dig.cut, 1), '', '', ''], [`Filled ${U.vol}`, V(P.dig.fill, 1), '', '', '']] : []), ...[plotUnsure(P), ...plotRule(model.doc.units)].filter(Boolean).map((t) => [t]), []);
+    const nums = (x) => { const n = x.what === 'height' || x.what === 'side' ? inRow(x, ft ? 1 / 0.3048 : 1, 2, ft ? 2 : 3) : inRow(x, 1, 3); return [n.value, n.limit ?? '']; };
+    L.unshift(['Plot'], ['What', 'Used', 'Limit', 'Inside the limit', 'Note'], [`Area ${U.area}`, A(P.area), '', '', ''], ...P.rows.map((x) => [x.what === 'side' ? `From side ${x.side} (${x.faces}) ${U.run}` : { coverage: 'Ground covered', far: 'Floor space ratio', height: `Height to the highest point ${U.run}` }[x.what], ...nums(x), x.ok == null ? '' : x.ok ? 'yes' : 'no', plotNote(x, (v) => fmtLen(v, model.doc.units))]), ...(P.dig && !P.dig.why ? [[`Dug out ${U.vol}`, V(P.dig.cut, 1), '', '', ''], [`Filled ${U.vol}`, V(P.dig.fill, 1), '', '', '']] : []), ...[plotUnsure(P), ...plotRule(model.doc.units)].filter(Boolean).map((t) => [t]), []);
   }
   return L.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n';
 }

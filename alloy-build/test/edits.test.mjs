@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyDoc, applyOps, OpError } from '../src/doc.js';
-import { sidesOf, centreLoop, spanOf, sizeOp, neighbours, joinOps, divideOp, besideStep, overlapOf } from '../src/rooms.js';
+import { sidesOf, centreLoop, spanOf, sizeOp, neighbours, joinOps, divideOp, besideSteps, overlapOf } from '../src/rooms.js';
 import { roomsOverlap } from '../src/nudge.js';
 import { make, near } from './helpers.mjs';
 
@@ -49,7 +49,7 @@ test('slice cuts walls and volumes; two walls join in a corner', () => {
   const c = go(emptyDoc(), [{ op: 'add', type: 'wall', a: [0, 0], b: [4000, 0] }, { op: 'add', type: 'wall', a: [5000, 800], b: [5000, 3000] }, { op: 'join_walls', ids: ['w1', 'w2'] }]); assert.deepEqual(c.elements.map((w) => [w.a, w.b]), [[[0, 0], [5000, 0]], [[5000, 0], [5000, 3000]]]);
 });
 test('a copy of a room goes beside it and shares its wall', () => {
-  const d = go(emptyDoc(), [room(rect(0, 0, 4000, 3000))]), l = make(d).model.levels[0], by = besideStep(l.rooms[0], l); assert.deepEqual(by.map(Math.round), [4000, 0]); const e = go(d, [{ op: 'copy', ids: walls(d).map((w) => w.id), by }]); assert.equal(walls(e).length, 7); assert.equal(areas(e).length, 2); assert.equal(Math.round(overlapOf(rect(0, 0, 10, 10), rect(5, 5, 10, 10))), 25);
+  const d = go(emptyDoc(), [room(rect(0, 0, 4000, 3000))]), l = make(d).model.levels[0], by = besideSteps(l.rooms[0], l).free[0]; assert.deepEqual(by, [4000, 0]); const e = go(d, [{ op: 'copy', ids: walls(d).map((w) => w.id), by }]); assert.equal(walls(e).length, 7); assert.equal(areas(e).length, 2); assert.equal(Math.round(overlapOf(rect(0, 0, 10, 10), rect(5, 5, 10, 10))), 25);
 });
 test('two overlapping rooms joined one after the other leave no stub, whichever goes first', () => {
   const d0 = go(emptyDoc(), [room(rect(0, 0, 6000, 4000), { t: 230 }), room(rect(4000, 2000, 6000, 4000), { t: 115 })]); for (const i of [0, 1, 2]) for (const k of [0, 1]) { let d = d0; for (const [x, y] of [[i, k], [0, 0]]) { const L = make(d).model.levels[0], n = neighbours(L.rooms[x], L); if (n.length) d = go(d, joinOps(n[y % n.length])); } const L = make(d).model.levels[0]; assert.equal(L.rooms.length, 1, `${i} ${k}`); assert.equal(walls(d).length, 8); }

@@ -85,6 +85,15 @@ export function plotRows(model) {
   return { area: A, none: L.plot.none, rows, unsure, dig: dig(model, low) };
 }
 function spills(wasm, loops, may) { const cs = (l) => new wasm.CrossSection(l, 'NonZero'), a = cs(loops), b = cs([offset(may, 1)]), c = a.subtract(b), v = c.area(); [a, b, c].forEach((x) => x.delete()); return v > 100; }
+/**
+ * The figure and the limit of a row of plotRows as they are written: k times as much, both with as many decimals (from `least`, and more where the limit itself has them, up to `most`), and
+ * rounded so that a limit that is kept never reads as broken, nor one that is broken as kept. { value, limit, d }
+ */
+export function inRow(x, k, least = 2, most = 3) {
+  const L = x.limit == null ? null : x.limit * k, V = x.value * k; let d = least; while (L != null && d < most && Math.abs(L * 10 ** d - Math.round(L * 10 ** d)) > 1e-4) d++;
+  const f = 10 ** d, side = x.what === 'side' ? -1 : 1; let v = Math.round(V * f); if (L == null) return { value: v / f, limit: null, d };
+  const l = Math.round(L * f), over = side < 0 ? x.value < x.limit - NEAR / K : x.value > x.limit + 1e-6; if (over ? (v - l) * side <= 0 : (v - l) * side > 0) v = over ? l + side : l; return { value: v / f, limit: l / f, d };
+}
 /** What is said beside a figure of the plot, or ''. len: how a size in mm is written. */
 export function plotNote(x, len) {
   if (x.what === 'side') return x.ok === false ? `${x.part} stands ${x.value * K < -NEAR ? 'over the boundary' : 'in the setback'}` : x.eaves == null ? '' : x.eaves * K < -NEAR ? 'The eaves reach over the boundary' : `The eaves come to ${len(Math.max(0, x.eaves) * K)}. They are not counted`;
@@ -103,8 +112,8 @@ export function landOp(d, op, { P, mm, fail, actor }) {
   const s = d.land ? JSON.parse(JSON.stringify(d.land)) : emptySite((d.site.sure && d.site.place) || 'Site'), pts = (l, k) => (Array.isArray(l) && l.length > 2 ? l.map((q) => down(P(q, k))) : fail(`${k} needs 3 or more [x, y] points`)), pt3 = (q) => (Array.isArray(q) && q.length > 2 && q.slice(0, 3).every(Number.isFinite) ? down(q.slice(0, 3)) : fail('A ground point is [x, y, height] in millimetres')); let said; const limit = (k, v) => (v >= 0 && !(k === 'height' && !v) && !(k === 'coverage' && v > 1) ? v : fail({ setback: 'A setback is 0 or more', height: 'A height limit is more than 0', coverage: 'Coverage is a share of the plot: 0 to 1, or 2 to 100 for per cent', far: 'A floor space ratio is 0 or more' }[k]));
   switch (op.op) {
     case 'set_plot': {
-      if (op.pts === null) { s.plot = null; said = 'Removed the plot'; break; } const old = s.plot, L = { ...(old?.limits || {}) }; if (op.pts) { s.plot = { id: old?.id || 'plot1', outline: pts(op.pts, 'pts'), source: String(op.source || old?.source || ''), limits: L }; if (Array.isArray(L.setbacks)) L.setbacks = L.setbacks.length === op.pts.length ? L.setbacks : null; } if (!s.plot) fail('There is no plot yet. Give its corners in pts'); s.plot.limits = L;
-      if (op.setbacks !== undefined) L.setbacks = op.setbacks == null ? null : Array.isArray(op.setbacks) ? op.setbacks.map((v) => limit('setback', mm(v, 'A setback')) / K) : limit('setback', mm(op.setbacks, 'setbacks')) / K; for (const k of ['height', 'coverage', 'far']) if (op[k] !== undefined) L[k] = op[k] == null || op[k] === '' ? null : limit(k, mm(op[k], k)) / (k === 'height' ? K : 1); said = old ? 'Changed the plot' : 'Drew the plot'; break;
+      if (op.pts === null) { s.plot = null; said = 'Removed the plot'; break; } const old = s.plot, L = { ...(old?.limits || {}) }, drawn = op.pts && pts(op.pts, 'pts'), turned = drawn && areaOf(drawn) < 0; /* drawn clockwise, it is turned round its first corner, which stays the first */ if (drawn) { s.plot = { id: old?.id || 'plot1', outline: turned ? [drawn[0], ...drawn.slice(1).reverse()] : drawn, source: String(op.source || old?.source || ''), limits: L }; if (Array.isArray(L.setbacks)) L.setbacks = L.setbacks.length === op.pts.length ? L.setbacks : null; } if (!s.plot) fail('There is no plot yet. Give its corners in pts'); s.plot.limits = L;
+      if (op.setbacks !== undefined) L.setbacks = op.setbacks == null ? null : Array.isArray(op.setbacks) ? (turned ? [...op.setbacks].reverse() : op.setbacks).map((v) => limit('setback', mm(v, 'A setback')) / K) : limit('setback', mm(op.setbacks, 'setbacks')) / K; for (const k of ['height', 'coverage', 'far']) if (op[k] !== undefined) L[k] = op[k] == null || op[k] === '' ? null : limit(k, mm(op[k], k)) / (k === 'height' ? K : 1); said = old ? 'Changed the plot' : 'Drew the plot'; break;
     }
     case 'set_ground': {
       if (op.points === null) { s.terrain = []; if (s.frame?.unread) s.frame = null; said = 'Removed the ground'; break; }

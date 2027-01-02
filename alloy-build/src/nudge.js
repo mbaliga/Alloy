@@ -2,22 +2,21 @@
 // never changes anything by itself. Each is { id, text, at (mm, on plan), level, choices: [{ id, label, ops }] }; `ops` run on the
 // building as it is once the step is done, and an empty list leaves it so.
 import { sub, dot, along, bounds, meet, onSegment, area } from './geom.js';
-import { centreLoop, overlapOf, sidesOf } from './rooms.js';
+import { centreLoop, overlapOf, sidesOf, LAP as AREA } from './rooms.js';
 import { fmtLen } from './drawings.js';
 import { partName, inLine } from './doc.js';
 
-const AREA = 5e4; // rooms that share less than 0.05 m² only touch
 const small = (mm, model) => (model.doc.units === 'ft' ? fmtLen(mm, 'ft') : model.doc.units === 'm' && mm >= 100 ? `${fmtLen(mm)} m` : `${Math.round(mm)} mm`);
 
 /**
  * The room just drawn lies over others. ctx: before (the model until then), doc and model (now), level, pts (centre lines of the new room),
- * ids (its new walls), redo (how its walls were drawn, to draw them again elsewhere).
+ * ids (its new walls), redo (how its walls were drawn, to draw them again elsewhere; a copy has none, and is not offered that).
  */
 export function roomsOverlap({ before, doc, model, level, pts, ids, redo }) {
   const was = before.level(level); if (!was || !ids.length) return null; const own = Math.abs(area(pts)), old = was.rooms.map((room) => ({ room, loop: centreLoop(room, was.walls) })).map((o) => ({ ...o, a: overlapOf(o.loop, pts) })).filter((o) => o.a > AREA && own - o.a > AREA); if (!old.length) return null;
   const walls = () => doc.elements.filter((e) => e.type === 'wall' && e.level === level).map((e) => e.id), others = walls().filter((i) => !ids.includes(i)), heal = { op: 'heal_walls', level }, loops = old.map((o) => ({ op: 'trim_walls', level, pts: o.loop, only: null })), cutOld = { op: 'trim_walls', level, pts, not: ids }, cutNew = loops.map((o) => ({ ...o, only: ids }));
   let frame = null; const one = old.length === 1, out = [{ id: 'join', label: one ? 'Join into one' : 'Join them all', ops: [cutOld, ...cutNew, heal] }, { id: 'new', label: one ? 'Cut the old one' : 'Cut the old ones', ops: [cutOld, heal] }, { id: 'old', label: 'Cut the new one', ops: [...cutNew, heal] }];
-  if (one) { // beside: the new room keeps its size and moves the shortest way out, on to the old one's wall
+  if (one && redo) { // beside: the new room keeps its size and moves the shortest way out, on to the old one's wall
     const a = bounds(old[0].loop), b = bounds(pts), ways = [[a.max[0] - b.min[0], 0], [a.min[0] - b.max[0], 0], [0, a.max[1] - b.min[1]], [0, a.min[1] - b.max[1]]].sort((p, q) => Math.hypot(...p) - Math.hypot(...q)), free = ways.find((d) => { const p = pts.map((q) => [q[0] + d[0], q[1] + d[1]]); return !was.rooms.some((r) => overlapOf(centreLoop(r, was.walls), p) > AREA); });
     if (free && square(old[0].loop)) { // the side that is shared keeps to the old wall's middle; the far ones go on by the difference in thickness, so the clear size stays
       const k = free[0] ? 0 : 1, up = free[k] > 0, edge = up ? a.max[k] : a.min[k], W = sidesOf(old[0].room, was.walls).map((x) => x.wall).find((w) => w && Math.abs(w.a[k] - edge) < 2 && Math.abs(w.b[k] - edge) < 2), near = up ? b.min[k] : b.max[k], mine = ids.map((i) => model.byId.get(i)).filter(Boolean), t = (mine.find((w) => Math.abs(w.a[k] - near) < 2 && Math.abs(w.b[k] - near) < 2) || mine[0])?.t, more = W && t ? (W.t - t) / 2 * (up ? 1 : -1) : 0, put = (q) => { const p = [q[0] + free[0], q[1] + free[1]]; if (Math.abs(q[k] - near) > 1) p[k] += more; return p; };

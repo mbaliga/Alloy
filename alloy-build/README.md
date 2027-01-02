@@ -51,7 +51,7 @@ npm run serve      # then open http://localhost:8766
 | Bring two branches together | History, **Bring in**. Walls that met still meet, doors and windows stay where they stand in the building, and a room that opened is named |
 | Get drawings out | Export: PDF set (each sheet at the largest usual scale that fits), IFC4, DXF, SVG, CSV, OBJ with its materials, STL. Parts that cannot be built are named first, and in the file |
 
-A named size (Settings, Parameters: `bay = 3600` in mm, or `bay = 3.6m`) works in any size box and while drawing, also in a formula. A bare number in a formula is in the building's unit where it is a length: in metres `bay-0.5` is half a metre less, and `bay*2` is twice. The box shows what it comes to. A door or window takes `0.9x2.4`, width and height, for that one opening; `0.45*2` is a sum. A parameter under 10 counts as a plain number. In the file, formulas are in mm.
+A named size (Settings, Parameters: `bay = 3600` in mm, or `bay = 3.6m`) works in any size box, and while drawing once the first point is there, also in a formula. A bare number in a formula is in the building's unit where it is a length: in metres `bay-0.5` is half a metre less, and `bay*2` is twice. The box shows what it comes to. A door or window takes `0.9x2.4`, width and height, for that one opening; `0.45*2` is a sum. A parameter under 10 counts as a plain number. In the file, formulas are in mm.
 
 Open in two tabs, Build saves from one of them: the other asks which building stays, and sets the other one aside. **Not now** keeps what the second tab does apart, until you choose.
 

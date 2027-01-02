@@ -1,9 +1,9 @@
 // Where things go, worked out from numbers: openings along a wall, a typed room beside the others, the faces of a part by name, and the parts of a
 // building as a list. The pointer and the keyboard both come here, so they agree. Pure.
 import { partName, inLine, defOf } from './doc.js';
-import { clearOf, innerSide, compass } from './resolve.js';
+import { clearOf, innerSide, compass, stretches, WALL } from './resolve.js';
 import { fmtLen } from './drawings.js';
-import { sub, unit, left, mul } from './geom.js';
+import { sub, unit, left, mul, along, inside } from './geom.js';
 
 /** The centre an opening W wide can have, first and last, so that it stays clear of the walls at both ends. */
 export function reach(w, W) { let [a, b] = clearOf(w); if (b - a < W) [a, b] = [0, w.len]; return [a + W / 2, b - W / 2]; }
@@ -13,6 +13,21 @@ export function fromCorners(w, at, W, side = 1) { const [a, b] = clearOf(w, inne
 export function slideTo(w, W, s, { step = 50, near = 0, side = 1 } = {}) { const [lo, hi] = reach(w, W), a = clearOf(w, innerSide(w, side))[0] + W / 2, at = Math.abs(s - w.len / 2) < near ? w.len / 2 : a + Math.round((s - a) / step) * step; return Math.round(Math.max(lo, Math.min(hi, at)) * 10) / 10; }
 /** The op that puts a door or a window at `at` in a wall. size: { w, h, sill }; doors open indoors, or to `side` between two rooms, with the hinge at the nearer end. */
 export function openingOp(w, type, at, size = {}, { kind = 'swing', side = 1 } = {}) { const op = { op: 'add', type, wall: w.id, at, ...size }; if (type === 'door') { op.kind = kind; op.side = innerSide(w, side) > 0 ? 'left' : 'right'; op.hinge = at > w.len / 2 ? 'end' : 'start'; } return op; }
+/**
+ * Where a door or a window W wide goes when only its room is named: { w, at, side (the room's face of that wall) }, or null where nothing is free. A wall can run on
+ * past the room, so what counts is the stretch with this room on one face and one other space all along the other, clear of what is in it. A window needs the open
+ * air there, or from a courtyard a room. The longest stretch with no opening yet comes first, and the opening goes in its middle.
+ */
+export function spotIn(room, lv, type, W) {
+  const sky = room.open === 'sky', out = []; for (const w of lv.walls) {
+    if (w.of || w.locked || !room.walls.includes(w.id)) continue; const [c0, c1] = clearOf(w); if (c1 - c0 < W) continue;
+    for (const S of stretches(w, c0, c1)) for (const side of [1, -1]) {
+      const [own, other] = side > 0 ? [S.left, S.right] : [S.right, S.left], q = w.path.at((S.s0 + S.s1) / 2); if (sky ? own || !inside(along(q.p, q.n, side * (w.t / 2 + 60)), room.poly) : own !== room) continue; if (other === WALL || (own && other === own) || (type === 'window' && !other === sky)) continue;
+      const taken = w.openings.map((o) => [o.at - o.w / 2, o.at + o.w / 2]).filter(([a, b]) => b > S.s0 && a < S.s1).sort((a, b) => a[0] - b[0]); let a = S.s0; for (const [b, next] of [...taken, [S.s1, S.s1]]) { if (b - a >= W) out.push({ w, side, a, b, taken: taken.length > 0 }); a = Math.max(a, next); }
+    }
+  }
+  const s = out.sort((x, y) => x.taken - y.taken || Math.round(y.b - y.a - x.b + x.a))[0]; if (!s) return null; const m = (s.a + s.b) / 2, round = Math.round(m / 10) * 10; return { w: s.w, side: s.side, at: Math.abs(round - m) <= (s.b - s.a - W) / 2 ? round : Math.round(m * 10) / 10 };
+}
 /** The same from a distance to a corner: { op }, or { why } when it does not fit there. from: 'start' or 'end' of the wall. */
 export function openingFrom(w, type, d, from, size, more = {}, units = 'm') {
   const W = size.w ?? defOf(type, 'w', units), [lo, hi] = reach(w, W), [a, b] = clearOf(w, innerSide(w, more.side)), at = from === 'end' ? b - d - W / 2 : a + d + W / 2, L = (x) => fmtLen(x, units);
