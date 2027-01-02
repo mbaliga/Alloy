@@ -80,7 +80,7 @@ public final class BatchSliceRequestStore {
             try {
                 encodedPlates.put(encodePlate(new PlateStore.Plate(plate.index, plate.name, cachedUris, names,
                         plate.scale, plate.rotationDegrees, plate.tiltXDegrees, plate.tiltYDegrees,
-                        plate.selectedPart, plate.partTransforms, plate.geometryRepairEnabled, plate.packingWidth))
+                        plate.selectedPart, plate.partTransforms, plate.piecesApart, plate.geometryRepairEnabled, plate.packingWidth))
                         .put("recipe", encodeConfig(recipes.config(plate.index))).put("sha256", identity(plate, recipes.config(plate.index))));
             } catch (Exception error) {
                 throw new IOException("Batch plate could not be encoded", error);
@@ -250,6 +250,8 @@ public final class BatchSliceRequestStore {
                 // Which part is selected is where the person looks, not what is printed.
                 updateFloat(digest, plate.packingWidth); updateInt(digest, plate.geometryRepairEnabled ? 1 : 0);
                 updateInt(digest, plate.partTransforms.size());
+                // The same moves are other ones where the parts are numbered in another way.
+                if (!plate.partTransforms.isEmpty() && !plate.piecesApart) updateText(digest, PlateStore.PIECES_JOINED);
                 for (MeshModel.PartTransform transform : plate.partTransforms) {
                     if (transform == null) throw new IOException("Batch part transform is missing");
                     updateFloat(digest, transform.scale); updateFloat(digest, transform.rotationDegrees);
@@ -288,7 +290,7 @@ public final class BatchSliceRequestStore {
         return new JSONObject().put("index", plate.index).put("name", boundedText(plate.name)).put("uris", uris)
                 .put("names", names).put("scale", plate.scale).put("rotation", plate.rotationDegrees)
                 .put("tilt_x", plate.tiltXDegrees).put("tilt_y", plate.tiltYDegrees)
-                .put("selected_part", plate.selectedPart).put("part_transforms", transforms)
+                .put("selected_part", plate.selectedPart).put("part_transforms", transforms).put(PlateStore.PIECES_JOINED, !plate.piecesApart)
                 .put("geometry_repair", plate.geometryRepairEnabled)
                 .put("packing_width", plate.packingWidth);
     }
@@ -321,11 +323,11 @@ public final class BatchSliceRequestStore {
         }
         int selectedPart = value.optInt("selected_part", -1);
         if (selectedPart < -1 || selectedPart >= 1_000_000) throw new IOException("Batch selected part is invalid");
-        return new PlateStore.Plate(index, name, uris, names,
+        return PlateStore.numbered(value, new PlateStore.Plate(index, name, uris, names,
                 number(value, "scale", 1f, MeshModel.MIN_MODEL_SCALE, MeshModel.MAX_MODEL_SCALE), number(value, "rotation", 0f, -360f, 360f),
                 number(value, "tilt_x", 0f, -360f, 360f), number(value, "tilt_y", 0f, -360f, 360f),
                 selectedPart, transforms, value.optBoolean("geometry_repair", false),
-                value.has("packing_width") ? number(value, "packing_width", 0f, 0f, 5000f) : 0f);
+                value.has("packing_width") ? number(value, "packing_width", 0f, 0f, 5000f) : 0f));
     }
 
     private static void validateCachedSources(File filesDir, PlateStore.Plate plate) throws IOException {

@@ -27,6 +27,7 @@ public final class PlatesCheck {
             deletedPlatesStayWithTheirProject(new File(all, "deleted"));
             partsFillThePlate(new File(all, "parts"));
             partsThatStandPastThePlateAreArranged(new File(all, "past"));
+            aKitGoesOnAsManyPlatesAsItTakes(new File(all, "kit"));
             allPlatesAreReviewedLikeOne(new File(all, "review"));
             aRecipeFromAFileCanBeChanged(new File(all, "imported"));
             presetsOneAfterTheOther(new File(all, "presets"));
@@ -348,6 +349,68 @@ public final class PlatesCheck {
         MeshModel arranged = (MeshModel) UseCheck.get("model");
         UseCheck.same(true, arranged.maxY - arranged.minY <= 180f, "that was all it took");
         KeepCheck.close();
+    }
+
+    private static MeshModel model() throws Exception { return (MeshModel) UseCheck.get("model"); }
+
+    private static void aKitGoesOnAsManyPlatesAsItTakes(File place) throws Exception {
+        UseCheck.start(place);
+        ArrayList<Uri> files = new ArrayList<>();
+        for (int part = 0; part < 12; part++) {
+            File file = new File(place, "piece" + part + ".stl");
+            java.nio.file.Files.write(file.toPath(), ModelWorkbench.toStoredStl(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "part", part < 4 ? 90 : 50, part < 4 ? 63 : 35, 8)));
+            files.add(Uri.fromFile(file));
+        }
+        UseCheck.call("loadUris", files, null, false);
+        KeepCheck.arrive();
+        KeepCheck.close();
+        UseCheck.same("Larger than the plate", KeepCheck.status(), "it is not ready");
+        // Arranging them by hand says the same, and nothing has changed after Cancel.
+        UseCheck.call("autoArrangeParts");
+        KeepCheck.arrive();
+        KeepCheck.said("arranged by hand", "There is no room for all of them", "of the 12 parts fit on this plate. The others need another plate.", "They get this recipe");
+        UseCheck.press("Cancel");
+        UseCheck.same(12, model().parts.length, "all of them are still here");
+        UseCheck.call("startSlice");
+        KeepCheck.arrive();
+        KeepCheck.said("before the slice", "of the 12 parts fit on this plate");
+        UseCheck.press("Put the rest on new plates");
+        KeepCheck.arrive();
+        UseCheck.settle();
+        PlateStore plates = (PlateStore) UseCheck.get("plateStore");
+        UseCheck.same(2, plates.plates().size(), "plates");
+        UseCheck.same("The rest is on plate 2", android.widget.Toast.last, "where they are");
+        UseCheck.same("Ready to slice", KeepCheck.status(), "what is left fits");
+        int here = model().parts.length;
+        ready();
+        open(1);
+        KeepCheck.arrive();
+        UseCheck.same(12, here + model().parts.length, "none is lost");
+        UseCheck.same(KeepCheck.config().infill, plates.recipe(0).config.infill, "with the recipe of the first");
+        ready();
+        open(0);
+        KeepCheck.arrive();
+        UseCheck.same(here, model().parts.length, "the first plate is as it was");
+        // One step back on that plate.
+        UseCheck.call("undoModel");
+        KeepCheck.arrive();
+        UseCheck.same(12, model().parts.length, "after Undo");
+        KeepCheck.close();
+        // With seven more plates there is no room for another.
+        while (plates.plates().size() < PlateStore.MAX_PLATES) plates.createNext();
+        plates.setActiveIndex(0);
+        UseCheck.call("startSlice");
+        KeepCheck.arrive();
+        UseCheck.press("Put the rest on new plates");
+        KeepCheck.arrive();
+        KeepCheck.said("a full project", "A project holds up to 8 plates, and this one has 8. Delete a plate, or remove some parts.");
+        UseCheck.same(12, model().parts.length, "they stay as they are");
+        KeepCheck.close();
+    }
+
+    private static void ready() throws Exception {
+        PreparationValidator.Report report = PreparationValidator.validate(model(), KeepCheck.config(), null);
+        UseCheck.same(true, report.isReady(), report.message());
     }
 
     private static void allPlatesAreReviewedLikeOne(File place) throws Exception {

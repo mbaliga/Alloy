@@ -69,7 +69,7 @@ final class PlateChange {
         project.saveModels(plate.uris, plate.names);
         project.saveTransform(plate.scale, plate.rotationDegrees, plate.tiltXDegrees, plate.tiltYDegrees);
         project.saveSelectedPart(plate.selectedPart);
-        project.savePartTransforms(new java.util.ArrayList<>(plate.partTransforms));
+        project.savePartTransforms(new java.util.ArrayList<>(plate.partTransforms), plate.piecesApart);
         project.saveGeometryRepair(plate.geometryRepairEnabled);
     }
 }

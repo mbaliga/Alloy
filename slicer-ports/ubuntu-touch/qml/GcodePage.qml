@@ -30,7 +30,7 @@ Page {
             }
             Tip {
                 about: qsTr("What is checked")
-                words: qsTr("Homing, heaters that go off at the end, and every move and arc inside the plate. The printer is chosen on the Plate tab. A file that passes is not approved for printing by that.")
+                words: qsTr("Homing, heaters that go off at the end, and every line and arc on the plate. How far the head may go beside the plate is known for the A1 mini only. The printer is chosen on the Plate tab. A file that passes is not approved for printing by that.")
             }
         }
         BusyIndicator { running: backend.busy; visible: backend.busy; Layout.alignment: Qt.AlignHCenter; Accessible.name: qsTr("Checking the file") }
@@ -64,7 +64,8 @@ Page {
             Layout.fillHeight: true
             clip: true
             spacing: look.gap
-            model: backend.gcodeErrors
+            // What was found, and then what was not judged.
+            model: backend.gcodeErrors.concat(backend.gcodeNotes)
             delegate: Label { width: ListView.view.width; wrapMode: Text.WordWrap; font.pixelSize: look.body; text: modelData }
         }
     }

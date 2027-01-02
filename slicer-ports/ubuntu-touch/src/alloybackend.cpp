@@ -110,6 +110,7 @@ void AlloyBackend::choosePrinter(int index) {
     ++question_;
     gcodeChecked_ = gcodeValid_ = false;
     gcodeErrors_.clear();
+    gcodeNotes_.clear();
     gcodeReadError_.clear();
     emit gcodeChanged();
 }
@@ -219,8 +220,10 @@ void AlloyBackend::onGcodeDone() {
     gcodeName_ = o.name;
     gcodeValid_ = gcodeChecked_ && o.report.isValid();
     gcodeErrors_.clear();
+    gcodeNotes_.clear();
     if (gcodeChecked_) {
-        for (const auto& e : o.report.errors) gcodeErrors_ << QString::fromStdString(e);
+        for (const auto& e : alloy::findings(o.report)) gcodeErrors_ << QString::fromStdString(e);
+        for (const auto& n : o.report.notes) gcodeNotes_ << QString::fromStdString(n);
     }
     emit busyChanged();
     emit gcodeChanged();

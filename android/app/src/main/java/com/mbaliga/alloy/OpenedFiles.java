@@ -25,6 +25,8 @@ final class OpenedFiles {
     private final Slicer.Config config;
     /** Whether what the files say about printer and recipe counts: when they are opened, not each time a plate is loaded again. */
     private final boolean readRecipe;
+    /** As the plate that is loaded again has it. */
+    boolean piecesApart;
 
     OpenedFiles(File appFiles, ContentResolver resolver, Slicer.Config config, boolean readRecipe) {
         this.appFiles = appFiles;
@@ -50,6 +52,17 @@ final class OpenedFiles {
     }
 
     void add(Uri uri, String name) throws IOException {
+        try {
+            open(uri, name);
+        } catch (IOException failure) {
+            // What is in a file counts, and only when that is no model what its name says.
+            String other = ModelFormats.other(name);
+            if (other == null || Thread.currentThread().isInterrupted()) throw failure;
+            throw new IOException(other, failure);
+        }
+    }
+
+    private void open(Uri uri, String name) throws IOException {
         if (uri == null) throw new IOException("one of the files is missing");
         if (ModelBundleExtractor.isSliced(name)) throw new IOException(ModelFormats.SLICED);
         try (InputStream raw = OtherApps.open(resolver, uri)) {
@@ -86,7 +99,7 @@ final class OpenedFiles {
         if (package3mf && BambuPlateAssignmentExtractor.hasMultiplePlates(file.file))
             throw new IOException("This Bambu project has several plates, which Alloy cannot keep apart yet. In Bambu Studio, save each plate as a 3MF of its own and open those.");
         ModelStore.Materialized drawn = ".step".equals(file.extension) ? NativeStepImporter.convertTo3mf(appFiles, file, config, name) : file;
-        models.add(PlateModel.read(resolver, drawn, name));
+        models.add(PlateModel.read(resolver, drawn, name, piecesApart));
         uris.add(drawn.uri);
         names.add(name);
         if (package3mf && readRecipe) recipe.add(file.file);

@@ -149,6 +149,9 @@ final class ShellNesting {
         return in / (double) samples;
     }
 
+    /** Whether a spot lies in the solid that a shell encloses. */
+    boolean holds(int shell, double x, double y, double z) { return turns(shells[shell], x, y, z) != 0; }
+
     /** How often the shell goes round a spot: the faces right above it, seen from there, each counted by the way it faces. */
     private int turns(int[] shell, double x, double y, double z) {
         int turns = 0;

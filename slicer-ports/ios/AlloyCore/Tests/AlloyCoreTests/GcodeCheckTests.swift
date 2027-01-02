@@ -35,4 +35,42 @@ final class GcodeCheckTests: XCTestCase {
         XCTAssertEqual(check.error, "The file is larger than 128 MB.")
         XCTAssertEqual(GcodeCheck(failure: Unreadable()).error, "The file is larger than 128 MB.")
     }
+
+    private let start = "M140 S60\nM104 S220\nM190 S60\nM109 S220\nG28\nG90\nM83\n", end = "G1 Z40 F600\nM104 S0\nM140 S0\n"
+    private let first = "G0 X20 Y20 F9000\nG1 Z0.2 F600\nG1 X90 Y20 E2.5\n"
+
+    func testMovesBesideAPlateWhoseSurroundingsAreNotKnownAreNoFault() {
+        for printer in Printer.all {
+            let known = printer.name == "A1 mini", side = "G0 X-48.2 F9000\nG0 Y265\nG0 X-60\n"
+            for file in [start + "G0 Z5\n" + side + first + end, start + first + "G0 Z5\n" + side + end] {
+                let report = GcodeSafetyValidator.inspect(file, volume: printer.volume)
+                XCTAssertEqual(report.isValid, !known, printer.name + ": " + report.summary)
+                XCTAssertEqual(report.notes.count, known ? 0 : 1, printer.name)
+                if !known { XCTAssertTrue(report.notes[0].contains("up to 60 mm past the plate, first at line"), report.notes[0]) }
+            }
+            for line in ["G1 X270 Y30 E5\n", "G0 X-20\nG1 X90 Y30 E5\n", "G0 Z-3\n"] {
+                XCTAssertFalse(GcodeSafetyValidator.inspect(start + first + line + end, volume: printer.volume).isValid, line)
+            }
+            XCTAssertEqual(GcodeSafetyValidator.inspect(start + first + end, volume: printer.volume).notes, [])
+        }
+        XCTAssertFalse(GcodeSafetyValidator.inspect(start + "G0 Y265\n" + first + end, volume: .p1s).isValid)
+    }
+
+    func testEachThingIsSaidOnceAndInWords() {
+        let out = "G0 X300\nG0 X20\n"
+        let few = GcodeSafetyValidator.inspect(start + first + "G0 Z5\n" + String(repeating: out, count: 5) + "G1 Z40\nM140 S0\n", volume: BuildVolume())
+        XCTAssertEqual(few.findings, ["It moves outside the 180 \u{00D7} 180 mm build plate, at line 12 and 4 more.", "The nozzle is not switched off at the end (M104 S0)."])
+        let many = GcodeSafetyValidator.inspect(start + first + "G0 Z5\n" + String(repeating: out, count: 85) + end, volume: BuildVolume())
+        XCTAssertEqual(many.findings, ["It moves outside the 180 \u{00D7} 180 mm build plate, at line 12 and at least 63 more."])
+        for words in GcodeSafetyValidator.inspect("G1 X900 E1", volume: BuildVolume()).findings { XCTAssertFalse(words.contains("G-code"), words) }
+    }
+
+    func testEveryWayToEndALineIsRead() {
+        for ending in ["\n", "\r\n", "\r"] {
+            let good = (start + first + end).replacingOccurrences(of: "\n", with: ending)
+            XCTAssertTrue(GcodeSafetyValidator.inspect(good, volume: BuildVolume()).isValid)
+            let bad = (start + first + "; G1 X1\nG1 X999\n" + end).replacingOccurrences(of: "\n", with: ending)
+            XCTAssertTrue(GcodeSafetyValidator.inspect(bad, volume: BuildVolume()).summary.contains("at line 12"))
+        }
+    }
 }

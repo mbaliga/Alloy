@@ -52,7 +52,7 @@ Under More, Parts tells whether the model has holes, and repairs small ones.
 The model has to stand inside the plate that is drawn below it, on a side that is wide and flat. A part that hangs over the edge cannot be printed.
 
 1. Tap Prepare to turn, tilt or resize the model. Best side down finds the side that needs the least support.
-2. With several parts, tap Arrange parts to spread them over the plate.
+2. With several parts, tap Arrange parts to lay them side by side. Those that have no room can go on new plates.
 3. On a P1S, leave the front left corner of the plate free: the printer cannot print there.
 4. Undo takes back any change to the model, and History goes back further. The recipe is not in it: change that back in the recipe.
 
@@ -780,6 +780,33 @@ The printer has a job, is heating or cleaning, or has not said anything new for 
 4. Do not tap start again and again. One of them may get through late.
 
 Alloy only goes on once the printer itself has said that it is free.
+
+### Layers come apart
+
+`symptom-layers-split`
+
+Cracks run along the layers, or the print snaps there. Each layer has to melt into the one below it, and something kept it too cold: a cool nozzle, much wind from the fan, a draught, or lines that are laid too fast or too high.
+
+1. Raise the nozzle temperature by 5 °C, inside the range on the label.
+2. Turn the fan down a little for PETG, and keep the printer out of a draught.
+3. Use thinner layers: at most three quarters of the width of the nozzle.
+4. Dry the filament the way its maker says. Damp filament makes weak layers too.
+5. Still gaps between the lines? Read the page about thin and weak lines.
+
+A print always breaks most easily between its layers. For a part that has to hold something, turn the model so that the pull runs along the layers.
+
+### Waves beside edges
+
+`symptom-ringing`
+
+Faint waves or ghosts of an edge repeat on the wall beside a corner, a hole or a letter. The head shakes a little after a sharp turn. It is a matter of looks and does not make the part weaker.
+
+1. Lower the speed of the outer wall, for example from 200 to 100 mm/s.
+2. Stand the printer on a heavy table that does not rock, and take away what shakes beside it.
+3. Run the printer's own calibration, which measures how it shakes.
+4. With the printer off, feel whether a belt or a screw is loose. The maker's guide says how tight they have to be.
+
+Waves over the whole wall that are the same on each side come from something else, such as a loose belt.
 
 ### Alloy was closed in the middle of something
 

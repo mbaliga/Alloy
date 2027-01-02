@@ -139,6 +139,12 @@ public final class ModelWorkbench {
      */
     public static MeshModel createArray(String name, MeshModel source, int copies,
                                         float bedX, float bedY, float bedZ) throws IOException {
+        return createArray(name, source, copies, bedX, bedY, bedZ, NoPrintArea.NONE);
+    }
+
+    /** As above, and clear of the part of the plate that the printer keeps free. */
+    static MeshModel createArray(String name, MeshModel source, int copies,
+                                 float bedX, float bedY, float bedZ, NoPrintArea noPrint) throws IOException {
         if (source == null || source.vertices.length == 0 || source.triangles.length == 0)
             throw new IOException("The model is empty");
         if (copies < 2 || copies > 32) throw new IOException("Choose 2 to 32 copies");
@@ -146,6 +152,17 @@ public final class ModelWorkbench {
         if (source.maxX - source.minX > bedX + 0.001f || source.maxY - source.minY > bedY + 0.001f
                 || source.maxZ - source.minZ > bedZ + 0.001f)
             throw new IOException("The model alone is larger than the plate");
+        MeshModel result = inRows(name, source, copies, bedX, bedY, noPrint);
+        if (result != null) return result;
+        // As many as stand in rows as they are laid out, each taken as the box around it.
+        MeshModel box = boxAround(source);
+        int room = copies - 1;
+        while (room > 1 && inRows(name, box, room, bedX, bedY, noPrint) == null) room--;
+        throw new IOException(room < 2 ? "There is no room for a second one on the plate" : "The plate has room for " + room + ". Make " + room + " or fewer");
+    }
+
+    /** So many copies in rows 5 mm apart, or null where the plate has no room for them. */
+    private static MeshModel inRows(String name, MeshModel source, int copies, float bedX, float bedY, NoPrintArea noPrint) throws IOException {
         ArrayList<MeshModel> sources = new ArrayList<>();
         String[] labels = new String[copies];
         for (int index = 0; index < copies; index++) {
@@ -153,16 +170,39 @@ public final class ModelWorkbench {
             labels[index] = FileNames.forPart(name, "Array") + " copy " + (index + 1);
         }
         MeshModel result = MeshModel.combine(FileNames.forPart(name, "Array"), sources, labels, bedX);
-        numberCopies(source, result);
-        if (result.minX < -0.001f || result.minY < -0.001f || result.minZ < -0.001f
-                || result.maxX > bedX + 0.001f || result.maxY > bedY + 0.001f || result.maxZ > bedZ + 0.001f)
-            {
-            // As many as stand in rows 5 mm apart, as they are laid out.
-            int across = (int) Math.floor((bedX + 5.001f) / (source.maxX - source.minX + 5f)), back = (int) Math.floor((bedY + 5.001f) / (source.maxY - source.minY + 5f));
-            int room = across * back;
-            throw new IOException(room < 2 ? "There is no room for a second one on the plate" : "The plate has room for " + room + ". Make " + room + " or fewer");
+        if (result.maxX - result.minX > bedX + 0.001f || result.maxY - result.minY > bedY + 0.001f) return null;
+        // The last row may be short, and seen from another side the gap is where the printer wants it.
+        for (int seen = 0; seen < 4; seen++) {
+            MeshModel rows = seen == 0 ? result : seenFrom(result, source.vertices.length, (seen & 1) != 0, (seen & 2) != 0);
+            float[] shift = Slicer.shift(rows, bedX, bedY, noPrint);
+            if (!noPrint.isEmpty() && noPrint.reachedBy(rows.vertices, rows.triangles, shift[0], shift[1]) != null) continue;
+            numberCopies(source, rows);
+            return rows;
         }
-        return result;
+        return null;
+    }
+
+    /** The same rows begun at another corner; each copy stays as it is turned. */
+    private static MeshModel seenFrom(MeshModel rows, int each, boolean fromTheRight, boolean fromBehind) throws IOException {
+        float[] corners = rows.vertices.clone();
+        for (int first = 0; first < corners.length; first += each) for (int axis = 0; axis < 2; axis++) {
+            if (!(axis == 0 ? fromTheRight : fromBehind)) continue;
+            float low = Float.POSITIVE_INFINITY, high = Float.NEGATIVE_INFINITY;
+            for (int at = first + axis; at < first + each; at += 3) { low = Math.min(low, corners[at]); high = Math.max(high, corners[at]); }
+            float across = (axis == 0 ? rows.minX + rows.maxX : rows.minY + rows.maxY) - low - high;
+            for (int at = first + axis; at < first + each; at += 3) corners[at] += across;
+        }
+        return rows.moved(rows.displayName, corners);
+    }
+
+    private static MeshModel boxAround(MeshModel model) throws IOException {
+        float[] corners = new float[24];
+        for (int corner = 0; corner < 8; corner++) {
+            corners[corner * 3] = (corner & 1) == 0 ? model.minX : model.maxX;
+            corners[corner * 3 + 1] = (corner & 2) == 0 ? model.minY : model.maxY;
+            corners[corner * 3 + 2] = (corner & 4) == 0 ? model.minZ : model.maxZ;
+        }
+        return MeshModel.generated("box", corners, new int[]{0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5}, new ArrayList<>());
     }
 
     /** Counts the copies of each part through, also when what is copied are copies already. */

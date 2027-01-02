@@ -235,7 +235,7 @@ public final class BatchSliceJobController {
             Uri source = plate.uris.get(index);
             String name = index < plate.names.size() ? plate.names.get(index) : "model.stl";
             names.add(name);
-            loaded.add(PlateModel.read(resolver, ModelStore.materialize(filesDir, resolver, source, name), name));
+            loaded.add(PlateModel.read(resolver, ModelStore.materialize(filesDir, resolver, source, name), name, plate.piecesApart));
         }
         String name = plate.name == null ? "Plate " + (plate.index + 1) : plate.name;
         float packingWidth = plate.packingWidth > 0f ? plate.packingWidth : PlateStore.packingWidth(config);

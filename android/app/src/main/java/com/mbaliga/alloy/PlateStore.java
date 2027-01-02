@@ -17,6 +17,8 @@ public final class PlateStore {
     public static final int MAX_MODELS = 64;
     /** Parts that can be placed one by one. Every store of a plate has this limit, so ask before changing anything. */
     public static final int MAX_PART_TRANSFORMS = MAX_MODELS;
+    /** In what is saved of a plate: whether its parts have the numbers they have since solids that run into each other are one. Without it they have the earlier ones. */
+    static final String PIECES_JOINED = "pieces_joined";
     private static final int MAX_URI_LENGTH = 4096;
     private static final int MAX_NAME_LENGTH = 64;
     private static final String PLATES = "plates";
@@ -222,6 +224,7 @@ public final class PlateStore {
                     .put("offset_y", transform.offsetY));
         }
         value.put("part_transforms", transforms);
+        value.put(PIECES_JOINED, !plate.piecesApart);
         return value;
     }
 
@@ -285,8 +288,18 @@ public final class PlateStore {
                         boundedFloat(transform, "offset_y", 0f, -1_000f, 1_000f)));
             }
         }
-        return new Plate(index, name, uris, names, scale, rotation, tiltX, tiltY, selected, transforms, geometryRepair,
-                boundedFloat(value, "packing_width", 0f, 1f, 5_000f));
+        return numbered(value, new Plate(index, name, uris, names, scale, rotation, tiltX, tiltY, selected, transforms, geometryRepair,
+                boundedFloat(value, "packing_width", 0f, 1f, 5_000f)));
+    }
+
+    /**
+     * A plate as it was read from what was saved of it. Places of parts go by their numbers, so where an earlier version saved some, the
+     * model keeps its pieces apart. With nothing moved there is only the part that was looked at, and its number may be another one's now.
+     */
+    static Plate numbered(JSONObject saved, Plate plate) {
+        if (saved.optBoolean(PIECES_JOINED, false)) return plate;
+        return new Plate(plate.index, plate.name, plate.uris, plate.names, plate.scale, plate.rotationDegrees, plate.tiltXDegrees, plate.tiltYDegrees,
+                plate.partTransforms.isEmpty() ? -1 : plate.selectedPart, plate.partTransforms, true, plate.geometryRepairEnabled, plate.packingWidth);
     }
 
     private static void validate(Plate plate) {
@@ -351,6 +364,8 @@ public final class PlateStore {
         public final float tiltYDegrees;
         public final int selectedPart;
         public final ArrayList<MeshModel.PartTransform> partTransforms;
+        /** Whether the places belong to a model whose solids are parts of their own even where they run into each other, as earlier versions read it. */
+        public final boolean piecesApart;
         public final boolean geometryRepairEnabled;
         /** The width several files were laid out in; the parts' places count from there. 0 for a single file, and when an earlier version did not say. */
         public final float packingWidth;
@@ -380,6 +395,14 @@ public final class PlateStore {
                      float scale, float rotationDegrees, float tiltXDegrees, float tiltYDegrees,
                      int selectedPart, ArrayList<MeshModel.PartTransform> partTransforms,
                      boolean geometryRepairEnabled, float packingWidth) {
+            this(index, name, uris, names, scale, rotationDegrees, tiltXDegrees, tiltYDegrees, selectedPart, partTransforms, false,
+                    geometryRepairEnabled, packingWidth);
+        }
+
+        Plate(int index, String name, ArrayList<Uri> uris, ArrayList<String> names,
+              float scale, float rotationDegrees, float tiltXDegrees, float tiltYDegrees,
+              int selectedPart, ArrayList<MeshModel.PartTransform> partTransforms, boolean piecesApart,
+              boolean geometryRepairEnabled, float packingWidth) {
             this.index = index;
             this.name = normalizeName(name == null ? "Plate " + (index + 1) : name);
             this.uris = uris == null ? new ArrayList<>() : new ArrayList<>(uris);
@@ -392,6 +415,8 @@ public final class PlateStore {
             this.tiltYDegrees = tiltYDegrees;
             this.selectedPart = selectedPart;
             this.partTransforms = partTransforms == null ? new ArrayList<>() : new ArrayList<>(partTransforms);
+            // With nothing moved no number counts, and the model is read as any other.
+            this.piecesApart = piecesApart && !this.partTransforms.isEmpty();
             this.geometryRepairEnabled = geometryRepairEnabled;
             this.packingWidth = this.uris.size() > 1 ? packingWidth : 0f;
         }
@@ -401,7 +426,7 @@ public final class PlateStore {
         /** This plate, with a width where it has none. */
         Plate packedFor(float width) {
             if (!lacksPackingWidth()) return this;
-            return new Plate(index, name, uris, names, scale, rotationDegrees, tiltXDegrees, tiltYDegrees, selectedPart, partTransforms,
+            return new Plate(index, name, uris, names, scale, rotationDegrees, tiltXDegrees, tiltYDegrees, selectedPart, partTransforms, piecesApart,
                     geometryRepairEnabled, width);
         }
 
@@ -409,7 +434,7 @@ public final class PlateStore {
         Plate at(int place) {
             String own = "Plate " + (index + 1), there = "Plate " + (place + 1);
             return new Plate(place, name.equals(own) || name.startsWith(own + " ") ? there + name.substring(own.length()) : name, uris, names, scale, rotationDegrees,
-                    tiltXDegrees, tiltYDegrees, selectedPart, partTransforms, geometryRepairEnabled, packingWidth);
+                    tiltXDegrees, tiltYDegrees, selectedPart, partTransforms, piecesApart, geometryRepairEnabled, packingWidth);
         }
 
         /** This plate, with the new addresses of files that were moved. */
@@ -417,7 +442,7 @@ public final class PlateStore {
             ArrayList<Uri> now = new ArrayList<>();
             for (Uri uri : uris) now.add(moved.containsKey(uri.toString()) ? moved.get(uri.toString()) : uri);
             return now.equals(uris) ? this : new Plate(index, name, now, names, scale, rotationDegrees, tiltXDegrees, tiltYDegrees, selectedPart,
-                    partTransforms, geometryRepairEnabled, packingWidth);
+                    partTransforms, piecesApart, geometryRepairEnabled, packingWidth);
         }
 
         public static Plate empty(int index) {

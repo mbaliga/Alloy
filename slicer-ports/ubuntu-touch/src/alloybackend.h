@@ -29,6 +29,7 @@ class AlloyBackend : public QObject {
     Q_PROPERTY(QString gcodeName READ gcodeName NOTIFY gcodeChanged)
     Q_PROPERTY(QString gcodeReadError READ gcodeReadError NOTIFY gcodeChanged)
     Q_PROPERTY(QStringList gcodeErrors READ gcodeErrors NOTIFY gcodeChanged)
+    Q_PROPERTY(QStringList gcodeNotes READ gcodeNotes NOTIFY gcodeChanged)
     Q_PROPERTY(QString notice READ notice CONSTANT)
     Q_PROPERTY(QString privacyText READ privacyText CONSTANT)
     Q_PROPERTY(QString aboutText READ aboutText CONSTANT)
@@ -56,6 +57,7 @@ public:
     /// Why the picked file got no verdict: it could not be read, or it is not G-code. Empty once one did. Shown on the G-code tab, where it was picked.
     QString gcodeReadError() const { return gcodeReadError_; }
     QStringList gcodeErrors() const { return gcodeErrors_; }
+    QStringList gcodeNotes() const { return gcodeNotes_; }
     QString notice() const;
     QString privacyText() const;
     QString aboutText() const;
@@ -102,7 +104,7 @@ private:
     bool gcodeChecked_ = false, gcodeValid_ = false;
     QString gcodeName_;
     QString gcodeReadError_;
-    QStringList gcodeErrors_;
+    QStringList gcodeErrors_, gcodeNotes_;
     QFutureWatcher<GcodeOutcome> watcher_;
     bool importing_ = false;  // until what was read is on the plate, not only until it is read
     QStringList waiting_, errors_;

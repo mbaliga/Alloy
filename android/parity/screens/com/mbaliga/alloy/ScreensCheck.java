@@ -171,6 +171,12 @@ public final class ScreensCheck {
                 call("sayNoRoom", new Class<?>[]{java.util.List.class, java.util.List.class, boolean.class, java.util.function.Consumer.class}, bodies, left, true, null);
             } catch (java.io.IOException error) { throw new AssertionError(error); }
         });
+        questions.put("more plates are needed", () -> call("offerNewPlates", new Class<?>[]{java.util.List.class}, java.util.Arrays.asList(java.util.Arrays.asList(0, 1, 2, 3, 4, 5, 6), java.util.Arrays.asList(7, 8), java.util.Arrays.asList(9))));
+        questions.put("more plates than there are", () -> {
+            ArrayList<java.util.List<Integer>> many = new ArrayList<>();
+            for (int plate = 0; plate < 9; plate++) many.add(java.util.Arrays.asList(plate));
+            call("offerNewPlates", new Class<?>[]{java.util.List.class}, many);
+        });
         questions.put("the other plates too", () -> {
             try {
                 ProfileCatalog.Profile p1s = ProfileCatalog.loadInitialByPrinterId(activity.getAssets(), "bambu.p1s");

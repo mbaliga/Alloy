@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 #include "numparse.hpp"
 
@@ -240,6 +241,7 @@ namespace {
 
 class Scanner {
 public:
+    static constexpr std::size_t kMostErrors = 64;
     explicit Scanner(std::optional<BuildVolume> strict) : strict_(strict) {
         const BuildVolume v = strict.value_or(BuildVolume{});
         fullLine_ = double(v.nozzle) * double(v.nozzle) / (M_PI / 4 * double(v.filamentDiameter) * double(v.filamentDiameter));
@@ -249,7 +251,11 @@ public:
     void accept(U16View text) {
         if (finished_) return;
         for (char16_t value : text) {
-            if (value == 0x0A) {
+            // A line ends with \n, \r\n or, as a printer takes it too, \r alone.
+            const bool sameEnd = value == 0x0A && afterReturn_;
+            afterReturn_ = value == 0x0D;
+            if (sameEnd) continue;
+            if (value == 0x0A || value == 0x0D) {
                 scanLine(pending_);
                 pending_.clear();
             } else {
@@ -283,6 +289,9 @@ public:
         }
         GcodeSafetyReport r;
         r.errors = errors_;
+        if (besideLine_ > 0)
+            r.notes.push_back("The head goes up to " + std::to_string(static_cast<long long>(std::ceil(beside_))) + " mm past the plate, first at line " +
+                              std::to_string(besideLine_) + ". How far it may go on this printer is not known here, so that was not checked.");
         r.hasAbsolutePositioning = hasAbs_; r.hasExtrusionMode = hasExt_; r.hasStopTemperature = hasStopTemp_;
         r.hasStopBed = hasStopBed_; r.hasHoming = hasHoming_; r.hasMotion = hasMotion_; r.hasPrintableMotion = hasPrintable_;
         return r;
@@ -458,7 +467,7 @@ private:
         else if (axis == 'E') e_ = value;
     }
 
-    void addError(const std::string& m) { if (errors_.size() < 64) errors_.push_back(m); }
+    void addError(const std::string& m) { if (errors_.size() < kMostErrors) errors_.push_back(m); }
 
     static bool crossesNoPrint(double fromX, double fromY, double toX, double toY, double tol, const BuildVolume& c) {
         return std::any_of(c.noPrint.begin(), c.noPrint.end(),
@@ -485,8 +494,15 @@ private:
         return px < -tol || px > double(c.bedX) + tol || py < -tol || py > double(c.bedY) + tol;
     }
 
-    bool allowed(double px, double py, double tol, bool free, const BuildVolume& c) const {
-        return !outsideBed(px, py, tol, c) || (free && c.reach() && c.reach()->holds(px, py));
+    /// The printer's surroundings are not known, and that is said instead of guessed.
+    static bool unknownBeside(const BuildVolume& c) { return !c.reach() && c.notesMovesBeside; }
+
+    bool allowed(double px, double py, double tol, bool free, const BuildVolume& c) {
+        if (!outsideBed(px, py, tol, c)) return true;
+        if (!free || !unknownBeside(c)) return free && c.reach() && c.reach()->holds(px, py);
+        beside_ = std::max({beside_, -px, px - double(c.bedX), -py, py - double(c.bedY)});
+        if (besideLine_ == 0) besideLine_ = lineNumber_;
+        return true;
     }
 
     /// Both ends lie beyond the same edge of the plate, so the way between them does not cross it.
@@ -498,7 +514,7 @@ private:
 
     /// Whether the move from there to here lays its plastic beside the plate, before anything lies on it.
     bool purges(double fromX, double fromY) const {
-        return strict_->reach() && std::isnan(lastPrintZ_) && beside(fromX, fromY, x_, y_);
+        return (strict_->reach() || unknownBeside(*strict_)) && std::isnan(lastPrintZ_) && beside(fromX, fromY, x_, y_);
     }
 
     void updatePosition(U16View line, bool reset, bool arc, bool ccw, bool prints) {
@@ -559,8 +575,8 @@ private:
         const double tol = 0.5;
         // Only a move that lays nothing on the plate may leave it.
         const auto reach = cfg.reach();
-        const bool free = reach && (!prints || purges(startX, startY));
-        if (!allowed(x_, y_, tol, free, cfg) || (reach && prints && !free && outsideBed(startX, startY, tol, cfg)))
+        const bool leaves = reach || unknownBeside(cfg), free = leaves && (!prints || purges(startX, startY));
+        if (!allowed(x_, y_, tol, free, cfg) || (leaves && prints && !free && outsideBed(startX, startY, tol, cfg)))
             addError("G-code moves outside the " + fmt0(cfg.bedX) + " " + kTimes + " " + fmt0(cfg.bedY) +
                      " mm build plate at line " + ln);
         const bool lifts = wholeTurn && !prints && z_ > startZ && std::hypot(i, j) <= kMaxLiftTurnMm;
@@ -571,7 +587,7 @@ private:
             printsWhereItCannot_ = true;
             addError("G-code prints in the part of the plate that the printer keeps free at line " + ln);
         }
-        const bool low = z_ < -tol && !(reach && reach->goesDownTo(z_) && beside(startX, startY, x_, y_));
+        const bool low = z_ < -tol && !((unknownBeside(cfg) || (reach && reach->goesDownTo(z_))) && beside(startX, startY, x_, y_));
         if (low || z_ > double(cfg.bedZ) + 5)
             addError("G-code moves outside the configured Z range at line " + ln);
     }
@@ -636,7 +652,10 @@ private:
     /// No first layer is this thin: a line at this height or below it is one with the nozzle in the plate.
     static constexpr double kLowestLineMm = 0.01;
     int lineNumber_ = 0;
-    bool finished_ = false;
+    bool finished_ = false, afterReturn_ = false;
+    /// How far the head went beside a plate whose surroundings are not known, and where first.
+    double beside_ = 0;
+    int besideLine_ = 0;
 };
 
 GcodeSafetyReport errorReport(const std::string& m) {
@@ -722,6 +741,58 @@ GcodeSafetyReport GcodeStream::finish() {
         impl_->carry.clear();
     }
     return impl_->scanner.finish();
+}
+
+namespace {
+
+/// What the errors of the scanner mean to somebody with a file. They keep their own form, because the Java class and both ports are held to the same one.
+std::string plain(const std::string& error) {
+    static const std::pair<const char*, const char*> kWords[] = {
+        {"G-code is missing a G90 command", "It never says that places are counted from the corner of the plate (G90)"},
+        {"G-code is missing an M82 or M83 command", "It never says how filament is counted (M82 or M83)"},
+        {"G-code is missing an M104 S0 command", "The nozzle is not switched off at the end (M104 S0)"},
+        {"G-code is missing an M140 S0 bed shutdown command", "The bed is not switched off at the end (M140 S0)"},
+        {"G-code is missing a G28 homing command", "The printer is never told to find its corner first (G28)"},
+        {"G-code prints before the G28 homing command", "It prints before the printer has found its corner (G28)"},
+        {"G-code contains no movement command", "Nothing moves in it"},
+        {"G-code contains no printable extrusion move", "It lays no plastic"},
+        {"G-code leaves the nozzle heater on at the end", "The nozzle is still heated at the end"},
+        {"G-code leaves the bed heater on at the end", "The bed is still heated at the end"},
+        {"G-code moves outside the configured Z range", "It moves below the plate, or higher than the printer can"},
+        {"G-code radius arcs cannot be bounded safely", "It gives arcs by their radius (R), which cannot be checked"},
+        {"G-code contains a command that cannot be read", "A command in it cannot be read"},
+        {"G-code output is empty", "The file is empty"},
+        {"G-code exceeds the 128 MB safety limit", "The file is larger than 128 MB, which is more than can be checked"},
+    };
+    for (const auto& [from, to] : kWords) if (error == from) return to;
+    const std::string own = "G-code ";
+    if (error.compare(0, own.size(), own) != 0) return error;
+    const std::string rest = error.substr(own.size());
+    if (rest.compare(0, 4, "arc ") == 0) return "An " + rest;
+    if (rest.compare(0, 5, "line ") == 0) return "L" + rest.substr(1);
+    return "It " + rest;
+}
+
+}  // namespace
+
+std::vector<std::string> findings(const GcodeSafetyReport& report) {
+    struct Found { std::string words, line; int count; };
+    std::vector<Found> all;
+    const std::string at = " at line ";
+    for (const std::string& error : report.errors) {
+        const std::size_t where = error.rfind(at);
+        const std::string words = plain(error.substr(0, where)), line = where == std::string::npos ? "" : error.substr(where + at.size());
+        auto known = std::find_if(all.begin(), all.end(), [&](const Found& f) { return f.words == words; });
+        if (known == all.end()) all.push_back({words, line, 1});
+        else ++known->count;
+    }
+    // The scanner stops writing them down at a number of them.
+    const bool more = report.errors.size() >= Scanner::kMostErrors;
+    std::vector<std::string> out;
+    for (const Found& f : all)
+        out.push_back(f.words + (f.line.empty() ? "" : ", at line " + f.line) +
+                      (f.count == 1 ? "" : " and " + std::string(more ? "at least " : "") + std::to_string(f.count - 1) + " more") + ".");
+    return out;
 }
 
 bool isPackage(std::string_view firstBytes) { return firstBytes.substr(0, 4) == std::string_view("PK\x03\x04", 4); }

@@ -245,6 +245,17 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(done.count() >= 1, 5000);
         QVERIFY(backend_.gcodeChecked() && backend_.gcodeReadError().isEmpty());
         QVERIFY(!find("gcodeReadError")->isVisible());
+        QVERIFY(backend_.gcodeNotes().isEmpty());
+
+        // How far the head of a P1S goes beside its plate is not known here: that is said, and is no fault.
+        backend_.choosePrinter(2);
+        done.clear();
+        backend_.inspectGcode(write("wiped.gcode", "G28\nG90\nM83\nG0 X60 Y265\nG0 X60 Y60\nG1 Z0.2\nG1 X90 Y60 E1.2\nM104 S0\nM140 S0\n"));
+        QTRY_VERIFY_WITH_TIMEOUT(done.count() >= 1, 5000);
+        QVERIFY2(backend_.gcodeValid(), qPrintable(backend_.gcodeErrors().join('|')));
+        QCOMPARE(backend_.gcodeNotes().size(), 1);
+        QCOMPARE(find("gcodeErrors")->property("count").toInt(), 1);
+        backend_.choosePrinter(0);
     }
 
     void aboutStatesNoNetworkAndNotAPort() {

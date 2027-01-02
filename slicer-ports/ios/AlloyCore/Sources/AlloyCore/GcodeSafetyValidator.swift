@@ -23,6 +23,9 @@ public struct BuildVolume: Equatable, Sendable {
     /// False for a material that is printed on a cold bed.
     public var heatsBed = true
     public var noPrint: [NoPrintRectangle] = []
+    /// Whether a printer whose reach is not known gets a note about the moves beside its plate, and not a fault for each. Every start G-code
+    /// of a maker leaves the plate to clean the nozzle, so a check of somebody's own files has to; only Alloy's own files keep to the plate.
+    public var notesMovesBeside = false
     public init(bedX: Float = 180, bedY: Float = 180, bedZ: Float = 180) {
         self.bedX = bedX; self.bedY = bedY; self.bedZ = bedZ
     }
@@ -74,7 +77,7 @@ public struct NoPrintRectangle: Equatable, Sendable {
 }
 
 /// How far the head goes past the plate while it does not print: to purge, to wipe and to park. The numbers are the furthest moves in the
-/// start, layer and end G-code of Bambu Studio's own export for the A1 mini. No other printer's export is at hand, so the others keep to their plate.
+/// start, layer and end G-code of Bambu Studio's own export for the A1 mini. No other printer's export is at hand, so how far their heads go is not known.
 struct HeadReach {
     static let a1Mini = HeadReach(left: -13.5, right: 187, front: -4, back: 186, low: -1.01)
     /// What is left over when moves that are given as differences are added up.
@@ -91,6 +94,8 @@ struct HeadReach {
 
 public struct GcodeSafetyReport: Equatable, Sendable {
     public let errors: [String]
+    /// What was found and not judged, in words for the screen. It changes nothing about the verdict.
+    public var notes: [String] = []
     public let hasAbsolutePositioning: Bool
     public let hasExtrusionMode: Bool
     public let hasStopTemperature: Bool
@@ -105,6 +110,58 @@ public struct GcodeSafetyReport: Equatable, Sendable {
         hasAbsolutePositioning || hasExtrusionMode || hasStopTemperature || hasStopBed || hasHoming || hasMotion
     }
     public var summary: String { errors.first ?? "G-code passed safety preflight" }
+
+    /// The scanner stops writing errors down at a number of them.
+    static let mostErrors = 64
+
+    /// The errors in words for the screen: each thing once, with the line where it is first and how often it comes again.
+    public var findings: [String] {
+        var all: [(words: String, line: String?, count: Int)] = []
+        for error in errors {
+            let at = error.range(of: " at line ", options: .backwards)
+            let plain = GcodeSafetyReport.plain(String(error[..<(at?.lowerBound ?? error.endIndex)]))
+            if let known = all.firstIndex(where: { $0.words == plain }) {
+                all[known].count += 1
+            } else {
+                all.append((words: plain, line: at.map { String(error[$0.upperBound...]) }, count: 1))
+            }
+        }
+        let least = errors.count >= GcodeSafetyReport.mostErrors ? "at least " : ""
+        return all.map { found -> String in
+            var said = found.words
+            if let line = found.line { said += ", at line \(line)" }
+            if found.count > 1 { said += " and \(least)\(found.count - 1) more" }
+            return said + "."
+        }
+    }
+
+    /// What the errors of the scanner mean to somebody with a file. They keep their own form, because the Java class and both ports are held to the same one.
+    private static let words: [String: String] = [
+        "G-code is missing a G90 command": "It never says that places are counted from the corner of the plate (G90)",
+        "G-code is missing an M82 or M83 command": "It never says how filament is counted (M82 or M83)",
+        "G-code is missing an M104 S0 command": "The nozzle is not switched off at the end (M104 S0)",
+        "G-code is missing an M140 S0 bed shutdown command": "The bed is not switched off at the end (M140 S0)",
+        "G-code is missing a G28 homing command": "The printer is never told to find its corner first (G28)",
+        "G-code prints before the G28 homing command": "It prints before the printer has found its corner (G28)",
+        "G-code contains no movement command": "Nothing moves in it",
+        "G-code contains no printable extrusion move": "It lays no plastic",
+        "G-code leaves the nozzle heater on at the end": "The nozzle is still heated at the end",
+        "G-code leaves the bed heater on at the end": "The bed is still heated at the end",
+        "G-code moves outside the configured Z range": "It moves below the plate, or higher than the printer can",
+        "G-code radius arcs cannot be bounded safely": "It gives arcs by their radius (R), which cannot be checked",
+        "G-code contains a command that cannot be read": "A command in it cannot be read",
+        "G-code output is empty": "The file is empty",
+        "G-code exceeds the 128 MB safety limit": "The file is larger than 128 MB, which is more than can be checked"
+    ]
+
+    private static func plain(_ error: String) -> String {
+        if let known = words[error] { return known }
+        guard error.hasPrefix("G-code ") else { return error }
+        let rest = String(error.dropFirst("G-code ".count))
+        if rest.hasPrefix("arc ") { return "An " + rest }
+        if rest.hasPrefix("line ") { return "L" + rest.dropFirst() }
+        return "It " + rest
+    }
 
     static func error(_ message: String) -> GcodeSafetyReport {
         GcodeSafetyReport(errors: [message], hasAbsolutePositioning: false, hasExtrusionMode: false,
@@ -222,7 +279,9 @@ public enum GcodeSafetyValidator {
         /// No first layer is this thin: a line at this height or below it is one with the nozzle in the plate.
         private static let lowestLineMm = 0.01
         private var lineNumber = 0
-        private var finished = false
+        private var finished = false, afterReturn = false
+        /// How far the head went beside a plate whose surroundings are not known, and where first.
+        private var farthestBeside = 0.0, besideLine = 0
 
         init(strict: BuildVolume?) {
             self.strict = strict
@@ -234,7 +293,11 @@ public enum GcodeSafetyValidator {
         func accept(_ text: [UInt16]) {
             if finished { return }
             for value in text {
-                if value == 0x0A {
+                // A line ends with \n, \r\n or, as a printer takes it too, \r alone.
+                let sameEnd = value == 0x0A && afterReturn
+                afterReturn = value == 0x0D
+                if sameEnd { continue }
+                if value == 0x0A || value == 0x0D {
                     scanLine(pending)
                     pending.removeAll(keepingCapacity: true)
                 } else {
@@ -270,7 +333,12 @@ public enum GcodeSafetyValidator {
                     }
                 }
             }
-            return GcodeSafetyReport(errors: errors, hasAbsolutePositioning: hasAbsolutePositioning,
+            var notes: [String] = []
+            if besideLine > 0 {
+                notes.append("The head goes up to \(Int(farthestBeside.rounded(.up))) mm past the plate, first at line \(besideLine). "
+                    + "How far it may go on this printer is not known here, so that was not checked.")
+            }
+            return GcodeSafetyReport(errors: errors, notes: notes, hasAbsolutePositioning: hasAbsolutePositioning,
                                      hasExtrusionMode: hasExtrusionMode, hasStopTemperature: hasStopTemperature,
                                      hasStopBed: hasStopBed, hasHoming: hasHoming, hasMotion: hasMotion,
                                      hasPrintableMotion: hasPrintableMotion)
@@ -375,7 +443,7 @@ public enum GcodeSafetyValidator {
             }
         }
 
-        private func addError(_ message: String) { if errors.count < 64 { errors.append(message) } }
+        private func addError(_ message: String) { if errors.count < GcodeSafetyReport.mostErrors { errors.append(message) } }
 
         private var coldest: Double { strict?.coldestPrint ?? 150 }
 
@@ -498,8 +566,8 @@ public enum GcodeSafetyValidator {
             let tolerance = 0.5
             // Only a move that lays nothing on the plate may leave it.
             let reach = cfg.reach
-            let free = reach != nil && (!prints || purges(startX, startY))
-            if !allowed(x, y, tolerance, free, cfg) || reach != nil && prints && !free && outsideBed(startX, startY, tolerance, cfg) {
+            let leaves = reach != nil || Scanner.unknownBeside(cfg), free = leaves && (!prints || purges(startX, startY))
+            if !allowed(x, y, tolerance, free, cfg) || leaves && prints && !free && outsideBed(startX, startY, tolerance, cfg) {
                 addError("G-code moves outside the \(Scanner.fmt(cfg.bedX)) \u{00D7} \(Scanner.fmt(cfg.bedY)) mm build plate at line \(lineNumber)")
             }
             let lifts = wholeTurn && !prints && z > startZ && hypot(i, j) <= Scanner.maxLiftTurnMm
@@ -512,7 +580,7 @@ public enum GcodeSafetyValidator {
                 addError("G-code prints in the part of the plate that the printer keeps free at line \(lineNumber)")
             }
             // A small positive Z park after the final layer is normal.
-            let low = z < -tolerance && !((reach?.goesDownTo(z) ?? false) && beside(startX, startY, x, y, cfg))
+            let low = z < -tolerance && !((Scanner.unknownBeside(cfg) || (reach?.goesDownTo(z) ?? false)) && beside(startX, startY, x, y, cfg))
             if low || z > Double(cfg.bedZ) + 5 {
                 addError("G-code moves outside the configured Z range at line \(lineNumber)")
             }
@@ -555,8 +623,15 @@ public enum GcodeSafetyValidator {
             px < -tol || px > Double(cfg.bedX) + tol || py < -tol || py > Double(cfg.bedY) + tol
         }
 
+        /// The printer's surroundings are not known, and that is said instead of guessed.
+        private static func unknownBeside(_ cfg: BuildVolume) -> Bool { cfg.reach == nil && cfg.notesMovesBeside }
+
         private func allowed(_ px: Double, _ py: Double, _ tol: Double, _ free: Bool, _ cfg: BuildVolume) -> Bool {
-            !outsideBed(px, py, tol, cfg) || free && (cfg.reach?.holds(px, py) ?? false)
+            if !outsideBed(px, py, tol, cfg) { return true }
+            if !free || !Scanner.unknownBeside(cfg) { return free && (cfg.reach?.holds(px, py) ?? false) }
+            farthestBeside = max(farthestBeside, -px, px - Double(cfg.bedX), -py, py - Double(cfg.bedY))
+            if besideLine == 0 { besideLine = lineNumber }
+            return true
         }
 
         /// Both ends lie beyond the same edge of the plate, so the way between them does not cross it.
@@ -568,7 +643,7 @@ public enum GcodeSafetyValidator {
 
         /// Whether the move from there to here lays its plastic beside the plate, before anything lies on it.
         private func purges(_ fromX: Double, _ fromY: Double) -> Bool {
-            guard let cfg = strict, cfg.reach != nil, lastPrintZ.isNaN else { return false }
+            guard let cfg = strict, cfg.reach != nil || Scanner.unknownBeside(cfg), lastPrintZ.isNaN else { return false }
             return beside(fromX, fromY, x, y, cfg)
         }
 

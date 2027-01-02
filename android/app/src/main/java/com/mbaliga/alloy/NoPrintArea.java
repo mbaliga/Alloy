@@ -105,6 +105,26 @@ final class NoPrintArea {
         return false;
     }
 
+    /**
+     * Whether things that stand on the plate like this, each as left, front, right and back, and with the middle of them all on its middle, are clear
+     * of the area. @param moved whether they may also stand as far to one side as the print is moved for it
+     */
+    boolean leaves(List<double[]> things, double bedX, double bedY, boolean moved) {
+        if (rectangles.isEmpty()) return true;
+        double[] all = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        for (double[] thing : things) for (int axis = 0; axis < 2; axis++) { all[axis] = Math.min(all[axis], thing[axis]); all[axis + 2] = Math.max(all[axis + 2], thing[axis + 2]); }
+        double x = (bedX - all[0] - all[2]) / 2d, y = (bedY - all[1] - all[3]) / 2d;
+        if (clear(things, x, y)) return true;
+        if (moved) for (double[] box : rectangles) for (double[] way : new double[][]{{box[2] - all[0], y}, {box[0] - all[2], y}, {x, box[3] - all[1]}, {x, box[1] - all[3]}})
+            if (all[0] + way[0] >= -TOUCH_MM && all[2] + way[0] <= bedX + TOUCH_MM && all[1] + way[1] >= -TOUCH_MM && all[3] + way[1] <= bedY + TOUCH_MM && clear(things, way[0], way[1])) return true;
+        return false;
+    }
+
+    private boolean clear(List<double[]> things, double x, double y) {
+        for (double[] thing : things) if (under(thing[0] + x, thing[1] + y, thing[2] + x, thing[3] + y)) return false;
+        return true;
+    }
+
     /** What only touches the edge is beside the area. */
     private static final double TOUCH_MM = 0.01d;
 

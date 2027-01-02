@@ -618,6 +618,9 @@ public final class Slicer {
                 (float) (v[low + 1] + part * ((double) v[high + 1] - v[low + 1]) + shiftY));
     }
 
+    /** How the advice ends for a model of several parts. */
+    static final String ARRANGE = ", or arrange its parts.";
+
     static void validate(MeshModel mesh, Config config) {
         if (mesh == null) throw new IllegalArgumentException("No model selected");
         if (config == null) throw new IllegalArgumentException("No print recipe selected");
@@ -664,7 +667,7 @@ public final class Slicer {
         float[] shift = shift(mesh, config);
         double[] reached = noPrintArea(config).reachedBy(mesh.vertices, mesh.triangles, shift[0], shift[1]);
         if (reached != null) throw new IllegalArgumentException("Part of the model lies in " + NoPrintArea.place(reached, config.bedX, config.bedY)
-                + ", which the printer keeps free. Turn the model or make it smaller" + (mesh.parts != null && mesh.parts.length > 1 ? ", or arrange its parts." : "."));
+                + ", which the printer keeps free. Turn the model or make it smaller" + (mesh.parts != null && mesh.parts.length > 1 ? ARRANGE : "."));
     }
 
     /** How far the model is moved for the print, by both engines and in the 3D view: its middle onto the middle of the plate, and from there

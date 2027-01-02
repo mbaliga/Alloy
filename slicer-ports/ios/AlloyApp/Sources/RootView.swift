@@ -96,14 +96,15 @@ struct GcodeView: View {
             List {
                 Section { HonestyBanner() }.listRowBackground(Color.clear)
                 Tip(words: "Checked for the \(Printer.all[vm.session.printer].name)", about: "What is checked",
-                    more: "Homing, heaters that go off at the end, and every move and arc inside the plate. The printer is chosen on the Plate tab. A file that passes is not approved for printing by that.")
+                    more: "Homing, heaters that go off at the end, and every line and arc on the plate. How far the head may go beside the plate is known for the A1 mini only. The printer is chosen on the Plate tab. A file that passes is not approved for printing by that.")
                 if vm.checking { ProgressView("Checking the file") }
                 if let check = vm.gcode {
                     Section(check.name) {
                         if let r = check.report {
                             Label(r.isValid ? "The checks passed" : "The checks found a problem",
                                   systemImage: r.isValid ? "checkmark.circle" : "xmark.octagon").font(.headline)
-                            ForEach(r.errors, id: \.self) { Text($0).font(.subheadline) }
+                            // What was found, and then what was not judged.
+                            ForEach(r.findings + r.notes, id: \.self) { Text($0).font(.subheadline) }
                         }
                         // The words say it is an error; the colour only repeats it.
                         if let e = check.error { Text("The file was not checked. \(e)").foregroundColor(.red) }

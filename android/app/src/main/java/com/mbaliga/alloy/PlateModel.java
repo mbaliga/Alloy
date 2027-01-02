@@ -14,11 +14,14 @@ final class PlateModel {
     private PlateModel() { }
 
     /** One file as it is in the file, with the name the person knows it by. */
-    static MeshModel read(ContentResolver resolver, ModelStore.Materialized file, String name) throws IOException {
+    static MeshModel read(ContentResolver resolver, ModelStore.Materialized file, String name) throws IOException { return read(resolver, file, name, false); }
+
+    /** @param piecesApart as the plate has it, see {@link PlateStore.Plate#piecesApart} */
+    static MeshModel read(ContentResolver resolver, ModelStore.Materialized file, String name, boolean piecesApart) throws IOException {
         try (InputStream input = resolver.openInputStream(file.uri)) {
             if (input == null) throw new IOException("Could not open " + name);
             // By the kind of file that was found in it, whatever its name ends in.
-            return MeshModel.read(ModelStore.parserName(name, file.extension), input);
+            return MeshModel.read(ModelStore.parserName(name, file.extension), input, piecesApart);
         }
     }
 

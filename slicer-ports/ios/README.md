@@ -10,6 +10,6 @@ parity/      Makes the test corpus from the Android app's own Java classes.
 ```
 
 Models and G-code are read and checked away from the main thread. The printer (A1 mini, A1 or P1S) is chosen on the Plate tab, and the
-G-code check follows it. No network, no telemetry.
+G-code check follows it. How far the head may go beside the plate is known for the A1 mini only; for the others such moves are named and not judged. No network, no telemetry.
 
 Status and decisions: [`../docs/IOS_PORT.md`](../docs/IOS_PORT.md). What to try on a device: [`OWNER_VERIFY.md`](OWNER_VERIFY.md).

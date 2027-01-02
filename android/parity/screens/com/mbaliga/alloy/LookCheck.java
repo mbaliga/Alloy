@@ -125,6 +125,9 @@ public final class LookCheck {
         pressed("reviewBeforeSlicing", new Class<?>[]{PreparationValidator.Report.class}, theme, "slice-tiny", PreparationValidator.validate(tiny, new Slicer.Config(), pla));
         MeshModel wide = ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "wide", 230f, 200f, 10f);
         pressed("reviewBeforeSlicing", new Class<?>[]{PreparationValidator.Report.class}, theme, "slice-wide", PreparationValidator.validate(wide, new Slicer.Config(), pla, ProfileCatalog.loadInitial(activity.getAssets())));
+        ArrayList<MeshModel> pieces = new ArrayList<>();
+        for (int piece = 0; piece < 7; piece++) pieces.add(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "piece", 90f, 80f, 10f));
+        pressed("reviewBeforeSlicing", new Class<?>[]{PreparationValidator.Report.class}, theme, "slice-kit", PreparationValidator.validate(MeshModel.combine("kit", pieces), new Slicer.Config(), pla));
         BuildPlate.use(mine, "Cool Plate");
         pressed("recipeForm", new Class<?>[]{RecipeSection.class, RecipeChange.class}, theme, "recipe-wrong-plate", RecipeSection.MATERIAL, new RecipeChange(pla, mine, petg, null));
         PlateStore plates = (PlateStore) field("plateStore");

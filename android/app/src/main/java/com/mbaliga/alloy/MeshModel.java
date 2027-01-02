@@ -46,7 +46,8 @@ public final class MeshModel {
     private static final int MAX_OBJ_LINE_CHARS = 1 * 1024 * 1024;
     private static final int MAX_OBJ_FACE_VERTICES = 100_000;
     private static final int MAX_PROJECT_MODELS = PlateStore.MAX_MODELS;
-    private static final float DEFAULT_REPAIR_EPSILON_MM = 0.0001f;
+    /** Corners of an ordinary part that are closer than this are one corner. */
+    private static final float SAME_CORNER_MM = 0.001f;
 
     public final float[] vertices;
     public final int[] triangles;
@@ -93,11 +94,14 @@ public final class MeshModel {
         return new MeshModel(vertices, faces, displayName, parts);
     }
 
-    public static MeshModel read(String name, InputStream source) throws IOException {
+    public static MeshModel read(String name, InputStream source) throws IOException { return read(name, source, false); }
+
+    /** @param piecesApart whether solids that run into each other stay parts of their own, with the numbers they had before they were joined */
+    static MeshModel read(String name, InputStream source, boolean piecesApart) throws IOException {
         if (name == null || name.trim().length() == 0) throw new IOException("Model name is missing");
         if (source == null) throw new IOException("Model source is missing");
         try {
-            return parse(name, readAll(source));
+            return parse(name, readAll(source), piecesApart);
         } catch (OutOfMemoryError error) {
             throw new IOException(tooLarge(0), error);
         }
@@ -113,20 +117,20 @@ public final class MeshModel {
                 triangles > 0 ? String.format(Locale.US, ": %,d triangles", triangles) : "", triangleLimit(Runtime.getRuntime().maxMemory()));
     }
 
-    private static MeshModel parse(String name, byte[] data) throws IOException {
+    private static MeshModel parse(String name, byte[] data, boolean piecesApart) throws IOException {
         String lower = name.trim().toLowerCase(Locale.US);
-        if (lower.endsWith(".3mf")) return read3mf(name, data);
-        if (lower.endsWith(".stl")) return readStl(name, data);
-        if (lower.endsWith(".obj")) return readObj(name, data);
+        if (lower.endsWith(".3mf")) return read3mf(name, data, piecesApart);
+        if (lower.endsWith(".stl")) return readStl(name, data, piecesApart);
+        if (lower.endsWith(".obj")) return readObj(name, data, piecesApart);
 
         // Document providers may omit DISPLAY_NAME or return a generic name
         // such as "download". A bounded signature fallback keeps a lawful
         // community model openable from the phone without renaming it first.
         // ZIP data is sent to the 3MF reader; everything else is attempted as
         // STL and fails closed if it contains no complete mesh.
-        if (isZip(data)) return read3mf(name + ".3mf", data);
-        if (isLikelyObj(data)) return readObj(name + ".obj", data);
-        return readStl(name + ".stl", data);
+        if (isZip(data)) return read3mf(name + ".3mf", data, piecesApart);
+        if (isLikelyObj(data)) return readObj(name + ".obj", data, piecesApart);
+        return readStl(name + ".stl", data, piecesApart);
     }
 
     private static boolean isZip(byte[] data) {
@@ -227,7 +231,7 @@ public final class MeshModel {
         return combined;
     }
 
-    private static MeshModel readStl(String name, byte[] data) throws IOException {
+    private static MeshModel readStl(String name, byte[] data, boolean piecesApart) throws IOException {
         if (data.length >= 84) {
             long count = Integer.toUnsignedLong(ByteBuffer.wrap(data, 80, 4)
                     .order(ByteOrder.LITTLE_ENDIAN).getInt());
@@ -242,7 +246,7 @@ public final class MeshModel {
                 for (int i = 0; i < count; i++)
                     for (int j = 0; j < 9; j++) vs[i * 9 + j] = b.getFloat(84 + i * 50 + 12 + j * 4);
                 ArrayList<Part> stored = StoredParts.read(data, (int) count);
-                return stored == null ? createStl(name, vs, countUp(vs.length / 3)) : create(name, vs, countUp(vs.length / 3), stored, null);
+                return stored == null ? createStl(name, vs, countUp(vs.length / 3), piecesApart) : create(name, vs, countUp(vs.length / 3), stored, null);
             }
         }
         Floats vs = new Floats();
@@ -278,10 +282,10 @@ public final class MeshModel {
         if (vs.size() == 0) throw new IOException("There is no model in this file that Alloy can read. It opens " + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED)
                 + " files. If it is one of these, it is damaged or was not saved completely.");
         if (vs.size() % 9 != 0) throw new IOException("This STL file breaks off in the middle of a triangle. Save or download it again.");
-        return createStl(name, vs.toArray(), countUp(vs.size() / 3));
+        return createStl(name, vs.toArray(), countUp(vs.size() / 3), piecesApart);
     }
 
-    private static MeshModel readObj(String name, byte[] data) throws IOException {
+    private static MeshModel readObj(String name, byte[] data, boolean piecesApart) throws IOException {
         Floats vertices = new Floats();
         Ints triangles = new Ints();
         ArrayList<Part> parts = new ArrayList<>();
@@ -371,7 +375,8 @@ public final class MeshModel {
             parts.add(new Part(name, 0, triangles.size() / 3));
         }
         float[] corners = vertices.toArray();
-        return create(name, corners, withoutStrayFacets(corners, triangles.toArray(), parts), parts, null);
+        MeshModel model = create(name, corners, withoutStrayFacets(corners, triangles.toArray(), parts), parts, null);
+        return piecesApart ? model : asTheyPrint(model, new int[model.parts.length], new String[]{name});
     }
 
     private static int firstWhitespace(String value) {
@@ -429,10 +434,56 @@ public final class MeshModel {
      * files while identifying the small/medium assembly files users commonly
      * inspect on a phone.
      */
-    private static MeshModel createStl(String name, float[] vertices, int[] triangles) throws IOException {
+    private static MeshModel createStl(String name, float[] vertices, int[] triangles, boolean piecesApart) throws IOException {
         triangles = withoutStrayFacets(vertices, triangles, new ArrayList<>());
-        ArrayList<Part> parts = inferStlParts(name, vertices, triangles);
-        return create(name, vertices, triangles, parts, null);
+        ArrayList<Part> parts = inferStlParts(name, vertices, triangles, piecesApart);
+        MeshModel solids = create(name, vertices, triangles, parts, null);
+        if (!piecesApart) solids = asTheyPrint(solids, new int[parts.size()], new String[]{name});
+        String lowerName = name == null ? "" : name.toLowerCase(Locale.US);
+        int count = solids.parts.length;
+        boolean boxAndLid = count == 2 && lowerName.contains("box") && lowerName.contains("lid");
+        for (int index = 0; count > 1 && index < count; index++)
+            solids.parts[index] = new Part(boxAndLid ? index == 0 ? "Box" : "Lid" : "Solid " + (index + 1), solids.parts[index].triangleStart, solids.parts[index].triangleCount);
+        return solids;
+    }
+
+    /**
+     * Solids of one object that run into each other print as one, like the limbs of a figure or letters that are sunk into a plate: here they become one part.
+     * @param object for each part the object it came in
+     * @param whole what each object is called, for where all of it is one
+     */
+    private static MeshModel asTheyPrint(MeshModel read, int[] object, String[] whole) throws IOException {
+        int count = read.parts.length;
+        if (count < 2 || count > ShellNesting.MAX_SHELLS) return read;
+        PartBounds[] bounds = new PartBounds[count];
+        int[] inObject = new int[whole.length];
+        for (int part = 0; part < count; part++) { bounds[part] = read.partBounds(part); inObject[object[part]]++; }
+        DisjointSet sets = new DisjointSet(count);
+        boolean any = false;
+        for (int left = 0; left < count; left++) for (int right = left + 1; right < count; right++)
+            if (object[left] == object[right] && sets.find(left) != sets.find(right) && Overlap.of(read, left, right, bounds)) { sets.union(left, right); any = true; }
+        if (!any) return read;
+        LinkedHashMap<Integer, ArrayList<Integer>> bodies = new LinkedHashMap<>();
+        for (int part = 0; part < count; part++) bodies.computeIfAbsent(sets.find(part), ignored -> new ArrayList<>()).add(part);
+        int[] triangles = new int[read.triangles.length];
+        ArrayList<Part> parts = new ArrayList<>();
+        ArrayList<Integer> objects = new ArrayList<>();
+        int filled = 0;
+        for (ArrayList<Integer> body : bodies.values()) {
+            int start = filled / 3, first = body.get(0);
+            for (int part : body) {
+                int length = read.parts[part].triangleCount * 3;
+                System.arraycopy(read.triangles, read.parts[part].triangleStart * 3, triangles, filled, length);
+                filled += length;
+            }
+            String name = body.size() == inObject[object[first]] && whole[object[first]] != null ? whole[object[first]] : read.parts[first].name;
+            parts.add(new Part(name, start, filled / 3 - start));
+            objects.add(object[first]);
+        }
+        int[] left = new int[objects.size()];
+        for (int part = 0; part < left.length; part++) left[part] = objects.get(part);
+        // Two that became one may reach another that neither was seen to.
+        return asTheyPrint(create(read.displayName, read.vertices, triangles, parts, null), left, whole);
     }
 
     /**
@@ -486,7 +537,7 @@ public final class MeshModel {
     }
 
     /** Puts the triangles of each solid together, in place. */
-    private static ArrayList<Part> inferStlParts(String name, float[] vertices, int[] triangles) {
+    private static ArrayList<Part> inferStlParts(String name, float[] vertices, int[] triangles, boolean piecesApart) {
         ArrayList<Part> one = new ArrayList<>();
         one.add(new Part(name, 0, triangles.length / 3));
         int triangleCount = triangles.length / 3;
@@ -503,31 +554,47 @@ public final class MeshModel {
             }
         }
 
+        if (!piecesApart) joinNearCorners(sets, owners, sameCorner(vertices));
         LinkedHashMap<Integer, ArrayList<Integer>> byRoot = new LinkedHashMap<>();
         for (int triangle = 0; triangle < triangleCount; triangle++)
             byRoot.computeIfAbsent(sets.find(triangle), ignored -> new ArrayList<>()).add(triangle);
         ArrayList<ArrayList<Integer>> groups = withTheirVoids(new ArrayList<>(byRoot.values()), vertices, triangles);
-        if (groups.size() <= 1) return one;
+        // With so many pieces the file is a scan or a texture, and not an assembly.
+        if (groups.size() <= 1 || groups.size() > ShellNesting.MAX_SHELLS && !piecesApart) return one;
 
         int[] reordered = new int[triangles.length];
         int filled = 0;
         ArrayList<Part> result = new ArrayList<>();
-        String lowerName = name == null ? "" : name.toLowerCase(Locale.US);
-        int groupIndex = 0;
         for (ArrayList<Integer> group : groups) {
             int triangleStart = filled / 3;
             for (int triangle : group)
                 for (int corner = 0; corner < 3; corner++) reordered[filled++] = triangles[triangle * 3 + corner];
-            String label;
-            if (groups.size() == 2 && lowerName.contains("box") && lowerName.contains("lid"))
-                label = groupIndex == 0 ? "Box" : "Lid";
-            else
-                label = "Solid " + (groupIndex + 1);
-            result.add(new Part(label, triangleStart, group.size()));
-            groupIndex++;
+            result.add(new Part(name, triangleStart, group.size()));
         }
         System.arraycopy(reordered, 0, triangles, 0, triangles.length);
         return result;
+    }
+
+    /** Some programs write the same corner a hair off from one face to the next. */
+    private static void joinNearCorners(DisjointSet sets, HashMap<VertexKey, Integer> owners, float apart) {
+        if (apart <= 0f) return;
+        HashMap<RepairVertexKey, ArrayList<Map.Entry<VertexKey, Integer>>> cells = new HashMap<>();
+        int first = -1;
+        boolean several = false;
+        for (int owner : owners.values()) { if (first < 0) first = sets.find(owner); several |= sets.find(owner) != first; }
+        if (!several) return;
+        for (Map.Entry<VertexKey, Integer> corner : owners.entrySet()) {
+            VertexKey at = corner.getKey();
+            float x = (float) (at.x / 100_000d), y = (float) (at.y / 100_000d), z = (float) (at.z / 100_000d);
+            for (int beside = 0; beside < 8; beside++) {
+                ArrayList<Map.Entry<VertexKey, Integer>> near = cells.get(new RepairVertexKey(x, y, z, apart, beside));
+                if (near != null) for (Map.Entry<VertexKey, Integer> other : near) {
+                    double dx = at.x - other.getKey().x, dy = at.y - other.getKey().y, dz = at.z - other.getKey().z;
+                    if (dx * dx + dy * dy + dz * dz <= (double) apart * apart * 1e10d) sets.union(corner.getValue(), other.getValue());
+                }
+            }
+            cells.computeIfAbsent(new RepairVertexKey(x, y, z, apart, 0), ignored -> new ArrayList<>(1)).add(corner);
+        }
     }
 
     /** A closed shell that is turned inside out within another one is the hollow of that solid, not a part of its own. */
@@ -650,10 +717,12 @@ public final class MeshModel {
         }
     }
 
-    private static MeshModel read3mf(String name, byte[] data) throws IOException {
+    private static MeshModel read3mf(String name, byte[] data, boolean piecesApart) throws IOException {
         Floats vs = new Floats();
         Ints ts = new Ints();
         ArrayList<Part> parts = new ArrayList<>();
+        ArrayList<Integer> objectOf = new ArrayList<>();
+        ArrayList<String> calledAll = new ArrayList<>();
         Package3mf contents;
         try {
             contents = readPackage(data);
@@ -675,8 +744,12 @@ public final class MeshModel {
             for (RawObject object : objects.values())
                 for (ComponentRef component : object.components)
                     if (component.path.equals(contents.root)) used.add(component.objectId);
-            for (RawObject object : objects.values()) if (!used.contains(object.id))
-                appendObject(contents.root, object.id, identity(), contents, vs, ts, parts, named(contents, contents.root, object), new HashSet<String>());
+            for (RawObject object : objects.values()) if (!used.contains(object.id)) {
+                String called = named(contents, contents.root, object);
+                appendObject(contents.root, object.id, identity(), contents, vs, ts, parts, called, new HashSet<String>());
+                while (objectOf.size() < parts.size()) objectOf.add(calledAll.size());
+                calledAll.add(called);
+            }
         } else {
             int place = 0;
             for (BuildItem item : contents.buildItems) {
@@ -684,14 +757,21 @@ public final class MeshModel {
                 String called = named(contents, item.path, contents.objects(item.path).get(item.objectId));
                 if (!item.printable) { contents.leftOut.add((called == null ? "Part " + place : called) + " (marked not to print)"); continue; }
                 appendObject(item.path, item.objectId, item.transform, contents, vs, ts, parts, called, new HashSet<String>());
+                while (objectOf.size() < parts.size()) objectOf.add(calledAll.size());
+                calledAll.add(called);
             }
         }
         if (ts.size() < 3 && !contents.leftOut.isEmpty())
             throw new IOException("Nothing in this file is meant to be printed. It holds " + leftOutText(contents.leftOut) + ".");
         if (ts.size() < 3) throw new IOException(contents.sliced ? ModelFormats.SLICED : "3MF contains no mesh objects");
-        tellApart(parts);
         float[] corners = vs.toArray();
-        MeshModel model = create(name, corners, withoutStrayFacets(corners, ts.toArray(), parts), parts, null);
+        int[] object = new int[parts.size()];
+        for (int part = 0; part < object.length; part++) object[part] = objectOf.get(part);
+        int[] faces = withoutStrayFacets(corners, ts.toArray(), parts);
+        MeshModel model = create(name, corners, faces, parts, null);
+        // A part that was nothing but stray facets is gone, and then the objects cannot be told by number.
+        if (object.length == model.parts.length && !piecesApart) model = asTheyPrint(model, object, calledAll.toArray(new String[0]));
+        tellApart(model.parts);
         model.leftOut = new ArrayList<>(contents.leftOut);
         model.painted = new ArrayList<>(contents.painted);
         return model;
@@ -1123,18 +1203,18 @@ public final class MeshModel {
     }
 
     /** Two parts of one name get a number, so that what is said of them can be followed. */
-    private static void tellApart(ArrayList<Part> parts) {
+    private static void tellApart(Part[] parts) {
         Set<String> used = new HashSet<>();
         for (Part part : parts) used.add(part.name);
-        if (used.size() == parts.size()) return;
+        if (used.size() == parts.length) return;
         Map<String, Integer> numbers = new HashMap<>();
-        for (int index = 0; index < parts.size(); index++) {
-            Part part = parts.get(index);
+        for (int index = 0; index < parts.length; index++) {
+            Part part = parts[index];
             int number = numbers.merge(part.name, 1, Integer::sum);
             if (number == 1) continue;
             while (!used.add(part.name + " " + number)) number++;
             numbers.put(part.name, number);
-            parts.set(index, new Part(part.name + " " + number, part.triangleStart, part.triangleCount));
+            parts[index] = new Part(part.name + " " + number, part.triangleStart, part.triangleCount);
         }
     }
 
@@ -1730,7 +1810,27 @@ public final class MeshModel {
      * boundary topology is left untouched and remains visible to the caller.
      */
     public RepairResult repair(String name) throws IOException {
-        return repair(name, DEFAULT_REPAIR_EPSILON_MM);
+        float same = sameCorner(vertices);
+        if (same <= 0f) return repair(name, SAME_CORNER_MM);
+        // Joining corners that are further apart closes wide seams, and eats small triangles that were right: no wider than it takes.
+        RepairResult best = null;
+        for (float apart : new float[]{same * 0.1f, same * 0.3f, same}) {
+            RepairResult next = repair(name, apart);
+            if (best == null || next.mesh.geometryReport().openOrDouble() < best.mesh.geometryReport().openOrDouble()) best = next;
+            if (!best.mesh.geometryReport().topologyChecked || best.mesh.geometryReport().openOrDouble() == 0) break;
+        }
+        return best;
+    }
+
+    /** How close two corners are that were meant as one: SAME_CORNER_MM, and less in a small model, whose file may be in metres or inches. */
+    private static float sameCorner(float[] vertices) {
+        float size = 0f;
+        for (int axis = 0; axis < 3; axis++) {
+            float low = Float.POSITIVE_INFINITY, high = Float.NEGATIVE_INFINITY;
+            for (int at = axis; at < vertices.length; at += 3) { low = Math.min(low, vertices[at]); high = Math.max(high, vertices[at]); }
+            size = Math.max(size, high - low);
+        }
+        return finite(size) ? Math.min(SAME_CORNER_MM, size * 0.000025f) : 0f;
     }
 
     /** Apply bounded near-duplicate welding with a caller-selected tolerance. */
@@ -1743,14 +1843,16 @@ public final class MeshModel {
         ArrayList<Float> repairedVertices = new ArrayList<>();
         ArrayList<Integer> repairedTriangles = new ArrayList<>();
         ArrayList<Part> repairedParts = new ArrayList<>();
+        int[] bodies = PartBodies.of(this);
         int removedDegenerate = 0;
         int removedDuplicate = 0;
         int weldedVertices = 0;
         int filledPlanarHoles = 0;
+        int flippedTriangles = 0;
 
-        for (Part part : parts) {
+        for (int index = 0; index < parts.length; index++) {
+            Part part = parts[index];
             int triangleStart = repairedTriangles.size() / 3;
-            int verticesBefore = repairedVertices.size() / 3;
             HashMap<RepairVertexKey, ArrayList<Integer>> buckets = new HashMap<>();
             HashMap<Integer, Integer> remapped = new HashMap<>();
             HashSet<RepairTriangleKey> seenTriangles = new HashSet<>();
@@ -1782,34 +1884,20 @@ public final class MeshModel {
                 repairedTriangles.add(c);
             }
 
-            int partTriangleCount = repairedTriangles.size() / 3 - triangleStart;
-            if (partTriangleCount > 0) {
-                repairedParts.add(new Part(part.name, triangleStart, partTriangleCount));
-                weldedVertices += Math.max(0, remapped.size() - (repairedVertices.size() / 3 - verticesBefore));
-            }
+            int own = repairedTriangles.size() / 3 - triangleStart;
+            if (own == 0) continue;
+            for (Map.Entry<Integer, Integer> corner : remapped.entrySet())
+                for (int axis = 0; axis < 3; axis++) if (vertices[corner.getKey() * 3 + axis] != repairedVertices.get(corner.getValue() * 3 + axis)) { weldedVertices++; break; }
+            // Where a solid goes on as another part, its piece is meant to be open.
+            if (PartBodies.pieces(bodies, index) == 1)
+                filledPlanarHoles += fillPlanarConvexBoundaryLoops(repairedVertices, repairedTriangles, triangleStart, own, epsilonMm);
+            int count = repairedTriangles.size() / 3 - triangleStart;
+            repairedParts.add(new Part(part.name, triangleStart, count));
+            flippedTriangles += normalizeClosedWinding(repairedVertices, repairedTriangles, triangleStart, count, own);
         }
         if (repairedTriangles.isEmpty()) throw new IOException("Nothing would be left after the repair");
         if (repairedParts.size() != parts.length)
             throw new IOException("Nothing would be left of one part after the repair");
-
-        ArrayList<Part> closedParts = new ArrayList<>();
-        int flippedTriangles = 0;
-        // Appended cap triangles stay contiguous only for a single logical
-        // part. Multi-part assemblies retain the conservative weld/winding
-        // repair until a part-aware rebuild can preserve their spans.
-        if (repairedParts.size() == 1) {
-            Part part = repairedParts.get(0);
-            FillStats fill = fillPlanarConvexBoundaryLoops(repairedVertices, repairedTriangles,
-                    part.triangleStart, part.triangleCount, epsilonMm);
-            filledPlanarHoles += fill.holes;
-            closedParts.add(new Part(part.name, part.triangleStart, part.triangleCount + fill.triangles));
-        } else {
-            closedParts.addAll(repairedParts);
-        }
-        if (closedParts.size() == repairedParts.size()) repairedParts = closedParts;
-        for (Part part : repairedParts)
-            flippedTriangles += normalizeClosedWinding(repairedVertices, repairedTriangles,
-                    part.triangleStart, part.triangleCount);
 
         MeshModel repaired = create(name, repairedVertices, repairedTriangles, repairedParts);
         RepairReport report = new RepairReport(sourceTriangleCount, repairedTriangles.size() / 3,
@@ -1819,17 +1907,17 @@ public final class MeshModel {
     }
 
     /**
-     * Close only simple convex planar loops. This intentionally does not try
-     * to infer arbitrary CAD topology: a loop must have two boundary
-     * neighbors at every vertex, be planar within the repair tolerance, and
-     * be convex in its dominant plane projection.
+     * Close only simple convex planar loops, and say how many there were. This
+     * intentionally does not try to infer arbitrary CAD topology: a loop must
+     * have two boundary neighbors at every vertex, be planar within the repair
+     * tolerance, and be convex in its dominant plane projection.
      */
-    private static FillStats fillPlanarConvexBoundaryLoops(ArrayList<Float> vertices,
+    private static int fillPlanarConvexBoundaryLoops(ArrayList<Float> vertices,
                                                             ArrayList<Integer> triangles,
                                                             int triangleStart,
                                                             int triangleCount,
                                                             float epsilonMm) {
-        if (triangleCount < 4) return new FillStats();
+        if (triangleCount < 4) return 0;
         HashMap<Long, ArrayList<RepairEdge>> edges = new HashMap<>();
         HashMap<Integer, ArrayList<Integer>> neighbors = new HashMap<>();
         for (int local = 0; local < triangleCount; local++) {
@@ -1845,7 +1933,8 @@ public final class MeshModel {
             addNeighbor(neighbors, edge.to, edge.from);
         }
         HashSet<Long> visited = new HashSet<>();
-        int holes = 0, addedTriangles = 0;
+        DisjointSet joined = null;
+        int holes = 0;
         for (ArrayList<RepairEdge> uses : edges.values()) {
             if (uses.size() != 1) continue;
             RepairEdge seed = uses.get(0);
@@ -1854,6 +1943,12 @@ public final class MeshModel {
             ArrayList<Integer> loop = boundaryLoop(seed.from, seed.to, neighbors, visited);
             if (loop == null || loop.size() < 3 || loop.size() > 128
                     || !isConvexPlanarLoop(loop, vertices, epsilonMm)) continue;
+            if (joined == null) {
+                joined = new DisjointSet(vertices.size() / 3);
+                for (int corner = triangleStart * 3; corner < (triangleStart + triangleCount) * 3; corner++) joined.union(triangles.get(corner), triangles.get(corner - corner % 3));
+            }
+            // A flat sheet has an edge, not a hole: a second face on it would hold nothing.
+            if (isFlat(loop, vertices, triangles, triangleStart, triangleCount, joined, epsilonMm)) continue;
             int center = vertices.size() / 3;
             float cx = 0f, cy = 0f, cz = 0f;
             for (int vertex : loop) {
@@ -1864,7 +1959,8 @@ public final class MeshModel {
             vertices.add(cx * inverse); vertices.add(cy * inverse); vertices.add(cz * inverse);
             int before = triangles.size();
             for (int index = 0; index < loop.size(); index++) {
-                int a = loop.get(index), b = loop.get((index + 1) % loop.size());
+                // The loop runs the way the faces beside it do, and a face shares each edge the other way round.
+                int b = loop.get(index), a = loop.get((index + 1) % loop.size());
                 if (!zeroArea(vertices, a, b, center)) {
                     triangles.add(a); triangles.add(b); triangles.add(center);
                 }
@@ -1872,13 +1968,46 @@ public final class MeshModel {
             int appended = (triangles.size() - before) / 3;
             if (appended == loop.size()) {
                 holes++;
-                addedTriangles += appended;
             } else {
                 while (triangles.size() > before) triangles.remove(triangles.size() - 1);
                 vertices.subList(vertices.size() - 3, vertices.size()).clear();
             }
         }
-        return new FillStats(holes, addedTriangles);
+        return holes;
+    }
+
+    /** Whether everything that hangs together with a loop lies in its plane. */
+    private static boolean isFlat(ArrayList<Integer> loop, ArrayList<Float> vertices, ArrayList<Integer> triangles, int triangleStart, int triangleCount,
+                                  DisjointSet joined, float epsilonMm) {
+        float[] plane = plane(loop, vertices);
+        int body = joined.find(loop.get(0));
+        for (int corner = triangleStart * 3; corner < (triangleStart + triangleCount) * 3; corner++) {
+            int vertex = triangles.get(corner);
+            if (joined.find(vertex) == body && offPlane(plane, vertices, vertex) > flatness(epsilonMm)) return false;
+        }
+        return true;
+    }
+
+    /** How far the corners of a flat loop may lie off its plane. */
+    private static float flatness(float epsilonMm) { return epsilonMm * 10f; }
+
+    private static float offPlane(float[] plane, ArrayList<Float> vertices, int vertex) {
+        return Math.abs((vertices.get(vertex * 3) - plane[3]) * plane[0] + (vertices.get(vertex * 3 + 1) - plane[4]) * plane[1] + (vertices.get(vertex * 3 + 2) - plane[5]) * plane[2]);
+    }
+
+    /** The direction a loop faces, from the largest triangle at its first corner, and that corner; null when the loop has no area. */
+    private static float[] plane(ArrayList<Integer> loop, ArrayList<Float> vertices) {
+        int first = loop.get(0) * 3;
+        float nx = 0f, ny = 0f, nz = 0f, most = 0f;
+        for (int index = 1; index + 1 < loop.size(); index++) {
+            int b = loop.get(index) * 3, c = loop.get(index + 1) * 3;
+            float ux = vertices.get(b) - vertices.get(first), uy = vertices.get(b + 1) - vertices.get(first + 1), uz = vertices.get(b + 2) - vertices.get(first + 2);
+            float vx = vertices.get(c) - vertices.get(first), vy = vertices.get(c + 1) - vertices.get(first + 1), vz = vertices.get(c + 2) - vertices.get(first + 2);
+            float x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, size = (float) Math.sqrt(x * x + y * y + z * z);
+            if (size > most) { most = size; nx = x; ny = y; nz = z; }
+        }
+        if (!finite(most) || most <= 0f) return null;
+        return new float[]{nx / most, ny / most, nz / most, vertices.get(first), vertices.get(first + 1), vertices.get(first + 2)};
     }
 
     private static void addNeighbor(HashMap<Integer, ArrayList<Integer>> neighbors, int from, int to) {
@@ -1910,27 +2039,10 @@ public final class MeshModel {
 
     private static boolean isConvexPlanarLoop(ArrayList<Integer> loop, ArrayList<Float> vertices,
                                               float epsilonMm) {
-        int first = loop.get(0) * 3;
-        float nx = 0f, ny = 0f, nz = 0f;
-        for (int index = 1; index + 1 < loop.size(); index++) {
-            int b = loop.get(index) * 3, c = loop.get(index + 1) * 3;
-            float ux = vertices.get(b) - vertices.get(first), uy = vertices.get(b + 1) - vertices.get(first), uz = vertices.get(b + 2) - vertices.get(first);
-            float vx = vertices.get(c) - vertices.get(first), vy = vertices.get(c + 1) - vertices.get(first), vz = vertices.get(c + 2) - vertices.get(first);
-            nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx;
-            if (nx * nx + ny * ny + nz * nz > 0.00000001f) break;
-        }
-        float normalLength = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-        if (!finite(normalLength) || normalLength <= 0f) return false;
-        nx /= normalLength; ny /= normalLength; nz /= normalLength;
-        float px = vertices.get(first), py = vertices.get(first + 1), pz = vertices.get(first + 2);
-        float tolerance = Math.max(0.01f, epsilonMm * 4f);
-        for (int vertex : loop) {
-            int offset = vertex * 3;
-            float distance = (vertices.get(offset) - px) * nx
-                    + (vertices.get(offset + 1) - py) * ny
-                    + (vertices.get(offset + 2) - pz) * nz;
-            if (Math.abs(distance) > tolerance) return false;
-        }
+        float[] plane = plane(loop, vertices);
+        if (plane == null) return false;
+        for (int vertex : loop) if (offPlane(plane, vertices, vertex) > flatness(epsilonMm)) return false;
+        float nx = plane[0], ny = plane[1], nz = plane[2];
         int axis = Math.abs(nx) >= Math.abs(ny) && Math.abs(nx) >= Math.abs(nz) ? 0
                 : (Math.abs(ny) >= Math.abs(nz) ? 1 : 2);
         int sign = 0;
@@ -1946,12 +2058,13 @@ public final class MeshModel {
             else if (axis == 1) { cx = vertices.get(c); cy = vertices.get(c + 2); }
             else { cx = vertices.get(c); cy = vertices.get(c + 1); }
             float cross = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-            if (Math.abs(cross) <= 0.000001f) return false;
+            // A corner in the middle of a straight side turns nowhere.
+            if (Math.abs(cross) <= (Math.hypot(bx - ax, by - ay) * Math.hypot(cx - bx, cy - by)) * 0.0001d) continue;
             int current = cross > 0f ? 1 : -1;
             if (sign == 0) sign = current;
             else if (sign != current) return false;
         }
-        return true;
+        return sign != 0;
     }
 
     private static int repairVertexFromSource(int originalIndex, float epsilonMm,
@@ -1962,11 +2075,11 @@ public final class MeshModel {
         if (cached != null) return cached;
         int offset = originalIndex * 3;
         float x = source[offset], y = source[offset + 1], z = source[offset + 2];
-        RepairVertexKey key = new RepairVertexKey(x, y, z, epsilonMm);
-        ArrayList<Integer> candidates = buckets.get(key);
         float epsilonSquared = epsilonMm * epsilonMm;
-        if (candidates != null) {
-            for (int candidate : candidates) {
+        // A cell is twice as wide as the distance, so what is near lies in this one or in the one beside it that is nearer.
+        for (int beside = 0; beside < 8; beside++) {
+            ArrayList<Integer> candidates = buckets.get(new RepairVertexKey(x, y, z, epsilonMm, beside));
+            if (candidates != null) for (int candidate : candidates) {
                 int candidateOffset = candidate * 3;
                 float dx = output.get(candidateOffset) - x;
                 float dy = output.get(candidateOffset + 1) - y;
@@ -1979,11 +2092,7 @@ public final class MeshModel {
         }
         int next = output.size() / 3;
         output.add(x); output.add(y); output.add(z);
-        if (candidates == null) {
-            candidates = new ArrayList<>();
-            buckets.put(key, candidates);
-        }
-        candidates.add(next);
+        buckets.computeIfAbsent(new RepairVertexKey(x, y, z, epsilonMm, 0), ignored -> new ArrayList<>()).add(next);
         remapped.put(originalIndex, next);
         return next;
     }
@@ -2022,8 +2131,9 @@ public final class MeshModel {
         return !finite(nx) || !finite(ny) || !finite(nz) || thin(nx, ny, nz, ux, uy, uz, vx, vy, vz);
     }
 
+    /** @param own how many of the triangles the part had: what was added to it is turned as well, and not counted */
     private static int normalizeClosedWinding(ArrayList<Float> vertices, ArrayList<Integer> triangles,
-                                              int triangleStart, int triangleCount) {
+                                              int triangleStart, int triangleCount, int own) {
         if (triangleCount < 2) return 0;
         HashMap<Long, ArrayList<RepairEdge>> edges = new HashMap<>();
         for (int local = 0; local < triangleCount; local++) {
@@ -2074,18 +2184,18 @@ public final class MeshModel {
                 int swap = triangles.get(offset + 1);
                 triangles.set(offset + 1, triangles.get(offset + 2));
                 triangles.set(offset + 2, swap);
-                componentConsistencyFlips++;
+                if (local < own) componentConsistencyFlips++;
             }
             flipped += componentConsistencyFlips;
 
             components.add(component);
         }
-        return flipped + faceOutwards(vertices, triangles, triangleStart, components);
+        return flipped + faceOutwards(vertices, triangles, triangleStart, components, own);
     }
 
     /** Turns closed shells so that they face away from the solid: outwards, or inwards for the hollow in another shell. */
     private static int faceOutwards(ArrayList<Float> vertices, ArrayList<Integer> triangles, int triangleStart,
-                                    ArrayList<ArrayList<Integer>> components) {
+                                    ArrayList<ArrayList<Integer>> components, int own) {
         float[] corners = new float[vertices.size()];
         for (int index = 0; index < corners.length; index++) corners[index] = vertices.get(index);
         int[] faces = new int[triangles.size()];
@@ -2105,7 +2215,7 @@ public final class MeshModel {
                 int swap = triangles.get(offset + 1);
                 triangles.set(offset + 1, triangles.get(offset + 2));
                 triangles.set(offset + 2, swap);
-                flipped++;
+                if (triangle < triangleStart + own) flipped++;
             }
         }
         return flipped;
@@ -2140,25 +2250,20 @@ public final class MeshModel {
         }
     }
 
-    private static final class FillStats {
-        final int holes;
-        final int triangles;
-
-        FillStats() { this(0, 0); }
-
-        FillStats(int holes, int triangles) {
-            this.holes = holes;
-            this.triangles = triangles;
-        }
-    }
-
     private static final class RepairVertexKey {
         final long x, y, z;
 
-        RepairVertexKey(float x, float y, float z, float epsilon) {
-            this.x = Math.round(x / epsilon);
-            this.y = Math.round(y / epsilon);
-            this.z = Math.round(z / epsilon);
+        /** @param beside which of the eight cells nearest to the spot; 0 is the one it lies in */
+        RepairVertexKey(float x, float y, float z, float epsilon, int beside) {
+            this.x = cell(x, epsilon, beside & 1);
+            this.y = cell(y, epsilon, beside & 2);
+            this.z = cell(z, epsilon, beside & 4);
+        }
+
+        private static long cell(float value, float epsilon, int beside) {
+            double at = value / (2d * epsilon);
+            long cell = (long) Math.floor(at);
+            return beside == 0 ? cell : at - cell < 0.5d ? cell - 1 : cell + 1;
         }
 
         @Override public boolean equals(Object other) {
@@ -2231,13 +2336,27 @@ public final class MeshModel {
                     || weldedVertices > 0 || flippedTriangles > 0 || filledPlanarHoles > 0;
         }
 
-        /** Whether something was wrong. Most files, every STL among them, store a corner once for each triangle that meets there: joining those alone repairs nothing. */
+        /** Whether something was wrong. Joining corners that were a hair apart is only a repair where it closed something. */
         boolean repaired(GeometryReport before, GeometryReport after) {
             return removedDegenerateTriangles > 0 || removedDuplicateTriangles > 0 || flippedTriangles > 0 || filledPlanarHoles > 0
                     || before.hasFaults() && (after.boundaryEdges != before.boundaryEdges || after.nonManifoldEdges != before.nonManifoldEdges);
         }
 
         static final String NOTHING = "Nothing to repair";
+        private static final String ELSEWHERE = " Repair the model in your CAD program.";
+
+        /** What was done, and what is still wrong with the model after it. */
+        String said(GeometryReport before, GeometryReport after) {
+            boolean repaired = repaired(before, after);
+            if (after.isWatertight() || !after.topologyChecked) return repaired ? summary() : NOTHING;
+            ArrayList<String> left = new ArrayList<>();
+            if (after.boundaryEdges > 0) left.add(counted(after.boundaryEdges, "open edge"));
+            if (after.nonManifoldEdges > 0) left.add(counted(after.nonManifoldEdges, "edge") + " where more than two surfaces meet");
+            if (left.isEmpty()) return repaired ? summary() : NOTHING;
+            boolean one = after.boundaryEdges + after.nonManifoldEdges == 1;
+            return repaired ? summary() + ". " + join(left, " and ") + (one ? " is" : " are") + " left, which Alloy cannot close." + ELSEWHERE
+                    : "Alloy cannot close the " + join(left, " and the ") + "." + ELSEWHERE;
+        }
 
         public String summary() {
             if (!changed()) return NOTHING;
@@ -2293,6 +2412,8 @@ public final class MeshModel {
             this.nonManifoldEdges = nonManifoldEdges;
             this.topologyChecked = topologyChecked;
         }
+
+        int openOrDouble() { return boundaryEdges + nonManifoldEdges; }
 
         /** Whether something was found, which is not the same as not having looked. */
         public boolean hasFaults() {

@@ -481,6 +481,7 @@ public final class ProjectArchive {
                         .put("offset_x", transform.offsetX).put("offset_y", transform.offsetY));
             }
             encoded.put("part_transforms", transforms);
+            encoded.put(PlateStore.PIECES_JOINED, !plate.piecesApart);
             return encoded;
         } catch (Exception error) {
             if (error instanceof IOException) throw (IOException) error;
@@ -663,13 +664,13 @@ public final class ProjectArchive {
                         number(transform, "offset_y", 0f, -1_000f, 1_000f)));
             }
         }
-        return new PlateStore.Plate(plateIndex, normalizeName(encoded.optString("name", "Plate " + (plateIndex + 1))),
+        return PlateStore.numbered(encoded, new PlateStore.Plate(plateIndex, normalizeName(encoded.optString("name", "Plate " + (plateIndex + 1))),
                 uris, names, number(encoded, "scale", 1f, MeshModel.MIN_MODEL_SCALE, MeshModel.MAX_MODEL_SCALE),
                 number(encoded, "rotation", 0f, -360f, 360f),
                 number(encoded, "tilt_x", 0f, -360f, 360f),
                 number(encoded, "tilt_y", 0f, -360f, 360f),
                 boundedInt(encoded, "selected_part", -1, -1, 1_000_000), transforms,
-                booleanField(encoded, "geometry_repair", false), number(encoded, "packing_width", 0f, 0f, 5_000f));
+                booleanField(encoded, "geometry_repair", false), number(encoded, "packing_width", 0f, 0f, 5_000f)));
     }
 
     private static float number(JSONObject object, String key, float fallback, float min, float max) throws IOException {

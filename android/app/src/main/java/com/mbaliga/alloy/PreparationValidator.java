@@ -1,5 +1,6 @@
 package com.mbaliga.alloy;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -11,7 +12,6 @@ import java.util.Locale;
  * result before it can be exported or staged for transport.
  */
 public final class PreparationValidator {
-    private static final float COLLISION_CLEARANCE_MM = 0.05f;
     private static final int MAX_COLLISION_WARNINGS = 12;
 
     /** A part of this size in inches or metres is an ordinary one, and in millimetres there is next to nothing to print. */
@@ -35,6 +35,8 @@ public final class PreparationValidator {
         ArrayList<String> errors = new ArrayList<>();
         ArrayList<String> warnings = new ArrayList<>(), notes = new ArrayList<>();
         Better better = Better.NONE;
+        List<List<Integer>> spread = null;
+        String alone = null;
         float longest = mesh == null ? Float.NaN : Math.max(mesh.maxX - mesh.minX, Math.max(mesh.maxY - mesh.minY, mesh.maxZ - mesh.minZ));
         boolean tiny = longest < TINY_MM;
         if (mesh == null) {
@@ -57,20 +59,26 @@ public final class PreparationValidator {
             float depth = mesh.maxY - mesh.minY;
             float height = mesh.maxZ - mesh.minZ;
             if (width <= 0f || depth <= 0f || height <= 0f) errors.add("The model must have width, depth and height");
-            if (width > config.bedX || depth > config.bedY || height > config.bedZ) {
-                boolean together = mesh.parts != null && mesh.parts.length > 1 && height <= config.bedZ;
+            boolean tooLarge = width > config.bedX || depth > config.bedY || height > config.bedZ;
+            if (height <= config.bedZ && severalBodies(mesh) && (tooLarge || reachesTheCorner(mesh, config))) try {
+                spread = PartPlacement.plates(mesh, config.bedX, config.bedY, arrangeMargin(config), Slicer.noPrintArea(config));
+                better = spread.size() == 1 ? Better.ARRANGE : Better.SPREAD;
+            } catch (IOException oneIsTooWide) {
+                alone = JobFailure.sentence(oneIsTooWide) + " ";
+            }
+            if (tooLarge) {
                 ArrayList<String> others = new ArrayList<>();
                 for (ProfileCatalog.Profile printer : printers)
                     if (width <= printer.bedX && depth <= printer.bedY && height <= printer.buildZ) others.add("the " + MaterialWords.printer(printer.name));
-                better = together ? Better.ARRANGE : others.isEmpty() ? Better.MEASURE : Better.PRINTER;
-                errors.add(String.format(Locale.US, together
-                        ? "Side by side the parts take %.1f × %.1f × %.1f mm, and the printer has room for %.1f × %.1f × %.1f mm. Arranged, they may fit"
-                        : "The model is %.1f × %.1f × %.1f mm, and the printer has room for %.1f × %.1f × %.1f mm",
+                if (spread == null) better = others.isEmpty() ? Better.MEASURE : Better.PRINTER;
+                errors.add(String.format(Locale.US, spread != null || alone != null
+                        ? "Side by side the parts take %.1f × %.1f × %.1f mm, and the printer has room for %.1f × %.1f × %.1f mm. "
+                        : "The model is %.1f × %.1f × %.1f mm, and the printer has room for %.1f × %.1f × %.1f mm. ",
                         width, depth, height, config.bedX, config.bedY, config.bedZ)
-                        + (together ? "" : !others.isEmpty() ? ". It fits " + MeshModel.leftOutText(others)
+                        + (spread != null ? spread.size() == 1 ? "Arranged, they fit." : spreadWords(spread)
+                        : (alone == null ? "" : alone) + (!others.isEmpty() ? "It fits " + MeshModel.leftOutText(others) + "."
                         : longest > 4f * Math.max(config.bedX, Math.max(config.bedY, config.bedZ))
-                        ? ". Its file may be in another unit, such as microns. “Size by a measure” gives it the right size" : ". Make it smaller, or split it in your CAD program")
-                        + ".");
+                        ? "Its file may be in another unit, such as microns. “Size by a measure” gives it the right size." : "Make it smaller, or split it in your CAD program.")));
             }
         }
         if (!finite(config.layerHeight) || config.layerHeight < 0.01f || config.layerHeight > 2f
@@ -85,7 +93,9 @@ public final class PreparationValidator {
         try {
             Slicer.validate(mesh, config);
         } catch (IllegalArgumentException error) {
-            if (error.getMessage() != null && !errors.contains(error.getMessage())) errors.add(error.getMessage());
+            String message = error.getMessage();
+            if (message != null && spread != null && spread.size() > 1) message = message.replace(Slicer.ARRANGE, ". " + spreadWords(spread));
+            if (message != null && !errors.contains(message)) errors.add(message);
         }
 
         if (errors.isEmpty() && !BuildConfig.NATIVE_ENGINE_ENABLED) {
@@ -118,30 +128,44 @@ public final class PreparationValidator {
         return new Report(errors, warnings, notes, better);
     }
 
+    /** Whether there are parts to lay beside each other, and not one solid in several colours. */
+    private static boolean severalBodies(MeshModel mesh) {
+        return mesh.parts != null && mesh.parts.length > 1 && PartBodies.pieces(PartBodies.of(mesh), 0) < mesh.parts.length;
+    }
+
+    private static boolean reachesTheCorner(MeshModel mesh, Slicer.Config config) {
+        float[] shift = Slicer.shift(mesh, config);
+        return Slicer.noPrintArea(config).reachedBy(mesh.vertices, mesh.triangles, shift[0], shift[1]) != null;
+    }
+
+    /** What arranging leaves free around the parts and between them. */
+    static float arrangeMargin(Slicer.Config config) { return Math.max(2f, config.nozzle * 2f); }
+
+    /** How many parts go on this plate, and how many more plates the others need. */
+    static String spreadWords(List<List<Integer>> plates) {
+        int all = 0, here = plates.get(0).size(), more = plates.size() - 1;
+        for (List<Integer> plate : plates) all += plate.size();
+        return here + " of the " + all + " parts fit" + (here == 1 ? "s" : "") + " on this plate. The " + (all - here == 1 ? "other one needs" : "others need") + (more == 1 ? " another plate." : " " + more + " more plates.");
+    }
+
     /**
-     * Broad-phase review for assemblies. Parts are frequently imported in
-     * their assembled CAD positions, so this remains a warning rather than a
-     * hard block; Auto-arrange or manual placement can resolve it before a
-     * user acknowledges the setup review.
+     * Parts of different files or objects that share a place. Solids of one
+     * file that do are one part already, because that is how they print.
      */
     private static void addPartCollisionWarnings(MeshModel mesh, ArrayList<String> warnings) {
         if (mesh.parts == null || mesh.parts.length < 2) return;
         MeshModel.PartBounds[] bounds = new MeshModel.PartBounds[mesh.parts.length];
         for (int part = 0; part < bounds.length; part++) bounds[part] = mesh.partBounds(part);
-        ShellNesting nesting = null;
         int[] bodies = PartBodies.of(mesh);
         int added = 0;
         for (int left = 0; left < mesh.parts.length; left++) {
             for (int right = left + 1; right < mesh.parts.length; right++) {
-                if (bodies[left] == bodies[right] || !bounds[left].intersects(bounds[right], COLLISION_CLEARANCE_MM)) continue;
-                if (nesting == null) nesting = nesting(mesh);
-                // The hollow in a part is not another part that is in its way.
-                if (nesting.isVoid(left) && nesting.around(left) == right || nesting.isVoid(right) && nesting.around(right) == left) continue;
+                if (bodies[left] == bodies[right] || !Overlap.of(mesh, left, right, bounds)) continue;
                 warnings.add(mesh.parts[left].name + " and "
-                        + mesh.parts[right].name + " may run into each other. Move one of them, or arrange the parts.");
+                        + mesh.parts[right].name + " run into each other. Move one of them, or arrange the parts.");
                 if (++added >= MAX_COLLISION_WARNINGS) {
                     if (left + 1 < mesh.parts.length || right + 1 < mesh.parts.length)
-                        warnings.add("More parts may run into each other.");
+                        warnings.add("More parts run into each other.");
                     return;
                 }
             }
@@ -162,21 +186,12 @@ public final class PreparationValidator {
         return floating;
     }
 
-    private static ShellNesting nesting(MeshModel mesh) {
-        int[][] shells = new int[mesh.parts.length][];
-        for (int part = 0; part < shells.length; part++) {
-            shells[part] = new int[mesh.parts[part].triangleCount];
-            for (int index = 0; index < shells[part].length; index++) shells[part][index] = mesh.parts[part].triangleStart + index;
-        }
-        return new ShellNesting(mesh.vertices, mesh.triangles, shells);
-    }
-
     private static boolean finite(float value) {
         return !Float.isNaN(value) && !Float.isInfinite(value);
     }
 
-    /** Arrange parts that go past the plate only the way they stand now, size a model whose file is in another unit, or take a printer it fits. */
-    enum Better { NONE, ARRANGE, MEASURE, PRINTER }
+    /** Arrange parts that go past the plate only the way they stand now, put some on other plates, size a model whose file is in another unit, or take a printer it fits. */
+    enum Better { NONE, ARRANGE, SPREAD, MEASURE, PRINTER }
 
     public static final class Report {
         public final ArrayList<String> errors;

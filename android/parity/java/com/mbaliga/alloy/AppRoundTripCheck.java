@@ -176,6 +176,7 @@ public final class AppRoundTripCheck {
         PlateStore plates;
         ModelHistoryStore steps;
         PlateChange change;
+        MeshModel model;
 
         Phone(String name) { files = new File(folder, name); start(); }
 
@@ -203,15 +204,15 @@ public final class AppRoundTripCheck {
             for (int index = 0; index < plate.uris.size(); index++) {
                 ModelStore.Materialized file = ModelStore.materialize(files, new ContentResolver(), plate.uris.get(index), plate.names.get(index));
                 uris.add(file.uri);
-                models.add(PlateModel.read(new ContentResolver(), file, plate.names.get(index)));
+                models.add(PlateModel.read(new ContentResolver(), file, plate.names.get(index), saved.savedPiecesApart()));
             }
-            MeshModel model = PlateModel.together(plate.name, models, plate.names, saved.savedGeometryRepair(), width);
+            model = PlateModel.together(plate.name, models, plate.names, saved.savedGeometryRepair(), width);
             java.util.Map<String, Uri> moved = PlateStore.moved(plate.uris, uris);
             plates.readdress(moved);
             steps.readdress(moved);
             change.arrived();
             PlateStore.Plate shown = new PlateStore.Plate(plate.index, plate.name, uris, plate.names, saved.savedScale(), saved.savedRotation(), saved.savedTiltX(),
-                    saved.savedTiltY(), -1, saved.savedPartTransforms(model.parts.length), saved.savedGeometryRepair(), width);
+                    saved.savedTiltY(), saved.savedSelectedPart(), saved.savedPartTransforms(model.parts.length), saved.savedPiecesApart(), saved.savedGeometryRepair(), width);
             plates.save(shown);
             return steps.ensureCurrent(plate.index, shown, "Recovered plate");
         }
@@ -274,6 +275,147 @@ public final class AppRoundTripCheck {
         String[] names = new File(phone.files, "models").list();
         require(names.length == 4, "each file once: " + String.join(" ", names));
         require(!new File(phone.files, "projects").exists(), "nothing is kept twice");
+    }
+
+    // ---- what was saved before solids that run into each other were one part
+
+    /** A body with an arm in it and a block beside them: three parts to an earlier version, two now. As STL, and as one object of a 3MF. */
+    private static File[] figure() throws Exception {
+        File stl = new File(folder, "figure.stl"), pack = new File(folder, "figure.3mf");
+        Files.write(stl.toPath(), ModelWorkbench.toBinaryStl(AppGeometryCheck.boxes(new float[][]{{0, 10, 0, 10, 0, 20, 1}, {5, 25, 3, 7, 10, 14, 1}, {60, 70, 0, 10, 0, 5, 1}})));
+        String at = "\" transform=\"1 0 0 0 1 0 0 0 1 ";
+        Files.write(pack.toPath(), AppFilesCheck.zip("_rels/.rels", AppFilesCheck.relationships("/3D/3dmodel.model"), "3D/3dmodel.model", AppFilesCheck.model(
+                AppFilesCheck.box(1, 10, 10, 20) + AppFilesCheck.box(2, 20, 4, 4) + AppFilesCheck.box(3, 10, 10, 5) + "<object id=\"5\" type=\"model\" name=\"Figure\"><components><component objectid=\"1\"/>"
+                        + "<component objectid=\"2" + at + "5 3 10\"/><component objectid=\"3" + at + "60 0 0\"/></components></object>", "<item objectid=\"5\"/>")));
+        return new File[]{stl, pack};
+    }
+
+    private static PlateStore.Plate figurePlate(File file, int looksAt, float... movedBack) {
+        ArrayList<MeshModel.PartTransform> moves = new ArrayList<>();
+        for (float y : movedBack) moves.add(new MeshModel.PartTransform(1f, 0f, 0f, y));
+        return new PlateStore.Plate(0, "Plate 1", new ArrayList<>(Arrays.asList(Uri.fromFile(file))), new ArrayList<>(Arrays.asList(file.getName())), 1f, 0f, 0f, 0f, looksAt, moves, false);
+    }
+
+    /** What an earlier version would have saved. */
+    private static String earlier(String saved) { return saved.replaceAll(",\"pieces_joined\":(true|false)|\"pieces_joined\":(true|false),", ""); }
+
+    private static void earlier(MemoryPreferences kept) {
+        kept.values.replaceAll((key, value) -> value instanceof String ? earlier((String) value) : value);
+        kept.values.remove("pieces_joined");
+    }
+
+    private static byte[] earlier(byte[] archive) throws Exception {
+        ByteArrayOutputStream made = new ByteArrayOutputStream();
+        int found = 0;
+        try (java.util.zip.ZipInputStream from = new java.util.zip.ZipInputStream(new ByteArrayInputStream(archive)); java.util.zip.ZipOutputStream to = new java.util.zip.ZipOutputStream(made)) {
+            for (java.util.zip.ZipEntry entry; (entry = from.getNextEntry()) != null; to.closeEntry()) {
+                byte[] bytes = from.readAllBytes();
+                to.putNextEntry(new java.util.zip.ZipEntry(entry.getName()));
+                if (entry.getName().endsWith(".json")) {
+                    String text = new String(bytes, "UTF-8");
+                    if (!earlier(text).equals(text)) found++;
+                    bytes = earlier(text).getBytes("UTF-8");
+                }
+                to.write(bytes);
+            }
+        }
+        require(found == 1, "what says how the parts are numbered is in " + found + " files");
+        return made.toByteArray();
+    }
+
+    /** How many parts there are, and how far back and to the right of the first one each of the others stands. */
+    private static void stands(String where, MeshModel model, float... backAndRight) {
+        require(model.parts.length == backAndRight.length / 2 + 1, where + ": " + model.parts.length + " parts");
+        for (int part = 1; part < model.parts.length; part++) {
+            AppFilesCheck.near(backAndRight[part * 2 - 2], model.partBounds(part).minY - model.partBounds(0).minY, 0.01f, where + ": part " + part + ", back");
+            AppFilesCheck.near(backAndRight[part * 2 - 1], model.partBounds(part).minX - model.partBounds(0).minX, 0.01f, where + ": part " + part + ", right");
+        }
+    }
+
+    private static MeshModel sliced(PlateStore.Plate plate) throws Exception { return BatchSliceJobController.loadPlate(new ContentResolver(), folder, plate, new Slicer.Config()); }
+
+    /** The same plate by every way it can come back: after a restart, from a project file and its history, by Undo and as a batch job. */
+    private static void comesBack(String where, PlateStore.Plate plate, boolean old, int looksAt, float... stands) throws Exception {
+        Phone phone = new Phone(where);
+        phone.plates.save(plate);
+        phone.steps.resetDocument(0, figurePlate(new File(plate.uris.get(0).getPath()), -1, 9f), "Moved first");
+        phone.steps.append(0, plate, "Moved");
+        phone.steps.append(0, figurePlate(new File(plate.uris.get(0).getPath()), -1, 0f, 7f), "Moved again");
+        phone.steps.undo(0);
+        byte[] file = project(0, phone.plates.plates(), new Slicer.Config(), new InventoryStore(new MemoryPreferences()), phone.steps.exportTimelines(), AppRecipeCheck.bundled("a1-mini-0.4-pla-basic.json"));
+        String job = BatchSliceRequestStore.newJobId();
+        BatchSliceRequestStore.write(folder, new ContentResolver(), job, phone.plates.plates(), new Slicer.Config(), "all");
+        if (old) {
+            earlier(phone.platesKept); earlier(phone.stepsKept);
+            file = earlier(file);
+            File request = new File(BatchSliceRequestStore.jobDirectory(folder, job), "request.json");
+            Files.write(request.toPath(), earlier(new String(Files.readAllBytes(request.toPath()), "UTF-8")).getBytes("UTF-8"));
+        }
+        stands(where + ", in a batch", sliced(BatchSliceRequestStore.read(folder, job).plates.get(0)), stands);
+        for (int start = 0; start < 3; start++) {
+            phone.start();
+            require(!phone.show(phone.plates.plateAt(0), 0) && phone.steps.canUndo(0) && phone.steps.canRedo(0), where + ": the steps are gone");
+            PlateStore.Plate shown = phone.plates.plateAt(0);
+            stands(where + ", start " + start, PartPlacement.place(phone.model, "figure", 1f, 0f, 0f, 0f, shown.partTransforms), stands);
+            stands(where + ", sliced after start " + start, sliced(shown), stands);
+            require(shown.selectedPart == looksAt, where + ": looks at part " + shown.selectedPart);
+        }
+        ProjectArchive.ImportedProject opened = ProjectArchive.read(new ByteArrayInputStream(file), new File(folder, where + " opened"));
+        stands(where + ", from a project file", sliced(opened.plates.get(0)), stands);
+        stands(where + ", from its history", sliced(opened.history.get(0).entries.get(1).plate), stands);
+        // Saved by this version, it is still the same plate.
+        ProjectArchive.ImportedProject again = ProjectArchive.read(new ByteArrayInputStream(project(0, opened.plates, new Slicer.Config(), new InventoryStore(new MemoryPreferences()),
+                opened.history, opened.profile)), new File(folder, where + " again"));
+        stands(where + ", saved again", sliced(again.plates.get(0)), stands);
+        // Forth, and back to it.
+        require(!phone.show(phone.steps.redo(0), 1) && !phone.show(phone.steps.undo(0), -1), where + ": a step starts over");
+        stands(where + ", after Undo", sliced(phone.plates.plateAt(0)), stands);
+    }
+
+    static void aSavedPlateKeepsItsPiecesWhereTheyWere() throws Exception {
+        for (File file : figure()) {
+            String name = file.getName();
+            // The arm was moved by itself, with and without the block after it on the list.
+            comesBack(name + " arm", figurePlate(file, 1, 0f, 40f), true, 1, 43f, 5f, 0f, 60f);
+            comesBack(name + " all three", figurePlate(file, 2, 1f, 41f, -20f), true, 2, 43f, 5f, -21f, 60f);
+            // The body and its arm were moved as one.
+            comesBack(name + " together", figurePlate(file, -1, 30f, 30f), true, -1, 3f, 5f, -30f, 60f);
+            comesBack(name + " moved and moved back", figurePlate(file, 0, 0f, 0f, 0f), true, 0, 3f, 5f, 0f, 60f);
+            // Nothing was moved, so it is the model as it opens now. The part that was looked at had another number then.
+            comesBack(name + " as it was", figurePlate(file, 2), true, -1, 0f, 60f);
+            // What this version saves has the block as the second part.
+            comesBack(name + " new", figurePlate(file, 1, 0f, 40f), false, 1, 40f, 60f);
+            comesBack(name + " new as it was", figurePlate(file, 1), false, 1, 0f, 60f);
+        }
+    }
+
+    static void aPlateFromBeforeThereWereSeveralOpensAsItWasSaved() throws Exception {
+        MemoryPreferences kept = new MemoryPreferences();
+        ProjectStore project = new ProjectStore(kept);
+        project.savePartTransforms(figurePlate(new File("figure.stl"), -1, 0f, 40f).partTransforms);
+        project.saveSelectedPart(1);
+        require(!project.savedPiecesApart() && project.savedSelectedPart() == 1, "as this version saves it");
+        earlier(kept);
+        require(project.savedPiecesApart() && project.savedSelectedPart() == 1 && project.savedPartTransforms(3).get(1).offsetY == 40f, "an arm that was moved");
+        project.savePartTransforms(new ArrayList<>());
+        earlier(kept);
+        require(!project.savedPiecesApart() && project.savedSelectedPart() == -1, "nothing was moved");
+    }
+
+    static void theSameMovesOfOtherPartsAreAnotherSlice() throws Exception {
+        PlateStore.Plate now = figurePlate(figure()[0], -1, 0f, 40f);
+        PlateStore.Plate then = PlateStore.decodeSnapshot(new JSONObject(earlier(PlateStore.encodeSnapshot(now).toString())));
+        Slicer.Config config = new Slicer.Config();
+        require(then.piecesApart && !now.piecesApart && !BatchSliceRequestStore.identity(then, config).equals(BatchSliceRequestStore.identity(now, config)), "one slice for both");
+        now = figurePlate(figure()[0], -1);
+        then = PlateStore.decodeSnapshot(new JSONObject(earlier(PlateStore.encodeSnapshot(now).toString())));
+        require(!then.piecesApart && BatchSliceRequestStore.identity(then, config).equals(BatchSliceRequestStore.identity(now, config)), "with nothing moved it is the same one");
+        // Whatever becomes of the plate, its parts keep their numbers.
+        then = PlateStore.decodeSnapshot(new JSONObject(earlier(PlateStore.encodeSnapshot(figurePlate(figure()[0], -1, 0f, 40f)).toString())));
+        java.util.Map<String, Uri> moved = java.util.Collections.singletonMap(then.uris.get(0).toString(), Uri.fromFile(figure()[1]));
+        require(then.at(3).piecesApart && then.readdressed(moved).piecesApart, "in another place, or with its file in another");
+        then = new PlateStore.Plate(0, "Plate 1", new ArrayList<>(Arrays.asList(then.uris.get(0), then.uris.get(0))), new ArrayList<>(Arrays.asList("a.stl", "b.stl")), 1f, 0f, 0f, 0f, -1, then.partTransforms, true, false, 0f);
+        require(then.packedFor(180f).piecesApart && then.packedFor(180f).packingWidth == 180f, "with the width it was laid out in");
     }
 
     static void plateFilesFromEarlierVersionsKeepTheirSteps() throws Exception {

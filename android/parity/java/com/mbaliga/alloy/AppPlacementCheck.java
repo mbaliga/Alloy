@@ -441,6 +441,65 @@ public final class AppPlacementCheck {
         require(GcodeSafetyValidator.inspect(travel, p1s).isValid(), "the head may go there: " + GcodeSafetyValidator.inspect(travel, p1s).summary());
     }
 
+    /** A kit of four large and eight small parts, in the one column that a ZIP of them opens as. */
+    private static MeshModel kit() throws Exception {
+        float[][] places = new float[12][];
+        for (int part = 0; part < 12; part++) places[part] = part < 4 ? new float[]{0, 90, part * 68, part * 68 + 63, 0, 8} : new float[]{100, 150, (part - 4) * 40, (part - 4) * 40 + 35, 0, 8};
+        return parts(places);
+    }
+
+    static void aKitThatIsTooLargeIsSpreadOverPlates() throws Exception {
+        MeshModel kit = kit();
+        Slicer.Config small = printer(180f);
+        PreparationValidator.Report report = PreparationValidator.validate(kit, small, null);
+        java.util.List<java.util.List<Integer>> plates = PartPlacement.plates(kit, 180f, 180f, 2f, NoPrintArea.NONE);
+        int parts = 0, here = plates.get(0).size();
+        java.util.HashSet<Integer> seen = new java.util.HashSet<>();
+        for (java.util.List<Integer> plate : plates) { parts += plate.size(); seen.addAll(plate); }
+        require(plates.size() == 2 && parts == 12 && seen.size() == 12, plates.toString());
+        require(report.better == PreparationValidator.Better.SPREAD && report.errors.get(0).endsWith(here + " of the 12 parts fit on this plate. The others need another plate."), report.message());
+        for (java.util.List<Integer> plate : plates) {
+            MeshModel laid = PartPlacement.laidOut(PlateParts.only("plate", kit, plate), 180f, 180f, 2f, NoPrintArea.NONE);
+            PreparationValidator.Report own = PreparationValidator.validate(laid, small, null);
+            require(own.errors.isEmpty() && laid.parts.length == plate.size(), own.message());
+            require(!own.message().contains("run into each other"), own.message());
+        }
+        // Where they all fit that is said, and no "may".
+        report = PreparationValidator.validate(kit, printer(256f), null);
+        require(report.better == PreparationValidator.Better.ARRANGE && report.errors.get(0).endsWith("Arranged, they fit."), report.message());
+        // One that is as wide as the plate has one to itself; one that is wider is named.
+        plates = PartPlacement.plates(parts(new float[]{0, 179, 0, 179, 0, 5}, new float[]{190, 200, 0, 10, 0, 5}), 180f, 180f, 2f, NoPrintArea.NONE);
+        require(plates.size() == 2, plates.toString());
+        report = PreparationValidator.validate(parts(new float[]{0, 10, 0, 10, 0, 5}, new float[]{20, 220, 0, 90, 0, 5}), small, null);
+        require(report.errors.get(0).contains("“Part 2” alone is 200.0 × 90.0 mm, and the plate is 180 × 180 mm. ") && report.better == PreparationValidator.Better.MEASURE, report.message());
+    }
+
+    static void copiesStayOutOfThatCorner() throws Exception {
+        Slicer.Config p1s = p1s();
+        NoPrintArea corner = Slicer.noPrintArea(p1s);
+        for (int[] tag : new int[][]{{58, 15}, {80, 8}}) {
+            MeshModel one = boxes(new float[]{tag[0], tag[0], 2f});
+            MeshModel most = ModelWorkbench.createArray("tag", one, tag[1], 256f, 256f, 250f, corner);
+            require(most.parts.length == tag[1] && refusal(most, p1s).isEmpty(), tag[1] + " of " + tag[0] + " mm: " + refusal(most, p1s));
+            try {
+                ModelWorkbench.createArray("tag", one, tag[1] + 1, 256f, 256f, 250f, corner);
+                throw new AssertionError("one more was made");
+            } catch (java.io.IOException full) { require(full.getMessage().equals("The plate has room for " + tag[1] + ". Make " + tag[1] + " or fewer"), full.getMessage()); }
+            require(ModelWorkbench.createArray("tag", one, tag[1] + 1, 256f, 256f, 250f).parts.length == tag[1] + 1, "on a plate without such a corner");
+        }
+        // What stands there all the same has a way on.
+        PreparationValidator.Report report = PreparationValidator.validate(ModelWorkbench.createArray("tag", boxes(new float[]{58f, 58f, 2f}), 16, 256f, 256f, 250f), p1s, null);
+        require(report.better == PreparationValidator.Better.ARRANGE && report.errors.get(0).contains("arrange its parts"), report.message());
+        report = PreparationValidator.validate(ModelWorkbench.createArray("tag", boxes(new float[]{80f, 80f, 2f}), 9, 256f, 256f, 250f), p1s, null);
+        require(report.better == PreparationValidator.Better.SPREAD && report.errors.get(0).contains("make it smaller. 8 of the 9 parts fit on this plate. The other one needs another plate."), report.message());
+    }
+
+    static void aFileAddedLaterKeepsItsName() throws Exception {
+        MeshModel there = parts(new float[]{0, 20, 0, 20, 0, 20}), added = MeshModel.read("fins.stl", new ByteArrayInputStream(ModelWorkbench.toBinaryStl(parts(new float[]{0, 5, 0, 5, 0, 5}, new float[]{10, 15, 0, 5, 0, 5}))));
+        MeshModel both = PlateParts.with("both", there, added, new float[]{30f, 0f, 0f});
+        require(both.parts[1].name.equals("fins.stl · Solid 1") && both.parts[2].name.equals("fins.stl · Solid 2"), both.parts[1].name + ", " + both.parts[2].name);
+    }
+
     static void arrangedPartsStayOutOfThatCorner() throws Exception {
         Slicer.Config p1s = p1s();
         // Three rows; the last one is short, so there is a free corner, but not the one at the front left.

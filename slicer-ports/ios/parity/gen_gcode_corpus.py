@@ -138,6 +138,12 @@ for k in range(500):
         ls.insert(random.randint(first,len(ls)),l.replace("%s",random.choice(["-0.8","-2","-12","-60","0.8","2","4","9.9","10","10.1","12","30","60","99","101"])))
     ls+=["G1 X60 Y60 E1","G1 Z40 F600","M104 S0","M140 S0"]
     out.append((random.choice([1,1,1,2,0]),"\n".join(ls)+"\n"))
+# Every way to end a line: a printer takes a carriage return alone as an end too, so nothing may hide behind one.
+for k in range(200):
+    ls=["M140 S60","M104 S220 ; hot","M190 S60","M109 S220","G28","G90","M83","G1 Z0.2 F600","; to the side","G1 X60 Y60 F9000","G1 X90 Y60 E1","(a word) G1 X60 Y90 E1","","G1 Z40 F600","M104 S0","M140 S0"]
+    ls.insert(random.randint(7,len(ls)),random.choice(["G1 X999","; G1 X999","G1 X-3 Y-3 E1","G1 Y90","G20"]))
+    ends=random.choice([["\r"],["\r"],["\n","\r","\r\n"],["\n\r","\r\r","\r\n"]])
+    out.append((random.choice([1,1,1,2,0]),"".join(l+random.choice(ends) for l in ls)))
 with open(sys.argv[1],"w") as f:
     for s,g in out: f.write(f"{s}\t{g.encode().hex()}\n")
 print(len(out),"cases")

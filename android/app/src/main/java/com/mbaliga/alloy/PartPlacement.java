@@ -166,12 +166,10 @@ final class PartPlacement {
             units.add(new PlateArrangementPlanner.Part(units.size(), width, depth));
             parts.add(part);
         }
-        if (units.size() > PlateArrangementPlanner.MAX_PARTS)
-            throw new IOException("These are " + units.size() + " parts. Alloy arranges up to " + PlateArrangementPlanner.MAX_PARTS + "; spread them over several plates.");
+        if (units.size() > PlateArrangementPlanner.MAX_PARTS) throw tooMany(units.size());
         ArrayList<MeshModel.PartTransform> next = new ArrayList<>(now);
         List<PlateArrangementPlanner.Placement> places = PlateArrangementPlanner.plan(units, roomX, roomY, margin);
-        int seen = 0;
-        while (seen < 4 && covers(noPrint, places, seen, roomX, roomY, bedX, bedY)) seen++;
+        final int seen = side(noPrint, places, roomX, roomY, bedX, bedY);
         for (PlateArrangementPlanner.Placement place : places) {
             final int unit = parts.get(place.sourceIndex);
             MeshModel.PartTransform t = now.get(unit);
@@ -185,26 +183,79 @@ final class PartPlacement {
         return next;
     }
 
+    /**
+     * Which parts of a model, as it stands, go together on a plate: the numbers for each plate it takes, and one plate when they can all
+     * be arranged on it. What is as wide as the plate has one to itself.
+     */
+    static List<List<Integer>> plates(MeshModel model, float bedX, float bedY, float margin, NoPrintArea noPrint) throws IOException {
+        final float roomX = bedX - margin * 2f, roomY = bedY - margin * 2f;
+        MeshModel.PartBounds[] bounds = bounds(model);
+        int[] bodies = PartBodies.of(model);
+        ArrayList<PlateArrangementPlanner.Part> units = new ArrayList<>();
+        ArrayList<Integer> bodyOf = new ArrayList<>(), alone = new ArrayList<>();
+        for (int body = 0; body < bodies.length; body++) {
+            if (bodies[body] != body) continue;
+            float left = Float.POSITIVE_INFINITY, front = Float.POSITIVE_INFINITY, right = Float.NEGATIVE_INFINITY, back = Float.NEGATIVE_INFINITY;
+            for (int part = body; part < bodies.length; part++) {
+                if (bodies[part] != body) continue;
+                left = Math.min(left, bounds[part].minX); right = Math.max(right, bounds[part].maxX);
+                front = Math.min(front, bounds[part].minY); back = Math.max(back, bounds[part].maxY);
+            }
+            float width = right - left, depth = back - front;
+            if (!(width <= bedX && depth <= bedY || depth <= bedX && width <= bedY)) throw new IOException(String.format(java.util.Locale.US,
+                    "“%s” alone is %.1f × %.1f mm, and the plate is %.0f × %.0f mm", model.parts[body].name, width, depth, bedX, bedY));
+            if (width <= roomX && depth <= roomY || depth <= roomX && width <= roomY) { units.add(new PlateArrangementPlanner.Part(units.size(), width, depth)); bodyOf.add(body); }
+            else alone.add(body);
+        }
+        if (units.size() > PlateArrangementPlanner.MAX_PARTS) throw tooMany(units.size());
+        ArrayList<ArrayList<Integer>> plates = new ArrayList<>();
+        for (int body : alone) plates.add(new ArrayList<>(java.util.Collections.singletonList(body)));
+        if (!units.isEmpty()) for (List<PlateArrangementPlanner.Placement> rows : PlateArrangementPlanner.spread(units, roomX, roomY, margin,
+                rows -> side(noPrint, rows, roomX, roomY, bedX, bedY) < 4)) {
+            ArrayList<Integer> plate = new ArrayList<>();
+            for (PlateArrangementPlanner.Placement place : rows) plate.add(bodyOf.get(place.sourceIndex));
+            plates.add(plate);
+        }
+        // The plate that holds the most comes first.
+        plates.sort((one, other) -> other.size() - one.size());
+        ArrayList<List<Integer>> all = new ArrayList<>();
+        for (ArrayList<Integer> plate : plates) {
+            ArrayList<Integer> parts = new ArrayList<>();
+            for (int part = 0; part < bodies.length; part++) if (plate.contains(bodies[part])) parts.add(part);
+            all.add(parts);
+        }
+        return all;
+    }
+
+    /** The parts that {@link #plates} gave one plate, laid out on it. */
+    static MeshModel laidOut(MeshModel model, float bedX, float bedY, float margin, NoPrintArea noPrint) throws IOException {
+        // One alone stands in the middle, however wide it is.
+        if (PartBodies.pieces(PartBodies.of(model), 0) == model.parts.length) return model.leveledOnBed(model.displayName);
+        float[] asItIs = {1f, 0f, 0f, 0f};
+        return place(model, model.displayName, 1f, 0f, 0f, 0f, arranged(model, asItIs, new ArrayList<>(), bedX, bedY, margin, noPrint));
+    }
+
+    private static IOException tooMany(int parts) {
+        return new IOException("These are " + parts + " parts. Alloy arranges up to " + PlateArrangementPlanner.MAX_PARTS + "; spread them over several plates.");
+    }
+
+    /** From which side the rows have to be seen so that none comes over the area the printer keeps free; 4 when one does from each. */
+    private static int side(NoPrintArea noPrint, List<PlateArrangementPlanner.Placement> places, float roomX, float roomY, float bedX, float bedY) {
+        // In the middle of the plate if that is possible from some side, and otherwise moved as far as it takes.
+        for (boolean moved : new boolean[]{false, true}) for (int seen = 0; seen < 4; seen++) {
+            ArrayList<double[]> things = new ArrayList<>();
+            for (PlateArrangementPlanner.Placement place : places) {
+                float x = left(place, seen, roomX), y = front(place, seen, roomY);
+                things.add(new double[]{x, y, x + place.width, y + place.depth});
+            }
+            if (noPrint.leaves(things, bedX, bedY, moved)) return seen;
+        }
+        return 4;
+    }
+
     private static float left(PlateArrangementPlanner.Placement place, int seen, float roomX) { return (seen & 1) == 0 ? place.x : roomX - place.x - place.width; }
 
     private static float front(PlateArrangementPlanner.Placement place, int seen, float roomY) { return (seen & 2) == 0 ? place.y : roomY - place.y - place.depth; }
-
-    /** Whether the rows, seen from this side and with their middle on the middle of the plate, come over the area. */
-    private static boolean covers(NoPrintArea noPrint, List<PlateArrangementPlanner.Placement> places, int seen, float roomX, float roomY, float bedX, float bedY) {
-        if (noPrint.isEmpty()) return false;
-        double[] all = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
-        for (PlateArrangementPlanner.Placement place : places) {
-            float x = left(place, seen, roomX), y = front(place, seen, roomY);
-            all[0] = Math.min(all[0], x); all[1] = Math.min(all[1], y);
-            all[2] = Math.max(all[2], x + place.width); all[3] = Math.max(all[3], y + place.depth);
-        }
-        double shiftX = bedX / 2d - (all[0] + all[2]) / 2d, shiftY = bedY / 2d - (all[1] + all[3]) / 2d;
-        for (PlateArrangementPlanner.Placement place : places) {
-            double x = left(place, seen, roomX) + shiftX, y = front(place, seen, roomY) + shiftY;
-            if (noPrint.under(x, y, x + place.width, y + place.depth)) return true;
-        }
-        return false;
-    }
 
     private static boolean same(MeshModel.PartTransform a, MeshModel.PartTransform b) {
         return a.scale == b.scale && a.rotationDegrees == b.rotationDegrees && a.tiltXDegrees == b.tiltXDegrees && a.tiltYDegrees == b.tiltYDegrees
@@ -262,6 +313,15 @@ final class PartPlacement {
     }
 
     private static boolean touch(MeshModel mesh, int left, int right, MeshModel.PartBounds[] bounds) {
+        return anyPair(mesh, left, right, bounds, TOUCH_MM, (a, b) -> TriangleDistance.within(a, b, TOUCH_MM))
+                // One within the other without touching it: a hollow, a loose body in a cage. The file means it that way.
+                || within(bounds[left], bounds[right]) || within(bounds[right], bounds[left]);
+    }
+
+    interface Pair { boolean is(float[] a, float[] b); }
+
+    /** Whether it is so for some triangle of one part and some of another whose boxes come within reach of each other, or there are too many to ask. */
+    static boolean anyPair(MeshModel mesh, int left, int right, MeshModel.PartBounds[] bounds, float reach, Pair pair) {
         int[] near = near(mesh, left, bounds[right]), other = near(mesh, right, bounds[left]);
         // Swept along X, so that two fine meshes are not compared triangle by triangle.
         long[] order = new long[other.length];
@@ -275,9 +335,9 @@ final class PartPlacement {
         float[] a = new float[9], b = new float[9];
         long pairs = 0;
         for (int triangle : near) {
-            float x0 = lowest(mesh, triangle, 0) - TOUCH_MM, x1 = highest(mesh, triangle, 0) + TOUCH_MM;
-            float y0 = lowest(mesh, triangle, 1) - TOUCH_MM, y1 = highest(mesh, triangle, 1) + TOUCH_MM;
-            float z0 = lowest(mesh, triangle, 2) - TOUCH_MM, z1 = highest(mesh, triangle, 2) + TOUCH_MM;
+            float x0 = lowest(mesh, triangle, 0) - reach, x1 = highest(mesh, triangle, 0) + reach;
+            float y0 = lowest(mesh, triangle, 1) - reach, y1 = highest(mesh, triangle, 1) + reach;
+            float z0 = lowest(mesh, triangle, 2) - reach, z1 = highest(mesh, triangle, 2) + reach;
             int start = java.util.Arrays.binarySearch(order, ((long) Math.floor((x0 - widest) * 1000d) - 1) << 32);
             corners(mesh, triangle, a);
             for (int at = start < 0 ? -start - 1 : start; at < order.length && (order[at] >> 32) / 1000f <= x1 + 0.001f; at++) {
@@ -286,11 +346,10 @@ final class PartPlacement {
                 if (highest(mesh, second, 0) < x0 || lowest(mesh, second, 1) > y1 || highest(mesh, second, 1) < y0
                         || lowest(mesh, second, 2) > z1 || highest(mesh, second, 2) < z0) continue;
                 corners(mesh, second, b);
-                if (TriangleDistance.within(a, b, TOUCH_MM)) return true;
+                if (pair.is(a, b)) return true;
             }
         }
-        // One within the other without touching it: a hollow, a loose body in a cage. The file means it that way.
-        return within(bounds[left], bounds[right]) || within(bounds[right], bounds[left]);
+        return false;
     }
 
     private static float lowest(MeshModel mesh, int triangle, int axis) {
@@ -301,7 +360,7 @@ final class PartPlacement {
         return Math.max(mesh.vertices[mesh.triangles[triangle * 3] * 3 + axis], Math.max(mesh.vertices[mesh.triangles[triangle * 3 + 1] * 3 + axis], mesh.vertices[mesh.triangles[triangle * 3 + 2] * 3 + axis]));
     }
 
-    private static void corners(MeshModel mesh, int triangle, float[] to) {
+    static void corners(MeshModel mesh, int triangle, float[] to) {
         for (int corner = 0; corner < 3; corner++) System.arraycopy(mesh.vertices, mesh.triangles[triangle * 3 + corner] * 3, to, corner * 3, 3);
     }
 
@@ -316,7 +375,7 @@ final class PartPlacement {
     }
 
     /** The triangles of one part that come near the other's box. */
-    private static int[] near(MeshModel mesh, int part, MeshModel.PartBounds box) {
+    static int[] near(MeshModel mesh, int part, MeshModel.PartBounds box) {
         int[] near = new int[16];
         int size = 0;
         MeshModel.Part range = mesh.parts[part];

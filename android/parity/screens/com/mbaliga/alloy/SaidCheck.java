@@ -396,6 +396,14 @@ public final class SaidCheck {
         KeepCheck.said("the others are named", "Not everything was opened", "• cut.stl: This STL file breaks off after", "• empty.stl: This file is empty.", "• cut too.stl: This STL file breaks off", "• none.stl: This file is empty.",
                 "• more.zip: Unpack this ZIP first", "Not opened: hinge.f3d. Alloy opens STL, OBJ and 3MF files.");
         UseCheck.same(false, KeepCheck.shown().contains("photo"), KeepCheck.shown());
+        KeepCheck.close();
+        // One that is chosen alone is not called a damaged model.
+        for (String[] alone : new String[][]{{"photo.jpg", "This is a picture and holds no model. Alloy opens STL, OBJ and 3MF files."}, {"read me.txt", "This is a text and holds no model."},
+                {"hinge.mtl", "This file only holds the colours of an OBJ."}, {"hinge.f3d", "Alloy cannot open F3D files. Save it as STL or 3MF"}}) {
+            opened(alone[0].endsWith("f3d") ? written(place, alone[0], zip("body.smt", text)) : written(place, alone[0], text));
+            KeepCheck.said(alone[0], "The file could not be opened", alone[1]);
+            KeepCheck.close();
+        }
         // Nothing opens: the plate stays, and each file is named.
         opened(bad, empty);
         KeepCheck.said("nothing at all", "Nothing could be opened", "• cut.stl: ", "• empty.stl: ");
@@ -405,6 +413,9 @@ public final class SaidCheck {
         opened(bad);
         KeepCheck.said("one file", "The file could not be opened", "This STL file breaks off");
         UseCheck.same(false, KeepCheck.shown().contains("cut.stl"), "one file needs no name");
+        // Whatever it is called, a model is opened.
+        opened(written(place, "lid.txt", lid));
+        UseCheck.same("", KeepCheck.shown(), "a model with another ending");
         // A ZIP that is cut off gives what is whole in it.
         byte[] kit = zip("lid.stl", lid, "base.stl", lid.clone(), "last.stl", lid);
         opened(written(place, "half.zip", java.util.Arrays.copyOf(kit, kit.length * 3 / 5)));
@@ -440,12 +451,14 @@ public final class SaidCheck {
         PlateJobsCheck.start(place);
         opened(file("tray.stl", 230f, 200f, 10f));
         KeepCheck.close();
+        UseCheck.same("Larger than the plate", KeepCheck.status(), "and not ready to slice");
         UseCheck.call("startSlice");
         UseCheck.settle();
         KeepCheck.said("too large for this one", "the printer has room for 180.0 × 180.0 × 180.0 mm. It fits the A1 and the P1S.");
         UseCheck.press("Choose another printer");
         UseCheck.press("A1");
         KeepCheck.close();
+        UseCheck.same("Ready to slice  ·  A1, PLA Basic", KeepCheck.status(), "on a larger printer");
         UseCheck.call("startSlice");
         UseCheck.settle();
         UseCheck.same(true, UseCheck.button("Slice") != null, "and there it fits: " + KeepCheck.shown());

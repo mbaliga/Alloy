@@ -64,7 +64,7 @@ public final class MainActivity extends Activity {
     private static final String IMPORTED_PROFILE_FILE = "profiles/imported-bambu.json";
     private static final String BUNDLED_PROFILE_PRINTER_ID = "bundled_profile_printer_id";
     private static final String BUNDLED_PROFILE_ID = "bundled_profile_id";
-    private static final String OPENING_SLICE = "Opening the slice…", READY = "Ready to slice", BY_A_MEASURE = "Size by a measure";
+    private static final String OPENING_SLICE = "Opening the slice…", READY = "Ready to slice", BY_A_MEASURE = "Size by a measure", SPREAD = "Put the rest on new plates";
     private static final String STATE_INCOMING_MODELS = "incoming_models";
     private static final String NOTES_READ = "slice_notes_read";
     private static final int HISTORY_RESET = 0;
@@ -102,6 +102,8 @@ public final class MainActivity extends Activity {
     private final ArrayList<Uri> modelUris = new ArrayList<>();
     private final ArrayList<String> modelNames = new ArrayList<>();
     private float modelScale = 1f, modelRotationDegrees, modelTiltXDegrees, modelTiltYDegrees;
+    /** Whether the parts are numbered as an earlier version did, see {@link PlateStore.Plate#piecesApart}. */
+    private boolean piecesApart;
     private boolean geometryRepairEnabled;
     /** The width the files on this plate were laid out in; it stays when another printer is chosen, and so do the parts. */
     private float packingWidth = 180f;
@@ -448,7 +450,7 @@ public final class MainActivity extends Activity {
         if (saved == null) return false;
         plateChange.begin(new PlateStore.Plate(activePlateIndex, "", new ArrayList<>(saved.uris), new ArrayList<>(saved.names),
                 projectStore.savedScale(), projectStore.savedRotation(), projectStore.savedTiltX(), projectStore.savedTiltY(),
-                projectStore.savedSelectedPart(), projectStore.savedPartTransforms(PlateStore.MAX_PART_TRANSFORMS), projectStore.savedGeometryRepair()));
+                projectStore.savedSelectedPart(), projectStore.savedPartTransforms(PlateStore.MAX_PART_TRANSFORMS), projectStore.savedPiecesApart(), projectStore.savedGeometryRepair(), 0f));
         loadUris(saved.uris, saved.names, true);
         return true;
     }
@@ -703,12 +705,12 @@ public final class MainActivity extends Activity {
         } else if (state == BatchSliceJobStore.State.CANCELLED) {
             activeBatchSliceJobId = null;
             batchSlicing = false;
-            status.setText(model == null ? "Add a model to begin" : READY + "  ·  stopped");
+            status.setText(model == null ? "Add a model to begin" : ready() + "  ·  stopped");
             openFinishedSlice(true, false);
         } else if (state == BatchSliceJobStore.State.RECOVERY_REQUIRED) {
             activeBatchSliceJobId = null;
             batchSlicing = false;
-            status.setText(model == null ? "Add a model to begin" : READY + "  ·  slice the plates again");
+            status.setText(model == null ? "Add a model to begin" : ready() + "  ·  slice the plates again");
             openFinishedSlice(true, false);
         } else if (state == BatchSliceJobStore.State.FAILED) {
             activeBatchSliceJobId = null;
@@ -733,7 +735,7 @@ public final class MainActivity extends Activity {
         } else if (job.state == BatchSliceJobStore.State.FAILED && !batchSlicing && model != null && slice == null) {
             status.setText(JobNotice.onScreen(job.detail, true));
         } else if (job.state == BatchSliceJobStore.State.RECOVERY_REQUIRED && !batchSlicing && slice == null) {
-            status.setText(model == null ? "Add a model to begin" : READY + "  ·  slice the plates again");
+            status.setText(model == null ? "Add a model to begin" : ready() + "  ·  slice the plates again");
         }
         refreshActions();
     }
@@ -792,7 +794,7 @@ public final class MainActivity extends Activity {
                     activeBatchSnapshot = null;
                     runAfterRestore();
                     if (isFinishing()) return;
-                    if (slice == null) status.setText(READY + "  ·  slice the plates again");
+                    if (slice == null) status.setText(ready() + "  ·  slice the plates again");
                     refreshActions();
                     say.stays("The sliced plates cannot be used: " + JobFailure.reason(error));
                 });
@@ -827,12 +829,12 @@ public final class MainActivity extends Activity {
             activeSliceJobId = null;
             slicing = false;
             dismissSliceProgressLoader();
-            status.setText(model == null ? "Add a model to begin" : READY + "  ·  stopped");
+            status.setText(model == null ? "Add a model to begin" : ready() + "  ·  stopped");
         } else if (state == SliceJobStore.State.RECOVERY_REQUIRED) {
             activeSliceJobId = null;
             slicing = false;
             dismissSliceProgressLoader();
-            status.setText(model == null ? "Add a model to begin" : READY + "  ·  slice again");
+            status.setText(model == null ? "Add a model to begin" : ready() + "  ·  slice again");
         } else if (state == SliceJobStore.State.FAILED) {
             activeSliceJobId = null;
             slicing = false;
@@ -984,7 +986,7 @@ public final class MainActivity extends Activity {
             if (inBatch >= 0) forgetInBatch(inBatch);
             // The end of a slice may have announced a result that somebody else was already reading.
             if (!sayWhenMissing && !OPENING_SLICE.contentEquals(status.getText())) return;
-            status.setText(READY + "  ·  slice again");
+            status.setText(ready() + "  ·  slice again");
             refreshActions();
             say.stays("The sliced file cannot be read back, so it is not used. Slice again.");
             return;
@@ -1955,6 +1957,8 @@ public final class MainActivity extends Activity {
         }, OpenForms.About.STOCK);
     }
 
+    private static final int MOST_PART_ROWS = 200;
+
     private void showParts() {
         if (importing) {
             sayWait();
@@ -1965,11 +1969,12 @@ public final class MainActivity extends Activity {
             return;
         }
         Choices parts = new Choices(this, look, "Parts");
-        for (int index = 0; index < model.parts.length; index++) {
+        for (int index = 0; index < Math.min(model.parts.length, MOST_PART_ROWS); index++) {
             final int part = index;
             MeshModel.PartBounds bounds = model.partBounds(index);
             parts.add(model.parts[index].name, FieldValues.sizes(bounds.width(), bounds.depth(), bounds.height()) + " mm", look.ink, () -> showPart(part));
         }
+        if (model.parts.length > MOST_PART_ROWS) parts.note("And " + (model.parts.length - MOST_PART_ROWS) + " more. Tap a part in the 3D view to choose it.");
         String found = model.geometryReport().summary();
         parts.group("The whole model").add(geometryRepairEnabled ? "Undo the repair" : "Repair the model",
                 geometryRepairEnabled ? "This is the repaired model" : Character.toUpperCase(found.charAt(0)) + found.substring(1), look.ink, geometryRepairEnabled ? this::restoreOriginalGeometry : this::repairGeometry);
@@ -2098,7 +2103,12 @@ public final class MainActivity extends Activity {
 
     /** What is so on the open plate, for the status line when something ended that left it as it was. */
     private String standing() {
-        return model == null ? "Add a model to begin" : slice == null ? READY : "Sliced  ·  " + slice.layers.size() + " layers";
+        return model == null ? "Add a model to begin" : slice == null ? ready() : "Sliced  ·  " + slice.layers.size() + " layers";
+    }
+
+    /** What a model that is not sliced waits for: the slice, or a plate it fits on, which the same button leads to. */
+    private String ready() {
+        return model != null && (model.maxX - model.minX > config.bedX || model.maxY - model.minY > config.bedY || model.maxZ - model.minZ > config.bedZ) ? "Larger than the plate" : READY;
     }
 
     /** Takes this plate's result off the screen. The other plates of a batch keep theirs. */
@@ -2111,7 +2121,7 @@ public final class MainActivity extends Activity {
     private void putSliceAway() {
         shownSlice.putAway();
         takeSliceOffScreen();
-        status.setText(READY);
+        status.setText(ready());
         details.setText(modelDetails(model));
         refreshActions();
     }
@@ -2233,17 +2243,19 @@ public final class MainActivity extends Activity {
         activeGeometryRepair = importExecutor.submit(() -> {
             try {
                 MeshModel.RepairResult result = input.repair(name);
-                boolean sound = !result.report.repaired(input.geometryReport(), result.mesh.geometryReport());
+                boolean same = !result.report.repaired(input.geometryReport(), result.mesh.geometryReport());
+                String said = result.report.said(input.geometryReport(), result.mesh.geometryReport());
+                boolean whole = result.mesh.geometryReport().isWatertight() || !result.mesh.geometryReport().topologyChecked;
                 Shape repaired = Shape.of(result.mesh, name, plate, parts);
                 mainHandler.post(() -> {
                     if (repairId != activeGeometryRepairId || !repairingGeometry || isFinishing()) return;
                     repairingGeometry = false;
                     activeGeometryRepair = null;
                     if (!stillOpen(onScreen, openPlate)) { refreshActions(); return; }
-                    if (sound) {
+                    if (same) {
                         status.setText(standing());
                         refreshActions();
-                        say.briefly(MeshModel.RepairReport.NOTHING);
+                        if (whole) say.briefly(said); else say.stays(said);
                         return;
                     }
                     try {
@@ -2258,7 +2270,7 @@ public final class MainActivity extends Activity {
                         details.setText(modelDetails(model));
                         finishModelMutation("Repaired");
                         refreshActions();
-                        say.briefly(result.report.summary());
+                        if (whole) say.briefly(said); else say.stays(said);
                     } catch (Exception | OutOfMemoryError error) {
                         if (!geometryRepairEnabled) sourceModel = input;
                         say.stays("The repaired model could not be used: " + JobFailure.reason(error));
@@ -3412,6 +3424,7 @@ public final class MainActivity extends Activity {
         final Slicer.Config importConfig = config.copy();
         final ProfileCatalog.Profile inUse = profile;
         final boolean restoreGeometryRepair = restoreTransform && projectStore.savedGeometryRepair();
+        final boolean restorePiecesApart = restoreTransform && projectStore.savedPiecesApart();
         final float layoutWidth = restoreTransform ? plateChange.packingWidth(PlateStore.packingWidth(config)) : PlateStore.packingWidth(config);
         cancelImport();
         // Work on the model before this one would be thrown away, and the new one would wait behind it.
@@ -3427,6 +3440,7 @@ public final class MainActivity extends Activity {
         activeImport = importExecutor.submit(() -> {
             try {
             OpenedFiles opened = new OpenedFiles(getFilesDir(), getContentResolver(), importConfig, !restoreTransform);
+            opened.piecesApart = restorePiecesApart;
             for (int index = 0; index < requestedUris.size(); index++) {
                 if (Thread.currentThread().isInterrupted()) throw new CancellationException("Import cancelled");
                 Uri uri = requestedUris.get(index);
@@ -3992,8 +4006,9 @@ public final class MainActivity extends Activity {
             int count = typedWhole(copies, 2, 32);
             final MeshModel source = model;
             final float bedX = activeBedX(), bedY = activeBedY(), bedZ = activeBedZ();
+            final NoPrintArea noPrint = Slicer.noPrintArea(config);
             generateModel("making copies", "The copies could not be made", source.displayName, count + " copies", null,
-                    () -> ModelWorkbench.createArray(source.parts.length == 1 ? source.parts[0].name : source.displayName, source, count, bedX, bedY, bedZ));
+                    () -> ModelWorkbench.createArray(source.parts.length == 1 ? source.parts[0].name : source.displayName, source, count, bedX, bedY, bedZ, noPrint));
         }, OpenForms.About.MODEL);
     }
 
@@ -4102,15 +4117,7 @@ public final class MainActivity extends Activity {
         // What is on the plate now goes into the history first. That also clears unused files, so it has to come before the new one is written.
         final boolean mutation = model != null;
         if (mutation && !modeling) prepareModelMutation(step);
-        modelWork(doing, failure, () -> {
-            ModelStore.Materialized materialized = ModelStore.materializeGenerated(getFilesDir(), ModelWorkbench.toStoredStl(work.call()));
-            try (InputStream input = getContentResolver().openInputStream(materialized.uri)) {
-                if (input == null) throw new IOException("the finished model could not be read back");
-                MeshModel parsed = MeshModel.read(ModelStore.parserName(name, materialized.extension), input);
-                parsed.geometryReport();
-                return new Generated(parsed, materialized.uri);
-            }
-        }, made -> {
+        modelWork(doing, failure, kept(name, work), made -> {
             ArrayList<Uri> uris = new ArrayList<>(); uris.add(made.uri);
             ArrayList<String> names = new ArrayList<>(); names.add(name);
             applyLoadedModel(made.model, made.model, name, uris, names, 1f, 0f, 0f, 0f, false, false,
@@ -4119,6 +4126,19 @@ public final class MainActivity extends Activity {
             if (said != null) say.briefly(said);
             if (after != null) after.run();
         });
+    }
+
+    /** The work of making a model, keeping it in a file of its own and reading it back. */
+    private java.util.concurrent.Callable<Generated> kept(String name, java.util.concurrent.Callable<MeshModel> work) {
+        return () -> {
+            ModelStore.Materialized materialized = ModelStore.materializeGenerated(getFilesDir(), ModelWorkbench.toStoredStl(work.call()));
+            try (InputStream input = getContentResolver().openInputStream(materialized.uri)) {
+                if (input == null) throw new IOException("the finished model could not be read back");
+                MeshModel parsed = MeshModel.read(ModelStore.parserName(name, materialized.extension), input);
+                parsed.geometryReport();
+                return new Generated(parsed, materialized.uri);
+            }
+        };
     }
 
     /** What is on the plate with another size, turn or place, as {@link PartPlacement} takes them. */
@@ -4141,7 +4161,7 @@ public final class MainActivity extends Activity {
         modelWork(doing, failure, work, shape -> {
             int selectedPart = viewport.getSelectedPart();
             // Saving refuses what it could not read back, so it comes before anything on screen changes.
-            projectStore.savePartTransforms(shape.parts);
+            projectStore.savePartTransforms(shape.parts, piecesApart);
             partTransforms.clear();
             partTransforms.addAll(shape.parts);
             modelScale = shape.plate[0];
@@ -4605,7 +4625,7 @@ public final class MainActivity extends Activity {
             projectStore.saveTransform(savedPlate.scale, savedPlate.rotationDegrees,
                     savedPlate.tiltXDegrees, savedPlate.tiltYDegrees);
             projectStore.saveSelectedPart(savedPlate.selectedPart);
-            projectStore.savePartTransforms(savedPlate.partTransforms);
+            projectStore.savePartTransforms(savedPlate.partTransforms, savedPlate.piecesApart);
             projectStore.saveGeometryRepair(savedPlate.geometryRepairEnabled);
             plateStore.save(savedPlate);
             plateStore.setActiveIndex(savedActivePlate);
@@ -4655,6 +4675,7 @@ public final class MainActivity extends Activity {
         partTransforms.clear();
         modelNames.clear();
         if (names != null) modelNames.addAll(names);
+        piecesApart = restoreTransform && projectStore.savedPiecesApart();
         if (restoreTransform) partTransforms.addAll(projectStore.savedPartTransforms(loaded.parts.length));
         else projectStore.savePartTransforms(partTransforms);
         model = rebuildModel(name);
@@ -4685,7 +4706,7 @@ public final class MainActivity extends Activity {
             pruneModelCache();
         }
         headerView.show(name);
-        status.setText(READY);
+        status.setText(ready());
         details.setText(modelDetails(model));
         refreshActions();
         sayStep();
@@ -4721,16 +4742,76 @@ public final class MainActivity extends Activity {
             say.stays("Arrange works with up to " + PlateStore.MAX_PART_TRANSFORMS + " parts. This model has " + model.parts.length + ".");
             return;
         }
-        final MeshModel source = sourceModel;
-        final String name = model.displayName;
-        final float[] plate = plateTransform();
-        final ArrayList<MeshModel.PartTransform> parts = new ArrayList<>(partTransforms);
-        final float bedX = config.bedX, bedY = config.bedY, margin = Math.max(2f, config.nozzle * 2f);
+        final MeshModel placed = model;
+        final float bedX = config.bedX, bedY = config.bedY, margin = PreparationValidator.arrangeMargin(config);
         final NoPrintArea noPrint = Slicer.noPrintArea(config);
-        // Packing only chooses a reversible 0°/90° XY rotation. It must not be presented as an orientation recommendation: tilt and
-        // first-contact decisions can change supports, strength and surface quality and remain visible user choices.
-        reshape("arranging the parts", "Arranged", "The parts could not be arranged", "parts arranged",
-                () -> Shape.of(source, name, plate, PartPlacement.arranged(source, plate, parts, bedX, bedY, margin, noPrint)), null);
+        modelWork("looking for room", "The parts could not be arranged", () -> PartPlacement.plates(placed, bedX, bedY, margin, noPrint), plates -> {
+            if (plates.size() > 1) { offerNewPlates(plates); return; }
+            final MeshModel source = sourceModel;
+            final String name = model.displayName;
+            final float[] plate = plateTransform();
+            final ArrayList<MeshModel.PartTransform> parts = new ArrayList<>(partTransforms);
+            // Packing only chooses a reversible 0°/90° XY rotation. It must not be presented as an orientation recommendation: tilt and
+            // first-contact decisions can change supports, strength and surface quality and remain visible user choices.
+            reshape("arranging the parts", "Arranged", "The parts could not be arranged", "parts arranged",
+                    () -> Shape.of(source, name, plate, PartPlacement.arranged(source, plate, parts, bedX, bedY, margin, noPrint)), null);
+        });
+    }
+
+    private void offerNewPlates(List<List<Integer>> plates) {
+        final int missing = plates.size() - 1 - (PlateStore.MAX_PLATES - plateStore.plates().size());
+        AlertDialog.Builder offer = new Sheet(this, look).setTitle("There is no room for all of them")
+                .setMessage(PreparationValidator.spreadWords(plates) + (missing > 0 ? " " + tooFewPlates() : " They get this recipe, and are arranged there."))
+                .setNegativeButton(missing > 0 ? "OK" : "Cancel", null);
+        if (missing <= 0) offer.setPositiveButton(SPREAD, (dialog, which) -> spreadParts());
+        follow(offer.show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
+    }
+
+    private String tooFewPlates() {
+        int now = plateStore.plates().size();
+        return "A project holds up to " + PlateStore.MAX_PLATES + " plates, and this one has " + now + ". Delete a plate, or remove some parts.";
+    }
+
+    /** Keeps as many parts as this plate holds and puts the others on new ones, each plate arranged and with the recipe of this one. */
+    private void spreadParts() {
+        if (editsWait() || model == null) return;
+        final MeshModel placed = model;
+        final float bedX = config.bedX, bedY = config.bedY, margin = PreparationValidator.arrangeMargin(config);
+        final NoPrintArea noPrint = Slicer.noPrintArea(config);
+        final int free = PlateStore.MAX_PLATES - plateStore.plates().size();
+        final String failure = "The parts stay as they are", step = "Spread over plates", none = tooFewPlates();
+        if (!modeling) prepareModelMutation(step);
+        modelWork("putting the rest on new plates", failure, () -> {
+            List<List<Integer>> plates = PartPlacement.plates(placed, bedX, bedY, margin, noPrint);
+            if (plates.size() - 1 > free) throw new IOException(none);
+            ArrayList<Generated> made = new ArrayList<>();
+            for (List<Integer> numbers : plates) {
+                String name = numbers.size() == 1 ? placed.parts[numbers.get(0)].name : numbers.size() + " parts";
+                made.add(kept(name, () -> PartPlacement.laidOut(PlateParts.only(name, placed, numbers), bedX, bedY, margin, noPrint)).call());
+            }
+            return made;
+        }, made -> {
+            final int here = activePlateIndex;
+            ArrayList<Integer> others = new ArrayList<>();
+            for (Generated rest : made.subList(1, made.size())) {
+                ArrayList<Uri> uris = new ArrayList<>(); uris.add(rest.uri);
+                String name = rest.model.displayName;
+                ArrayList<String> names = new ArrayList<>(); names.add(name);
+                int index = plateStore.createNext().index;
+                plateStore.save(new PlateStore.Plate(index, "Plate " + (index + 1) + "  ·  " + name, uris, names, 1f, 0f, 0f, 0f, -1, new ArrayList<>(), false, packingWidth));
+                plateStore.saveRecipe(index, recipeInUse());
+                modelHistoryStore.resetDocument(index, plateStore.plateAt(index), step);
+                others.add(index + 1);
+            }
+            plateStore.setActiveIndex(here);
+            // This plate comes last: what is opened on it clears away files that no plate has.
+            Generated first = made.get(0);
+            ArrayList<Uri> uris = new ArrayList<>(); uris.add(first.uri);
+            ArrayList<String> names = new ArrayList<>(); names.add(first.model.displayName);
+            applyLoadedModel(first.model, first.model, first.model.displayName, uris, names, 1f, 0f, 0f, 0f, false, false, HISTORY_MUTATION);
+            finishModelMutation(step);
+            say.briefly("The rest is on " + BatchReview.plates(others).toLowerCase(Locale.US));
+        });
     }
 
     private void showPrepare() {
@@ -4867,9 +4948,10 @@ public final class MainActivity extends Activity {
         final int plate = activePlateIndex, asked = changes;
         // The phone may ask about notifications in between, and what was reviewed is this plate as it is now.
         reviewBefore(preflight, () -> requestNotificationPermissionIfNeeded(() -> { if (plate == activePlateIndex && asked == changes) beginSlice(); else startSlice(); }),
-                preflight.better == PreparationValidator.Better.ARRANGE ? "Arrange parts" : preflight.better == PreparationValidator.Better.MEASURE ? BY_A_MEASURE
+                preflight.better == PreparationValidator.Better.ARRANGE ? "Arrange parts" : preflight.better == PreparationValidator.Better.SPREAD ? SPREAD
+                        : preflight.better == PreparationValidator.Better.MEASURE ? BY_A_MEASURE
                         : preflight.better == PreparationValidator.Better.PRINTER ? "Choose another printer" : null,
-                preflight.better == PreparationValidator.Better.ARRANGE ? this::autoArrangeParts
+                preflight.better == PreparationValidator.Better.ARRANGE ? this::autoArrangeParts : preflight.better == PreparationValidator.Better.SPREAD ? this::spreadParts
                         : preflight.better == PreparationValidator.Better.PRINTER ? this::showBundledProfilePicker : () -> showScaleToKnownDimension(null));
     }
 
@@ -4966,7 +5048,7 @@ public final class MainActivity extends Activity {
         activeSliceJobId = null;
         slicing = false;
         dismissSliceProgressLoader();
-        status.setText(READY);
+        status.setText(ready());
         refreshActions();
         say.stays("Slicing could not start: " + (error instanceof OutOfMemoryError ? MeshModel.tooLarge(0) : JobFailure.reason(error)));
     }
@@ -4982,7 +5064,7 @@ public final class MainActivity extends Activity {
             activeSliceJobId = null;
             slicing = false;
             dismissSliceProgressLoader();
-            status.setText(READY + "  ·  stopped");
+            status.setText(ready() + "  ·  stopped");
             refreshActions();
             return;
         }
@@ -6064,7 +6146,7 @@ public final class MainActivity extends Activity {
         int selectedPart = viewport == null ? -1 : viewport.getSelectedPart();
         plateStore.save(new PlateStore.Plate(activePlateIndex, currentPlateName(),
                 new ArrayList<>(modelUris), names, modelScale, modelRotationDegrees,
-                modelTiltXDegrees, modelTiltYDegrees, selectedPart, new ArrayList<>(partTransforms),
+                modelTiltXDegrees, modelTiltYDegrees, selectedPart, new ArrayList<>(partTransforms), piecesApart,
                 geometryRepairEnabled, packingWidth));
         plateStore.setActiveIndex(activePlateIndex);
     }
@@ -6078,7 +6160,7 @@ public final class MainActivity extends Activity {
         return new PlateStore.Plate(activePlateIndex, currentPlateName(),
                 new ArrayList<>(modelUris), names, modelScale, modelRotationDegrees,
                 modelTiltXDegrees, modelTiltYDegrees, selectedPart,
-                new ArrayList<>(partTransforms), geometryRepairEnabled, packingWidth);
+                new ArrayList<>(partTransforms), piecesApart, geometryRepairEnabled, packingWidth);
     }
 
     private void pruneModelCache() {

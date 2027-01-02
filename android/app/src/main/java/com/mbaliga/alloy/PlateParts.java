@@ -61,7 +61,7 @@ final class PlateParts {
             across.add(box[0]); across.add(box[2] + GAP_MM); across.add(box[0] - GAP_MM - width);
             along.add(box[1]); along.add(box[3] + GAP_MM); along.add(box[1] - GAP_MM - depth);
         }
-        boolean covered = covers(noPrint, boxes, count, 0f, 0f, right, back, bedX, bedY);
+        boolean covered = covers(noPrint, boxes, count, bedX, bedY);
         float[] best = null;
         float shallowest = Float.POSITIVE_INFINITY, narrowest = Float.POSITIVE_INFINITY;
         for (float y : along) for (float x : across) {
@@ -73,7 +73,7 @@ final class PlateParts {
                         && y < boxes[part][3] + GAP_MM - 0.001f && boxes[part][1] < y + depth + GAP_MM - 0.001f;
             if (taken) continue;
             boxes[count] = new float[]{x, y, x + width, y + depth};
-            if (!covered && covers(noPrint, boxes, boxes.length, left, front, left + wide, front + deep, bedX, bedY)) continue;
+            if (!covered && covers(noPrint, boxes, boxes.length, bedX, bedY)) continue;
             best = new float[]{x, y};
             shallowest = deep;
             narrowest = wide;
@@ -82,11 +82,10 @@ final class PlateParts {
     }
 
     /** Whether parts, with the middle of them all on the middle of the plate, come over the area that the printer keeps free. */
-    private static boolean covers(NoPrintArea noPrint, float[][] boxes, int count, float left, float front, float right, float back, float bedX, float bedY) {
-        if (noPrint.isEmpty()) return false;
-        float x = (bedX - left - right) / 2f, y = (bedY - front - back) / 2f;
-        for (int part = 0; part < count; part++) if (noPrint.under(boxes[part][0] + x, boxes[part][1] + y, boxes[part][2] + x, boxes[part][3] + y)) return true;
-        return false;
+    private static boolean covers(NoPrintArea noPrint, float[][] boxes, int count, float bedX, float bedY) {
+        ArrayList<double[]> things = new ArrayList<>();
+        for (int part = 0; part < count; part++) things.add(new double[]{boxes[part][0], boxes[part][1], boxes[part][2], boxes[part][3]});
+        return !noPrint.leaves(things, bedX, bedY, true);
     }
 
     /** Both as they will be printed, the new one on the place that {@link #room} found. */
@@ -106,8 +105,10 @@ final class PlateParts {
         ArrayList<MeshModel.Part> parts = new ArrayList<>();
         HashSet<String> used = new HashSet<>();
         for (int index = 0; index < together.parts.length; index++) {
-            MeshModel from = index < there.parts.length ? there : added;
-            String wanted = from == added && added.parts.length == 1 ? added.displayName : from.parts[from == there ? index : index - there.parts.length].name, free = wanted;
+            boolean old = index < there.parts.length;
+            String own = old ? there.parts[index].name : added.parts[index - there.parts.length].name;
+            // Files that are opened together are told apart the same way.
+            String wanted = old || added.parts.length > 1 && own.startsWith(added.displayName) ? own : added.parts.length == 1 ? added.displayName : added.displayName + " · " + own, free = wanted;
             for (int number = 2; !used.add(free); number++) free = wanted + " " + number;
             parts.add(new MeshModel.Part(free, together.parts[index].triangleStart, together.parts[index].triangleCount));
         }
@@ -124,13 +125,21 @@ final class PlateParts {
 
     static MeshModel without(String name, MeshModel model, int part) throws IOException {
         if (model.parts.length < 2) throw new IOException("It is the only part on the plate");
+        ArrayList<Integer> others = new ArrayList<>();
+        for (int index = 0; index < model.parts.length; index++) if (index != part) others.add(index);
+        return only(name, model, others);
+    }
+
+    /** The parts with these numbers, where they are. */
+    static MeshModel only(String name, MeshModel model, List<Integer> chosen) throws IOException {
         int[] places = new int[model.vertices.length / 3];
         float[] vertices = new float[model.vertices.length];
-        int[] triangles = new int[model.triangles.length - 3 * model.parts[part].triangleCount];
+        int count = 0;
+        for (int index : chosen) count += model.parts[index].triangleCount;
+        int[] triangles = new int[3 * count];
         int corners = 0, at = 0;
         ArrayList<MeshModel.Part> parts = new ArrayList<>();
-        for (int index = 0; index < model.parts.length; index++) {
-            if (index == part) continue;
+        for (int index : chosen) {
             MeshModel.Part each = model.parts[index];
             parts.add(new MeshModel.Part(each.name, at / 3, each.triangleCount));
             for (int corner = 3 * each.triangleStart; corner < 3 * (each.triangleStart + each.triangleCount); corner++) {

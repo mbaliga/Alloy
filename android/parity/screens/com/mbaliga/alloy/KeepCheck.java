@@ -401,6 +401,23 @@ public final class KeepCheck {
         UseCheck.same("Nothing to repair", Toast.last, "an STL holds each corner many times, which is no fault");
         UseCheck.same(steps, steps().size(), "so it is no step");
         UseCheck.same(true, sliced(), "and the slice stays");
+        // One side is gone, and then two that meet.
+        for (int[] gone : new int[][]{{4}, {2, 3, 4, 5}}) {
+            MeshModel whole = ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "box", 20, 20, 20);
+            java.util.ArrayList<Integer> faces = new java.util.ArrayList<>();
+            for (int corner = 0; corner < whole.triangles.length; corner++) { final int triangle = corner / 3; if (Arrays.stream(gone).noneMatch(each -> each == triangle)) faces.add(whole.triangles[corner]); }
+            java.util.ArrayList<Float> corners = new java.util.ArrayList<>();
+            for (float value : whole.vertices) corners.add(value + 3f);
+            File file = new File(place, "open" + gone.length + ".stl");
+            java.nio.file.Files.write(file.toPath(), ModelWorkbench.toBinaryStl(MeshModel.generated("open", corners, faces, null)));
+            UseCheck.call("loadUris", new ArrayList<>(Arrays.asList(Uri.fromFile(file))), null, false);
+            arrive();
+            UseCheck.call("repairGeometry");
+            arrive();
+            if (gone.length == 1) UseCheck.same("Repaired: 1 hole closed", Toast.last, "what was done");
+            else said("what was not", "Alloy cannot close the", "open edges. Repair the model in your CAD program.");
+            close();
+        }
     }
 
     private static void theWelcomeLeadsToThePrinter(File place) throws Exception {
@@ -718,6 +735,10 @@ public final class KeepCheck {
             for (LearningCatalog.Article article : help.searchTroubleshooting(each[0])) found.append(article.id).append(' ');
             UseCheck.same(true, (found + "").contains(each[1] + " "), "“" + each[0] + "” finds " + each[1] + " among: " + found);
         }
+        for (String each : new String[]{"cracks between layers", "layers split", "layers separate", "layers come apart", "delamination", "layers cracked"})
+            UseCheck.same("symptom-layers-split", help.searchTroubleshooting(each).get(0).id, each);
+        for (String each : new String[]{"ringing", "ghosting", "waves on the surface", "ripples"}) UseCheck.same("symptom-ringing", help.searchTroubleshooting(each).get(0).id, each);
+        for (String each : new String[]{"supports won't come off", "supports stuck", "supports do not come off"}) UseCheck.same("symptom-supports-stuck", help.searchTroubleshooting(each).get(0).id, each);
         // An alarm comes first only where it is what was asked about.
         UseCheck.same("start-import", help.searchTroubleshooting("too small").get(0).id, "no page about tangled filament");
         UseCheck.same("symptom-over-extrusion", help.searchTroubleshooting("over extrusion").get(0).id, "not the opposite");

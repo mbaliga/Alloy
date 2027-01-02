@@ -78,10 +78,12 @@ public final class LearningCatalog {
             return false;
         }
 
-        /** Whether the page is about this, and does not only mention it on the way. */
+        /** Whether the page is about most of this, and does not only mention it on the way. */
         private boolean about(List<String> asked) {
-            for (String own : split(title + " " + summary + " " + keywords)) for (String word : asked) if (stem(own).equals(stem(word)) || own.startsWith(word)) return true;
-            return false;
+            List<String> own = split(title + " " + summary + " " + keywords);
+            int about = 0;
+            for (String word : asked) if (own.stream().anyMatch(each -> stem(each).equals(stem(word)) || each.startsWith(word))) about++;
+            return about * 2 > asked.size();
         }
 
         /** How many of the words that were asked for are on the page; those in its name or among its keywords count twice. */
@@ -99,7 +101,7 @@ public final class LearningCatalog {
 
     /** Words that say nothing about what is wrong. */
     private static final Set<String> SMALL = new HashSet<>(java.util.Arrays.asList(("a an and any are as at be been but by can cannot did do does don for from get gets had has have how "
-            + "i in into is it its keep keeps like me my no not of off on or so t s the there they this to too very was what when why will with won doesn isn up print prints printing printer wont cant dont doesnt didnt isnt").split(" ")));
+            + "i in into is it its keep keeps like me my no not of off on or so t s the there they this to too very was what when why will with won doesn isn aren wasn up print prints printing printer wont cant dont doesnt didnt isnt").split(" ")));
 
     private static List<String> split(String text) {
         ArrayList<String> words = new ArrayList<>();

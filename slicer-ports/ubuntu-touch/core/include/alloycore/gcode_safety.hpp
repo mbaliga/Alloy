@@ -14,7 +14,7 @@
 namespace alloy {
 
 /// How far the head goes past the plate while it does not print: to purge, to wipe and to park. The numbers are the furthest moves in the
-/// start, layer and end G-code of Bambu Studio's own export for the A1 mini. No other printer's export is at hand, so the others keep to their plate.
+/// start, layer and end G-code of Bambu Studio's own export for the A1 mini. No other printer's export is at hand, so how far their heads go is not known.
 struct HeadReach {
     double left = -13.5, right = 187, front = -4, back = 186, low = -1.01;
 
@@ -52,6 +52,9 @@ struct BuildVolume {
     /// False for a material that is printed on a cold bed.
     bool heatsBed = true;
     std::vector<NoPrintRectangle> noPrint;
+    /// Whether a printer whose reach is not known gets a note about the moves beside its plate, and not a fault for each. Every start G-code
+    /// of a maker leaves the plate to clean the nozzle, so a check of somebody's own files has to; only Alloy's own files keep to the plate.
+    bool notesMovesBeside = false;
 
     static BuildVolume a1() {
         BuildVolume plate;
@@ -79,6 +82,8 @@ struct BuildVolume {
 
 struct GcodeSafetyReport {
     std::vector<std::string> errors;
+    /// What was found and not judged, in words for the screen. It changes nothing about the verdict.
+    std::vector<std::string> notes;
     bool hasAbsolutePositioning = false;
     bool hasExtrusionMode = false;
     bool hasStopTemperature = false;
@@ -100,6 +105,9 @@ GcodeSafetyReport inspectGcode(const std::optional<std::string>& utf8);
 /// after it, no more plastic than the lines can hold, every line (incl. arc extrema) on the plate, outside the part of it that the printer keeps free, and every other move where the head can go.
 /// A `nullopt` volume falls back to the non-strict inspection, as Java does for a null config.
 GcodeSafetyReport inspectGcode(const std::optional<std::string>& utf8, const std::optional<BuildVolume>& volume);
+
+/// The errors in words for the screen: each thing once, with the line where it is first and how often it comes again.
+std::vector<std::string> findings(const GcodeSafetyReport& report);
 
 /// Whether a file that begins like this is a ZIP, as a .gcode.3mf is.
 bool isPackage(std::string_view firstBytes);

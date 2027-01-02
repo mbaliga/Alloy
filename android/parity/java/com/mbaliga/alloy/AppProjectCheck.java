@@ -302,7 +302,10 @@ public final class AppProjectCheck {
                 {two, settings(2, "Lid.stl", "1", "Lid.stl") + settings(4, "Lid.stl", "3", "Lid.stl"), "Lid.stl | Lid.stl 2"},
                 {two, settings(2, null, "1", "Lid.stl"), "Lid.stl | Part 2"},
                 {two, "", "Part 1 | Part 2"},
-                {AppFilesCheck.model(boxes + wrapper(2, 1, 3, 5), "<item objectid=\"2\"/>"), settings(2, "Lamp", "1", "Lamp", "3", "Shade"), "Lamp | Lamp · Shade | Lamp · Part 3"},
+                {AppFilesCheck.model(boxes + wrapper(2, 1, 3, 5).replace("objectid=\"3\"", "objectid=\"3\"" + at + "40 0 0\"").replace("objectid=\"5\"", "objectid=\"5\"" + at + "80 0 0\""), "<item objectid=\"2\"/>"),
+                        settings(2, "Lamp", "1", "Lamp", "3", "Shade"), "Lamp | Lamp · Shade | Lamp · Part 3"},
+                // In one place they print as one, and that is the lamp.
+                {AppFilesCheck.model(boxes + wrapper(2, 1, 3, 5), "<item objectid=\"2\"/>"), settings(2, "Lamp", "1", "Foot", "3", "Shade"), "Lamp"},
                 {two.replace("<object id=\"2\"", "<object id=\"2\" name=\"In the model\""), settings(2, "Beside it"), "In the model | Part 2"}};
         for (String[] each : cases) {
             String found = names(open(packed(StandardCharsets.UTF_8, "3D/3dmodel.model", each[0], "Metadata/model_settings.config", "<config>" + each[1] + "</config>")));

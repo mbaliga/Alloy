@@ -23,7 +23,11 @@ public struct Printer: Equatable, Sendable {
 
     /// The printers the Android app plans for, the A1 mini first.
     public static var all: [Printer] {
-        [Printer(name: "A1 mini", volume: BuildVolume()), Printer(name: "A1", volume: .a1), Printer(name: "P1S", volume: .p1s)]
+        [Printer(name: "A1 mini", volume: BuildVolume()), Printer(name: "A1", volume: .a1), Printer(name: "P1S", volume: .p1s)].map { printer -> Printer in
+            var volume = printer.volume
+            volume.notesMovesBeside = true
+            return Printer(name: printer.name, volume: volume)
+        }
     }
 }
 

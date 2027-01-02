@@ -27,6 +27,7 @@ import java.util.UUID;
 public final class StartCheck {
     private static MainActivity activity;
     private static File folder;
+    private static final HashMap<String, MemoryPreferences> settings = new HashMap<>();
 
     public static void main(String[] args) throws Exception {
         Context.assets = new File(args[1]);
@@ -37,6 +38,7 @@ public final class StartCheck {
             anEmptyPlateStaysEmpty(new File(args[0], "empty"));
             aSharedFileCanTakeANewPlate(new File(args[0], "shared"));
             aSketchTakesOneMorePoint(new File(args[0], "sketch"));
+            movedPiecesStayWhereAnEarlierVersionSavedThem(new File(args[0], "pieces"));
             aSharedFileWaitsForTheSlice(new File(args[0], "slicing"));
         } catch (Throwable error) {
             error.printStackTrace();
@@ -50,7 +52,7 @@ public final class StartCheck {
         folder = place;
         folder.mkdirs();
         Context.folder = new File(folder, "app");
-        HashMap<String, MemoryPreferences> settings = new HashMap<>();
+        synchronized (settings) { settings.clear(); }
         Context.settings = name -> { synchronized (settings) { return settings.computeIfAbsent(name, ignored -> new MemoryPreferences()); } };
     }
 
@@ -112,6 +114,79 @@ public final class StartCheck {
         press("Create");
         MeshModel made = (MeshModel) get("model");
         same(50f, made == null ? null : made.maxX - made.minX, "a sketch with a fifth point on a line of its own");
+    }
+
+    /** What the earlier version, which did not say how it numbers the parts, would have kept. */
+    private static void asSavedEarlier() {
+        int found = 0;
+        for (MemoryPreferences kept : settings.values()) {
+            kept.values.remove("pieces_joined");
+            for (java.util.Map.Entry<String, Object> value : kept.values.entrySet()) if (value.getValue() instanceof String && ((String) value.getValue()).contains("\"pieces_joined\"")) {
+                value.setValue(((String) value.getValue()).replaceAll(",\"pieces_joined\":(true|false)|\"pieces_joined\":(true|false),", ""));
+                found++;
+            }
+        }
+        same(2, found, "the plates and their steps");
+    }
+
+    /** How many parts there are, and how much further back each stands than the first. */
+    private static String stand() throws Exception {
+        MeshModel model = (MeshModel) get("model");
+        StringBuilder text = new StringBuilder();
+        for (int part = 0; part < model.parts.length; part++) text.append(part == 0 ? "" : " ").append(Math.round(model.partBounds(part).minY - model.partBounds(0).minY));
+        return text.toString();
+    }
+
+    private static void moveBack(int part, String mm) throws Exception {
+        call("showPartTransform", part);
+        fields().get(5).setText(mm);
+        press("Apply");
+    }
+
+    private static void movedPiecesStayWhereAnEarlierVersionSavedThem(File place) throws Exception {
+        phone(place);
+        start(null);
+        // A body, an arm in it, and a block beside them.
+        ArrayList<Float> corners = new ArrayList<>();
+        ArrayList<Integer> faces = new ArrayList<>();
+        for (float[] at : new float[][]{{0, 0, 0, 10, 10, 20}, {5, 3, 10, 20, 4, 4}, {60, 0, 0, 10, 10, 5}}) {
+            MeshModel box = ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "box", at[3], at[4], at[5]);
+            for (int corner : box.triangles) faces.add(corners.size() / 3 + corner);
+            for (int value = 0; value < box.vertices.length; value++) corners.add(box.vertices[value] + at[value % 3] - new float[]{box.minX, box.minY, box.minZ}[value % 3]);
+        }
+        File figure = new File(folder, "figure.stl");
+        Files.write(figure.toPath(), ModelWorkbench.toBinaryStl(MeshModel.generated("figure", corners, faces, null)));
+        call("importUris", new ArrayList<>(Arrays.asList(Uri.fromFile(figure))), null, null);
+        settle();
+        if (find("Replace what is there") != null) press("Replace what is there");
+        same("0 0", stand(), "the arm is in the body");
+        moveBack(1, "40");
+        same("0 40", stand(), "the block was moved");
+        for (int again = 0; again < 2; again++) {
+            start(null);
+            same("0 40", stand(), "after a restart");
+        }
+        asSavedEarlier();
+        for (int again = 0; again < 2; again++) {
+            start(null);
+            same("0 43 0", stand(), "to an earlier version the second part was the arm");
+        }
+        call("undoModel");
+        settle();
+        same("0 0", stand(), "before anything was moved it is the model as it opens now");
+        call("redoModel");
+        settle();
+        same("0 43 0", stand(), "and forth again");
+        moveBack(2, "-25");
+        same("0 43 -25", stand(), "the block is a part of its own");
+        start(null);
+        same("0 43 -25", stand(), "and stays where it was put");
+        call("undoModel");
+        settle();
+        same("0 43 0", stand(), "a step back after a restart");
+        put("block.stl", 20);
+        if (find("Replace what is there") != null) press("Replace what is there");
+        same(false, plates().get(0).piecesApart, "another model is read as any other");
     }
 
     /** The fields of the dialog that was opened last. */

@@ -356,7 +356,7 @@ public final class ModelHistoryStore {
     private static PlateStore.Plate copy(PlateStore.Plate plate) {
         return new PlateStore.Plate(plate.index, plate.name, new ArrayList<>(plate.uris),
                 new ArrayList<>(plate.names), plate.scale, plate.rotationDegrees, plate.tiltXDegrees,
-                plate.tiltYDegrees, plate.selectedPart, new ArrayList<>(plate.partTransforms),
+                plate.tiltYDegrees, plate.selectedPart, new ArrayList<>(plate.partTransforms), plate.piecesApart,
                 plate.geometryRepairEnabled, plate.packingWidth);
     }
 

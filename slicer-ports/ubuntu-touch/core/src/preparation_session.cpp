@@ -75,7 +75,11 @@ ImportResult PreparationSession::add(ReadModel model) {
 ImportResult PreparationSession::importModel(const std::string& name, const std::vector<std::uint8_t>& data) { return add(read(name, data)); }
 
 const std::vector<Printer>& PreparationSession::printers() {
-    static const std::vector<Printer> all = {{"A1 mini", BuildVolume()}, {"A1", BuildVolume::a1()}, {"P1S", BuildVolume::p1s()}};
+    static const std::vector<Printer> all = [] {
+        std::vector<Printer> list = {{"A1 mini", BuildVolume()}, {"A1", BuildVolume::a1()}, {"P1S", BuildVolume::p1s()}};
+        for (Printer& printer : list) printer.volume.notesMovesBeside = true;
+        return list;
+    }();
     return all;
 }
 

@@ -188,8 +188,11 @@ public final class AppGeometryCheck {
         require(hollow.parts[0].triangleCount == 24, "the hollow belongs to its box");
         String warnings = String.join("\n", PreparationValidator.validate(hollow, new Slicer.Config(), null).warnings);
         require(!warnings.contains("run into each other"), warnings);
-        // Two solids in the same place are still reported.
-        String clash = String.join("\n", PreparationValidator.validate(asStl(boxes(box(0, 30, 0, 30, 0, 10, 1), box(5, 25, 5, 25, 2, 8, 1))), new Slicer.Config(), null).warnings);
+        // Two solids in the same place are reported when they come from different files, and are one in a file of their own.
+        MeshModel both = boxes(box(0, 30, 0, 30, 0, 10, 1), box(5, 25, 5, 25, 2, 8, 1));
+        require(asStl(both).parts.length == 1, asStl(both).parts.length + " parts in one place");
+        MeshModel separate = MeshModel.generated("two", both.vertices, both.triangles, new ArrayList<>(java.util.Arrays.asList(new MeshModel.Part("a.stl", 0, 12), new MeshModel.Part("b.stl", 12, 12))));
+        String clash = String.join("\n", PreparationValidator.validate(separate, new Slicer.Config(), null).warnings);
         require(clash.contains("run into each other"), clash);
         // Files that name their parts can give the hollow a name too.
         ArrayList<Float> vertices = new ArrayList<>();
@@ -201,6 +204,131 @@ public final class AppGeometryCheck {
         named.add(new MeshModel.Part("Body", 0, 12)); named.add(new MeshModel.Part("Inside", 12, 12));
         String text = String.join("\n", PreparationValidator.validate(MeshModel.generated("named", vertices, triangles, named), new Slicer.Config(), null).warnings);
         require(!text.contains("run into each other"), text);
+    }
+
+    /** Solids of one file that run into each other print as one, so they are one: a figure of several shells, ribs on a base, letters sunk into a tag. */
+    static void solidsOfOneFileThatRunIntoEachOtherAreOne() throws Exception {
+        float[][] figure = {{0, 10, 0, 10, 0, 21, 1}, {20, 30, 0, 10, 0, 21, 1}, {0, 30, 0, 10, 20, 40, 1}, {12, 18, 2, 8, 39, 50, 1}};
+        // The ribs end flush with the base on both sides, so no edge of one goes through the middle of another.
+        float[][] ribs = {{0, 40, 0, 40, 0, 5, 1}, {5, 8, 0, 40, 4.5f, 20, 1}, {15, 18, 0, 40, 4.5f, 20, 1}};
+        for (float[][] shells : new float[][][]{figure, ribs}) {
+            MeshModel one = asStl(boxes(shells));
+            require(one.parts.length == 1 && one.parts[0].triangleCount == shells.length * 12, one.parts.length + " parts");
+            String warnings = String.join("\n", PreparationValidator.validate(one, new Slicer.Config(), null).warnings);
+            require(!warnings.contains("run into each other"), warnings);
+        }
+        // What only touches, or lies loose in a cage, stays a part of its own, and is in nobody's way.
+        for (float[][] apart : new float[][][]{{{0, 20, 0, 20, 0, 20, 1}, {20, 40, 2, 18, 1, 30, 1}}, {{0, 30, 0, 30, 0, 30, 1}, {2, 28, 2, 28, 2, 28, -1}, {10, 20, 10, 20, 10, 20, 1}},
+                {{0, 20, 0, 20, 0, 20, 1}, {2, 18, 2, 18, 20, 40, 1}}}) {
+            MeshModel two = asStl(boxes(apart));
+            require(two.parts.length == 2, two.parts.length + " parts, not two");
+            String warnings = String.join("\n", PreparationValidator.validate(two, new Slicer.Config(), null).warnings);
+            require(!warnings.contains("run into each other"), warnings);
+        }
+        // Two links of a chain: their boxes share a place, and they do not.
+        ArrayList<float[]> chain = new ArrayList<>();
+        for (float[] bar : new float[][]{{0, 30, 0, 4, 0, 4, 1}, {0, 30, 16, 20, 0, 4, 1}, {0, 4, 0, 20, 0, 4, 1}, {26, 30, 0, 20, 0, 4, 1}}) chain.add(bar);
+        for (float[] bar : new float[][]{{20, 50, 8, 12, -8, -4, 1}, {20, 50, 8, 12, 8, 12, 1}, {20, 24, 8, 12, -8, 12, 1}, {46, 50, 8, 12, -8, 12, 1}}) chain.add(bar);
+        MeshModel links = asStl(boxes(chain.toArray(new float[0][])));
+        require(links.parts.length == 2, links.parts.length + " links");
+        String warnings = String.join("\n", PreparationValidator.validate(links, new Slicer.Config(), null).warnings);
+        require(!warnings.contains("run into each other"), warnings);
+    }
+
+    static void lettersSunkIntoATagAreTheTag() throws Exception {
+        String objects = AppFilesCheck.box(1, 60, 20, 3) + AppFilesCheck.box(2, 8, 10, 1.5f) + AppFilesCheck.box(3, 8, 10, 1.5f)
+                + "<object id=\"5\" type=\"model\" name=\"Name tag\"><components><component objectid=\"1\"/><component objectid=\"2\" transform=\"1 0 0 0 1 0 0 0 1 10 5 2.5\"/>"
+                + "<component objectid=\"3\" transform=\"1 0 0 0 1 0 0 0 1 30 5 2.5\"/></components></object>", turn = " transform=\"1 0 0 0 1 0 0 0 1 0 ";
+        MeshModel tag = AppFilesCheck.read3mf("_rels/.rels", AppFilesCheck.relationships("/3D/3dmodel.model"), "3D/3dmodel.model", AppFilesCheck.model(objects, "<item objectid=\"5\"/>"));
+        require(tag.parts.length == 1 && tag.parts[0].name.equals("Name tag"), tag.parts.length + " parts, " + tag.parts[0].name);
+        // Two objects in one place are not meant as one.
+        MeshModel two = AppFilesCheck.read3mf("_rels/.rels", AppFilesCheck.relationships("/3D/3dmodel.model"), "3D/3dmodel.model",
+                AppFilesCheck.model(objects, "<item objectid=\"5\"/><item objectid=\"5\"" + turn + "10 0\"/>"));
+        require(two.parts.length == 2, two.parts.length + " tags");
+        String warnings = String.join("\n", PreparationValidator.validate(two, new Slicer.Config(), null).warnings);
+        require(warnings.contains("Name tag and Name tag 2 run into each other"), warnings);
+    }
+
+    private static MeshModel without(MeshModel model, int... triangles) throws Exception {
+        ArrayList<Float> vertices = new ArrayList<>();
+        ArrayList<Integer> faces = new ArrayList<>();
+        for (float value : model.vertices) vertices.add(value);
+        for (int corner = 0; corner < model.triangles.length; corner++) {
+            final int triangle = corner / 3;
+            if (java.util.Arrays.stream(triangles).noneMatch(gone -> gone == triangle)) faces.add(model.triangles[corner]);
+        }
+        return asStl(MeshModel.generated("holed", vertices, faces, null));
+    }
+
+    static void repairClosesAHoleWhereverItIs() throws Exception {
+        for (float[] at : new float[][]{{0, 0, 0}, {7, -13, 2.5f}, {100, 41, 0}}) for (int gone = 0; gone < 12; gone++) {
+            MeshModel holed = without(boxes(box(at[0], at[0] + 20, at[1], at[1] + 30, at[2], at[2] + 10, 1)), gone);
+            require(holed.geometryReport().boundaryEdges == 3, holed.geometryReport().summary());
+            MeshModel.RepairResult repaired = holed.repair("fixed");
+            require(repaired.mesh.geometryReport().isWatertight(), "without " + gone + ": " + repaired.mesh.geometryReport().summary());
+            AppFilesCheck.near(6000f, (float) volume(repaired.mesh), 0.1f, "volume");
+            // Its own new triangles are not ones that it turned round.
+            String said = repaired.report.said(holed.geometryReport(), repaired.mesh.geometryReport());
+            require(said.equals("Repaired: 1 hole closed"), said);
+        }
+        // Beside another part as well, and a side that is gone altogether.
+        for (int[] gone : new int[][]{{3}, {2, 3}}) {
+            MeshModel two = without(boxes(box(5, 25, 5, 25, 1, 9, 1), box(40, 50, 5, 15, 1, 9, 1)), gone);
+            require(two.parts.length == 2, two.parts.length + " parts");
+            require(two.repair("fixed").mesh.geometryReport().isWatertight(), two.repair("fixed").mesh.geometryReport().summary());
+        }
+    }
+
+    static void repairSaysWhatItCannotClose() throws Exception {
+        // A flat sheet has an edge and no hole, and two sides that are gone leave no flat one.
+        MeshModel solid = boxes(box(5, 25, 5, 25, 1, 9, 1));
+        MeshModel sheet = without(solid, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11), corner = without(solid, 2, 3, 4, 5);
+        for (MeshModel open : new MeshModel[]{sheet, corner}) {
+            MeshModel.RepairResult tried = open.repair("fixed");
+            String said = tried.report.said(open.geometryReport(), tried.mesh.geometryReport());
+            require(said.matches("Alloy cannot close the \\d open edges\\. Repair the model in your CAD program\\."), said);
+        }
+        MeshModel some = without(boxes(box(5, 25, 5, 25, 1, 9, 1), box(40, 60, 5, 25, 1, 9, 1)), 0, 14, 15, 16, 17);
+        MeshModel.RepairResult partly = some.repair("fixed");
+        String said = partly.report.said(some.geometryReport(), partly.mesh.geometryReport());
+        require(said.equals("Repaired: 1 hole closed. 6 open edges are left, which Alloy cannot close. Repair the model in your CAD program."), said);
+    }
+
+    /** A box whose sides are each written a hair beside the next. */
+    private static MeshModel seamed(float size, float apart) throws Exception {
+        MeshModel whole = boxes(box(0, size, 0, size, 0, size, 1));
+        ArrayList<Float> vertices = new ArrayList<>();
+        ArrayList<Integer> faces = new ArrayList<>();
+        for (int at = 0; at < whole.triangles.length; at++) {
+            for (int axis = 0; axis < 3; axis++) vertices.add(whole.vertices[whole.triangles[at] * 3 + axis] + (at / 6 % 3 == axis ? apart : 0f));
+            faces.add(at);
+        }
+        return asStl(MeshModel.generated("seamed", vertices, faces, null));
+    }
+
+    static void sidesAHairApartAreOneSolid() throws Exception {
+        for (float apart : new float[]{0.00002f, 0.0001f, 0.0005f}) {
+            MeshModel seamed = seamed(40f, apart);
+            require(seamed.parts.length == 1, apart + " mm apart: " + seamed.parts.length + " parts");
+            MeshModel.RepairResult repaired = seamed.repair("fixed");
+            require(repaired.mesh.geometryReport().isWatertight(), apart + " mm apart: " + repaired.report.said(seamed.geometryReport(), repaired.mesh.geometryReport()));
+        }
+        // In a file in metres the same hair is a millimetre.
+        require(seamed(0.04f, 0.0005f).parts.length > 1, "a gap of half a millimetre was closed");
+        // Small triangles of a sound model are not eaten.
+        MeshModel fine = asStl(turned(360, new double[]{4, 0}, new double[]{4, 5}, new double[]{0.02, 6}));
+        MeshModel.RepairResult left = fine.repair("fine");
+        require(left.mesh.triangles.length == fine.triangles.length && !left.report.repaired(fine.geometryReport(), left.mesh.geometryReport()), left.report.summary());
+    }
+
+    static void dustIsNoAssembly() throws Exception {
+        float[][] grains = new float[2_200][];
+        for (int grain = 0; grain < grains.length; grain++) grains[grain] = new float[]{grain % 60 * 2, grain % 60 * 2 + 1, grain / 60 * 2, grain / 60 * 2 + 1, 0, 1, 1};
+        long from = System.nanoTime();
+        MeshModel dust = asStl(boxes(grains));
+        require(dust.parts.length == 1, dust.parts.length + " parts");
+        PreparationValidator.validate(dust, new Slicer.Config(), null);
+        require(System.nanoTime() - from < 20_000_000_000L, "took " + (System.nanoTime() - from) / 1_000_000 + " ms");
     }
 
     static void repairKeepsHollowsAndTurnsBodiesOutwards() throws Exception {
@@ -246,7 +374,10 @@ public final class AppGeometryCheck {
             require(read.parts.length == 1 && read.leftOut.size() == 1 && read.leftOut.get(0).startsWith("Screw hole ("), subtype + ": " + read.leftOut);
         }
         MeshModel all = withPart("normal_part");
-        require(all.parts.length == 2 && all.leftOut.isEmpty(), "an ordinary part is printed");
+        AppFilesCheck.size(all, 30, 20, 50);
+        require(all.triangles.length == 24 * 3 && all.leftOut.isEmpty(), "an ordinary part is printed");
+        // It runs through the body, and both print as one.
+        require(all.parts.length == 1 && all.parts[0].name.equals("Bracket"), all.parts.length + " parts, " + all.parts[0].name);
     }
 
     static void helperVolumesOfAFileAreLeftOut() throws Exception {

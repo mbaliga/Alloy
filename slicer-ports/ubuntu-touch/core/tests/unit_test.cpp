@@ -125,6 +125,37 @@ static void gcodeTests() {
         CHECK_MSG(contains(on(line).summary(), "the printer keeps free at line"), on(line).summary());
     CHECK(inspectGcode(S(start + there + "G1 X10 Y10 E1\n" + end), v).isValid());
 
+    // How far the heads of the other two go beside their plates is in no source here: that is said, and is no fault. Lines stay on the plate all the same.
+    for (const auto& printer : PreparationSession::printers()) {
+        const bool known = printer.name == "A1 mini";
+        const std::string side = "G0 X-48.2 F9000\nG0 Y265\nG0 X-60\n";
+        for (const std::string& file : {start + "G0 Z5\n" + side + first + end, start + first + "G0 Z5\n" + side + end}) {
+            auto report = inspectGcode(S(file), printer.volume);
+            CHECK_MSG(report.isValid() == !known && report.notes.size() == (known ? 0u : 1u), printer.name + ": " + report.summary());
+            if (!known) CHECK_MSG(contains(report.notes[0], "up to 60 mm past the plate, first at line") && contains(report.notes[0], "not checked"), report.notes[0]);
+        }
+        for (const char* line : {"G1 X270 Y30 E5\n", "G0 X-20\nG1 X90 Y30 E5\n", "G0 Z-3\n"}) CHECK_MSG(!inspectGcode(S(start + first + line + end), printer.volume).isValid(), line);
+        CHECK(inspectGcode(S(start + first + end), printer.volume).notes.empty());
+    }
+    CHECK(!inspectGcode(S(start + "G0 Y265\n" + first + end), BuildVolume::p1s()).isValid());
+
+    // On the screen each thing is said once, in words.
+    std::string often = "G0 Z5\n";
+    for (int n = 0; n < 5; ++n) often += "G0 X300\nG0 X20\n";
+    auto said = findings(inspectGcode(S(start + first + often + "G1 Z40\nM140 S0\n"), v));
+    CHECK_EQ(said.size(), std::size_t(2));
+    CHECK_MSG(said.size() == 2 && said[0] == "It moves outside the 180 \xC3\x97 180 mm build plate, at line 12 and 4 more." && said[1] == "The nozzle is not switched off at the end (M104 S0).", said.empty() ? "" : said[0]);
+    for (int n = 0; n < 80; ++n) often += "G0 X300\nG0 X20\n";
+    said = findings(inspectGcode(S(start + first + often + end), v));
+    CHECK_MSG(said.size() == 1 && contains(said[0], "at line 12 and at least 63 more."), said.empty() ? "" : said[0]);
+    for (const auto& words : findings(inspectGcode(S("G1 X900 E1"), v))) CHECK_MSG(words.find("G-code") == std::string::npos && words.back() == '.', words);
+
+    // Every way to end a line.
+    for (const char* ending : {"\n", "\r\n", "\r"}) {
+        CHECK_MSG(inspectGcode(S(replaceAll(start + first + end, "\n", ending)), v).isValid(), "line ends");
+        CHECK(contains(inspectGcode(S(replaceAll(start + first + "; G1 X1\nG1 X999\n" + end, "\n", ending)), v).summary(), "at line 12"));
+    }
+
     auto hot = inspectGcode(S("G90\nM83\nG1 X1 Y1 E1\nM104 S200\n"));
     CHECK(!hot.hasStopTemperature);
 

@@ -48,6 +48,7 @@ public final class ProjectStore {
     private static final String BOTTOM_LAYERS = "bottom_layers";
     private static final String NATIVE_SETTINGS = "native_settings";
     private static final String PART_TRANSFORMS = "part_transforms";
+    private static final String PIECES_JOINED = PlateStore.PIECES_JOINED;
     private static final String GEOMETRY_REPAIR = "geometry_repair";
 
     private final SharedPreferences preferences;
@@ -110,7 +111,13 @@ public final class ProjectStore {
     public float savedRotation() { return preferences.getFloat(MODEL_ROTATION, 0f); }
     public float savedTiltX() { return boundedFloat(MODEL_TILT_X, 0f, -360f, 360f); }
     public float savedTiltY() { return boundedFloat(MODEL_TILT_Y, 0f, -360f, 360f); }
-    public int savedSelectedPart() { return preferences.getInt(SELECTED_PART, -1); }
+    /** The part that was looked at; none where an earlier version saved only its number, which may be another part's now. */
+    public int savedSelectedPart() {
+        return preferences.getBoolean(PIECES_JOINED, false) || savedPiecesApart() ? preferences.getInt(SELECTED_PART, -1) : -1;
+    }
+
+    /** Whether the parts are numbered as in {@link PlateStore.Plate#piecesApart}. */
+    boolean savedPiecesApart() { return !preferences.getBoolean(PIECES_JOINED, false) && !savedPartTransforms(PlateStore.MAX_PART_TRANSFORMS).isEmpty(); }
 
     public boolean savedGeometryRepair() { return preferences.getBoolean(GEOMETRY_REPAIR, false); }
 
@@ -122,7 +129,9 @@ public final class ProjectStore {
         preferences.edit().putInt(SELECTED_PART, part).apply();
     }
 
-    public void savePartTransforms(ArrayList<MeshModel.PartTransform> transforms) {
+    public void savePartTransforms(ArrayList<MeshModel.PartTransform> transforms) { savePartTransforms(transforms, false); }
+
+    void savePartTransforms(ArrayList<MeshModel.PartTransform> transforms, boolean piecesApart) {
         if (transforms == null || transforms.size() > PlateStore.MAX_PART_TRANSFORMS)
             throw new IllegalArgumentException("part transform list is invalid");
         JSONArray values = new JSONArray();
@@ -146,7 +155,7 @@ public final class ProjectStore {
                 throw new IllegalArgumentException("part transform could not be encoded", error);
             }
         }
-        preferences.edit().putString(PART_TRANSFORMS, values.toString()).apply();
+        preferences.edit().putString(PART_TRANSFORMS, values.toString()).putBoolean(PIECES_JOINED, !piecesApart).apply();
     }
 
     public ArrayList<MeshModel.PartTransform> savedPartTransforms(int partCount) {
@@ -296,7 +305,7 @@ public final class ProjectStore {
     public void clearModel() {
         preferences.edit().remove(MODEL_URI).remove(MODEL_NAME).remove(MODEL_URIS).remove(MODEL_NAMES)
                 .remove(MODEL_SCALE).remove(MODEL_ROTATION).remove(MODEL_TILT_X).remove(MODEL_TILT_Y)
-                .remove(SELECTED_PART).remove(PART_TRANSFORMS).remove(GEOMETRY_REPAIR).apply();
+                .remove(SELECTED_PART).remove(PART_TRANSFORMS).remove(PIECES_JOINED).remove(GEOMETRY_REPAIR).apply();
     }
 
     public static final class SavedProject {

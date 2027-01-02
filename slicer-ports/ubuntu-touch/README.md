@@ -4,7 +4,7 @@
 
 A preparation and inspection companion (import STL, check the plate, run the G-code safety preflight). **It does not slice.**
 Models and G-code are read on another thread. The printer (A1 mini, A1 or P1S) is chosen on the Plate tab, and the G-code check
-follows it.
+follows it. How far the head may go beside the plate is known for the A1 mini only; for the others such moves are named and not judged.
 Status, evidence classes and decisions: [`../docs/UBUNTU_TOUCH_PORT.md`](../docs/UBUNTU_TOUCH_PORT.md). Device checklist: [`OWNER_VERIFY.md`](OWNER_VERIFY.md).
 
 ```

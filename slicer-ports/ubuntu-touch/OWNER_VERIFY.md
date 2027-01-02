@@ -22,6 +22,8 @@ Nothing below has been run on a device or in the Lomiri emulator. Tick only what
 
 ## G-code
 - [ ] A known-good Alloy/A1 Mini G-code passes; one with a move beyond 180.5 mm fails with a line number.
+- [ ] A print of Bambu Studio for an A1 and one for a P1S pass, each with a note that the head goes past the plate. How far it goes there is the
+  number this check lacks for both printers.
 - [ ] A `.gcode.3mf` and an STL are refused with what they are and without a verdict. One file can be chosen here, several on the Models tab.
 - [ ] A 50 MB+ G-code does not stall the UI (the scan runs on a worker thread and streams in 1 MB chunks) or exhaust memory.
 

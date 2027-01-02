@@ -292,6 +292,7 @@ public final class GcodeSafetyValidator {
         private double flow = 1d;
         private int lineNumber;
         private boolean finished;
+        private boolean afterReturn;
 
         Scanner() { this(null); }
 
@@ -310,7 +311,11 @@ public final class GcodeSafetyValidator {
             if (finished || text == null) return;
             for (int i = 0; i < text.length(); i++) {
                 char value = text.charAt(i);
-                if (value == '\n') {
+                // A line ends with \n, \r\n or, as a printer takes it too, \r alone.
+                boolean sameEnd = value == '\n' && afterReturn;
+                afterReturn = value == '\r';
+                if (sameEnd) continue;
+                if (value == '\n' || value == '\r') {
                     scanLine(pending.toString());
                     pending.setLength(0);
                 } else {
