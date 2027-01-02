@@ -31,10 +31,10 @@ export function streetFlows(net, links) {
  * each stands for half the street, so that the flow on the street is the two carriageways added up and not the mean of them.
  */
 export function carries(pieces) {
-  const one = pieces.filter((r) => !r.ring && !r.round && (r.f === 0) !== (r.b === 0)).map((r) => { const pts = r.f === 0 ? [...r.pts].reverse() : r.pts; return { r, pts, c: cumLength(pts) }; });
+  const one = pieces.filter((r) => !r.ring && !r.round && (r.half || (r.f === 0) !== (r.b === 0))).map((r) => { const pts = r.f === 0 ? [...r.pts].reverse() : r.pts; return { r, pts, c: cumLength(pts) }; });
   return new Map(pieces.map((r) => {
     const L = lineLength(r.pts), me = one.find((q) => q.r === r); if (!me || one.length < 2) return [r.id, L]; let n = 0, with2 = 0;
-    for (let s = Math.min(5, L / 2); s < L; s += 10) { n++; const p = along(me.pts, me.c, s); if (one.some((q) => { if (q === me) return false; const h = nearest(q.pts, p.x, p.y); if (h.d > 45) return false; const e = along(q.pts, q.c, h.s), dx = h.x - p.x, dy = h.y - p.y; return e.ux * p.ux + e.uy * p.uy < -0.7 && Math.abs(dx * p.ux + dy * p.uy) < 12; })) with2++; } // the other side: near, straight across, the other way
+    for (let s = Math.min(5, L / 2); s < L; s += 10) { n++; const p = along(me.pts, me.c, s); if (one.some((q) => { if (q === me) return false; const h = nearest(q.pts, p.x, p.y); if (h.d > 45) return false; const e = along(q.pts, q.c, h.s), dx = h.x - p.x, dy = h.y - p.y, k = e.ux * p.ux + e.uy * p.uy; return (k < -0.7 || (k > 0.7 && me.r.half?.of.includes(q.r.id))) && Math.abs(dx * p.ux + dy * p.uy) < 12; })) with2++; } // the other side: near, straight across, the other way, unless an option has turned it round
     return [r.id, L * (1 - (n ? with2 / n : 0) / 2)];
   }));
 }
@@ -96,9 +96,9 @@ export function webster(j, flows, { sat = 1730 } = {}) {
   const cycle = Y >= 0.92 ? 150 : Math.max(40, Math.min(150, Math.round((1.5 * lost + 5) / (1 - Y)))), g = cycle - lost; return { cycle, green: y.map((v) => Math.max(7, Math.round((g * v) / Y))), load: Y };
 }
 
-/** All that the running drivers depend on. While it stays the same they drive on: a lock, a name, a survey or a note is no reason to clear the streets. */
-const unnamed = (ops) => ops.filter((o) => o.op !== 'set_street' || Object.keys(o.set).some((k) => k !== 'name'));
-export const driveKey = (p, { view: v, facts, net, living }) => JSON.stringify([v.roads.map(({ name, two, _c, ...r }) => r), v.signals, v.signs, v.turns, v.control, v.left, v.phasing, v.box, net.junctions.map((j) => j.main?.id), facts.map(([q, f]) => [q.ring, f.out, f.in]), v.buildings.length, living, p.traffic, p.drivers, p.counts || {}, unnamed(optionOf(p, 'today').ops)], (k, q) => (k === 'name' ? undefined : q));
+/** All that the running drivers depend on. While it stays the same they drive on: a lock, a name, a footpath, a survey or a note is no reason to clear the streets. */
+const unnamed = (ops) => ops.filter((o) => o.op !== 'set_street' || Object.keys(o.set).some((k) => !/^(name|foot|cycle|park)$/.test(k)));
+export const driveKey = (p, { view: v, facts, net, living }) => JSON.stringify([v.roads.map(({ name, two, half, _c, foot, cycle, park, ...r }) => r), v.signals, v.signs, v.turns, v.control, v.left, v.phasing, v.box, net.junctions.map((j) => j.main?.id), facts.map(([q, f]) => [q.ring, f.out, f.in]), v.buildings.length, living, p.traffic, p.drivers, p.counts || {}, unnamed(optionOf(p, 'today').ops)], (k, q) => (k === 'name' ? undefined : q));
 /** Keeps the network and trips that are being driven and gives them the names of the new ones. */
 export function driveOn(was, next) {
   was.net.links.forEach((l, i) => { l.name = next.net.links[i].name; });

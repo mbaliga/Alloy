@@ -1,7 +1,8 @@
 // Streets, plots and stops from a form instead of from the map: places picked by name, lengths typed in. Pure, so tests can use it; the
 // page turns the answer into an op like any other.
-import { cumLength, along, lineLength, centroid } from './geo.js';
-import { needsWidth } from './checks.js';
+import { cumLength, along, lineLength, centroid, nearest } from './geo.js';
+import { mateOf } from './street.js';
+import { edgeOf } from './checks.js';
 
 /** The eight ways to go from a spot, in the order they are listed. */
 export const WAYS = { north: [0, 1], 'north-east': [1, 1], east: [1, 0], 'south-east': [1, -1], south: [0, -1], 'south-west': [-1, -1], west: [-1, 0], 'north-west': [-1, 1] };
@@ -18,12 +19,15 @@ export function streetOp({ from, to = null, way, length, cls, name = '', over = 
   if (!from) throw new Error('Pick where the street starts.'); if (to && Math.hypot(to[0] - from[0], to[1] - from[1]) < 8) throw new Error('The street has to start and end in different places.');
   return { op: 'add_street', pts: [from.map(round), to ? to.map(round) : away(from, way, size(length, 8, 5000, 'The length'))], cls, name: String(name).trim(), ...(over ? { over: true } : {}) };
 }
-/** The two sides of a street by compass, as [{ id: 'left' | 'right' of the way it is drawn, name }]. */
-export function sidesOf(road) { const c = cumLength(road.pts), p = along(road.pts, c, c[c.length - 1] / 2); return [{ id: 'left', name: wayOf(-p.uy, p.ux) }, { id: 'right', name: wayOf(p.uy, -p.ux) }]; }
+/** The two sides of a street by compass, as [{ id: 'left' | 'right' of the way it is drawn, name }]. Of one half of a divided road only the outer one: the other half is on the inner side. */
+export function sidesOf(road, roads = []) {
+  const c = cumLength(road.pts), p = along(road.pts, c, c[c.length - 1] / 2), mate = mateOf(road, roads), h = mate && nearest(mate.pts, p.x, p.y), inner = h && ((h.y - p.y) * p.ux - (h.x - p.x) * p.uy > 0 ? 'left' : 'right');
+  return [{ id: 'left', name: wayOf(-p.uy, p.ux) }, { id: 'right', name: wayOf(p.uy, -p.ux) }].filter((s) => s.id !== inner);
+}
 /** add_plot from a form: beside a street, `start` metres along it, `width` metres along it and `depth` metres deep, from the edge of its footpath. */
 export function plotOp(road, { side, start = 0, width, depth, use }) {
   if (!road) throw new Error('Pick the street the plot is on.'); const L = lineLength(road.pts), w = size(width, 5, 1000, 'The width'), d = size(depth, 5, 1000, 'The depth'), s0 = size(start || 0, 0, 5000, 'The start'); if (s0 + w > L + 0.5) throw new Error(`This piece of the street is ${Math.floor(L)} m long. The plot would end at ${Math.round(s0 + w)} m.`);
-  const c = cumLength(road.pts), a = along(road.pts, c, s0), b = along(road.pts, c, s0 + w), l = Math.hypot(b.x - a.x, b.y - a.y) || 1, k = side === 'right' ? -1 : 1, nx = (-(b.y - a.y) / l) * k, ny = ((b.x - a.x) / l) * k, edge = needsWidth(road) / 2;
+  const c = cumLength(road.pts), a = along(road.pts, c, s0), b = along(road.pts, c, s0 + w), l = Math.hypot(b.x - a.x, b.y - a.y) || 1, k = side === 'right' ? -1 : 1, nx = (-(b.y - a.y) / l) * k, ny = ((b.x - a.x) / l) * k, edge = edgeOf(road);
   let out = edge; road.pts.forEach((p, i) => { if (c[i] > s0 && c[i] < s0 + w) out = Math.max(out, edge + (p[0] - a.x) * nx + (p[1] - a.y) * ny); }); // a bend towards the plot pushes it back
   const at = (p, m) => [round(p.x + nx * m), round(p.y + ny * m)]; return { op: 'add_plot', ring: [at(a, out), at(b, out), at(b, out + d), at(a, out + d)], use };
 }

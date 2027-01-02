@@ -2,7 +2,7 @@
 // and shared apart from the OpenStreetMap data underneath. The steps of Today are corrections of that map: they hold in every option. The UI, the rules and an AI model all change a plan through applyOps.
 import { hyp, nearest, cross, area, dedupe, bounds, centroid, simple } from './geo.js';
 import { CLASSES } from './osm.js';
-import { USES, PLOT_DEFAULTS } from './zoning.js';
+import { USES, PLOT_DEFAULTS, plotFacts } from './zoning.js';
 import { PRESETS } from './sim.js';
 import { buildNetwork } from './network.js';
 import { armsOf, cleanCount, FIT, fitHelp } from './count.js';
@@ -10,7 +10,7 @@ import { newBuildings, withBuildings, SOURCES } from './footprints.js';
 import { parkGone } from './land.js';
 import { driversFor } from './where.js';
 import { vet, vetSteps } from './vet.js';
-import { headingOf } from './street.js';
+import { headingOf, twins, mateOf, inLine } from './street.js';
 import { wayOf } from './place.js';
 import { GROUND_OPS } from './ground.js';
 import { setShares } from './shares.js';
@@ -184,21 +184,38 @@ export function applyOps(project, ops, { by = 'user', whole = false } = {}) {
 }
 /** ", towards the north-east": which way a one-way street goes. along: the way its first piece is drawn. */
 export function wayText(pieces, along) { if (!pieces.length) return ''; const [x, y] = headingOf(pieces); return Math.hypot(x, y) < 1 ? '' : `, towards the ${wayOf(along ? x : -x, along ? y : -y)}`; }
+/** What the lanes of a street come to, both sides of a divided road together: "4 lanes, 2 each way", "3 lanes, one-way, towards the north". One side by itself has its lanes only. pieces: the street as it is now, the piece that is asked about first. */
+export function lanesText(pieces) {
+  const r = pieces[0], mate = mateOf(r, pieces), s = inLine(pieces); let up = 0, down = 0; for (const q of mate ? [r, mate] : [r]) { const on = s.get(q.id) > 0; up += on ? q.f : q.b; down += on ? q.b : q.f; }
+  const n = up + down, l = `${n} lane${n === 1 ? '' : 's'}`; return up && down ? `${l}, ${up === down ? `${up} each way` : `${up} one way and ${down} the other`}` : r.half && !mate && !r.b ? l : `${l}, one-way${wayText(pieces, up > 0)}`;
+}
+/** What a step sets on a plot, in words: "10 floors, ratio 4". p: the plot as it was. */
+function plotSays(s, p = {}) {
+  const d = (v) => +Number(v).toFixed(2), t = [], has = (q) => { try { return plotFacts(q).floors; } catch { return 0; } }, now = { ...p, ...s }, n = p.ring && ['far', 'cover', 'setback', 'maxH', 'floorH', 'use'].some((k) => k in s) ? has(now) : 0;
+  if (s.use) t.push(USES[s.use].label.toLowerCase()); if (n && ('far' in s || 'cover' in s || 'maxH' in s || n !== has(p))) t.push(`${n} floor${n === 1 ? '' : 's'}`); if ('far' in s) t.push(`ratio ${d(s.far)}`); if ('cover' in s) t.push(`coverage ${d(s.cover * 100)} %`); if ('setback' in s) t.push(s.setback ? `setback ${d(s.setback)} m` : 'no setback'); if ('maxH' in s) t.push(s.maxH ? `height limit ${d(s.maxH)} m` : 'no height limit'); if (s.ring) t.push('a new outline'); if ('name' in s) t.push('renamed'); return t.join(', ') || 'changed';
+}
 function say(o, view) {
   const nm = (id) => { const r = (view.source || view.roads).find((q) => q.id === id); return r?.name || (r ? CLASSES[r.cls].label : 'Street'); };
-  const all = (ids) => { const l = [...new Set(ids.map(nm))]; return l.length > 2 ? `${l[0]} and ${l.length - 1} more streets` : l.join(' and '); }; // every street it changes, not only the first
+  const all = (ids) => { const l = [...new Set(ids.map(nm))]; if (l.length > 2) return `${l[0]} and ${l.length - 1} more streets`; const P = view.source?.filter((r) => ids.includes(r.id)) || []; return `${l.join(' and ')}${l.length === 1 && P.length && P.every((r) => r.half && !mateOf(r, P)) ? wayText(P, true).replace('towards', 'the side to') : ''}`; }; // every street it changes, not only the first
   switch (o.op) {
-    case 'set_street': { const s = o.set, who = all(o.ids), t = []; if ('closed' in s) t.push(s.closed ? 'closed to cars' : 'open to cars'); if ('f' in s || 'b' in s) { const r = view.source?.find((q) => q.id === o.ids[0]) || {}, f = s.f ?? r.f ?? 1, b = s.b ?? r.b ?? 1; t.push(`${f + b} lane${f + b === 1 ? '' : 's'}${f && b ? '' : `, one-way${wayText(view.source?.filter((q) => o.ids.includes(q.id)) || [], f > 0)}`}`); } if ('speed' in s) t.push(`${s.speed} km/h`); if ('laneW' in s) t.push(`lanes ${s.laneW} m`); if ('foot' in s) t.push(`footpaths ${s.foot} m`); if ('cycle' in s) t.push(s.cycle ? `cycle tracks ${s.cycle} m` : 'no cycle tracks'); if ('park' in s) t.push(s.park ? 'parking' : 'no parking'); if ('cls' in s) t.push(CLASSES[s.cls].label.toLowerCase()); if ('name' in s) t.push('renamed'); return `${who}: ${t.join(', ')}`; }
+    case 'set_street': {
+      const s = o.set, who = all(o.ids), t = []; if ('closed' in s) t.push(s.closed ? 'closed to cars' : 'open to cars'); 
+      if ('f' in s || 'b' in s) { // each street by itself: two that are made one-way need not go the same way
+        const by = new Map(); for (const id of o.ids) { const r = view.source?.find((q) => q.id === id); if (!r) continue; const k = r.name || id, l = by.get(k); if (l) l.push({ ...r, ...s }); else by.set(k, [{ ...r, ...s }]); }
+        const l = [...by.values()], came = new Set(l.map((P) => (P[0].f && P[0].b && !P[0].half ? `${P[0].f + P[0].b} lanes` : lanesText(P)))); if (came.size > 1 && l.length < 4) return l.map((P) => say({ ...o, ids: P.map((r) => r.id) }, view)).join('. '); t.push(came.size > 1 ? (s.f && s.b ? 'more or fewer lanes' : 'one-way') : [...came][0]);
+      }
+      if ('speed' in s) t.push(`${s.speed} km/h`); if ('laneW' in s) t.push(`lanes ${s.laneW} m`); if ('foot' in s) t.push(`footpaths ${s.foot} m`); if ('cycle' in s) t.push(s.cycle ? `cycle tracks ${s.cycle} m` : 'no cycle tracks'); if ('park' in s) t.push(s.park ? 'parking' : 'no parking'); if ('cls' in s) t.push(CLASSES[s.cls].label.toLowerCase()); if ('name' in s) t.push('renamed'); return `${who}: ${t.join(', ')}`;
+    }
     case 'add_street': return `${o.name || CLASSES[o.cls].label} added`; case 'remove_street': return 'Street removed';
     case 'set_junction': if (o.main !== undefined) return o.main === null ? 'Give way at the junction by the usual rule' : `${nm(o.main)} is the main road at the junction`; return { signal: 'Signals', priority: 'Give way', allway: 'All give way', roundabout: 'Roundabout' }[o.type] ? `${{ signal: 'Signals', priority: 'Give way', allway: 'All give way', roundabout: 'Roundabout' }[o.type]} at the junction` : o.type === null ? 'Junction back as it was' : 'Signal timing changed';
-    case 'add_plot': return `${USES[o.use].label} plot added`; case 'update_plot': return 'Plot changed'; case 'remove_plot': return 'Plot removed'; case 'remove_building': return 'Building removed'; case 'add_place': return `${o.name} added`; case 'remove_place': return 'Place removed';
+    case 'add_plot': return `${USES[o.use].label} plot added`; case 'update_plot': { const p = view.plots?.find((q) => q.id === o.id); return `${p?.name || 'Plot'}: ${plotSays(o.set, p)}`; } case 'remove_plot': return 'Plot removed'; case 'remove_building': return 'Building removed'; case 'add_place': return `${o.name} added`; case 'remove_place': return 'Place removed';
   }
   return '';
 }
 
 /** The plan as it stands in one option: the map, the corrections kept under Today, then that option's own steps. */
 export function resolve(project, id = project.active) {
-  const b = project.base, o = optionOf(project, id), v = { roads: b.roads.map((r) => ({ ...r })), walks: b.walks, buildings: b.buildings, areas: b.areas, places: b.places, rails: b.rails || [], signals: b.signals, signs: b.signs || [], turns: b.turns || [], control: {}, seen: {}, set: new Set(), plots: [], left: project.settings.left, phasing: project.settings.phasing, box: b.box, origin: b.origin, outline: b.outline || null, touched: new Set(), fixed: new Set() }, fixes = optionOf(project, 'today')?.ops || [];
+  const b = project.base, o = optionOf(project, id), T = twins(b.roads), v = { roads: b.roads.map((r) => (T.has(r.id) ? { ...r, half: T.get(r.id) } : { ...r })), walks: b.walks, buildings: b.buildings, areas: b.areas, places: b.places, rails: b.rails || [], signals: b.signals, signs: b.signs || [], turns: b.turns || [], control: {}, seen: {}, set: new Set(), plots: [], left: project.settings.left, phasing: project.settings.phasing, box: b.box, origin: b.origin, outline: b.outline || null, touched: new Set(), fixed: new Set() }, fixes = optionOf(project, 'today')?.ops || [];
   for (const [at, c] of Object.entries(project.counts || {})) if (c.green || c.phasing) v.seen[at] = { ...(c.green ? { type: 'signal', green: c.green } : {}), ...(c.phasing ? { phasing: c.phasing } : {}) }; // signal times seen on the street hold in every option until one changes them
   for (const at in v.seen) v.control[at] = { ...v.seen[at] };
   const rebase = () => { // from here on the corrected map is what there is: a junction goes back to it, and only what an option does is marked as changed

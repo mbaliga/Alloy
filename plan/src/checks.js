@@ -11,22 +11,34 @@ function sundered(net, was) {
   if (!was.links.some((l) => l.loop)) return []; const tied = (n, l) => l.into || l.outOf || (l.twin >= 0 && (n.links[l.twin].into || n.links[l.twin].outOf)), on = (l, road) => l.road === road || l.alias?.includes(road);
   return net.links.filter((l) => { if (l.len <= 20 || tied(net, l)) return false; const m = along(l.pts, l.cum, l.len / 2); return was.links.some((q) => [l.road, ...(l.alias || [])].some((r) => on(q, r)) && nearest(q.pts, m.x, m.y).d < 2 && tied(was, q)); }).map((l) => l.road);
 }
-/** Width between the buildings on either side of a street, measured across it every 12 m; the tightest 10th percentile. */
-export function streetRoom(road, grid) {
-  const c = cumLength(road.pts), L = c[c.length - 1], w = []; for (let s = Math.min(8, L / 2); s < L; s += 12) {
-    const p = along(road.pts, c, s); let a = 40, b = 40;
-    for (const r of grid.near(p.x, p.y, 40)) for (let i = 0; i < r.length; i++) { const u = r[i], v = r[(i + 1) % r.length], h = cross([p.x, p.y], [p.x - p.uy * 40, p.y + p.ux * 40], u, v), k = cross([p.x, p.y], [p.x + p.uy * 40, p.y - p.ux * 40], u, v); if (h) a = Math.min(a, h[0] * 40); if (k) b = Math.min(b, k[0] * 40); }
-    if (a < 40 && b < 40) w.push(a + b);
+/** What runs along a street at its edge. Each half of a divided road has it on the outer side only. */
+const beside = (r) => (r.foot ?? 1.5) + (r.cycle || 0) + (r.park || 0);
+export const needsWidth = (r) => (r.f + r.b) * r.laneW + (r.half ? 1 : 2) * beside(r);
+/** From the line of a street to its outer edge. */
+export const edgeOf = (r) => ((r.f + r.b) * r.laneW) / 2 + beside(r);
+/**
+ * Width between the buildings on either side of a street and what has to fit there, measured across it every 12 m: where it is tightest, by the
+ * 10th percentile. others: the other side of a divided road (sidesAt), held against the same gap where no building stands in between.
+ * Returns { room, need, both, apart }, or null with no buildings alongside. apart: metres between the two lines.
+ */
+export function streetGap(road, grid, others = []) {
+  const c = cumLength(road.pts), L = c[c.length - 1], own = needsWidth(road), w = [], mates = others.map((r) => ({ r, c: cumLength(r.pts) })); for (let s = Math.min(8, L / 2); s < L; s += 12) {
+    const p = along(road.pts, c, s), at = mates.map(({ r, c: cr }) => { const h = nearest(r.pts, p.x, p.y), dx = h.x - p.x, dy = h.y - p.y, q = along(r.pts, cr, h.s); return Math.abs(dx * p.ux + dy * p.uy) > 12 || Math.abs(q.ux * p.ux + q.uy * p.uy) < 0.7 ? null : { r, o: dy * p.ux - dx * p.uy }; }).filter(Boolean).sort((x, y) => Math.abs(x.o) - Math.abs(y.o))[0] || null;
+    const A = 40 + Math.max(0, at?.o || 0), B = 40 + Math.max(0, -(at?.o || 0)); let a = A, b = B;
+    for (const r of grid.near(p.x, p.y, Math.max(A, B))) for (let i = 0; i < r.length; i++) { const u = r[i], v = r[(i + 1) % r.length], h = cross([p.x, p.y], [p.x - p.uy * A, p.y + p.ux * A], u, v), k = cross([p.x, p.y], [p.x + p.uy * B, p.y - p.ux * B], u, v); if (h) a = Math.min(a, h[0] * A); if (k) b = Math.min(b, k[0] * B); }
+    if (a < A && b < B) { const both = !!at && (at.o > 0 ? at.o < a : -at.o < b); w.push({ room: a + b, need: own + (both ? needsWidth(at.r) : 0), both, apart: both ? Math.abs(at.o) : 0 }); }
   }
-  if (!w.length) return null; w.sort((x, y) => x - y); return w[Math.floor(w.length * 0.1)];
+  if (!w.length) return null; w.sort((x, y) => x.room - x.need - (y.room - y.need)); return w[Math.floor(w.length * 0.1)];
 }
-export const needsWidth = (r) => (r.f + r.b) * r.laneW + 2 * (r.foot ?? 1.5) + 2 * (r.cycle || 0) + (r.park || 0) * 2;
+/** The other side of a divided road, as it is in this view. */
+export const sidesAt = (view, r) => (r.half?.of || []).map((id) => view.source.find((q) => q.id === id)).filter((q) => q && !q.bridge && !q.tunnel);
+export const streetRoom = (road, grid) => streetGap(road, grid)?.room ?? null;
 const REACH = 5, FRONT = 3.5, served = (r) => !r.closed && !r.bridge && !r.tunnel && r.cls !== 'motorway';
 /** Metres of a plot's side that lie along one open street, the longest there is; 0 when no street is within reach of its edge. A corner that only points at a street has next to none. */
 export function frontage(ring, roads) {
   let best = 0; const B = bounds(ring), out = [...ring, ring[0]];
   for (const r of roads) {
-    if (!served(r)) continue; const edge = needsWidth(r) / 2, C = bounds(r.pts); if (C[0] - B[2] > edge + REACH || B[0] - C[2] > edge + REACH || C[1] - B[3] > edge + REACH || B[1] - C[3] > edge + REACH) continue;
+    if (!served(r)) continue; const edge = edgeOf(r), C = bounds(r.pts); if (C[0] - B[2] > edge + REACH || B[0] - C[2] > edge + REACH || C[1] - B[3] > edge + REACH || B[1] - C[3] > edge + REACH) continue;
     const d = apart(ring, r.pts).d; if (d > edge + REACH) continue; const lim = Math.max(edge, d) + 1.5, at = []; // the side nearest to the street, and what runs within 1.5 m of as near
     for (let i = 1; i < out.length; i++) { const L = hyp(out[i - 1], out[i]), n = Math.max(1, Math.ceil(L / 0.5)); for (let k = 0; k <= n; k++) { const h = nearest(r.pts, out[i - 1][0] + ((out[i][0] - out[i - 1][0]) * k) / n, out[i - 1][1] + ((out[i][1] - out[i - 1][1]) * k) / n); if (h.d <= lim) at.push(h.s); } }
     at.sort((a, b) => a - b); let from = at[0]; at.forEach((s, i) => { if (i && s - at[i - 1] > 2) from = s; best = Math.max(best, s - from); }); if (!best && at.length) best = 0.1;
@@ -34,7 +46,7 @@ export function frontage(ring, roads) {
   return best;
 }
 /** Metres from a plot's or a building's edge to that of the nearest street it could be reached from. */
-const toStreet = (ring, roads) => roads.reduce((m, r) => (served(r) ? Math.min(m, apart(ring, r.pts).d - needsWidth(r) / 2) : m), Infinity);
+const toStreet = (ring, roads) => roads.reduce((m, r) => (served(r) ? Math.min(m, apart(ring, r.pts).d - edgeOf(r)) : m), Infinity);
 /** The building of today that most of a plot takes the place of. The map does not show the land that goes with a building, so its way in is the plot's too. */
 const stoodAt = (ring, buildings) => { const A = Math.abs(area(ring)), B = bounds(ring); return buildings.find((b) => { const C = bounds(b.ring); return C[0] < B[2] && B[0] < C[2] && C[1] < B[3] && B[1] < C[3] && overlap(ring, b.ring) > A / 2; }); };
 export function buildingGrid(view) { const g = new Grid(60); for (const b of view.buildings) g.add(b.ring, bounds(b.ring)); return g; }
@@ -46,8 +58,8 @@ export function runChecks(view, net, facts, base = null, walk = walkReport(view,
   add('reach', 'Every street can be driven to', cut.length ? 'fail' : 'ok', cut.length ? `${cut.length} cut off` : 'all reached', 'Streets that could be driven to and from the rest of the district today and no longer can. Streets that are already loose ends on the map are left out.', cut);
   // 2. new and changed streets fit between the buildings
   const g = buildingGrid(view), tight = []; let seen = 0, same = 0, open = false; // one that is no wider than today takes nothing from the buildings, even where the map has it too wide already
-  for (const r of view.source) { if (!view.touched.has(r.id) || r.closed || r.bridge) continue; open = true; const need = needsWidth(r), was = base?.view?.source.find((q) => q.id === r.id); if (was && need <= needsWidth(was) + 0.01) { same++; continue; } const room = streetRoom(r, g); if (room == null) continue; seen++; if (need > room + 0.2) tight.push([r.id, need, room]); }
-  if (open) add('fit', 'Changed streets fit between buildings', tight.length ? 'fail' : seen || same ? 'ok' : 'none', tight.length ? `${tight.length} too wide, worst by ${Math.max(...tight.map((t) => t[1] - t[2])).toFixed(1)} m` : seen ? `${seen} checked` : same ? 'none is wider than today' : 'no buildings alongside', 'Lanes, footpaths (1.5 m each side if not set), cycle tracks and parking, against the gap between buildings on both sides. Only streets that are new or wider than today are judged. Plot boundaries are not on the map, so a street that fits here may still need land.', tight.map((t) => t[0]));
+  for (const r of view.source) { if (!view.touched.has(r.id) || r.closed || r.bridge) continue; open = true; const mate = sidesAt(view, r), old = (q) => base?.view?.source.find((x) => x.id === q.id), was = old(r), wide = (q) => needsWidth(q) + (mate.length ? needsWidth(q === was ? old(mate[0]) || mate[0] : mate[0]) : 0); if (was && wide(r) <= wide(was) + 0.01) { same++; continue; } const at = streetGap(r, g, mate); if (!at) continue; seen++; if (at.need > at.room + 0.2) tight.push([r.id, at.need, at.room]); }
+  if (open) add('fit', 'Changed streets fit between buildings', tight.length ? 'fail' : seen || same ? 'ok' : 'none', tight.length ? `${tight.length} too wide, worst by ${Math.max(...tight.map((t) => t[1] - t[2])).toFixed(1)} m` : seen ? `${seen} checked` : same ? 'none is wider than today' : 'no buildings alongside', 'Lanes, footpaths (1.5 m each side if not set), cycle tracks and parking, against the gap between buildings on both sides. The two sides of a divided road are held against it together, without the strip between them. Only streets that are new or wider than today are judged. Plot boundaries are not on the map, so a street that fits here may still need land.', tight.map((t) => t[0]));
   // 3. buildings in the way of a new street
   const hit = new Set(); for (const r of view.source) if (r.added && !r.bridge) for (let i = 1; i < r.pts.length; i++) { const a = r.pts[i - 1], b = r.pts[i]; for (const q of view.buildings) { if (hit.has(q.id)) continue; for (let k = 0; k < q.ring.length; k++) if (cross(a, b, q.ring[k], q.ring[(k + 1) % q.ring.length])) { hit.add(q.id); break; } } }
   if (view.source.some((r) => r.added)) add('clear', 'New streets are clear of buildings', hit.size ? 'fail' : 'ok', hit.size ? `${hit.size} in the way` : 'clear', 'Buildings the centre line of a new street runs through.', [...hit]);

@@ -1,0 +1,72 @@
+// A divided road is drawn as two one-way lines, one for each direction. To the person who speaks of it that is one street: in the prompt, on the card, in the checks, in the list and in what a model is told.
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { openPage } from './standin.mjs'; import { degree } from '../src/geo.js'; import { readOsm } from '../src/osm.js'; import { newProject, applyOps, resolve } from '../src/doc.js'; import { setUp, carries, streetMean, driveKey } from '../src/study.js'; import { runChecks, needsWidth, streetGap, sidesAt, buildingGrid } from '../src/checks.js'; import { readByRules, reply, planState, planPrompt } from '../src/ask.js'; import { twins, inLine, goesOne, oneWay, twoWay } from '../src/street.js'; import { findable } from '../src/find.js'; import { sidesOf } from '../src/place.js';
+const at = [12.935, 77.62], d = degree(at[0]);
+/** A town on a divided Ring Road, 15 m between its two lines, with buildings 16 m from the middle; joined: the two sides run together into one line at the east end. lanes: of each side. */
+function town({ lanes = ['3', '3'], name = 'Ring Road', joined = false, parts = false, service = false } = {}) {
+  let id = 0; const el = [], N = (x, y) => { el.push({ type: 'node', id: ++id, lat: at[0] + y / d.y, lon: at[1] + x / d.x }); return id; }, W = (nodes, tags) => el.push({ type: 'way', id: ++id, nodes, tags }), X = [-600, -200, 200, 600], A = X.map((x) => N(x, 7.5)), B = X.map((x) => N(x, -7.5)), T = (k) => ({ highway: 'primary', ...(name ? { name } : {}), oneway: 'yes', lanes: lanes[k] });
+  if (joined) { const m = N(640, 0), e = N(900, 0); A.push(m); B.push(m); W([m, e], { highway: 'primary', name, lanes: '4' }); } const back = [...B].reverse(); if (parts) { W(A.slice(0, 2), T(0)); W(A.slice(1), T(0)); } else W(A, T(0)); W(back, T(1)); if (service) W(X.map((x) => N(x, 22)), { ...T(0), lanes: '1' });
+  for (const i of [1, 2]) W([N(X[i], 400), A[i], B[i], N(X[i], -400)], { highway: 'residential', name: `Cross ${i}` }); W([N(-200, 200), N(200, 200)], { highway: 'residential', name: 'Low Street' });
+  if (!service) for (let x = -580; x < 580; x += 30) for (const s of [1, -1]) { if (Math.abs(Math.abs(x + 10) - 200) < 30) continue; const y = s > 0 ? 16 : -28, q = [[x, y], [x + 20, y], [x + 20, y + 12], [x, y + 12]].map((p) => N(...p)); W([...q, q[0]], { building: 'yes' }); }
+  return { elements: el };
+}
+const plan = (o) => newProject(readOsm(town(o), { name: 'R', box: [at[0] - 380 / d.y, at[1] - 580 / d.x, at[0] + 380 / d.y, at[1] + (o?.joined ? 880 : 580) / d.x] })), seen = (p) => { const D = setUp(p); return { ...D.view, net: D.net, level: 1 }; }, road = (p, n = 'Ring Road') => resolve(p).source.filter((r) => r.name === n), goes = (p, n) => road(p, n).map((r) => `${r.f}|${r.b}`).join(' ');
+function say(p, text, sel = null) { const r = readByRules(text, seen(p), sel); if (r.no) { assert.deepEqual(r.ops, []); return { no: r.no, p }; } const a = applyOps(p, r.ops, { whole: true }); assert.deepEqual(a.errors, [], text); return { p: a.project, goes: goes(a.project), said: reply(r, a.log.filter((t) => !/ started$/.test(t))) }; }
+const P = plan();
+
+test('the two lines of a divided road are found as its two sides, and nothing else is', () => {
+  const T = twins(P.base.roads), [a, b] = road(P); assert.deepEqual([T.get(a.id).of, T.get(b.id).of], [[b.id], [a.id]]); assert.equal(T.size, 2); assert.equal(twins(P.base.roads), T, 'worked out once for a map'); assert.equal(twins(plan({ name: '' }).base.roads).size, 2, 'a main road with no name as well');
+  const far = P.base.roads.map((r) => (r.id === b.id ? { ...r, pts: r.pts.map(([x, y]) => [x, y - 60]) } : r)); assert.equal(twins(far).size, 0, 'two one-way streets with a block between them are two streets');
+});
+const WORDS = [
+  ['narrow Ring Road to 4 lanes', '2|0 2|0', 'Ring Road: 4 lanes, 2 each way'], ['make Ring Road 8 lanes', '4|0 4|0', 'Ring Road: 8 lanes, 4 each way'], ['make Ring Road 5 lanes', '3|0 2|0', 'Ring Road: 5 lanes, 3 one way and 2 the other'], ['Ring Road 2 lanes each way', '2|0 2|0', 'Ring Road: 4 lanes, 2 each way'],
+  ['add a lane to Ring Road', '4|0 3|0', 'Ring Road: 7 lanes, 4 one way and 3 the other'], ['remove 2 lanes from Ring Road', '2|0 2|0', 'Ring Road: 4 lanes, 2 each way'], ['add a lane each way on Ring Road', '4|0 4|0', 'Ring Road: 8 lanes, 4 each way'],
+  ['make Ring Road one way', '3|0 0|3', 'Ring Road: 6 lanes, one-way, towards the east'], ['make Ring Road one way to the west', '0|3 3|0', 'Ring Road: one-way, towards the west'], ['close Ring Road', '3|0 3|0', 'Ring Road: closed to cars'],
+];
+for (const [text, want, said] of WORDS) test(`“${text}” is about both sides together`, () => { const r = say(P, text); assert.equal(r.goes, want); assert.equal(r.said, said); });
+test('what a divided road is already, and what it cannot do, is said and not done', () => {
+  for (const [text, why] of [['make Ring Road 6 lanes', /that many lanes already/], ['make Ring Road two way', /goes both ways already, with a side for each/], ['reverse Ring Road', /a side for each direction/], ['make Ring Road 1 lane', /takes two lanes/], ['remove 5 lanes from Ring Road', /lanes to give up/], ['widen Ring Road to 20 m', /already 24 m wide/]]) assert.match(say(P, text).no, why, text);
+});
+test('a width is that of both sides, and each takes half of what it gains or loses', () => {
+  const w = (p) => road(p).reduce((a, r) => a + needsWidth(r), 0); assert.equal(w(P), 24, 'footpaths are counted once, at the outer edges'); for (const [text, m] of [['widen Ring Road to 30 m', 30], ['narrow Ring Road to 20 m', 20], ['widen Ring Road by 4 m', 28]]) { const r = say(P, text); assert.ok(Math.abs(w(r.p) - m) < 0.21, `${text}: ${w(r.p)}`); assert.match(r.said, new RegExp(`${m} m wide over both sides, 3 lanes each way`)); }
+  const two = say(P, 'add cycle tracks on Ring Road').p; assert.equal(w(two), 28, 'a cycle track on each side of the road, not four');
+});
+test('one side turned round comes back to its own way, and the road is still one street meanwhile', () => {
+  const p = say(P, 'make Ring Road one way').p; assert.equal(goesOne(road(p)), 1); assert.match(say(p, 'make Ring Road one way').no, /one-way already/); assert.equal(say(p, 'make Ring Road 4 lanes').goes, '2|0 0|2'); assert.equal(say(p, 'reverse Ring Road').goes, '0|3 3|0'); const back = say(p, 'make Ring Road two way'); assert.equal(back.goes, '3|0 3|0'); assert.equal(back.said, 'Ring Road: 6 lanes, 3 each way');
+  const flow = (q) => { const l = road(q); return streetMean(l, () => 500, carries(l)); }; assert.equal(Math.round(flow(P)), 1000); assert.equal(Math.round(flow(p)), 1000, 'the flow on it is both sides added up either way');
+});
+test('sides that run together at their ends, come in pieces or have unequal lanes are still two sides of one road', () => {
+  const j = plan({ joined: true }), l = road(j), s = inLine(l); assert.deepEqual(l.map((r) => s.get(r.id) * (r.pts.at(-1)[0] > r.pts[0][0] ? 1 : -1)).filter((v, i, a) => v !== a[0]), [], 'all in line with the first'); assert.equal(goes(say(j, 'make Ring Road 6 lanes').p), '3|3 3|0 3|0'); assert.equal(goes(say(j, 'make Ring Road one way to the east').p), '4|0 3|0 0|3');
+  assert.equal(say(plan({ parts: true }), 'make Ring Road 4 lanes').goes, '2|0 2|0 2|0'); const odd = plan({ lanes: ['3', '2'] }); assert.equal(say(odd, 'add a lane to Ring Road').goes, '3|0 3|0'); assert.equal(say(odd, 'remove a lane from Ring Road').goes, '2|0 2|0');
+});
+test('with more than two lines side by side nobody can tell what “4 lanes” means, so it is asked', () => { const p = plan({ service: true }); assert.match(say(p, 'make Ring Road 4 lanes').no, /more than two lines side by side/); assert.ok(say(p, 'close Ring Road').p.options.length > 1); });
+test('with one side tapped, “this street” is both sides and “this side” is the one', () => {
+  const [a, b] = road(P), sel = { kind: 'street', ids: [b.id], name: 'Ring Road' }; assert.equal(say(P, '4 lanes', sel).goes, '2|0 2|0'); const one = say(P, 'make this side 2 lanes', sel); assert.equal(one.goes, '3|0 2|0'); assert.equal(one.said, 'Ring Road, the side to the west: 2 lanes'); assert.deepEqual(road(say(P, 'close this street', sel).p).map((r) => !!r.closed), [true, true]); assert.deepEqual(road(say(P, 'close this side', sel).p).map((r) => !!r.closed), [false, true]);
+  assert.match(say(P, 'widen the left side', sel).no, /Tap the side you mean/); assert.match(say(P, 'close this side').no, /Tap the side/); const cut = plan({ parts: true }), l = road(cut); assert.match(say(cut, '4 lanes', { kind: 'street', ids: [l.find((r) => r.pts.length === 2).id] }).no, /much longer piece here/); assert.equal(a.half.of[0], b.id);
+});
+test('both sides are held against the gap between the buildings', () => {
+  const fit = (p) => { const D = setUp(p); return runChecks(D.view, D.net, D.facts, setUp(p, 'today'), undefined, D.demand).find((c) => c.id === 'fit'); }, wide = fit(say(P, 'make Ring Road 5 lanes each way').p); assert.equal(wide.status, 'fail'); assert.match(wide.value, /^2 too wide, worst by 6\.0 m/); assert.equal(fit(say(P, 'widen Ring Road to 30 m').p).status, 'ok'); assert.match(fit(say(P, 'narrow Ring Road to 4 lanes').p).value, /none is wider/);
+  const v = resolve(P), [a] = road(P), g = streetGap(a, buildingGrid(v), sidesAt(v, a)); assert.equal(g.both, true); assert.ok(Math.abs(g.room - 32) < 0.1); assert.equal(g.need, 24); const between = { ...v, buildings: [...v.buildings, ...Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, ring: [[-600 + i * 30, -3], [-572 + i * 30, -3], [-572 + i * 30, 3], [-600 + i * 30, 3]] }))] }; assert.equal(streetGap(a, buildingGrid(between), sidesAt(between, a)).both, false, 'a row of buildings in the middle keeps them apart');
+});
+test('a model is told that it is one road, what it has in all and how to change it', () => {
+  const D = setUp(P, 'today'), s = planState(P, D.view, D.net, null, null).streets.find((q) => q.name === 'Ring Road'), [a, b] = road(P); assert.deepEqual(s.lanes, [3, 3]); assert.deepEqual(s.divided, { one_side: [a.id], other_side: [b.id] }); assert.ok(Math.abs(s.m - 1160) < 15, `${s.m} m, its length once`); assert.match(planPrompt(), /"divided"[^.]*one street/); assert.match(planPrompt(), /4 lanes is f 2 on the ids of each side/);
+  const log = (set) => applyOps(P, [{ op: 'set_street', ids: [a.id, b.id], set }], { by: 'ai' }).log.at(-1); assert.equal(log({ f: 4 }), 'Ring Road: 8 lanes, 4 each way', 'what was really done is what is said');
+});
+test('the list gives its length once, a plot goes on its outer side, and a footpath stops no driver', () => {
+  const D = setUp(P, 'today'), [a, b] = road(P); assert.match(findable(D).find((e) => e.group === 'Street' && e.name === 'Ring Road').note, /, 116\d m,/); assert.deepEqual([sidesOf(a, D.view.source), sidesOf(b, D.view.source)].map((l) => l.map((s) => s.name)), [['north'], ['south']]); assert.equal(sidesOf(D.view.source.find((r) => r.name === 'Low Street'), D.view.source).length, 2);
+  const o = applyOps(P, [{ op: 'add_option' }]).project, key = (p) => driveKey(p, setUp(p)); assert.equal(key(applyOps(o, [{ op: 'set_street', ids: [a.id], set: { foot: 3 } }]).project), key(o)); assert.notEqual(key(applyOps(o, [{ op: 'set_street', ids: [a.id], set: { f: 2 } }]).project), key(o));
+  assert.deepEqual(oneWay([a, b], true).map((q) => q.ids), [[b.id]], 'only the side that is turned round is changed'); assert.deepEqual(twoWay([a, { ...b, f: 0, b: 3 }]), [{ op: 'set_street', ids: [b.id], set: { f: 3, b: 0 } }]);
+});
+
+const W = await openPage(), { P: page, $, press, wait, until, say: told, drop } = W, S = page.S, lanes = () => page.D.view.source.filter((r) => r.name === 'Ring Road').map((r) => `${r.f}|${r.b}`).join(' '), clear = () => { while (S.undo.length) press('undo'); };
+test('the card of a divided road shows both sides, and its buttons change the side they name', async () => {
+  await drop('ring.json', JSON.stringify(town())); await until(() => S.project.name === 'ring'); await wait(50); const r = page.D.view.source.find((q) => q.name === 'Ring Road'); page.map.on.select({ kind: 'street', ids: [r.id], name: r.name }); const text = () => $('#sb').textContent.replace(/text\{.*?\}/, '');
+  assert.match(text(), /one side of a divided road, towards the east/); assert.match(text(), /This side Both sides/); assert.match(text(), /24\.0 m wide over both sides, 32\.0 m between buildings/); press('scope', { id: 'all' }); assert.match(text(), /, a divided road/); assert.match(text(), /Lanes to the east 3 Lanes to the west 3/); assert.match(text(), /Make one-way/);
+  press('inc', { k: 'b', by: '1' }); assert.equal(lanes(), '3|0 4|0'); assert.match(told(), /^Ring Road, the side to the west: 4 lanes/); clear(); press('oneway'); assert.equal(lanes(), '3|0 0|3'); press('oneway'); assert.equal(lanes(), '0|3 3|0'); press('oneway'); assert.equal(lanes(), '3|0 3|0'); assert.match(text(), /Make one-way/); clear();
+  await page.ask('4 lanes'); assert.equal(lanes(), '2|0 2|0'); assert.equal(told(), 'Ring Road: 4 lanes, 2 each way, in the new Option A Undo'); clear(); press('scope', { id: 'one' });
+});
+test('of two things asked for at once, both are told: what was done first, then what was so already', async () => {
+  const ask = async (t) => { await page.ask(t); const s = told(); if (S.running) press('stopcmp'); page.go('map'); clear(); return s; }; assert.equal(await ask('close Cross 1 and remove parking on Low Street'), 'Cross 1: closed to cars, in the new Option A. Low Street has no parking. Undo'); assert.match(await ask('close Low Street and widen Cross 1 to 12 m'), /^Low Street: closed to cars\. Cross 1: 12 m wide, .*\. These are in the new Option A\. Undo$/);
+  assert.match(await ask('make Low Street one way and 30 km/h'), /^Low Street: 2 lanes, one-way, towards the east, in the new Option A\. The limit on Low Street is 30 km\/h already\./); assert.match(await ask('close Low Street and compare'), /^Low Street: closed to cars, in the new Option A\. Comparing the options\./); assert.match(await ask('make Low Street and Cross 1 one way'), /^Low Street: 2 lanes, one-way, towards the east\. Cross 1: 2 lanes, one-way, towards the south\./);
+  const ops = Array.from({ length: 5 }, () => ({})); assert.equal(reply({ ops }, ['A', 'B', 'C', 'D', 'E'], 'X'), 'A. B. C. And 2 more changes. These are in X.');
+});

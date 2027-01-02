@@ -100,6 +100,20 @@ const PLACE = [
 ];
 export const placeKind = (t) => (PLACE.find(([, f]) => f(t)) || [null])[0];
 
+const SPILL = 45; // metres kept beyond a frame that was worked out, so that a street still has room to queue between its last junction and the edge
+/**
+ * The box a file was asked for, when the file does not say. An answer for a box holds every street and building with a part in it, whole, so its
+ * outermost points lie far outside. But each of them reaches into the box, and that pins its four sides down: the box goes at least as far east
+ * as where the easternmost one begins. A few may have come along with a sign or an outline from further off, so the very last ones do not count.
+ * Returns [west, south, east, north] in degrees, or null where no more than a few streets end outside it, as in a file that is whole by itself.
+ */
+function frameOf(ways, nodes, bb) {
+  const P = projector((bb[1] + bb[3]) / 2, (bb[0] + bb[2]) / 2), B = [], ends = new Map(), use = new Map(); for (const w of ways) { const t = w.tags || {}; if (!t.highway && !(t.building && t.building !== 'no')) continue; const pts = w.nodes.map((id) => nodes.get(id)).filter(Boolean).map((n) => P.to(n.lat, n.lon)); if (!pts.length) continue; B.push(bounds(pts)); if (t.highway && (CLASSES[t.highway] || LINKS[t.highway])) w.nodes.forEach((id, i) => { use.set(id, (use.get(id) || 0) + 1); if (i === 0 || i === w.nodes.length - 1) ends.set(id, nodes.get(id)); }); }
+  const skip = Math.min(5, Math.ceil(B.length / 400)) * (B.length > 40), at = (k, dir) => B.map((b) => b[k]).sort((a, b) => dir * (a - b))[skip], F = [at(2, 1), at(3, 1), at(0, -1), at(1, -1)]; if (F[2] - F[0] < 200 || F[3] - F[1] < 200) return null;
+  let past = 0; for (const [id, n] of ends) if (n && use.get(id) === 1) { const [x, y] = P.to(n.lat, n.lon); if (x < F[0] - 35 || y < F[1] - 35 || x > F[2] + 35 || y > F[3] + 35) past++; } if (past < 8) return null;
+  const O = [...P.to(bb[1], bb[0]), ...P.to(bb[3], bb[2])], [s, w] = P.from(Math.max(O[0], F[0] - SPILL), Math.max(O[1], F[1] - SPILL)), [n, e] = P.from(Math.min(O[2], F[2] + SPILL), Math.min(O[3], F[3] + SPILL)); return [w, s, e, n];
+}
+
 /** Overpass JSON to the base map. `box` = [south, west, north, east] keeps the area to the box that was asked for. */
 export function readOsm(json, { box = null, name = 'Untitled area', sample = false } = {}) {
   if (/timed out|out of memory|runtime error/i.test(json.remark || '')) throw new Error('The map server was too busy to finish. Try again in a minute, or pick a smaller size.'); // it answers 200 all the same, with nothing or only part of the area
@@ -110,7 +124,7 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
   let la0, lo0, bb;
   const roadNodes = []; for (const w of ways.values()) if (w.tags?.highway) for (const id of w.nodes) { const n = nodes.get(id); if (n) roadNodes.push([n.lon, n.lat]); }
   if (!roadNodes.length) throw new Error('This area has no streets in it.');
-  if (box) bb = [box[1], box[0], box[3], box[2]]; else bb = bounds(roadNodes);
+  let frame = null; if (box) bb = [box[1], box[0], box[3], box[2]]; else { bb = bounds(roadNodes); frame = frameOf(ways.values(), nodes, bb); if (frame) bb = frame; }
   lo0 = (bb[0] + bb[2]) / 2; la0 = (bb[1] + bb[3]) / 2;
   const P = projector(la0, lo0), [x0, y0] = P.to(bb[1], bb[0]), [x1, y1] = P.to(bb[3], bb[2]), B = [x0, y0, x1, y1];
   const inside = (p, m = 0) => p[0] >= B[0] - m && p[0] <= B[2] + m && p[1] >= B[1] - m && p[1] <= B[3] + m;
@@ -216,7 +230,7 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
   return {
     name, sample, origin: [la0, lo0], earth: 'wgs84', box: B, roads, walks, buildings, areas, places, rails, signals, signs, turns, left: keepsLeft(la0, lo0),
     source: { from: sample ? 'invented' : 'OpenStreetMap', credit: sample ? '' : ATTRIBUTION, licence: sample ? '' : 'ODbL 1.0', date: json.osm3s?.timestamp_osm_base || '' },
-    quality: { lanes: tot.road ? said.lanes / tot.road : 0, speed: tot.road ? said.speed / tot.road : 0, height: tot.buildings ? said.height / tot.buildings : 0, roadKm: tot.road / 1000, buildings: tot.buildings, turnsUnread: unread, signs: signs.length, signsUnread },
+    quality: { lanes: tot.road ? said.lanes / tot.road : 0, speed: tot.road ? said.speed / tot.road : 0, height: tot.buildings ? said.height / tot.buildings : 0, roadKm: tot.road / 1000, buildings: tot.buildings, turnsUnread: unread, signs: signs.length, signsUnread, ...(frame ? { framed: 1 } : {}) },
   };
 }
 /** Joins the member ways of a multipolygon into closed rings. */
