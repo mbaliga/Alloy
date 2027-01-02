@@ -126,6 +126,7 @@ import { createResultCache, idbStore as idbResultStore, memoryStore as memResult
 import { heldTo, lacks, toolGap } from '../../packages/core/src/kernel-tools.js';
 import { undoLink } from './undo-link.js';
 import { forget, newName, otherDocument } from './new-document.js';
+import { takeStock, gateText } from './change-gate.js';
 import { markOn, spokenName } from './spoken.js';
 import { mountTabStrips } from './tab-strip.js';
 import { plainReply } from './plain-reply.js';
@@ -181,20 +182,22 @@ const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(
 
 // ───────────────────────── project lifecycle ─────────────────────────
 const snaps = createSnapshots(), snapshot = () => snaps.pack(S.project);
-function commit(np, { quiet = false } = {}) { // quiet: a set-up step the app takes by itself (undo-steps.js)
+let byHand = null; // what the design had before changes made in a panel or in the view, until their build has landed (src/change-gate.js)
+function commit(np, { quiet = false, told = false } = {}) { // quiet: a set-up step the app takes by itself (undo-steps.js); told: the request that made it says what it did
   try { syncVents(np, S.result); } catch (e) { console.warn('vents', e); } // the list the heat analysis reads follows the vent features (src/vents.js)
   if (np.features && np.features.some((f) => f.type === 'enclosure')) { prewarmHeat(); prewarmParts(); }
   takeStep(S, { quiet, snapshot, label: () => describeChange(S.project, np), trim: (...l) => snaps.trim(...l) });
   try { refreshFaces(np, S.project); } catch (e) { console.warn('faces', e); } // a step moved, turned or copied by hand is on the face it stands on now
+  if (quiet || told || otherDocument(S.project, np)) byHand = null; else if (!byHand && S.result && !buildGate.isBuilding()) byHand = { was: takeStock(S.project, S.result), stale: !!(S.project.pcb || {}).stale, rid: replyCard && replyCard.id() };
   S.project = keepUnits(np); scheduleRebuild(); renderTop(); renderKState(); // the kernel picker follows the document at once, not when its build lands
 }
 // The per-flag history (project.risk) records analysis runs that really happened, so a design Undo/Redo keeps it: the restored project takes the
 // CURRENT log unless the snapshot has a longer one (Undo of "clear risk history"). Limit: Redo of a clear does not clear again.
 function carryRisk(restored) { const cur = S.project.risk, was = restored.risk; if (cur && !(was && was.next > cur.next)) restored.risk = cur; return restored; }
 function turnTo(p) { if (otherDocument(S.project, p)) S.chat = []; S.project = keepUnits(p); } // back over a New or an Open: the conversation was about the other design
-function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); S.redoL.push(S.undoL.pop()); turnTo(carryRisk(snaps.unpack(S.undo.pop()))); scheduleRebuild(); renderTop(); blip(440); }
+function undo() { if (!S.undo.length) return; byHand = null; S.redo.push(snapshot()); S.redoL.push(S.undoL.pop()); turnTo(carryRisk(snaps.unpack(S.undo.pop()))); scheduleRebuild(); renderTop(); blip(440); }
 const UNDO = { h, S, undo, say: (...a) => say(...a) }; // what an Undo beside a reply needs (undo-link.js)
-function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); S.undoL.push(S.redoL.pop()); turnTo(carryRisk(snaps.unpack(S.redo.pop()))); scheduleRebuild(); renderTop(); blip(520); }
+function redo() { if (!S.redo.length) return; byHand = null; S.undo.push(snapshot()); S.undoL.push(S.redoL.pop()); turnTo(carryRisk(snaps.unpack(S.redo.pop()))); scheduleRebuild(); renderTop(); blip(520); }
 function scheduleRebuild() { if (analyzeUi) analyzeUi.invalidate(true); buildGate.start(); clearTimeout(rebuildT); rebuildT = setTimeout(() => rebuild().catch((e) => { console.error(e); buildGate.done(); }), 30); }
 const meta = () => {
   const B = S.project.bodies || {};
@@ -255,7 +258,13 @@ function applyResult(res) {
   startGuard.done(); // Forge opened and built: this start is a good one
   // an untouched empty project is not 'the project': the next visit starts empty again by itself, and a saved design is not overwritten by a New that was never used
   saveWork(); // the assembly preview meshes are never in the project (assembly.js cache)
-  runCard(false);
+  runCard(false); gateByHand();
+}
+/** After a change by hand: a hole, a vent or a screw it took away, and a case that no longer stands round its board, are said as after a request. */
+function gateByHand() {
+  const b = byHand; byHand = null; if (!b || !S.result || S.result.fatal || S.busy) return;
+  const now = S.project, moved = !b.stale && (now.pcb || {}).stale && /^(?:moved|turned)$/.test(now.pcb.stale.why) ? [{ op: 'move_part' }] : [], g = gateText(b.was, S, { hand: true, ops: moved }), text = [g.lost, g.stale].filter(Boolean).join(' '); if (!text) return;
+  if (!replyCard || replyCard.id() === b.rid || !replyCard.miss(text, replyCard.id())) say(text, h('div', { class: 'log' }, undoLink(UNDO)), { outcome: 'done', wrong: text });
 }
 // Resolves when the build started by the last commit has landed (the OCCT kernel builds in a Worker), so an analysis never reads a stale build.
 const rebuildWaiters = [];
@@ -361,7 +370,7 @@ function renderTop() {
   const ask = $('#ask');
   if (ask) {
     ask.dataset.base = S.start ? START_COPY.placeholder : asm && !enc ? 'Design around this board…' : asm && enc ? 'Tap a part, or refine…' : 'Tap a part, then say what…';
-    ask.dataset.brief = !S.start && asm ? (enc ? 'Say a change…' : 'Design a case…') : ''; // for a line too short for the whole hint (src/ux.js)
+    ask.dataset.brief = S.start || asm && !enc ? 'Design a case…' : asm ? 'Say a change…' : ''; // for a line too short for the whole hint (src/ux.js)
     if (askFocus) askFocus.render(); else ask.placeholder = ask.dataset.base;
   }
   if (ux) ux.refresh();
@@ -1487,7 +1496,6 @@ async function containmentVerdict() {
 function starterHint() {
   const P = S.project, asm = Object.values(P.assets || {}).find((a) => a && a.starter);
   if (!asm || P.features.some((f) => f.type === 'enclosure')) return;
-  const inp = $('#ask'); if (inp) inp.placeholder = 'Describe your enclosure…';
   const chips = h('div', { class: 'chips starter' }, STARTER.prompts.map((t) => h('button', { class: 'chip', type: 'button', onclick: () => sendPrompt(t) }, t)));
   say('Describe the enclosure you want, or tap one', chips, { passive: true });
 }
@@ -1512,6 +1520,7 @@ async function designGuard({ before, lead = '' } = {}) {
     const bad = (x) => x.checks.filter((c) => !c.pass && !advises(c)).map(plainRow);
     // a Sticks-out tip below the surface is said on the card and fixed by its own chip (Make them flush): a looser level or a straight body would not
     // bring it out, so that row does not send the design down the ladder (it stays failing on the scorecard)
+    const tight = (x) => x.checks.some((c) => !c.pass && /^(?:no interference|wall around )/.test(c.label || '')); // more room helps only where plastic is in a part's way
     const FLUSH_ROW = /^(?:Sticks-out tips flush or proud|connectors close enough to the outside to plug in)$/, gate = (x) => ({ ...x, passed: x.checks.every((c) => c.pass || advises(c) || FLUSH_ROW.test(c.label || c.check || '')) });
     const caseNow = () => JSON.stringify(S.project.features.find((f) => f.type === 'enclosure') || null); let mine = caseNow(), left = false; // an undo or another case made while this one was being checked: nothing is stepped down on top of it
     const check = async () => { if (left) return { passed: true, checks: [] }; await rebuildDone(); R = S.result; return R && typeof R.check === 'function' ? gate(await R.check({})) : { passed: true, checks: [] }; };
@@ -1565,7 +1574,8 @@ function dropAssumed(w) {
 /** "Point at a part": open the prompt panel and switch Pick on, so the next tap in the view chooses what the request is about. */
 function startPick() { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }
 // Sending a request, by the box or by a chip: src/ask.js.
-const asker = createAsk({ S, $, h, UNDO, commit, keepUnits, undo, rebuildDone, designGuard, openAnalysis, nextStrip, startPick, usedBodies, modelAsAssembly, agentTools, containmentVerdict, showSheet, pageOf, setIcon, setTip, selFeature, realRefs, axisOf, addNote, blip,
+const commitSaid = (np, how) => commit(np, { ...how, told: true }); // the reply of a request says itself what it took away
+const asker = createAsk({ S, $, h, UNDO, commit: commitSaid, keepUnits, undo, rebuildDone, designGuard, openAnalysis, nextStrip, startPick, usedBodies, modelAsAssembly, agentTools, containmentVerdict, showSheet, pageOf, setIcon, setTip, selFeature, realRefs, axisOf, addNote, blip,
   say: (...a) => say(...a), card: () => replyCard, focus: () => askFocus, sync: () => { chromeEnv.syncPrompt && chromeEnv.syncPrompt(); }, noModel: () => noModel(S.cfg), forget: () => forget(S, askFocus), buildNow: (P) => build(P, wasm),
   ways: { pizero: () => loadExample(), upload: () => chromeEnv.pickFile('start'), box: () => openWizard(), newpi: async () => { await newProject(); if (isEmptyProject(S.project)) asker.send('design a pi zero enclosure'); }, draw: () => setTimeout(() => tools.openMenu('draw'), 0), export: () => setTimeout(() => $('#exp').click(), 0), check: () => showSheet('check') } }); // later: the press that asks for a menu would close it
 const { runLocalPlan, rulesTurn } = asker, sendPrompt = (text = null) => asker.send(text);

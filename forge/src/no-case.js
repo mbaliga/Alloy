@@ -37,7 +37,7 @@ const HERE = /\b(?:here|this (?:spot|point|place|face))\b/, FACTOR = [[/\b(?:twi
  * planNoCase(text, project, { away }) -> { ops: [], say, point } | { rewrite } | null. `text` is lower case and in mm. rewrite: the same wish as the other readers know it. null: theirs.
  * clause: the piece of the sentence this answers, when there is more in it. point: a spot on the body is the next step, so the reply offers Point.
  */
-export function planNoCase(text, P, sizes = null) {
+export function planNoCase(text, P, sizes = null, bodies = []) {
   const made = [...madeBodies(P)]; if (!made.length || quotesIn(text).length || /\b(?:sketch\w*|draw|extrude\w*|revolve\w*|lathe|loft\w*|sweep|subtract|combine|union|merge|intersect|array|align|stack|mirror|hollow|fillet|chamfer|bevel)\b/i.test(text)) return null; // the modelling tools read their own words
   const t = String(text).trim().replace(/[.!?]+$/, ''), box = isBoxLid(P), one = plainBox(P, ''), name = made.length === 1 ? made[0] : box ? 'the box' : made.slice(-1)[0], say = (why, point = false) => ({ ops: [], run: null, say: why, understood: true, refused: true, ...(point ? { point: true } : {}) });
   const imported = P.features.find((f) => f.type === 'import' && f.op !== 'ref' && !f.suppressed), tool = (what, how) => say(`${what}, select it and choose ${how} in the Modify menu.`);
@@ -72,6 +72,10 @@ export function planNoCase(text, P, sizes = null) {
     return { rewrite: axis ? `make it ${S(by * o[{ high: 'height', wide: 'width', long: 'length' }[axis]])} mm ${axis}` : `make it ${S(by * o.length)} x ${S(by * o.width)} x ${S(by * o.height)} mm` };
   }
   // a case needs a board
+  if (!box && !sizesIn(t).length && /\b(?:box|case|enclosure|housing|casing)\b.*\b(?:around|round|for|to hold|that (?:holds|fits)) (?:it|this|that|the \S+|my \S+)$|^(?:put|place|enclose|wrap|house) (?:it|this|that|the \S+) (?:in|into|inside|with) an?\b.*\b(?:box|case|enclosure|housing|casing)$/.test(t)) {
+    const b = (bodies || []).filter((x) => x && x.bbox), d = b.length ? [0, 1, 2].map((k) => Math.max(...b.map((x) => x.bbox.max[k])) - Math.min(...b.map((x) => x.bbox.min[k]))) : null, holds = d && `box ${d.map((v) => Math.ceil(v) + 2).join(' x ')} mm inside`;
+    return say(`Forge designs a case round a board, not round a model.${holds ? ` For a plain box that holds ${name}, choose New project and say "${holds}".` : ''}`);
+  }
   if (/\b(?:design|make|build|create|generate|fit|put)\b.*\b(?:enclosure|case|housing)\b/.test(t) && !/\b(?:the|my|this) (?:enclosure|case|housing)\b/.test(t) && !sizesIn(t).length) return say(box ? 'This is a case already: a plain box and lid. Say what to change, like "make it 80 mm long" or "3 mm walls". For a case round a board file, use New project.' : 'Forge designs a case round a board. Import the board first (Import, PCB assembly), then say "design an enclosure".');
   // bigger, by how much
   const grow = /^(?:(?:make|get)\s+(?:it|this|that|the \S+|everything)\s+)?(?:a (?:bit|little)\s+|much\s+)?(bigger|larger|smaller)$/.exec(t); if (grow) return imported ? tool(`To make ${name} ${grow[1]}`, 'Scale') : say(`How much ${grow[1]}? Say a size, like "${grow[1] === 'smaller' ? '5 mm narrower' : '5 mm wider'}" or "make it 80 x 50 x 30 mm".`);

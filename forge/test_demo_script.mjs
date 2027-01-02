@@ -161,7 +161,7 @@ const headlineOf = (d) => { const s3 = d.slice(d.indexOf('\n3. '), d.indexOf('\n
 const whole = (phrase, t) => new RegExp('^' + phraseRegex(phrase).source + '\\.?$', 'i').test(t);
 
 test('step 3 and step 7 words: the headline is the one sentence, DETAILS says the recess, the wall rows follow the script', () => {
-  const H = headlineOf(doc), D = wholeWrapOf(doc), card = 'Wrapped 4 parts. Every port is reachable.'; assert.ok(whole(H, card)); assert.ok(!whole(H, card + ' Inside the outer face.'), 'a further sentence on the card is caught');
+  const H = headlineOf(doc), D = wholeWrapOf(doc), card = 'Wrapped 4 parts. Every port opens.'; assert.ok(whole(H, card)); assert.ok(!whole(H, card + ' Inside the outer face.'), 'a further sentence on the card is caught');
   // r19 Q9: a tip 1.9 mm in is not said to stick out; the card says it is reachable, how deep and why (the app's sentence on the generated file)
   const app = 'Wrapped 4 parts, the usb c receptacle with a very long manufacturer part name reachable through an opening, 1.9 mm below the surface (the board ends 2.6 mm short of the face); 45.2 x 13.0 x 31.6 mm against the old case 52.0 x 16.0 x 32.0; say organic or slimmer to change.';
   assert.ok(whole(D, app));

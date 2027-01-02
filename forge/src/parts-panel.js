@@ -10,7 +10,7 @@ import { TAGS, setTag, setTagMany } from '../../packages/core/src/pcb-tags.js';
 import { ASM_WORDS, roleLabel } from '../../packages/core/src/labels.js';
 import { baseName, groupsOf, assemblyFromMeshes, previewCache, orientOf, orientBox } from '../../packages/core/src/assembly.js';
 import { isLayer } from '../../packages/core/src/device.js';
-import { live, offOf, rotOf, partBox, splitCheck } from '../../packages/core/src/part-ops.js';
+import { live, offOf, onBoard, rotOf, partBox, splitCheck } from '../../packages/core/src/part-ops.js';
 import { partSelection } from './part-words.js';
 import { icon } from './icons.js';
 import { keyLabel } from './shortcuts.js';
@@ -118,12 +118,13 @@ export function attachPartGizmo(ctx) {
   if (p.hidden) return { why: `Hidden: show it to ${verb}`, act: { label: 'Show', run: () => toggleHidden(h, id, i) } };
   const kept = rotate && ((S.project.pcb && S.project.pcb.keep) || []).some((k) => k.source === id && k.pi === i);
   if (kept) return { why: 'Kept in the design: it can be moved, not rotated' };
+  const riders = onBoard(a, i).map((k) => [k, offOf(a.parts[k]).slice()]); if (rotate && riders.length) return { why: 'The parts sit on the board, so it is moved, not turned' };
   const M = orientOf(a), ob = orientBox(p.bbox, M), off0 = offOf(p).slice(), rot0 = rotOf(p).slice();
   const c0 = [0, 1, 2].map((k) => (ob.min[k] + ob.max[k]) / 2 + off0[k]); // the part's own middle (the pivot), where it is now
   const snap = ctx.snapOpts ? ctx.snapOpts() : null;
   if (!rotate) {
     view.attachGizmo(c0, [0, 0, 0], 'translate', snap, {
-      change: (v) => view.setPartOffset(id, i, off0.map((o, k) => o + v.pos[k] - c0[k])),
+      change: (v) => { for (const [n, o0] of [[i, off0], ...riders]) view.setPartOffset(id, n, o0.map((o, k) => o + v.pos[k] - c0[k])); }, // what sits on the board goes with it
       end: (v) => { const o = off0.map((x, k) => r3(x + v.pos[k] - c0[k])); if (!run(h, [{ op: 'move_part', asset: id, part: i, x: o[0], y: o[1], z: o[2] }])) { h.syncAssemblies && h.syncAssemblies(); h.updateGizmo && h.updateGizmo(); } },
     });
   } else {

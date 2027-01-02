@@ -23,10 +23,11 @@ import { FACE_AXES, textExtent, cleanText } from '../../packages/core/src/stroke
 import { faceWordIn, frameOfProject, sideOf, moveIn } from '../../packages/core/src/sides.js';
 import { fieldValue } from '../../packages/core/src/expr.js';
 import { localPlan } from './local-prompt.js';
-import { planMeaning } from './meaning-words.js'; // E7
+import { planMeaning, letterSize } from './meaning-words.js'; // E7
 import { portCutouts } from '../../packages/core/src/assembly-design.js';
 import { readWall, heldText } from './case-words.js';
 import { caseFaces } from '../../packages/core/src/on-face.js';
+import { onBoard } from '../../packages/core/src/part-ops.js';
 import { materialUnder } from '../../packages/core/src/material-under.js';
 import { headDepth, headCone } from '../../packages/core/src/hole-types.js';
 import { topBody } from '../../packages/core/src/meaning-types.js';
@@ -253,8 +254,8 @@ function resizeNear(t, q, x) {
   for (const k of Object.keys(set)) if (+set[k] === num(x[k]) && !to) delete set[k];
   if (!ops.length && !Object.keys(set).length) return nothing(`the ${type === 'standoff' ? 'boss' : 'hole'} is already ${type === 'hole' || type === 'standoff' ? `${S2(now('d'))} mm` : `${x.w || x.length} by ${x.h || x.width} mm`}.`);
   if (Object.keys(set).length) ops.push({ op: 'update_feature', id: x.id, set });
-  const size = Object.entries(set).map(([k, v]) => `${k} ${v}`).join(', '), one = Object.keys(set).length === 1 && set.d != null && !to;
-  return withSpare(plan(ops, one ? `${type === 'standoff' ? 'Boss' : 'Hole'} diameter ${S2(now('d'))} -> ${set.d} mm.` : `${to ? `Made it ${HKIND[type]}${size ? ': ' : '.'}` : 'Resized: '}${size}${size ? ' mm.' : ''}`), spare(q.left, used, q.screw ? null : /^it$/));
+  const SAY = { d: 'diameter', w: 'width', h: 'height' }, size = Object.entries(set).map(([k, v]) => `${SAY[k] || k} ${type === 'standoff' && k === 'h' ? S2(v - 0.4) : v} mm`).join(', '), one = Object.keys(set).length === 1 && set.d != null && !to;
+  return withSpare(plan(ops, one ? `${type === 'standoff' ? 'Boss' : 'Hole'} diameter ${S2(now('d'))} -> ${set.d} mm.` : `${to ? `Made it ${HKIND[type]}${size ? ': ' : '.'}` : 'Resized: '}${size}${size ? '.' : ''}`), spare(q.left, used, q.screw ? null : /^it$/));
 }
 
 // ───────────────────────── geometry of a row of vents, found by search so the rotation matches the kernels' (X, then Y, then Z) convention
@@ -329,7 +330,7 @@ function onceHere(project, f, feat, say, index = null) {
   const same = (x) => Object.entries(feat).every(([k, v]) => (Array.isArray(v) ? v.map(String).join() === (x[k] || []).map(String).join() : String(v) === String(x[k])));
   if (old.some(same)) return nothing(`${feat.name.split(' (')[0].toLowerCase()} is already there, exactly like that. Ask for a different size (for example "by 3 mm").`);
   const ops = [...old.map((x) => ({ op: 'remove_feature', id: x.id })), { op: 'add_feature', feature: feat, ...(index != null ? { index: index - old.filter((x) => project.features.indexOf(x) < index).length } : {}) }];
-  return plan(ops, old.length ? `${say} (It replaces the earlier "${old[0].name}" at this spot, so nothing is stacked.)` : say);
+  return plan(ops, old.length ? `${say} It replaces the earlier "${old[0].name}" at this spot, so nothing is stacked.` : say);
 }
 
 /**
@@ -464,9 +465,9 @@ function partVerbs(t, raw, f, project, label, comp, open) {
   if (/\b(delete|remove|get rid of)\b/.test(t) && (/\bdelete\b/.test(t) || own) && !OPENING.test(t) && !ROOM.test(t) && !VENTY.test(t))
     return plan([{ op: 'delete_part', ...base }], `Deleting "${nm}" from the assembly (Undo brings it back).${comp ? ' The case is not redesigned by this: say "redesign the enclosure" if it should follow.' : ''}`);
   if (/\b(move|nudge|shift|slide|push)\b/.test(t) && own && !OPENING.test(t) && !ROOM.test(t)) {
-    const d = moveIn(t, 'case'), amt = amountIn(maskNames(t, []).text), step = amt ? amt.mm : 1;
+    const d = moveIn(t, 'case'), amt = amountIn(maskNames(t, []).text), step = amt ? amt.mm : 1, on = onBoard(a, f.i).length;
     if (!d) return plan([], `Which way should ${label} move? Tap a direction.`, { nochange: true, choices: ['up', 'down', 'left', 'right', 'forward', 'back'].map((w) => ({ label: w, text: `move this part ${w} ${S2(step)} mm` })) });
-    return plan([{ op: 'move_part', ...base, [d.key]: d.sign * step }], `Moving "${nm}" ${S2(step)} mm ${d.word}. The case does not follow by itself: say "redesign the enclosure" if it should.`);
+    return plan([{ op: 'move_part', ...base, [d.key]: d.sign * step }], `Moving ${on ? `the board and ${on === 1 ? 'the part' : `the ${on} parts`} on it` : `"${nm}"`} ${S2(step)} mm ${d.word}.`);
   }
   return null;
 }
@@ -628,11 +629,14 @@ const kindOf = (x) => (x.type === 'text' || /^Label/.test(x.name) ? 'label' : x.
 const othersIn = (t, x) => [['vents', /\b(?:vents?|grilles?)\b/], ['hole', /\b(?:holes?|windows?)\b/], ['boss', /\b(?:boss(?:es)?|standoffs?)\b/], ['rib', /\bribs?\b/], ['label', /\b(?:label|lettering|text)\b/]].filter(([k, re]) => k !== kindOf(x) && re.test(t) && !(k === 'hole' && (kindOf(x) === 'boss' || /\bair ?hole/.test(t)))).map(([, re]) => re.exec(t)[0]);
 /** Real letters on the tapped face: 'engrave "ON" here', "label this POWER", "write HELLO here". null when the sentence says no words to write. */
 const LETTERS = /^(?:engrave\w*|emboss\w*|write|letters?|lettering|label|print|text|words?|name|says?|saying|reads?|reading|as|sign|tall|high|size|place|spot|point|face|wall|top|bottom|side|front|back|rear|left|right|center(?:ed)?|centre(?:d)?)$/;
+const MY_NAME = /^\s*(?:please\s+)?(?:put|add|place|engrave|emboss|write|print)\s+(?:my|our|the|a|his|her|their)\s+(?:\w+\s+){0,2}?(?:names?|initials|title|words?|text)\s+(?:here|there|(?:on|onto|in|into|at)\s+(?:it|this|that|here|the\s+\w+))\s*[.!]?$/i;
 function lettersAt(t, raw, f, project, ctx, label) {
-  const src = String(raw || t).trim(), q0 = quotesIn(src)[0], q = q0 && [q0.whole, q0.text];
+  const src0 = String(raw || t).trim(); if (MY_NAME.test(src0)) return nothing('say the words to put here, like engrave "ACME" here.');
+  const L = quotesIn(src0).length ? {} : letterSize(inMm(src0)), src = L.size ? L.rest.replace(/\s*,\s*$/, '') : src0; if (L.size && /^(?:please\s+)?(?:engrave|emboss|write|print|letter)(?:\s+(?:this|it|that|here|there))*$/i.test(src)) return nothing('say the words to put here, like engrave "ACME" here.');
+  const q0 = quotesIn(src)[0], q = q0 && [q0.whole, q0.text];
   const m = q || /^\s*(?:please\s+)?(?:engrave|emboss|write|letter|label|print)\s+(?:(?:this|here|it|that|the (?:spot|face|wall))\s+)?(?:as\s+|with\s+|saying\s+)?(?!recess|pocket)(\S.*?)(?:\s+(?:on|in|into|onto|at)\s+(?:this|it|that|here|the \w+))?(?:\s+(?:here|there|in letters|in text))*\s*[.!]?$/i.exec(src) || /\b(?:text|label|lettering|sign)\s+(?:(?:here|there)\s+)?(?:that\s+)?(?:says?|saying|reads?|reading)\s+(\S.*?)(?:\s+(?:here|there))?\s*[.!]?$/i.exec(src);
   let words = m && (q ? q[1].trim() : labelWords(m[1])); if (m && !words) return nothing('say the words to put here, like engrave "ACME" here.'); if (!words) return null;
-  let size = null; if (!q) { const h = new RegExp(`(?:\\s+(?:here|there))?(?:\\s+(?:in|at|with))?\\s+${N}\\s*mm(?:\\s+(?:tall|high|letters|text))*$`, 'i').exec(words); if (h) { size = +h[1]; words = words.slice(0, h.index).trim(); } } else { const a = amountIn(inMm(src.replace(q[0], ' ').toLowerCase())); if (a) size = a.mm; }
+  let size = L.size || null; if (!q && !size) { const h = new RegExp(`(?:\\s+(?:here|there))?(?:\\s+(?:in|at|with))?\\s+${N}\\s*mm(?:\\s+(?:tall|high|letters|text))*$`, 'i').exec(words); if (h) { size = +h[1]; words = words.slice(0, h.index).trim(); } } else if (q) { const a = amountIn(inMm(src.replace(q[0], ' ').toLowerCase())); if (a) size = a.mm; }
   const other = src.replace(m[0], ' ').replace(/[^\w\s."']+/g, ' ').toLowerCase(), more = other.match(/\b(?:holes?|slots?|vents?|boss(?:es)?|standoffs?|posts?|ribs?|pads?|windows?|recess|pocket)\b/); if (more) return nothing(`two things at once here (the letters and the ${more[0]}): say one of them first.`);
   if (!words || /^(?:this|it|that|here|there|text|a label|something|recess|label|logo|a logo|the logo)$/i.test(words)) return null;
   const ax = FACE_AXES[f.face], u = ax && ax.u.findIndex((v) => v), v = ax && ax.v.findIndex((w) => w), bb = bodyBox(ctx, f.body); let sz = null, at = null; if (!ax) return null;
@@ -684,7 +688,7 @@ function planPointOwn(t0, f, project, ctx, raw) {
   const at = (outward, p0 = f.point) => { const p = [...p0]; p[ai] = p0[ai] + s * outward; return p.map(S2); };
   const bossy = /\b(boss|bosses|standoffs?|posts?|pillars?)\b/.test(t) || (/\bmount\b/.test(t) && !/\bhole\b/.test(t));
   if (/\bvent|\bgrille|\bventilat|\bslots\b|\bair ?holes?\b/.test(t) || /\bslots?\b/.test(t) && !q.kind) return withSpare(ventsAt(project, ctx, body, f.point, face, q.count || 5, label, 4, { width: d.wide ?? (d.pair ? Math.min(...d.pair) : undefined), length: d.long ?? (d.pair ? Math.max(...d.pair) : undefined), pitch: q.apart }), spare(q.left, usedOf(d, ['pair', 'wide', 'long'])));
-  if (TEXTY.test(t) && !bossy) {
+  if ((TEXTY.test(t) || MY_NAME.test(t)) && !bossy) {
     if (!/\b(?:recess|pocket|blank)\b/.test(t)) { const r = lettersAt(t, raw, f, project, ctx, label); if (r) return r; }
     const L0 = d.pair ? Math.max(...d.pair) : d.long ?? d.wide ?? 20, W0 = d.pair ? Math.min(...d.pair) : d.tall ?? 8, dep0 = d.deep ?? 0.6, dep = wall == null ? dep0 : Math.min(dep0, r2(wall / 2));
     const fit = fitOnFace(bb, f.point, face, L0, W0, { margin: 3, slide: 4, minLong: Math.min(8, L0), minRow: Math.min(4, W0) });
@@ -717,11 +721,11 @@ function planPointOwn(t0, f, project, ctx, raw) {
     if (n > 1) {
       const pitch = q.apart ?? r2(Math.max(row, kind === 'hole' ? wide : row) * 2.5), [longA, rowA] = TANGENTS[face[1]], along = kind === 'hole' ? AXI[longA] : AXI[rowA], span = pitch * (n - 1), c = [...spot], half = span / 2 + row / 2 + 1.5;
       if (bb) { const lo = bb.min[along] + half, hi = bb.max[along] - half; if (lo > hi) return tooClose(`${n} holes ${S2(pitch)} mm apart`, label); c[along] = Math.min(hi, Math.max(lo, c[along])); if (Math.abs(c[along] - f.point[along]) > 6) return tooClose(`${n} holes ${S2(pitch)} mm apart`, label); }
-      c[along] -= span / 2; for (let i = 0; go != null && i < n; i++) { const p = [...c]; p[along] += pitch * i; const g = reach(p); if (g != null) go = Math.max(go, g); } const pd = [0, 0, 0]; pd[along] = pitch; Object.assign(spec, { pos: at(0.2, c), pat: 'linear', patN: String(n), patD: pd.map(S2) }); many = `${n} of them in a row, ${S2(pitch)} mm apart. `;
+      c[along] -= span / 2; for (let i = 0; go != null && i < n; i++) { const p = [...c]; p[along] += pitch * i; const g = reach(p); if (g != null) go = Math.max(go, g); } const pd = [0, 0, 0]; pd[along] = pitch; Object.assign(spec, { pos: at(0.2, c), pat: 'linear', patN: String(n), patD: pd.map(S2) }); many = `They stand in a row, ${S2(pitch)} mm apart. `;
     }
     spec.depth = S2(deep != null ? deep + 0.2 : go == null ? 0 : go + 0.8); // 0: right through everything, when how thick it is cannot be read
     const block = wall != null && wall > 6, there = wall == null ? (blind ? '' : `How thick ${body} is there could not be measured, so it goes through everything behind that spot.`) : block ? `${body} is ${S2(wall)} mm thick there.` : `The wall there is ${S2(wall)} mm.`;
-    return withSpare(plan([{ op: 'add_feature', feature: spec }], `${kind === 'hole' ? `Added ${an(what)} ${blind ? `${S2(deep)} mm deep into` : 'through'} the ${side}${block || wall == null ? '' : ' wall'} of ${body}.` : `Added ${HKIND[kind]} on the ${side} of ${body}, ${what.replace(/ mm .*$/, '')} mm${blind ? `, ${S2(deep)} mm deep` : ', right through'}.`} ${many}${there}${nudged}`.trim()), spare(q.left, usedOf(d, keys), q.apart != null ? /^apart$/ : null));
+    return withSpare(plan([{ op: 'add_feature', feature: spec }], `${kind === 'hole' ? `Added ${n > 1 ? `${n} ${what.replace(/^(countersunk |counterbored )?([\d.]+ mm) hole/, '$1holes of $2')}` : an(what)} ${blind ? `${S2(deep)} mm deep into` : 'through'} the ${side}${block || wall == null ? '' : ' wall'} of ${body}.` : `Added ${n > 1 ? `${n} ${kind === 'rect_hole' ? 'openings' : 'slots'}` : HKIND[kind]} on the ${side} of ${body}, ${what.replace(/ mm .*$/, '')} mm${n > 1 ? ' each' : ''}${blind ? `, ${S2(deep)} mm deep` : ', right through'}.`} ${many}${there}${nudged}`.trim()), spare(q.left, usedOf(d, keys), q.apart != null ? /^apart$/ : null));
   }
   if (bossy) {
     const dia = d.dia ?? d.wide ?? d.any ?? 6, h = d.tall ?? d.long ?? 4, pilot = q.pilot ?? (/\b(?:no hole|solid|without a hole)\b/.test(t) ? 0 : q.screw ? r2(q.screw * 0.83) : 2.5);

@@ -248,6 +248,8 @@ export function cardVerdict(checks) {
 }
 
 const ACRONYMS = new Set(['USB', 'HDMI', 'GPIO', 'SOC', 'CPU', 'LED', 'PCB', 'SD', 'CSI', 'DSI', 'I2C', 'SPI', 'UART', 'RF', 'LCD', 'OLED', 'RJ45', 'HAT', 'IR', 'JST', 'MCU', 'RAM', 'DC', 'AC', 'TX', 'RX']);
+/** The short names in a lower-case label as they are written: "mini hdmi" -> "mini HDMI", "usb b th" -> "USB B" (TH and SMD only say how it is soldered). */
+export const inCapitals = (label) => String(label).replace(/\bsw tact\b/, 'tact switch').replace(/\s+(?:th|tht|smd|smt)\b/g, '').replace(/\s+\d+ \d+ ?mm\b/, '').split(' ').map((w, i, l) => (ACRONYMS.has(w.toUpperCase()) || /^[b-z]$/.test(w) && i && ACRONYMS.has(l[i - 1].toUpperCase()) ? w.toUpperCase() : w)).join(' ');
 /** A part's name from a file in words: "USB_DATA" -> "USB data", "GPIO_HEADER (footprint)" -> "GPIO header". */
 export function plainPartName(raw) {
   const words = String(raw || '').replace(/\(.*?\)/g, ' ').replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);

@@ -14,3 +14,8 @@ export function radiusNote(f, num) {
 }
 /** was, now: the volumes of the bodies a cut works on, before and after it. */
 export const cutNote = (names, was, now) => (names.length && was.every((v, i) => Math.abs(v - now[i]) < 1e-3) ? `This cuts nothing: it does not reach ${names.length === 1 ? `the material of ${names[0]}` : 'any body'}` : '');
+/** The check row for hand-made cuts that reach no plastic, or null when every one does: a hole that is in the list and not in the print. */
+export function cutsRow(P, status) {
+  const idle = ((P && P.features) || []).filter((f) => !f.suppressed && !f.auto && !f.row && /^This cuts nothing/.test(((status || {})[f.id] || {}).warning || ''));
+  return idle.length ? { id: 'cuts', label: 'Every cut reaches its part', pass: false, detail: `${idle.map((f) => `"${f.name}"`).join(', ')} ${idle.length > 1 ? 'cut' : 'cuts'} nothing`, items: idle.map((f) => ({ id: f.id, type: f.type, feature: f.name })) } : null;
+}

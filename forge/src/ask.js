@@ -11,6 +11,7 @@ import { starterProject } from './starter.js';
 import { readSentence } from './direct-words.js';
 import { isUndoText, plainLabel } from './local-focus.js';
 import { runFocusPrompt, pointedWould, failingRows, landed, stepState, afterEdit, reshapes } from './focus-run.js';
+import { gateText } from './change-gate.js';
 import { stepMark, undoLink } from './undo-link.js';
 import { focusForAI, focusFromSelection, selectionKey } from './ask-focus.js';
 import { asksEnclosure, stepModelImport, assemblyId } from './import-review.js';
@@ -54,14 +55,21 @@ export function createAsk(E) {
       const shut = designed && r ? shutNote(base, r.project) : ''; if (shut) lp = { ...lp, say: lp.say.replace(/( \(Read by rules: no AI model was used\.\))?$/, (m) => ` ${shut}${m}`) };
       reply(lp.say); if (away) E.addNote(awayNote(away)); const card = () => E.card(), mine = card() ? card().id() : 0;
       if (lp.note) E.addNote(lp.note);
-      if (designed) await E.designGuard({ before, lead: lp.lead });
+      if (designed) { await E.designGuard({ before, lead: lp.lead }); missed(steps, lp.ops, r.log, lp.say, step); }
       else if (r) { // with or without a case, on either kernel: a step that did not build is never reported as done
-        const v = await afterEdit(env, { was: steps, rows, ops: lp.ops }); if (v && (!card() || card().id() === mine)) reply(v.failed ? '✕ ' + v.text : `${/too deep to plug in/.test(v.text) ? lp.say.replace(/(^|[.!?]\s+)(?:(?![.!?]\s).)*, too deep to plug in\b(?:(?![.!?]\s).)*[.!?](?=\s|$)/, '$1') : lp.say} ${v.text}`, v.failed ? 'failed' : 'done', v.failed ? '' : v.text); if (v.failed) return;
+        const v = await afterEdit(env, { was: steps, rows, ops: lp.ops, log: r.log, said: lp.say }), mended = v && /too deep to plug in/.test(v.text) ? lp.say.replace(/(^|[.!?]\s+)(?:(?![.!?]\s).)*, too deep to plug in\b(?:(?![.!?]\s).)*[.!?](?=\s|$)/, '$1') : lp.say;
+        if (v && (!card() || card().id() === mine)) reply(v.failed ? '✕ ' + v.text : [mended, v.moved, v.text].filter(Boolean).join(' '), v.failed ? 'failed' : 'done', v.failed ? '' : v.text); if (v.failed) return;
       }
       const kf = designed ? kernelNote(S) : null; // designGuard has waited for the build: if the kernel failed, say so (the ops stay undoable)
       if (kf) { say('✕ ' + kf, h('div', { class: 'log' }, undoLink(UNDO, step))); return; }
       if (lp.run) { await E.rebuildDone(); await E.openAnalysis(lp.run, { run: true }); }
     } catch (e) { S.busy = held; say('✕ ' + String(e.message || e)); }
+  }
+
+  /** After a design: what it took away that nobody asked to lose, and what went along with it, on the reply that stands, unless another change came since. */
+  function missed(was, ops, log, said, step, ai = false) {
+    if (!was.stock || S.undo.length !== step.n) return; const g = gateText(was.stock, S, { ops, log, said, ai }), c = E.card(); if (g.moved) E.addNote(g.moved);
+    if (g.lost) { if (c && c.miss) c.miss(g.lost, c.id()); else E.addNote(g.lost); }
   }
 
   /** Reads a request with the rules. It can take a moment on a phone, so the card says so and the page draws it first; nothing else is sent meanwhile. */
@@ -159,14 +167,14 @@ export function createAsk(E) {
       const undoBtn = out.res.log.length ? undoLink(UNDO, step) : null, log = () => out.res.log.map((l) => h('code', {}, l));
       const want = ['thermal', 'airflow', 'structural'].includes(out.plan.run) ? out.plan.run : null;
       const bad = out.res.log.length ? await E.containmentVerdict() : null; // bodies made around the device must contain it: say so instead of "Designed…"
-      const guarded = out.res.log.some((l) => /enclosure/.test(l)) && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly'), v = !bad && !guarded && out.res.log.length ? await afterEdit(env, { was: steps, rows: was, ops: out.plan.ops }) : '';
+      const guarded = out.res.log.some((l) => /enclosure/.test(l)) && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly'), v = !bad && !guarded && out.res.log.length ? await afterEdit(env, { was: steps, rows: was, ops: out.plan.ops, log: out.res.log, said: out.plan.explanation || '', ai: true }) : '';
       const depth = [out.res.log.length ? depthText(base, out.res.project) : '', guarded && !bad ? shutNote(base, out.res.project) : ''].filter(Boolean).join(' '), lead = convNote ? convNote + ' ' : '';
       if (bad) say(lead + bad, h('div', { class: 'log' }, log(), undoBtn));
       else if (v.failed) say(lead + '✕ ' + v.text, h('div', { class: 'log' }, log(), undoBtn));
       else say(lead + (out.plan.explanation || 'Done.') + (depth ? ' ' + depth : '') + (want ? ` Running ${want === 'thermal' ? 'the heat' : want} analysis…` : ''), h('div', { class: 'log' }, log(), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? E.nextStrip() : null), { outcome: out.res.log.length || want ? 'done' : 'answer' });
       done();
       if (bad || v.failed) return;
-      if (guarded) await E.designGuard({ lead: convNote }); else if (v) E.addNote(v.text, null, E.card() ? E.card().id() : 0);
+      if (guarded) { await E.designGuard({ lead: convNote }); missed(steps, out.plan.ops, out.res.log, out.plan.explanation || '', step, true); } else if (v) { const c = E.card(); if (v.moved) E.addNote(v.moved, null, c ? c.id() : 0); if (v.text) { if (c && c.miss) c.miss(v.text, c.id()); else E.addNote(v.text, null, 0); } }
       const kf = guarded ? kernelNote(S) : null; // the kernel could not build it: say so, the ops stay undoable
       if (kf) say('✕ ' + kf, h('div', { class: 'log' }, undoLink(UNDO, step)));
       else if (want) { await E.rebuildDone(); await E.openAnalysis(want, { run: true }); }

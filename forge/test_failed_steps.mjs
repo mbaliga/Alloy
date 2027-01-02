@@ -19,7 +19,7 @@ const edit = async (e, ops) => { const was = stepState(e.S), rows = reshapes(e.S
 
 test('a design without a case: an edit in words whose step fails is said to have failed, one that builds is not', async () => {
   for (const t of ['round the edges by 30 mm', 'hollow it with 9 mm walls', 'chamfer the edges 40 mm']) {
-    const e = await app(block()), lp = localPlan(t, e.S.project, { bodies: [{ name: 'Block' }] }); assert.equal(lp.ops.filter((o) => o.op === 'add_feature').length, 1, t); assert.equal(reshapes(e.S.project, lp.ops), false, 'there is no case to check');
+    const e = await app(block()), lp = localPlan(t, e.S.project, { bodies: [{ name: 'Block' }] }); assert.equal(lp.ops.filter((o) => o.op === 'add_feature').length, 1, t); assert.equal(reshapes(e.S.project, lp.ops), true, 'a body without a case is checked too');
     const v = await edit(e, lp.ops); assert.equal(v.failed, true, t); assert.match(v.text, /^This step did not build\. "[^"]+": .+\. .*Undo, or change that step\.$/); }
   assert.equal(await edit(await app(block()), [add('hole', { name: 'Hole', body: 'Block', d: '3' })]), '');
 });
@@ -42,5 +42,5 @@ test('the same for a request about what was pointed at', async () => {
 });
 test('both ways a prompt is run ask for the verdict before they report', () => {
   const m = readFileSync(new URL('./src/ask.js', import.meta.url), 'utf8'), local = m.slice(m.indexOf('async function runLocalPlan'), m.indexOf('async function readByRules')), model = m.slice(m.indexOf('async function modelTurn'));
-  assert.match(local, /else if \(r\) \{[\s\S]{0,200}await afterEdit\(env, \{ was: steps, rows, ops: lp\.ops \}\)/); assert.ok(model.indexOf('await afterEdit(env') < model.indexOf("|| 'Done.')") && model.includes('await afterEdit(env'));
+  assert.match(local, /else if \(r\) \{[\s\S]{0,200}await afterEdit\(env, \{ was: steps, rows, ops: lp\.ops, log: r\.log, said: lp\.say \}\)/); assert.ok(model.indexOf('await afterEdit(env') < model.indexOf("|| 'Done.')") && model.includes('await afterEdit(env'));
 });

@@ -31,6 +31,8 @@ function sizesOf(P) {
 export const boxPorts = (P) => sizesOf(P).w.ports;
 /** Its outside size with the lid on: { length, width, height } in mm. */
 export const boxSizes = (P) => sizesOf(P).out;
+/** How thick its walls, its floor and its lid are, in mm. */
+export const boxPlates = (P) => { const { w } = sizesOf(P); return { wall: w.wall, floor: w.floor, lid: w.lidT }; };
 /** The room inside a box of an outside size. */
 const roomIn = (P, o) => { const { w } = sizesOf(P); return { length: o.length - 2 * w.wall, width: o.width - 2 * w.wall, height: o.height - w.floor - w.lidT - w.slab }; };
 /** The room inside the closed box: { length, width, height } in mm. */
@@ -65,9 +67,11 @@ export function planBox(text, P, said0 = null) {
     t = t.replace(gone[0], ' '); hit = true; const q = now.w, off = [boardStep(P), ...P.features.filter((f) => f.type === 'standoff' && f.body === 'Base')].filter((f) => f && !f.suppressed);
     if (q.board === 'none') notes.push('There is no board in this box.'); else put({ pcbL: q.pcbL + q.roomL, pcbW: q.pcbW + q.roomW, ...(P.params.some((x) => x.name === 'roomL') ? { roomL: 0 } : {}), ...(P.params.some((x) => x.name === 'roomW') ? { roomW: 0 } : {}), standoffH: 0 }, `the board and its posts are out, the box stays ${size3(now.out)}`, 'The board stays', { follows: 'outside', ops: off.map((f) => ({ op: 'update_feature', id: f.id, set: { suppressed: true } })) });
   }
+  t = t.replace(/\b(?:make |with )?(?:the |its )?(?:(?:a (?:bit|little) |much |even )?(thicker|thinner|sturdier|stronger) walls?|walls? (?:a (?:bit|little) |much |even )?(thicker|thinner|sturdier|stronger))\b(?! (?:by|than))/, (m, a, b) => { const to = now.w.wall + ((a || b) === 'thinner' ? -0.4 : 0.4); return `${S(now.w.wall > 1.205 ? Math.max(1.2, to) : to)} mm walls`; }); // a step of one line of plastic, never under the thinnest that prints
   const w = readWall(t, now.w.wall); if (w) { t = w.rest; hit = true; if (w.no) notes.push(w.no); else if (Math.abs(w.wall - now.w.wall) < 0.005) said.push(`the walls are ${S(w.wall)} mm already`); else thicker({ wall: w.wall }, 2 * (w.wall - now.w.wall), 0, `walls ${S(w.wall)} mm (was ${S(now.w.wall)} mm)`, `The walls stay ${S(now.w.wall)} mm`); }
   const PLATE = /\b(?:make |set |change |give )?(?:the |its |my )?(lid|cap|cover|floor|base|bottom)\b(?! (?:corners?|edges?))[^,;]*?\b(?:(thicker|thinner|sturdier|stronger)|thick|thickness)\b(?:(?!\s+(?:and|with|but)\s)[^,;])*|\b(thicker|thinner|sturdier|stronger) (lid|cap|cover|floor|base|bottom)\b|\b[\d.]+ ?mm (?:thick )?(lid|cap|cover|floor)\b/, ALSO = /\b(?:the |its |my )?(lid|cap|cover|floor|base|bottom) (?:to |is |of )?[\d.]+ ?mm\b(?! ?(?:x|by|×|long|wide|high|tall|deep|longer|wider|higher|taller|deeper|radius|holes?)\b)/;
-  for (let k = 0, plate = PLATE.exec(t); plate && k < 2 && !/\bwalls?\b/.test(plate[0]); plate = PLATE.exec(t) || ALSO.exec(t), k++) { // the plates have a thickness of their own; "the base 2 mm thick and the lid 3 mm" is two of them
+  const SET = /(?:^|,|\band\b|\bwith (?:an? )?)\s*(?:please )?(?:make |set |change |i want )?(?:the |its |my )?(lid|cap|cover|floor|base|bottom) (?:to |is |of |at )?[\d.]+ ?mm\b(?=\s*(?:$|[.,;!]|and\b|but\b|please\b))/; // "make the floor 3 mm"
+  const edges = /\b(?:edges?|chamfer|fillet|bevel|round|hollow)\b/.test(t); for (let k = 0, plate = PLATE.exec(t) || !edges && SET.exec(t); plate && k < 2 && !/\bwalls?\b/.test(plate[0]); plate = PLATE.exec(t) || ALSO.exec(t), k++) { // the plates have a thickness of their own; "the base 2 mm thick and the lid 3 mm" is two of them
     const q = sizesOf(Q).w, key = /^(?:lid|cap|cover)$/.test(plate[1] || plate[4] || plate[5]) ? 'lidT' : 'floorT', what = key === 'lidT' ? 'lid' : 'floor', was = key === 'lidT' ? q.lidT : q.floor, c = changeIn(plate[0]), to = Math.round((!c || c.how === 'dir' ? was + (/thinner/.test(plate[0]) ? -0.5 : 1) : applyChange(c, was, 1)) * 100) / 100; t = t.replace(plate[0], ' '); hit = true;
     if (to < 1.2) notes.push(`The ${what} stays ${S(was)} mm. The thinnest that prints well is 1.2 mm.`); else if (Math.abs(to - was) < 0.005) said.push(`the ${what} is ${S(was)} mm thick already`); else thicker({ [key]: to }, 0, to - was, `the ${what} is ${S(to)} mm thick (was ${S(was)} mm)`, `The ${what} stays ${S(was)} mm`);
   }

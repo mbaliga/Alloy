@@ -44,7 +44,7 @@ export function typeFromWords(phrase) {
 }
 
 /** The height and depth said of letters, and the sentence without them: 'write "V1.2" on the bottom, 5 mm high' -> { size: 5, rest }. What is inside quotes is never read as a size. */
-function letterSize(raw) {
+export function letterSize(raw) {
   const kept = [], out = {}; let t = mapQuotes(raw, (q) => `\u0001${kept.push(q) - 1}\u0001`);
   const say = (words) => new RegExp(`\\s*,?\\s*(?:\\b(?:and|with|in|at|about|make (?:it|them)|letters?|characters?)\\s+)*(?<![\\w.])${N}\\s*${LEN}[\\s-]*(?:${words})\\b(?:\\s+(?:letters?|text|lettering|characters?))?`, 'i');
   for (const [k, words] of [['depth', 'deep|in depth'], ['size', 'high|tall|big|large|in height|in size|letters?|lettering|characters?|text']]) { const m = say(words).exec(t); if (m) { out[k] = +TO_MM(m[1], m[2]).toFixed(2); t = `${t.slice(0, m.index)} ${t.slice(m.index + m[0].length)}`; } }
@@ -154,12 +154,17 @@ export function planMeaning(text, project, { part = null } = {}) {
   const says = /^\s*(?:please\s+)?(?:add|put|make)\s+(?:a |the )?(?:label|text|sign)\s+(?:that\s+)?(?:says?|saying|reads?|reading)\s+(.+?)(?:\s+(?:on|in|onto)\s+(?:the\s+)?(top|lid|bottom|base|front|rear|back|left|right)(?:\s+(?:side|face|wall|end))?)?\s*[.!]?$/i.exec(raw);
   if (says) return planMeaning(`engrave ${QUOTED.test(says[1]) ? says[1] : `"${says[1]}"`} on the ${says[2] || 'top'}`, project, { part });
   const L = /^\s*(?:please\s+)?(?:engrave|emboss|write|print|put|add)\b/i.test(raw) ? letterSize(raw) : { rest: raw }, letters = { ...(L.size ? { size: L.size } : {}), ...(L.depth ? { depth: L.depth } : {}) }; // their size is not the case's
+  const which = /^\s*(?:please\s+)?(engrave|emboss|write|print|put|add)\s+(.+?)\s+(?:on|into|onto|in)\s+(?:the|a|one|its|each|both)\s+(?:long\s+|short\s+)?(?:sides?|walls?|ends?)\s*[.!]?$/i.exec(L.rest);
+  if (which && enclosureHere(project) && (/^(?:engrave|emboss|write)$/i.test(which[1]) || QUOTED.test(which[2])) && labelWords(which[2])) { // which side: the ones with room for these letters
+    const words = labelWords(which[2]), mode = /^emboss$/i.test(which[1]) ? 'emboss' : 'engrave', room = ['left', 'right', 'front', 'rear', 'top'].filter((s) => tryOps(project, [{ op: 'add_text', text: words, face: sideOf(s, 'case'), mode, ...letters }], () => '').ops.length);
+    return { ops: [], run: null, say: `Nothing changed. ${room.length ? `Which side? There is room for "${words}" on the ${room.join(', ').replace(/, ([^,]+)$/, ' and $1')}. Say "${mode} "${words}" on the ${room[0]}"` : `No side has room for "${words}". Try fewer letters`}.${RULES}`, understood: true };
+  }
   m = L.rest.match(/^\s*(?:please\s+)?(engrave|emboss|write|print|put|add)\s+(.+?)\s+(?:on|into|onto|in)\s+(?:the\s+)?(top|lid|bottom|base|underside|front|rear|back|left|right|it|case|enclosure|housing|box)(?:\s+(?:side|face|wall|end))?\s*[.!]?$/i);
   if (m && (/^(engrave|emboss|write)$/i.test(m[1]) || QUOTED.test(m[2]) || /\b(text|label|word|name)\b/i.test(raw))) {
     const words = labelWords(m[2]), side = m[3].toLowerCase().replace(/^(?:it|case|enclosure|housing|box)$/, 'top');
     const enc = enclosureHere(project), face = side === 'lid' && enc && (enc.architecture || 'sleeve') === 'sleeve' && enc.cap !== 'none' ? '+x' : sideOf(side, 'case'); // the lid of a sleeve is its rear cap
     const mode = /^emboss$/i.test(m[1]) ? 'emboss' : 'engrave';
-    if (!words) return { ops: [], run: null, say: `Nothing changed: say the words to put there, like ${m[1].toLowerCase()} "ACME" on the ${m[3].toLowerCase()}.${RULES}`, understood: true };
+    if (!words) return { ops: [], run: null, say: `Nothing changed: say the words to put there, like engrave "ACME" on the ${side}.${RULES}`, understood: true };
     const make = (more) => tryOps(project, [{ op: 'add_text', text: words, face, mode, ...letters, ...more }], (Q) => { const f = Q.features.filter((x) => x.type === 'text').pop(); return `${mode === 'emboss' ? 'Embossed' : 'Engraved'} "${f.text}" ${f.size} mm tall on the ${side} (${f.body}, ${f.face} face), clear of the vents and openings.${quotesIn(m[2]).length > 1 ? ' One label at a time: say the other words next.' : ''}`; });
     const r = make({}); if (r.ops.length || !(L.size > 1)) return r;
     for (let z = Math.min(12, Math.ceil(L.size * 2) / 2 - 0.5); z >= 3; z -= 0.5) if (make({ size: z }).ops.length) return { ...r, say: r.say.replace(RULES, ` ${L.size} mm letters do not fit there. The tallest that fit are ${z} mm.${RULES}`) };

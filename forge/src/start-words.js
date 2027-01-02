@@ -27,9 +27,11 @@ const BOX = `(?:${CASE}|trays?|containers?|tubs?|bins?|crates?|drawers?)`; // wh
 const NAMES = new RegExp(`\\b(?:(?:a|an|the|my|one|new|plain|simple|small|little|project|electronics?|plastic|rectangular|i|we|want|need|would like|make|build|create|design|generate|give me|me|please)\\s+)*(?:${CASE})(?:\\s+(?:and|with|plus)\\s+(?:a |an |its )?(?:lid|cover|cap))?\\b|\\b(?:with|and)\\s+(?:a |an )?(?:lid|cover|cap)\\b`, 'g');
 const PLAIN = /^(?:a|an|the|my|one|new|plain|simple|small|little|project|electronics?|plastic|rectangular|make|build|create|design|generate|give|me|i|we|want|need|for|with|and|of|in|on|to|from|that|this|is|please|x|by|mm|inside|outside|inner|outer)$/;
 
+/** What a box is for, in the words after it. */
+const USE = /\b(?:for|to (?:hold|keep|store|carry|fit)|that (?:holds?|keeps?|stores?|fits?)|holding|storing)\s+(?:(?!\b(?:with|and|in|from)\b)[^,;\d])*/;
 const LOOKS = new RegExp(`^(?:${COLOUR_SAID.source}|petg|pla|abs|asa|nylon|polycarbonate|honeycomb|organic|snap\\S*|sliding|compact|light|dark|pale|deep)$`);
 
-/** The plain box and lid of a stated size, outside or inside: { project, rest, said } | { no } | null when no size of a box is said. What else the sentence holds comes back in `rest`. */
+/** The plain box and lid of a stated size, outside or inside: { project, rest, said } | { no } | { ask: the sizes, when they may be of what goes in it } | null when no size of a box is said. What else the sentence holds comes back in `rest`. */
 function boxOf(text) {
   let t = ` ${inMm(String(text).toLowerCase(), { metres: true })} `; const M = '(\\d+(?:\\.\\d+)?)(?: ?mm)?';
   t = t.replace(new RegExp(`\\bl\\s*=?\\s*${M}[\\s,x]*w\\s*=?\\s*${M}[\\s,x]*h\\s*=?\\s*${M}(?![\\w.])`), '$1 x $2 x $3 mm').replace(new RegExp(`\\b(${BOX})\\s+${M}\\s+${M}\\s+${M}(?![\\w.]|\\s*(?:x|by|×|walls?))`), '$1 $2 x $3 x $4 mm'); // "box L100 W60 H30", "box 100 60 30"
@@ -41,7 +43,12 @@ function boxOf(text) {
   const inner = insideSizes(t); if (inner) t = ` ${inner.rest} `;
   const list = sizesIn(t).filter((q) => q.how === 'set'), at = (k) => list.find((q) => q.axis === k), L = at('length'), W = at('width'), H = at('height'); if (!L || !W) return null;
   const board = new RegExp(`\\b(?:pcb|board)\\b[^,;]*$`).test(t.slice(0, L.index)) || /^\s*(?:mm\s+)?(?:circuit )?(?:pcb|board)\b/.test(t.slice(L.index + L.text.length));
-  if (!board && readSizes(t, emptyProject()).sizes.some((q) => q.of && [L, W, H].some((x) => x && x.index === q.index))) return null; // "a case for a 50 x 30 x 8 mm battery": the size is the battery's
+  const named = !board && new RegExp(`\\b${BOX}\\b`).test(t) ? USE.exec(t) : null; // "a box for my drill bits": what it is for, which is no wish
+  if (!board && readSizes(t, emptyProject()).sizes.some((q) => q.of && [L, W, H].some((x) => x && x.index === q.index))) { // "a box for my drill bits, 120 x 80 x 40 mm inside" is the box, "a case for a 50 x 30 x 8 mm battery" may be the battery
+    if (!named) return null; const last = H && H.index > W.index ? H : W, tail = t.slice(last.index + last.text.length);
+    if (!inner && !/\b(?:outside|outer|overall)\b/.test(t) && !/[,;:]\s*$/.test(t.slice(0, L.index))) return { ask: [L.mm, W.mm, ...(H ? [H.mm] : [])], more: [[...keep, 'box'].join(' '), [own && own.wall ? `${own.wall} mm walls` : '', /^\s*(?:mm)?\s*(?:$|[,;]|with\b|and\b|in\b)/.test(tail) ? tail.replace(/^\s*(?:mm)?[\s,;]*(?:and\s+)?/, '').replace(/[\s,;]*(?:\b(?:with|and)\b[\s,;]*)*$/, '').trim() : ''].filter(Boolean).join(', ')] };
+  }
+  if (named) t = `${t.slice(0, named.index)}${' '.repeat(named[0].length)}${t.slice(named.index + named[0].length)}`;
   const r1 = (v) => Math.round(v * 100) / 100, wall = inner ? 0 : 2 * w.wall, plates = inner ? 0 : w.floor + w.lidT;
   w.board = board ? 'given' : 'none'; if (!board) w.standoffH = 0; // a box for loose things needs no posts and no board in it
   if (board) { w.pcbL = L.mm; w.pcbW = W.mm; if (H && H.mm <= 5) w.pcbT = H.mm; else if (H) w.innerH = r1(H.mm - w.floor - w.lidT); }
@@ -70,6 +77,7 @@ export function planStart(text, project, read) {
     return { ...r, start, note: STARTER.note, say: /^Designed a fitted enclosure/.test(r.say) ? r.say.replace('Designed a fitted enclosure', `Designed a fitted enclosure${made}`) : `Loaded the built-in Pi Zero 2 W board. ${r.say}` };
   }
   const other = OTHER_BOARD.exec(text), box = boxOf(other ? text.replace(new RegExp(`(?:\\b(?:for|around|round|to (?:fit|hold)|fitting|of|with)\\s+)?(?:\\b(?:an?|the|my|our|this)\\s+)*${other[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s+(?:board|pcb))?`, 'i'), ' ') : text), file = other ? `Forge has no file for ${/^(?:arduino|raspberry|teensy|esp|pi)/i.test(other[1]) ? 'that board' : `"${other[1]}"`}` : '';
+  if (box && box.ask) { const n = (v) => String(Math.round(v * 100) / 100), list = (add) => box.ask.map((v, i) => n(v + add[i])); return { ...say(`Is ${list([0, 0, 0]).join(' × ')} mm the size of the box, or of what goes in it?`), choices: [['size-box', 'The box', [0, 0, 0], ''], ['size-thing', 'What goes in it', [2, 2, 4], ' inside']].map(([act, label, add, how]) => ({ act, label, text: [`${box.more[0]} ${list(add).join(' x ')} mm${how}`, box.more[1]].filter(Boolean).join(', ') })) }; } // 1 mm round it, and the lid's lip over it
   if (box && box.no) return say(`Nothing was made. ${box.no}`);
   if (box) { const r = box.rest ? read(box.rest, box.project) : null, more = r && r.ops.length ? ` ${r.say}` : r && /[a-z]{3}/.test(box.rest) ? ` Not used: "${[box.kinds, box.rest].filter(Boolean).join(' ')}".` : '', kind = box.kinds && !(r && !r.ops.length && /[a-z]{3}/.test(box.rest)) ? ` Not used: "${box.kinds}".` : ''; return { start: box.project, ops: r ? r.ops : [], run: null, say: `${file ? box.said.replace('. ', `. ${file}, so the box has no openings or posts for it. `) : box.said}.${more}${kind}`, understood: true }; }
   if (other) return say(`${file}. Only the Pi Zero 2 W is built in. Upload the board (STEP, or an IDF pair) and Forge designs round it.`);

@@ -82,13 +82,13 @@ export function generateSlide(k, pcb, enc, ctx = {}) {
   if (plan.topR > SLIDE.maxTopFillet + 1e-9) throw new Error(`slide lid: ${plan.notes[plan.notes.length - 1]}`);
   for (const n of plan.notes) warn(n);
   const body = closedBody(k, pcb, enc, st, ref, { stage, warn, ctx, top: plan.ys });
-  const { outer, ob, X1, Y1, cavity, whole } = body;
+  const { outer, ob, X1, Y1, grip, whole } = body;
   const R = slideRegions(k, plan, X1, Y1);
   let lid = stage('lid', () => whole.intersect(k.fuseAll(R.lid)));
   let base = stage('base', () => whole.cut(k.fuseAll(R.gap)));
   // corner pads and fences in the base: the board rests on them (the clamshell's clamps, base half only)
   const bb = plan.board, pads = plan.clamps.map((c) => k.box(c.fx[0], c.fx[1], ob.min[1] - 1, bb[3], c.fz[0], c.fz[1]));
-  if (pads.length) base = stage('corner pads', () => base.fuse(k.fuseAll(pads).intersect(outer).cut(cavity)));
+  if (pads.length) base = stage('corner pads', () => base.fuse(k.fuseAll(pads).intersect(outer).cut(grip)));
   if (plan.detent) { // a bump on the rear wall's top, and a notch over it in the lid: the lid clicks over the bump as it slides
     const d = plan.detent, gs = plan.gs;
     base = stage('detent', () => base.fuse(k.cyl('z', d.r, plan.zc - d.hz, plan.zc + d.hz, d.x, d.y).intersect(outer)));

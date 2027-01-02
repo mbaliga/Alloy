@@ -52,7 +52,7 @@ test('a lip or standoffs of 0 mm: the box is made without them, and nothing fail
 test('a wall of exactly the least passes the wall row, and a thinner one does not', () => {
   const row = (wall, cornerR) => built({ wall, cornerR, clr: 2 }).card.find((c) => c.id === 'min_wall');
   for (const r of [0, 3, 6]) { const c = row(1.2, r); assert.ok(c.pass, `${r}: ${c.detail}`); assert.ok(!c.items || !c.items.length); }
-  assert.equal(row(1.1, 3).pass, false);
+  const thin = built({ cornerR: 3, clr: 2 }, (P) => { P.params.find((x) => x.name === 'wall').expr = '1.1'; return P; }).card.find((c) => c.id === 'min_wall'); assert.equal(thin.pass, false); assert.throws(() => wizardProject({ wall: 1.1 }), /thinnest that prints well is 1\.2 mm/);
 });
 test('an opening beside a well-rounded corner goes right through the wall', () => {
   const M = (m) => { const q = new wasm.Mesh({ numProp: 3, vertProperties: Float32Array.from(m.pos), triVerts: Uint32Array.from(m.idx) }); q.merge(); return wasm.Manifold.ofMesh(q); };

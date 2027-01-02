@@ -27,6 +27,7 @@ export const CLAM = {
   headGap: 0.2, // the head's counterbore is this much deeper than the head
   plinthWall: 1.0, // wall round the counterbore
   bossWall: 1.2, // the boss wall the check asks for round a pilot, over the engaged length
+  grip: 0.5, // what holds the board (corner clamps, screw columns) keeps this much off the parts at most, however roomy the case is: with the room of a roomy case round each part nothing would be left of it
   clampReach: 3, // a corner clamp reaches this far over the board
   fence: 1.2, // the corner fence's thickness
   minClear: 0.1, // the smallest lip gap the lip check accepts
@@ -306,13 +307,14 @@ export function closedBody(k, pcb, enc, st, ref, { stage, warn, ctx = {}, plain 
   }
   whole = stage('subtract void', () => whole.cut(voidS));
   const cavity = stage('cavity shapes', () => k.fuseAll(clamCavities(k, pcb, enc, ref, top)));
+  const grip = enc.clearance > CLAM.grip ? stage('grip shapes', () => k.fuseAll(clamCavities(k, pcb, { ...enc, clearance: CLAM.grip }, ref, top))) : cavity;
   whole = stage('subtract cavity', () => whole.cut(cavity));
   let cells = null;
   if (style === 'cell') { // the cell texture of the sleeve, on the whole body before the split
     const made = stage('texture', () => cutCells(k, whole, { enc, ref, st, outer, plain, inner: (d) => k.loftStations(st.map((s) => shrink(s, d))), prism: (c, h) => cellPrism(k, c, h), warn }));
     whole = made.body; cells = made.cells;
   }
-  return { outer, ob, X0, X1, Y0, Y1, Z0, Z1, xa, xb, closed, voidS, cavity, whole, cells };
+  return { outer, ob, X0, X1, Y0, Y1, Z0, Z1, xa, xb, closed, voidS, cavity, grip, whole, cells };
 }
 
 export function generateClamshell(k, pcb, enc, ctx = {}) {
@@ -332,7 +334,7 @@ export function generateClamshell(k, pcb, enc, ctx = {}) {
   // the lid is only half a wall thick beside the lip: a cell there would cut through it, so the pattern leaves that band plain
   const skin = w / 2 - lip.g / 2 - cellDepth(enc).depth, plain = skin < 0.6 ? [yp - 0.2, yp + lip.h + lip.g + 0.4] : null;
   const body = closedBody(k, pcb, enc, st, ref, { stage, warn, ctx, plain }); // the closed body, with every cavity and the texture cut
-  const { outer, ob, X0, X1, Y0, Y1, Z0, Z1, closed, voidS, cavity } = body;
+  const { outer, ob, X0, X1, Y0, Y1, Z0, Z1, closed, voidS, cavity, grip } = body;
   const whole = body.whole;
   // supports: screw columns and corner clamps, clipped to the outer body; the cavities (parts, openings) are taken out of them
   const baseSup = [], lidSup = [], lidKeep = []; // lidKeep: the lid's supports grown by the lip gap, taken out of the lip
@@ -351,8 +353,8 @@ export function generateClamshell(k, pcb, enc, ctx = {}) {
   const below = k.box(X0, X1, Y0, yp, Z0, Z1), above = k.box(X0, X1, yp, Y1, Z0, Z1);
   let base = stage('base half', () => whole.intersect(below));
   let lid = stage('lid half', () => whole.intersect(above));
-  if (baseSup.length) base = stage('base supports', () => base.fuse(k.fuseAll(baseSup).intersect(outer).cut(cavity).intersect(below)));
-  if (lidSup.length) lid = stage('lid supports', () => lid.fuse(k.fuseAll(lidSup).intersect(outer).cut(cavity).intersect(above)));
+  if (baseSup.length) base = stage('base supports', () => base.fuse(k.fuseAll(baseSup).intersect(outer).cut(grip).intersect(below)));
+  if (lidSup.length) lid = stage('lid supports', () => lid.fuse(k.fuseAll(lidSup).intersect(outer).cut(grip).intersect(above)));
   // lip on the base (the inner part of the wall, standing above the parting plane) and the groove in the lid that takes it, with the gap g all round
   const slab = (y0, y1) => k.box(X0, X1, y0, y1, Z0, Z1);
   const slack = lipSlack(st, w, lip.g);

@@ -14,6 +14,7 @@ import { cleanText, textExtent, FACE_AXES, textAxes } from './stroke-font.js';
 import { boardOf } from './port-edges.js';
 import { MEANING_TYPES } from './meaning-fields.js';
 import { frameOf } from '../templates/pcb-enclosure/generate.js';
+import { CLAM } from '../templates/pcb-enclosure/clamshell.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const FACES = ['+y', '-y', '+z', '-z', '+x', '-x'];
@@ -90,7 +91,7 @@ function flatOf(face, F, half = null, splitY = null) {
   if (face === '+y' || face === '-y') { const h = face === '+y' ? F.ht - F.rt : F.hb - F.rb; return [X, null, [F.zc - h + m, F.zc + h - m]]; }
   let Y = [F.yb + F.rb + m, F.yt - F.rt - m];
   if (F.arch === 'slide') Y = [Y[0], Math.min(Y[1], F.yt - F.rt - 2.5)]; // the rail and the lid's groove run along the top of the side walls
-  if (half === 'lid' && splitY != null) Y = [Math.max(Y[0], splitY + m), Y[1]];
+  if (half === 'lid' && splitY != null) Y = [Math.max(Y[0], splitY + CLAM.lipH + CLAM.lipGap + m), Y[1]]; // the groove for the lip takes half the wall there
   if (half === 'base' && splitY != null) Y = [Y[0], Math.min(Y[1], splitY - m)];
   if (face === '+z' || face === '-z') return [X, Y, null];
   const h = F.hb - F.rb; return [null, Y, [F.zc - h + m, F.zc + h - m]];

@@ -173,7 +173,7 @@ export async function settle({ check, read, redesign, restore }) {
   if (steps.length && !res.passed && restore && await restore()) return { passed: false, res: first, steps: [] };
   return { passed: res.passed, res, steps };
 }
-const isSteps = (c) => c.id === 'features' || /^(?:No failing features|Some features did not build)$/.test(c.label || '');
+const isSteps = (c) => c.id === 'features' || c.id === 'cuts' || /^(?:No failing features|Some features did not build)$/.test(c.label || '');
 /** True when nothing but steps other than the case itself failed: the case is fine, and only the step can be mended. */
 export function stepsOnly(res) {
   const bad = (res.checks || []).filter((c) => !c.pass && c.severity !== 'advisory');

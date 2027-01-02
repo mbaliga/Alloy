@@ -97,8 +97,8 @@ test('"tap it first" is said only when tapping helps, and export, print and save
   assert.equal(pointedWould('add a 5 mm hole here', B, bodies), true); for (const t of ['make it waterproof', 'export it as stl', 'what board is this', 'rotate it']) assert.equal(pointedWould(t, B, bodies), false, t);
   for (const [t, chip] of [['export it as stl', 'Export'], ['print it', 'Export'], ['is it printable', null]]) { const p = await built(JSON.parse(JSON.stringify(P))); await p.type(t); assert.equal(p.last().o.outcome, 'answer', t); assert.doesNotMatch(p.last().t, /Tap a part|Tap it in the view/, t); if (chip) assert.ok(chips(p.last().x).map(text).includes(chip), t); }
 });
-test('the headline of a wrap is one short sentence, and never calls a port reachable that is not', () => {
-  const P = caseNow(), open = wrapHeadline(P), deep = wrapHeadline(P, { deep: true }); assert.match(open, /^Wrapped \d+ parts?\./); assert.match(open, /Every port is reachable\.$/); assert.doesNotMatch(deep, /reachable/); assert.ok(open.length < 90, open);
+test('the headline of a wrap is one short sentence, and never says a port opens that is too deep for a plug', () => {
+  const P = caseNow(), open = wrapHeadline(P), deep = wrapHeadline(P, { deep: true }); assert.match(open, /^Wrapped \d+ parts?\./); assert.match(open, /Every port opens\.$/); assert.doesNotMatch(deep, /reachable|opens/); assert.ok(open.length < 90, open);
   const m = fs.readFileSync(new URL('./src/main.js', import.meta.url), 'utf8'); assert.match(m, /replyCard\.headline\(L\(ws \? wrapHeadline\(/); assert.match(m, /if \(deep && replyCard\) replyCard\.miss\(deep, rid\)/); assert.match(m, /map\(plainRow\)/);
   const ex = m.slice(m.indexOf('function loadExample()'), m.indexOf('// What a person gives the app to start from')); assert.match(ex, /else commit\(starterProject\(\)\)/, 'the built-in board is a step that Undo takes back');
 });

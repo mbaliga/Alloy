@@ -27,7 +27,7 @@ test('an opening that cannot be as large as asked says so among what was not don
 test('"redesign" keeps what was set and says so; "start again" and "normal size" let it go', async () => {
   const was = await size(CASE); let P = CASE; for (const q of ['make it 90 mm long', 'make it 50 mm high']) P = ask(P, q).Q; assert.notDeepEqual(await size(P), was);
 P = ask(P, 'no vents').Q; const re = ask(P, 'redesign'); assert.match(re.r.say, /\(with what you set\)\. Kept: the case 90 mm long and 50 mm high/); assert.deepEqual(await size(re.Q), await size(P));
-  const again = ask(P, 'start again'); assert.match(again.r.say, /from the start, with nothing you set/); assert.deepEqual(await size(again.Q), was); assert.equal(compactState(again.Q).level, 0);
+  const again = ask(P, 'start again'); assert.match(again.r.say, /from the start, its size, openings and screws as they come/); assert.deepEqual(await size(again.Q), was); assert.equal(compactState(again.Q).level, 0);
   for (const q of ['normal size', 'back to the natural size']) { const n = ask(P, q); assert.ok(n.r.ops.length, q); assert.deepEqual(await size(n.Q), was, q); }
 });
 test('looser and tighter are heard in every wording, and mean the same step', () => {
@@ -64,5 +64,5 @@ test('parts are named in words wherever a person reads, and a note ends with a f
 });
 test('a hint for the Ask line that does not fit gives way to a short one, never to half of one', () => {
   const m = (t) => t.length * 8, full = 'Tap a part, or say what to change, for example "make it smaller"'; assert.equal(hintText(full, 'Say a change…', 900, m), full); assert.equal(hintText(full, 'Say a change…', 150, m), 'Say a change…'); assert.match(hintText(full, '', 150, m), /^Tap a part/); assert.ok(m(hintText(full, 'Say a change…', 60, m)) <= 60);
-  const src = fs.readFileSync(new URL('./src/main.js', import.meta.url), 'utf8'); assert.deepEqual([...src.matchAll(/'((?:Say|Design) a [a-z]+…)'/g)].map((x) => x[1]), ['Say a change…', 'Design a case…']);
+  const src = fs.readFileSync(new URL('./src/main.js', import.meta.url), 'utf8'); assert.deepEqual([...src.matchAll(/'((?:Say|Design) a [a-z]+…)'/g)].map((x) => x[1]), ['Design a case…', 'Say a change…']);
 });

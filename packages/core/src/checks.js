@@ -5,6 +5,7 @@
 //
 // Hard checks (severity "hard") must all pass for the loop to finish:
 //   features        no feature failed to build
+//   cuts            a hole or a cut made by hand reaches the plastic (only there when one does not)
 //   bodies          the build produced at least one solid body
 //   interference    no body overlaps a reference / keep-out part (op "ref", e.g. the PCB) or another body
 //   closed          a lid drawn above its box (the wizard's lidGap) clears the box, the board and every port once it is on
@@ -19,6 +20,7 @@ import { bedRows, bedState } from './bed.js';
 import { organicRows } from './organic-checks.js'; // ORGANIC
 import { bedSize } from './tokens.js';
 import { closedRow, MIN_WALL } from './box-lid.js';
+import { cutsRow } from './step-notes.js';
 
 /** The reference parts something can run into: not a sketch, whose thin plate is only drawn, nor an imported surface with gaps, which encloses nothing. */
 export const solidRefs = (result) => ((result && result.refs) || []).filter((r) => !r.sketch && !r.open);
@@ -41,6 +43,10 @@ export function sharedVolume(a, b) {
 
 // ---- minimum wall thickness estimate (inward ray casting on the mesh)
 
+/** How far from o, along d (a unit vector), the surface of a mesh is first met; Infinity when it is not. */
+export function firstHit({ pos, idx }, o, d) {
+  let best = Infinity; for (let k = 0; k < idx.length; k += 3) { const t = rayTri(o[0], o[1], o[2], d[0], d[1], d[2], pos, idx[k] * 3, idx[k + 1] * 3, idx[k + 2] * 3); if (t > 1e-6 && t < best) best = t; } return best;
+}
 /** Möller–Trumbore, returns t > 0 or -1. */
 function rayTri(ox, oy, oz, dx, dy, dz, pos, i0, i1, i2) {
   const ax = pos[i0], ay = pos[i0 + 1], az = pos[i0 + 2];
@@ -114,6 +120,7 @@ export function runChecks(project, result, opts = {}) {
   const failing = Object.entries(result.status || {}).filter(([, v]) => v.ok === false).map(([id, v]) => ({ feature: nameOf(id), id, error: v.error }));
   if (result.fatal) failing.push({ feature: '(build)', error: result.fatal });
   add({ id: 'features', label: 'No failing features', pass: failing.length === 0, detail: failing.length ? failing.map((f) => `"${f.feature}": ${f.error}`).join('; ') : `${features.length} features built`, items: failing });
+  const idle = cutsRow(project, result.status); if (idle) add(idle);
 
   // 2. bodies
   const bodies = result.bodies || [];

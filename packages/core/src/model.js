@@ -4,7 +4,7 @@ import { allMaterials, validateMaterial, isBuiltin } from './analysis/materials.
 import { defaultConditions, validateConditions } from './analysis/conditions.js';
 import { giveWay } from './analysis/defaults.js';
 import { validateDuty, validateJoint, jointBodies } from './analysis/durability.js';
-import { wizardProblems, needsNotch, notchFields } from './box-lid.js';
+import { wizardProblems, needsNotch, notchFields, notchOps } from './box-lid.js';
 // How deep a wizard port is cut, centred on the outer face: past the thickest place of the wall, which is where a rounded corner starts.
 const PORT_CUT = 'max(wall*3, 2*cornerR + 2)';
 import { markUnits, unitFromTip } from './field-units.js';
@@ -17,6 +17,7 @@ import { fitForAI } from './compact.js';
 import { keepFeatureFields } from './keep-region.js';
 import { stationsForAI, setStations } from './enclosure-stations.js';
 import { caseFaces, followFaces, followLines, rememberFace, rereadFace, facesMoved } from './on-face.js'; // steps put on a face of the case go with it
+import { boxFollower } from './box-faces.js'; // and the ones on the plain box with its walls
 import { orientOf, orientBox } from './assembly.js';
 import { originalCase } from './assembly-design.js';
 import { setPort, setPartClearance } from './port-ops.js';
@@ -473,8 +474,9 @@ function findFeature(P, ref) {
 export function applyOps(project, ops, opts = {}) {
   const actor = opts.actor || 'ai';
   let P = clone(project);
-  const log = [];
+  const log = [], box = boxFollower(featureLocked);
   for (const op of ops) {
+    box.before(P, op);
     const held = op.op === 'rename_body' ? null : lockedShapes(P); // what the locks hold, checked again after the op
     const facesBefore = /^(?:update_feature|set_part_clearance|apply_style|remove_style|apply_template|remove_template|set_param|set_port)$/.test(op.op) ? caseFaces(P) : null; // these can move a face of the case too (a design and the section table see to it themselves)
     switch (op.op) {
@@ -763,6 +765,8 @@ export function applyOps(project, ops, opts = {}) {
     const lost = held && held.size ? lockBroken(held, P) : '';
     if (lost) throw new Error(`${lost} is locked by the user, and this would change it. Tell the user it needs unlocking.`);
   }
+  log.push(...followLines(box.done(P), 'box').map((l) => '~ ' + l));
+  const notches = ops.some((o) => o.op === 'set_param') && !bodyLocked(P, 'Lid') ? notchOps(P) : []; if (notches.length) { const r = applyOps(P, notches, opts); P = r.project; log.push(...r.log); } // the lid's lip stays clear of a port that is nearer to the rim now
   return { project: P, log };
 }
 

@@ -7,19 +7,22 @@ import { sayInUnit } from './wish-words.js';
 import { planFocus, plainLabel, plainPartName } from './local-focus.js';
 import { frameOfProject } from './read-words.js';
 import { runChecks } from '../../packages/core/src/checks.js';
+import { takeStock, gateText } from './change-gate.js';
 import { kernelNote } from '../../packages/core/src/offline-msg.js';
 
 /** The bodies that are in more than one piece, on fast curves, as rows: an edit that saws a part in two is said. */
 const inPieces = (R) => (R.bodies || []).flatMap((b) => { if (!b.manifold || b.ghost) return []; const l = b.manifold.decompose(), n = l.filter((q) => q.volume() > 1e-3).length; for (const q of l) q.delete(); return n > 1 ? [{ key: `${b.name} in ${n} pieces`, text: `${b.name} is now in ${n} separate pieces` }] : []; });
+/** A failing row that an edit answers for. A cut that reaches nothing is named by the gate (change-gate.js), by its step. */
+const counts = (c) => !c.pass && !advises(c) && c.id !== 'cuts';
 /** The failing rows of the scorecard, exact or (on fast curves) estimated, or null when it cannot run. */
 export async function failingRows(env, rebuild) {
   const units = (((env.S || {}).project || {}).settings || {}).units, said = (c) => sayInUnit(plainRow(c), units); // in the unit that is picked
   try {
     if (rebuild) await env.rebuildDone(); const R = env.S.result; // before the edit the build in hand is the current one: no rebuild for it
-    if (R && R.kernel !== 'occt' && (R.bodies || []).some((b) => b.manifold)) return runChecks(env.S.project, R).checks.filter((c) => !c.pass && !advises(c)).map((c) => ({ key: c.label, text: said(c) })).concat(inPieces(R));
+    if (R && R.kernel !== 'occt' && (R.bodies || []).some((b) => b.manifold)) return runChecks(env.S.project, R).checks.filter(counts).map((c) => ({ key: c.label, text: said(c) })).concat(inPieces(R));
     if (!R || R.kernel !== 'occt' || typeof R.check !== 'function') return null;
     const res = await R.check({});
-    return res.checks.filter((c) => !c.pass && !advises(c)).map((c) => ({ key: c.label, text: said(c) }));
+    return res.checks.filter(counts).map((c) => ({ key: c.label, text: said(c) }));
   } catch (_) { return null; }
 }
 /**
@@ -30,22 +33,28 @@ export function landed(now, base, made, ops, actor = 'user') {
   if (now === base) return made;
   try { return applyOps(now, ops, { actor }); } catch (e) { throw new Error(`The design was changed while this was being checked, and it no longer fits: ${String(e.message || e)}`); }
 }
-/** What did not build before an edit, to hold against what does not build after it (notBuilt). */
-export const stepState = (S) => ({ steps: new Map(((S.project || {}).features || []).map((f) => [f.id, JSON.stringify(f)])), failed: new Set(Object.entries((S.result || {}).status || {}).filter(([, v]) => v && v.ok === false).map(([id]) => id)) });
+/** What did not build before an edit, to hold against what does not build after it (notBuilt), and what was open and held then (change-gate.js). */
+export const stepState = (S) => ({ ...builtState(S), stock: takeStock(S.project, S.result) });
+const builtState = (S) => ({ steps: new Map(((S.project || {}).features || []).map((f) => [f.id, JSON.stringify(f)])), failed: new Set(Object.entries((S.result || {}).status || {}).filter(([, v]) => v && v.ok === false).map(([id]) => id)) });
 /** The steps an edit made or changed that did not build, or broke, in one sentence, or ''. Read from the build, so it holds on either kernel and without a case. */
 export function notBuilt(was, S, ops = []) {
-  const now = stepState(S), all = (S.project || {}).features || [], bad = all.filter((f) => now.failed.has(f.id) && (!was.failed.has(f.id) || was.steps.get(f.id) !== now.steps.get(f.id))); if (!bad.length) return '';
+  const now = builtState(S), all = (S.project || {}).features || [], bad = all.filter((f) => now.failed.has(f.id) && (!was.failed.has(f.id) || was.steps.get(f.id) !== now.steps.get(f.id))); if (!bad.length) return '';
   const each = bad.map((f) => `"${f.name || f.type}": ${String(S.result.status[f.id].error || 'no reason given').replace(/\.$/, '')}`);
   return `${bad.length === 1 ? 'This step did not build' : `${bad.length} steps did not build`}. ${each.join('; ')}. ${ops.length > bad.length ? 'The rest was done. ' : ''}Undo, or change ${bad.length === 1 ? 'that step' : 'those steps'}.`;
 }
+/** What a new or changed step says for itself, as sentences: it cut nothing, or a size had to be less. A step that is only moved along is named by the gate. */
+function ownNotes(was, S) {
+  const now = builtState(S), status = (S.result || {}).status || {}, notes = ((S.project || {}).features || []).filter((f) => status[f.id] && status[f.id].warning && was.steps.get(f.id) !== now.steps.get(f.id) && !(was.steps.has(f.id) && /^This cuts nothing/.test(status[f.id].warning))).map((f) => status[f.id].warning);
+  return [...new Set(notes)].map((x) => `${String(x).replace(/\.$/, '')}.`);
+}
 /**
- * The verdict on an edit that no design guard follows, once its build has landed: '' when it holds, else { failed: true, text } for a step or a build that failed, or { text } for the fit rows it broke.
- * `was` = stepState before it, `rows` = failingRows before it (null: the fit is not compared).
+ * The verdict on an edit that no design guard follows, once its build has landed: '' when there is nothing to say, else { failed: true, text } for a step or a build that failed, or { text, moved } for
+ * what it broke or took away (text) and what went along with the case or the box (moved). `was` = stepState before it, `rows` = failingRows before it (null: the fit is not compared); log: of its ops; said: the reply so far.
  */
-export async function afterEdit(env, { was, rows = null, ops = [] }) {
+export async function afterEdit(env, { was, rows = null, ops = [], log = [], said = '', ai = false }) {
   await env.rebuildDone(); const dead = kernelNote(env.S), un = dead || notBuilt(was, env.S, ops); if (un) return { failed: true, text: un };
-  const now = stepState(env.S), status = (env.S.result || {}).status || {}, said = ((env.S.project || {}).features || []).filter((f) => status[f.id] && status[f.id].warning && was.steps.get(f.id) !== now.steps.get(f.id)).map((f) => status[f.id].warning); // what a new or changed step says for itself: it cut nothing, or a size had to be less
-  const broke = rows && brokenBy(rows, await failingRows(env)), text = [...new Set(said)].map((x) => `${x}.`).concat(broke || []).join(' '); return text ? { text } : '';
+  const broke = rows && brokenBy(rows, await failingRows(env)), g = gateText(was.stock, env.S, { ops, log, said, ai });
+  const text = [...ownNotes(was, env.S), g.lost, g.stale, broke].filter(Boolean).join(' '); return text || g.moved ? { text, moved: g.moved } : '';
 }
 /** The rows an edit broke, in one sentence, or '' when it broke none (rows that failed before it are not its doing). */
 export function brokenBy(before, after) {
@@ -53,9 +62,9 @@ export function brokenBy(before, after) {
   const more = fresh.length - 2, say = fresh.slice(0, more > 1 ? 2 : 3).map((x) => x.text).join('; '); // the rest is on the Check panel
   return fresh.length ? `Fit check: ${say}${more > 1 ? `; and ${more} more under Check` : ''}. Undo, or ask for less.` : '';
 }
-/** The ops that change the shape of a case without designing it again: no design guard runs after them, so the fit is checked and a broken row is said. */
-const RESHAPES = new Set(['set_enclosure_stations', 'add_feature', 'update_feature', 'retype_feature', 'apply_template', 'keep_from', 'set_port', 'set_part_clearance', 'set_part_type', 'add_button', 'add_light_pipe', 'add_text', 'set_param', 'set_body_material']);
-export const reshapes = (P, ops) => ((P && P.features) || []).some((f) => f.type === 'enclosure' && !f.suppressed) && !(ops || []).some((o) => o.op === 'design_enclosure') && (ops || []).some((o) => RESHAPES.has(o.op));
+/** The ops that change the shape of a case, a box or a body without designing it again: no design guard runs after them, so the fit is checked and a broken row is said. */
+const RESHAPES = new Set(['set_enclosure_stations', 'add_feature', 'update_feature', 'retype_feature', 'apply_template', 'keep_from', 'set_port', 'set_part_clearance', 'set_part_type', 'add_button', 'add_light_pipe', 'add_text', 'set_param', 'set_body_material', 'move_part', 'rotate_part', 'delete_part', 'remove_feature', 'move_feature']);
+export const reshapes = (P, ops) => ((P && P.features) || []).some((f) => !f.suppressed && f.op !== 'ref' && f.type !== 'sketch') && !(ops || []).some((o) => o.op === 'design_enclosure') && (ops || []).some((o) => RESHAPES.has(o.op));
 /** Would a request be done if the right thing were pointed at? Tried on the middle of each body's top and on the parts that have an opening. */
 export function pointedWould(text, P, bodies = []) {
   if (!/\b(?:this|these|that|those|here|it)\b/i.test(text)) return false;
@@ -81,6 +90,8 @@ export function plainRow(c) {
   if (/^every kept part is inside/i.test(l)) return 'part of the board is outside the case';
   if (/^every body is one solid/i.test(l)) return 'a loose piece of plastic is left over';
   if (/^snap strain/.test(l)) return `the snaps bend further than the plastic takes (${d.replace(/,? ?\(?(?:an estimate)?[^()]*1\.5·t·y\/L²\)?/, '').split(/[;(]/)[0].trim()})`;
+  if (c.id === 'closed' || /^The lid closes/.test(l)) return d.replace(/^with the lid on: (.)/, (m, a) => `with the lid on, ${a === 'L' ? 'the l' : a}`);
+  if (c.id === 'cuts' || /^Every cut reaches its part/.test(l)) return d; if (/^no part stands in the board/.test(l)) return d;
   const thin = /^Minimum wall thickness/.test(l) && /([\d.]+) mm in (.+?) near/.exec(d); if (thin) return `${thin[2]} is only ${thin[1]} mm thick at one place, by estimate`;
   return partsInWords(`${c.label}: ${c.detail}`);
 }
@@ -121,15 +132,15 @@ export async function runFocusPrompt(env, prompt) {
     commit(r.project); blip(980); const step = stepMark(S);
     const note = (extra, wrong = '') => say(used(plan.say) + (plan.warn ? ' ' + plan.warn : '') + (extra ? ' ' + extra : ''), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink({ h, S, undo, say }, step)), ...(wrong ? [{ outcome: 'done', wrong }] : []));
     note('Checking the fit…');
-    const after = await failingRows(env, true), un = kernelNote(S) || notBuilt(was, S, plan.ops);
+    const after = await failingRows(env, true), un = kernelNote(S) || notBuilt(was, S, plan.ops), g = un ? null : gateText(was.stock, S, { ops: plan.ops, log: r.log, said: plan.say }), more = un ? '' : [...ownNotes(was, S), g.lost, g.stale].filter(Boolean).join(' '), all = (t) => [g.moved, more, t].filter(Boolean).join(' ');
     if (un) { say('✕ ' + used(un), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink({ h, S, undo, say }, step))); blip(150, 0.15); return 'applied'; }
     const quick = (S.result || {}).kernel !== 'occt';
-    if (after == null) note('');
+    if (after == null) note(all(''), more);
     else {
       const broke = brokenBy(before, after);
-      if (broke) note(broke, broke);
-      else if (after.length && !quick) note(`Fit check: still failing from before this change: ${after.map((x) => x.text).join('; ')}.`);
-      else note(quick ? (after.length ? '' : 'The checks pass, by estimate.') : 'Fit check passes.');
+      if (broke || more) { const bad = [more, broke].filter(Boolean).join(' '); note([g.moved, bad].filter(Boolean).join(' '), bad); }
+      else if (after.length && !quick) note(all(`Fit check: still failing from before this change: ${after.map((x) => x.text).join('; ')}.`));
+      else note(all(quick ? (after.length ? '' : 'The checks pass, by estimate.') : 'Fit check passes.'));
     }
     if (plan.run && env.runAnalysis) { S.busy = false; await env.runAnalysis(plan.run); } // "make it cooler": the Heat run that shows the difference
     return 'applied';

@@ -14,7 +14,7 @@ import { createActionQueue } from './build-gate.js';
 import { promptLabel, expandNames, partsInWords } from '../../packages/core/src/labels.js';
 
 const NOTE_RE = /\s*\(\s*Read by rules: no AI model was used\.?\s*\)\s*$/i;
-const LEAD_RE = /^(?:Nothing (?:was )?changed|No change)\.\s+(?=\S)/, MISSED = /^Not (?:used: "|done: )/;
+const LEAD_RE = /^(?:Nothing (?:was )?changed|No change)\.\s+(?=\S)/, MISSED = /^(?:Not (?:used: "|done: )|It replaces the earlier |Replaced: |Check "[^"]+": |It has \d+ screws?, not \d)/;
 // what was asked and is not so, or what the change broke: it stands on the card beside what was done, and the card does not fold away
 const WRONG = /^(?:Fit check: |The (?:case|box|walls?|corners?|top corners|bottom corners|lid|floor|board) stays? |The parts (?:need|set) |It was not made |It got no |The body was not |Vents were not placed |The cap has no screws now|No screw fits )|, too deep to plug in\b|\bis the most I allow\b/;
 const PROBLEM_RE = /^\s*[✕⚠]|\b(fails?|failed|could not|cannot|can't|couldn't|error|refused|nothing to do|found nothing)\b/i;

@@ -14,7 +14,7 @@ import { canBeName } from './everyday-asks.js';
 import { densityText, massOf } from '../../packages/core/src/weight.js';
 import { findPartIn, manyParts } from './part-words.js';
 import { MOVE_WORDS } from '../../packages/core/src/sides.js';
-import { isBoxLid, boxPorts, boxSizes, insideSay } from './box-words.js';
+import { isBoxLid, boxPorts, boxSizes, boxPlates, insideSay } from './box-words.js';
 import { boardSize } from './whose-words.js';
 import { sizeOwner } from './size-subject.js';
 import { placedIn } from './no-case.js';
@@ -85,6 +85,8 @@ function targets(t, P) {
 
 // ───────── materials
 const MATERIALS = [[/\bpetg\b/, 'petg', 'PETG'], [/\bpla\b/, 'pla', 'PLA'], [/\basa\b/, 'asa', 'ASA'], [/\babs\b/, 'abs', 'ABS'], [/\b(?:nylon|pa ?12)\b/, 'pa12', 'PA12'], [/\b(?:polycarbonate|pc)\b/, 'pc', 'PC'], [/\balumini?um\b/, 'al6061', 'aluminium 6061'], [/\bstainless(?: steel)?\b/, 'stainless-304', 'stainless steel 304']];
+/** What a material is called in a sentence: "petg" -> "PETG". */
+export const materialName = (id) => (MATERIALS.find((m) => m[1] === id) || [])[2] || String(id);
 
 // how a material is said of a body: "the lid in PLA", "a case made out of PETG"
 const OUT_OF = '(?:is|are|be|to be|in|to|as|should be|must be|a|an|all|completely|made|printed|out of|of|from|with|using)';
@@ -169,6 +171,7 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
     if (/\b(?:screws?|bolts?|fasteners?)\b/.test(t) && !/\b(?:add|remove|use)\b/.test(t.replace(/\b(?:does|do|should) (?:it|i|we|the case) use\b/, ' '))) return { answer: screwsOf(P, e, /\b(?:long|length)\b/.test(t)) };
     if (/\b(?:what|which) (?:board|pcb|circuit)\b/.test(t)) { const a = Object.values(P.assets || {}).filter((x) => x && x.kind === 'assembly').map((x) => x.name); return { answer: a.length ? `The board is ${a.join(' and ')}.` : 'There is no board in this design.' }; }
     const about = sizeOfNamed(t, P); if (about) return { answer: about };
+    if (isBoxLid(P) && /\b(?:thick|thickness)\b/.test(t)) { const b = boxPlates(P), one = (k, n) => `The ${k} ${k === 'walls' ? 'are' : 'is'} ${S(n)} mm thick.`, lid = /\b(?:lid|cap|cover)\b/.test(t), floor = /\b(?:floor|base|bottom)\b/.test(t), walls = /\bwalls?\b/.test(t); if (walls || lid || floor || /\b(?:it|this|box|case|plastic)\b/.test(t)) { const all = !(walls || lid || floor); return { answer: [(walls || all) && one('walls', b.wall), (floor || all) && one('floor', b.floor), (lid || all) && one('lid', b.lid)].filter(Boolean).join(' ') }; } }
     if (/\bwalls?\b/.test(t) && e) return { answer: `The walls are ${S(fieldValue(P, e.wall, 1.6))} mm thick, with ${S(fieldValue(P, e.clearance, 0.3))} mm around the parts.` };
     if (/\b(?:big|large|small|size|dimensions?|long|length|wide|width|tall|high|height|deep)\b/.test(t)) {
       if (isBoxLid(P) && !/\b(?:base|lid|cap|cover)\b/.test(t)) { const inside = /\b(?:inside|inner|internal|interior|room|space)\b/.test(t), o = boxSizes(P); return { answer: inside ? insideSay(P) : `The box is ${S(o.length)} × ${S(o.width)} × ${S(o.height)} mm outside with its lid on.` }; }

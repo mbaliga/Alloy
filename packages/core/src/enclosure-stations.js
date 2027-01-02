@@ -10,7 +10,7 @@ import { fieldValue } from './expr.js';
 import { autoRows } from './vent-rows.js';
 import { caseFaces, followFaces, followLines } from './on-face.js';
 import { SLIDE } from '../templates/pcb-enclosure/slide.js';
-import { boardOf, lipWhole } from '../templates/pcb-enclosure/clamshell.js';
+import { boardOf, clamshellPlan, lipWhole } from '../templates/pcb-enclosure/clamshell.js';
 import { snapPlan } from '../templates/pcb-enclosure/snapfit.js';
 
 export const MIN_WALL = 1.2;
@@ -73,22 +73,22 @@ export function sizeEdit(P, axis, by, size = caseSize(P)) {
 /** The edit that rounds the corners by `mm`, as far as each section has room. keys: 'radius_top_mm' and/or 'radius_bottom_mm'. */
 export const cornerEdit = (stations, keys, mm) => stations.map((q) => ({ i: q.i, ...Object.fromEntries(keys.map((k) => [k, roomFor(mm, q)])) }));
 const roomFor = (mm, q) => +Math.max(0.3, Math.min(mm, Math.min(q.half_width_bottom_mm, q.half_width_top_mm, (q.y_top_mm - q.y_bottom_mm) / 2) - 0.2)).toFixed(2);
-/** True when the two halves of a case still close with their corners rounded by this edit: the lip goes all the way round, and a snap-fit keeps its snaps and the room over them. */
-function joins(P, stations) {
-  const f = encOf(P); if (f.architecture !== 'clamshell' && f.architecture !== 'snap') return true;
-  const board = boardOf(P.pcb || {}); if (!board) return true;
+/** What stops the corners from being rounded by this edit: 'joint' when the two halves would not close (the lip goes all the way round, a snap-fit keeps its snaps and the room over them), 'screws' when one of them would have no room, false when nothing does. */
+function stops(P, stations) {
+  const f = encOf(P); if (f.architecture !== 'clamshell' && f.architecture !== 'snap') return false;
+  const board = boardOf(P.pcb || {}); if (!board) return false;
   const sp = f.spec, { ref, wall, clearance } = refOf(P, f), now = stationsFor({ stations: sp.stations }, ref, f.style), st = now.map((s, i) => { const e = stations.find((q) => q.i === i) || {}; return { ...s, rb: e.radius_bottom_mm ?? s.rb, rt: e.radius_top_mm ?? s.rt }; });
-  const yp = board.box[3], lip = (l) => lipWhole(l, wall, yp); if (!lip(st) && lip(now)) return false;
-  if (f.architecture !== 'snap') return true;
+  const yp = board.box[3], lip = (l) => lipWhole(l, wall, yp); if (!lip(st) && lip(now)) return 'joint';
+  if (f.architecture === 'clamshell') { const enc = { wall, clearance, fastener: f.fastener || 'M2', style: f.style, clamshell: sp.clamshell }, screws = (l) => clamshellPlan(P.pcb, enc, l, ref).bolts.length; return screws(st) < screws(now) ? 'screws' : false; }
   const snaps = (l) => snapPlan(P.pcb, { wall, clearance, clamshell: sp.clamshell, snap: sp.snap, stations: sp.stations }, l, ref), a = snaps(now), b = snaps(st);
-  return b.snaps.length >= a.snaps.length && b.need.dyTop <= Math.max(0.01, a.need.dyTop);
+  return b.snaps.length >= a.snaps.length && b.need.dyTop <= Math.max(0.01, a.need.dyTop) ? false : 'joint';
 }
-/** The same edit, no rounder than the joint between the halves allows: { stations, joint: true when the joint is what stopped it }. */
+/** The same edit, no rounder than the joint between the halves and their screws allow: { stations, joint: false | 'joint' | 'screws', what stopped it }. */
 export function cornersThatJoin(P, stations, keys, mm) {
-  const edit = (r) => cornerEdit(stations, keys, r); if (joins(P, edit(mm))) return { stations: edit(mm), joint: false };
+  const edit = (r) => cornerEdit(stations, keys, r); let joint = stops(P, edit(mm)); if (!joint) return { stations: edit(mm), joint };
   const most = Math.max(...edit(mm).flatMap((q) => keys.map((k) => q[k])));
-  for (let r = Math.floor(Math.min(mm, most) * 4) / 4; r > 0.3; r -= 0.25) if (joins(P, edit(r))) return { stations: edit(r), joint: true };
-  return { stations: edit(0.3), joint: true };
+  for (let r = Math.floor(Math.min(mm, most) * 10) / 10; r > 0.3; r = r2(r - 0.1)) { const why = stops(P, edit(r)); if (!why) return { stations: edit(r), joint }; joint = why; }
+  return { stations: edit(0.3), joint };
 }
 
 /**
@@ -127,7 +127,7 @@ export function applyAsked(P, asked, locked = () => false) {
   if (bits.length) kept.push(`the case ${bits.length > 1 ? bits.slice(0, -1).join(', ') + ' and ' + bits[bits.length - 1] : bits[0]}`);
   for (const [name, key] of [['bottom', 'radius_bottom_mm'], ['top', 'radius_top_mm']]) {
     if (keep[name] == null) continue;
-    try { const c = cornersThatJoin(P, caseSize(P).stations, [key], keep[name]); if (c.joint) throw new Error('the joint between the halves needs straighter walls'); run(c.stations); kept.push(`${name} corners rounded ${keep[name]} mm`); } catch (e) { cannot(name, `the ${name} corners are not ${keep[name]} mm round now: ${why(e)}`); }
+    try { const c = cornersThatJoin(P, caseSize(P).stations, [key], keep[name]); if (c.joint) throw new Error(c.joint === 'screws' ? 'its screws need that room' : 'the joint between the halves needs straighter walls'); run(c.stations); kept.push(`${name} corners rounded ${keep[name]} mm`); } catch (e) { cannot(name, `the ${name} corners are not ${keep[name]} mm round now: ${why(e)}`); }
   }
   if (Object.keys(keep).length) f.spec.asked = { ...keep, ...(waits.length ? { unmet: waits } : {}) }; else delete f.spec.asked;
   return { kept, dropped };

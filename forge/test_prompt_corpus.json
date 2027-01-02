@@ -282,7 +282,7 @@
 ["case","remove the lid",[{"op":"update_feature","id":"PCB enclosure","set":{"cap":"none"}}],"",""],
 ["case","bring back the lid",[],"","already."],
 ["case","add the lid back",[],"","already."],
-["case","reset the case",[{"op":"design_enclosure","asset":"asm-starter","natural":"all","compact":0}],"","nothing you set"],
+["case","reset the case",[{"op":"design_enclosure","asset":"asm-starter","natural":"all","compact":0}],"","from the start"],
 ["case","make it 2 mm taller at the top",[{"op":"set_enclosure_stations","stations":[{"i":0,"y_top_mm":13.8},{"i":1,"y_top_mm":15},{"i":2,"y_top_mm":15},{"i":3,"y_top_mm":14.2}]}],"",""],
 ["case","open top",[],"","\"open\""],
 ["case","add vents on top",[],"","already has vents."],

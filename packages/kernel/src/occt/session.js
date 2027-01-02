@@ -6,7 +6,7 @@
 //   S.check(r.id, opts)               -> { passed, failed, checks, metrics, scorecard? }
 //   S.stepBytes(r.id, names?, turn?)         -> Uint8Array  (true B-rep STEP)
 //   S.dispose(r.id)
-import { copiesOf, cutNote, radiusNote } from '../../../core/src/step-notes.js';
+import { copiesOf, cutNote, radiusNote, cutsRow } from '../../../core/src/step-notes.js';
 import { makeScope } from '../../../core/src/expr.js';
 import { TYPES } from '../../../core/src/model.js';
 import { holeOcct } from '../../../core/src/hole-types.js'; // HOLES
@@ -28,7 +28,7 @@ import { closedRow } from '../../../core/src/box-lid.js';
 import { orientOf, orientBox, isIdentity, axisAngle, eulerZYX, apply3, mul3 } from '../../../core/src/assembly.js';
 import { exactSpace } from './space-exact.js';
 import { resolveParts, featureBox, KEEP_DEFAULT_BODY } from '../../../core/src/keep-region.js';
-import { effAsset, offOf, rotOf } from '../../../core/src/part-ops.js';
+import { effAsset, offOf, rotOf, partsInBoard } from '../../../core/src/part-ops.js';
 import { assetSig, bindParts, shapesMode, MAX_FACES } from '../../../core/src/part-shapes.js'; // E5: one binding of parts to B-rep solids per file; real part shapes in the checks
 import { outlineOf } from '../../../core/templates/pcb-enclosure/generate.js';
 import { RAW, plainMsg, shownRow } from '../../../core/src/plain.js';
@@ -478,6 +478,7 @@ export function createSession(k, { log = () => {} } = {}) {
     const nameOf = (fid) => P.features.find((x) => x.id === fid)?.name || fid;
     const failing = Object.entries(rec.status || {}).filter(([, v]) => v.ok === false).map(([fid, v]) => ({ feature: nameOf(fid), id: fid, type: P.features.find((x) => x.id === fid)?.type, error: v.error }));
     add({ id: 'features', label: 'No failing features', pass: failing.length === 0, detail: failing.length ? failing.map((f) => `"${f.feature}": ${f.error}`).join('; ') : `${P.features.length} features built`, items: failing });
+    const idle = cutsRow(P, rec.status); if (idle) add(idle);
     const invalid = [...rec.bodies].filter(([, sh]) => k.isValid(sh) === false).map(([n]) => n);
     add({ id: 'bodies', label: 'Produces a valid solid body', pass: rec.bodies.size > 0 && invalid.length === 0, detail: invalid.length ? `invalid solid${invalid.length > 1 ? 's' : ''}: ${invalid.join(', ')}` : rec.bodies.size ? [...rec.bodies.keys()].join(', ') + ' (valid)' : 'the build produced no solid bodies', items: invalid.map((body) => ({ body })) });
     const enc = rec.extra.enclosure;
@@ -500,6 +501,8 @@ export function createSession(k, { log = () => {} } = {}) {
       if (e7.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, ...e7); scorecard.pass = scorecard.checks.every((c) => c.pass); }
       const away = displaced(enc);
       if (away.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, { check: 'the case stands round the board', pass: false, detail: away.map((m) => `${m.body} was ${m.turned ? 'turned' : 'moved'} after it was made round the board: up to ${Math.round(m.mm * 10) / 10} mm away from where it fits`).join('; ') }); scorecard.pass = false; }
+      const sunk = partsInBoard(P);
+      if (sunk.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, { check: 'no part stands in the board', pass: false, detail: sunk.map((q) => `${q.name} was moved ${q.mm} mm into the board`).join('; ') }); scorecard.pass = false; }
       // CR-1 (11a): a body printed as one part must be one solid. A thick wall or a later cut can leave a loose piece inside or beside it that
       // every other row passes; checked on the bodies as built (after every feature), before "solid bodies are valid" so that row keeps its place.
       const stray = strayRow(k, [[fb, gen.shell], [fc, gen.cap]]);

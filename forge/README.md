@@ -228,7 +228,9 @@ A request that changes nothing says "Nothing changed: …"; a request the rules 
 
 **One reader for every rule.** `src/read-words.js` reads lengths (mm, cm, m, inches, feet, fractions), a change by an amount or to a size, words of removal and names; a name such as J1 is set aside before any number is read, and J1 never means J10. One rule holds everywhere: a word that nothing used is given back in the reply (`Not used: "…"`), or nothing changes. `test_prompt_corpus.mjs` holds over 500 sentences with the changes each must make (`test_prompt_corpus.json`), and puts an unknown word into them to check that rule.
 
-**What you put on a face stays on it.** A hole, boss, rib, row of vents or lettering on a face of the case remembers that face (`on`, `packages/core/src/on-face.js`). When the case is designed again or resized, it goes along; one that cannot (locked, its lid left out, across the line where two halves meet) is named in the reply. Older projects get the face from where the step stands.
+**What you put on a face stays on it.** A hole, boss, rib, row of vents or lettering on a face of the case remembers that face (`on`, `packages/core/src/on-face.js`). When the case is designed again or resized, it goes along; one that cannot (locked, its lid left out, across the line where two halves meet) is named in the reply. Older projects get the face from where the step stands. On a plain box the same holds for its walls, floor and lid (`packages/core/src/box-faces.js`).
+
+**Every change passes one gate.** `src/change-gate.js` holds the design before a change against the design after it: cuts that were open, steps, openings, vent slots and screws. What the change took away without being asked stands on the card, for a request in words, a model's edit and a change by hand alike. `test_change_gate.mjs` walks random changes over every kind of case and the plain box (`SEQUENCES=300` for a longer run).
 
 ## Selection actions
 

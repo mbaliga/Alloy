@@ -90,6 +90,7 @@ export function inPickedUnit(text, unit) {
   const k = FACTOR[unit]; if (!k || k === 1 || !/\d/.test(text)) return text; const mm = (n) => dec(n * k), times = '\\s*(?:x|by|×|\\*)\\s*', kept = [];
   let t = String(text).replace(/(?<!\d)"[^"]*"|“[^”]*”/g, (q) => { kept.push(q); return `\u0001${kept.length - 1}\u0002`; });
   t = t.replace(new RegExp(`(?<![\\w.])${N}${times}${N}(?:${times}${N})?(?!\\s*(?:mm|cm|m|in|inch(?:es)?|ft|feet|foot|"|'|grid|array|holes?|vents?|slots?)(?![a-z]))(?![\\w.]*\\d)(?!${times}\\d)`, 'gi'), (m, a, b, c) => `${[a, b, c].filter(Boolean).map(mm).join(' x ')} mm`);
+  t = t.replace(new RegExp(`(?:(\\ban?\\s+)|(?<![\\w.])(?=\\d*\\.\\d))${N}(?=\\s+(?:round\\s+|square\\s+)?(?:holes?|slots?|openings?|windows?|boss(?:es)?|standoffs?|posts?|ribs?|fillets?|chamfers?|radius|letters?|text)\\b(?!\\s+(?:pattern|row|grid)))`, 'gi'), (m, a, n) => `${a || ''}${mm(n)} mm`); // "a 0.5 hole", "0.25 holes"
   t = t.replace(new RegExp(`${B}(?=\\s*(?:${WORDS})\\b)`, 'gi'), (m, n) => `${mm(n)} mm`);
   t = t.replace(new RegExp(`\\b(length|width|height|depth|walls?|thickness|radius|diameter|clearance|gap|size)(\\s*(?:to|is|of|at|by|=|:)?\\s*(?:at (?:most|least) )?)${B}`, 'gi'), (m, w, j, n) => `${w}${j || ' '}${mm(n)} mm`);
   t = t.replace(new RegExp(`\\b(by|to|at (?:most|least)|than|make it|make this)\\s+${B}(?=\\s*(?:$|[,;.]|and\\b))`, 'gi'), (m, w, n) => `${w} ${mm(n)} mm`);
@@ -97,7 +98,7 @@ export function inPickedUnit(text, unit) {
 }
 /** A reply in the picked unit: "60 × 40 × 20 mm" -> "2.36 × 1.57 × 0.79 in". What stands in quotes is there to be typed, and stays. */
 export function sayInUnit(say, units) {
-  const unit = units && units.len, k = FACTOR[unit]; if (!k || k === 1 || !say) return say; const d = units.dec == null ? 2 : units.dec, num = (n) => (n / k).toFixed(d);
+  const unit = units && units.len, k = FACTOR[unit]; if (!k || k === 1 || !say) return say; const d = units.dec == null ? 2 : units.dec, num = (n) => { const v = n / k, s = v.toFixed(d); return v && v < 1 && Math.abs(s - v) > 0.02 * v ? v.toFixed(d + 1) : s; }; // 1/8 in is 0.125 in, not 0.12
   return String(say).split(/("[^"]*")/).map((p, i) => (i % 2 ? p : p.replace(/(?<![\w.])(\d+(?:\.\d+)?(?:(?:\s*(?:×|x|by|to|->|and|or)\s*)\d+(?:\.\d+)?)*)\s*mm\b(?![²³])/g, (m, run) => `${run.replace(/\d+(?:\.\d+)?/g, num)} ${unit}`))).join('');
 }
 const IN = /\b(?:on the inside|inside|inner|internal(?:ly)?|interior|cavity|usable)\b/;

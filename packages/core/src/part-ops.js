@@ -142,6 +142,23 @@ const markStale = (P, name, why, board) => {
 };
 const shiftBox = (box, d) => box.map((v, n) => r3(v + d[n >> 1]));
 
+const GAP = 0.3, touches = (a, b) => [0, 1, 2].every((k) => a.min[k] <= b.max[k] + GAP && b.min[k] <= a.max[k] + GAP);
+/** The parts that sit on the board, straight or on one another: a board and what is soldered to it are one rigid thing. [] when part i is not the board. */
+export function onBoard(a, i) {
+  if (!a.parts[i] || a.parts[i].tag !== 'board') return []; const box = a.parts.map((p, k) => (live(p) && p.tag !== 'case' ? partBox(a, k) : null)), on = new Set([i]), todo = [i];
+  while (todo.length) { const b = box[todo.pop()]; box.forEach((q, k) => { if (q && !on.has(k) && touches(q, b)) { on.add(k); todo.push(k); } }); } on.delete(i); return [...on];
+}
+const deepIn = (b, q) => Math.min(...[0, 1, 2].map((k) => Math.min(b.max[k], q.max[k]) - Math.max(b.min[k], q.min[k])));
+/** The parts that were moved or turned into the board, and how far beyond what the file has: [{ name, mm }]. A pin that goes through the board in the file is no fault. */
+export function partsInBoard(P) {
+  const out = [];
+  for (const id of assemblyIds(P)) {
+    const a = P.assets[id], i = a.parts.findIndex((p) => live(p) && p.tag === 'board'); if (i < 0) continue; const M = orientOf(a), b = partBox(a, i), b0 = orientBox(a.parts[i].bbox, M);
+    a.parts.forEach((p, k) => { if (k === i || !live(p) || p.tag === 'case' || !p.tag || isZero(offOf(p)) && isZero(rotOf(p)) && isZero(offOf(a.parts[i]))) return; const mm = deepIn(b, partBox(a, k)) - Math.max(0, deepIn(b0, orientBox(p.bbox, M))); if (mm > 0.05) out.push({ name: p.name, mm: Math.round(mm * 100) / 100 }); });
+  }
+  return out;
+}
+
 /** A part that feeds the design cannot be moved or deleted by a locked thing. Throws the plain-words reason. */
 function checkLocks(P, id, i, p, verb) {
   if (p.locked) throw new Error(`part "${p.name}" is locked by the user — cannot ${verb} it. Tell the user it needs unlocking.`);
@@ -232,7 +249,7 @@ export function partOp(P, op, actor = 'ai') {
       break;
     }
     case 'move_part': {
-      const { id, i, p } = resolvePart(P, op);
+      const { id, a, i, p } = resolvePart(P, op);
       checkLocks(P, id, i, p, 'move');
       const old = offOf(p).slice(), next = old.slice();
       if (op.reset) next.fill(0);
@@ -242,13 +259,17 @@ export function partOp(P, op, actor = 'ai') {
       }
       const o = next.map((v) => r3(v) + 0);
       if (o.every((v, k) => v === old[k])) { log.push(`~ part "${p.name}" already there`); break; }
+      const by = o.map((v, k) => v - old[k]), riders = onBoard(a, i); for (const k of riders) checkLocks(P, id, k, a.parts[k], 'move the board under');
       if (isZero(o)) delete p.offset; else p.offset = o;
       log.push(`~ move part "${p.name}" to ${o.map((v) => v.toFixed(2)).join(', ')} mm from where the file has it`);
-      followMove(P, id, i, p, o.map((v, k) => v - old[k]), log); break;
+      followMove(P, id, i, p, by, log);
+      for (const k of riders) { const q = a.parts[k], n = offOf(q).map((v, j) => r3(v + by[j]) + 0); if (isZero(n)) delete q.offset; else q.offset = n; followMove(P, id, k, q, by, []); } // what sits on the board goes with it
+      if (riders.length) { for (const c of P.pcb ? P.pcb.components || [] : []) if (c.source === id && Array.isArray(c.members) && c.box && c.members.every((k) => riders.includes(k))) c.box = shiftBox(c.box, by); log.push(`~ ${riders.length === 1 ? 'the part' : `the ${riders.length} parts`} on the board moved with it`); }
+      break;
     }
     case 'rotate_part': {
-      const { id, i, p } = resolvePart(P, op);
-      checkLocks(P, id, i, p, 'rotate');
+      const { id, a, i, p } = resolvePart(P, op);
+      checkLocks(P, id, i, p, 'rotate'); if (onBoard(a, i).length) throw new Error('The parts sit on the board, so it is not turned alone. To turn the whole board, turn it in the file and import it again.');
       if (keepOf(P, id, i)) throw new Error(`part "${p.name}" is kept in the design (its region is cut to a box that stays put): turning it would change what is kept. Move it, or remove the kept region first.`);
       const old = rotOf(p).slice(), next = old.slice(), ang = (v, what) => { const n = Number(v); if (v === '' || v == null || !Number.isFinite(n) || Math.abs(n) > 720) throw new Error(`${what} must be a number of degrees between -720 and 720`); return n; };
       if (op.reset) next.fill(0);

@@ -271,6 +271,9 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
     log.push(g.device ? `no single board found (${g.why}): wrapping the assembly as a device` : `board found (${g.why})`);
     log.push(`tagged ${g.board >= 0 ? 'the board, ' : ''}${g.components} part${g.components === 1 ? '' : 's'} to wrap${g.cases ? `, ${g.cases} part${g.cases === 1 ? '' : 's'} as the original case` : ''}`);
   }
+  // from the start again: the openings that were moved, sized or closed, the room round one part and the screws go back to what Forge makes
+  const afresh = opts.natural === 'all', had = afresh ? P.pcb || {} : {}, undone = [...Object.keys(had.portOverrides || {}).map((n) => `the opening for ${partLabel(n.replace(/\s*\(.*$/, '')).text}`), ...Object.keys(had.partClearance || {}).map((n) => `the room round ${partLabel(n.replace(/\s*\(.*$/, '')).text}`)];
+  if (afresh && P.pcb) { delete P.pcb.portOverrides; delete P.pcb.partClearance; }
   // 3. keep-outs and the enclosure feature
   const r = pcbFromTags(P, id, { addFeature: false });
   P = r.project; delete P.pcb.stale; // a fresh fit from the parts as they are now: nothing is out of date any more
@@ -324,12 +327,12 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
   };
   const style = opts.style || (f0 && f0.style) || 'monolith';
   if (arch !== 'sleeve' && style === 'organic') throw new Error(`${arch}: an organic body is one shell with a push-fit cap. Use a plain body, a tapered body or a cell pattern for a two-part case`);
-  const fastener = opts.fastener || (f0 && (f0.fastener || (f0.spec && f0.spec.fastener))) || 'M2';
+  const fastener = opts.fastener || (f0 && !afresh && (f0.fastener || (f0.spec && f0.spec.fastener))) || 'M2';
   // screws in the cap: what is asked now, else what was chosen before (spec.screws, or a push-fit cap set in the Inspector); with no choice at all a normal case has them and a compact one
   // has none. A two-part case closes its own way, so there the choice waits until the case is a sleeve again.
-  const sp0 = (f0 && f0.spec) || {}, asksScrews = opts.cap === 'push-fit' ? false : opts.cap === 'plug-screws' ? true : opts.screws != null ? !!opts.screws : opts.fastener ? true : null;
+  const sp0 = (f0 && f0.spec) || {}, own0 = afresh ? {} : sp0, asksScrews = opts.cap === 'push-fit' ? false : opts.cap === 'plug-screws' ? true : opts.screws != null ? !!opts.screws : opts.fastener ? true : null;
   if (opts.cap != null && !['plug-screws', 'push-fit', 'none'].includes(opts.cap)) throw new Error('cap must be plug-screws, push-fit or none');
-  const choice = arch === 'sleeve' && asksScrews != null ? asksScrews : sp0.screws != null ? sp0.screws : f0 && f0.cap === 'push-fit' && arch === 'sleeve' && f0.style !== 'organic' && !(st0 && st0.level > 0) ? false : sp0.compact && sp0.compact.screws ? true : null, screws = choice === true;
+  const choice = arch === 'sleeve' && asksScrews != null ? asksScrews : own0.screws != null ? own0.screws : f0 && !afresh && f0.cap === 'push-fit' && arch === 'sleeve' && f0.style !== 'organic' && !(st0 && st0.level > 0) ? false : own0.compact && own0.compact.screws ? true : null, screws = choice === true;
   if (arch === 'clamshell' && asksScrews === false) tell('the screws stay: they are what holds the two halves of a clamshell together. A snap-fit, a sliding lid or a one-piece sleeve closes without them');
   if ((arch === 'snap' || arch === 'slide') && asksScrews === true) tell(`no screws: ${arch === 'snap' ? 'the halves of a snap-fit clip together' : 'a sliding lid is held by its rails'}. A clamshell or a one-piece sleeve closes with screws`);
   // (E7: room for an internal connector's plug and a pouch's swelling, withTypeRoom.)
@@ -459,7 +462,9 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
   if (f) { Object.assign(f, set, { spec }); log.push(`updated the enclosure "${f.name}"`); const sp = reapplyStyle(f); if (sp) log.push(sp); }
   else { f = { id: newId(), type: 'enclosure', name: 'PCB enclosure', body: 'Shell', capBody: 'Cap', op: 'add', style: 'monolith', wall: '1.6', clearance: '0.3', cap: 'plug-screws', fastener: 'M2', textureDensity: '1', textureDepth: '0.7', textureGap: '1.1', textureSeed: '11', ...set, spec }; P.features.push(f); log.push('added a PCB enclosure'); }
   // the feature says what is built: a push-fit cap has no screws, so it carries no fastener size (it comes back when screws do)
-  if (f.cap === 'push-fit') { delete f.fastener; if (fastener !== 'M2') spec.fastener = fastener; } else if (f.cap !== 'none' && !f.fastener) f.fastener = fastener;
+  if (f.cap === 'push-fit') { delete f.fastener; if (fastener !== 'M2') spec.fastener = fastener; } else if (f.cap !== 'none' && (!f.fastener || afresh)) f.fastener = fastener;
+  if (undone.length) dropped.push(`${undone.join(', ').replace(/, ([^,]+)$/, ' and $1')} ${undone.length > 1 ? 'are' : 'is'} as Forge makes ${undone.length > 1 ? 'them' : 'it'}`);
+  if (afresh) { const own = P.features.filter((x) => x !== f && !x.auto && !x.row && x.op !== 'ref' && !x.suppressed).map((x) => `"${x.name}"`); if (own.length) kept.push(`${own.slice(0, 3).join(', ')}${own.length > 3 ? ` and ${own.length - 3} more` : ''}, which you added`); }
   P.settings.kernel = 'occt';
   // 4. heat for the analyses
   const board = (P.pcb.components || []).find((c) => c.role === 'board' && c.source === id) || boardPart(P); // a device with no board puts its heat on the biggest part

@@ -97,7 +97,7 @@ async function golden(label, phone) {
     assert.equal(row(rows, 'Shell', m).attached, m, 'the Shell body gets both gizmos');
     assert.equal(row(rows, 'PCB enclosure', m).attached, m, 'the enclosure has no position: its body (Shell) takes the gizmo');
     assert.match(row(rows, 'PCB enclosure', m).hint, /body Shell/);
-    for (const n of ['BOARD', 'CASE_TOP', 'CASE_BOTTOM', 'M3_NUT_1']) assert.equal(rows.find((r) => r.kind.startsWith('part') && r.name === n && r.mode === m).attached, m, `${n} (an assembly part) gets the ${m} gizmo`);
+    for (const n of ['BOARD', 'CASE_TOP', 'CASE_BOTTOM', 'M3_NUT_1']) { const r = rows.find((x) => x.kind.startsWith('part') && x.name === n && x.mode === m); if (n === 'BOARD' && m === 'rotate') assert.match(r.hint, /The parts sit on the board, so it is moved, not turned/); else assert.equal(r.attached, m, `${n} (an assembly part) gets the ${m} gizmo`); }
     assert.match(row(rows, 'Kept from CASE_TOP', m).hint, /^Locked: unlock to/); assert.equal(row(rows, 'Kept from CASE_TOP', m).chip, 'Unlock');
     assert.match(row(rows, 'M3_NUT_1 (hidden)'.replace('M3_NUT_1', spec.find((x) => x.asm && x.asm.i === 2).name), m).hint, /^Hidden: show it to/);
     assert.match(rows.find((r) => r.name.endsWith('(locked)') && r.kind.startsWith('part') && r.mode === m).hint, /^Locked: unlock to/);

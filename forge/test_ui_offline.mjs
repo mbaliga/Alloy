@@ -45,7 +45,8 @@ async function open(viewport, opts = {}) {
 }
 const ready = (page) => page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
 const ask = async (page, text) => { await page.fill('#ask', text); await page.click('#send'); };
-const reply = (page) => page.textContent('#reply');
+/** The finished reply: the card says "Working…" while the request is read. */
+const reply = async (page) => { await page.waitForFunction(() => { const t = (document.querySelector('#reply') || {}).textContent || ''; return t && !/(?:Working|Thinking)…|Checking the fit…/.test(t) && !window.__af.S.busy; }, null, { timeout: 240000 }); return page.textContent('#reply'); };
 const settled = (page) => page.waitForFunction(() => !document.body.classList.contains('kbusy') && !document.body.classList.contains('thinking'), null, { timeout: 240000 });
 const hasShell = (page) => page.waitForFunction(() => { const A = window.__af; return A.S.result && A.S.result.bodies.some((b) => b.name === 'Shell') && Object.values(A.S.result.status || {}).every((s) => s.ok !== false); }, null, { timeout: 240000 });
 // Asks by prompt and waits for THAT analysis to finish. The Run button on screen can still be the previous analysis's: pressing it starts that one again, and the prompt's run is then dropped.

@@ -11,6 +11,7 @@
 import { baseName, orientBox, orientOf } from './assembly.js';
 import { effAsset, live } from './part-ops.js';
 import { portPads, portWide } from './part-overrides.js';
+import { inCapitals } from './labels.js';
 
 export const ROLES = ['inside', 'sticks', 'case', 'out'];
 export const ROLE_LABEL = { inside: 'Inside', sticks: 'Sticks out', case: 'Old case', out: 'Leave out', board: 'Board' };
@@ -418,9 +419,9 @@ export function wrapInfo(asset) {
   };
 }
 
-const pl = (l, n) => (n === 1 ? l : /s$/.test(l) ? l : l + 's');
+const pl = (l, n) => { const w = inCapitals(l); return n === 1 || /s$/.test(w) ? w : w + (/(?:ch|sh|x)$/.test(w) ? 'es' : 's'); }, BOARD_REF = /^[A-Z]{1,3}\d{1,4}$/;
 /** A family label with its article: "the switch", but "part 2" and "part 30 mm" (a generic label that is a name, not a noun) take none. */
-export const the = (label) => (/^(part \d|\d)/i.test(String(label)) ? String(label) : 'the ' + label);
+export const the = (label) => (/^(part \d|\d)/i.test(String(label)) || BOARD_REF.test(label) ? String(label) : 'the ' + inCapitals(label));
 /**
  * One sentence after a design, from the document and the measured envelope: what was wrapped, what sticks out, how big it is against the old case, and what to
  * say next. "Wrapped 191 parts, 4 pin tips and part 60 mm stick out; 31.2 x 12.4 x 44.0 mm against the old case 55.7 x 34.7 x 40.0; say organic or less tight to change".
@@ -430,7 +431,8 @@ export function wrapSentence(P, env) {
   const id = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'); if (!id) return null;
   const a = P.assets[id], info = wrapInfo(a), enc = (P.features || []).find((f) => f.type === 'enclosure');
   const comps = ((P.pcb && P.pcb.components) || []).filter((c) => c.opening && c.source === id && typeof c.part === 'number' && a.parts[c.part]);
-  const fams = new Map(familiesOf(a).map((f) => [f.key, f])), groups = new Map(), deep = new Map(), ports = new Map();
+  const fams = new Map(familiesOf(a).map((f) => [f.key, f])), groups = new Map(), deep = new Map(), ports = new Map(), called = new Map(comps.map((c) => [familyKey(a.parts[c.part]), a.parts[c.part].name])); // called: one part of a board file goes by its own name there, J1
+  const own = (k, f) => (BOARD_REF.test(called.get(k)) ? called.get(k) : f.label);
   // a tip more than 0.5 mm below the outer face does not stick out: it is reachable through its opening, and the sentence says how deep and why (round 19 Q9).
   // A part kept Inside that got an opening because it reaches the face (a connector at the edge) sits behind the wall: reachable, never "sticks out".
   for (const c of comps) {
@@ -438,16 +440,16 @@ export function wrapSentence(P, env) {
     if (!c.stick) ports.set(k, (ports.get(k) || 0) + 1);
     else if (c.tipRecess > 0.5) { const g = deep.get(k) || { n: 0, r: 0, by: c.recessBy, gap: c.recessGap, past: c.recessPast, many: c.recessN > 1 }; g.n++; g.r = Math.max(g.r, c.tipRecess); deep.set(k, g); } else groups.set(k, (groups.get(k) || 0) + 1);
   }
-  const name = (f, n) => (f.kind === 'pin' ? `${n} ${f.label} tip${n === 1 ? '' : 's'}` : n === 1 ? the(f.label) : `${n} ${pl(f.label, n)}`);
-  const items = [...groups.entries()].sort((x, y) => y[1] - x[1]).map(([k, n]) => { const f = fams.get(k); return !f ? null : name(f, n); }).filter(Boolean);
+  const name = (f, n, k) => (f.kind === 'pin' ? `${n} ${inCapitals(f.label)} tip${n === 1 ? '' : 's'}` : n === 1 ? the(own(k, f)) : `${n} ${pl(f.label, n)}`);
+  const items = [...groups.entries()].sort((x, y) => y[1] - x[1]).map(([k, n]) => { const f = fams.get(k); return !f ? null : name(f, n, k); }).filter(Boolean);
   const nOut = [...groups.values()].reduce((t, n) => t + n, 0), clauses = [];
   if (items.length) clauses.push(`${items.length > 1 ? items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1] : items[0]} ${items.length === 1 && nOut === 1 ? 'sticks' : 'stick'} out`);
-  const pi = [...ports.entries()].sort((x, y) => y[1] - x[1]).map(([k, n]) => { const f = fams.get(k); return !f ? null : n === 1 ? the(f.label) : `${n} ${pl(f.label, n)}`; }).filter(Boolean), nPort = [...ports.values()].reduce((t, n) => t + n, 0);
+  const pi = [...ports.entries()].sort((x, y) => y[1] - x[1]).map(([k, n]) => { const f = fams.get(k); return !f ? null : n === 1 ? the(own(k, f)) : `${n} ${pl(f.label, n)}`; }).filter(Boolean), nPort = [...ports.values()].reduce((t, n) => t + n, 0);
   if (pi.length) clauses.push(`${pi.length > 1 ? pi.slice(0, -1).join(', ') + ' and ' + pi[pi.length - 1] : pi[0]} reachable through ${nPort === 1 ? 'an opening' : 'openings'}`);
   for (const [k, g] of [...deep.entries()].sort((x, y) => y[1].n - x[1].n)) {
     const f = fams.get(k); if (!f) continue;
     const why = g.past ? `the board ${g.past} behind the wall` : g.gap != null ? `${g.by || 'a part inside'} ${g.many ? 'end' : 'ends'} ${(+g.gap).toFixed(1)} mm short of the face` : `${g.by || 'a part inside'} ${g.many ? 'reach' : 'reaches'} as far`;
-    clauses.push(`${name(f, g.n)} reachable through ${g.n === 1 ? 'an opening' : 'openings'}, ${(Math.round(g.r * 10) / 10).toFixed(1)} mm below the surface (${why})`);
+    clauses.push(`${name(f, g.n, k)} reachable through ${g.n === 1 ? 'an opening' : 'openings'}, ${(Math.round(g.r * 10) / 10).toFixed(1)} mm below the surface (${why})`);
   }
   const stick = clauses.length ? ', ' + clauses.join('; ') : '';
   const kept = ((P.pcb && P.pcb.kept) || []).filter((k) => k.source === id).length || info.wrapped, sz = (v) => v.map((x) => (Math.round(x * 10) / 10).toFixed(1)).join(' x ');
@@ -456,10 +458,10 @@ export function wrapSentence(P, env) {
   return `Wrapped ${kept} part${kept === 1 ? '' : 's'}${stick}; ${env ? sz(env) + ' mm' : 'size not measured'}${info.old_case_mm ? ` against the old case ${sz(info.old_case_mm)}` : ''}; say ${hint} to change`;
 }
 
-/** The same in a few words, for the card: "Wrapped 10 parts. Every port is reachable." deep: a connector sits too far in for a plug, so nothing is said of the ports. */
+/** The same in a few words, for the card: "Wrapped 10 parts. Every port opens." deep: a connector sits too far in for a plug, so nothing is said of the ports. */
 export function wrapHeadline(P, { deep = false } = {}) {
   const long = wrapSentence(P, null); if (!long) return null; const n = /^Wrapped \d+ parts?/.exec(long)[0], out = /^Wrapped \d+ parts?, ([^;]{1,60}? sticks? out)[;,]/.exec(long), open = ((P.pcb && P.pcb.components) || []).some((c) => c.opening);
-  const say = out ? `${out[1][0].toUpperCase()}${out[1].slice(1)}.` : ''; return `${n}.${say ? ` ${say}` : ''}${open && !deep ? ' Every port is reachable.' : ''}`;
+  const say = out ? `${out[1][0].toUpperCase()}${out[1].slice(1)}.` : ''; return `${n}.${say ? ` ${say}` : ''}${open && !deep ? ' Every port opens.' : ''}`;
 }
 
 /**
