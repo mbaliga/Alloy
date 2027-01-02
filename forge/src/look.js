@@ -123,7 +123,7 @@ html body #bottom>#reply[data-sheet="1"]:not(#_) .rc-top>.txt{grid-area:1 / 1;mi
 html body #bottom>#reply[data-sheet="1"]:not(#_) .txt>span{display:block;-webkit-line-clamp:unset}
 html body #bottom>#reply[data-sheet="1"]:not(#_) .rc-x{grid-area:1 / 2;align-self:start}
 html body #bottom>#reply[data-sheet="1"]:not(#_) .rc-acts{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:8px;padding:0;overflow:visible}
-html body #bottom>#reply[data-sheet="1"]:not(#_) .rc-acts .nextstrip{display:flex;flex:0 1 auto;flex-wrap:wrap;gap:8px;margin:0}
+html body #bottom>#reply[data-sheet="1"]:not(#_) .rc-acts :is(.nextstrip,.chips){display:contents} /* Undo and the next steps are one row that wraps, so Undo never stands on a line alone */
 html body #bottom>#reply[data-sheet="1"]:not(#_) .nextstrip .tag{display:none}
 html body #bottom>#reply[data-sheet="1"]:not(#_) :is(.rc-det,.nsb){grid-column:1 / -1}
 html body #bottom>#reply[data-sheet="1"]:not(#_) .rc-det{order:1;justify-content:flex-start;padding:0;font-size:var(--t-4);color:var(--ink)}
@@ -146,7 +146,7 @@ html body #legend .lgbtn{width:auto;padding:0 8px;font-family:var(--sans);font-s
 .toolpop .mrow{background:none}.toolpop .mrow>.mi:hover{background:var(--glass2)} /* menu items are parted by space alone: no box of their own */
 .crow .nm::first-letter{text-transform:uppercase}
 html body #bottom>#reply[data-slim="1"] .ns-note{display:none} /* a sentence has no room in the one-line row; the opened card has it */
-html body #bottom>#reply[data-sheet="1"] .rc-acts>.lnk,html body #bottom>#reply[data-sheet="1"] .log>.lnk{margin-left:-4px}
+html body #bottom>#reply[data-sheet="1"] .rc-acts>.lnk,html body #bottom>#reply[data-sheet="1"] .log>.lnk{margin:0 4px 0 -4px}
 input[type=checkbox]{color-scheme:dark;accent-color:var(--acc)}body.light input[type=checkbox]{color-scheme:light}
 #insp .ihead b{font-family:var(--sans);font-size:var(--t-5);letter-spacing:0;text-transform:none}
 #inspsec .sbody>h3{display:none}

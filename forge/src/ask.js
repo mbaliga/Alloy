@@ -7,9 +7,10 @@
 import { askModel, awayPlan, awayNote, AWAY_TAG } from './model-ask.js';
 import { localPlan, takeMade } from './local-prompt.js';
 import { nothingYet, namesStarter, leavesExample, asksNew, ASIDE } from './start-words.js';
-import { starterProject } from './starter.js';
+import { starterProject, isExample } from './starter.js';
 import { readSentence } from './direct-words.js';
-import { isUndoText, isRedoText, aboutStep, componentFor, plainLabel, plateAsked } from './local-focus.js';
+import { isUndoText, isRedoText, aboutStep, componentFor, plainLabel, plateAsked, stepsNear, spotAsk } from './local-focus.js';
+import { whichStep, stepLabel } from './named-step.js';
 import { itOrWhole, whichOne } from './it-or-whole.js';
 import { runFocusPrompt, pointedWould, failingRows, landed, stepState, afterEdit, reshapes } from './focus-run.js';
 import { gateText } from './change-gate.js';
@@ -47,6 +48,8 @@ export function madeBy(was, now, ops) {
   }
   const touched = now.features.filter((f) => PLACED.test(f.type) && had.get(f.id) !== JSON.stringify(f) && (!had.has(f.id) || list.some((o) => o.id === f.id))); return touched.length === 1 && !(touched[0].auto || touched[0].row) ? step(touched[0]) : null;
 }
+const EXAMPLE = /\b(?:the|this) (?:example|pi)\b/i; // said while the talk is about a thing of one's own: the example after all
+const ANOTHER = /^\s*(?:(?:please|now|then|and)\s+)*(?:(?:add|make|put|cut|drill|place)\s+)?(?:another|one more|a second|(?:two|three|four|\d+) more)\s+(holes?|slots?|boss(?:es)?|posts?)(?:\s+(?:here|there))?\s*[.!]*$/i;
 export function createAsk(E) {
   const { S, $, h, say, UNDO } = E, frame = E.frame || (() => new Promise((go) => { const t = setTimeout(go, 120); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); go(); }, 0)); })); // the timer: a page in the background draws no frames
   const tagAway = (away) => (away ? h('span', { class: 'tag', title: awayNote(away) }, AWAY_TAG) : null);
@@ -59,12 +62,22 @@ export function createAsk(E) {
 
   /** Remembers what the last change made, while nothing else was changed or pointed at since. */
   const made = (was, ops) => { const it = madeBy(was, S.project, ops); S.it = it ? { ...it, mark: stepMark(S), at: S.focus } : null; };
-  /** The thing "it" means in a request that is about one thing and names nothing else ("make it 15 mm wide", "remove it"), as a focus and the words to read against it; or null. */
-  function meant(prompt) {
-    const it = S.it; if (!it || !isLast(S, it.mark) || S.focus !== it.at) return null; const { mark, at, opening, ...f } = it, hole = opening && SHUT_OR_OPEN.exec(prompt);
-    if (hole) return componentFor(S.project, f) ? { f, text: hole[1] ? 'close the opening' : 'restore the opening', sure: true } : null; if (!aboutStep(prompt)) return null;
-    if (f.kind === 'feature') return S.project.features.some((x) => x.id === f.id) ? { f, text: prompt } : null;
-    return componentFor(S.project, f) ? { f, text: /\b(?:it|this|that)\b/i.test(prompt) ? prompt.replace(/\b(?:it|this|that)\b/i, 'the opening') : `${prompt} the opening` } : null;
+  /**
+   * What a request about one thing is about, as a focus and the words to read against it: the step it names, by its kind, shape, size, side or words (src/named-step.js), or what the last change made, when it says "it"
+   * and names nothing else ("make it 15 mm wide", "remove it"). { whole } when the words are about things of the whole design, { ask } when several steps fit, { no } when none does; null when it is about neither.
+   */
+  function meant(prompt, on = '') {
+    const P = S.project, it = S.it && isLast(S, S.it.mark) ? S.it : null, last = it && S.focus === it.at ? it : null, step = (ids, text) => { const l = ids.map((id) => P.features.find((f) => f.id === id)).filter(Boolean); return l.length ? { f: { kind: 'feature', id: l[0].id, name: l[0].name || l[0].type, body: l[0].body, ...(l.length > 1 ? { more: l.slice(1).map((f) => f.id), label: `${l.length} steps` } : {}) }, text, sure: true } : null; };
+    const w = whichStep(prompt, P, { last: last && last.kind === 'feature' ? last.id : null, opening: !!(last && last.opening), near: stepsNear(P, S.focus), pointed: S.focus ? S.focus.kind : '', about: aboutStep }); if (w) return on && w.ask ? step([on], w.text) : w.ids ? step(w.ids, w.text) : w;
+    if (!last) return null; const { mark, at, opening, ...f } = last, hole = opening && SHUT_OR_OPEN.exec(prompt);
+    if (hole) return componentFor(P, f) ? { f, text: hole[1] ? 'close the opening' : 'restore the opening', sure: true } : null; if (!aboutStep(prompt)) return null;
+    if (f.kind === 'feature') return P.features.some((x) => x.id === f.id) ? { f, text: prompt } : null;
+    return componentFor(P, f) ? { f, text: /\b(?:it|this|that)\b/i.test(prompt) ? prompt.replace(/\b(?:it|this|that)\b/i, 'the opening') : `${prompt} the opening` } : null;
+  }
+  /** "Add another hole": one of the size of the last. At a new spot the words say that size; with nothing pointed at since, the next place is asked for. { text } | { no } | null. */
+  function another(prompt) {
+    const m = ANOTHER.exec(prompt), last = m && S.it && isLast(S, S.it.mark); if (!last) return null; const boss = /boss|post/i.test(m[1]), x = S.project.features.filter((f) => (boss ? f.type === 'standoff' && f.id === S.it.id : /^(?:hole|rect_hole|slot_hole)$/.test(f.type))).at(-1); if (!x) return null;
+    return S.focus !== S.it.at && S.focus && S.focus.kind === 'point' ? { text: `add ${spotAsk(x)}` } : { no: `Tap the place for the next one, then say "add ${spotAsk(x)}".` };
   }
 
   /** Apply a plan the rules made (or a chip made) as typed ops, say what was done, check the design on the exact scorecard, then run the analysis it asked for. */
@@ -87,6 +100,7 @@ export function createAsk(E) {
       if (designed) { await E.designGuard({ before, lead: lp.lead }); missed(steps, lp.ops, r.log, lp.say, step); }
       else if (r) { // with or without a case, on either kernel: a step that did not build is never reported as done
         const v = await afterEdit(env, { was: steps, rows, ops: lp.ops, log: r.log, said: lp.say }), mended = v && /too deep to plug in/.test(v.text) ? lp.say.replace(/(^|[.!?]\s+)(?:(?![.!?]\s).)*, too deep to plug in\b(?:(?![.!?]\s).)*[.!?](?=\s|$)/, '$1') : lp.say;
+        const mend = v && v.failed && !lp.choices && / needs [\d.]+ mm: say "([^"]+)"/.exec(v.text); if (mend) lp = { ...lp, choices: [{ act: 'mend', label: mend[1][0].toUpperCase() + mend[1].slice(1), text: mend[1] }] }; // the sentence that makes it build, on a button
         if (v && (!card() || card().id() === mine)) reply(v.failed ? '✕ ' + v.text : [mended, v.moved, v.text, v.still].filter(Boolean).join(' '), v.failed ? 'failed' : 'done', v.failed ? '' : v.text); if (v.failed) return;
       }
       const kf = designed ? kernelNote(S) : null; // designGuard has waited for the build: if the kernel failed, say so (the ops stay undoable)
@@ -111,8 +125,14 @@ export function createAsk(E) {
    * A request read by rules (no model is set up, a chip of the pointer asked, or the model is away): about what is pointed at first (src/local-focus.js), then about the whole case
    * (src/local-prompt.js). The words become the same typed ops a model would give. True when it was answered. `chip`: only what is pointed at is tried, the rest is the model's.
    */
-  async function rulesTurn(prompt, { convNote = '', chip = false, away = '', done = () => {}, as = '' } = {}) { // as: 'it' or 'whole', once the person has said which
-    let it = meant(prompt); const r = it && !it.sure && itOrWhole(prompt, S.project, it.f, E.usedBodies()), means = r ? as || r.means : ''; if (means === 'whole') it = null;
+  async function rulesTurn(prompt, { convNote = '', chip = false, away = '', done = () => {}, as = '' } = {}) { // as: 'it', 'whole' or the id of a step, once the person has said which
+    const more = another(prompt); if (more && more.text) prompt = more.text; let it = more && more.no ? more : meant(prompt, as); if (it && it.whole && S.focusChip) it = null; /* a chip of the pointer is about what is pointed at */ const one = it; if (it && !it.f) it = null;
+    if (one && one.no) { say(`Nothing changed. ${one.no}`, tagAway(away) || undefined, { outcome: 'refused' }); return true; }
+    if (one && one.ask) { // two of the same size on the same side have one name: those are tapped
+      const names = one.steps.map((f) => stepLabel(S.project, f)), own = one.steps.filter((f, i) => names.filter((n) => n === names[i]).length === 1).slice(0, 6);
+      say(`${one.ask} ${own.length ? 'Choose, or tap' : 'Tap'} the place and say it again.`, h('div', { class: 'chips' }, own.map((f) => h('button', { class: 'chip', type: 'button', 'data-act': 'which-step', onclick: () => rulesTurn(prompt, { convNote, away, done, as: f.id }) }, stepLabel(S.project, f))), tagAway(away)), { outcome: 'refused', own: true }); return true;
+    }
+    const r = it && !it.sure && itOrWhole(prompt, S.project, it.f, E.usedBodies()), means = one && one.whole ? 'whole' : r ? as || r.means : ''; if (means === 'whole') it = null;
     if (means === 'ask') { say(whichOne(r), h('div', { class: 'chips' }, [['it', r.thing], ['whole', r.whole]].map(([k, name]) => h('button', { class: 'chip', type: 'button', 'data-act': `size-${k}`, onclick: () => rulesTurn(prompt, { convNote, away, done, as: k }) }, name[0].toUpperCase() + name.slice(1))), tagAway(away)), { outcome: 'refused', own: true }); return true; }
     const how = printAnswer(prompt, S.project, (S.result || {}).bodies); if (how && !chip) { say(how, tagAway(away) || undefined, { outcome: 'answer' }); done(); return true; }
     const plate = !it && plateAsked(prompt, S.project, S.focus), before = S.focus, back = () => { if (it && S.focus === it.f) S.focus = before; }; if (it) S.focus = it.f; // "it" is what the last change made
@@ -162,12 +182,13 @@ export function createAsk(E) {
       E.forget(); S.start = false; E.commit(E.keepUnits(starterProject()));
     }
     if (asksNew(prompt)) { await rulesTurn(prompt, { done }); return; } // an empty page needs no model
-    await modelTurn(prompt, { convNote, done, aside: leavesExample(prompt, S.project) });
+    await modelTurn(prompt, { convNote, done, aside: leavesExample(prompt, S.project) || !!S.aside && isExample(S.project) && S.chat.length > 0 && !namesStarter(prompt) && !EXAMPLE.test(prompt) });
   }
 
   /** aside: the untouched example is open and the request is about something else, so the model starts from an empty project. It is one step with what the model makes, and the example comes back when it makes nothing. */
   async function modelTurn(prompt, { convNote, done, aside = false }) {
-    if (aside) { S.busy = true; E.forget(); S.start = false; E.commit(E.keepUnits(emptyProject())); await E.rebuildDone(); } const back = () => { if (aside) { aside = false; E.undo(); } };
+    if (aside) { S.busy = true; const talk = S.aside ? S.chat : []; E.forget(); S.chat = talk; S.start = false; E.commit(E.keepUnits(emptyProject())); await E.rebuildDone(); }
+    const back = () => { if (aside) { aside = false; const talk = S.chat; E.undo(); S.chat = talk; S.aside = talk.length > 0; } }; // the example comes back, and what was said of the other thing stays: the model may have asked something
     const ac = new AbortController(); thinking(ac); say('Thinking…');
     const pre = Object.entries(S.result?.status || {}).filter(([, v]) => v.ok === false).map(([k]) => k), f = E.selFeature();
     const box = (b) => ({ name: b.name, size_mm: b.bbox.max.map((v, i) => r3(v - b.bbox.min[i])), min: b.bbox.min.map(r3), max: b.bbox.max.map(r3) });

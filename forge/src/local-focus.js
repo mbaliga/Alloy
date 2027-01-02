@@ -14,7 +14,7 @@ import { plainPlan } from './plain-reply.js';
 import { an } from '../../packages/core/src/article.js';
 import { sentenceNumbers } from '../../packages/core/src/numbers.js';
 import { plainWords } from './plain-words.js'; // limits, sizes and spoken numbers in one form
-import { splitRequests, asksAt, flat, N, inMm, dimsIn, sizesIn, changeIn, applyChange, amountIn, maskNames, quotesIn, labelWords } from './read-words.js';
+import { splitRequests, asksAt, findNamed, flat, N, inMm, dimsIn, sizesIn, changeIn, applyChange, amountIn, maskNames, quotesIn, labelWords } from './read-words.js';
 import { unreadWords, readSentence, asksToKeep } from './direct-words.js';
 import { turned, unheard } from './turned-words.js';
 import { applyOps, WIZARD_DEFAULTS } from '../../packages/core/src/model.js';
@@ -38,6 +38,7 @@ import { PORT_PAD_MAX, PORT_SHIFT_MAX, PART_CLEARANCE_MAX, portOverride, portPad
 import { isBox, boxBodies } from './box-words.js';
 import { wholeOf } from './it-or-whole.js';
 import { readSpread, placeSpread } from './hole-spread.js';
+import { SCREW } from './named-step.js';
 
 import { askedHow, buttonFor, inPickedUnit, sayInUnit, unitOfProject } from './wish-words.js';
 const WHOLE_ASK = /^(?:please )?(?:(?:rotate|turn|flip|spin|tilt|mirror) (?:it|the (?:case|box|lid|model|design|whole thing))(?: (?:over|round|around|upside down))?|make (?:it|the (?:case|box|whole thing)) (?:a (?:bit|little) |much )?(?:bigger|larger|smaller))[.! ]*$/;
@@ -204,11 +205,12 @@ function nearFeature(x, pt) {
 function removable(project, f) {
   return project.features.filter((x) => x.body === f.body && ['slot', 'hole', 'rect_hole', 'slot_hole', 'standoff', 'box', 'text'].includes(x.type) && (NAME_RE.test(x.name || '') || /^Vents/.test(x.name || '')) && nearFeature(x, f.point));
 }
-
+/** The ids of the steps at what is pointed at: the step itself, or what sits near the spot. */
+export const stepsNear = (project, f) => (!f ? [] : f.kind === 'feature' ? [f.id] : f.kind === 'point' ? project.features.filter((x) => x.body === f.body && nearFeature(x, f.point)).map((x) => x.id) : []);
 
 // ───────────────────────── one feature at the spot, as a sentence says it (src/hole-types.js for the kinds of hole)
 const HKIND = { hole: 'a round hole', rect_hole: 'a rectangular hole', slot_hole: 'a slot' };
-const SCREW = { 2: 2.4, 2.5: 2.9, 3: 3.4, 4: 4.5, 5: 5.5, 6: 6.6 }, HEAD = { 2: 4, 2.5: 5, 3: 6, 4: 8, 5: 10, 6: 12 }; // mm: the free fit and the head of a metric screw
+const HEAD = { 2: 4, 2.5: 5, 3: 6, 4: 8, 5: 10, 6: 12 }; // mm: the head of a metric screw
 const COUNTS = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
 const FAMILY = ['hole', 'rect_hole', 'slot_hole'];
 /** The sizes and the kind of the one feature a sentence is about: { d (dimsIn), screw, pilot, count, apart, away, kind, left }. `left` is the sentence without what was read. */
@@ -262,7 +264,7 @@ function resizeNear(t, q, x) {
   if (!ops.length && !Object.keys(set).length) return nothing(`the ${type === 'standoff' ? 'boss' : 'hole'} is already ${type === 'hole' || type === 'standoff' ? `${S2(now('d'))} mm` : `${x.w || x.length} by ${x.h || x.width} mm`}.`);
   if (Object.keys(set).length) ops.push({ op: 'update_feature', id: x.id, set });
   const SAY = { d: 'diameter', w: 'width', h: 'height' }, size = Object.entries(set).map(([k, v]) => `${SAY[k] || k} ${type === 'standoff' && k === 'h' ? S2(v - 0.4) : v} mm`).join(', '), one = Object.keys(set).length === 1 && set.d != null && !to;
-  return withSpare(plan(ops, one ? `${type === 'standoff' ? 'Boss' : 'Hole'} diameter ${S2(now('d'))} -> ${set.d} mm.` : `${to ? `Made it ${HKIND[type]}${size ? ': ' : '.'}` : 'Resized: '}${size}${size ? '.' : ''}`), spare(q.left, used, q.screw ? null : /^it$/));
+  const said = changeIn(q.left); return withSpare(plan(ops, one ? `${type === 'standoff' ? 'Boss' : 'Hole'} diameter ${S2(now('d'))} -> ${set.d} mm.` : `${to ? `Made it ${HKIND[type]}${size ? ': ' : '.'}` : 'Resized: '}${size}${size ? '.' : ''}`), spare(said && said.how === 'times' ? q.left.replace(said.text, ' ') : q.left, used, q.screw ? null : said && said.how === 'times' ? /^(?:it|as|big|large|wide|long|tall|high|deep)$/ : /^it$/));
 }
 
 // ───────────────────────── geometry of a row of vents, found by search so the rotation matches the kernels' (X, then Y, then Z) convention
@@ -297,6 +299,16 @@ export function partFocusOfComp(project, comp) {
 }
 const compNamed = (P, name) => ((P.pcb && P.pcb.components) || []).find((c) => c.name === name) || null;
 
+const NO_NAME = /^(?:make|set|get|the|an?|my|this|that|these|those|all|every|each|both|it|its|to|of|for|by|in|at|on|and|or|so|please|now|then|just|a bit|bit|little|much|more|less|no|mm|cm|is|are|be|has|open|close|seal|restore|reopen|move|shift|nudge|remove|delete|resize|connector|case|board|wall|here|there|[\d.]+(?:mm)?|(?:bigg|larg|wid|narrow|tall|short|high|low|small|long|deep|tight|loos)er)$/;
+/** The openings a sentence calls by the name of their part ("the usb power opening", "the opening for the hdmi"), or null when it names none of them. */
+function openingsCalled(t, project) {
+  const os = openingsOf(project), m = OPEN_NOUN.exec(t); if (!os.length || !m) return null;
+  const words = (s, end) => { const w = s.trim().split(/[\s,;]+/), out = []; for (const x of end ? w.reverse() : w) { if (!x || NO_NAME.test(x)) { if (out.length) break; if (end) break; continue; } out.push(x); } return (end ? out.reverse() : out).join(' '); };
+  const comps = ((project.pcb || {}).components) || [], items = os.map((o) => ({ name: o.name, what: (comps.find((c) => c.name === o.name) || {}).what })), after = /^\s*(?:for|of)\s+(?:the |my )?(.+)$/.exec(t.slice(m.index + m[0].length));
+  for (const q of [words(t.slice(0, m.index), true), after ? words(after[1], false) : '']) { if (!q) continue; const f = findNamed(items, q), l = f.one ? [f.one] : f.many; if (l) return l.map((x) => x.name); }
+  return null;
+}
+
 /**
  * "Make this opening bigger" with a spot or the whole case as the focus: resolve it to the opening nearest the spot (or the only
  * opening there is), run the part planner on it, and say which one was chosen and its size before and after.
@@ -305,9 +317,9 @@ function viaOpening(t, f, project, ctx, near = 8) {
   const os = openingsOf(project), label = plainLabel(project, f);
   if (noEnclosure(project)) return help(project, f, ctx, label);
   if (!os.length) return nothing('this case has no connector openings (none of the parts reaches an edge of the board).');
-  let o = null;
+  let o = null; const called = openingsCalled(t, project); // an opening that is named is that one, wherever was pointed at last
   if (f.kind === 'point') {
-    const cand = nearestOpenings(project, f.point, f.face, near); o = cand[0] || null;
+    const cand = nearestOpenings(project, f.point, f.face, near).filter((x) => !called || called.includes(x.name)); o = cand[0] || null; if (!o && called) return { handled: false };
     const two = cand[1];
     if (o && two && two.dist - o.dist <= 2.5 && !(o.dist === 0 && two.dist > 0)) { // the spot is between two openings: ask, never pick one quietly
       const mk = (x) => { const c = compNamed(project, x.name), pf = c && partFocusOfComp(project, c); return pf ? { label: `${plainPartName(x.name)} opening`, text: t, focus: pf } : null; };
@@ -315,7 +327,8 @@ function viaOpening(t, f, project, ctx, near = 8) {
       if (ch.length === 2) return plan([], `Two openings are near ${label}. Which one? ${plainPartName(o.name)} (${sz(o)} mm, ${o.dist} mm away) or ${plainPartName(two.name)} (${sz(two)} mm, ${two.dist} mm away). Nothing changed yet.`, { nochange: true, choices: ch });
     }
     if (!o) return plan([], `No connector opening within ${near} mm of where you pointed on ${label}, so nothing changed. Tap the opening itself, or a spot right next to it (Pick), or the connector's row in Layers, then ask again. The openings are: ${os.map((x) => plainPartName(x.name)).join(', ')}.`, { nochange: true });
-  } else if (os.length === 1) o = os[0];
+  } else if (called) return { handled: false };
+  else if (os.length === 1) o = os[0];
   else return plan([], `${label} has ${os.length} openings (${os.map((x) => plainPartName(x.name)).join(', ')}) and I cannot tell which one "this" is, so nothing changed and the whole case was not touched. Tap the opening you mean (Pick), or a spot right next to it, or its row in Layers; then say "make this opening bigger".`, { nochange: true });
   const comp = compNamed(project, o.name), pf = comp && partFocusOfComp(project, comp);
   if (!pf) return nothing(`I could not find the part behind that opening (${o.name}).`);
@@ -407,7 +420,7 @@ const DIM_WORDS = /\b(longer|shorter|wider|narrower|taller)\b/;
 function ventIntent(t) {
   if (!(VENTY.test(t) || /\bslots?\b/.test(t))) return null;
   if (/\b(fewer|less|more|extra|another|additional)\s+(?:\d+\s+)?(?:vents?|slots?)\b/.test(t) || /\b\d+\s+(?:more|fewer|extra)\s+(?:vents?|slots?)\b/.test(t)) return 'count';
-  if (GROW.test(t) || SHRINK.test(t) || DIM_WORDS.test(t)) return 'resize';
+  if (GROW.test(t) || SHRINK.test(t) || DIM_WORDS.test(t) || (changeIn(t) || {}).how === 'times' && !/\b(?:many|open|area|add)\b/.test(t)) return 'resize';
   return null;
 }
 const ventArea = (L, W, n) => Math.round(n * ((L - W) * W + Math.PI * (W / 2) ** 2));
@@ -418,11 +431,10 @@ const noVents = (what, label) => plan([], `Nothing changed: no vents on ${label}
 function resizeVents(t, rows, project, ctx, label) {
   const amt = mmIn(t), grow = GROW.test(t) || /\blonger\b/.test(t), shrink = SHRINK.test(t) && !/\bless\b/.test(t) || /\b(smaller|narrower|shorter|shrink\w*)\b/.test(t);
   if (grow && shrink) return nothing('bigger or smaller? Say one of them.');
-  const sign = shrink ? -1 : 1, onlyW = /\b(wider|narrower)\b/.test(t), onlyL = /\b(longer|shorter|taller)\b/.test(t) && !onlyW;
-  const dW = onlyL ? 0 : sign * (amt != null ? amt : 0.6), dL = onlyW ? 0 : sign * (amt != null ? amt : 2);
-  const ops = [], lines = [], capped = [];
+  const onlyW = /\b(wider|narrower)\b/.test(t), onlyL = /\b(longer|shorter|taller)\b/.test(t) && !onlyW;
+  const ops = [], lines = [], capped = [], part = changeIn(t), share = part && part.how === 'times' ? part.k - 1 : null, sign = shrink || share < 0 ? -1 : 1;
   for (const x of rows) {
-    const L0 = num(x.length) ?? 10, W0 = num(x.width) ?? 2.4, n = Math.max(1, Math.round(num(x.patN) || 1)), pitch = n > 1 ? pitchOf(x) : 0;
+    const L0 = num(x.length) ?? 10, W0 = num(x.width) ?? 2.4, dW = onlyL ? 0 : share != null ? W0 * share : sign * (amt ?? 0.6), dL = onlyW ? 0 : share != null ? L0 * share : sign * (amt ?? 2), n = Math.max(1, Math.round(num(x.patN) || 1)), pitch = n > 1 ? pitchOf(x) : 0;
     const Wmax = pitch ? pitch - 1.2 : 12; let Lmax = 60;
     const bb = bodyBox(ctx, x.body);
     if (bb) { const v = rotXYZ([1, 0, 0], (x.rot || [0, 0, 0]).map((q) => num(q) || 0)), k = v.map(Math.abs).indexOf(Math.max(...v.map(Math.abs))); Lmax = Math.max(L0, bb.max[k] - bb.min[k] - 6); }
@@ -479,7 +491,8 @@ function partVerbs(t, raw, f, project, label, comp, open) {
   if (/\b(move|nudge|shift|slide|push)\b/.test(t) && own && !OPENING.test(t) && !ROOM.test(t)) {
     const d = moveIn(t, 'case'), amt = amountIn(maskNames(t, []).text), step = amt ? amt.mm : 1, on = onBoard(a, f.i).length;
     if (!d) return plan([], `Which way should ${label} move? Tap a direction.`, { nochange: true, choices: ['up', 'down', 'left', 'right', 'forward', 'back'].map((w) => ({ label: w, text: `move this part ${w} ${S2(step)} mm` })) });
-    return plan([{ op: 'move_part', ...base, [d.key]: d.sign * step }], `Moving ${on ? `the board and ${on === 1 ? 'the part' : `the ${on} parts`} on it` : `"${nm}"`} ${S2(step)} mm ${d.word}.`);
+    const ways = movesIn(t, (p) => moveIn(p, 'case')).map((q) => ({ ...q.dir, mm: q.mm ?? step })), by = {}; for (const q of ways) by[q.key] = r2((by[q.key] || 0) + q.sign * q.mm);
+    return plan([{ op: 'move_part', ...base, ...by }], `Moving ${on ? `the board and ${on === 1 ? 'the part' : `the ${on} parts`} on it` : `"${nm}"`} ${wayWords(ways)}.`);
   }
   return null;
 }
@@ -500,6 +513,7 @@ function byName(raw, f, comp, project, ctx) {
 }
 /** The sizes a sentence gives an opening: [{ k: 'w' | 'h', how: 'set' | 'by', mm }]. "14 by 6 mm", "14 mm wide", "2 mm wider", and "wider" alone, which is 1 mm. "Bigger" is every side and is not here. */
 function openingSizes(t, amt) {
+  const part = changeIn(t); if (part && part.how === 'times') { const w = /\b(?:wide|wider|width|narrow\w*)\b/.test(t), h = /\b(?:tall|taller|high|higher|height|shorter|lower)\b/.test(t); return (w === h ? ['w', 'h'] : [w ? 'w' : 'h']).map((k) => ({ k, how: 'times', f: part.k })); }
   const d = dimsIn(t), { bound } = sizesIn(t).find((s) => s.row) || {}; if (d.pair) return [{ k: 'w', how: 'set', mm: d.pair[0], bound }, { k: 'h', how: 'set', mm: d.pair[1], bound }];
   const side = (axis, text) => (axis === 'height' || /\bshort/.test(text) ? 'h' : 'w'), l = sizesIn(t).map((s) => ({ k: side(s.axis, s.text), how: s.how, mm: s.mm, bound: s.bound })); if (l.length) return l;
   const noun = /\bwidth\b/.test(t) !== /\bheight\b/.test(t) && (/\bwidth\b/.test(t) ? 'w' : 'h'); if (noun && (GROW.test(t) || SHRINK.test(t))) return [{ k: noun, how: 'by', mm: (SHRINK.test(t) ? -1 : 1) * (amt ?? 1) }];
@@ -566,15 +580,15 @@ function planPartOwn(t, f, project, ctx, raw) {
     const step = amt != null ? amt : 1, n = { '+x': [1, 0, 0], '-x': [-1, 0, 0], '+z': [0, 0, 1], '-z': [0, 0, -1] }[open.dir];
     const upV = [0, 1, 0]; // a case stands with y up, so up is up in the view of every wall
     const right = [n[1] * upV[2] - n[2] * upV[1] || 0, n[2] * upV[0] - n[0] * upV[2] || 0, n[0] * upV[1] - n[1] * upV[0] || 0].map((q) => -q); // (-n) x up: to the right looking at the side from outside
-    const v = dir[0] === 'up' ? upV : dir[0] === 'down' ? upV.map((q) => -q) : dir[0] === 'right' ? right : right.map((q) => -q);
-    const cur = ov.shift || [0, 0, 0], next = cur.map((q, i) => r2(q + v[i] * step));
+    const way = (w) => (w === 'up' ? upV : w === 'down' ? upV.map((q) => -q) : w === 'right' ? right : right.map((q) => -q)), ways = movesIn(t, (p) => (DIRS.find(([, re]) => re.test(p)) || [null])[0]).map((q) => ({ word: q.dir, mm: q.mm ?? step }));
+    const cur = ov.shift || [0, 0, 0], next = cur.map((q, i) => r2(q + ways.reduce((a, w) => a + way(w.word)[i] * w.mm, 0)));
     if (next.some((q) => Math.abs(q) > PORT_SHIFT_MAX)) return nothing(`the opening is already ${PORT_SHIFT_MAX} mm from the connector, the furthest I allow.`);
     // does the moved opening still cover the connector? (the part does not move, only the hole)
     const b0 = open.box, [x0, x1, y0, y1, z0, z1] = comp.box, cb = [x0, x1, y0, y1, z0, z1], axis = AXI[open.dir[1]], miss = [];
     for (const k of [0, 1, 2]) if (k !== axis) { const lo = b0[k * 2] + next[k] - cb[k * 2], hi = cb[k * 2 + 1] - (b0[k * 2 + 1] + next[k]); if (lo > 0.05) miss.push([k, 'min', lo]); if (hi > 0.05) miss.push([k, 'max', hi]); }
     const word = ([k, side, mm]) => `${S2(mm)} mm on the ${upV[k] ? ((side === 'max') === (upV[k] > 0) ? 'upper' : 'lower') : ((side === 'max') === (right[k] > 0) ? 'right' : 'left')} side`;
     const warn = miss.length ? `The opening no longer covers it: short by ${miss.map(word).join(' and ')}. The connector did not move; ask for "bigger opening", or move it back.` : '';
-    return plan([{ op: 'set_port', part: comp.name, shift: next }], `Moved the opening for ${label} ${S2(step)} mm ${dir[0]} (seen in the ${faceWord(open.dir, project)[0].toUpperCase() + faceWord(open.dir, project).slice(1)} view).`, { warn });
+    return plan([{ op: 'set_port', part: comp.name, shift: next }], `Moved the opening for ${label} ${wayWords(ways)} (seen in the ${faceWord(open.dir, project)[0].toUpperCase() + faceWord(open.dir, project).slice(1)} view).`, { warn });
   }
   // room around the part
   if (ROOM.test(t) && !OPENING.test(t.replace(/\bgap\b/, ''))) {
@@ -587,10 +601,10 @@ function planPartOwn(t, f, project, ctx, raw) {
   }
   // bigger / smaller opening
   const grow = GROW.test(t), shrink = SHRINK.test(t), sized = openingSizes(t, amt);
-  if (sized.length && open && !now.removed && (OPENING.test(t) || OPEN_NOUN.test(t) || /\b(?:it|this)\b/.test(t) || sized.every((q) => q.how === 'by'))) {
+  if (sized.length && open && !now.removed && (OPENING.test(t) || OPEN_NOUN.test(t) || /\b(?:it|this)\b/.test(t) || sized.every((q) => q.how !== 'set'))) {
     const wide = portWide(open.dir), a = AXI[open.dir[1]], at = { w: wide, h: [0, 1, 2].find((k) => k !== a && k !== wide) }, op = { op: 'set_port', part: comp.name }, said = [], short = [];
     for (const q of sized) {
-      const k = at[q.k], part = r2(comp.box[2 * k + 1] - comp.box[2 * k]), is = r2(now.box[2 * k + 1] - now.box[2 * k]), want = q.bound ? (q.bound === 'least' ? Math.max(is, q.mm) : Math.min(is, q.mm)) : q.how === 'set' ? q.mm : r2(is + q.mm), next = r2(Math.max(0, Math.min(PORT_PAD_MAX, (want - part) / 2))), word = q.k === 'w' ? ['wide', 'wider', 'narrower'] : ['tall', 'taller', 'shorter']; if (q.bound && want === is) { short.push(`the opening for ${label} is ${S2(is)} mm ${word[0]}, ${q.bound === 'most' ? 'within' : 'at least'} the ${S2(q.mm)} mm asked, so it stays`); continue; }
+      const k = at[q.k], part = r2(comp.box[2 * k + 1] - comp.box[2 * k]), is = r2(now.box[2 * k + 1] - now.box[2 * k]), want = q.bound ? (q.bound === 'least' ? Math.max(is, q.mm) : Math.min(is, q.mm)) : q.how === 'set' ? q.mm : q.how === 'times' ? r2(is * q.f) : r2(is + q.mm), next = r2(Math.max(0, Math.min(PORT_PAD_MAX, (want - part) / 2))), word = q.k === 'w' ? ['wide', 'wider', 'narrower'] : ['tall', 'taller', 'shorter']; if (q.bound && want === is) { short.push(`the opening for ${label} is ${S2(is)} mm ${word[0]}, ${q.bound === 'most' ? 'within' : 'at least'} the ${S2(q.mm)} mm asked, so it stays`); continue; }
       if (r2(part + 2 * next) < want - 0.02) short.push(`${S2(r2(part + 2 * next))} mm ${word[0]} is the most I allow (${PORT_PAD_MAX} mm past the connector on each side), not ${S2(want)} mm`); else if (part > want + 0.02) short.push(`the connector itself is ${S2(part)} mm ${word[0]}, so its opening cannot be ${S2(want)} mm`);
       const by = r2(part + 2 * next - is); if (Math.abs(by) < 0.02) continue;
       op[q.k === 'w' ? 'pad_w' : 'pad_h'] = next; said.push(`${S2(Math.abs(by))} mm ${by > 0 ? word[1] : word[2]}`);
@@ -692,7 +706,7 @@ function planPointOwn(t0, f, project, ctx, raw) {
   const sign = /^\s*(?:put|add|place)\s+([A-Z][A-Z0-9][A-Z0-9 .-]*?)\s+(?:here|on (?:this|it))\s*[.!]?\s*$/.exec(String(raw || '')); if (sign) return nothing(`to write on it, say engrave "${sign[1]}" here.`);
   const adds = /\b(?:add|put|cut|drill|place|new|want|need|bore|punch)\b/.test(t), makes = /\b(?:make|turn|change|convert|set|resize|enlarge|widen|increase|decrease|reduce|shrink)\b/.test(t) || GROW.test(t) || SHRINK.test(t);
   // a hole or a boss that is there: bigger, smaller, another kind
-  const noun = /\b(?:boss|standoff|post|pillar)\b/.test(t) ? 'standoff' : /\b(?:holes?|slot|windows?|cut-?outs?|bore)\b/.test(t.replace(/\bair ?holes?\b/, '')) ? 'hole' : null;
+  const noun = /\b(?:boss(?:es)?|standoffs?|posts?|pillars?)\b/.test(t) ? 'standoff' : /\b(?:holes?|slot|windows?|cut-?outs?|bore)\b/.test(t.replace(/\bair ?holes?\b/, '')) ? 'hole' : null;
   if (makes && !adds && !/\b(?:make|cut)\s+(?:an?|another|\d+|two|three|four)\b(?!\s*mm)/.test(t) && (noun || q.kind && near.some((y) => FAMILY.includes(y.type)) && /\b(?:it|this)\b/.test(t))) {
     const fam = near.filter((y) => (noun === 'standoff' ? y.type === 'standoff' : FAMILY.includes(y.type))), x = fam.find((y) => q.kind && y.type === q.kind) || fam[0];
     if (!x && noun === 'hole' && nearestOpening(project, f.point, f.face, 4)) return viaOpening(t, f, project, ctx, 4); // a hole in the wall that is a connector opening
@@ -708,6 +722,7 @@ function planPointOwn(t0, f, project, ctx, raw) {
   const bossy = /\b(boss|bosses|standoffs?|posts?|pillars?)\b/.test(t) || (/\bmount\b/.test(t) && !/\bhole\b/.test(t));
   if (/\bvent|\bgrille|\bventilat|\bslots\b|\bair ?holes?\b/.test(t) || /\bslots?\b/.test(t) && !q.kind) return withSpare(ventsAt(project, ctx, body, f.point, face, q.count || 5, label, 4, { width: d.wide ?? (d.pair ? Math.min(...d.pair) : undefined), length: d.long ?? (d.pair ? Math.max(...d.pair) : undefined), pitch: q.apart }), spare(q.left, usedOf(d, ['pair', 'wide', 'long'])));
   if ((TEXTY.test(t) || MY_NAME.test(t)) && !bossy) {
+    if (!adds && /\b(?:text|letters?|lettering|writing)\b/.test(t) && /\b(?:make|change|resize|set|move)\b/.test(t) && !/\b(?:recess|pocket|blank|label)\b/.test(t) && !quotesIn(String(raw || t)).length) return nothing(near.some((x) => x.type === 'text') ? 'letters are changed by their height, like "make the text 6 mm high".' : 'there is no text there. Say engrave "ON" here.');
     if (!/\b(?:recess|pocket|blank)\b/.test(t)) { const r = lettersAt(t, raw, f, project, ctx, label); if (r) return r; }
     const L0 = d.pair ? Math.max(...d.pair) : d.long ?? d.wide ?? 20, W0 = d.pair ? Math.min(...d.pair) : d.tall ?? 8, dep0 = d.deep ?? 0.6, dep = wall == null ? dep0 : Math.min(dep0, r2(wall / 2));
     const fit = fitOnFace(bb, f.point, face, L0, W0, { margin: 3, slide: 4, minLong: Math.min(8, L0), minRow: Math.min(4, W0) });
@@ -785,27 +800,33 @@ function planPointOwn(t0, f, project, ctx, raw) {
 }
 
 // ───────────────────────── one step: the one chosen in Layers, or the one the last request made ("it")
-const STEP_ONLY = /^(?:please|now|then|and|but|just|it|its|this|that|them|these|those|the|a|an|bit|little|much|more|less|by|to|of|on|each|both|every|sides?|ends?|all|round|circular|square|rect\w*|mm|make|get|set|change|resize|be|should|must|needs?|is|was|too|so|even|slightly|at|most|least|again|max|min|maximum|minimum|holes?|slots?|windows?|boss|post|step|one|vents?|ribs?|text|letters?|label|size|sized|bigger|larger|smaller|grow|shrink|enlarge|reduce|increase|decrease|wide|wider|widen|width|narrow|narrower|long|longer|length|short|shorter|tall|taller|high|higher|height|low|lower|deep|deeper|depth|shallower|thick|thicker|thin|thinner|diameter|dia|radius|twice|double|half|as|big|large|small|times|x|remove|delete|erase|scrap|discard|get|rid|take|out|away|off|fewer|extra|another|move|shift|nudge|slide|push|raise|drop|up|down|left|right|front|back|rear|forward|backward|upwards?|downwards?|towards?|over|m\d(?:\.5)?|countersunk|counterbored|through)$/;
+const STEP_ONLY = /^(?:please|now|then|and|but|just|it|its|this|that|them|these|those|the|a|an|bit|little|much|more|less|by|to|of|on|each|both|every|sides?|ends?|all|round|circular|square|rect\w*|mm|make|get|set|change|resize|be|should|must|needs?|is|was|too|so|even|slightly|at|most|least|again|max|min|maximum|minimum|holes?|slots?|windows?|boss|post|step|one|vents?|ribs?|text|letters?|label|size|sized|bigger|larger|smaller|grow|shrink|enlarge|reduce|increase|decrease|wide|wider|widen|width|narrow|narrower|long|longer|length|short|shorter|tall|taller|high|higher|height|low|lower|deep|deeper|depth|shallower|thick|thicker|thin|thinner|diameter|dia|radius|twice|double|half|as|big|large|small|times|x|remove|delete|undo|erase|scrap|discard|get|rid|take|out|away|off|fewer|extra|another|move|shift|nudge|slide|push|raise|drop|up|down|left|right|front|back|rear|forward|backward|upwards?|downwards?|towards?|over|m\d(?:\.5)?|countersunk|counterbored|through|percent|per|cent|pts?|points?)$/;
 /** Is a request only about a step that was made or chosen ("make it 15 mm wide", "2 mm narrower", "remove it", "move it 3 mm left")? Any word for something else makes it a request about the design. */
 export function aboutStep(text) {
   const t = inMm(turned(String(text || ''), { hole: true }).text.toLowerCase()).replace(/[’']/g, '').trim(), words = t.replace(/(?<![a-z])\d+(?:\.\d+)?/g, ' ').split(/[^a-z\d.]+/).filter((w) => /[a-z]/.test(w)); if (/^(?:no|without)\b/.test(t) && GONE_ASK.test(t) || MORE_OF.test(t)) return true; if (!words.length || !words.every((w) => STEP_ONLY.test(w))) return false;
-  return /\b(?:remove|delete|erase|scrap|discard|get rid|take|move|shift|nudge|slide|push|raise|drop|fewer|more|extra|another|twice|double|half)\b/.test(t) || GROW.test(t) || SHRINK.test(t) || DIM.some(([, re]) => re.test(t)) || /\d/.test(t);
+  return /\b(?:remove|delete|undo|erase|scrap|discard|get rid|take|move|shift|nudge|slide|push|raise|drop|fewer|more|extra|another|twice|double|half)\b/.test(t) || GROW.test(t) || SHRINK.test(t) || DIM.some(([, re]) => re.test(t)) || /\d/.test(t);
 }
 const MORE_OF = /^(?:please |now |then |and )*(?:add|make|put|give (?:me|it)|i want)\s+(?:(\d+|an?|one|two|three|four|a few|some)\s+)?(?:more|another|extra)(?: one)?[\s.!]*$|^(?:please |now |then |and )*(?:another|one more)(?: one)?[\s.!]*$/; // "add 2 more": of what was just made
-const GONE_ASK = /^(?:please |now |then |just )*(?:(?:remove|delete|erase|scrap|discard|get rid of|take (?:(?:it|this|that|them|these|the \w+) )?(?:out|away|off))\b|(?:no|without)\s+(?:any |the )?(?:it|this|that|these|them|vents?|holes?|slots?|boss|text|letters?)(?: here)?[\s.!]*$)/, KINDS_OF = { text: 'text', standoff: 'boss', slot: 'vents', hole: 'hole', rect_hole: 'hole', slot_hole: 'slot' };
+const GONE_ASK = /^(?:please |now |then |just )*(?:(?:remove|delete|undo|erase|scrap|discard|get rid of|take (?:(?:it|this|that|them|these|the \w+) )?(?:out|away|off))\b|(?:no|without)\s+(?:any |the )?(?:it|this|that|these|them|vents?|holes?|slots?|boss|text|letters?)(?: here)?[\s.!]*$)/, KINDS_OF = { text: 'text', standoff: 'boss', slot: 'vents', hole: 'hole', rect_hole: 'hole', slot_hole: 'slot' };
+/** The words that make the same hole or boss at another spot: "a 10 mm hole here". */
+export const spotAsk = (x) => (x.type === 'hole' ? `${an(S2(num(x.d) ?? 3))} mm hole here` : x.type === 'rect_hole' ? `a ${S2(num(x.w) ?? 6)} by ${S2(num(x.h) ?? 3)} mm hole here` : x.type === 'slot_hole' ? `a ${S2(num(x.length) ?? 10)} by ${S2(num(x.width) ?? 3)} mm slot here` : x.type === 'standoff' ? `${an(S2(num(x.d) ?? 6))} mm boss here` : 'a hole here');
+/** Every way a sentence moves something: "5 mm up and 20 mm left" is two. read(piece): the direction in it, or null. [{ dir, mm }], mm null where none is said. */
+function movesIn(t, read) { const all = t.split(/\s*,\s*(?:and\s+)?|\s+and\s+/).map((p) => ({ dir: read(p), mm: mmIn(p) })).filter((q) => q.dir); return all.map((q) => ({ ...q, mm: q.mm ?? mmIn(t) })); }
+const wayWords = (list) => list.map((q) => `${S2(q.mm)} mm ${q.word}`).join(' and ');
 /** "make it 15 mm wide", "remove it", "move it 3 mm left" of one step. null when the words are not only about it. */
 function planStep(t, f, project, ctx) {
   const x = project.features.find((y) => y.id === f.id); if (!x || !aboutStep(t)) return null; const who = KINDS_OF[x.type] || `step "${x.name}"`, key = x.type === 'text' ? 'at' : 'pos', at = (x[key] || []).map((v) => num(v)), placed = at.length === 3 && at.every((v) => v != null), b = ((ctx && ctx.bodies) || []).find((y) => y.name === x.body);
-  const again = MORE_OF.exec(t); if (again && x.type !== 'slot') return nothing(`tap the place for the next one, then say what goes there, like "add a ${x.type === 'standoff' ? 'boss' : 'hole'} here".`);
+  const again = MORE_OF.exec(t); if (again && x.type !== 'slot') return nothing(`tap the place for the next one, then say what goes there, like ${x.type === 'text' ? 'engrave "ON" here' : `"add ${spotAsk(x)}"`}.`);
   if (GONE_ASK.test(t)) return plan([{ op: 'remove_feature', id: x.id }], `Removed "${x.name}".`);
   const face = x.type === 'text' ? x.face : FAMILY.includes(x.type) && x.dir ? flip(x.dir) : x.dir || '', on = face ? AXI[face[1]] : x.type === 'box' && Array.isArray(x.size) ? x.size.map((v) => num(v) ?? 99).reduce((m, v, i, l) => (v < l[m] ? i : m), 0) : -1;
   const roomFor = (y, c) => { if (!FAMILY.includes(y.type) || !face || !b || !b.bbox) return null; const r = roomForCut(b, c, face, cutBox(y.type, { d: Math.max(num(y.d) || 0, num(y.cskD) || 0, num(y.cboreD) || 0), w: num(y.w), h: num(y.h), length: num(y.length), width: num(y.width) }, on), `${an(y.type === 'hole' ? `${S2(num(y.d))} mm` : `${S2(num(y.w ?? y.length))} by ${S2(num(y.h ?? y.width))} mm`)} ${who}`, `${faceWord(face, project)} of ${x.body}`); return r.no || (r.moved > 0.05 ? 'it would run over the edge of that face.' : null); };
   const dir = moveIn(t, frameOfProject(project)), c0 = changeIn(t); // "3 mm to the left", "move it up"
   if (/\b(?:move|shift|nudge|slide|push|raise|drop)\b/.test(t) || dir && !DIM.some(([, re]) => re.test(t)) && !GROW.test(t) && !SHRINK.test(t)) {
-    if (!dir) return plan([], `Which way should it move? Say it like "move it 2 mm left".`, { nochange: true }); const k = 'xyz'.indexOf(dir.key[1]), mm = mmIn(t) ?? 1; if (!placed) return nothing('its place follows the sizes of the design, so it is not moved on its own.');
-    if (k === on) return nothing(`it is on the ${face ? faceWord(face, project) : 'face'}, so it cannot move ${dir.word} there.`); const to = at.map((v, i) => r2(i === k ? v + dir.sign * mm : v)), no = roomFor(x, to); if (no) return nothing(no);
-    if (b && b.bbox && (to[k] < b.bbox.min[k] || to[k] > b.bbox.max[k])) return nothing('it would be past the edge of that face.');
-    return plan([{ op: 'update_feature', id: x.id, set: { [key]: to.map(S2) } }], `Moved the ${who} ${S2(mm)} mm ${dir.word}.`);
+    if (!dir) return plan([], `Which way should it move? Say it like "move it 2 mm left".`, { nochange: true }); if (!placed) return nothing('its place follows the sizes of the design, so it is not moved on its own.');
+    const ways = movesIn(t, (p) => moveIn(p, frameOfProject(project))).map((q) => ({ word: q.dir.word, mm: q.mm ?? 1, k: 'xyz'.indexOf(q.dir.key[1]), sign: q.dir.sign })), off = ways.find((q) => q.k === on), to = [...at]; if (off) return nothing(`it is on the ${face ? faceWord(face, project) : 'face'}, so it cannot move ${off.word} there.`);
+    for (const q of ways) to[q.k] = r2(to[q.k] + q.sign * q.mm); const no = roomFor(x, to); if (no) return nothing(no);
+    if (b && b.bbox && ways.some(({ k }) => to[k] < b.bbox.min[k] || to[k] > b.bbox.max[k])) return nothing('it would be past the edge of that face.');
+    return plan([{ op: 'update_feature', id: x.id, set: { [key]: to.map(S2) } }], `Moved the ${who} ${wayWords(ways)}.`);
   }
   if (FAMILY.includes(x.type) || x.type === 'standoff') {
     const r = resizeNear(t, readSpot(t), x), set = Object.assign({}, ...(r.ops || []).filter((o) => o.op === 'update_feature').map((o) => o.set)), y = { ...x, ...Object.assign({}, ...(r.ops || []).filter((o) => o.op === 'retype_feature').map((o) => ({ type: o.type }))), ...set };
@@ -918,6 +939,10 @@ export function plateAsked(text, P, f) {
   const upright = f.face[1] !== 'z', lid = f.body !== boxBodies(P)[0]; return String(text).replace(/\bit\b/i, upright && !lid ? 'the walls' : lid ? 'the lid' : 'the floor');
 }
 export function planFocus(text, focus, project, ctx = {}) {
+  if (focus && focus.more && focus.more.length) { // "make the holes 5 mm": the same for each of them, or for none
+    const rs = [focus.id, ...focus.more].map((id) => planFocus(text, { kind: 'feature', id, name: (project.features.find((f) => f.id === id) || {}).name, body: focus.body }, project, ctx)), no = rs.find((r) => !(r.ops || []).length && !/already/.test(r.say || '')) || (rs.some((r) => (r.ops || []).length) ? null : rs[0]);
+    return no || { handled: true, ops: rs.flatMap((r) => r.ops || []), say: [...new Set(rs.filter((r) => (r.ops || []).length).map((r) => r.say))].join(' ') };
+  }
   if (ctx.nested) return planWords(text, focus, project, ctx);
   const told = focus ? turned(inPickedUnit(text, unitOfProject(project)), { hole: focus.kind === 'feature' ? 'step' : focus.kind === 'part' }) : { text: inPickedUnit(text, unitOfProject(project)), no: '' }; if (told.no) return plan([], `Nothing changed. ${told.no}`, { nochange: true });
   const read = (x) => forWhole(planWords(x, focus, project, ctx), x, focus, project, ctx), first = read(told.text), deaf = first && first.ops && first.ops.length ? unheard(told.text, read) : [], r = plainPlan(deaf.length ? plan([], `Nothing changed. ${deaf.map((c) => `"${c.t}"`).join(' and ')} was not done: say what you want in its place.`, { nochange: true }) : first); return r && r.say ? { ...r, say: sayInUnit(r.say, ((project || {}).settings || {}).units) } : r;
@@ -950,6 +975,8 @@ function planOne(text, focus, project, ctx = {}) {
   if (isUndoText(t)) return { handled: true, ops: [], say: '', undo: true };
   if (!ctx.nested && buttonFor(text)) return { handled: false }; // done with a button, whatever is pointed at
   if (focus.kind === 'feature') { const r = planStep(t, focus, project, ctx); if (r) return r; }
+  if (focus.kind === 'part' && VENTY.test(t) && /^(?:please |now |then |just )*(?:remove|delete|get rid of|take (?:away|off|out)|close|no|without|move|shift)\b/.test(t)) return { handled: false }; // the vents are on the case: nothing is added over the part
+  if (focus.kind === 'part' && OPEN_NOUN.test(t) && (GROW.test(t) || SHRINK.test(t) || /\b(?:close|seal|restore|reopen|move|shift|nudge)\b/.test(t)) && !/\b(?:room|space|clearance|gap|next to|beside|near|like|as)\b/.test(t)) { const l = openingsCalled(t, project), c = l && componentFor(project, focus); if (c && !l.includes(c.name)) return { handled: false }; } // the opening of another part
   if (!aboutFocus(t, focus)) {
     if (localPlan(t, project, ctx.nested ? { nested: true } : { bodies: ctx.bodies }).understood) return { handled: false };
   }

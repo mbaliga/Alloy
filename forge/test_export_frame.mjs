@@ -59,5 +59,10 @@ test('a plain box: STEP and OBJ have the lid on, as high as the box is said to b
     const parts = stlBodies(P, b).map((q) => boxOf(q.mesh.pos)); assert.equal(parts.length, 2); for (const q of parts) near(q.mn[2], 0, 'STL on the bed'); const [x, y] = parts; assert.ok([0, 1].some((k) => x.mx[k] <= y.mn[k] || y.mx[k] <= x.mn[k]), `${t}: the parts stand side by side`);
     assert.match(frameText(P), /^STEP and OBJ files have the lid on\. STL \(all bodies\) and 3MF lay the parts side by side for printing\.$/); s.dispose(b.id);
   }
-  const P = applyOps(stepProject(wasm, Object.keys(STEP_BOARDS)[0]), [{ op: 'design_enclosure' }], user).project, b = await S.build(P); assert.equal(filedMoves(P), null); assert.deepEqual(span(stlBodies(P, b), 2), span(filedBodies(P, b), 2), 'a case for a board file is written in place, as before'); S.dispose(b.id);
+  for (const how of [{}, { architecture: 'clamshell' }]) { // a case round a board: closed in STEP and OBJ, open in the one STL, or a slicer prints it shut
+    const P = applyOps(stepProject(wasm, Object.keys(STEP_BOARDS)[0]), [{ op: 'design_enclosure', ...how }], user).project, b = await S.build(P); assert.equal(filedMoves(P), null); const parts = stlBodies(P, b).map((q) => boxOf(q.mesh.pos)); assert.equal(parts.length, b.bodies.filter((q) => !q.ghost).length); assert.ok(parts.length > 1);
+    for (const q of parts) assert.ok(Math.abs(q.mn[2]) < 0.01, 'on the bed'); for (const [i, x] of parts.entries()) for (const y of parts.slice(i + 1)) assert.ok([0, 1].some((k) => x.mx[k] <= y.mn[k] + 1e-6 || y.mx[k] <= x.mn[k] + 1e-6), 'side by side');
+    const one = b.bodies.find((q) => !q.ghost).name; assert.deepEqual(span(stlBodies(P, b, one), 2), span(filedBodies(P, b, one), 2), 'the STL of one part is written in place, as before');
+    assert.match(frameText(P), /^STEP and OBJ files, and the STL of one part, stand where the board file ".*" has the board\. STL \(all bodies\) and 3MF lay the parts side by side for printing\.$/); S.dispose(b.id);
+  }
 });

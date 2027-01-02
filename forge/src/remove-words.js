@@ -2,9 +2,12 @@
 // It never settles for something near: a thing that is not there is said, two that fit are asked about. The kinds are tried from the plainest name to the loosest.
 import { applyOps } from '../../packages/core/src/model.js';
 import { madeBodies } from '../../packages/core/src/bodies.js';
+import { plainPartName } from '../../packages/core/src/labels.js';
 import { autoRows } from '../../packages/core/src/vent-rows.js';
 import { REMOVE, CASE, findNamed, flat, nameWords, sideOf, sideWord, frameOfProject, quotesIn, mapQuotes } from './read-words.js';
 import { findPartIn, manyParts, looseName, askLoose } from './part-words.js';
+import { readNamed, noneLike, stepLabel, sideOfFeature } from './named-step.js';
+export { sideOfFeature };
 
 const encOf = (P) => (P.features || []).find((f) => f.type === 'enclosure' && !f.suppressed);
 const plainErr = (e) => String(e.message || e).replace(/ — .*$/, '');
@@ -19,13 +22,6 @@ const HAND = [ // what a person adds to a case, by the words for it
   [/^(?:all |every )?(buttons?|button caps?)$/, 'button cap', ['button_cap']], [/^(?:all |every )?(light ?pipes?)$/, 'light pipe', ['light_pipe']],
   [/^(?:all |every )?(fillets?|rounding(?: (?:on|of) (?:the )?(?:edges|corners))?|chamfers?|bevels?|rounded (?:edges|corners)|round (?:edges|corners))$/, 'rounding step', ['fillet']],
 ];
-/** The side of a design a step sits on: what it was put on, the row of vents it is, or the direction it cuts. */
-export function sideOfFeature(P, f) {
-  if (f.on && f.on.face) return f.on.face; if (f.row) return f.row === 'low' ? '-y' : '+y'; if (f.face) return f.face;
-  if (f.dir) return f.op === 'cut' ? (f.dir[0] === '+' ? '-' : '+') + f.dir[1] : f.dir;
-  const m = /\((top|bottom|front|back|left|right)\)/.exec(f.name || ''); return m ? sideOf(m[1], frameOfProject(P)) : null;
-}
-
 /** planRemove(text, project, { focus }) -> { ops, said, notes } | { rewrite } | null (nothing here is called that and the other readers may know it). `text` is lower case, in mm. */
 export function planRemove(text, P, { inCase = [], focus = null } = {}) {
   const t = String(text || '').trim().replace(/[.!?]+$/, ''), v = REMOVE.exec(t); if (!v || !P || !P.features) return null;
@@ -56,6 +52,11 @@ export function planRemove(text, P, { inCase = [], focus = null } = {}) {
   }
   if (new RegExp(`^(?:${CASE}|lid|cap|cover)$`).test(obj) && !(exactPart.i != null && exactPart.how === 'exact')) return no(`There is no ${obj} to delete.`);
   if (/^(?:all )?(?:everything|design|project|model|thing|features?|steps?|bodies|parts|components)$/.test(obj)) return no('Say what to remove by name. For an empty design, use New project.');
+  // "the round hole", "the 10 mm hole", "the holes on the front": a shape, a size or a side says which
+  const which = quotesIn(full).length ? null : readNamed(`remove ${full}`, P); if (which && which.told && which.all.length && which.kind !== 'vents' && /^remove (?:the )?[a-z -]+$/.test(which.text) && new RegExp(`^remove (?:the )?${which.noun}$`).test(which.text)) {
+    const l = which.list; if (l.length === 1 || l.length && (which.many || /^all\b/.test(full))) return drop(l, `removed ${l.map((f) => `"${f.name}"`).join(', ')}`);
+    return no(l.length ? `Which one? There is ${l.slice(0, 6).map((f) => `the ${stepLabel(P, f)}`).join(', ')}. Nothing was removed.` : noneLike(P, which));
+  }
   // the side it is on
   let side = null; const on = ON.exec(obj); if (on && !/^sides?$/.test(on[1])) { side = sideOf(on[1], frame); obj = obj.slice(0, on.index); } else if (OF.test(obj)) obj = obj.replace(OF, '');
   obj = obj.trim(); const many = /^(?:all|every)\b/.test(obj), at = side ? ` on the ${sideWord(side, frame)}` : '';
@@ -72,10 +73,10 @@ export function planRemove(text, P, { inCase = [], focus = null } = {}) {
   if (op && e) {
     const phrase = `${op[1]} ${op[3]}`.trim(), isPort = /^port/.test(op[2]), open = comps.filter((c) => c.opening), plural = /s$/.test(op[2]) && !/for$/.test(op[2]);
     const f = phrase ? byName(phrase) : open.length === 1 || plural ? { many: open } : { many: open, ask: true }, list = f.one ? [f.one] : f.many || [];
-    if (!list.length) return no(phrase ? `There is no opening called "${phrase}"${open.length ? `: there is ${open.map((c) => c.name).join(', ')}` : ''}. Nothing was changed.` : 'This case has no openings.');
-    if (list.length > 1 && !plural || f.ask) return no(`Which opening? ${phrase ? `"${phrase}" fits` : 'There is'} ${list.map((c) => c.name).join(', ')}. Nothing was changed.`);
+    if (!list.length) return no(phrase ? `There is no opening called "${phrase}"${open.length ? `: there is ${open.map((c) => plainPartName(c.name)).join(', ')}` : ''}. Nothing was changed.` : 'This case has no openings.');
+    if (list.length > 1 && !plural || f.ask) return no(`Which opening? ${phrase ? `"${phrase}" fits` : 'There is'} ${list.map((c) => plainPartName(c.name)).join(', ')}. Nothing was changed.`);
     if (isPort) return no(`Is it the opening or the part? Say "close the ${list.length === 1 ? flat(list[0].name) : phrase || ''} opening${list.length > 1 ? 's' : ''}" to close the wall there, or "delete the ${flat(list[0].name)} part" to take the part away. Nothing was changed.`.replace(/ {2,}/g, ' '));
-    const now = list.filter((c) => c.opening); if (!now.length) return no(`${list.map((c) => c.name).join(', ')} has no opening to remove.`);
+    const now = list.filter((c) => c.opening); if (!now.length) return no(`${list.map((c) => plainPartName(c.name)).join(', ')} has no opening to remove.`);
     return did(now.map((c) => ({ op: 'set_port', part: c.name, remove: true })), `closed the opening${now.length > 1 ? 's' : ''} for ${now.map((c) => c.name).join(', ')}`);
   }
   // what a person added by hand
@@ -83,7 +84,7 @@ export function planRemove(text, P, { inCase = [], focus = null } = {}) {
   for (const [re, label, types, name, test] of HAND) {
     if (!re.test(mapQuotes(obj, () => ' ').replace(/ {2,}/g, ' ').trim() || (words ? 'text' : ''))) continue;
     if (exactPart.i != null && exactPart.how === 'exact') break;
-    const all = P.features.filter((f) => types.includes(f.type) && (!name || name.test(f.name || '')) && (!test || test(f)) && (!words || flat(f.text) === flat(words.text))), hit = side ? all.filter((f) => sideOfFeature(P, f) === side) : all;
+    const all = P.features.filter((f) => types.includes(f.type) && !(f.suppressed && /[a-z]/i.test(String((f.pos || [])[0]))) && /* the posts a box without a board keeps switched off are not there */ (!name || name.test(f.name || '')) && (!test || test(f)) && (!words || flat(f.text) === flat(words.text))), hit = side ? all.filter((f) => sideOfFeature(P, f) === side) : all;
     if (!hit.length) { if (findPartIn(P, obj).i != null || findPartIn(P, obj).many) break; return no(`There is no ${label}${all.length ? at : ''} to remove.${label === 'rounding step' && e ? ' The corners of the case are part of its shape: say "corner radius 1 mm" to sharpen them.' : ''}`); }
     if (hit.length > 1 && !many && !/s$/.test(re.exec(obj)?.[1] || '')) return no(`Which one? There is ${hit.map((f) => `"${f.name}"`).slice(0, 6).join(', ')}. Nothing was removed.`);
     return drop(hit, `removed ${hit.map((f) => `"${f.name}"`).join(', ')}`);

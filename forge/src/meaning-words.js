@@ -144,7 +144,7 @@ export function planMeaning(text, project, { part = null } = {}) {
   if (isA) { const c = /^(this|it)$/.test(isA[1]) ? pointed : partNamed(project, isA[1]), e = c && typeFromWords(isA[2]); if (c && e) m = [isA[0], c.name, isA[2]]; } // "J1 is a USB-C", "the run pads are a tactile switch": only when both halves mean something
   if (m && !/\b(button|light ?pipe|label|text)\b/.test(m[2])) {
     const c = /^(this|it|the part)$/.test(m[1]) ? pointed : partNamed(project, m[1].replace(/^the\s+/, ''));
-    if (!c) return { ops: [], run: null, say: `Nothing changed: no part is called "${m[1]}"${comps(project).length ? ` (parts: ${comps(project).map((x) => x.name).join(', ')})` : ''}.${RULES}`, understood: true };
+    if (!c) return { ops: [], run: null, say: `Nothing changed: no part is called "${m[1]}"${comps(project).length ? ` (parts: ${comps(project).map((x) => plainPartName(x.name)).join(', ')})` : ''}.${RULES}`, understood: true };
     if (!libraryEntries().length) return { ops: [], run: null, say: `Nothing changed: no component library is installed. Add the Component library package (Settings > Extensions) to tag parts by type.${RULES}`, understood: true };
     const e = typeFromWords(m[2]);
     if (!e) return { ops: [], run: null, say: `Nothing changed: "${m[2]}" is not a part type I know. Types: ${libraryEntries().map((x) => x.label).join(', ')}.${RULES}`, understood: true };

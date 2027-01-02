@@ -193,6 +193,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   assert.equal(await page.isVisible('#reply .lnk'), true, 'Undo is on the surface'); assert.equal(await page.isVisible('#reply .rc-body'), false);
   assert.match(await page.textContent('#reply .rc-det'), /^Details/);
   await page.tap('#reply .rc-det'); assert.equal(await page.isVisible('#reply .rc-body'), true, 'details open');
+  assert.ok(await page.evaluate(() => { const on = (e) => e && e.getBoundingClientRect().width > 0, u = document.querySelector('#reply .rc-acts .lnk'), c = [...document.querySelectorAll('#reply .rc-acts .chip')].find(on); if (!on(u) || !c) return true; const a = u.getBoundingClientRect(), b = c.getBoundingClientRect(); return Math.abs(a.top + a.bottom - b.top - b.bottom) < 8; }), 'Undo stands on the row of the next steps, not on a line alone');
   assert.ok((await page.innerText('#reply .rc-body')).includes('~ one') && /Cell pattern, wall 1\.2 mm/.test(await page.innerText('#reply .rc-body')) && /no AI model was used/.test(await page.innerText('#reply .rc-body')));
   assert.equal(await page.isVisible('#reply [data-an=airflow]'), true, 'the other next steps are in the details');
   const dh = await page.evaluate(() => document.querySelector('#reply').getBoundingClientRect().height); assert.ok(dh <= 844 * 0.4 + 1, 'open on demand the reply is a bottom sheet of at most 40% (it was a 22% inline card; the resting card is now one slim line): ' + dh); // changed on purpose: details open as a bottom sheet, src/reply-card.js

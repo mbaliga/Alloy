@@ -11,8 +11,9 @@ const wasm = await Module(); wasm.setup();
 const { Manifold, CrossSection } = wasm;
 const SEG = 48;
 
+const FREED = new FinalizationRegistry((m) => { try { m.delete(); } catch (_) { /* freed already */ } }); // the memory of a solid nobody holds is given back, or a long test fills it
 class Solid {
-  constructor(m) { this.m = m; }
+  constructor(m) { this.m = m; FREED.register(this, m); }
   cut(b) { return new Solid(this.m.subtract(b.m)); }
   fuse(b) { return new Solid(this.m.add(b.m)); }
   intersect(b) { return new Solid(this.m.intersect(b.m)); }

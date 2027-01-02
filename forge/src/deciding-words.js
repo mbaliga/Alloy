@@ -27,7 +27,7 @@ export function doubtOf(text, r, hasCase) {
   if (!whole && !run) return null;
   const said = low.replace(WHY, ' '), words = (r.unread || []).filter((w) => !MILD.test(w) && new RegExp(`(?<![\\w])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(said));
   if (run) return words.length && !(RUN_ASKED.test(low) && KIND.test(low) && !/\bsimulate\b(?!.*\b(?:heat|air|flow|drop|load)\b)/.test(low)) ? { words, about: r.run } : null;
-  const place = onePlace(low), about = d.compact != null ? 'size' : d.wall != null ? 'wall' : d.style ? 'style' : d.clearance != null ? 'size' : d.architecture ? 'closing' : /\bscrew|\bbolt/.test(low) ? 'screws' : 'case';
+  const place = d.vents != null ? null : onePlace(low), about = d.compact != null ? 'size' : d.wall != null ? 'wall' : d.style ? 'style' : d.clearance != null ? 'size' : d.architecture ? 'closing' : /\bscrew|\bbolt/.test(low) ? 'screws' : 'case';
   if (r.asks) return { words: [], about, ask: r.asks };
   const surface = about === 'style' ? /^(?:outside|exterior|surface|structure)$/ : about === 'wall' ? /^(?:plastic|material)$/ : null; if (surface) for (let i = words.length - 1; i >= 0; i--) if (surface.test(words[i])) words.splice(i, 1);
   if (about === 'screws' && words.length > 1) for (const w of ['screw', 'screws']) if (words.includes(w) && words.length > 1) words.splice(words.indexOf(w), 1); // the screws are understood, what to do to them is not
@@ -39,6 +39,6 @@ const RUNS = { thermal: 'heat', thermal3d: '3D heat', airflow: 'airflow', struct
 export function askBack(text, d, quoted) {
   const next = { wall: 'Every wall has the same thickness. For all of them, say "2 mm walls". For one spot, tap it and say "thicker here".', style: 'A look goes on the whole case. Is that what you want? Say "honeycomb pattern" or "organic shape".',
     size: 'The whole case gets smaller or bigger. Is that what you want? Say "smaller" or "2 mm wider".', closing: 'How should the case close? Say "snap-fit", "sliding lid" or "two halves with screws".',
-    screws: 'The case places its own screws. What should change? Say "with screws", "M3 screws" or "without screws".', case: 'What should change? Say "redesign the case", "2 mm walls" or "smaller".' }[d.about] || `Do you want an analysis? Say "run the ${RUNS[d.about] || 'heat'} analysis".`;
+    screws: 'The case places its own screws. For a case held shut by screws, say "two halves with screws". Or say "M3 screws" or "without screws".', case: 'What should change? Say "redesign the case", "2 mm walls" or "smaller".' }[d.about] || `Do you want an analysis? Say "run the ${RUNS[d.about] || 'heat'} analysis".`;
   return d.ask ? `${d.ask}` : `I do not know what to do with ${quoted(d.words)}${text.trim().split(/\s+/).length > d.words.length ? ` in "${text.trim()}"` : ''}. ${next}`;
 }

@@ -1,6 +1,6 @@
 // The walls, the space round the parts, and the colours of a case, as a sentence says them. Each reader answers with what it read, the text without it, or why it cannot be done:
 // a number that belongs to one part, one wall or the lid is never put on the whole case. Pure functions over the shared reader (read-words.js).
-import { N, amountIn, changeIn, applyChange, CASE } from './read-words.js';
+import { N, amountIn, changeIn, applyChange, CASE, FACTOR } from './read-words.js';
 import { findPartIn, manyParts } from './part-words.js';
 import { canBeName } from './everyday-asks.js';
 import { COLOURS, COLOUR, COLOUR_SAID } from './colour-names.js';
@@ -24,7 +24,7 @@ const without = (t, m) => `${t.slice(0, m.index)} ${t.slice(m.index + m.text.len
 export function readWall(t, now) {
   let p = piece(t, WALL);
   if (p) { // the words of the wall and its number only: "a compact case with 2 mm walls" keeps its other words
-    const w = WALL.exec(p.text), close = new RegExp(`${N}\\s*mm\\s+(?:(?:thick|thin|outer|strong)\\s+)*$`).exec(p.text.slice(0, w.index)), a = close ? { mm: +close[1], text: close[0], index: close.index } : amountIn(p.text), k = /\b(?:twice|double|half|three times|triple|two times)\b/.exec(p.text);
+    const w = WALL.exec(p.text), close = new RegExp(`${N}\\s*mm\\s+(?:(?:thick|thin|outer|strong)\\s+)*$`).exec(p.text.slice(0, w.index)), a = close ? { mm: +close[1], text: close[0], index: close.index } : amountIn(p.text), k = FACTOR.exec(p.text) || /\b(?:twice|double|half|three times|triple|two times)\b/.exec(p.text);
     if (!a && !k) return null; // "thicker walls" with no number is a step, read elsewhere
     const from = Math.min(w.index, a ? a.index : w.index, k ? k.index : w.index), to = Math.max(w.index + w[0].length, a ? a.index + a.text.length : 0, k ? k.index + k[0].length : 0);
     const lead = /(?:\b(?:increase|decrease|reduce|thicken|raise|lower|add|set|make|change|use|give it|to|by|at least|at most|up to|about)\s+)*(?:(?:the|its|all|my|outer|case)\s+)*$/.exec(p.text.slice(0, from)), tail = new RegExp(`^\\s*(?:as\\s+)?${CMP}?(?:\\s+(?:in|as)\\s+(?:thickness|now|before))?`).exec(p.text.slice(to));

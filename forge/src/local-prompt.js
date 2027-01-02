@@ -98,10 +98,11 @@ function readCorner(t, project) {
   const m = cornerWords(t);
   const near = m && t.slice(...clauseAt(t, m.index, m.index + m.text.length)); // only the words said with the corners count: "a sliding lid, rounded corners" is not about the edges of the lid
   if (!m || /\b(?:vertical|upright)\b/.test(near) || /\b(?:lid|cap|cover)\b/.test(near)) return null;
-  const { rest } = m, st = stationsForAI(project); if (!st) return { rest, say: '' };
+  const by = changeIn(near), moved = by && (by.how === 'times' || by.how === 'by') && /\b(?:bigger|larger|smaller|more|less|rounder|sharper|increase|decrease|reduce|twice|double|half)\b|%/.test(near) ? by : null; let { rest } = m; if (moved) rest = rest.replace(moved.text, ' ').replace(/\b(?:bigger|larger|smaller|more|less|rounder|sharper|increase|decrease|reduce|as big|as large|by)\b/, ' '); // "corner radius 20 % bigger"
+  const st = stationsForAI(project); if (!st) return { rest, say: '' };
   const a = amountIn(m.text), { at, less } = m, keys = /top|upper/.test(at || '') ? ['radius_top_mm'] : /bottom|lower/.test(at || '') ? ['radius_bottom_mm'] : ['radius_bottom_mm', 'radius_top_mm'], now = Math.max(...st.stations.flatMap((q) => keys.map((k) => q[k])));
   const lim = a && changeIn(m.text), held = lim && lim.bound && applyChange(lim, now, 0) === now; if (held) return { rest, no: heldText(`The ${keys.length > 1 ? 'corners' : `${/top/.test(keys[0]) ? 'top' : 'bottom'} corners`} are`, now, lim) };
-  const want = a ? a.mm : less ? (/\bsharper\b|\bless\b/.test(m.text) ? Math.max(SHARPEST, now / 2) : SHARPEST) : /\b(?:rounder|softer|more)\b/.test(m.text) ? now + 1.5 : Math.max(4, now), where = keys.length > 1 ? 'corners' : `${/top/.test(keys[0]) ? 'top' : 'bottom'} corners`;
+  const want = moved ? Math.max(SHARPEST, applyChange(moved, now, 0)) : a ? a.mm : less ? (/\bsharper\b|\bless\b/.test(m.text) ? Math.max(SHARPEST, now / 2) : SHARPEST) : /\b(?:rounder|softer|more)\b/.test(m.text) ? now + 1.5 : Math.max(4, now), where = keys.length > 1 ? 'corners' : `${/top/.test(keys[0]) ? 'top' : 'bottom'} corners`;
   if (less && !a && now <= SHARPEST + 0.05) return { rest, no: `The ${where} of the case are as sharp as they can be, ${+now.toFixed(2)} mm.` };
   if (Math.abs(want - now) < 0.05) return { rest, no: `The ${where} of the case are rounded ${+now.toFixed(2)} mm already.${a ? '' : ' For more, say "rounder corners".'}` };
   const fit = cornersThatJoin(project, st.stations, keys, want), op = { op: 'set_enclosure_stations', stations: fit.stations }, most = fit.joint ? `the most ${fit.joint === 'screws' ? 'its screws leave' : 'the joint between the halves has'} room for` : 'the most this case has room for';

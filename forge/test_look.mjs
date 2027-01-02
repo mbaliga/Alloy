@@ -78,3 +78,6 @@ test('nothing lies on anything else: the card of a body on a phone, the View she
   const z = (sel, t) => +new RegExp(`${sel}\\{[^}]*z-index:(\\d+)`).exec(t)[1]; assert.ok(z('#rframe', fs.readFileSync('src/render/ui.js', 'utf8')) < z('\\.sec', page), 'the shade round the frame stays under the panels');
 });
 test('a menu item has no box of its own, and a line of the weights is never cut in half', () => { const look = fs.readFileSync('src/look.js', 'utf8'); assert.match(look, /\.toolpop \.mrow\{background:none\}/); assert.match(look, /#stats \.stb\{[^}]*mask-image:linear-gradient/); });
+test('an opened reply has Undo and the next steps in one row that wraps', () => {
+  const css = fs.readFileSync('src/look.js', 'utf8'), acts = /#reply\[data-sheet="1"\]:not\(#_\) \.rc-acts\{([^}]*)\}/.exec(css)[1]; assert.match(acts, /display:flex/); assert.match(acts, /flex-wrap:wrap/); assert.match(css, /\.rc-acts :is\(\.nextstrip,\.chips\)\{display:contents\}/);
+});

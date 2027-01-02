@@ -64,6 +64,9 @@ export function namedSizes(t) {
   return out.map((q) => ({ how: 'set', bound: null, ...q }));
 }
 
+/** "110 wide 50 deep 30 high" of a box that stands with its front along its length: wide is from left to right and deep from front to back. */
+export const fromFront = (list) => { const set = list.filter((q) => q.how === 'set'), w = set.filter((q) => q.axis === 'width'), d = set.filter((q) => q.deep && q.axis === 'length'); return w.length === 1 && d.length === 1 && !set.some((q) => q.axis === 'length' && !q.deep) ? list.map((q) => (q === w[0] ? { ...q, axis: 'length' } : q === d[0] ? { ...q, axis: 'width' } : q)) : list; };
+
 const SAID = { length: 'length', width: 'width', height: 'height' }, LIKE = { length: 'long', width: 'wide', height: 'high' }, S = (v) => String(Math.round(v * 100) / 100);
 /**
  * What has to be asked before the sizes of one thing are used: { ask, ways: [[label, the size to say]] } | null. `list`: sizes of that thing; `front`: the side that runs from front to back.

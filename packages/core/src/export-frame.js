@@ -24,5 +24,8 @@ export function inFrame(bodies, frame) {
 export const filedBodies = (P, build, only = '') => inFrame(((build && asUsed(P, build).bodies) || []).filter((b) => !b.ghost && (!only || b.name === only)), exportFrame(P));
 /** How far each body moves for that, for the exact STEP: { body: [dx, dy, dz] }, or null. */
 export const filedMoves = (P) => { const m = closedMoves(P); return m.size ? Object.fromEntries(m) : null; };
+/** Is the design a case of several parts, or a box with its lid? Its parts go side by side into the one STL of all of them, or the print could not be opened. */
+export const laidForPrint = (P) => !!filedMoves(P) || ((P && P.features) || []).some((f) => f.type === 'enclosure' && !f.suppressed);
+const LAID = 'STL (all bodies) and 3MF lay the parts side by side for printing.';
 /** One line for the export menu and the report; '' when there is nothing to say. */
-export const frameText = (P) => { const f = exportFrame(P); return filedMoves(P) ? 'STEP and OBJ files have the lid on. STL (all bodies) and 3MF lay the parts side by side for printing.' : f ? `STEP, STL and OBJ files stand where the board file "${f.name}" has the board. The 3MF lays each part down for printing.` : ''; };
+export const frameText = (P) => { const f = exportFrame(P), laid = laidForPrint(P); return filedMoves(P) ? `STEP and OBJ files have the lid on. ${LAID}` : f ? (laid ? `STEP and OBJ files, and the STL of one part, stand where the board file "${f.name}" has the board. ${LAID}` : `STEP, STL and OBJ files stand where the board file "${f.name}" has the board. The 3MF lays each part down for printing.`) : laid ? `STEP and OBJ files hold the case closed. ${LAID}` : ''; };

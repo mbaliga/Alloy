@@ -24,7 +24,7 @@ import { designKey } from '../design-key.js';
 import { etaSeconds, etaText, loadHistory, remember, remainingText } from './eta.js';
 import { partTempTable } from './part-temps.js';
 import { airflowPreflight } from './airflow-plan.js';
-import { seedOps, assumedOf, assumedFor, ASSUMED_FOR } from '../../../packages/core/src/analysis/defaults.js';
+import { seedOps, holdBelow, assumedOf, assumedFor, ASSUMED_FOR } from '../../../packages/core/src/analysis/defaults.js';
 import { detailLabel, metricLabel, rowLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, fmtRow, fmtWatts, TERMS } from '../../../packages/core/src/labels.js';
 
 const notConverged = (r) => ((r.summary || []).find((x) => x.metric === 'converged') || {}).value === 0; // a run that has not settled says so on its badge, a refused one too (r15: a refusal with Converged no read only "experimental")
@@ -363,6 +363,7 @@ export function mountAnalyze(env) {
     }
     if (st.running) { const rd = running() || d, other = rd && d && rd !== d; if (other) sec.append(h('div', { class: 'hint', id: 'an-other-running' }, `${rd.item.label} is running. Its result is reported when it finishes; run ${d.item.label} after it.`)); bar = h('div', { class: 'pbar-fill', style: `width:${Math.round(st.progress * 100)}%` }); sec.append(h('div', { class: 'pbar', role: 'progressbar', 'aria-label': `${rd ? rd.item.label : 'Analysis'} progress` }, bar)); remEl = h('div', { class: 'eta', id: 'an-remaining', 'aria-live': 'off' }, stageText(rd, st.progress) + remainingText({ progress: st.progress, elapsed: (Date.now() - (st.t0 || Date.now())) / 1000, guess: rd ? etaOf(rd).seconds : null })); sec.append(remEl); }
     if (st.error) sec.append(h('div', { class: st.error === 'Cancelled.' ? 'hint' : 'errbox', id: 'an-error' }, st.error));
+    if (/nothing holds the model/.test(st.error || '') && S.result) sec.append(h('button', { class: 'chip', id: 'an-hold', type: 'button', title: 'Fixes each body by its underside', onclick: () => { if (ops(holdBelow(S.project, S.result))) setTimeout(run, 120); } }, 'Hold it from below'));
     if (st.result && !(st.running && st.result.invalid)) sec.append(resultBlock()); // a refusal is not left on screen (with its fix button) while a new run is going: it answered the old inputs
     if (d && needsRemote(d)) sec.append(remoteBlock(d));
     if (d) parts.inner.push(checksBlock(d));

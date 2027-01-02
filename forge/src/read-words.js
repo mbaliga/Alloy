@@ -66,7 +66,7 @@ export function maskNames(text, names) {
 }
 
 // ───────── numbers
-const NUM = '(?<![\\w.])' + N, UNIT = '\\s*(?:mm|millimet(?:er|re)s?)\\b', MMO = `(?:${UNIT})?(?![\\w%/]|\\.\\d)`;
+const NUM = '(?<![\\w.])' + N, UNIT = '\\s*(?:mm|millimet(?:er|re)s?)\\b', MMO = `(?:${UNIT})?(?![\\w%/]|\\.\\d|\\s*(?:%|per ?cent\\b|°|deg(?:rees?)?\\b|times\\b|p(?:oin)?ts?\\b|px\\b|pixels?\\b))`; // a number with another unit is no length
 /** The first length in mm that stands by itself (after inMm and maskNames): { mm, text, index } | null. A number with a unit goes before one without. */
 export function amountIn(t) {
   const m = new RegExp(NUM + UNIT).exec(t) || new RegExp(NUM + MMO).exec(t);
@@ -75,12 +75,20 @@ export function amountIn(t) {
 export const MORE = /\b(?:thicker|thicken|longer|lengthen|wider|widen|taller|higher|raise|deeper|bigger|larger|greater|more|extra|increase|enlarge|grow|expand|extend|add|looser|roomier|another|further|stretch)\b/;
 export const LESS = /\b(?:thinner|slimmer|shorter|shorten|narrower|narrow|lower|shallower|flatter|smaller|tighter|less|fewer|decrease|reduce|shrink|cut|trim|take)\b/;
 const TIMES = [[/\b(?:twice|double[ds]?|two times|2 ?x(?= as| the))\b/, 2], [/\b(?:three times|triple|3 ?x(?= as| the))\b/, 3], [/\b(?:half as|half the|halve[ds]?|by half|in half)\b/, 0.5]];
+/** A share or a factor as it is said: "10 %", "20 percent", "3 times bigger". */
+export const FACTOR = new RegExp(`${NUM}\\s*(%|per ?cent\\b|(?:times|x)(?=\\s+(?:as|bigger|larger|wider|longer|taller|higher|deeper|thicker|the size|its size)\\b))(?:\\s+of (?:the |its )?(?:size|current size|original size))?`);
+/** "10 % bigger", "to 80 %", "3 times as wide": { how: 'times', k, text } | null. A share is added or taken off, unless it is said of the whole ("to 80 %", "80 % of its size"). */
+function factorIn(t) {
+  const m = FACTOR.exec(t); if (!m) return null; const v = +m[1], on = (k) => ({ how: 'times', k, text: m[0] }); if (!/^(?:%|per)/.test(m[2])) return on(v);
+  const whole = /\b(?:to|at)\s*(?:about |around |exactly )?$/.test(t.slice(0, m.index)) || /\bof\b/.test(m[0]), more = MORE.test(t), less = LESS.test(t); if (whole || !more && !less) return on(v / 100);
+  return on(less && !/\b(?:more|thicker|longer|wider|taller|higher|deeper|bigger|larger)\b/.test(t) ? Math.max(0.05, 1 - v / 100) : 1 + v / 100);
+}
 /**
  * What a phrase does to a value: { how: 'set' | 'by' | 'times', mm | k, text, bound: 'least' | 'most' | null } | { how: 'dir', sign } (thicker, with no number) | null.
  * "to 3 mm", "of 3 mm", "= 3", "3 mm thick" set it; "3 mm thicker", "by 3 mm", "increase it 3 mm" move it, down on a word of less.
  */
 export function changeIn(t) {
-  const k = TIMES.find(([re]) => re.test(t)); if (k) return { how: 'times', k: k[1], text: k[0].exec(t)[0] };
+  const f = factorIn(t); if (f) return f; const k = TIMES.find(([re]) => re.test(t)); if (k) return { how: 'times', k: k[1], text: k[0].exec(t)[0] };
   const a = amountIn(t), more = MORE.test(t), less = LESS.test(t), sign = less && !/\b(?:more|thicker|longer|wider|taller|higher|deeper|bigger|larger)\b/.test(t) ? -1 : 1;
   if (!a) return more || less ? { how: 'dir', sign } : null;
   const before = t.slice(0, a.index), bound = /\b(?:at least|no less than|not less than|minimum(?: of)?|min)\s*$/.test(before) ? 'least' : /\b(?:at most|no more than|not more than|up to|maximum(?: of)?|max|under|below)\s*$/.test(before) || /\bmax(?:imum)?\b/.test(before) ? 'most' : null;

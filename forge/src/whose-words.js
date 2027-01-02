@@ -1,6 +1,7 @@
 // What a size or a hole in a request belongs to, settled on the design before the other readers look: a slot or hole that is said of a part ("the sd slot", "the slot for the camera") is that part's
 // opening and never a row of vents, and a size said against the board ("5 mm longer than the board") is worked out from the board that is there. What cannot be settled is asked, never guessed. Pure functions.
 import { N, LEN, TO_MM, inMm, findNamed, flat, clauseAt, MORE, LESS } from './read-words.js';
+import { plainPartName } from '../../packages/core/src/labels.js';
 import { makeScope } from '../../packages/core/src/expr.js';
 import { partNames } from './part-words.js';
 
@@ -48,7 +49,7 @@ function holes(t, P) {
     if (!words.length || /\b(?:vents?|ventilation)\b/.test(piece) || !CHANGES.test(piece) || ADDS.test(piece) || words.length > 5) continue;
     if (/^(?:gaps?|windows?|holes?)$/.test(m[1]) && find(words).none && !(moves && /^(?:holes?|windows?)$/.test(m[1]) && !(P.features || []).some((x) => words.some((w) => flat(x.name).split(' ').includes(w))))) continue; // "the gap round the lid": other readers know those
     if (/^(?:ports?|connectors?|sockets?|jacks?|plugs?|openings?)$/.test(words.join(' '))) { out = `${out.slice(0, a)}${piece.replace(m[0], 'openings')}${out.slice(b)}`; from = a; continue; }
-    const f = find(words); if (f.none) { ask = ask || `No part with an opening is called "${words.join(' ')}": there is ${open.map((c) => c.name).join(', ')}. For the slots that let air through, say "vents".`; continue; }
+    const f = find(words); if (f.none) { ask = ask || `No part with an opening is called "${words.join(' ')}": there is ${open.map((c) => plainPartName(c.name)).join(', ')}. For the slots that let air through, say "vents".`; continue; }
     const say = `${after.length ? `${flat((f.one || {}).name || words.join(' '))} ` : ''}opening${/s$/.test(m[1]) ? 's' : ''}`; let p = `${piece.slice(0, i - a)}${say}${piece.slice(i - a + m[0].length)}`;
     if (f.one && !after.length) { const at = p.indexOf(lead[0]); p = `${p.slice(0, at)}${flat(f.one.name)} ${p.slice(p.indexOf(say))}`; } // "the micro sd card slot": its own name, once
     out = `${out.slice(0, a)}${p}${out.slice(b)}`; from = a + p.length;
