@@ -98,7 +98,7 @@ await page.waitForSelector('#pf-chip:not([hidden])');
 assert.equal(await page.textContent('#pf-name'), 'USB data connector', 'the chip says what was picked in plain words');
 assert.equal(await page.evaluate(() => window.__af.S.focus.kind), 'part');
 const labels = await page.$$eval('#pf-acts .pact', (b) => b.map((x) => x.textContent));
-for (const want of ['bigger opening', 'smaller opening', 'move up', 'move down', 'move left', 'move right', 'remove opening', 'more room', 'less room', 'add vents over it']) assert.ok(labels.includes(want), 'chip: ' + want + ' in ' + labels);
+for (const want of ['Bigger opening', 'Smaller opening', 'Move up', 'Move down', 'Move left', 'Move right', 'Remove opening', 'More room', 'Less room', 'Add vents over it']) assert.ok(labels.includes(want), 'chip: ' + want + ' in ' + labels);
 if (shots) await page.screenshot({ path: path.join(shots, 'point-part.png') });
 
 // one tap: bigger opening. The cutout box grows by 0.5 mm on every side and the shell loses material there.
@@ -113,7 +113,7 @@ const v1 = await vol(); assert.ok(v1 < v0 - 0.5, `the shell lost material at the
 assert.ok(await page.$('#reply button.lnk'), 'an Undo link (folded away while the prompt panel is open, by design)');
 // typed words work the same, with a number
 await page.fill('#ask', 'make the opening 1 mm wider'); await page.evaluate(() => document.querySelector('#ask').dispatchEvent(new Event('input', { bubbles: true }))); await page.click('#send');
-await waitReply(/1 mm wider in total, half on each side[\s\S]*9\.1 x 4\.6 -> 10\.1 x 4\.6 mm/); await settled();
+await waitReply(/1 mm wider in total, half on each side[\s\S]*The opening is 10\.1 mm wide, 4\.6 mm high \(was 9\.1 by 4\.6 mm\)/); await settled();
 // undo goes back one step
 await page.evaluate(() => document.querySelector('#reply button.lnk').click()); await page.waitForFunction(() => document.querySelector('#reply').textContent.includes('Undone')); 
 assert.deepEqual((await proj()).pcb.portOverrides, { USB_DATA: { pad: 0.8 } });
@@ -130,14 +130,14 @@ await page.evaluate(() => { window.__af.S.asmSel = null; });
 await page.click('[data-pane=layers]'); await page.click(`#p-layers .asmrow[data-asm="${usb.id}"][data-part="${usb.i}"] .nm`);
 await page.waitForSelector('#selbar [data-act=improve]'); await page.click('#selbar [data-act=improve]'); await page.waitForSelector('#pf-chip:not([hidden])');
 // "less room" when there is none to take away says so, and nothing changes
-await page.click('#pf-acts .pact:has-text("less room")'); await waitReply(/Nothing changed/);
-// what rules cannot do names the focus and lists what can be done
-await send('make it purple'); await waitReply(/Pointing at USB data connector:/);
+await page.click('#pf-acts .pact:has-text("less room")'); await waitReply(/has no extra room to take away/);
+// what rules cannot do leads with the reason, names the focus and lists what can be done
+await send('make it waterproof'); await waitReply(/Rules cannot read that request[\s\S]*About: USB data connector/);
 assert.match(await reply(), /Try "bigger opening"/);
 assert.equal((await proj()).pcb.portOverrides.USB_DATA.pad, 0.8, 'nothing was redesigned');
 // "make" and "vents" no longer misfire: no redesign, no analysis
 const n0 = await page.evaluate(() => window.__af.S.undo.length);
-await send('make this part bigger'); await waitReply(/Opening for USB data connector|Nothing changed/); await settled();
+await send('make this part bigger'); await waitReply(/Opening for USB data connector/); await settled();
 assert.ok(!/Designed a fitted enclosure|Running the/.test(await reply()));
 
 // ───── a spot on the shell: tap it with Pick, then "add vents here"
@@ -157,7 +157,7 @@ assert.equal(F.body, 'Shell'); assert.equal(F.face, '+z'); assert.equal(F.point.
 assert.ok(Math.hypot(F.point[0] - hit.point[0], F.point[2] - hit.point[2]) < 0.02, 'the picked point is kept');
 assert.equal(await page.textContent('#pf-name'), 'Shell, right face');
 const labels2 = await page.$$eval('#pf-acts .pact', (b) => b.map((x) => x.textContent));
-for (const want of ['add vents here', 'add a hole here', 'add a boss here', 'thicker here', 'add a rib here']) assert.ok(labels2.includes(want), 'chip: ' + want + ' in ' + labels2);
+for (const want of ['Add vents here', 'Add a hole here', 'Add a boss here', 'Thicker here', 'Add a rib here']) assert.ok(labels2.includes(want), 'chip: ' + want + ' in ' + labels2);
 const vs = await vol();
 await page.click('#pf-acts .pact:has-text("add vents here")');
 await waitReply(/Added 5 vent slots/); await settled();
@@ -190,7 +190,7 @@ const hole = (await proj()).feats.find((f) => /^Hole here/.test(f.name)); assert
 await send('thicker here'); await waitReply(/Thickened the right of Shell/); await settled();
 assert.ok((await proj()).feats.some((f) => /^Thicker here/.test(f.name)));
 // something rules cannot do, with a focus: specific, never "found nothing"
-await send('make it purple'); await waitReply(/Pointing at Shell, right face:/);
+await send('make it waterproof'); await waitReply(/Rules cannot read that request[\s\S]*About: Shell, right face/);
 assert.match(await reply(), /add vents here/);
 // repeating does not stack: the same ask says it is already there; a different size replaces the earlier patch
 const nThick = async () => (await proj()).feats.filter((f) => /^Thicker here/.test(f.name)).length;
@@ -200,7 +200,7 @@ await send('make this face thicker by 3 mm'); await waitReply(/replaces the earl
 await send('add a screw boss here'); await waitReply(/boss/i); await settled();
 assert.ok((await proj()).feats.some((f) => /^Boss here/.test(f.name) && f.type === 'standoff'), 'a boss feature: ' + JSON.stringify((await proj()).feats.map((f) => f.name)));
 // specific answers, never a bare "can't read that"
-await send('round this corner'); await waitReply(/no "round one corner" op/);
+await send('round this corner'); await waitReply(/one corner is not rounded by itself/);
 await send('add text here'); await waitReply(/label recess/); await settled();
 
 // ───── connectors are pickable in the 3D view: a click on (or through) the opening is the connector; a spot beside it resolves "this opening"
@@ -229,7 +229,7 @@ await pickForAction(spotAt);
 await page.waitForFunction(() => window.__af.S.focus && window.__af.S.focus.kind === 'point', null, { timeout: 5000 });
 const padBefore = (await proj()).pcb.portOverrides?.MINI_HDMI?.pad;
 await send('make this opening bigger'); await waitReply(/Nearest opening to where you pointed: Mini HDMI connector/); await settled();
-assert.match(await reply(), /Opening size: [\d.]+ x [\d.]+ -> [\d.]+ x [\d.]+ mm/);
+assert.match(await reply(), /The opening is [\d.]+ mm wide, [\d.]+ mm high \(was [\d.]+ by [\d.]+ mm\)/);
 assert.ok((await proj()).pcb.portOverrides.MINI_HDMI.pad > (padBefore ?? 0.3), 'the Mini HDMI opening grew');
 // the whole Shell as the focus: never a global redesign
 const wallNow = (await proj()).wall, undo0 = await page.evaluate(() => window.__af.S.undo.length);

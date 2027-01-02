@@ -4,6 +4,7 @@
 import { headDepth, headCone } from './hole-types.js';
 import { fieldValue } from './expr.js';
 import { frameOf } from '../templates/pcb-enclosure/generate.js';
+import { CLAM } from '../templates/pcb-enclosure/clamshell.js';
 
 const AX = { x: 0, y: 1, z: 2 }, r2 = (v) => Math.round(v * 100) / 100, num = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
 const encOf = (P) => ((P && P.features) || []).find((f) => f.type === 'enclosure' && !f.suppressed && f.spec && f.spec.stations);
@@ -41,6 +42,11 @@ export function faceOfStep(P, f, C = caseFaces(P)) {
   const near = ['+y', '-y', '+z', '-z', '-x', '+x'].filter((face) => C.holds(face, p)).map((face) => [off(face), face]).filter(([d]) => d <= reach).sort((a, b) => a[0] - b[0]); return near.length ? near[0][1] : null;
 }
 
+/** Where letters of a height (2 * tall) stand clear of the joint of a two-part case, whose lip and groove leave half a wall: p's own height, or the nearest one above or below the joint. */
+function offJoint(C, face, p, tall) {
+  const line = C.seamOn(face), up = r2(line + CLAM.lipH + CLAM.lipGap + tall + 0.3), down = r2(line - tall - 0.3); if (p[1] >= up || p[1] <= down) return p[1];
+  const fits = (y) => [y - tall, y + tall].every((v) => C.holds(face, [p[0], v, p[2]])), ok = [up, down].filter(fits).sort((a, b) => Math.abs(a - p[1]) - Math.abs(b - p[1])); return ok.length ? ok[0] : p[1];
+}
 /** How far up and down a step reaches from its place, in mm. */
 const tallOf = (P, f) => { const n = (k) => fieldValue(P, f[k], 0); return f.type === 'box' ? fieldValue(P, (f.size || [])[1], 0) / 2 : f.type === 'text' ? n('size') / 2 : f.type === 'rect_hole' ? Math.max(n('w'), n('h')) / 2 : f.type === 'slot' || f.type === 'slot_hole' ? n('length') / 2 : n('d') / 2; };
 
@@ -112,6 +118,7 @@ export function followFaces(P, was, locked = () => false) {
     if (!placed(f)) { if (changed && (['extrude', 'revolve', 'sweep', 'loft'].includes(f.type) || f.type === 'fillet' && f.edges === 'point')) lost.push({ name: f.name, why: 'it is not on one face, so it stayed where it was' }); continue; }
     const p = (f[k] || []).map((v) => fieldValue(old, v, NaN)), face = p.length === 3 && p.every(Number.isFinite) ? faceOfStep({ ...P, ...old }, f, was) : null;
     if (!face) { if (changed) lost.push({ name: f.name, why: 'it is on no face of the case, so it stayed where it was' }); continue; }
+    if (f.type === 'text' && now.seamOn(face) != null && was.seamOn(face) == null && !locked(f)) { const y = offJoint(now, face, p, tallOf(old, f)); if (y !== p[1]) { p[1] = y; f.at = f.at.map((v, i) => (i === 1 ? String(y) : v)); } }
     const a = AX[face[1]], out = face[0] === '+' ? 1 : -1, d = now.at(face, p) - was.at(face, p), depth = HOLES.has(f.type) ? 'depth' : f.type === 'slot' ? 'h' : null;
     const gap = out * (p[a] - was.at(face, p)), deep = depth ? fieldValue(old, f[depth], 0) : 0, through = depth && (f.type === 'slot' ? deep / 2 - gap >= was.wall - 0.05 && gap < -0.05 : f.op === 'cut' && deep >= was.wall + Math.max(0, gap) - 0.05);
     const head = f.type === 'hole' && dw < -0.005 && (through || deep <= 0) ? headsIn(old, f, now.wall) : null; // a screw head's recess keeps plastic under it in the thinner wall
@@ -131,7 +138,7 @@ const CORNERS = [[0, 0, 0], [-30, 5, 0], [30, 5, 0]];
 /** True when a face of the case is somewhere else than it was, or the wall behind it is. */
 export const facesMoved = (was, now) => !!was && !!now && (Math.abs(was.wall - now.wall) > 0.005 || was.arch !== now.arch || CORNERS.some((p) => ['+y', '-y', '+z', '-z', '+x', '-x'].some((q) => Math.abs(now.at(q, p) - was.at(q, p)) > 0.005)));
 /** The two lines a design adds to its log and its reply. */
-export function followLines({ moved, lost }) {
-  const out = []; if (moved.length) out.push(`moved with the case: ${moved.map((n) => `"${n}"`).join(', ')}`);
+export function followLines({ moved, lost }, what = 'case') {
+  const out = []; if (moved.length) out.push(`moved with the ${what}: ${moved.map((n) => `"${n}"`).join(', ')}`);
   for (const l of lost) out.push(`check "${l.name}": ${l.why}`); return out;
 }

@@ -1,6 +1,7 @@
-// Status bar: the universal controls (projection, grid, snap, section, edges, units, theme, sound, settings) live in one strip at the bottom right.
-// Most items are existing controls (their ids and handlers are in chrome.js and main.js); this module adds the icons it needs, the units popover,
-// the readout, the sound switch and the phone's "..." sheet.
+// Status bar: overlays, View, the units, the kernel, theme and Settings in one strip at the bottom right. What the view shows and how it behaves
+// (projection, grid, snap, section, edges, sounds) are switches with their names in the View menu. Most items are existing controls (their ids and
+// handlers are in chrome.js and main.js); this module adds the View menu, the units popover, the readout, the sound switch and the phone's "..."
+// sheet, which shows every one of them with its name.
 import { ICONS } from './icons.js';
 import { getUnits, setUnits, resetUnits, onUnits, LEN_IDS } from './units.js';
 import { closePops, placePop, togglePop } from './chrome.js';
@@ -22,7 +23,7 @@ export function mountStatusBar({ $, h, blip, S, store, onUnitsChange, setSound, 
   }
   const sync = (u) => {
     read.textContent = `${u.len} · ${u.dec ? '0.' + '0'.repeat(u.dec - 1) + '1' : '1'}`; // the unit and the smallest step it shows: mm · 0.01
-    read.title = `Units: ${u.len}, step ${u.dec ? '0.' + '0'.repeat(u.dec - 1) + '1' : '1'}, ${u.ang}`;
+    const says = `Units: ${read.textContent.replace(' · ', ', step ')}, ${u.ang}`; btn.setAttribute('aria-label', says); btn.title = says;
     if (!pop.hidden) { render(); alignPop(); }
     if (S.project && S.project.settings) S.project.settings.units = u; // exports and reports follow the project's units
     onUnitsChange && onUnitsChange(u);
@@ -35,9 +36,16 @@ export function mountStatusBar({ $, h, blip, S, store, onUnitsChange, setSound, 
 
   // sound
   const sbtn = $('#sb-sound');
-  const paintSound = (on) => { sbtn.setAttribute('aria-pressed', String(on)); sbtn.querySelector('svg.ic')?.remove(); sbtn.insertAdjacentHTML('afterbegin', `<svg class="ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">${ICONS[on ? 'volume' : 'volume-off']}</svg>`); sbtn.dataset.on = on ? '1' : '0'; };
+  const paintSound = (on) => { sbtn.setAttribute('aria-pressed', String(on)); sbtn.querySelector('svg.ic')?.remove(); sbtn.insertAdjacentHTML('afterbegin', `<svg class="ic" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">${ICONS[on ? 'volume' : 'volume-off']}</svg>`); sbtn.dataset.on = on ? '1' : '0'; };
   sbtn.addEventListener('click', () => { const on = sbtn.getAttribute('aria-pressed') !== 'true'; setSound(on); paintSound(on); if (on) blip(620); });
   paintSound(soundOn());
+
+  // the View menu: it stays open while switches are flipped, and goes on a press anywhere else or Escape
+  const vb = $('#sb-view'), vm = $('#sbview');
+  const setView = (on) => { vm.classList.toggle('open', on); vb.setAttribute('aria-expanded', String(on)); };
+  vb.addEventListener('click', (e) => { e.stopPropagation(); closePops(); setView(!vm.classList.contains('open')); blip(520, 0.03); });
+  document.addEventListener('pointerdown', (e) => { if (vm.classList.contains('open') && !e.target.closest('.vwrap,#secctl')) setView(false); }, true);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && vm.classList.contains('open')) { setView(false); if (vm.contains(document.activeElement)) vb.focus(); } });
 
   // phone: the items sit behind "..."
   const more = $('#sb-more'), items = $('#sbitems');

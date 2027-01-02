@@ -33,7 +33,7 @@ html body #inspsec.sec.show>.ptabs{flex:none}
 #left #p-layers[hidden]{display:none}
 #left .lhd{margin:0 0 4px;min-height:32px;gap:8px}
 #left .sub{margin:14px 0 6px}
-#left #p-layers .asmhd{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin:4px 0 8px}
+#left #p-layers .asmhd{display:flex;flex-wrap:nowrap;align-items:baseline;gap:8px;flex:1 1 0;min-width:0;margin:0 10px 0 0} /* the board's name, its solids and the fold of its tools are one row */
 #left #p-layers .asmhd .asmname{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #left #p-layers .asmhd .asmcount{flex:none;white-space:nowrap}
 #left #p-layers .asmctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:0 0 8px;padding:0}
@@ -45,6 +45,7 @@ html body #inspsec.sec.show>.ptabs{flex:none}
 #left #p-layers .legend.asmlegend{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:2px 0 8px;padding:0}
 #left #p-layers .legend.asmlegend>span{white-space:nowrap}
 #left #p-layers .legend.asmlegend>.tag{margin-left:auto}
+#left #p-layers .asmq{margin:0 0 8px}#p-layers #asm-board[open]~.asmq{display:none} /* the filter box itself is in view then */
 #left #p-layers .asmfilter{width:100%;box-sizing:border-box;margin:0 0 8px;height:var(--lp-hit)}
 
 /* ── parts rows: one grid for every row. line 1 swatch, name, size; line 2 role select (left), the x N chip, the cluster (right) ── */
@@ -52,13 +53,13 @@ html body #inspsec.sec.show>.ptabs{flex:none}
 #left #p-layers .row.asmrow{display:grid;grid-template-columns:12px minmax(0,1fr) auto;grid-template-rows:24px var(--lp-hit);column-gap:8px;row-gap:4px;align-items:center;box-sizing:border-box;height:var(--row-h);min-height:var(--row-h);padding:8px 8px 8px 10px;margin:0;flex-wrap:nowrap}
 @media(pointer:coarse),(max-width:899px){#left #p-layers .row.asmrow{padding-top:6px;padding-bottom:6px}}
 #left #p-layers .row.asmrow .sw{grid-column:1;grid-row:1;justify-self:start}
-#left #p-layers .row.asmrow .nm{grid-column:2;grid-row:1;display:flex;align-items:center;gap:6px;min-width:0;max-width:none;margin:0;flex:none;white-space:nowrap;overflow:hidden;font-size:13px;line-height:24px}
+#left #p-layers .row.asmrow .nm{grid-column:2;grid-row:1;display:flex;align-items:center;gap:6px;min-width:0;max-width:none;margin:0;flex:none;white-space:nowrap;overflow:hidden;font-size:var(--t-4);line-height:24px}
 #left #p-layers .row.asmrow .nm .nt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #left #p-layers .row.asmrow .nm .tag{flex:none}
-#left #p-layers .row.asmrow .dims{grid-column:3;grid-row:1;margin:0;text-align:right;white-space:nowrap;font-size:10px;letter-spacing:.02em;text-transform:none;font-variant-numeric:tabular-nums}
+#left #p-layers .row.asmrow .dims{grid-column:3;grid-row:1;margin:0;text-align:right;white-space:nowrap;font-size:var(--t-1);letter-spacing:.02em;text-transform:none;font-variant-numeric:tabular-nums}
 #left #p-layers .row.asmrow .arl2{grid-column:2 / 4;grid-row:2;display:flex;align-items:center;gap:6px;min-width:0}
-#left #p-layers .row.asmrow select{flex:0 1 128px;width:128px;min-width:88px;height:var(--lp-hit);min-height:var(--lp-hit);box-sizing:border-box;margin:0;padding:0 8px;font-size:12px}
-#left #p-layers .row.asmrow .many{flex:none;min-width:var(--lp-hit);height:var(--lp-hit);min-height:var(--lp-hit);width:auto;box-sizing:border-box;padding:0 6px;border-radius:9px;display:inline-grid;place-items:center;font-size:11px;max-height:none}
+#left #p-layers .row.asmrow select{flex:0 1 128px;width:128px;min-width:88px;height:var(--lp-hit);min-height:var(--lp-hit);box-sizing:border-box;margin:0;padding:0 8px;font-size:var(--t-3)}
+#left #p-layers .row.asmrow .many{flex:none;min-width:var(--lp-hit);height:var(--lp-hit);min-height:var(--lp-hit);width:auto;box-sizing:border-box;padding:0 6px;border-radius:var(--item-r);display:inline-grid;place-items:center;font-size:var(--t-2);max-height:none}
 #left #p-layers .row.asmrow .rcl{margin-left:auto;display:flex;gap:2px;flex:none}
 #left #p-layers .row.asmrow .pbtn{width:var(--lp-hit);height:var(--lp-hit)}
 #left #p-layers .row.asmrow.sel{background:rgba(var(--pal-mint-rgb),.12)}
@@ -76,7 +77,7 @@ body.light #left #p-layers .row.asmrow.sel{background:rgba(var(--pal-pine-rgb),.
 #left #p-params .prow .pe{grid-column:2;width:100%;flex:none;min-width:0;box-sizing:border-box;height:var(--lp-hit);min-height:var(--lp-hit)}
 #left #p-params .prow .pv{grid-column:3}#left #p-params .prow .pv:empty{display:none}
 /* a row with a computed value (an expression) gives the label room on a phone: a narrower field and a smaller value, so the label wraps to two lines at most and the row stays 44 px */
-@media(pointer:coarse) and (max-width:600px){#left #p-params .prow:has(.pv:not(:empty)){grid-template-columns:minmax(0,1fr) 72px auto auto auto;gap:4px}#left #p-params .prow .pv{min-width:0;font-size:10px}}
+@media(pointer:coarse) and (max-width:600px){#left #p-params .prow:has(.pv:not(:empty)){grid-template-columns:minmax(0,1fr) 72px auto auto auto;gap:4px}#left #p-params .prow .pv{min-width:0;font-size:var(--t-1)}}
 #left #p-params .prow.add{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:6px}
 #left #p-params .prow.add .pn-in{grid-column:1;width:100%;box-sizing:border-box;height:var(--lp-hit);flex:none}
 #left #p-params .prow.add .pe{grid-column:2;min-width:0}
@@ -110,7 +111,7 @@ html body.light #unitpop.pop{--pop-bg:var(--pal-pop-light);background:var(--pal-
 #unitpop .step .ib{width:100%;min-width:0}
 #unitpop output{min-width:0;text-align:center}
 #unitpop .lnk{justify-self:end;align-self:end;margin:2px 0 0;padding:6px 0}
-@media(max-width:899px){html body #unitpop.pop{left:8px!important;right:8px!important;top:auto!important;bottom:calc(var(--tabs-h,0px) + 8px)!important;width:auto;max-width:none;border-radius:20px 20px 16px 16px}}
+@media(max-width:899px){html body #unitpop.pop{left:8px!important;right:8px!important;top:auto!important;bottom:calc(var(--tabs-h,0px) + 8px)!important;width:auto;max-width:none;border-radius:var(--bar-r) var(--bar-r) var(--bar-r) var(--bar-r)}}
 /* loop library cards: one card per loop (rounded, padded, spaced), label left and value right on aligned rows, the actions as one wrapping row of equal pills */
 html body .ltable tr{background:var(--glass2);border:0;border-radius:var(--bar-r);padding:12px var(--pad-x);margin:0 0 var(--gap)}
 html body .ltable td{box-sizing:border-box}
@@ -119,7 +120,7 @@ html body .ltable td.acts{margin:0;width:100%;display:flex;flex-wrap:wrap;gap:ma
 html body .ltable td.acts .chip,html body .ltable td.acts button{width:auto;height:var(--ctl);min-height:var(--ctl);min-width:var(--ctl);max-height:none;padding:0 14px;margin:0;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;line-height:1}
 html body .ltable td.acts .chip:disabled{opacity:.45}
 /* loop graph: edge labels on a pill so no wire runs through the letters */
-.lgraph .llbg{fill:var(--ls-bg,var(--pal-night));stroke:var(--faint);stroke-width:.4}
+.lgraph .llbg{fill:var(--ls-bg,var(--pal-night));stroke:var(--quiet);stroke-width:.4}
 body.light .lgraph .llbg{fill:var(--ls-bg,var(--pal-paper))}
 .lgraph .ll{fill:var(--dim);font-size:7.5px}
 `;

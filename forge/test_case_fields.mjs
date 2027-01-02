@@ -19,6 +19,10 @@ test('a wall typed in the Inspector makes the case bigger, exactly as "3 mm wall
   const a = setCaseField(P, enc(P).id, 'architecture', 'snap').project; assert.equal(enc(a).architecture, 'snap'); assert.deepEqual(size(a), size(run(P, { op: 'design_enclosure', architecture: 'snap' })));
 });
 
+test('that a wall was raised is said when it is raised, and not at every change after it', () => {
+  const P = run(starterProject(), { op: 'design_enclosure', architecture: 'slide' }), id = enc(P).id, low = setCaseField(P, id, 'wall', '1.4'); assert.match(low.notes.join(), /^Wall raised/); const next = setCaseField(low.project, id, 'clearance', '1'); assert.doesNotMatch(next.notes.join(), /Wall raised/); assert.equal(+enc(next.project).wall, +enc(low.project).wall);
+});
+
 test('a parameter typed there stays linked, a wall no case can have is refused, a lock holds, and other fields are left to the caller', () => {
   const P = run(made(), { op: 'set_param', name: 'skin', expr: '2' }), id = enc(P).id, L = setCaseField(P, id, 'wall', 'skin + 0.5').project;
   assert.equal(enc(L).wall, 'skin + 0.5'); assert.deepEqual(size(L), size(run(P, { op: 'design_enclosure', wall: 2.5 })));

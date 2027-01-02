@@ -4,8 +4,9 @@
 //   const S = createSession(k);
 //   const r = S.build(project)        -> { id, bodies, refs, status, params, warnings, fatal? }   (meshes are plain arrays)
 //   S.check(r.id, opts)               -> { passed, failed, checks, metrics, scorecard? }
-//   S.stepBytes(r.id, names?, turn?)         -> Uint8Array  (true B-rep STEP)
+//   S.stepBytes(r.id, names?, turn?, moves?)         -> Uint8Array  (true B-rep STEP)
 //   S.dispose(r.id)
+import { copiesOf, cutNote, radiusNote, cutsRow } from '../../../core/src/step-notes.js';
 import { makeScope } from '../../../core/src/expr.js';
 import { TYPES } from '../../../core/src/model.js';
 import { holeOcct } from '../../../core/src/hole-types.js'; // HOLES
@@ -20,17 +21,17 @@ import { generateSnap } from '../../../core/templates/pcb-enclosure/snapfit.js';
 import { generateSlide } from '../../../core/templates/pcb-enclosure/slide.js'; // E4: sliding lid
 import { snapStrainOf } from '../../../core/src/analysis/materials.js';
 import { enclosureScorecard, scorecardToChecks } from './checks.js';
-import { bedDetail, bedState } from '../../../core/src/bed.js';
+import { bedRows } from '../../../core/src/bed.js';
 import { advises } from '../../../core/src/labels.js';
 import { reachLimit, ownDepths, heldBack } from '../../../core/src/connector-depth.js';
 import { closedRow } from '../../../core/src/box-lid.js';
 import { orientOf, orientBox, isIdentity, axisAngle, eulerZYX, apply3, mul3 } from '../../../core/src/assembly.js';
 import { exactSpace } from './space-exact.js';
 import { resolveParts, featureBox, KEEP_DEFAULT_BODY } from '../../../core/src/keep-region.js';
-import { effAsset, offOf, rotOf } from '../../../core/src/part-ops.js';
+import { effAsset, offOf, rotOf, partsInBoard } from '../../../core/src/part-ops.js';
 import { assetSig, bindParts, shapesMode, MAX_FACES } from '../../../core/src/part-shapes.js'; // E5: one binding of parts to B-rep solids per file; real part shapes in the checks
 import { outlineOf } from '../../../core/templates/pcb-enclosure/generate.js';
-import { RAW, plainMsg } from '../../../core/src/plain.js';
+import { RAW, plainMsg, shownRow } from '../../../core/src/plain.js';
 import { meaningStep, meaningRows } from './meaning-build.js'; // E7: button cap, light pipe, label; and what tagged parts need
 import { VIEWPORT, bedSize } from '../../../core/src/tokens.js';
 
@@ -139,11 +140,11 @@ export function createSession(k, { log = () => {} } = {}) {
       const fallback = outlineOf(c) ? 'outline' : 'box';
       const a = c.source && project.assets && project.assets[c.source], comp = a && src[c.source];
       if (a && a.kind === 'assembly' && !comp && Number.isInteger(c.part)) { // the bytes were left out of the saved project (over the storage limit) or could not be read
-        shapes[c.name] = { how: fallback, why: a.stepDropped ? 'the STEP file is not in this saved project: import it again to check its solids' : !a.stepB64 ? 'no STEP file behind this assembly' : 'the STEP file could not be read as B-rep' }; summary[fallback]++; summary.unbound.push(c.name); continue;
+        shapes[c.name] = { how: fallback, why: a.stepDropped ? 'the STEP file is not in this saved project: import it again to check its solids' : !a.stepB64 ? 'no STEP file behind this assembly' : 'the STEP file could not be read as solids' }; summary[fallback]++; summary.unbound.push(c.name); continue;
       }
       if (!a || !comp || !Number.isInteger(c.part) || Array.isArray(c.members)) { shapes[c.name] = { how: fallback, ...(Array.isArray(c.members) ? { why: 'several small parts in one box' } : {}) }; summary[fallback]++; continue; }
       const p = a.parts[c.part], sol = boundSolid(a, comp, c.part);
-      if (!sol) { shapes[c.name] = { how: fallback, why: 'no B-rep solid bound to this part' }; summary[fallback]++; summary.unbound.push(c.name); continue; }
+      if (!sol) { shapes[c.name] = { how: fallback, why: 'no solid in the file matches this part' }; summary[fallback]++; summary.unbound.push(c.name); continue; }
       let nf = 0; try { nf = sol.faces.length; } catch (_) { nf = 0; }
       if (nf > MAX_FACES) { shapes[c.name] = { how: fallback, why: `its solid has ${nf} faces (over ${MAX_FACES})` }; summary[fallback]++; continue; }
       const sh = placedSolid(sol, a, p); made.push(sh);
@@ -210,9 +211,9 @@ export function createSession(k, { log = () => {} } = {}) {
         const [X, Y, Z] = vec(f.size); const w = num(f.wall), fl = num(f.floor), r = num(f.radius);
         const rr = (x, y, h, q) => { let s = k.box(-x / 2, x / 2, -y / 2, y / 2, 0, h); q = Math.min(q, Math.min(x, y) / 2 - 1e-3); return q > 1e-3 ? s.fillet(q, (e) => e.inDirection('Z')) : s; };
         const open = f.top === 'open';
-        const ih = Z - fl - (open ? 0 : w) + (open ? 1 : 0);
-        if (ih <= 0 || X - 2 * w <= 0 || Y - 2 * w <= 0) throw new Error('wall/floor too thick for this size');
-        return rr(X, Y, Z, r).cut(rr(X - 2 * w, Y - 2 * w, ih, Math.max(r - w, 0)).translate(0, 0, fl));
+        const lo = fl > 0 ? fl : -1, ih = Z - lo - (open ? 0 : w) + (open ? 1 : 0); // no floor: a rim, open below
+        if (ih <= 0 || X - 2 * w <= 0 || Y - 2 * w <= 0) throw new Error('The wall or the floor is too thick for this size');
+        return rr(X, Y, Z, r).cut(rr(X - 2 * w, Y - 2 * w, ih, Math.max(r - w, 0)).translate(0, 0, lo));
       }
     }
     throw new Error(`${(TYPES[f.type] || {}).label || f.type} does not work with exact curves, only in a fast design`);
@@ -229,16 +230,15 @@ export function createSession(k, { log = () => {} } = {}) {
     // replicad transforms consume their operand, so every reuse below copies first
     for (const ch of f.mirror || '') { const n = ch === 'x' ? [1, 0, 0] : ch === 'y' ? [0, 1, 0] : [0, 0, 1]; set = set.concat(set.map((q) => q.clone().mirror(n, [0, 0, 0]))); }
     if (f.pat === 'linear') {
-      const n = Math.max(1, Math.round(num(f.patN))), d = vec(f.patD), out = [];
+      const [n] = copiesOf(f, num), d = vec(f.patD), out = [];
       for (const q of set) for (let i = 0; i < n; i++) out.push(i ? q.clone().translate(d[0] * i, d[1] * i, d[2] * i) : q);
       set = out;
     } else if (f.pat === 'grid') {
-      const n = Math.max(1, Math.round(num(f.patN))), n2 = Math.max(1, Math.round(num(f.patN2 || '1'))), d = vec(f.patD), d2 = vec(f.patD2 || ['0', '10', '0']), out = [];
-      if (n * n2 > 400) throw new Error('a grid holds 400 instances at most');
+      const [n, n2] = copiesOf(f, num), d = vec(f.patD), d2 = vec(f.patD2 || ['0', '10', '0']), out = [];
       for (const q of set) for (let j = 0; j < n2; j++) for (let i = 0; i < n; i++) out.push(i || j ? q.clone().translate(d[0] * i + d2[0] * j, d[1] * i + d2[1] * j, d[2] * i + d2[2] * j) : q);
       set = out;
     } else if (f.pat === 'polar') {
-      const n = Math.max(1, Math.round(num(f.patN))), ang = num(f.patAngle), c = vec(f.patCenter), out = [];
+      const [n] = copiesOf(f, num), ang = num(f.patAngle), c = vec(f.patCenter), out = [];
       const step = Math.abs(ang) >= 360 ? ang / n : n > 1 ? ang / (n - 1) : 0;
       const axis = f.patAxis === 'x' ? [1, 0, 0] : f.patAxis === 'y' ? [0, 1, 0] : [0, 0, 1];
       for (const q of set) for (let i = 0; i < n; i++) out.push(i ? q.clone().rotate(step * i, c, axis) : q);
@@ -264,12 +264,12 @@ export function createSession(k, { log = () => {} } = {}) {
   /** keep_from: the named solids of the original case, cut to the box, minus the parts' keep-outs and the connector openings, unioned into the body. */
   function applyKeep(f, project, src, bodies, extra, num, warnings, status) {
     const a = project.assets && project.assets[f.asset];
-    if (!a || !src[f.asset]) throw new Error(`asset "${f.asset}" is missing or could not be read as B-rep (re-import the file)`);
+    if (!a || !src[f.asset]) throw new Error('The original case could not be read: import its file again');
     const idx = resolveParts(a, f.part), b = featureBox(f, num);
     let region = null;
     for (const i of idx) {
       const solid = boundSolid(a, src[f.asset], i); // E5: the part's bound solid (one solid per part, never guessed)
-      if (!solid) { warnings.push(`${f.name}: part "${a.parts[i].name}" was not found in the B-rep`); continue; }
+      if (!solid) { warnings.push(`${f.name}: part "${a.parts[i].name}" was not found among the solids of the file`); continue; }
       let piece;
       const os = orientShape(solid, a);
       if (!boxesMeet(k.bounds(os), b)) continue; // disjoint: nothing of this part is in the box. A kernel failure past this point is not swallowed, it fails the feature.
@@ -298,16 +298,16 @@ export function createSession(k, { log = () => {} } = {}) {
    */
   function importSolid(f, project, src, num) {
     const a = project.assets && project.assets[f.asset];
-    if (!a) throw new Error(`asset "${f.asset}" missing (re-import the file)`);
-    if (!a.stepB64) throw new Error(`"${f.name || 'Import'}" is a mesh (STL or OBJ): a mesh builds on the Manifold kernel only. Switch the kernel to Manifold, or import the part as a STEP file`);
-    const comp = src[f.asset]; if (!comp) throw new Error(`"${f.name || 'Import'}": the STEP file could not be read as B-rep (re-import the file)`);
+    if (!a) throw new Error('The file of this model is not in the project: import it again');
+    if (!a.stepB64) throw new Error(`"${f.name || 'Import'}" is a mesh (STL or OBJ), which exact curves cannot use. Import the part as a STEP file, or change the design to fast curves`);
+    const comp = src[f.asset]; if (!comp) throw new Error(`"${f.name || 'Import'}": the STEP file could not be read: import it again`);
     const sol = comp.solids && comp.solids.length ? comp.solids : [comp];
     if (sol.length > 20) throw new Error(`"${f.name || 'Import'}" has ${sol.length} solids: a model import is joined into one body of at most 20 solids. Import it as a PCB assembly instead`);
     let s = sol[0].clone();
     for (const x of sol.slice(1)) s = s.fuse(x);
     if (!s.solids || !s.solids.length || k.isValid(s) === false) throw new Error(`"${f.name || 'Import'}": the solids of this STEP file do not join into a valid body`);
     const sc = num(f.scale || '1');
-    if (!(sc > 0)) throw new Error('scale must be above 0');
+    if (!(sc > 0)) throw new Error('The scale has to be above 0');
     return Math.abs(sc - 1) > 1e-12 ? s.scale(sc, [0, 0, 0]) : s;
   }
 
@@ -376,7 +376,7 @@ export function createSession(k, { log = () => {} } = {}) {
     const src = {};
     const imported = new Set(project.features.filter((f) => f.type === 'import' && !f.suppressed).map((f) => f.asset)); // E5: a STEP model in an import feature is read as B-rep too
     for (const [aid, a] of Object.entries(project.assets || {})) if (a && a.stepB64 && (a.kind === 'assembly' || imported.has(aid))) {
-      try { const comp = await loadSource(aid, a); src[aid] = comp; } catch (e) { warnings.push(`asset "${aid}" could not be read as B-rep: ${plainMsg(e, 'the file is not a readable solid model')}`); }
+      try { const comp = await loadSource(aid, a); src[aid] = comp; } catch (e) { warnings.push(`asset "${aid}" could not be read as solids: ${plainMsg(e, 'the file is not a readable solid model')}`); }
     }
     const mctx = { project, num, vec, bodies, refs, warnings, bounds: (n) => (bodies.get(n) ? k.bounds(bodies.get(n)) : null) };
     const keeps = []; // keep_from features run after everything else so no cut (vents, ports, later edits) removes a kept region
@@ -404,7 +404,7 @@ export function createSession(k, { log = () => {} } = {}) {
         if (f.type === 'transform') {
           const names = f.body === '*' ? [...bodies.keys()] : [f.body];
           for (const nm of names) {
-            const s = bodies.get(nm); if (!s) throw new Error(`no body "${nm}" to transform`);
+            const s = bodies.get(nm); if (!s) throw new Error(`There is no body "${nm}" here to change`);
             const c = vec(f.center || ['0', '0', '0']);
             if (f.mode === 'move') { const o = vec(f.offset); bodies.set(nm, s.translate(o[0], o[1], o[2])); }
             else if (f.mode === 'rotate') { const a = vec(f.angles); let q = s.translate(-c[0], -c[1], -c[2]); q = rotXYZ(q, a); bodies.set(nm, q.translate(c[0], c[1], c[2])); }
@@ -413,7 +413,7 @@ export function createSession(k, { log = () => {} } = {}) {
           return;
         }
         if (f.type === 'split') {
-          const s = bodies.get(f.body); if (!s) throw new Error(`no body "${f.body}" to split`);
+          const s = bodies.get(f.body); if (!s) throw new Error(`There is no body "${f.body}" here to split`);
           if (f.other) freeBody(bodies, f.other, mod.adapter.isEmpty);
           const { above, below } = k.splitAxis(s, f.axis, num(f.offset));
           const keepA = f.keep === 'above';
@@ -431,12 +431,13 @@ export function createSession(k, { log = () => {} } = {}) {
         for (const t of targets) {
           const cur = bodies.get(t);
           if (f.op === 'add') bodies.set(t, cur ? cur.fuse(m) : m);
-          else if (!cur) { if (f.body !== '*') throw new Error(`body "${t}" is empty — add something to it before ${f.op}`); }
+          else if (!cur) { if (f.body !== '*') throw new Error(`There is nothing in ${t} yet to ${f.op === 'cut' ? 'cut' : 'overlap'}`); }
           else bodies.set(t, f.op === 'cut' ? cur.cut(m) : cur.intersect(m));
         }
        })();
        noteGrown(f, before, bodies, extra, added); notePose(f, before, bodies, extra, vec);
        guardValid(f, before, bodies); // the enclosure's shell and cap too: a generated body is held to the same rule as a modelled one
+       if (TYPES[f.type] && !TYPES[f.type].noCommon) { const names = f.op === 'cut' ? (f.body === '*' ? [...bodies.keys()] : [f.body || 'Body']) : [], vol = (m) => names.map((n) => k.volume(m.get(n))), note = radiusNote(f, num) || (names.length ? cutNote(names, vol(before), vol(bodies)) : ''); if (note) status[f.id].warning = note; }
       } catch (e) {
         bodies.clear(); for (const [n, sh] of before) bodies.set(n, sh); // a failed feature leaves every body as it was
         if (f.type === 'enclosure') { for (let i = refs.length - 1; i >= 0; i--) if (String(refs[i].id).startsWith(f.id + ':')) refs.splice(i, 1); delete extra.enclosure; } // and no half-built enclosure is left for the checks or keep_from to read
@@ -473,10 +474,11 @@ export function createSession(k, { log = () => {} } = {}) {
   function check(id, opts = {}) {
     const rec = builds.get(id); if (!rec) throw new Error('build was disposed');
     const P = rec.project, checks = [], metrics = {};
-    const add = (c) => checks.push({ severity: 'hard', ...c });
+    const add = (c) => checks.push(shownRow({ severity: 'hard', ...c }));
     const nameOf = (fid) => P.features.find((x) => x.id === fid)?.name || fid;
     const failing = Object.entries(rec.status || {}).filter(([, v]) => v.ok === false).map(([fid, v]) => ({ feature: nameOf(fid), id: fid, type: P.features.find((x) => x.id === fid)?.type, error: v.error }));
     add({ id: 'features', label: 'No failing features', pass: failing.length === 0, detail: failing.length ? failing.map((f) => `"${f.feature}": ${f.error}`).join('; ') : `${P.features.length} features built`, items: failing });
+    const idle = cutsRow(P, rec.status); if (idle) add(idle);
     const invalid = [...rec.bodies].filter(([, sh]) => k.isValid(sh) === false).map(([n]) => n);
     add({ id: 'bodies', label: 'Produces a valid solid body', pass: rec.bodies.size > 0 && invalid.length === 0, detail: invalid.length ? `invalid solid${invalid.length > 1 ? 's' : ''}: ${invalid.join(', ')}` : rec.bodies.size ? [...rec.bodies.keys()].join(', ') + ' (valid)' : 'the build produced no solid bodies', items: invalid.map((body) => ({ body })) });
     const enc = rec.extra.enclosure;
@@ -499,6 +501,13 @@ export function createSession(k, { log = () => {} } = {}) {
       if (e7.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, ...e7); scorecard.pass = scorecard.checks.every((c) => c.pass); }
       const away = displaced(enc);
       if (away.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, { check: 'the case stands round the board', pass: false, detail: away.map((m) => `${m.body} was ${m.turned ? 'turned' : 'moved'} after it was made round the board: up to ${Math.round(m.mm * 10) / 10} mm away from where it fits`).join('; ') }); scorecard.pass = false; }
+      const into = (id, i, board) => { // the solids as they stand, and as they stood before they were moved
+        const a = P.assets[id], comp = (rec.extra.src || {})[id], [s, b] = [i, board].map((q) => boundSolid(a, comp, q)); if (!s || !b) return null;
+        const shared = (moved) => { const [x, y] = [[s, i], [b, board]].map(([sol, q]) => placedSolid(sol, a, moved ? a.parts[q] : { ...a.parts[q], offset: undefined })); try { const r = x.intersect(y); try { return r.solids.length ? k.volume(r) : 0; } finally { k.dispose(r); } } finally { k.dispose(x, y); } };
+        try { return shared(true) - shared(false) > 0.05; } catch (_) { return null; }
+      };
+      const sunk = partsInBoard(P, into);
+      if (sunk.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, { check: 'no part stands in the board', pass: false, detail: sunk.map((q) => `${q.name} was moved ${q.mm} mm into the board`).join('; ') }); scorecard.pass = false; }
       // CR-1 (11a): a body printed as one part must be one solid. A thick wall or a later cut can leave a loose piece inside or beside it that
       // every other row passes; checked on the bodies as built (after every feature), before "solid bodies are valid" so that row keeps its place.
       const stray = strayRow(k, [[fb, gen.shell], [fc, gen.cap]]);
@@ -519,9 +528,7 @@ export function createSession(k, { log = () => {} } = {}) {
       const shut = closedRow(P, { bodies: list(rec.bodies), refs: list(rec.refs), overlap: (a, b, mv) => vol(a, mv, b), inBox: (a, q, mv) => { const c = k.box(...q); try { return vol(a, mv, c); } finally { k.dispose(c); } } }, opts.interferenceTol ?? 0.05); // a lid drawn above its box, shut
       if (shut) add(shut);
       const pv = P.settings?.printVolume || bedSize();
-      const off = [];
-      for (const [bn, bs] of rec.bodies) { const b = k.bounds(bs); const ok = b.min[0] >= -pv[0] / 2 - 1e-3 && b.max[0] <= pv[0] / 2 + 1e-3 && b.min[1] >= -pv[1] / 2 - 1e-3 && b.max[1] <= pv[1] / 2 + 1e-3 && b.min[2] >= -1e-3 && b.max[2] <= pv[2] + 1e-3; if (!ok) off.push({ body: bn, min: b.min.map(r2), max: b.max.map(r2) }); }
-      add({ id: 'print_volume', label: `Fits the ${pv.join('×')} mm print volume`, pass: off.length === 0, detail: off.length ? off.map((x) => bedDetail(x.body, x, pv)).join('; ') : 'every body fits', items: off.map((x) => ({ ...x, bed: bedState(x, pv) })) }); // too big, below the bed or off the plate, said as such (src/bed.js)
+      for (const row of bedRows([...rec.bodies].map(([name, shape]) => ({ name, bbox: k.bounds(shape) })), pv)) add(row); // too big, or under or beside the plate (src/bed.js)
       metrics.kernel = 'occt';
       meaningRows(k, rec).forEach((c, i) => add({ id: 'meaning_' + (i + 1), label: c.check, pass: c.pass, detail: c.detail })); // E7: labels on a body with no enclosure
     }
@@ -529,12 +536,13 @@ export function createSession(k, { log = () => {} } = {}) {
     return { passed: failed.length === 0, checks, failed, metrics, scorecard };
   }
 
-  /** `turn`: 9 integers, the turn the file is written with (packages/core/src/export-frame.js). */
-  function stepBytes(id, names, turn = null) {
+  /** `turn`: 9 integers, the turn the file is written with; `moves`: { body: [dx, dy, dz] }, a lid put on its box (packages/core/src/export-frame.js). */
+  function stepBytes(id, names, turn = null, moves = null) {
+    const placed = (s, name) => { const m = moves && moves[name], on = m ? s.clone().translate(m[0], m[1], m[2]) : s; return turn ? turnShape(on, turn) : on; };
     const rec = builds.get(id); if (!rec) throw new Error('build was disposed');
-    const list = [...rec.bodies].filter(([n]) => !names || names.includes(n)).map(([name, shape]) => ({ shape: turn ? turnShape(shape, turn) : shape, name }));
+    const list = [...rec.bodies].filter(([n]) => !names || names.includes(n)).map(([name, shape]) => ({ shape: placed(shape, name), name, own: !!(turn || moves && moves[name]) }));
     if (!list.length) throw new Error('nothing to export');
-    return k.stepBlob(list).arrayBuffer().then((b) => new Uint8Array(b)).finally(() => { if (turn) k.dispose(...list.map((x) => x.shape)); });
+    return k.stepBlob(list).arrayBuffer().then((b) => new Uint8Array(b)).finally(() => k.dispose(...list.filter((x) => x.own).map((x) => x.shape)));
   }
   function dispose(id) {
     const rec = builds.get(id); if (!rec) return;
@@ -580,7 +588,7 @@ export function createSession(k, { log = () => {} } = {}) {
         if (s) parts.push({ i: p.i, name: p.name, shape: s });
       }
       const res = exactSpace(k, { enclosure: encl, outer, parts, pairs: subject.pairs || [] }, { budgetMs: subject.budgetMs || 20000 });
-      const missing = (subject.parts || []).length - parts.length; if (missing > 0) res.caps.push(`${missing} part${missing === 1 ? '' : 's'} not found as a B-rep solid (split or curved beyond the match); sampled only`);
+      const missing = (subject.parts || []).length - parts.length; if (missing > 0) res.caps.push(`${missing} part${missing === 1 ? '' : 's'} not found as one solid in the file; sampled only`);
       return res;
     } finally { k.dispose(...made); }
   }

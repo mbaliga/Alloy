@@ -56,14 +56,14 @@ export function mountDurability(env, api) {
 
   // the drop (A6d): a height and a surface give a pulse (invented surface table: placeholders); the pulse length can be overridden
   function dropFields(d, set) {
-    if (!d.drop) return [h('div', { class: 'xrow' }, h('button', { class: 'chip', id: 'duty-drop-add', title: 'Add a drop for Shock', onclick: () => set('drop', { height_m: 1.2, surface: 'concrete' }) }, '+ add a drop'), h('span', { class: 'tag' }, 'no drop: Shock reports a data gap for it'))];
+    if (!d.drop) return [h('div', { class: 'xrow' }, h('button', { class: 'chip', id: 'duty-drop-add', title: 'Add a drop for Shock', onclick: () => set('drop', { height_m: 1.2, surface: 'concrete' }) }, '+ add a drop'), h('span', { class: 'tag' }, 'No drop: Shock reports a data gap for it'))];
     const p = dropPulse(d.drop), dr = d.drop;
     return [
       fld('drop height m', num(dr.height_m, (v) => set('drop.height_m', v), 'Drop height in metres', { min: 0.01, attrs: { id: 'duty-drop-h' } })),
       fld('drop surface', sel(Object.keys(DROP_SURFACES).map((k) => ({ value: k, label: DROP_SURFACES[k].label })), dr.surface, (v) => set('drop.surface', v), 'Drop surface', { id: 'duty-drop-surface' })),
       fld('drop pulse ms', num(dr.pulse_ms, (v) => set('drop.pulse_ms', v), 'Drop pulse in milliseconds, optional (overrides the surface)', { optional: true, min: 0.05, attrs: { id: 'duty-drop-ms', placeholder: DROP_SURFACES[dr.surface] && DROP_SURFACES[dr.surface].pulse_ms ? String(DROP_SURFACES[dr.surface].pulse_ms) : 'ms' } })),
       h('div', { class: 'hint', id: 'duty-drop-note' }, p ? `${dr.height_m} m onto ${DROP_SURFACES[dr.surface].label}: ${p.v_ms.toFixed(2)} m/s, rebound ${p.restitution}, a ${p.pulse_ms} ms ${PULSE_LABEL[p.shape]} of ${p.peak_g.toFixed(0)} g peak${p.placeholder ? '. The pulse length and rebound come from an invented surface table: a placeholder' : ''}.` : 'Give the pulse length (ms): a custom surface has none.'),
-      h('div', { class: 'xrow' }, h('button', { class: 'chip', id: 'duty-drop-remove', onclick: () => set('drop', null) }, 'remove the drop')),
+      h('div', { class: 'xrow' }, h('button', { class: 'chip', id: 'duty-drop-remove', onclick: () => set('drop', null) }, 'Remove the drop')),
     ];
   }
 
@@ -133,8 +133,8 @@ export function mountDurability(env, api) {
       fld('min clamp N', num(j.min_clamp_N, (v) => upd((x) => { if (v == null) delete x.min_clamp_N; else x.min_clamp_N = v; }), 'Minimum clamp load in newtons', { optional: true, style: 'width:80px' })),
       fld('embedding µm', num(j.embedding_um, (v) => upd((x) => { if (v == null) delete x.embedding_um; else x.embedding_um = v; }), 'Embedding in micrometres', { optional: true, style: 'width:70px' })));
     wrap.append(h('div', { class: 'xrow' },
-      h('button', { class: 'chip' + (j.locked ? ' on' : ''), onclick: () => upd((x) => { if (x.locked) x.locked = false; else x.locked = true; }) }, j.locked ? '🔒 locked' : 'lock'),
-      h('button', { class: 'chip', id: 'joint-remove', onclick: () => { if (api.ops([{ op: 'remove_joint', id: j.id }])) { st.open = null; api.rerender(); } } }, 'remove joint')));
+      h('button', { class: 'chip' + (j.locked ? ' on' : ''), onclick: () => upd((x) => { if (x.locked) x.locked = false; else x.locked = true; }) }, j.locked ? 'Locked' : 'Lock'),
+      h('button', { class: 'chip', id: 'joint-remove', onclick: () => { if (api.ops([{ op: 'remove_joint', id: j.id }])) { st.open = null; api.rerender(); } } }, 'Remove joint')));
     return wrap;
   }
 
@@ -164,10 +164,10 @@ export function mountDurability(env, api) {
     const counts = Object.fromEntries(SEVERITIES.map((s) => [s, flags.filter((f) => f.severity === s).length]));
     wrap.append(h('div', { class: 'sub' }, 'Risk', h('span', { class: 'tag', id: 'risk-counts', style: 'margin-left:8px' }, SEVERITIES.map((s) => `${SEV_GLYPH[s]} ${counts[s]} ${s}`).join('  ')), ib), it);
     wrap.append(h('div', { class: 'chips' },
-      h('button', { class: 'chip' + (st.pins ? ' on' : ''), id: 'risk-pins', onclick: () => { st.pins = !st.pins; api.rerender(); drawPins(); } }, st.pins ? 'pins on' : 'pins off'),
-      env.closeSheet ? h('button', { class: 'chip', id: 'risk-view', title: 'Close panel to see pins', onclick: () => env.closeSheet() }, 'view pins') : null,
-      h('button', { class: 'chip', id: 'risk-csv', onclick: () => { env.download(new Blob([flagsToCsv(flags)], { type: 'text/csv' }), `${fileName(S.project.name, 'design')}_risk_flags.csv`); say('Risk flags saved as CSV.'); } }, 'export table (csv)'),
-      h('button', { class: 'chip', id: 'risk-md', onclick: () => { env.download(new Blob([flagsToMarkdown(flags, { validity: result.validity })], { type: 'text/markdown' }), `${fileName(S.project.name, 'design')}_risk_flags.md`); say('Risk flags saved as markdown.'); } }, 'export table (md)')));
+      h('button', { class: 'chip' + (st.pins ? ' on' : ''), id: 'risk-pins', onclick: () => { st.pins = !st.pins; api.rerender(); drawPins(); } }, st.pins ? 'Pins on' : 'Pins off'),
+      env.closeSheet ? h('button', { class: 'chip', id: 'risk-view', title: 'Close panel to see pins', onclick: () => env.closeSheet() }, 'View pins') : null,
+      h('button', { class: 'chip', id: 'risk-csv', onclick: () => { env.download(new Blob([flagsToCsv(flags)], { type: 'text/csv' }), `${fileName(S.project.name, 'design')}_risk_flags.csv`); say('Risk flags saved as CSV.'); } }, 'Export table (CSV)'),
+      h('button', { class: 'chip', id: 'risk-md', onclick: () => { env.download(new Blob([flagsToMarkdown(flags, { validity: result.validity })], { type: 'text/markdown' }), `${fileName(S.project.name, 'design')}_risk_flags.md`); say('Risk flags saved as markdown.'); } }, 'Export table (Markdown)')));
     const labels = flagLabels(flags);
     for (const f of sortFlags(flags)) {
       const open = st.sel === f.id;
@@ -206,13 +206,13 @@ export function mountDurability(env, api) {
     } else wrap.append(h('div', { class: 'hint', id: 'reg-sources' }, `From ${reg.sources.map((x) => `${x.label} (${x.flags}, ${x.validity})`).join('; ')}. History: ${reg.revisions} revision${reg.revisions === 1 ? '' : 's'}${reg.latest ? `, latest ${reg.latest}` : ''}.`));
     wrap.append(h('div', { class: 'chips' },
       sel(REG_VIEWS.map(([value, label]) => ({ value, label })), V.view, (v) => { V.view = v; api.repaintRegister(); }, 'Register view', { id: 'reg-view' }),
-      h('button', { class: 'chip' + (V.resolved ? ' on' : ''), id: 'reg-resolved', 'aria-pressed': String(V.resolved), onclick: () => { V.resolved = !V.resolved; api.repaintRegister(); } }, V.resolved ? 'resolved shown' : 'resolved hidden')));
+      h('button', { class: 'chip' + (V.resolved ? ' on' : ''), id: 'reg-resolved', 'aria-pressed': String(V.resolved), onclick: () => { V.resolved = !V.resolved; api.repaintRegister(); } }, V.resolved ? 'Resolved shown' : 'Resolved hidden')));
     const down = (text, type, name, msg) => { env.download(new Blob([text], { type }), `${fileBase()}_${name}`); say(msg); };
     wrap.append(h('div', { class: 'chips' },
-      h('button', { class: 'chip', id: 'reg-csv', onclick: () => down(registerToCsv(reg, ctx), 'text/csv', 'risk_register.csv', 'Risk register saved as CSV.') }, 'register (csv)'),
-      h('button', { class: 'chip', id: 'reg-md', onclick: () => down(registerToMarkdown(reg, ctx, { project: S.project.name }), 'text/markdown', 'risk_register.md', 'Risk register saved as markdown.') }, 'register (md)'),
-      h('button', { class: 'chip', id: 'reg-plan', title: 'Suggestions for a lab', onclick: () => down(buildTestPlan({ project: S.project, entries, reg }).md, 'text/markdown', 'test_plan.md', 'Test plan saved (suggestions for a qualified lab).') }, 'test plan (md)'),
-      log && log.revisions && log.revisions.length ? h('button', { class: 'chip', id: 'reg-clear', title: 'Forget recorded revisions', onclick: () => { if (api.ops([{ op: 'clear_risk_history' }])) say('Risk history cleared (undo brings it back).'); } }, 'clear history') : null));
+      h('button', { class: 'chip', id: 'reg-csv', onclick: () => down(registerToCsv(reg, ctx), 'text/csv', 'risk_register.csv', 'Risk register saved as CSV.') }, 'Register (CSV)'),
+      h('button', { class: 'chip', id: 'reg-md', onclick: () => down(registerToMarkdown(reg, ctx, { project: S.project.name }), 'text/markdown', 'risk_register.md', 'Risk register saved as markdown.') }, 'Register (Markdown)'),
+      h('button', { class: 'chip', id: 'reg-plan', title: 'Suggestions for a lab', onclick: () => down(buildTestPlan({ project: S.project, entries, reg }).md, 'text/markdown', 'test_plan.md', 'Test plan saved (suggestions for a qualified lab).') }, 'Test plan (Markdown)'),
+      log && log.revisions && log.revisions.length ? h('button', { class: 'chip', id: 'reg-clear', title: 'Forget recorded revisions', onclick: () => { if (api.ops([{ op: 'clear_risk_history' }])) say('Risk history cleared (undo brings it back).'); } }, 'Clear history') : null));
     const want = (x) => {
       const gap = x.group === 'data_gap';
       switch (V.view) { case 'ranked': return !gap; case 'gaps': return gap; case 'new': case 'worsened': case 'improved': case 'open': return x.status === V.view; case 'resolved': return false; default: return true; }

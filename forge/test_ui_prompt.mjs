@@ -352,20 +352,20 @@ for (const [w, hh] of [[390, 844], [360, 740], [320, 640]]) {
   assert.ok(m.hit, `${w}: Undo is what a tap at its centre reaches`);
   await ctx.close();
 }
-// (6) the no-key line: shortened with an ellipsis, the whole text in the tooltip (hover, desktop); on a phone a tap on the words shows all of it (wrapped), a second tap shortens it again.
+// (6) the no-key line: shortened to its first words ("No AI key"), never cut, the whole text in the tooltip (hover, desktop); on a phone a tap on the words shows all of it (wrapped), a second tap shortens it again.
 {
   const FULL = 'No AI key: working offline with simple rules. Add one in Settings.';
   for (const [vp, touch] of [[{ width: 1440, height: 900 }, false], [{ width: 390, height: 844 }, true]]) {
     const ctx = await browser.newContext({ viewport: vp, hasTouch: touch, isMobile: touch }), page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(base + 'index.html?start=pizero'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(1200);
-    const nk = () => page.evaluate(() => { const e = document.querySelector('#nokey'), t = e.querySelector('.nk-t'), b = e.getBoundingClientRect(); return { title: t.title, text: t.textContent, sw: t.scrollWidth, cw: t.clientWidth, exp: t.getAttribute('aria-expanded'), r: b.right, l: b.left, b: b.bottom, W: innerWidth }; });
+    const nk = () => page.evaluate(() => { const e = document.querySelector('#nokey'), t = e.querySelector('.nk-t'), b = e.getBoundingClientRect(); return { title: t.title, text: t.textContent, shown: t.innerText.trim(), sw: t.scrollWidth, cw: t.clientWidth, exp: t.getAttribute('aria-expanded'), r: b.right, l: b.left, b: b.bottom, W: innerWidth }; });
     const T = (touch ? 'phone' : 'desktop') + ' no-key line';
-    let m = await nk(); assert.equal(m.title, FULL, T + ': the whole text is in the tooltip'); assert.ok(m.sw > m.cw, T + ': shortened with an ellipsis ' + JSON.stringify(m));
+    let m = await nk(); assert.equal(m.title, FULL, T + ': the whole text is in the tooltip'); assert.ok(m.sw <= m.cw + 1 && m.shown === 'No AI key', T + ': its first words, whole ' + JSON.stringify(m));
     if (touch) {
       await page.tap('#nokey .nk-t'); await page.waitForTimeout(400); m = await nk();
-      assert.equal(m.exp, 'true', T + ': a tap opens it'); assert.ok(m.sw <= m.cw, T + ': all of the text is shown ' + JSON.stringify(m)); assert.ok(m.l >= 0 && m.r <= m.W, T + ': inside the screen');
+      assert.equal(m.exp, 'true', T + ': a tap opens it'); assert.equal(m.shown, FULL); assert.ok(m.sw <= m.cw + 1, T + ': all of the text is shown ' + JSON.stringify(m)); assert.ok(m.l >= 0 && m.r <= m.W, T + ': inside the screen');
       assert.equal(await page.evaluate(() => { const r = document.querySelector('#nokey').getBoundingClientRect(), p = document.querySelector('#promptbar').getBoundingClientRect(); return r.bottom <= p.top + 0.5; }), true, T + ': above the prompt row');
-      await page.tap('#nokey .nk-t'); await page.waitForTimeout(300); m = await nk(); assert.equal(m.exp, 'false', T + ': a second tap shortens it'); assert.ok(m.sw > m.cw);
+      await page.tap('#nokey .nk-t'); await page.waitForTimeout(300); m = await nk(); assert.equal(m.exp, 'false', T + ': a second tap shortens it'); assert.equal(m.shown, 'No AI key');
     }
     await ctx.close();
   }

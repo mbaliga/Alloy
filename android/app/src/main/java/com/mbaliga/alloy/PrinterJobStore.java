@@ -274,22 +274,27 @@ public final class PrinterJobStore {
             case UPLOADED:
                 return next == PrinterTransport.State.START_REQUESTED;
             case START_REQUESTED:
-                return next == PrinterTransport.State.RUNNING || next == PrinterTransport.State.COMPLETED
-                        || next == PrinterTransport.State.CANCEL_REQUESTED || next == PrinterTransport.State.CANCELLED
+                // A print can be paused, and set going again, at the printer; running out of filament pauses it too.
+                return next == PrinterTransport.State.RUNNING || next == PrinterTransport.State.PAUSED
+                        || next == PrinterTransport.State.COMPLETED || next == PrinterTransport.State.CANCEL_REQUESTED || next == PrinterTransport.State.CANCELLED
                         || next == PrinterTransport.State.FAILED;
             case RUNNING:
-                return next == PrinterTransport.State.PAUSE_REQUESTED || next == PrinterTransport.State.CANCEL_REQUESTED
-                        || next == PrinterTransport.State.COMPLETED
+                return next == PrinterTransport.State.PAUSE_REQUESTED || next == PrinterTransport.State.PAUSED
+                        || next == PrinterTransport.State.CANCEL_REQUESTED || next == PrinterTransport.State.COMPLETED
                         || next == PrinterTransport.State.CANCELLED || next == PrinterTransport.State.FAILED;
             case PAUSE_REQUESTED:
+                // The last layer may be done, or someone may stop the print at the printer, before the request gets there.
                 return next == PrinterTransport.State.PAUSED || next == PrinterTransport.State.CANCEL_REQUESTED
+                        || next == PrinterTransport.State.COMPLETED || next == PrinterTransport.State.CANCELLED
                         || next == PrinterTransport.State.FAILED;
             case PAUSED:
-                return next == PrinterTransport.State.RESUME_REQUESTED || next == PrinterTransport.State.CANCEL_REQUESTED
+                return next == PrinterTransport.State.RESUME_REQUESTED || next == PrinterTransport.State.RUNNING
+                        || next == PrinterTransport.State.CANCEL_REQUESTED
                         || next == PrinterTransport.State.COMPLETED || next == PrinterTransport.State.CANCELLED
                         || next == PrinterTransport.State.FAILED;
             case RESUME_REQUESTED:
                 return next == PrinterTransport.State.RUNNING || next == PrinterTransport.State.CANCEL_REQUESTED
+                        || next == PrinterTransport.State.COMPLETED || next == PrinterTransport.State.CANCELLED
                         || next == PrinterTransport.State.FAILED;
             case CANCEL_REQUESTED:
                 return next == PrinterTransport.State.CANCELLED || next == PrinterTransport.State.COMPLETED
@@ -359,12 +364,18 @@ public final class PrinterJobStore {
                     || state == PrinterTransport.State.RECOVERY_REQUIRED;
         }
 
+        /** From the moment it was told to start, a printer may be printing whatever happens here. Such a job never just failed. */
+        boolean mayBePrinting() {
+            return requiresRecovery() && state != PrinterTransport.State.CONNECTING && state != PrinterTransport.State.UPLOADING
+                    && state != PrinterTransport.State.UPLOADED;
+        }
+
         public boolean isUnreadable() {
             return state == PrinterTransport.State.RECOVERY_REQUIRED && artifactSha256.length() == 0;
         }
 
         public String summary() {
-            return printerName + " · " + artifactName + " · " + state.name();
+            return printerName + " · " + artifactName + " · " + JobNotice.printer(state);
         }
     }
 }

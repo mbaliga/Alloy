@@ -9,7 +9,7 @@ export function toElements(files) {
   let own = 1e9; for (const f of files) {
     for (const [id, tags, d] of f.ways) { if (done.has(id)) continue; done.add(id); elements.push({ type: 'way', id, tags, nodes: walk(d, 0) }); }
     for (const b of f.builds) { const t = typeof b[0] === 'object', nodes = walk(b, t ? 1 : 0); if (nodes.length > 2) elements.push({ type: 'way', id: own++, tags: t ? b[0] : { building: 'yes' }, nodes: [...nodes, nodes[0]] }); }
-    for (const [tags, x, y] of f.nodes) elements.push({ type: 'node', id: own++, lat: y / 1e6, lon: x / 1e6, tags });
+    for (const [tags, x, y] of f.nodes) elements.push({ type: 'node', id: (/^(traffic_signals|stop|give_way)$/.test(tags.highway || '') && at.get(x * 4e8 + y)) || own++, lat: y / 1e6, lon: x / 1e6, tags }); // a light stands on the corner of the street it is for
   }
   return { elements };
 }

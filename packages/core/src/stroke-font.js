@@ -47,17 +47,18 @@ export const GLYPHS = {
   '/': [[[0, 0], [4, 6]]],
   ':': [[[1.6, 1.2], [2.4, 1.2]], [[1.6, 4.8], [2.4, 4.8]]],
   '_': [[[0, 0], [4, 0]]],
+  "'": [[[2, 6], [2, 4.4]]],
   ' ': [],
 };
 export const GRID_H = 6, GRID_W = 4, ADVANCE = 5.5; // a glyph is 4 x 6 units; the next starts 5.5 units on
 export const TEXT_MAX = 24;
 
 /** The characters a label may hold, as a readable list. */
-export const CHARSET = 'A to Z, 0 to 9, space and - + . / : _';
+export const CHARSET = 'A to Z, 0 to 9, space and - + . / : _ \'';
 
 /** Check a label: returns the upper-cased text, or throws naming the first character the font does not have. */
 export function cleanText(s) {
-  const t = String(s ?? '').toUpperCase();
+  const t = String(s ?? '').replace(/[‘’ʼ]/g, "'").toUpperCase();
   if (!t.trim()) throw new Error('the text is empty');
   if (t.length > TEXT_MAX) throw new Error(`a label holds ${TEXT_MAX} characters at most`);
   for (const ch of t) if (!(ch in GLYPHS)) throw new Error(`"${ch}" is not in the label font (it has ${CHARSET})`);

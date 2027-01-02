@@ -47,16 +47,16 @@ export function parseState(text, legacy) {
 
 export const POPOUT_CSS = `
 /* POP-OUT WINDOWS (docs/STYLE.md "Pages and pop-out"): a glass frame; the title bar drags it, the corner grip resizes it, Pop in docks it back into the page bar. */
-.pw{--pw-bg:rgba(var(--pal-glass-base-rgb),.95);position:fixed;z-index:8;display:flex;flex-direction:column;box-sizing:border-box;border-radius:var(--bar-r,16px);border:1px solid color-mix(in srgb,var(--faint) 40%,transparent);box-shadow:0 10px 34px rgba(0,0,0,.36);overflow:hidden;color:var(--ink)}
+.pw{--pw-bg:rgba(var(--pal-glass-base-rgb),.95);position:fixed;z-index:8;display:flex;flex-direction:column;box-sizing:border-box;border-radius:var(--bar-r,16px);box-shadow:0 10px 34px rgba(0,0,0,.36);overflow:hidden;color:var(--ink)}
 .pw[hidden]{display:none}
 .pw-bar{display:flex;align-items:center;gap:6px;padding:4px 6px 4px 12px;min-height:40px;box-sizing:border-box;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;background:var(--pw-bg);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
 .pw-bar:active{cursor:grabbing}
 .pw-bar:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
-.pw-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
-.pw-title b{color:var(--acc);font-weight:700}
+.pw-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--t-4);font-weight:500;color:var(--dim)}
+.pw-title b{color:var(--ink);font-weight:600}
 .pw-x{display:contents}
-.pw-x select{max-width:42%;min-height:30px;border-radius:9px;border:1px solid color-mix(in srgb,var(--faint) 45%,transparent);background:var(--glass2);color:var(--ink);font:11px var(--mono);padding:0 6px}
-.pw-bar button{display:inline-flex;align-items:center;justify-content:center;min-width:32px;min-height:32px;padding:0;border:0;border-radius:9px;background:transparent;color:var(--dim);font:700 14px var(--mono);cursor:pointer}
+.pw-x select{max-width:42%;min-height:30px;border-radius:var(--item-r);border:1px solid color-mix(in srgb,var(--quiet) 45%,transparent);background:var(--glass2);color:var(--ink);font-size:var(--t-3);padding:0 8px}
+.pw-bar button{display:inline-flex;align-items:center;justify-content:center;min-width:32px;min-height:32px;padding:0;border:0;border-radius:var(--item-r);background:transparent;color:var(--dim);font:700 var(--t-5) var(--mono);cursor:pointer}
 .pw-bar button:hover{color:var(--ink);background:var(--glass2)}
 .pw-bar button:focus-visible,.pw-x select:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 .pw-body{position:relative;flex:1;min-height:80px;overflow:auto;background:var(--pw-bg);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
@@ -65,7 +65,7 @@ export const POPOUT_CSS = `
 .pw[data-page=analysis] .pw-body,.pw[data-page=reports] .pw-body,.pw[data-page=render] .pw-body{padding:12px var(--pad-x,12px)}
 .pw-foot{background:var(--pw-bg);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
 .pw-foot:empty,.pw-foot[hidden],.pw-x[hidden]{display:none}
-.pw-grip{position:absolute;right:0;bottom:0;width:22px;height:22px;cursor:nwse-resize;touch-action:none;z-index:2;background:linear-gradient(135deg,transparent 55%,color-mix(in srgb,var(--faint) 80%,transparent) 55% 62%,transparent 62% 72%,color-mix(in srgb,var(--faint) 80%,transparent) 72% 79%,transparent 79%)}
+.pw-grip{position:absolute;right:0;bottom:0;width:22px;height:22px;cursor:nwse-resize;touch-action:none;z-index:2;background:linear-gradient(135deg,transparent 55%,color-mix(in srgb,var(--quiet) 80%,transparent) 55% 62%,transparent 62% 72%,color-mix(in srgb,var(--quiet) 80%,transparent) 72% 79%,transparent 79%)}
 .pw.min .pw-body,.pw.min .pw-foot,.pw.min .pw-grip{display:none}
 /* on the Model page the sheet ends above the prompt and dock row, as the docked Model sheet does (--bot-top is that row's top edge), however it was opened */
 body:not([data-page=analysis]):not([data-page=loops]):not([data-page=reports]) .pw.sheet{bottom:calc(var(--vh,100vh) - var(--bot-top,100vh) + var(--gap,6px));max-height:calc(var(--bot-top,100vh) - var(--hdr-b,56px) - 2 * var(--gap,6px))}
@@ -80,7 +80,7 @@ body.light .pw{--pw-bg:rgba(var(--pal-pop-light-rgb),.96)}
 .pgtabs button[data-popped=true]{color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,transparent);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--acc) 55%,transparent)}
 .pgtabs button[data-popped=true]::before{content:"";position:absolute;left:5px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--acc)}
 .pgtabs button:not([aria-selected=true]){touch-action:none}
-.pt-ghost{position:fixed;z-index:30;pointer-events:none;display:inline-flex;align-items:center;gap:8px;height:var(--ctl,40px);padding:0 16px;border-radius:var(--tab-r,14px);background:var(--glass);border:1px solid var(--acc);box-shadow:0 10px 30px rgba(0,0,0,.4);color:var(--acc);font:700 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;transform:translate(-50%,-50%)}
+.pt-ghost{position:fixed;z-index:30;pointer-events:none;display:inline-flex;align-items:center;gap:8px;height:var(--ctl,40px);padding:0 16px;border-radius:var(--tab-r,14px);background:var(--panel);border:1px solid var(--acc);box-shadow:0 10px 30px rgba(0,0,0,.4);color:var(--acc);font-size:var(--t-4);font-weight:600;transform:translate(-50%,-50%)}
 body.pt-dragging #ptabs{outline:1px dashed color-mix(in srgb,var(--acc) 50%,transparent);outline-offset:3px;border-radius:var(--bar-r,20px)}
 @media(pointer:coarse){.pw-bar button,.pw-x select{min-width:44px;min-height:44px}.pw-bar{min-height:48px}}
 @media(prefers-reduced-motion:no-preference){.pw{animation:pwIn .16s ease-out}}
@@ -218,7 +218,7 @@ export function mountPopout({ S, $, h, store, view, blip, adapters = {}, onChang
     const { W, H } = area();
     if (at && !sheet()) { const o = opts(), r0 = st.rect[p] || firstRect(p, W, H, o); st.rect[p] = clampRect({ ...r0, x: at.x - r0.w / 2, y: at.y - area().top - 20 }, W, H, o); }
     if (p === 'design') st.auto = !!auto; // the Loops page's own Model window belongs to that page; one the user popped out stays over every page
-    if (!st.out.includes(p)) st.out.push(p); hidden[p] = false; st.min[p] = false; wins[p].el.style.zIndex = String(++zTop); wins[p].el.hidden = false; wins[p].el.classList.remove('min');
+    if (!st.out.includes(p)) st.out.push(p); hidden[p] = false; st.min[p] = auto && sheet(); wins[p].el.style.zIndex = String(++zTop); wins[p].el.hidden = false; wins[p].el.classList.toggle('min', st.min[p]); // on a phone the Loops page's own Model window starts as its title bar: the page that was asked for is what shows
     paintTitle(p); enter(p); place(p); save(); changed(p, true);
     if (focus) wins[p].bar.focus();
     blip && blip(700, 0.04); return true;

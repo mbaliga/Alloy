@@ -121,8 +121,11 @@ test('a request that is not about the focus goes to the global planner when it u
 test('unsupported requests name the focus and list what can be done for that kind of focus, in one line', () => {
   const P = mk();
   const cases = [[partFocus(P, 'USB_DATA'), 'make it purple', /bigger opening/], [partFocus(P, 'RP3A0 SoC (assumed size and place)'), 'make it blue', /more room around this/],
-    [pointFocus(), 'make it purple', /add vents here.*add a hole here/], [{ kind: 'body', name: 'Shell' }, 'what is this', /thicker walls/], [{ kind: 'feature', id: 'x', name: 'Vents', body: 'Shell' }, 'make this wider', /inspector/]];
+    [pointFocus(), 'make it waterproof', /add vents here.*add a hole here/], [{ kind: 'body', name: 'Shell' }, 'make it waterproof', /thicker walls/], [{ kind: 'feature', id: 'x', name: 'Vents', body: 'Shell' }, 'make this wider', /"make it 2 mm wider".*"remove it".*Inspector/]];
   for (const [f, t, re] of cases) { const r = planFocus(t, f, P, ctxOf(P)); assert.ok(r.handled && r.ops.length === 0, t); assert.match(r.say, re, t); assert.ok(!/\n/.test(r.say), 'one line'); assert.match(r.say, /^Pointing at /); }
+  for (const t of ['make it purple', 'use PETG', 'make it 90 mm long']) assert.equal(planFocus(t, pointFocus(), P, ctxOf(P)).handled, false, `${t}: about the whole design, whatever is pointed at`);
+  for (const [f, t, re] of [[{ kind: 'body', name: 'Shell' }, 'what is this', /^That is /], [pointFocus(), 'how thick is it here', /^(?:Shell is [\d.]+ mm thick there|How thick Shell is there could not be measured)\.$/], [pointFocus(), 'how do I add a hole here?', /^Say "add a hole here"/]]) { const r = planFocus(t, f, P, ctxOf(P)); assert.ok(r.handled && r.answer && !r.ops.length, t); assert.match(r.say, re, t); }
+  for (const t of ['is there a hole here?', 'why is it so thick here?']) assert.deepEqual(planFocus(t, pointFocus(), P, ctxOf(P)).ops || [], [], `${t}: a question adds nothing`);
 });
 
 test('point focus: vents, hole, boss, thicker, rib, and removal are typed feature ops at the picked point', () => {
@@ -283,8 +286,8 @@ test('the pcb block with no overrides is exactly what the generator always got (
 
 // ───────────────────────── the runner: apply, say, never a false success, report a failing row
 const env = (P0, extra = {}) => {
-  const S0 = { project: P0, focus: null, busy: false, result: null, undo: [] }, said = [];
-  return { S: S0, said, commit: (np) => { S0.undo.push(S0.project); S0.project = np; }, rebuildDone: async () => {}, say: (t) => said.push(t), undo: () => { S0.project = S0.undo.pop(); }, blip: () => {}, h: (tag, a, ...kids) => ({ tag, a, kids }), ...extra };
+  const S0 = { project: P0, focus: null, busy: false, result: null, undo: [] }, said = [], outcomes = [];
+  return { S: S0, said, commit: (np) => { S0.undo.push(S0.project); S0.project = np; }, rebuildDone: async () => {}, outcomes, say: (t, x, o) => { said.push(t); outcomes.push((o || {}).outcome); }, undo: () => { S0.project = S0.undo.pop(); }, blip: () => {}, h: (tag, a, ...kids) => ({ tag, a, kids }), ...extra };
 };
 test('runFocusPrompt: applies a typed op once, says what changed with before and after, and offers undo', async () => {
   const e = env(mk()); e.S.focus = partFocus(e.S.project, 'USB_DATA');
@@ -295,8 +298,8 @@ test('runFocusPrompt: applies a typed op once, says what changed with before and
 });
 test('runFocusPrompt: nothing changed is said as such; unsupported gets the help; global goes back to the caller; a locked part is refused', async () => {
   const e = env(mk()); e.S.focus = partFocus(e.S.project, 'USB_DATA');
-  assert.equal(await runFocusPrompt(e, 'less room'), 'said'); assert.match(e.said.at(-1), /^Nothing changed: /); assert.equal(e.S.undo.length, 0);
-  assert.equal(await runFocusPrompt(e, 'make it purple'), 'said'); assert.match(e.said.at(-1), /^Pointing at USB data connector: /);
+  assert.equal(await runFocusPrompt(e, 'less room'), 'said'); assert.match(e.said.at(-1), /^Nothing changed\. USB data connector has no extra room to take away/); assert.equal(e.outcomes.at(-1), 'refused'); assert.equal(e.S.undo.length, 0);
+  assert.equal(await runFocusPrompt(e, 'make it purple'), 'said'); assert.match(e.said.at(-1), /^Nothing changed\. Rules cannot read that request\. .*\(About: USB data connector\.\)$/, 'the reason first, what it is about last');
   assert.equal(await runFocusPrompt(e, 'compact enclosure'), false);
   e.S.project.pcb.components.find((c) => c.name === 'USB_DATA').locked = true;
   assert.equal(await runFocusPrompt(e, 'bigger opening'), 'said'); assert.match(e.said.at(-1), /locked by the user/); assert.equal(e.S.undo.length, 0, 'nothing applied');
@@ -306,7 +309,7 @@ test('runFocusPrompt: a row of the exact scorecard that fails after the edit is 
   let e = env(mk()); e.S.focus = partFocus(e.S.project, 'USB_DATA'); e.S.result = rows([]);
   e.rebuildDone = async () => { e.S.result = rows(['no interference: BOARD']); };
   await runFocusPrompt(e, 'more room around this');
-  assert.match(e.said.at(-1), /Fit check: this would cut into BOARD \(0\.4 mm³ overlaps\)\. Undo, or ask for less\./);
+  assert.match(e.said.at(-1), /Fit check: this would cut into the board by 0\.4 mm³\. Undo, or ask for less\./);
   e = env(mk()); e.S.focus = partFocus(e.S.project, 'USB_DATA'); e.S.result = rows(['no interference: BOARD']); e.rebuildDone = async () => {};
   await runFocusPrompt(e, 'more room around this');
   assert.match(e.said.at(-1), /still failing from before this change/); assert.doesNotMatch(e.said.at(-1), /Undo, or ask for less/);
@@ -316,7 +319,7 @@ test('runFocusPrompt: a row of the exact scorecard that fails after the edit is 
 });
 
 // ───────────────────────── geometry: real B-rep
-const shellVol = async (P) => { const r = await S.build(P); try { return { v: r.bodies.find((b) => b.name === 'Shell').volume, ok: Object.values(r.status).every((s) => s.ok !== false), pass: S.check(r.id).passed, bad: S.check(r.id).checks.filter((c) => !c.pass).map((c) => c.label) }; } finally { S.dispose(r.id); } };
+const shellVol = async (P, body = 'Shell') => { const r = await S.build(P); try { return { v: r.bodies.find((b) => b.name === body).volume, ok: Object.values(r.status).every((s) => s.ok !== false), pass: S.check(r.id).passed, bad: S.check(r.id).checks.filter((c) => !c.pass).map((c) => c.label) }; } finally { S.dispose(r.id); } };
 test('geometry: a bigger opening takes material out of the shell and the build and the exact check stay valid', async () => {
   const P = mk(), a = await shellVol(P), b = await shellVol(apply(P, [{ op: 'set_port', part: 'USB_DATA', pad: 2 }]).project);
   assert.ok(a.ok && b.ok && a.pass && b.pass, JSON.stringify([a, b])); assert.ok(a.v - b.v > 20 && a.v - b.v < 400, `shell volume ${a.v.toFixed(1)} -> ${b.v.toFixed(1)}`);
@@ -331,13 +334,15 @@ test('geometry: vents added at a point on each face cut that face (rotation and 
   const P = mk(), a = await shellVol(P), box = { min: [-34.15, -3.65, -17.85], max: [34.15, 12.75, 17.85] }, c = [-4.6, 4.55, 0];
   const spots = { '+z': [-4.6, 4.55, 17.85], '-z': [-4.6, 4.55, -17.85], '+y': [-4.6, 12.75, 0], '-y': [-4.6, -3.65, 0], '+x': [34.15, 4.55, 0], '-x': [-34.15, 4.55, 0] };
   const nrm = { '+z': [0, 0, 1], '-z': [0, 0, -1], '+y': [0, 1, 0], '-y': [0, -1, 0], '+x': [1, 0, 0], '-x': [-1, 0, 0] };
-  // +x is the rear face, where the cap sits in its own pocket (the shell no longer has a floor block there), so a vent set on the shell cuts less there: 10 mm3, not 30
+  // +x is the rear, where the cap's plate sits in the shell's rim: vents asked for there go into the cap
+  const capBefore = (await shellVol(P, 'Cap')).v;
   for (const face of Object.keys(spots)) {
     const f = { kind: 'point', body: 'Shell', point: spots[face], normal: nrm[face], face };
     const r = planFocus('add vents here', f, P, { bodies: [{ name: 'Shell', bbox: box }] });
     assert.equal(r.ops.length, 1, face + ': ' + r.say);
-    const b = await shellVol(apply(P, r.ops).project);
-    assert.ok(b.ok, face + ' built'); assert.ok(a.v - b.v > (face === '+x' ? 10 : 30), `${face}: the vents cut the shell, ${a.v.toFixed(1)} -> ${b.v.toFixed(1)}`);
+    const body = face === '+x' ? 'Cap' : 'Shell', was = face === '+x' ? capBefore : a.v; assert.equal(r.ops[0].feature.body, body, face);
+    const b = await shellVol(apply(P, r.ops).project, body);
+    assert.ok(b.ok, face + ' built'); assert.ok(was - b.v > 30, `${face}: the vents cut the ${body}, ${was.toFixed(1)} -> ${b.v.toFixed(1)}`);
   }
 });
 test('geometry: a hole, a boss, a thicker patch and a rib all build, and a boss adds material while a hole removes it', async () => {

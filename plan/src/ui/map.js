@@ -1,40 +1,54 @@
 // The map: Leaflet does pan, zoom and pinch; Plan draws everything itself from the area's own data, so it needs no map-tile provider.
-// Two canvases: the still map, redrawn when the view or the plan changes, and the live layer (drivers, lights, selection, drawing).
+// Three canvases: the still map, redrawn when the view or the plan changes, the live layer (drivers, lights, selection, drawing), and over
+// both the names and the places, so that no car drives over a word.
 import L from 'leaflet';
-import { place, bez, lightsAt } from '../network.js';
+import { place, bez, lightsAt, spanOf } from '../network.js';
 import { TYPES } from '../sim.js';
 import { needsWidth } from '../checks.js';
-import { nearest, inRing, hyp, bounds, cumLength, along } from '../geo.js';
+import { nearest, inRing, hyp, bounds, cumLength, along, areaRings } from '../geo.js';
+import { stretches, placeNames, shiftTo } from './labels.js';
 
 const R = 6378137;
 export class PlanMap {
   constructor(el, on) {
     this.el = el; this.on = on; this.data = null; this.o = { overlay: 'speed', walk: null };
     this.map = L.map(el, { zoomControl: false, attributionControl: false, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false, inertia: true, zoomSnap: 0, zoomDelta: 0.5, wheelDebounceTime: 12, wheelPxPerZoomLevel: 110, minZoom: 12, maxZoom: 22, doubleClickZoom: false, boxZoom: false, tap: false, bounceAtZoomLimits: false });
-    this.back = document.createElement('canvas'); this.live = document.createElement('canvas'); for (const c of [this.back, this.live]) { c.className = 'cv'; el.appendChild(c); }
+    this.back = document.createElement('canvas'); this.live = document.createElement('canvas'); this.top = document.createElement('canvas'); for (const c of [this.back, this.live, this.top]) { c.className = 'cv'; el.appendChild(c); }
     this.map.setView([0, 0], 15); this.map.on('move zoom resize viewreset', () => { this.dirty = true; }); this.map.on('moveend', () => on.moved?.());
     new ResizeObserver(() => { this.map.invalidateSize(false); this.size(); }).observe(el); this.size(); this.pointer();
   }
-  size() { const d = Math.min(2.5, devicePixelRatio || 1), w = this.el.clientWidth, h = this.el.clientHeight; this.dpr = d; this.w = w; this.h = h; for (const c of [this.back, this.live]) { c.width = Math.round(w * d); c.height = Math.round(h * d); c.style.width = w + 'px'; c.style.height = h + 'px'; } this.dirty = true; }
+  size() { const d = Math.min(2.5, devicePixelRatio || 1), w = this.el.clientWidth, h = this.el.clientHeight; this.dpr = d; this.w = w; this.h = h; for (const c of [this.back, this.live, this.top]) { c.width = Math.round(w * d); c.height = Math.round(h * d); c.style.width = w + 'px'; c.style.height = h + 'px'; } this.dirty = true; }
   /** metres <-> screen. Straight-line maths is exact enough here: under 0.2 m over a kilometre. */
   tr() { const v = this.data?.view; if (!v) return { k: 1, x: 0, y: 0 }; const p = this.map.latLngToContainerPoint(v.origin), k = (256 * 2 ** this.map.getZoom()) / (2 * Math.PI * R * Math.cos((v.origin[0] * Math.PI) / 180)); const q = this.map.latLngToLayerPoint(v.origin), o = this.map.layerPointToContainerPoint(q); return { k, x: p.x || o.x, y: p.y || o.y }; }
   toScreen(p) { const t = this.tr(); return [t.x + p[0] * t.k, t.y - p[1] * t.k]; }
   toWorld(x, y) { const t = this.tr(); return [(x - t.x) / t.k, -(y - t.y) / t.k]; }
   latlng(p) { const o = this.data.view.origin, m = (R * Math.PI) / 180; return [o[0] + p[1] / m, o[1] + p[0] / (m * Math.cos((o[0] * Math.PI) / 180))]; }
-  fit(b = this.data.view.box, pad = this.pad?.() || [40, 90, 40, 130]) { const [l, t, r, d] = pad; this.map.fitBounds([this.latlng([b[0], b[1]]), this.latlng([b[2], b[3]])], { paddingTopLeft: [l, t], paddingBottomRight: [r, d], animate: false }); if (this.w < 700 && this.h > this.w) this.map.setZoom(this.map.getZoom() + 0.85, { animate: false }); this.dirty = true; }
-  /** Keeps a spot clear of what covers the bottom of the screen. */
-  clear(p, y) { const s = this.toScreen(p); if (s[1] > y - 40) this.map.panBy([0, s[1] - (y + 110) / 2], { animate: false }); }
+  /** Puts a box in the middle of what the controls leave free. On an upright phone it fills the height there and runs off the sides, or a wide area would be a strip. */
+  fit(b = this.data.view.box, pad = this.pad?.() || [40, 90, 40, 130]) {
+    const { k, left, top } = fitted(b, pad, this.w, this.h), o = this.data.view.origin, z = Math.log2((k * 2 * Math.PI * R * Math.cos((o[0] * Math.PI) / 180)) / 256); this.map.setView(this.latlng([left + this.w / 2 / k, top - this.h / 2 / k]), Math.max(12, Math.min(22, z)), { animate: false }); this.dirty = true;
+  }
+  /** Brings a spot into the middle, when it is not well in view. */
+  look(p) { this.move(shiftTo(this.toScreen(p), this.pad?.() || [40, 90, 40, 130], this.w, this.h)); this.lent = null; }
+  move([x, y]) { if (x || y) this.map.panBy([x, y], { animate: false }); this.dirty = true; }
+  /** The same while a card is open, which takes pad from each side: the map remembers how far it went, to go back when the card closes. pts: what the card is about; the part of it that is nearest to the free middle is shown, or the spot that was tapped. */
+  lend(pts, pad, tap = null) {
+    const c = this.toWorld((pad[0] + this.w - pad[2]) / 2, (pad[1] + this.h - pad[3]) / 2), h = pts.length > 1 ? nearest(pts, ...c) : null, by = shiftTo(this.toScreen(tap || (h ? [h.x, h.y] : pts[0])), pad, this.w, this.h); if (!by[0] && !by[1]) return;
+    const was = this.lent?.at === this.spot() ? this.lent.by : [0, 0]; this.move(by); this.lent = { by: [was[0] + by[0], was[1] + by[1]], at: this.spot() };
+  }
+  /** Back to where the map was before the card, unless the person has moved it since. */
+  giveBack() { const q = this.lent; this.lent = null; if (q && q.at === this.spot()) this.move([-q.by[0], -q.by[1]]); }
+  spot() { const c = this.map.getCenter(); return `${c.lat.toFixed(7)},${c.lng.toFixed(7)},${this.map.getZoom().toFixed(3)}`; }
   tiles(url, credit) { if (this.tl) { this.tl.remove(); this.tl = null; } if (url) this.tl = L.tileLayer(url, { attribution: credit, maxZoom: 22, maxNativeZoom: 19 }).addTo(this.map); this.dirty = true; }
 
   set(data) {
     this.data = data; const v = data.view, P = {};
     const poly = (rings) => { const p = new Path2D(); for (const r of rings) { r.forEach((q, i) => (i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1]))); p.closePath(); } return p; };
     const lines = (ls) => { const p = new Path2D(); for (const l of ls) l.forEach((q, i) => (i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1]))); return p; };
-    P.green = poly(v.areas.filter((a) => a.kind === 'green').map((a) => a.ring)); P.water = poly(v.areas.filter((a) => a.kind === 'water').map((a) => a.ring)); P.stream = lines(v.areas.filter((a) => a.line).map((a) => a.line));
+    P.green = poly(v.areas.filter((a) => a.kind === 'green').flatMap(areaRings)); P.water = poly(v.areas.filter((a) => a.kind === 'water').flatMap(areaRings)); P.stream = lines(v.areas.filter((a) => a.line).map((a) => a.line));
     P.build = poly(v.buildings.filter((b) => b.levels < 5).map((b) => b.ring)); P.tall = poly(v.buildings.filter((b) => b.levels >= 5).map((b) => b.ring)); P.walks = lines(v.walks.map((w) => w.pts)); P.rails = lines(v.rails.map((w) => w.pts));
     P.roads = []; const by = new Map(); for (const r of v.roads) { const w = (r.f + r.b) * r.laneW, side = r.foot ?? (r.cls === 'service' || r.cls === 'motorway' ? 0 : 1.5), key = `${w}|${side + (r.cycle || 0) + (r.park || 0)}|${r.closed ? 1 : 0}|${r.bridge ? 1 : 0}`; const e = by.get(key); if (e) e.push(r.pts); else by.set(key, [r.pts]); }
     for (const [k, l] of by) { const [w, e, closed, br] = k.split('|').map(Number); P.roads.push({ w, e, closed, br, p: lines(l) }); } P.roads.sort((a, b) => a.br - b.br || a.w - b.w);
-    P.changed = lines(v.source.filter((r) => v.touched.has(r.id)).map((r) => r.pts)); this.P = P; this.dirty = true;
+    const at = new Map((v.blocks || []).map((n) => [n, 0])); P.blocks = lines(at.size ? v.roads.flatMap((r) => r.nodes.flatMap((n, i) => { if (!at.has(n) || at.get(n)) return []; at.set(n, 1); const a = r.pts[i ? i - 1 : 0], b = r.pts[i ? i : 1], l = hyp(a, b) || 1, k = ((r.f + r.b) * r.laneW) / 2 / l, [x, y] = r.pts[i], dx = (b[1] - a[1]) * k, dy = (a[0] - b[0]) * k; return [[[x - dx, y - dy], [x + dx, y + dy]]]; })) : []); this.named = stretches(v.source); P.changed = lines(v.source.filter((r) => v.touched.has(r.id)).map((r) => r.pts)); this.P = P; this.dirty = true;
   }
   colours() { const c = getComputedStyle(document.body), g = (n) => c.getPropertyValue(n).trim(); this.light = document.body.classList.contains('light'); this.c = { ink: g('--ink'), dim: g('--dim'), acc: g('--acc'), warn: g('--warn'), bad: g('--bad'), accRgb: g('--acc-rgb'), inkRgb: g('--ink-rgb'), ground: g('--ground'), build: g('--m-build'), tall: g('--m-tall'), road: g('--m-road'), edge: g('--m-edge'), green: g('--m-green'), water: g('--m-water'), walk: g('--m-walk'), mono: g('--mono') }; this.hatches = {}; this.dirty = true; }
   hatch(kind, col) {
@@ -53,6 +67,7 @@ export class PlanMap {
     x.strokeStyle = C.dim; x.globalAlpha = 0.5; x.lineWidth = Math.max(1, px); x.setLineDash([6, 4]); x.stroke(P.rails); x.setLineDash([]); x.globalAlpha = 1;
     for (const r of P.roads) { x.strokeStyle = C.edge; x.lineWidth = Math.max(r.w + 2 * r.e, 2.2 * px); x.stroke(r.p); }
     for (const r of P.roads) { if (r.closed) continue; x.strokeStyle = C.road; x.lineWidth = Math.max(r.w, 1.3 * px); x.stroke(r.p); }
+    if (k > 0.5) { x.lineCap = 'butt'; x.strokeStyle = C.ink; x.lineWidth = Math.max(0.8, 2 * px); x.stroke(P.blocks); x.lineCap = 'round'; } // where cars cannot get past
     for (const q of v.rounds || []) { x.beginPath(); x.arc(q.x, q.y, q.r - 2.5, 0, 7); x.fillStyle = C.ground; x.fill(); x.fillStyle = C.green; x.fill(); x.strokeStyle = C.edge; x.lineWidth = 1; x.stroke(); }
     x.lineCap = 'butt'; for (const r of P.roads) if (r.closed) { x.strokeStyle = C.dim; x.lineWidth = Math.max(r.w * 0.5, 1.5 * px); x.setLineDash([Math.max(0.6, px), Math.max(3.2, 5 * px)]); x.stroke(r.p); x.setLineDash([]); } x.lineCap = 'round';
     if (!this.o.walk) { x.globalAlpha = veil; x.fillStyle = C.build; x.fill(P.build); x.fillStyle = C.tall; x.fill(P.tall); x.globalAlpha = 1; } else this.walkLayer(x, px);
@@ -65,7 +80,17 @@ export class PlanMap {
     }
     if (v.outline) { x.beginPath(); v.outline.forEach((q, i) => (i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1]))); x.closePath(); x.strokeStyle = C.dim; x.lineWidth = 1.4 * px; x.setLineDash([2 * px, 6 * px]); x.stroke(); x.setLineDash([]); } // the region that was drawn
     if (!this.o.walk && v.touched.size) { x.strokeStyle = C.acc; x.lineWidth = 2 * px; x.globalAlpha = 0.9; x.setLineDash([7 * px, 5 * px]); x.stroke(P.changed); x.setLineDash([]); x.globalAlpha = 1; }
-    x.setTransform(d, 0, 0, d, 0, 0); this.o.ground?.over(x, t, d); this.labels(x, t); this.o.ground?.numbers(x, t, this.used); this.places(x, t);
+    x.setTransform(d, 0, 0, d, 0, 0); this.o.ground?.over(x, t, d); if (!this.o.walk) this.arrows(x, t);
+    const y = this.top.getContext('2d'); y.setTransform(1, 0, 0, 1, 0, 0); y.clearRect(0, 0, this.top.width, this.top.height); y.setTransform(d, 0, 0, d, 0, 0); this.places(y, t); this.labels(y, t); this.o.ground?.numbers(y, t, this.used);
+  }
+  /** Which way a one-way street goes: an arrow in the middle of it, and more along a long one. */
+  arrows(x, t) {
+    if (t.k < 0.5) return; const C = this.c, step = 110; x.strokeStyle = C.ink; x.lineWidth = 1.5; x.globalAlpha = 0.6; x.lineCap = x.lineJoin = 'round'; x.beginPath();
+    for (const r of this.data.view.roads) {
+      if (r.closed || !!r.f === !!r.b) continue; const c = r._c || (r._c = cumLength(r.pts)), L = c[c.length - 1], n = Math.floor((L * t.k) / step); if (L * t.k < 26) continue; const k = r.f ? 1 : -1, z = Math.max(3.5, Math.min(7, r.laneW * t.k * 0.7)), at = n < 2 ? [L * 0.35] : Array.from({ length: n }, (_, i) => (L * (i + 0.5)) / n);
+      for (const s of at) { const p = along(r.pts, c, s), X = t.x + p.x * t.k, Y = t.y - p.y * t.k; if (X < -9 || Y < -9 || X > this.w + 9 || Y > this.h + 9) continue; const u = p.ux * k, v = -p.uy * k; x.moveTo(X - u * z, Y - v * z); x.lineTo(X + u * z, Y + v * z); x.moveTo(X + u * z - (u - v) * z * 0.7, Y + v * z - (v + u) * z * 0.7); x.lineTo(X + u * z, Y + v * z); x.lineTo(X + u * z - (u + v) * z * 0.7, Y + v * z - (v - u) * z * 0.7); }
+    }
+    x.stroke(); x.globalAlpha = 1;
   }
   offset(x, l, y) { const n = Math.max(1, Math.ceil(l.len / 12)); x.beginPath(); for (let i = 0; i <= n; i++) { const p = place(l, (l.len * i) / n, y, this.data.net.side); i ? x.lineTo(p.x, p.y) : x.moveTo(p.x, p.y); } x.stroke(); }
   walkLayer(x, px) {
@@ -76,20 +101,17 @@ export class PlanMap {
     [[far, 1, [1, 4], 0.35], [bands[2], 1.4, [3, 4], 0.7], [bands[1], 2.2, [9, 4], 0.85], [bands[0], 3.6, [], 1]].forEach(([p, wd, dash, al]) => { x.strokeStyle = C.acc; x.globalAlpha = al; x.lineWidth = wd * px; x.setLineDash(dash.map((q) => q * px)); x.stroke(p); }); x.setLineDash([]); x.globalAlpha = 1;
   }
   labels(x, t) {
-    if (t.k < 0.45) return; const C = this.c, used = this.used, seen = new Map(); x.font = `500 ${this.w < 700 ? 10.5 : 11}px ${getComputedStyle(document.body).fontFamily}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
-    for (const r of [...this.data.view.source].sort((a, b) => b.pts.length - a.pts.length || 0).sort((a, b) => (b.f + b.b) * b.laneW - (a.f + a.b) * a.laneW)) {
-      if (!r.name || r.ring) continue; const c = r._c || (r._c = cumLength(r.pts)), Lm = c[c.length - 1], w = x.measureText(r.name).width; if (Lm * t.k < w + 12) continue; const p = along(r.pts, c, Lm / 2), sx = t.x + p.x * t.k, sy = t.y - p.y * t.k; if (sx < 0 || sy < 0 || sx > this.w || sy > this.h) continue;
-      const last = seen.get(r.name); if (last && last.some((q) => Math.hypot(q[0] - sx, q[1] - sy) < 420)) continue; if (used.some((u) => Math.abs(u[0] - sx) < (u[2] + w) / 2 + 6 && Math.abs(u[1] - sy) < 16)) continue; (last || seen.set(r.name, []).get(r.name)).push([sx, sy]); used.push([sx, sy, w]);
-      let a = Math.atan2(-p.uy, p.ux); if (a > Math.PI / 2) a -= Math.PI; if (a < -Math.PI / 2) a += Math.PI; x.save(); x.translate(sx, sy); x.rotate(a); x.lineWidth = 3.5; x.strokeStyle = C.road; x.strokeText(r.name, 0, 0); x.fillStyle = C.ink; x.globalAlpha = r.closed ? 0.6 : 0.85; x.fillText(r.name, 0, 0); x.restore();
-    }
+    if (t.k < 0.4) return; const C = this.c, size = this.w < 700 ? 11.5 : 12, font = `500 ${size}px ${getComputedStyle(document.body).fontFamily}`; x.font = font; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round'; if (this.wordsIn !== font) { this.wordsIn = font; this.words = new Map(); } // how wide each name is, measured once
+    const width = (s) => { if (!this.words.has(s)) this.words.set(s, x.measureText(s).width); return this.words.get(s); }; x.lineWidth = 4; x.strokeStyle = this.light ? C.road : C.ground; x.fillStyle = C.ink;
+    for (const q of placeNames(this.named || [], t, { width, size, w: this.w, h: this.h, used: this.used })) { x.save(); x.translate(q.x, q.y); x.rotate(q.a); x.globalAlpha = 0.9; x.strokeText(q.text, 0, 0); x.globalAlpha = q.closed ? 0.7 : 1; x.fillText(q.text, 0, 0); x.restore(); }
   }
   places(x, t) {
     const C = this.c, G = { transit: 'T', school: 'S', health: '+', food: 'F', park: '' }; if (t.k < 0.4) return; x.font = `600 9px ${C.mono}`; x.textAlign = 'center'; x.textBaseline = 'middle'; const only = this.o.walk?.kind; const used = [];
-    for (const p of this.data.view.places) { if (only ? p.kind !== only : t.k < 0.9 && !p.added) continue; if (!G[p.kind] && !only) continue; const sx = t.x + p.x * t.k, sy = t.y - p.y * t.k; if (sx < -9 || sy < -9 || sx > this.w + 9 || sy > this.h + 9 || used.some((u) => Math.hypot(u[0] - sx, u[1] - sy) < 13)) continue; used.push([sx, sy]); x.beginPath(); x.arc(sx, sy, 7.5, 0, 7); x.fillStyle = only || p.added ? C.acc : C.ground; x.fill(); x.lineWidth = 1.2; x.strokeStyle = only ? C.ground : C.ink; x.stroke(); x.fillStyle = only || p.added ? C.ground : C.ink; x.fillText(G[p.kind] || 'P', sx, sy + 0.5); }
+    for (const p of this.data.view.places) { if (only ? p.kind !== only : t.k < 0.9 && !p.added) continue; if (!G[p.kind] && !only) continue; const sx = t.x + p.x * t.k, sy = t.y - p.y * t.k; if (sx < -9 || sy < -9 || sx > this.w + 9 || sy > this.h + 9 || used.some((u) => Math.hypot(u[0] - sx, u[1] - sy) < 13)) continue; used.push([sx, sy]); this.used.push([sx, sy, 8, 8]); x.beginPath(); x.arc(sx, sy, 7.5, 0, 7); x.fillStyle = only || p.added ? C.acc : C.ground; x.fill(); x.lineWidth = 1.2; x.strokeStyle = only ? C.ground : C.ink; x.stroke(); x.fillStyle = only || p.added ? C.ground : C.ink; x.fillText(G[p.kind] || 'P', sx, sy + 0.5); }
   }
 
   frame(sim, ahead = 0) {
-    if (!this.data || !this.c || !this.w) return; if (this.dirty) { this.dirty = false; this.still(); }
+    if (!this.data || !this.c || !this.w) return; if (this.dirty) { this.dirty = false; this.still(); } const faint = this.o.draw ? '0.35' : ''; if (this.top.style.opacity !== faint) this.top.style.opacity = faint; // the lengths of what is being drawn come first
     const x = this.live.getContext('2d'), d = this.dpr, t = this.tr(), k = t.k, C = this.c, net = this.data.net, side = net.side; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, this.live.width, this.live.height); x.setTransform(k * d, 0, 0, -k * d, t.x * d, t.y * d); x.lineCap = 'round'; x.lineJoin = 'round'; const px = 1 / k;
     if (this.o.shift && !this.o.walk) this.shifts(x, px); else if (sim && !this.o.walk) this.flow(x, net, px, side);
     if (!this.o.walk) this.selection(x, px, net, side);
@@ -141,7 +163,7 @@ export class PlanMap {
     const { view: v, net } = this.data; for (const p of v.places) if (p.added && !p.ring && Math.hypot(p.x - wx, p.y - wy) < r) return { kind: 'place', ids: [p.id] };
     for (const p of [...v.plots].reverse()) if (inRing([wx, wy], p.ring)) return { kind: 'plot', ids: [p.id] };
     let bj = null; for (const j of net.junctions) { if (j.gate) { const d = Math.hypot(j.x - wx, j.y - wy); if (d < r * 1.3 && (!bj || d < bj.d)) bj = { d, j, gate: true }; continue; } if (j.ways < 3) continue; const d = Math.hypot(j.x - wx, j.y - wy); if (d < Math.max(r * 0.9, 7) && (!bj || d < bj.d)) bj = { d, j }; }
-    if (bj) return { kind: bj.gate ? 'gate' : 'junction', at: bj.j.key, x: bj.j.x, y: bj.j.y, r: 13 };
+    if (bj) return { kind: bj.gate ? 'gate' : 'junction', at: bj.j.key, ...(bj.gate ? { x: bj.j.x, y: bj.j.y, r: 13 } : spanOf(bj.j)) };
     let br = null; for (const q of v.source) { const d = nearest(q.pts, wx, wy).d - ((q.f + q.b) * q.laneW) / 2; if (d < r * 0.8 && (!br || d < br.d)) br = { d, q }; } if (br) return { kind: 'street', ids: [br.q.id], name: br.q.name };
     for (const j of v.rounds || []) if (Math.hypot(j.x - wx, j.y - wy) < j.r + 2) return { kind: 'junction', at: j.at, x: j.x, y: j.y, r: j.r + 6 };
     for (const b of v.buildings) if (inRing([wx, wy], b.ring)) return { kind: 'building', ids: [b.id] }; return null;
@@ -166,5 +188,11 @@ export class PlanMap {
     };
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('pointerleave', () => { if (this.o.draw) this.o.draw.hover = null; }); el.addEventListener('dblclick', () => this.on.finish?.());
   }
+}
+const UNDER = 40;
+/** Metres to pixels, and the place in metres at the upper left of the screen, for a box in the free part of it. */
+export function fitted(b, [l, t, r, d], w, h) {
+  const fw = Math.max(40, w - l - r), fh = Math.max(40, h - t - d), bw = Math.max(1, b[2] - b[0]), bh = Math.max(1, b[3] - b[1]), all = Math.min(fw / bw, fh / bh), k = w < 700 && h > w ? Math.min(all * 2.4, Math.max(all, fh / bh)) : w >= 900 && h > 600 ? Math.max(all, Math.min(fw / bw, (fh + 2 * UNDER) / bh)) : all; // on a desktop it fills the width, and its ends may run a little way under the bars
+  return { k, left: (b[0] + b[2]) / 2 - (l + fw / 2) / k, top: (b[1] + b[3]) / 2 + (t + fh / 2) / k };
 }
 export { bounds, TYPES };

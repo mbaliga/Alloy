@@ -1,12 +1,12 @@
 // BYOK AI editing for Forge: its prompts and the assist loop. The key stays in the browser and goes only to the provider endpoint the user chose.
 // The model connection itself (providers, keys, the call) is models.js, shared by every Alloy app; its names are re-exported here unchanged.
 import { TYPES, fieldsFor, projectForAI } from './model.js';
-import { callModel as callProvider, extractJSON } from './models.js';
+import { callModel as callProvider, extractJSON, withTimeLimit } from './models.js';
 import { organicPrompt } from './organic-ai.js'; // ORGANIC
 import { meaningPrompt } from './meaning-types.js'; // E7
 import { templatesPrompt } from './ext/templates.js'; // E8: empty unless a template or style pack is installed
 
-export { PROVIDERS, extractJSON, needsKey, noModel, hostedSample, testModel, explainModelError, currentModel } from './models.js';
+export { PROVIDERS, extractJSON, needsKey, noModel, hostedSample, testModel, explainModelError, currentModel, modelAway, withTimeLimit } from './models.js';
 
 export function systemPrompt() {
   const types = Object.entries(TYPES).map(([t, T]) => {
@@ -23,7 +23,7 @@ PARAMETERS: the project has named parameters (name = expression). Every numeric 
 BODIES: features build named bodies ("Base", "Lid", …). op "add" unions, "cut" subtracts, "intersect" intersects, "ref" is a ghost shown for reference only (e.g. a PCB). body "*" on a cut applies to every body. Features evaluate top to bottom; order matters.
 GEOMETRY KERNEL: settings.kernel is "manifold" (mesh-based solids, no edge fillets on existing edges; fast) or "occt" (true B-rep, needed by the pcb enclosure feature, which is generated from the project's pcb block). Change it with set_setting key "kernel". On manifold: Round corners via the radius field of box / shell_box. Use pattern/mirror fields instead of duplicating features.
 
-BOX AND LID FROM PARAMETERS: where a project has pcbL, pcbW, pcbT and holeInset, those are the real circuit board and its holes. Asked for a larger box, leave them and add room instead: set_param roomL (or roomW), and inL = "pcbL + 2*clr + roomL". Change the board's own sizes only when the board is named.
+BOX AND LID FROM PARAMETERS: where a project has pcbL, pcbW, pcbT and holeInset, those are the real circuit board and its holes, and boardH is how high it is with its parts on. Of a board said as 90 x 50 x 20 mm the 20 is boardH, not pcbT and not the box: innerH is then standoffH + boardH + lipH or more, and "PCB (reference)" is boardH high. Asked for a larger box, leave them and add room instead: set_param roomL (or roomW), and inL = "pcbL + 2*clr + roomL". Change the board's own sizes only when the board is named. Where pcbL and pcbW carry "follows", nobody gave a board and they only fill the box: size the box with them, and keep that word in the op ({"op":"set_param","name":"pcbL","expr":"74.8","follows":"outside"}).
 
 FEATURE TYPES (all numeric fields are expression strings or numbers):
 ${types}
@@ -94,8 +94,9 @@ export async function callModel(cfg, messages, signal, system = systemPrompt(), 
 /**
  * Ask the model for typed ops and apply them. With `tools` (the tool registry, src/tools/registry.js) the ops are applied by its apply_ops tool, the same
  * path the command line uses; `afterApply(res, ops)` may then check the result (and throw to send the model back round). Without `tools`, `tryApply` does it all.
+ * `signal` stops the turn; `limitMs` is the most each request may take.
  */
-export async function assist({ cfg, history, prompt, project, summary, selection, tryApply, tools = null, afterApply = null, signal, retries = 2 }) {
+export async function assist({ cfg, history, prompt, project, summary, selection, tryApply, tools = null, afterApply = null, signal, retries = 2, limitMs = 0 }) {
   const apply = async (ops) => {
     if (!tools) return tryApply(ops);
     const a = await tools.call('apply_ops', { ops });
@@ -105,15 +106,16 @@ export async function assist({ cfg, history, prompt, project, summary, selection
   const msgs = [...history, { role: 'user', content: userContext(project, summary, selection) + '\n\nREQUEST: ' + prompt }];
   let lastErr = null;
   for (let i = 0; i <= retries; i++) {
-    const text = await callModel(cfg, msgs, signal);
+    const meta = {}, text = await withTimeLimit(signal, limitMs, (s) => callModel(cfg, msgs, s, undefined, meta));
     let plan;
+    try { plan = extractJSON(text); } catch (e) { if (meta.cut) throw Object.assign(new Error('The answer was cut short.'), { cut: true }); } // asked again it would only stop at the same place
     try {
-      plan = extractJSON(text);
+      plan = plan || extractJSON(text);
       if (!Array.isArray(plan.ops)) plan.ops = [];
       const res = await apply(plan.ops);
       return { plan, res, assistantText: text, userText: msgs[history.length].content };
     } catch (e) {
-      lastErr = e;
+      lastErr = plan ? Object.assign(e, { step: true }) : e; // the answer was read, and its steps did not fit the design
       msgs.push({ role: 'assistant', content: text });
       msgs.push({ role: 'user', content: `That failed: ${e.message}\nFix it and return the corrected JSON object only.` });
     }

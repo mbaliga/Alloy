@@ -89,7 +89,7 @@ export function mountShortcuts({ $, h, keymap, blip = () => {}, say = () => {} }
   dlg.addEventListener('close', () => { stop(); q.value = ''; setNote(''); });
   q.addEventListener('input', () => render());
   $('#kbclose').onclick = () => dlg.close();
-  $('#kb-reset-all').onclick = async () => { if (!await confirmDialog({ title: 'Reset all keys', confirmLabel: 'Reset', lose: ['Every key you changed'], note: 'There is no undo. Export your keys first to keep them.' })) return; keymap.resetAll(); stop(); setNote('All keys reset.'); render(); };
+  $('#kb-reset-all').onclick = async () => { if (!await confirmDialog({ title: 'Reset all keys', kind: 'reset', confirmLabel: 'Reset', lose: ['Every key you changed'], note: 'There is no undo. Export your keys first to keep them.' })) return; keymap.resetAll(); stop(); setNote('All keys reset.'); render(); };
   $('#kb-export').onclick = async () => {
     try { if (await saveFile(new Blob([keymap.exportJSON()], { type: 'application/json' }), 'forge-keys.json') !== 'cancelled') setNote('Saved forge-keys.json.'); } catch (e) { setNote('Could not save: ' + e.message); }
   };

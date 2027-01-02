@@ -43,7 +43,7 @@ function collect() {
   for (const [k, sel] of Object.entries(window.__EL)) {
     const e = document.querySelector(sel); if (!e) continue;
     const r = e.getBoundingClientRect(), cs = getComputedStyle(e); if (!r.width || !r.height || cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) continue;
-    const kids = [...e.querySelectorAll('button,textarea,img,.nk-i,.btn-add,[data-itoggle]')].filter((c) => { const b = c.getBoundingClientRect(), s = getComputedStyle(c); return b.width > 0 && b.height > 0 && s.visibility !== 'hidden' && !c.closest('[hidden],#sbitems:not(:is(#sbitems))') && s.position !== 'absolute'; }).map((c) => c.getBoundingClientRect());
+    const kids = [...e.querySelectorAll('button,textarea,input:not([type=file]),img,.nk-i,.btn-add,[data-itoggle]')].filter((c) => { const b = c.getBoundingClientRect(), s = getComputedStyle(c); return b.width > 0 && b.height > 0 && s.visibility !== 'hidden' && !c.closest('[hidden],#sbitems:not(:is(#sbitems))') && s.position !== 'absolute'; }).map((c) => c.getBoundingClientRect());
     const first = kids.length ? kids.reduce((a, b) => (b.left < a.left ? b : a)) : null, last = kids.length ? kids.reduce((a, b) => (b.right > a.right ? b : a)) : null;
     out.el[k] = { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height, cy: (r.top + r.bottom) / 2, rad: cs.borderTopLeftRadius, padL: px(cs.paddingLeft), padR: px(cs.paddingRight), inL: first ? first.left - r.left : null, inR: last ? r.right - last.right : null, show: e.classList.contains('show') };
   }
@@ -85,9 +85,9 @@ function check(T, d, state) {
   if (E.left && E.hdrL && !compact) need(Math.abs(E.left.l - E.hdrL.l) <= TOL && Math.abs(E.left.r - E.hdrL.r) <= TOL, `left panel ${fmt('left')} vs logo group ${fmt('hdrL')}`);
   if (E.hdrL && E.hdrR) { need(Math.abs(E.hdrL.cy - E.hdrR.cy) <= TOL && Math.abs(E.hdrL.h - E.hdrR.h) <= TOL, `header groups share a row: ${E.hdrL.t}/${E.hdrL.h} vs ${E.hdrR.t}/${E.hdrR.h}`); }
   // 3. right column: stats, triad and navigation bar end at the window margin, like everything else on the right
-  // r16 (changed on purpose): under 600 px the readout lives under the header at the left margin and ends one --gap left of the navigation bar (out of the middle of the view)
+  // r16 (changed on purpose): under 600 px the readout lives under the header at the left margin, left of the navigation bar (out of the middle of the view)
   const statsTop = d.W < 600 && E.stats;
-  if (statsTop && !sheet) { need(Math.abs(E.stats.l - d.tok.edge) <= TOL, `stats starts at the left margin on a phone: ${E.stats.l.toFixed(1)} vs ${d.tok.edge}`); if (E.rail) need(Math.abs(E.rail.l - E.stats.r - d.tok.gap) <= TOL, `stats ends one --gap left of the navigation bar on a phone: ${(E.rail.l - E.stats.r).toFixed(1)} vs ${d.tok.gap}`); }
+  if (statsTop && !sheet) { need(Math.abs(E.stats.l - d.tok.edge) <= TOL, `stats starts at the left margin on a phone: ${E.stats.l.toFixed(1)} vs ${d.tok.edge}`); if (E.rail) need(E.rail.l - E.stats.r >= d.tok.gap - TOL, `stats is as wide as its words and ends at least one --gap left of the navigation bar on a phone: ${(E.rail.l - E.stats.r).toFixed(1)} vs ${d.tok.gap}`); }
   for (const k of ['stats', 'triad', 'rail', 'hdrR', 'insp']) if (E[k] && !(sheet && k !== 'hdrR') && !(k === 'stats' && statsTop)) need(Math.abs(d.W - E[k].r - d.tok.edge) <= TOL, `${k} ends at the right margin: gap ${(d.W - E[k].r).toFixed(1)} vs ${d.tok.edge}`);
   if (E.triad && E.bar && d.W >= 1200 && d.H >= 600) need(Math.abs(E.bar.t - E.triad.b - d.tok.gap) <= TOL, `the triad's bottom is one --gap above the page bar: bar top ${E.bar.t.toFixed(1)}, triad bottom ${E.triad.b.toFixed(1)}, gap ${d.tok.gap}`);
   for (const k of ['hdrL', 'left']) if (E[k] && !(sheet && k === 'left')) need(Math.abs(E[k].l - d.tok.edge) <= TOL, `${k} starts at the left margin: ${E[k].l.toFixed(1)} vs ${d.tok.edge}`);
@@ -106,7 +106,7 @@ function check(T, d, state) {
   if (!sheet) for (let i = 0; i < keys.length; i++) for (let j = i + 1; j < keys.length; j++) { const a = E[keys[i]], b = E[keys[j]]; if (a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1) need(false, `${keys[i]} overlaps ${keys[j]}`); }
   // 7. distinct edges for the whole periphery (the grid: margin, the cluster width and the left panel width, the tools/prompt split, the right column's own widths)
   const lefts = new Set(), rights = new Set(); const add = (s, v) => { for (const x of s) if (Math.abs(x - v) <= TOL) return; s.add(+v.toFixed(1)); };
-  if (!sheet) for (const k of keys) { if (!['stats', 'triad', 'rail'].includes(k)) add(lefts, E[k].l); add(rights, E[k].r); } // the right column's items are right-aligned: their left edge is their own width
+  if (!sheet) for (const k of keys) { if (!['stats', 'triad', 'rail'].includes(k)) add(lefts, E[k].l); if (!(k === 'stats' && statsTop)) add(rights, E[k].r); } // the right column's items are right-aligned: their left edge is their own width
   need(lefts.size <= d.N.L, `${lefts.size} distinct left edges (> ${d.N.L}): ${[...lefts].sort((a, b) => a - b).join(', ')}`);
   need(rights.size <= d.N.R, `${rights.size} distinct right edges (> ${d.N.R}): ${[...rights].sort((a, b) => a - b).join(', ')}`);
   // 8. status bar: one centre line shared with the tabs and the bar; separators equal; the icons evenly spaced

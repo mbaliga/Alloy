@@ -2,7 +2,6 @@ package com.mbaliga.alloy;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PathMeasure;
@@ -15,17 +14,16 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 /**
- * Compact two-level phone navigation. Both bands are mapped from Hyle's
- * shared curve family, so their arcs stay parallel at every width instead of
- * drifting apart as independently-rounded rectangles do. All destinations remain individual
- * accessible views; the curve is presentation, never the only affordance.
+ * The way through the app on a phone: one curved band with the next step in its middle, and below it the five places. Both bands come from
+ * Hyle's one curve, so they stay parallel at every width. Every place and step is a view of its own for touch, a keyboard and a screen
+ * reader; only how it looks is drawn here. On half a screen, where the curves would take the room of the 3D view, both become one flat row.
  */
 public final class ArcNavigationBar extends FrameLayout {
     // Canonical Hyle stage. Keep these values in lockstep with
     // outputs/hyle/arc-navigation/hyle-arc-navigation.tokens.json.
     private static final float STAGE_WIDTH = 400f;
     private static final float STAGE_HEIGHT = 150f;
-    private static final float SAFE_SIDE_INSET = 22f;
+    private static final float SAFE_SIDE_INSET = 8f;
     private static final float ARC_START_X = 22f;
     private static final float ARC_CONTROL_X = 200f;
     private static final float ARC_END_X = 378f;
@@ -36,9 +34,14 @@ public final class ArcNavigationBar extends FrameLayout {
             {46.8f, 113.4f, -9.6f}, {123.6f, 103.7f, -4.83f},
             {200f, 100.5f, 0f}, {276.4f, 103.7f, 4.83f}, {353.2f, 113.4f, 9.6f}
     };
-    private static final String[] DESTINATION_LABELS = {
-            "Workshop", "Library", "Prepare", "History", "More"
-    };
+    /** The part of the upper band that holds the next step. */
+    static final float STEP_FROM = 0.3f, STEP_TO = 0.7f;
+    private static final String[] DESTINATION_LABELS = {"Home", "Library", "Prepare", "History", "More"};
+    private static final int[] DESTINATION_ICONS = {R.drawable.ic_home, R.drawable.ic_library, R.drawable.ic_prepare, R.drawable.ic_history, R.drawable.ic_more};
+    private static final String FIND = "Find", CHECK = "Check";
+    /** How high the two curves are, the flat row, and below which height the row takes their place. */
+    static final int CURVED = ScreenLayout.BAR, FLAT = ScreenLayout.FLAT_BAR, LEAST_CURVED = 90;
+
     public interface Listener {
         void onContext();
         void onSearch();
@@ -50,68 +53,63 @@ public final class ArcNavigationBar extends FrameLayout {
         void onMore();
     }
 
-    private final Paint upper = paint(Color.rgb(255, 255, 255));
-    private final Paint lower = paint(Color.rgb(29, 31, 31));
-    private final Paint ink = paint(Color.rgb(43, 43, 40));
-    private final Paint selected = paint(Color.rgb(69, 73, 73));
+    private final Look look;
     private final TextView context, search, alerts;
     private final TextView[] destinations = new TextView[5];
+    private final Runnable comeHome = () -> { if (hasWindowFocus()) setSelectedDestination(0); };
     private Listener listener;
-    private String contextLabel = "Prepare";
-    private int previewIndex = -1;
+    private String contextLabel = "Slice";
+    private boolean ready = true;
+    private int previewIndex = -1, selectedIndex;
 
     public ArcNavigationBar(Context context) {
         super(context);
+        look = new Look(context);
         setWillNotDraw(false);
         setClipChildren(false);
         setClipToPadding(false);
         setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
 
-        this.context = text(contextLabel, 13, Color.rgb(29, 29, 27), "Open preparation actions");
-        this.context.setTextColor(Color.TRANSPARENT);
-        this.context.setTypeface(null, android.graphics.Typeface.BOLD);
-        this.context.setGravity(Gravity.CENTER);
-        this.context.setOnClickListener(v -> { if (listener != null) listener.onContext(); });
-        addView(this.context);
-
-        search = circular("⌕", "Search models and Library");
-        search.setOnClickListener(v -> { if (listener != null) listener.onSearch(); });
-        addView(search);
-        alerts = circular("!", "Print readiness and alerts");
-        alerts.setOnClickListener(v -> { if (listener != null) listener.onAlerts(); });
-        addView(alerts);
-
-        String[] glyphs = {"⌂", "▤", "◈", "◷", "⋯"};
+        this.context = target(contextLabel, v -> { if (listener != null) listener.onContext(); });
+        search = target("Find a model in the Library", v -> { if (listener != null) listener.onSearch(); });
+        alerts = target("Check whether this can be printed", v -> { if (listener != null) listener.onAlerts(); });
         for (int i = 0; i < destinations.length; i++) {
             final int index = i;
-            TextView destination = text(glyphs[i], 20, Color.rgb(211, 214, 211), DESTINATION_LABELS[i]);
-            destination.setGravity(Gravity.CENTER);
-            destination.setOnClickListener(v -> select(index));
-            destination.setOnTouchListener((view, event) -> onDestinationTouch(index, event));
-            destinations[i] = destination;
-            addView(destination);
+            destinations[i] = target(DESTINATION_LABELS[i], v -> select(index));
+            destinations[i].setOnTouchListener((view, event) -> onDestinationTouch(index, event));
         }
         setSelectedDestination(0);
     }
 
+    /** What takes the finger, the keyboard and the screen reader over something that is drawn. */
+    private TextView target(String said, OnClickListener tapped) {
+        TextView view = new TextView(getContext());
+        view.setContentDescription(said);
+        view.setGravity(Gravity.CENTER);
+        view.setFocusable(true);
+        view.setBackground(look.tappable(0, Look.CARD));
+        view.setOnClickListener(tapped);
+        addView(view);
+        return view;
+    }
+
     public void setListener(Listener listener) { this.listener = listener; }
 
-    public void setContextLabel(String label) {
-        contextLabel = label == null || label.trim().isEmpty() ? "Prepare" : label.trim();
-        context.setText(contextLabel + "  ›");
-        context.setContentDescription("Open actions for " + contextLabel);
+    public void setContextLabel(String label) { setContextLabel(label, true); }
+
+    /** @param ready whether a tap does the step; while something runs it only says what */
+    public void setContextLabel(String label, boolean ready) {
+        contextLabel = label == null || label.trim().isEmpty() ? "Slice" : label.trim();
+        this.ready = ready;
+        context.setContentDescription(ready ? contextLabel : contextLabel + ", working. Tap to see it or to stop it.");
+        invalidate();
     }
 
     public void setSelectedDestination(int selected) {
         selectedIndex = Math.max(0, Math.min(destinations.length - 1, selected));
         for (int i = 0; i < destinations.length; i++) {
-            TextView item = destinations[i];
-            // Symbols are drawn by this view (not a device-dependent glyph
-            // font), while the TextViews remain the touch/accessibility layer.
-            item.setTextColor(Color.TRANSPARENT);
-            item.setBackground(null);
-            item.setSelected(i == selectedIndex);
-            item.setContentDescription(DESTINATION_LABELS[i] + (i == selectedIndex ? ", selected" : ""));
+            destinations[i].setSelected(i == selectedIndex);
+            destinations[i].setContentDescription(DESTINATION_LABELS[i] + (i == selectedIndex ? ", selected" : ""));
         }
         invalidate();
     }
@@ -126,25 +124,135 @@ public final class ArcNavigationBar extends FrameLayout {
             case 3: listener.onHistory(); break;
             default: listener.onMore(); break;
         }
+        // Where no page opened, because something else has to end first, the person is still at home.
+        removeCallbacks(comeHome);
+        postDelayed(comeHome, 600);
     }
+
+    /** Every place opens over this bar, so whoever sees the bar again is back home. */
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) setSelectedDestination(0);
+    }
+
+    private boolean flat() { return getHeight() < look.dp(LEAST_CURVED); }
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        int width = getWidth();
-        if (width <= 0) return;
-        float scale = stageScale(width);
-        float left = stageLeft();
-        float top = stageTop(scale);
-        Paint lowerRail = new Paint(lower);
-        stroke(lowerRail, 61f * scale); lowerRail.setStrokeCap(Paint.Cap.ROUND);
-        canvas.drawPath(lowerPath(left, top, scale), lowerRail);
-        Paint upperRail = new Paint(upper);
-        stroke(upperRail, 44f * scale); upperRail.setStrokeCap(Paint.Cap.ROUND);
-        canvas.drawPath(upperPath(left, top, scale), upperRail);
-        drawNavigationChrome(canvas, left, top, scale);
+        if (getWidth() <= 0) return;
+        if (flat()) { drawFlat(canvas); return; }
+        float scale = stageScale(getWidth()), left = stageLeft(), top = stageTop(scale);
+        canvas.drawPath(arcPath(left, top, scale, 0f), rail(look.panel, 61f * scale));
+        canvas.drawPath(arcPath(left, top, scale, UPPER_ARC_OFFSET), rail(look.panel, 44f * scale));
+        canvas.drawPath(stepPath(left, top, scale), rail(ready ? look.accent : look.control, 36f * scale));
+        drawUpper(canvas, left, top, scale);
+        for (int i = 0; i < DESTINATIONS.length; i++) {
+            float cx = x(DESTINATIONS[i][0], left, scale), cy = y(DESTINATIONS[i][1], top, scale);
+            canvas.save();
+            canvas.rotate(DESTINATIONS[i][2], cx, cy);
+            drawDestination(canvas, i, cx, cy, 61f * scale, 74f * scale);
+            canvas.restore();
+        }
+    }
+
+    private void drawUpper(Canvas canvas, float left, float top, float scale) {
+        Path band = arcPath(left, top, scale, UPPER_ARC_OFFSET);
+        PathMeasure measure = new PathMeasure(band, false);
+        float length = measure.getLength(), icon = Math.min(look.dp(18), 26f * scale), side = length * STEP_FROM - 18f * scale;
+        // Drawn on a curve, so the phone's text size has to be followed by hand, as far as the band has room.
+        Paint words = words(look.ink, Look.SMALLEST_TEXT, CHECK, 44f * scale * 0.5f, side - icon);
+        float gap = icon / 2f + look.dp(4), drop = (words.descent() + words.ascent()) / -2f;
+        canvas.drawTextOnPath(FIND, band, gap, drop, words);
+        canvas.drawTextOnPath(CHECK, band, length - gap - words.measureText(CHECK), drop, words);
+        float y = y(LOWER_ARC_END_Y - UPPER_ARC_OFFSET, top, scale);
+        canvas.save(); canvas.rotate(arcTangentDegrees(0f), x(ARC_START_X, left, scale), y);
+        drawIcon(canvas, R.drawable.ic_search, x(ARC_START_X, left, scale), y, icon, look.ink);
+        canvas.restore(); canvas.save(); canvas.rotate(arcTangentDegrees(1f), x(ARC_END_X, left, scale), y);
+        drawIcon(canvas, R.drawable.ic_alert, x(ARC_END_X, left, scale), y, icon, look.ink);
+        canvas.restore();
+        String shown = displayedContextLabel();
+        Paint step = words(ready ? look.onAccent : look.ink, 14f, shown, 36f * scale * 0.62f, length * (STEP_TO - STEP_FROM));
+        step.setTypeface(Typeface.DEFAULT_BOLD);
+        canvas.drawTextOnPath(shown, band, Math.max(0f, (length - step.measureText(shown)) / 2f), (step.descent() + step.ascent()) / -2f, step);
+    }
+
+    /** Broken at the space that leaves both halves about as long. */
+    static String[] inTwo(String words) {
+        int best = -1;
+        for (int at = words.indexOf(' '); at > 0; at = words.indexOf(' ', at + 1)) if (best < 0 || Math.abs(2 * at - words.length()) < Math.abs(2 * best - words.length())) best = at;
+        return best < 0 ? new String[]{words, ""} : new String[]{words.substring(0, best), words.substring(best + 1)};
+    }
+
+    private void drawFlat(Canvas canvas) {
+        int high = getHeight(), step = context.getWidth();
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(look.panel);
+        canvas.drawRoundRect(new RectF(0, 0, getWidth(), high), look.dp(Look.CARD), look.dp(Look.CARD), paint);
+        paint.setColor(ready ? look.accent : look.control);
+        canvas.drawRoundRect(new RectF(look.dp(6), look.dp(6), step - look.dp(2), high - look.dp(6)), look.dp(Look.CONTROL), look.dp(Look.CONTROL), paint);
+        String shown = displayedContextLabel();
+        String[] lines = {shown};
+        Paint words = words(ready ? look.onAccent : look.ink, 13f, shown, high * 0.4f, step - look.dp(20));
+        if (words.getTextSize() < 11f * getResources().getDisplayMetrics().scaledDensity && shown.indexOf(' ') > 0) {
+            // Two lines that can be read rather than one that cannot.
+            lines = inTwo(shown);
+            String longer = lines[0].length() > lines[1].length() ? lines[0] : lines[1];
+            words = words(ready ? look.onAccent : look.ink, 12f, longer, high * 0.27f, step - look.dp(16));
+        }
+        words.setTypeface(Typeface.DEFAULT_BOLD);
+        words.setTextAlign(Paint.Align.CENTER);
+        float line = words.descent() - words.ascent(), y = high / 2f - line * lines.length / 2f - words.ascent();
+        for (String each : lines) { canvas.drawText(each, (look.dp(6) + step - look.dp(2)) / 2f, y, words); y += line; }
+        for (int i = 0; i < destinations.length; i++)
+            drawDestination(canvas, i, destinations[i].getLeft() + destinations[i].getWidth() / 2f, high / 2f, high, destinations[i].getWidth());
+    }
+
+    /** An icon with its word, both in the accent on a ground of their own where the person is, or where the finger is. */
+    private void drawDestination(Canvas canvas, int index, float cx, float cy, float high, float wide) {
+        boolean on = index == (previewIndex >= 0 ? previewIndex : selectedIndex);
+        int color = on ? look.accent : look.ink;
+        float icon = Math.min(look.dp(20), high * 0.42f);
+        Paint words = words(color, Look.SMALLEST_TEXT, DESTINATION_LABELS[index], high * 0.27f, wide - look.dp(4));
+        words.setTextAlign(Paint.Align.CENTER);
+        float letters = words.descent() - words.ascent(), top = cy - (icon + letters) / 2f;
+        drawIcon(canvas, DESTINATION_ICONS[index], cx, top + icon / 2f, icon, color);
+        canvas.drawText(DESTINATION_LABELS[index], cx, top + icon - words.ascent(), words);
+    }
+
+    private void drawIcon(Canvas canvas, int which, float cx, float cy, float size, int color) {
+        android.graphics.drawable.Drawable icon = look.icon(which, color);
+        int half = Math.round(size / 2f);
+        icon.setBounds(Math.round(cx) - half, Math.round(cy) - half, Math.round(cx) + half, Math.round(cy) + half);
+        icon.draw(canvas);
+    }
+
+    private Paint rail(int color, float width) {
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(color);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(width);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        return paint;
+    }
+
+    private Paint words(int color, float size, String shown, float mostHigh, float mostWide) {
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(color);
+        paint.setTextSize(100f);
+        paint.setTextSize(labelSize(size * getResources().getDisplayMetrics().scaledDensity, paint.measureText(shown) / 100f * 1.06f, mostHigh, mostWide));
+        return paint;
     }
 
     @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        boolean flat = flat();
+        int beside = flat ? GONE : VISIBLE;
+        if (search.getVisibility() != beside) { search.setVisibility(beside); alerts.setVisibility(beside); }
+        if (flat) {
+            int place = Math.min(look.dp(58), (getWidth() - look.dp(68)) / destinations.length), start = getWidth() - place * destinations.length - look.dp(4);
+            context.layout(0, 0, start, getHeight());
+            for (int i = 0; i < destinations.length; i++) destinations[i].layout(start + place * i, 0, start + place * (i + 1), getHeight());
+            return;
+        }
         float scale = stageScale(getWidth());
         float stageLeft = stageLeft();
         float stageTop = stageTop(scale);
@@ -152,94 +260,13 @@ public final class ArcNavigationBar extends FrameLayout {
                 y(LOWER_ARC_END_Y - UPPER_ARC_OFFSET, stageTop, scale));
         layoutTarget(alerts, x(ARC_END_X, stageLeft, scale),
                 y(LOWER_ARC_END_Y - UPPER_ARC_OFFSET, stageTop, scale));
-        context.layout(Math.round(x(82.52f, stageLeft, scale)), 0,
-                Math.round(x(317.48f, stageLeft, scale)), Math.round(y(74f, stageTop, scale)));
+        context.layout(Math.round(x(114f, stageLeft, scale)), 0,
+                Math.round(x(286f, stageLeft, scale)), Math.round(y(70f, stageTop, scale)));
         for (int i = 0; i < destinations.length; i++) {
             layoutTarget(destinations[i], x(DESTINATIONS[i][0], stageLeft, scale),
                     y(DESTINATIONS[i][1], stageTop, scale));
-            destinations[i].setRotation(0f); // visual rotation is canvas-only
         }
     }
-
-    private TextView circular(String glyph, String description) {
-        TextView view = text(glyph, 18, Color.rgb(43, 43, 40), description);
-        view.setGravity(Gravity.CENTER);
-        view.setTextColor(Color.TRANSPARENT);
-        view.setBackground(null);
-        return view;
-    }
-
-    private TextView text(String value, float size, int color, String description) {
-        TextView view = new TextView(getContext());
-        view.setText(value); view.setTextSize(size); view.setTextColor(color);
-        view.setContentDescription(description); view.setFontFeatureSettings("kern");
-        return view;
-    }
-
-    private Paint paint(int color) {
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG); paint.setColor(color); return paint;
-    }
-
-    /**
-     * Canvas-drawn navigation marks avoid missing or substituted Unicode glyphs
-     * on OEM font stacks. The invisible child views above them retain actual
-     * Android focus, semantics and hit targets.
-     */
-    private void drawNavigationChrome(Canvas canvas, float stageLeft, float stageTop, float scale) {
-        float leftCx = x(ARC_START_X, stageLeft, scale);
-        float rightCx = x(ARC_END_X, stageLeft, scale);
-        float sideCy = y(LOWER_ARC_END_Y - UPPER_ARC_OFFSET, stageTop, scale);
-        float radius = 22f * scale;
-        fill(upper);
-        canvas.drawCircle(leftCx, sideCy, radius, upper);
-        canvas.drawCircle(rightCx, sideCy, radius, upper);
-        stroke(ink, dp(1.6f));
-        canvas.save(); canvas.rotate(arcTangentDegrees(0f), leftCx, sideCy);
-        canvas.drawCircle(leftCx - dp(2), sideCy - dp(2), dp(5), ink);
-        canvas.drawLine(leftCx + dp(2), sideCy + dp(2), leftCx + dp(7), sideCy + dp(7), ink);
-        canvas.restore();
-        fill(ink);
-        ink.setTextAlign(Paint.Align.CENTER); ink.setTextSize(dp(17)); ink.setTypeface(Typeface.DEFAULT_BOLD);
-        canvas.save(); canvas.rotate(arcTangentDegrees(1f), rightCx, sideCy);
-        canvas.drawText("!", rightCx, sideCy + dp(6), ink); canvas.restore();
-
-        Path upperPath = upperPath(stageLeft, stageTop, scale);
-        Paint labelPaint = new Paint(ink); fill(labelPaint); labelPaint.setTextSize(dp(13));
-        labelPaint.setTypeface(Typeface.DEFAULT_BOLD); labelPaint.setTextAlign(Paint.Align.LEFT);
-        PathMeasure measure = new PathMeasure(upperPath, false);
-        String shownLabel = displayedContextLabel();
-        canvas.drawTextOnPath(shownLabel, upperPath,
-                Math.max(0f, (measure.getLength() - labelPaint.measureText(shownLabel)) / 2f), dp(5), labelPaint);
-        float actionX = 344f;
-        drawEndActionIcon(canvas, x(actionX, stageLeft, scale),
-                y(upperArcY((actionX - ARC_START_X) / (ARC_END_X - ARC_START_X)), stageTop, scale));
-
-        int control = dp(32);
-        for (int i = 0; i < DESTINATIONS.length; i++) {
-            float cx = x(DESTINATIONS[i][0], stageLeft, scale);
-            float cy = y(DESTINATIONS[i][1], stageTop, scale);
-            canvas.save();
-            canvas.rotate(DESTINATIONS[i][2], cx, cy);
-            if (i == (previewIndex >= 0 ? previewIndex : selectedIndex)) {
-                canvas.drawRoundRect(new RectF(cx - control / 2f, cy - control / 2f,
-                        cx + control / 2f, cy + control / 2f), dp(18), dp(18), selected);
-            }
-            drawDestinationSymbol(canvas, i, cx, cy, i == selectedIndex ? Color.WHITE : Color.rgb(211, 214, 211));
-            canvas.restore();
-        }
-    }
-
-    private void drawEndActionIcon(Canvas canvas, float cx, float cy) {
-        Paint mark = new Paint(ink); stroke(mark, dp(1.4f));
-        float t = (344f - ARC_START_X) / (ARC_END_X - ARC_START_X);
-        canvas.save(); canvas.rotate(arcTangentDegrees(t), cx, cy);
-        canvas.drawLine(cx - dp(4), cy + dp(4), cx + dp(4), cy - dp(4), mark);
-        canvas.drawLine(cx, cy - dp(4), cx + dp(4), cy - dp(4), mark);
-        canvas.drawLine(cx + dp(4), cy - dp(4), cx + dp(4), cy, mark);
-        canvas.restore();
-    }
-
-    private int selectedIndex;
 
     private boolean onDestinationTouch(int index, MotionEvent event) {
         switch (event.getActionMasked()) {
@@ -282,6 +309,11 @@ public final class ArcNavigationBar extends FrameLayout {
         invalidate();
     }
 
+    /** The wanted size, or less where the band is too low or the words are too long for it. */
+    static float labelSize(float wanted, float widthPerSize, float mostHigh, float mostWide) {
+        return Math.max(1f, Math.min(Math.min(wanted, mostHigh), widthPerSize <= 0f ? wanted : mostWide / widthPerSize));
+    }
+
     String displayedContextLabel() {
         return previewIndex >= 0 ? DESTINATION_LABELS[previewIndex] : contextLabel;
     }
@@ -291,18 +323,15 @@ public final class ArcNavigationBar extends FrameLayout {
         getLocationOnScreen(location);
         float localX = rawX - location[0];
         float localY = rawY - location[1];
-        float scale = stageScale(getWidth());
-        float left = stageLeft();
-        float top = stageTop(scale);
         int nearest = -1;
         float bestDistance = Float.MAX_VALUE;
-        for (int i = 0; i < DESTINATIONS.length; i++) {
-            float dx = localX - x(DESTINATIONS[i][0], left, scale);
-            float dy = localY - y(DESTINATIONS[i][1], top, scale);
+        for (int i = 0; i < destinations.length; i++) {
+            float dx = localX - (destinations[i].getLeft() + destinations[i].getWidth() / 2f);
+            float dy = localY - (destinations[i].getTop() + destinations[i].getHeight() / 2f);
             float distance = dx * dx + dy * dy;
             if (distance < bestDistance) { bestDistance = distance; nearest = i; }
         }
-        float maximum = dp(46);
+        float maximum = look.dp(46);
         return bestDistance <= maximum * maximum ? nearest : -1;
     }
 
@@ -323,40 +352,8 @@ public final class ArcNavigationBar extends FrameLayout {
         return (float) Math.toDegrees(Math.atan2(dy, dx));
     }
 
-    private void drawDestinationSymbol(Canvas canvas, int index, float cx, float cy, int color) {
-        Paint symbol = paint(color); stroke(symbol, dp(1.5f));
-        switch (index) {
-            case 0: {
-                Path home = new Path();
-                home.moveTo(cx - dp(8), cy - dp(1)); home.lineTo(cx, cy - dp(7));
-                home.lineTo(cx + dp(8), cy - dp(1)); home.lineTo(cx + dp(6), cy - dp(1));
-                home.lineTo(cx + dp(6), cy + dp(7)); home.lineTo(cx - dp(6), cy + dp(7));
-                home.lineTo(cx - dp(6), cy - dp(1)); home.close(); canvas.drawPath(home, symbol); break;
-            }
-            case 1:
-                canvas.drawLine(cx - dp(6), cy - dp(8), cx - dp(4), cy + dp(8), symbol);
-                canvas.drawLine(cx, cy - dp(8), cx + dp(2), cy + dp(8), symbol);
-                canvas.drawLine(cx + dp(6), cy - dp(8), cx + dp(8), cy + dp(8), symbol); break;
-            case 2: {
-                Path cube = new Path();
-                cube.moveTo(cx, cy - dp(8)); cube.lineTo(cx + dp(7), cy - dp(4)); cube.lineTo(cx + dp(7), cy + dp(4));
-                cube.lineTo(cx, cy + dp(8)); cube.lineTo(cx - dp(7), cy + dp(4)); cube.lineTo(cx - dp(7), cy - dp(4)); cube.close();
-                canvas.drawPath(cube, symbol); canvas.drawLine(cx, cy, cx, cy + dp(8), symbol); break;
-            }
-            case 3:
-                canvas.drawCircle(cx, cy, dp(7), symbol); canvas.drawLine(cx, cy, cx, cy - dp(5), symbol);
-                canvas.drawLine(cx, cy, cx + dp(4), cy + dp(3), symbol); break;
-            default:
-                fill(symbol); canvas.drawCircle(cx - dp(6), cy, dp(1.6f), symbol);
-                canvas.drawCircle(cx, cy, dp(1.6f), symbol); canvas.drawCircle(cx + dp(6), cy, dp(1.6f), symbol); break;
-        }
-    }
-
-    private void stroke(Paint paint, float width) { paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(width); }
-    private void fill(Paint paint) { paint.setStyle(Paint.Style.FILL); }
-
     private float stageScale(int width) {
-        float widthScale = (width - dp(SAFE_SIDE_INSET * 2f)) / STAGE_WIDTH;
+        float widthScale = (width - look.dp(SAFE_SIDE_INSET * 2f)) / STAGE_WIDTH;
         float heightScale = getHeight() / STAGE_HEIGHT;
         return Math.max(0.1f, Math.min(widthScale, heightScale));
     }
@@ -364,12 +361,18 @@ public final class ArcNavigationBar extends FrameLayout {
     private float stageTop(float scale) { return Math.max(0f, (getHeight() - STAGE_HEIGHT * scale) / 2f); }
     private float x(float token, float left, float scale) { return left + token * scale; }
     private float y(float token, float top, float scale) { return top + token * scale; }
-    private Path lowerPath(float left, float top, float scale) {
-        return arcPath(left, top, scale, 0f);
+    /** The middle of the upper band, as a curve of its own. */
+    private Path stepPath(float left, float top, float scale) {
+        float a = STEP_FROM, b = STEP_TO;
+        Path path = new Path();
+        path.moveTo(x(arcX(a), left, scale), y(upperArcY(a), top, scale));
+        // The control point of a piece of a curve of this kind is the curve's own mixture of both ends.
+        float cx = (1 - a) * (1 - b) * ARC_START_X + (a * (1 - b) + b * (1 - a)) * ARC_CONTROL_X + a * b * ARC_END_X;
+        float cy = (1 - a) * (1 - b) * LOWER_ARC_END_Y + (a * (1 - b) + b * (1 - a)) * LOWER_ARC_CONTROL_Y + a * b * LOWER_ARC_END_Y - UPPER_ARC_OFFSET;
+        path.quadTo(x(cx, left, scale), y(cy, top, scale), x(arcX(b), left, scale), y(upperArcY(b), top, scale));
+        return path;
     }
-    private Path upperPath(float left, float top, float scale) {
-        return arcPath(left, top, scale, UPPER_ARC_OFFSET);
-    }
+    static float arcX(float t) { return (1 - t) * (1 - t) * ARC_START_X + 2 * t * (1 - t) * ARC_CONTROL_X + t * t * ARC_END_X; }
     private Path arcPath(float left, float top, float scale, float verticalOffset) {
         Path path = new Path();
         path.moveTo(x(ARC_START_X, left, scale), y(LOWER_ARC_END_Y - verticalOffset, top, scale));
@@ -378,10 +381,9 @@ public final class ArcNavigationBar extends FrameLayout {
         return path;
     }
     private void layoutTarget(View target, float cx, float cy) {
-        int hit = dp(44);
+        int hit = look.dp(Look.TOUCH);
         int left = Math.max(0, Math.min(getWidth() - hit, Math.round(cx - hit / 2f)));
         int top = Math.max(0, Math.min(getHeight() - hit, Math.round(cy - hit / 2f)));
         target.layout(left, top, left + hit, top + hit);
     }
-    private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 }

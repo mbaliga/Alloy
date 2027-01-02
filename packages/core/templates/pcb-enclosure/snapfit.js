@@ -58,7 +58,7 @@ function ceilingAt(s, v, inset) { for (let y = s.yt; y > s.yb; y -= 0.02) if (in
 export function snapPlan(pcb, enc, st, ref) {
   const sp = enc.snap || {}, w = enc.wall, notes = [];
   const board = boardOf(pcb);
-  if (!board) throw new Error('snap-fit: the pcb has no board (a component with role "board"); tag the board first');
+  if (!board) throw new Error('the two halves are made round the board, and there is none among the parts. Undo to bring it back, or say "one-piece case"');
   const bb = board.box, yp = bb[3];
   const limit = Number.isFinite(sp.limit) && sp.limit > 0 ? sp.limit : null;
   const t = Number.isFinite(sp.t) ? sp.t : SNAP.t, y = Number.isFinite(sp.undercut) ? sp.undercut : SNAP.undercut, u = y + SNAP.c;
@@ -94,14 +94,15 @@ export function snapPlan(pcb, enc, st, ref) {
         const fl = inner.map((s) => Math.max(floorAt(s, vb - t) ?? Infinity, floorAt(s, vb) ?? Infinity));
         const yFloor = Math.max(...fl);
         if (!Number.isFinite(yFloor) || vb - t - y - 0.2 < 0.5) { notes.push(`no room for the ${name} snap: the section is too narrow there`); continue; }
+        const beside = Math.max(...inner.map((s) => floorAt(s, vb + SNAP.c) ?? Infinity)), foot = Number.isFinite(beside) && beside > yFloor + 0.1 ? beside : yFloor; // a large corner radius fills the gap next to the beam further up: the beam is only free above that
         const yLedgeMin = lipTop + 0.2;
-        const yc = r2(Math.max(yFloor + Lwant, yLedgeMin + SNAP.ledgeH + SNAP.gy)); // the hook's flat underside
-        const L = Number.isFinite(sp.L) ? sp.L : r2(yc - yFloor), yRoot = r2(yc - L);
+        const yc = r2(Math.max(foot + Lwant, yLedgeMin + SNAP.ledgeH + SNAP.gy)); // the hook's flat underside
+        const L = Number.isFinite(sp.L) ? sp.L : r2(yc - foot), yRoot = r2(yc - L);
         const yHook = r2(yc + SNAP.hf + u), yl1 = r2(yc - SNAP.gy), yl0 = r2(yl1 - SNAP.ledgeH);
         // room over the hook: its ramp tip and its outer corner stay `top` under the lid's inner surface (raise the top when they do not)
         for (const s of inner) for (const [py, pv] of [[yHook, vb], [yc + SNAP.hf, vb + u]]) {
-          const c = ceilingAt(s, pv, SNAP.top);
-          need.dyTop = Math.max(need.dyTop, c == null ? py - s.yt + SNAP.top + 1 : py - c);
+          const c = ceilingAt(s, pv, SNAP.top) ?? Math.min(s.yt - SNAP.top - 1, ceilingAt(s, pv, 0.15) ?? Infinity); // the hook's outer corner runs nearer to the side wall than `top`: there the rounding of the lid is what it must clear
+          need.dyTop = Math.max(need.dyTop, py - c);
         }
         // an opening (a connector's cut-out) where the snap stands takes the snap out
         const zr = [vb - t - y - 0.2, viOut + w].map((v) => zc + sgn * v), zlo = Math.min(...zr), zhi = Math.max(...zr);

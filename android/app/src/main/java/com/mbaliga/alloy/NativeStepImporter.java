@@ -28,7 +28,7 @@ final class NativeStepImporter {
                                                  Slicer.Config config,
                                                  String displayName) throws IOException {
         if (!BuildConfig.NATIVE_ENGINE_ENABLED)
-            throw new IOException("STEP import needs the native OCCT runtime");
+            throw new IOException(ModelFormats.NO_STEP);
         if (appFilesDir == null || source == null || source.file == null)
             throw new IOException("STEP import inputs are missing");
         if (!".step".equals(source.extension))
@@ -45,7 +45,7 @@ final class NativeStepImporter {
         try {
             NativeSlicerEngine.writeConfig(config, configFile);
             try {
-                modelPtr = Native.model_read_from_file(source.file.getCanonicalPath(), safeBaseName(displayName), 0);
+                modelPtr = Native.model_read_from_file(source.file.getCanonicalPath(), baseName(displayName), 0);
                 if (modelPtr == 0L) throw new IOException("OCCT returned an empty STEP model");
                 Native.model_export_3mf(modelPtr, configFile.getCanonicalPath(), outputFile.getCanonicalPath());
             } catch (Slic3rRuntimeError error) {
@@ -54,7 +54,7 @@ final class NativeStepImporter {
             if (PrinterTransport.isSymbolicLink(outputFile) || !outputFile.isFile())
                 throw new IOException("OCCT produced no 3MF model");
             if (outputFile.length() <= 0L || outputFile.length() > MAX_OUTPUT_BYTES)
-                throw new IOException("Converted 3MF exceeds the 64 MB offline cache limit");
+                throw new IOException("Converted 3MF exceeds the 100 MB offline cache limit");
             ModelStore.Materialized converted = ModelStore.materializeGenerated(appFilesDir, readBounded(outputFile));
             // The native loader can legally return a model container even when
             // a malformed/unsupported STEP shape produced no facets. Reject
@@ -110,14 +110,11 @@ final class NativeStepImporter {
         return bytes.toByteArray();
     }
 
-    private static String safeBaseName(String name) {
-        String value = name == null ? "step-model" : name.trim();
-        if (value.length() == 0) value = "step-model";
-        int slash = Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\'));
-        if (slash >= 0) value = value.substring(slash + 1);
-        value = value.replaceAll("[^A-Za-z0-9_.-]", "_");
-        if (value.length() > 120) value = value.substring(0, 120);
-        return value.length() == 0 ? "step-model" : value;
+    /** What the parts of the model are called after. The native side reads text of two bytes a letter, so rarer ones become a space. */
+    private static String baseName(String name) {
+        String value = name == null ? "" : name;
+        value = value.substring(Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\')) + 1);
+        return FileNames.forPart(value.replaceAll("[^\\u0000-\\uffff]", " "), "step-model");
     }
 
     private static String message(Throwable error) {

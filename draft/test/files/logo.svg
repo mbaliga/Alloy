@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="60mm" viewBox="0 0 120 60">
+  <polygon id="star" points="25,5 36.756,41.180 5.979,18.820 44.021,18.820 13.244,41.180" fill="#c8102e"/>
+  <path id="seal" d="M50 10h20v20h-20z M60 20h20v20h-20z" fill="#1f4e79"/>
+  <path id="ring" fill-rule="evenodd" d="M85 25a15 15 0 1 0 30 0a15 15 0 1 0 -30 0z M93 25a7 7 0 1 0 14 0a7 7 0 1 0 -14 0z" fill="#333"/>
+  <text id="name" x="60" y="55" font-family="Arial" font-size="6" text-anchor="middle">Café München</text>
+</svg>

@@ -3,14 +3,12 @@
 import QtQuick 2.12
 import QtQuick.Controls 2.12
 
-Pane {
+Label {
     objectName: "honestyBanner"
-    padding: 8
-    background: Rectangle { color: parent.palette.alternateBase; border.color: parent.palette.mid }
-    contentItem: Label {
-        wrapMode: Text.WordWrap
-        font.pixelSize: 12
-        text: backend.notice
-        Accessible.name: qsTr("Notice: preparation and inspection only")
-    }
+    Look { id: look }
+    wrapMode: Text.WordWrap
+    font.pixelSize: look.small
+    opacity: 0.8
+    text: backend.notice
+    Accessible.name: qsTr("Notice: %1").arg(text)
 }

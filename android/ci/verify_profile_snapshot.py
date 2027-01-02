@@ -91,6 +91,8 @@ KINDS = {"machine": "machine", "process": "process", "filament": "filament"}
 # These are the source-backed compatibility settings that are projected into
 # SliceBeam's Prusa vocabulary. G-code templates and typed fields remain
 # Alloy-owned and are therefore not included here.
+# A preset that has no such area gives an empty list, and then the asset leaves the field out.
+LEFT_OUT_WHEN_EMPTY = {"bed_exclude_area"}
 NATIVE_PROJECTIONS = {
     "printer_variant": ("machine", "printer_variant"),
     "deretract_speed": ("machine", "deretraction_speed"),
@@ -127,6 +129,7 @@ NATIVE_PROJECTIONS = {
     "machine_min_extruding_rate": ("machine", "machine_min_extruding_rate"),
     "machine_min_travel_rate": ("machine", "machine_min_travel_rate"),
     "printer_model": ("machine", "printer_model"),
+    "bed_exclude_area": ("machine", "bed_exclude_area"),
     "retract_lift_above": ("machine", "retract_lift_above"),
     "retract_lift_below": ("machine", "retract_lift_below"),
     "bridge_speed": ("process", "bridge_speed"),
@@ -224,6 +227,13 @@ NATIVE_PROJECTIONS = {
     "brim_separation": ("process", "brim_object_gap"),
     "complete_objects": ("process", "print_sequence"),
 }
+# A filament preset has a temperature for every build plate, where 0 stands for a plate the filament is not made for. A plate that
+# no pinned preset mentions, as the textured cool plate, is printed below and not projected.
+PLATE_TEMPERATURES = ("cool_plate_temp", "eng_plate_temp", "hot_plate_temp", "textured_plate_temp", "supertack_plate_temp")
+PLATE_KEYS = tuple(plate + layer for plate in PLATE_TEMPERATURES for layer in ("", "_initial_layer"))
+NATIVE_PROJECTIONS.update({key: ("filament", key) for key in PLATE_KEYS})
+# A recipe whose plate temperatures have not been read from the source yet stands here, by its id. None does now.
+PLATES_NOT_READ: set[str] = set()
 
 NATIVE_VALUE_ALIASES = {
     ("process", "enable_arc_fitting"): {"1": "emit_center", "0": "disabled"},
@@ -269,7 +279,7 @@ MOTION_NATIVE_PROJECTIONS = {
         "retract_layer_change", "retract_before_wipe", "deretract_speed",
     },
     "bambu.p1s.0.4.pla-basic": {
-        "printer_model", "printer_variant",
+        "printer_model", "printer_variant", "bed_exclude_area",
         "machine_max_acceleration_e", "machine_max_acceleration_extruding",
         "machine_max_acceleration_retracting", "machine_max_acceleration_x",
         "machine_max_acceleration_y", "machine_max_acceleration_z",
@@ -433,9 +443,11 @@ def verify_native_projection(asset: dict, resolved: dict[str, dict], require_com
         # A1 and P1S have a deliberately narrow planning projection. Verify
         # every emitted scalar without pretending their absent native fields
         # were resolved or that they have passed the A1 Mini native gate.
-        targets = {target: NATIVE_PROJECTIONS[target] for target in native}
+        targets = {target: NATIVE_PROJECTIONS[target] for target in {**dict.fromkeys(native), **dict.fromkeys(sorted(LEFT_OUT_WHEN_EMPTY))}}
     checks: list[dict[str, str]] = []
     for target, (kind, source_key) in targets.items():
+        if target in LEFT_OUT_WHEN_EMPTY and target not in native and not resolved[kind].get(source_key):
+            continue
         expected = native_string(resolved[kind], source_key)
         expected = normalize_native_projection(target, kind, source_key, expected, resolved)
         expected = NATIVE_VALUE_ALIASES.get((kind, source_key), {}).get(expected, expected)
@@ -494,6 +506,11 @@ def close(actual: object, expected: object, label: str) -> None:
         return
     if not math.isclose(float(actual), float(expected), rel_tol=0.0, abs_tol=0.0001):
         raise ValueError(f"{label}: asset={actual!r}, source={expected!r}")
+
+
+def missing_plates(profile_id: str, filament: dict, checked: set[str]) -> list[str]:
+    """Plate temperatures that the source gives and the asset leaves out."""
+    return [] if profile_id in PLATES_NOT_READ else sorted(key for key in PLATE_KEYS if key in filament and key not in checked)
 
 
 def verify(repo: Path, profile_path: Path) -> dict:
@@ -567,6 +584,9 @@ def verify(repo: Path, profile_path: Path) -> dict:
         asset, resolved, require_complete=profile_id == "bambu.a1-mini.0.4.pla-basic",
         repo=repo, revision=revision)
     checked_native_targets = {item["target"] for item in native_checks}
+    unnamed = missing_plates(profile_id, filament, checked_native_targets)
+    if unnamed:
+        raise ValueError("native_settings is missing plate temperatures the source has: " + ", ".join(unnamed))
     missing_motion = sorted(MOTION_NATIVE_PROJECTIONS.get(profile_id, set()) - checked_native_targets)
     if missing_motion:
         raise ValueError("native_settings is missing source-backed motion fields: " + ", ".join(missing_motion))
@@ -580,6 +600,12 @@ def verify(repo: Path, profile_path: Path) -> dict:
         "native_projection": native_checks,
         "blobs": blob_checks,
     }
+
+
+def plate_temperatures(repo: Path, profile_id: str) -> dict[str, object]:
+    """What the pinned filament preset gives for each build plate, first layer beside the rest."""
+    filament = resolve(SELECTIONS[profile_id]["filament"], load_profiles(repo, "filament"))
+    return {key: value(filament, key) for plate in (*PLATE_TEMPERATURES, "textured_cool_plate_temp") for key in (plate, plate + "_initial_layer") if filament.get(key)}
 
 
 def main() -> None:
@@ -597,6 +623,7 @@ def main() -> None:
         f"{report['native_projected_field_count']} native projected {report['profile_id']} fields and "
         f"{report['blob_count']} provenance blobs at {report['revision']}"
     )
+    print("plate temperatures at the source:", json.dumps(plate_temperatures(args.profile_checkout, json.loads(args.profile.read_text(encoding="utf-8"))["id"]), sort_keys=True))
 
 
 if __name__ == "__main__":

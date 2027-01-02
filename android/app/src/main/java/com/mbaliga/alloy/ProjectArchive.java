@@ -29,14 +29,16 @@ import java.util.zip.ZipOutputStream;
  */
 public final class ProjectArchive {
     public static final String MIME_TYPE = "application/zip";
-    private static final String MANIFEST = "alloy/project.json";
+    static final String MANIFEST = "alloy/project.json";
     private static final String THUMBNAIL = "alloy/thumbnail.png";
     private static final int VERSION = 3;
-    private static final int MAX_ENTRIES = 640;
-    private static final int MAX_MODEL_FILES = PlateStore.MAX_PLATES * 32 * 2;
+    private static final int MAX_ENTRIES = PlateStore.MAX_PLATES * PlateStore.MAX_MODELS * 2 + 128;
+    private static final int MAX_MODEL_FILES = PlateStore.MAX_PLATES * PlateStore.MAX_MODELS * 2;
     private static final long MAX_ARCHIVE_BYTES = 256L * 1024L * 1024L;
-    private static final long MAX_MODEL_BYTES = 64L * 1024L * 1024L;
+    private static final long MAX_MODEL_BYTES = ModelStore.MAX_MODEL_BYTES;
     private static final long MAX_TOTAL_MODEL_BYTES = 256L * 1024L * 1024L;
+    /** What the models of one project may take, so that the file stays under its own limit even when nothing in it gets smaller. */
+    private static final long ROOM_FOR_MODELS = MAX_ARCHIVE_BYTES - 2L * 1024L * 1024L;
     private static final int MAX_STORED_PROJECTS = 8;
     private static final long MAX_STORED_PROJECT_BYTES = 512L * 1024L * 1024L;
     private static final int MAX_MANIFEST_BYTES = 256 * 1024;
@@ -69,24 +71,45 @@ public final class ProjectArchive {
         write(output, activePlateIndex, plates, config, provider, inventorySnapshot, thumbnailPng, null);
     }
 
-    /** Write a portable project including its bounded modeling edit timelines. */
-    public static void write(OutputStream output, int activePlateIndex,
+    /**
+     * Write a portable project including its bounded modeling edit timelines. A project over the limits for reading would save and then
+     * never open again, so the oldest undo steps stay behind until it fits; returns how many did.
+     */
+    public static int write(OutputStream output, int activePlateIndex,
                              ArrayList<PlateStore.Plate> plates, Slicer.Config config,
                              SourceProvider provider, JSONArray inventorySnapshot,
                              byte[] thumbnailPng,
                              ArrayList<ModelHistoryStore.Timeline> history) throws IOException {
+        return write(output, activePlateIndex, plates, config, provider, inventorySnapshot, thumbnailPng, history, null);
+    }
+
+    /** As above, with the printer profile the recipe belongs to: the recipe alone does not hold all of it. */
+    public static int write(OutputStream output, int activePlateIndex,
+                             ArrayList<PlateStore.Plate> plates, Slicer.Config config,
+                             SourceProvider provider, JSONArray inventorySnapshot,
+                             byte[] thumbnailPng,
+                             ArrayList<ModelHistoryStore.Timeline> history,
+                             ProfileCatalog.Profile profile) throws IOException {
+        if (config == null) throw new IllegalArgumentException("project archive inputs are invalid");
+        return write(output, activePlateIndex, plates, new PlateRecipes(new PlateRecipes.Recipe(config, profile)), provider, inventorySnapshot, thumbnailPng, history);
+    }
+
+    /** As above, with a recipe for each plate. The one of the open plate also stands where earlier versions look for the recipe of all. */
+    static int write(OutputStream output, int activePlateIndex,
+                     ArrayList<PlateStore.Plate> plates, PlateRecipes recipes,
+                     SourceProvider provider, JSONArray inventorySnapshot,
+                     byte[] thumbnailPng,
+                     ArrayList<ModelHistoryStore.Timeline> history) throws IOException {
         if (output == null || plates == null || plates.isEmpty() || plates.size() > PlateStore.MAX_PLATES
-                || config == null || provider == null || activePlateIndex < 0 || activePlateIndex >= PlateStore.MAX_PLATES)
+                || recipes == null || provider == null || activePlateIndex < 0 || activePlateIndex >= PlateStore.MAX_PLATES)
             throw new IllegalArgumentException("project archive inputs are invalid");
         if (inventorySnapshot != null) InventoryStore.validateSnapshot(inventorySnapshot);
         if (thumbnailPng != null && (!isPng(thumbnailPng) || thumbnailPng.length > MAX_THUMBNAIL_BYTES))
             throw new IllegalArgumentException("project thumbnail is invalid");
 
-        HashMap<String, ModelFile> filesByUri = new HashMap<>();
-        ArrayList<ModelFile> files = new ArrayList<>();
-        for (PlateStore.Plate plate : plates) {
-            indexModelFiles(plate, filesByUri, files);
-        }
+        HashSet<Integer> plateIndexes = new HashSet<>();
+        for (PlateStore.Plate plate : plates) if (plate != null) plateIndexes.add(plate.index);
+        ArrayList<ModelHistoryStore.Timeline> kept = new ArrayList<>();
         if (history != null) {
             if (history.size() > PlateStore.MAX_PLATES)
                 throw new IllegalArgumentException("project history has too many plate timelines");
@@ -102,8 +125,40 @@ public final class ProjectArchive {
                             || entry.at <= 0L || entry.label == null || entry.label.trim().length() == 0
                             || entry.label.length() > 120)
                         throw new IllegalArgumentException("project history entry is invalid");
-                    indexModelFiles(entry.plate, filesByUri, files);
                 }
+                if (plateIndexes.contains(timeline.plateIndex)) kept.add(timeline);
+            }
+        }
+
+        HashMap<String, ModelFile> filesByUri = new HashMap<>();
+        ArrayList<ModelFile> files = new ArrayList<>();
+        int droppedSteps = 0;
+        HashMap<String, Long> sizes = new HashMap<>();
+        while (true) {
+            filesByUri.clear();
+            files.clear();
+            for (PlateStore.Plate plate : plates) indexModelFiles(plate, filesByUri, files);
+            int steps = 0;
+            for (ModelHistoryStore.Timeline timeline : kept) {
+                steps += timeline.entries.size();
+                for (ModelHistoryStore.HistoryEntry entry : timeline.entries) {
+                    indexModelFiles(entry.plate, filesByUri, files);
+                    for (PlateStore.Plate plate : entry.made) indexModelFiles(plate, filesByUri, files);
+                }
+            }
+            int cut;
+            if (files.size() > MAX_MODEL_FILES || totalSize(files, sizes, provider) > ROOM_FOR_MODELS) cut = 1;
+            else {
+                int size = manifest(activePlateIndex, plates, filesByUri, recipes, inventorySnapshot, kept)
+                        .toString().getBytes(StandardCharsets.UTF_8).length;
+                if (size <= MAX_MANIFEST_BYTES) break;
+                cut = Math.max(1, (int) ((long) (size - MAX_MANIFEST_BYTES) * steps / size));
+            }
+            if (steps == 0)
+                throw new IOException("This project is too large to save as one file. Remove a plate or some models and try again.");
+            for (int step = 0; step < cut && !kept.isEmpty(); step++) {
+                dropOldestStep(kept);
+                droppedSteps++;
             }
         }
 
@@ -137,15 +192,73 @@ public final class ProjectArchive {
         // The manifest is written after model streams so it can bind every
         // embedded source to its exact byte count and SHA-256 digest. ZIP
         // readers do not require the manifest to be the first entry.
-        byte[] manifest = manifest(activePlateIndex, plates, filesByUri, config, inventorySnapshot, history).toString().getBytes(StandardCharsets.UTF_8);
+        byte[] manifest = manifest(activePlateIndex, plates, filesByUri, recipes, inventorySnapshot, kept).toString().getBytes(StandardCharsets.UTF_8);
+        if (manifest.length > MAX_MANIFEST_BYTES) throw new IOException("Project manifest is too large");
         put(zip, MANIFEST, manifest);
         if (thumbnailPng != null) put(zip, THUMBNAIL, thumbnailPng);
         zip.finish();
+        return droppedSteps;
     }
 
-    public static ImportedProject read(InputStream input, File destinationRoot) throws IOException {
-        if (input == null || destinationRoot == null) throw new IllegalArgumentException("project archive inputs are required");
-        if (isSymbolicLink(destinationRoot)) throw new IOException("Project storage root must not be a symbolic link");
+    /** Each file is measured once, before anything is written. */
+    private static long totalSize(ArrayList<ModelFile> files, HashMap<String, Long> sizes, SourceProvider provider) throws IOException {
+        long total = 0L;
+        for (ModelFile file : files) {
+            Long size = sizes.get(file.uri);
+            if (size == null) {
+                size = 0L;
+                byte[] buffer = new byte[32 * 1024];
+                try (InputStream input = provider.open(Uri.parse(file.uri))) {
+                    if (input == null) throw new IOException("Could not open model source " + file.name);
+                    for (int read; (read = input.read(buffer)) != -1 && size <= MAX_MODEL_BYTES; ) size += read;
+                }
+                sizes.put(file.uri, size);
+            }
+            total += size;
+        }
+        return total;
+    }
+
+    /** Undo steps go first, the oldest of all plates before any other; then redo steps from the far end; the current state goes last. */
+    private static void dropOldestStep(ArrayList<ModelHistoryStore.Timeline> timelines) {
+        int oldest = -1, longestRedo = -1;
+        for (int index = 0; index < timelines.size(); index++) {
+            ModelHistoryStore.Timeline timeline = timelines.get(index);
+            if (timeline.cursor > 0 && (oldest < 0 || timeline.entries.get(0).at < timelines.get(oldest).entries.get(0).at)) oldest = index;
+            if (timeline.entries.size() > 1 && (longestRedo < 0
+                    || timeline.entries.size() > timelines.get(longestRedo).entries.size())) longestRedo = index;
+        }
+        int chosen = oldest >= 0 ? oldest : longestRedo;
+        if (chosen < 0) { timelines.remove(timelines.size() - 1); return; }
+        ModelHistoryStore.Timeline timeline = timelines.get(chosen);
+        ArrayList<ModelHistoryStore.HistoryEntry> entries = new ArrayList<>(timeline.entries);
+        entries.remove(oldest >= 0 ? 0 : entries.size() - 1);
+        timelines.set(chosen, new ModelHistoryStore.Timeline(timeline.plateIndex, oldest >= 0 ? timeline.cursor - 1 : timeline.cursor, entries));
+    }
+
+    private static final String NOT_A_PROJECT = "This file is not an Alloy project. Those end in .alloy.zip. Models and 3MF files open under More.";
+    static final String ON_ITS_OWN = "One of these files is an Alloy project. Open it by itself, with Open a project in the menu.";
+
+    /** Whether a file is a project, by what is in it: a download can have any name. Anything that a project never holds ends the look. */
+    static boolean isProject(InputStream source) throws IOException {
+        if (!ModelBundleExtractor.isZip(source)) return false;
+        ZipInputStream zip = new ZipInputStream(new BoundedInputStream(source, MAX_ARCHIVE_BYTES), ZipNames.lenient());
+        for (ZipEntry entry; (entry = zip.getNextEntry()) != null; zip.closeEntry()) {
+            String name = entry.getName();
+            if (MANIFEST.equals(name)) return true;
+            if (!entry.isDirectory() && !validModelPath(name) && !THUMBNAIL.equals(name) && !ModelBundleExtractor.isMacCompanion(name) && !name.endsWith(".DS_Store")) return false;
+        }
+        return false;
+    }
+
+    /**
+     * Opens a project. Its models go straight into the cache every other model is kept in, under the names they keep there, so plates and undo
+     * steps have the same addresses from now on, however often a plate is shown, sliced or saved again.
+     */
+    public static ImportedProject read(InputStream input, File appFilesDir) throws IOException {
+        if (input == null || appFilesDir == null) throw new IllegalArgumentException("project archive inputs are required");
+        File destinationRoot = storedProjects(appFilesDir);
+        if (isSymbolicLink(appFilesDir) || isSymbolicLink(destinationRoot)) throw new IOException("Project storage root must not be a symbolic link");
         if (!destinationRoot.exists() && !destinationRoot.mkdirs()) throw new IOException("Could not create project storage");
         File projectDirectory = new File(destinationRoot, "project-" + UUID.randomUUID());
         if (!projectDirectory.mkdirs()) throw new IOException("Could not create project directory");
@@ -155,11 +268,13 @@ public final class ProjectArchive {
         long totalBytes = 0L;
         int entries = 0;
         BoundedInputStream boundedInput = new BoundedInputStream(input, MAX_ARCHIVE_BYTES);
-        try (ZipInputStream zip = new ZipInputStream(boundedInput)) {
+        try (ZipInputStream zip = new ZipInputStream(boundedInput, ZipNames.lenient())) {
             ZipEntry entry;
             byte[] buffer = new byte[32 * 1024];
             while ((entry = zip.getNextEntry()) != null) {
-                if (++entries > MAX_ENTRIES || entry.isDirectory()) throw new IOException("Project archive has too many entries");
+                if (++entries > MAX_ENTRIES) throw new IOException("Project archive has too many entries");
+                // A computer that unpacks a project and packs it again adds its folders, and a Mac some files of its own.
+                if (entry.isDirectory() || ModelBundleExtractor.isMacCompanion(entry.getName()) || entry.getName().endsWith(".DS_Store")) continue;
                 String path = safePath(entry.getName());
                 if (MANIFEST.equals(path)) {
                     if (manifest != null) throw new IOException("Project archive has duplicate manifest");
@@ -170,7 +285,7 @@ public final class ProjectArchive {
                     if (!isPng(thumbnail)) throw new IOException("Project thumbnail is invalid");
                 } else {
                     if (!path.startsWith("models/") || !validModelPath(path) || modelFiles.containsKey(path))
-                        throw new IOException("Project archive contains an unexpected entry");
+                        throw new IOException(NOT_A_PROJECT);
                     if (modelFiles.size() >= MAX_MODEL_FILES) throw new IOException("Project archive contains too many model files");
                     File file = new File(projectDirectory, path.substring("models/".length()));
                     MessageDigest digest = sha256();
@@ -188,20 +303,31 @@ public final class ProjectArchive {
             if (boundedInput.limitReached()) throw new IOException("Project archive compressed data exceeds the 256 MB limit");
         } catch (Exception error) {
             deleteTree(projectDirectory);
+            destinationRoot.delete();
             if (error instanceof IOException) throw (IOException) error;
             throw new IOException("Project archive could not be read", error);
         }
+        ArrayList<ModelStore.Materialized> kept = new ArrayList<>();
         try {
-            if (manifest == null) throw new IOException("Project archive manifest is missing");
+            if (manifest == null) throw new IOException(NOT_A_PROJECT);
+            for (ExtractedModel model : modelFiles.values()) model.address = ModelStore.address(appFilesDir, model.file, model.sha256);
             ImportedProject result = parseManifest(new String(manifest, StandardCharsets.UTF_8), modelFiles, thumbnail);
             if (result.plates.isEmpty()) throw new IOException("Project archive contains no plates");
+            for (ExtractedModel model : modelFiles.values()) kept.add(ModelStore.keepAt(model.address, model.file, model.sizeBytes, model.sha256));
             return result;
         } catch (Exception error) {
-            deleteTree(projectDirectory);
+            for (ModelStore.Materialized model : kept) ModelStore.takeBack(model);
             if (error instanceof IOException) throw (IOException) error;
             throw new IOException("Project archive manifest is invalid", error);
+        } finally {
+            deleteTree(projectDirectory);
+            // Goes only when nothing else is in it.
+            destinationRoot.delete();
         }
     }
+
+    /** Where a project is unpacked. Earlier versions left its models here for as long as a plate or an undo step used them. */
+    static File storedProjects(File appFilesDir) { return new File(appFilesDir, "projects"); }
 
     /**
      * Bound extracted archive copies without deleting model files that the
@@ -259,9 +385,11 @@ public final class ProjectArchive {
             String key = uri.toString();
             if (!isSupportedUri(key)) throw new IllegalArgumentException("project model URI scheme is unsupported");
             if (!filesByUri.containsKey(key)) {
-                if (files.size() >= MAX_MODEL_FILES) throw new IllegalArgumentException("project contains too many model files");
                 ModelFile file = new ModelFile("models/" + String.format(Locale.US, "%04d", files.size() + 1)
-                        + extension(plate.names.get(index)), key, normalizeName(plate.names.get(index)));
+                        + extension(uri, plate.names.get(index)), key, normalizeName(plate.names.get(index)));
+                // As long as the real ones will be, so the manifest can be measured before any model is written.
+                file.sizeBytes = MAX_MODEL_BYTES;
+                file.sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
                 filesByUri.put(key, file);
                 files.add(file);
             }
@@ -269,7 +397,7 @@ public final class ProjectArchive {
     }
 
     private static JSONObject manifest(int activePlateIndex, ArrayList<PlateStore.Plate> plates,
-                                       HashMap<String, ModelFile> filesByUri, Slicer.Config config,
+                                       HashMap<String, ModelFile> filesByUri, PlateRecipes recipes,
                                        JSONArray inventorySnapshot,
                                        ArrayList<ModelHistoryStore.Timeline> history) throws IOException {
         try {
@@ -277,10 +405,15 @@ public final class ProjectArchive {
             root.put("format", "alloy-project");
             root.put("version", VERSION);
             root.put("active_plate", activePlateIndex);
-            root.put("recipe", recipe(config));
+            PlateRecipes.Recipe open = recipes.of(activePlateIndex);
+            putRecipe(root, open);
             if (inventorySnapshot != null) root.put("inventory", inventorySnapshot);
             JSONArray encodedPlates = new JSONArray();
-            for (PlateStore.Plate plate : plates) encodedPlates.put(encodePlate(plate, filesByUri));
+            for (PlateStore.Plate plate : plates) {
+                JSONObject encoded = encodePlate(plate, filesByUri);
+                if (!recipes.of(plate.index).same(open)) putRecipe(encoded, recipes.of(plate.index));
+                encodedPlates.put(encoded);
+            }
             root.put("plates", encodedPlates);
             if (history != null && !history.isEmpty()) {
                 JSONArray encodedHistory = new JSONArray();
@@ -289,8 +422,12 @@ public final class ProjectArchive {
                             .put("cursor", timeline.cursor);
                     JSONArray encodedEntries = new JSONArray();
                     for (ModelHistoryStore.HistoryEntry entry : timeline.entries) {
-                        encodedEntries.put(new JSONObject().put("label", normalizeName(entry.label))
-                                .put("at", entry.at).put("snapshot", encodePlate(entry.plate, filesByUri)));
+                        JSONObject encodedEntry = new JSONObject().put("label", normalizeName(entry.label))
+                                .put("at", entry.at).put("snapshot", encodePlate(entry.plate, filesByUri));
+                        JSONArray made = new JSONArray();
+                        for (PlateStore.Plate plate : entry.made) made.put(encodePlate(plate, filesByUri).put(ModelHistoryStore.MADE_WITH, plate.madeWith));
+                        if (made.length() > 0) encodedEntry.put("made", made);
+                        encodedEntries.put(encodedEntry);
                     }
                     encodedTimeline.put("entries", encodedEntries);
                     encodedHistory.put(encodedTimeline);
@@ -302,6 +439,19 @@ public final class ProjectArchive {
             if (error instanceof IOException) throw (IOException) error;
             throw new IOException("Project manifest could not be written", error);
         }
+    }
+
+    private static void putRecipe(JSONObject value, PlateRecipes.Recipe recipe) throws Exception {
+        value.put("recipe", recipe(recipe.config));
+        if (recipe.profile != null) value.put("profile", ProfileCatalog.encode(recipe.profile));
+    }
+
+    /** Projects saved by earlier versions have none, and one that cannot be read is no reason to refuse the models. */
+    private static ProfileCatalog.Profile parseProfile(JSONObject root) {
+        JSONObject encoded = root.optJSONObject("profile");
+        if (encoded == null) return null;
+        try { return ProfileCatalog.decodeForeign(encoded); }
+        catch (Exception error) { return null; }
     }
 
     private static JSONObject encodePlate(PlateStore.Plate plate,
@@ -318,6 +468,7 @@ public final class ProjectArchive {
             encoded.put("tilt_y", plate.tiltYDegrees);
             encoded.put("selected_part", plate.selectedPart);
             encoded.put("geometry_repair", plate.geometryRepairEnabled);
+            if (plate.packingWidth > 0f) encoded.put("packing_width", plate.packingWidth);
             JSONArray models = new JSONArray();
             for (int index = 0; index < plate.uris.size(); index++) {
                 ModelFile file = filesByUri.get(plate.uris.get(index).toString());
@@ -337,6 +488,7 @@ public final class ProjectArchive {
                         .put("offset_x", transform.offsetX).put("offset_y", transform.offsetY));
             }
             encoded.put("part_transforms", transforms);
+            encoded.put(PlateStore.PIECES_JOINED, !plate.piecesApart);
             return encoded;
         } catch (Exception error) {
             if (error instanceof IOException) throw (IOException) error;
@@ -370,8 +522,10 @@ public final class ProjectArchive {
         if (text == null || text.length() > MAX_MANIFEST_BYTES) throw new IOException("Project manifest is too large");
         JSONObject root = new JSONObject(text);
         int version = root.optInt("version", -1);
-        if (!"alloy-project".equals(root.optString("format")) || version < 1 || version > VERSION)
-            throw new IOException("Unsupported Alloy project format");
+        if ("alloy-project".equals(root.optString("format")) && version > VERSION)
+            throw new IOException("This project was saved with a newer Alloy. Update the app, then open it again.");
+        if (!"alloy-project".equals(root.optString("format")) || version < 1)
+            throw new IOException("Project manifest is not one of Alloy");
         int active = root.optInt("active_plate", 0);
         if (active < 0 || active >= PlateStore.MAX_PLATES) throw new IOException("Active plate is invalid");
         JSONArray inventory = root.optJSONArray("inventory");
@@ -382,6 +536,7 @@ public final class ProjectArchive {
             throw new IOException("Project plate list is invalid");
         HashSet<Integer> seen = new HashSet<>();
         HashSet<String> referencedPaths = new HashSet<>();
+        PlateRecipes recipes = new PlateRecipes(new PlateRecipes.Recipe(parseRecipe(root.optJSONObject("recipe")), parseProfile(root)));
         ArrayList<PlateStore.Plate> plates = new ArrayList<>();
         for (int index = 0; index < encodedPlates.length(); index++) {
             JSONObject encoded = encodedPlates.optJSONObject(index);
@@ -390,6 +545,9 @@ public final class ProjectArchive {
             if (plateIndex < 0 || plateIndex >= PlateStore.MAX_PLATES || !seen.add(plateIndex))
                 throw new IOException("Project plate index is invalid");
             plates.add(parsePlate(encoded, modelFiles, referencedPaths, version));
+            // A plate without one goes by the recipe of the project.
+            if (encoded.optJSONObject("recipe") != null)
+                recipes.put(plateIndex, new PlateRecipes.Recipe(parseRecipe(encoded.optJSONObject("recipe")), parseProfile(encoded)));
         }
         ArrayList<ModelHistoryStore.Timeline> history = new ArrayList<>();
         JSONArray encodedHistory = root.optJSONArray("history");
@@ -420,7 +578,13 @@ public final class ProjectArchive {
                             referencedPaths, version);
                     if (snapshot.index != plateIndex)
                         throw new IOException("Project history snapshot has the wrong plate");
-                    decodedEntries.add(new ModelHistoryStore.HistoryEntry(snapshot, label, at));
+                    ArrayList<PlateStore.Plate> made = new ArrayList<>();
+                    JSONArray encodedMade = entry.optJSONArray("made");
+                    if (encodedMade != null && encodedMade.length() > PlateStore.MAX_PLATES) throw new IOException("Project history entry is invalid");
+                    for (int each = 0; encodedMade != null && each < encodedMade.length(); each++) made.add(parsePlate(encodedMade.optJSONObject(each), modelFiles, referencedPaths, version)
+                            .madeWith(encodedMade.optJSONObject(each).optString(ModelHistoryStore.MADE_WITH, null)));
+                    made.removeIf(plate -> plate.uris.isEmpty());
+                    decodedEntries.add(new ModelHistoryStore.HistoryEntry(snapshot, label, at, made));
                 }
                 if (!seen.contains(plateIndex)) throw new IOException("Project history references a missing plate");
                 history.add(new ModelHistoryStore.Timeline(plateIndex, cursor, decodedEntries));
@@ -429,27 +593,28 @@ public final class ProjectArchive {
         if (version >= 2 && referencedPaths.size() != modelFiles.size())
             throw new IOException("Project archive contains an unreferenced model entry");
         if (!seen.contains(active)) active = plates.get(0).index;
-        return new ImportedProject(plates, active, parseRecipe(root.optJSONObject("recipe")), inventory, thumbnail, history);
+        return new ImportedProject(plates, active, recipes, inventory, thumbnail, history);
     }
 
     private static Slicer.Config parseRecipe(JSONObject value) throws Exception {
         Slicer.Config config = new Slicer.Config();
         if (value == null) return config;
-        config.layerHeight = number(value, "layer_height", config.layerHeight, 0.08f, 0.40f);
-        config.firstLayerHeight = number(value, "first_layer_height", config.firstLayerHeight, 0.08f, 0.40f);
-        config.nozzle = number(value, "nozzle", config.nozzle, 0.1f, 1f);
-        config.filamentDiameter = number(value, "filament_diameter", config.filamentDiameter, 1f, 3f);
+        // The limits the slicer itself has, so a recipe that could be sliced and saved can also be opened.
+        config.layerHeight = number(value, "layer_height", config.layerHeight, 0.01f, 2f);
+        config.firstLayerHeight = number(value, "first_layer_height", config.firstLayerHeight, 0.01f, 2f);
+        config.nozzle = number(value, "nozzle", config.nozzle, 0.01f, 2f);
+        config.filamentDiameter = number(value, "filament_diameter", config.filamentDiameter, 1f, 4f);
         config.infill = number(value, "infill", config.infill, 0f, 1f);
-        config.bedX = number(value, "bed_x", config.bedX, 1f, 1_000f);
-        config.bedY = number(value, "bed_y", config.bedY, 1f, 1_000f);
-        config.bedZ = number(value, "bed_z", config.bedZ, 1f, 1_000f);
+        config.bedX = number(value, "bed_x", config.bedX, 1f, 5_000f);
+        config.bedY = number(value, "bed_y", config.bedY, 1f, 5_000f);
+        config.bedZ = number(value, "bed_z", config.bedZ, 1f, 5_000f);
         config.printer = normalizeName(value.optString("printer", config.printer));
         config.filament = normalizeName(value.optString("filament", config.filament));
         config.nozzleTemperature = number(value, "nozzle_temperature", config.nozzleTemperature, 0f, 400f);
         config.firstLayerNozzleTemperature = number(value, "first_layer_nozzle_temperature", config.firstLayerNozzleTemperature, 0f, 400f);
         config.bedTemperature = number(value, "bed_temperature", config.bedTemperature, 0f, 150f);
         config.firstLayerBedTemperature = number(value, "first_layer_bed_temperature", config.firstLayerBedTemperature, 0f, 150f);
-        config.extrusionMultiplier = number(value, "extrusion_multiplier", config.extrusionMultiplier, 0.5f, 2f);
+        config.extrusionMultiplier = number(value, "extrusion_multiplier", config.extrusionMultiplier, 0.01f, 2f);
         config.maxVolumetricSpeed = number(value, "max_volumetric_speed", config.maxVolumetricSpeed, 0.1f, 200f);
         config.travelSpeed = number(value, "travel_speed", config.travelSpeed, 1f, 2_000f);
         config.outerWallSpeed = number(value, "outer_wall_speed", config.outerWallSpeed, 1f, 1_000f);
@@ -478,15 +643,14 @@ public final class ProjectArchive {
         ArrayList<Uri> uris = new ArrayList<>();
         ArrayList<String> names = new ArrayList<>();
         JSONArray models = encoded.optJSONArray("models");
-        if (models == null || models.length() > 32) throw new IOException("Project model list is invalid");
-        HashSet<String> platePaths = new HashSet<>();
+        if (models == null || models.length() > PlateStore.MAX_MODELS) throw new IOException("Project model list is invalid");
         for (int modelIndex = 0; modelIndex < models.length(); modelIndex++) {
             JSONObject model = models.optJSONObject(modelIndex);
             if (model == null) throw new IOException("Project model record is invalid");
             String path = safePath(model.optString("path", ""));
             ExtractedModel file = modelFiles.get(path);
-            if (file == null || !platePaths.add(path))
-                throw new IOException("Project model path is missing or duplicated");
+            // The same model may be on a plate twice; it is in the archive once.
+            if (file == null) throw new IOException("Project model path is missing");
             referencedPaths.add(path);
             if (version >= 2) {
                 long bytes = boundedLong(model, "bytes", 1L, MAX_MODEL_BYTES);
@@ -494,13 +658,13 @@ public final class ProjectArchive {
                 if (bytes != file.sizeBytes || !digest.matches("[0-9a-f]{64}") || !digest.equals(file.sha256))
                     throw new IOException("Project model integrity check failed: " + path);
             }
-            uris.add(Uri.fromFile(file.file));
+            uris.add(Uri.fromFile(file.address));
             names.add(normalizeName(model.optString("name", "model.stl")));
         }
         ArrayList<MeshModel.PartTransform> transforms = new ArrayList<>();
         JSONArray transformValues = encoded.optJSONArray("part_transforms");
         if (transformValues != null) {
-            if (transformValues.length() > 32) throw new IOException("Project transform list is too large");
+            if (transformValues.length() > PlateStore.MAX_PART_TRANSFORMS) throw new IOException("Project transform list is too large");
             for (int transformIndex = 0; transformIndex < transformValues.length(); transformIndex++) {
                 JSONObject transform = transformValues.optJSONObject(transformIndex);
                 if (transform == null) throw new IOException("Project transform is invalid");
@@ -513,13 +677,13 @@ public final class ProjectArchive {
                         number(transform, "offset_y", 0f, -1_000f, 1_000f)));
             }
         }
-        return new PlateStore.Plate(plateIndex, normalizeName(encoded.optString("name", "Plate " + (plateIndex + 1))),
+        return PlateStore.numbered(encoded, new PlateStore.Plate(plateIndex, normalizeName(encoded.optString("name", "Plate " + (plateIndex + 1))),
                 uris, names, number(encoded, "scale", 1f, MeshModel.MIN_MODEL_SCALE, MeshModel.MAX_MODEL_SCALE),
                 number(encoded, "rotation", 0f, -360f, 360f),
                 number(encoded, "tilt_x", 0f, -360f, 360f),
                 number(encoded, "tilt_y", 0f, -360f, 360f),
                 boundedInt(encoded, "selected_part", -1, -1, 1_000_000), transforms,
-                booleanField(encoded, "geometry_repair", false));
+                booleanField(encoded, "geometry_repair", false), number(encoded, "packing_width", 0f, 0f, 5_000f)));
     }
 
     private static float number(JSONObject object, String key, float fallback, float min, float max) throws IOException {
@@ -628,6 +792,13 @@ public final class ProjectArchive {
                 && value[4] == 0x0d && value[5] == 0x0a && value[6] == 0x1a && value[7] == 0x0a;
     }
 
+    /** The app's own copies carry the ending that fits what is in them; the name is what the person knows them by. */
+    private static String extension(Uri uri, String name) {
+        String path = "file".equalsIgnoreCase(uri.getScheme()) ? uri.getPath() : null;
+        for (String ending : new String[]{".3mf", ".obj", ".step", ".stl"}) if (path != null && path.endsWith(ending)) return ending;
+        return extension(name);
+    }
+
     private static String extension(String name) {
         if (name == null) return ".stl";
         String lower = name.toLowerCase(Locale.US);
@@ -646,7 +817,7 @@ public final class ProjectArchive {
     private static String normalizeName(String value) {
         if (value == null || value.trim().length() == 0) return "model.stl";
         String normalized = value.trim();
-        return normalized.length() > MAX_NAME ? normalized.substring(0, MAX_NAME) : normalized;
+        return FileNames.shortened(normalized, MAX_NAME);
     }
 
     private static void deleteTree(File file) {
@@ -719,16 +890,38 @@ public final class ProjectArchive {
         public final JSONArray inventorySnapshot;
         public final byte[] thumbnailPng;
         public final ArrayList<ModelHistoryStore.Timeline> history;
+        /** The printer profile of the recipe, or null when the project does not say. */
+        public final ProfileCatalog.Profile profile;
+        /** As the two above, for every plate. */
+        final PlateRecipes recipes;
 
-        ImportedProject(ArrayList<PlateStore.Plate> plates, int activePlateIndex, Slicer.Config config,
+        /** Every plate and undo step, for the files they use. */
+        ArrayList<PlateStore.Plate> referencedPlates() {
+            ArrayList<PlateStore.Plate> result = new ArrayList<>(plates);
+            for (ModelHistoryStore.Timeline timeline : history) for (ModelHistoryStore.HistoryEntry entry : timeline.entries) { result.add(entry.plate); result.addAll(entry.made); }
+            return result;
+        }
+
+        ImportedProject(ArrayList<PlateStore.Plate> plates, int activePlateIndex, PlateRecipes recipes,
                         JSONArray inventorySnapshot, byte[] thumbnailPng,
                         ArrayList<ModelHistoryStore.Timeline> history) {
-            this.plates = plates;
+            this.recipes = recipes;
+            this.config = recipes.config(activePlateIndex);
+            this.profile = recipes.of(activePlateIndex).profile;
+            // Earlier versions laid the files out for the printer of the recipe, each time the project was opened.
+            float width = PlateStore.packingWidthBefore(recipes.common().config);
+            this.plates = new ArrayList<>();
+            for (PlateStore.Plate plate : plates) this.plates.add(plate.packedFor(width));
             this.activePlateIndex = activePlateIndex;
-            this.config = config;
             this.inventorySnapshot = inventorySnapshot;
             this.thumbnailPng = thumbnailPng;
-            this.history = history == null ? new ArrayList<>() : new ArrayList<>(history);
+            this.history = new ArrayList<>();
+            if (history != null) for (ModelHistoryStore.Timeline timeline : history) {
+                ArrayList<ModelHistoryStore.HistoryEntry> entries = new ArrayList<>();
+                for (ModelHistoryStore.HistoryEntry entry : timeline.entries)
+                    entries.add(new ModelHistoryStore.HistoryEntry(entry.plate.packedFor(width), entry.label, entry.at, entry.made));
+                this.history.add(new ModelHistoryStore.Timeline(timeline.plateIndex, timeline.cursor, entries));
+            }
         }
     }
 
@@ -750,6 +943,8 @@ public final class ProjectArchive {
         final File file;
         final long sizeBytes;
         final String sha256;
+        /** Where it is kept once the project is known to be whole. */
+        File address;
 
         ExtractedModel(File file, long sizeBytes, String sha256) {
             this.file = file;

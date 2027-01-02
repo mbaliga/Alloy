@@ -1,0 +1,15 @@
+<!-- Drawn for Alloy on the Lucide grid. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M4 21V4a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v17"
+        android:strokeColor="@color/look_ink" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M2 21h20"
+        android:strokeColor="@color/look_ink" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M4 8h16"
+        android:strokeColor="@color/look_ink" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M10 8v3l2 2.5 2-2.5V8"
+        android:strokeColor="@color/look_ink" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M9 17.5h6"
+        android:strokeColor="@color/look_ink" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

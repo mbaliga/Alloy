@@ -69,10 +69,10 @@ test('path data and arcs follow the SVG rules', () => {
 test('DXF out is R12 in millimetres with y up, and reads back the same', () => {
   const { frame } = drawing(), dx = toDXF([frame]);
   assert.match(dx, /\$ACADVER\n1\nAC1009/); assert.match(dx, /\$INSUNITS\n70\n4\n/); assert.match(dx, /\nEOF\n$/);
-  const back = fromDXF(dx); assert.ok(back.nodes.length >= 5); const text = back.nodes.find((n) => n.kind === 'text'); assert.equal(text.text, 'Plan & section');
-  const sheet = back.nodes[0]; assert.deepEqual(pathBox(sheet.anchors, true), { x0: 0, y0: 0, x1: 210, y1: 297 }, 'the frame outline, back the right way up');
+  const back = fromDXF(dx), [sheetLayer, layer] = back.nodes; assert.equal(back.nodes.length, 2, 'a group for each layer: the sheet and what is on it'); assert.ok(layer.children.length >= 4); const text = layer.children.find((n) => n.kind === 'text'); assert.equal(text.text, 'Plan & section');
+  assert.equal(sheetLayer.name, 'FRAME', 'a laser cutter can leave the sheet out'); const sheet = sheetLayer.children ? sheetLayer.children[0] : sheetLayer; assert.deepEqual(pathBox(sheet.anchors, true), { x0: 0, y0: 0, x1: 210, y1: 297 }, 'the frame outline, back the right way up');
   let d = newDoc(); d = act(d, [{ op: 'add_shape', page: d.pages[0].id, kind: 'ellipse', x: 0, y: 0, w: 20, h: 20, stroke: ink }]).doc;
-  const c = fromDXF(toDXF(d.pages[0].nodes)).nodes[0]; assert.deepEqual([c.kind, c.x, c.y, c.w], ['ellipse', 0, 0, 20], 'a circle stays a circle');
+  const one = fromDXF(toDXF(d.pages[0].nodes)).nodes[0], c = one.kind === 'group' ? one.children[0] : one; assert.deepEqual([c.kind, c.x, c.y, c.w], ['ellipse', 0, 0, 20], 'a circle stays a circle');
 });
 
 test('DXF in: units, bulges as true arcs, arcs, and unknown entities counted', () => {
@@ -82,7 +82,7 @@ test('DXF in: units, bulges as true arcs, arcs, and unknown entities counted', (
     '0', 'INSERT', '8', '0', '2', 'BLOCK1', '0', 'ENDSEC', '0', 'EOF'].join('\n');
   const { nodes, notes } = fromDXF(dx);
   const semi = pathBox(nodes[0].anchors, false); near(semi.x1, 25.4, 1e-9); near(semi.y1, 12.7, 1e-6, 'a bulge of 1 is a half circle, below the chord once y points down'); near(semi.y0, 0, 1e-9);
-  const q = nodes[1].anchors; near(q[0].x, 25.4); near(q.at(-1).y, -25.4, 1e-9); assert.deepEqual(notes, ['1 × INSERT entities']);
+  const q = nodes[1].anchors; near(q[0].x, 25.4); near(q.at(-1).y, -25.4, 1e-9); assert.deepEqual(notes, ['1 × blocks that are kept in another file']);
   assert.throws(() => fromDXF('0\nEOF\n'), /no drawing/);
 });
 

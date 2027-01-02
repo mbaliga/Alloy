@@ -35,6 +35,11 @@ test('a refused answer goes back to the model to fix; a question gets words and 
   await assert.rejects(askModel({ cfg: {}, prompt: 'x', doc, page: pg, apply: () => null, call: async () => 'no json here', retries: 1 }), /valid JSON/);
 });
 
+test('an answer that ran out of room is not paid for again, and a refusal has words for the person', async () => {
+  const { d, pg, R } = start(); let calls = 0, room = 0; await assert.rejects(askModel({ cfg: {}, prompt: 'add 60 holes', doc: d, page: pg, apply: () => null, call: async (c, m, s, sys, meta) => { calls++; room = meta.maxTokens; meta.cut = true; return '{"explanation":"Holes","ops":[{"op":"add_sh'; } }), (e) => e.cut === true); assert.equal(calls, 1); assert.ok(room >= 12000);
+  assert.throws(() => applyPlan(d, [{ op: 'set_box', id: 'nope', x: 0, y: 0, w: 1, h: 1 }], { page: pg, actor: model }), (e) => !/Step|set_box/.test(e.plain) && /not on this page/.test(e.plain)); assert.ok(R); assert.match(OPS_REFERENCE, /"op":"to_path"/); assert.match(OPS_REFERENCE, /solid\|dashed\|centre/);
+});
+
 test('the tools for agents open, change, save and export a drawing inside their folder only', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-mcp-')), outside = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-out-'));
   try {
@@ -46,13 +51,15 @@ test('the tools for agents open, change, save and export a drawing inside their 
     const call = async (name, args) => { const r = (await rpc('tools/call', { name, arguments: args })).result; return { err: r.isError, v: r.isError ? r.content[0].text : JSON.parse(r.content[0].text) }; };
     const pg = (await call('new_drawing', { name: 'Bracket' })).v.page;
     const a = await call('apply_ops', { ops: [{ op: 'add_shape', kind: 'rect', x: 0, y: 0, w: 30, h: 10, fill: grey, as: 'r' }, { op: 'add_constraint', type: 'distance', refs: ['$r:nw', '$r:ne'], axis: 'x', expr: '45' }], why: 'a 45 mm bracket' });
-    assert.equal(a.err, false); assert.equal(tools.doc.pages[0].nodes[0].w, 45); assert.ok(Math.abs(tools.doc.pages[0].nodes[0].x + 7.5) < 1e-9, 'the dimension grew it from the middle');
+    assert.equal(a.err, false); assert.equal(tools.doc.pages[0].nodes[0].w, 45); assert.ok(Math.abs(tools.doc.pages[0].nodes[0].x) < 1e-9, 'its first point stays where it is');
     assert.match((await call('apply_ops', { ops: [{ op: 'set_box', id: 'x', x: 0, y: 0, w: 1, h: 1 }] })).v, /Step 1 \(set_box\)/);
     assert.equal((await call('import_file', { path: 'logo.svg', at: [100, 0] })).v.log[0], 'logo.svg brought in: 1 shape');
     assert.equal((await call('read_drawing', {})).v.layers.length, 2);
     assert.equal((await call('save_drawing', { path: 'out/b.alloy-draft' })).v.saved, path.join('out', 'b.alloy-draft'));
     assert.match((await call('export', { format: 'svg' })).v.text, /<svg[^>]+mm/); assert.match((await call('export', { format: 'forge' })).v.text, /"alloy-sketch"/); assert.ok((await call('export', { format: 'pdf', path: 'out/b.pdf' })).v.bytes > 500); assert.ok(fs.readFileSync(path.join(root, 'out/b.pdf')).subarray(0, 4).toString() === '%PDF');
-    await call('new_drawing', {}); assert.equal((await call('open_drawing', { path: 'out/b.alloy-draft' })).v.name, 'Bracket'); assert.equal(pg.length > 0, true);
+    await call('new_drawing', { name: 'Sheets' }); const sheet = (x, as) => [{ op: 'add_frame', preset: 'a4', x, y: 0, as }, { op: 'add_shape', kind: 'rect', x: x + 20, y: 20, w: 30, h: 10, stroke: { color: '#000000', width: 0.35 }, parent: `$${as}` }], sizes = (v) => [...Buffer.from(v.base64, 'base64').toString('latin1').matchAll(/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    await call('apply_ops', { ops: sheet(0, 'a') }); assert.deepEqual(sizes((await call('export', { format: 'pdf' })).v), [[595.276, 841.89]], 'a sheet is the size of the paper'); assert.match((await call('export', { format: 'svg' })).v.text, /viewBox="0 0 210 297"/); await call('apply_ops', { ops: sheet(240, 'b') }); const two = (await call('export', { format: 'pdf' })).v; assert.equal(sizes(two).length, 2); assert.match(two.notes[0], /2 sheets, a page for each/);
+    await call('new_drawing', {}); assert.match((await call('export', { format: 'pdf' })).v, /nothing on that page/); assert.equal((await call('open_drawing', { path: 'out/b.alloy-draft' })).v.name, 'Bracket'); assert.equal(pg.length > 0, true);
     assert.match((await call('save_drawing', { path: path.join(outside, 'x.alloy-draft') })).v, /outside the root folder/); assert.match((await call('open_drawing', { path: '../x' })).v, /outside the root folder|not found/);
     // and over stdio, as Claude Code runs it
     const child = spawn(process.execPath, [new URL('../bin/draft-mcp.mjs', import.meta.url).pathname, '--root', root], { stdio: ['pipe', 'pipe', 'pipe'] });

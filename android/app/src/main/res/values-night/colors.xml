@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from packages/tokens/theme.json by android/ci/generate_android_colors.py. Do not edit by hand:
+     change theme.json and run the script. ci/test_generate_android_colors.py fails if this file is stale. -->
+<resources>
+    <color name="look_ground">#0E1215</color> <!-- ui.dark.ground -->
+    <color name="look_panel">#1A1E21</color> <!-- ui.dark.glass2 on the ground -->
+    <color name="look_control">#33383B</color> <!-- ink, faint, on a panel -->
+    <color name="look_glass">#F21A1E21</color> <!-- a panel over the 3D view -->
+    <color name="look_ink">#E8F0F4</color> <!-- ui.dark.ink -->
+    <color name="look_dim">#9DB0BA</color> <!-- ui.dark.dim -->
+    <color name="look_accent">#8FF0C4</color> <!-- ui.dark.acc -->
+    <color name="look_ok">#5BBF7A</color> <!-- ui.dark.v-ok -->
+    <color name="look_warn">#FFB86B</color> <!-- ui.dark.warn -->
+    <color name="look_bad">#FF7B7B</color> <!-- ui.dark.bad -->
+    <color name="look_on_accent">#06231A</color> <!-- palette.chip-ink -->
+    <color name="look_view_bg">#0E1215</color> <!-- viewport.dark.bg -->
+    <color name="look_view_edge">#05080A</color> <!-- viewport.dark.edge -->
+    <color name="look_view_grey">#5D666C</color> <!-- viewport.dark.grey -->
+</resources>

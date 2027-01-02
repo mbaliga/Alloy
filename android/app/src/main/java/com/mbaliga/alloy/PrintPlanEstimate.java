@@ -36,31 +36,31 @@ public final class PrintPlanEstimate {
         if (slice == null || config == null) throw new IllegalArgumentException("slice and config are required");
         String support;
         if (slice.supportFilamentMm > 0f) {
-            support = String.format(Locale.US, "%.1f mm  ·  about %.1f g in support-tagged moves (same selected material density).",
+            support = String.format(Locale.US, "%.1f mm, about %.1f g",
                     slice.supportFilamentMm, grams(slice.supportFilamentMm, config.filamentDiameter,
                             config.filament, config.nativeSettings.get("filament_density")));
         } else if (slice.supportFilamentMm == 0f) {
             support = config.supports
-                    ? "0 g  ·  no support-tagged extrusion was emitted."
-                    : "0 g  ·  supports are off for this recipe.";
+                    ? "None was needed"
+                    : "Off";
         } else if (!config.supports) {
-            support = "0 g  ·  supports are off for this recipe.";
+            support = "Off";
         } else {
-            support = "Not reported separately; included, if present, in the engine's total filament figure.";
+            support = "Part of the filament above";
         }
         String scope = config.supports || slice.supportFilamentMm > 0f
-                ? "ENGINE FILAMENT TOTAL"
-                : "MODEL TOOLPATH FILAMENT";
+                ? "Filament, with supports"
+                : "Filament";
         String time = formatTime(slice);
         String startup;
         if (slice.startupFilamentMm >= 0f) {
             startup = String.format(Locale.US,
-                    "%.1f mm pre-layer positive-E in exported G-code  ·  about %.1f g. "
-                            + "Printer-firmware flush and cleaning outside this G-code are not included.",
+                    "%.1f mm, about %.1f g, before the first layer. "
+                            + "What the printer uses to clean itself comes on top.",
                     slice.startupFilamentMm, grams(slice.startupFilamentMm, config.filamentDiameter,
                             config.filament, config.nativeSettings.get("filament_density")));
         } else {
-            startup = "Not included in this estimate. Startup priming, purge and cleaning waste are not currently modeled.";
+            startup = "Not counted: the printer uses a little more at the start and for cleaning.";
         }
         return new PrintPlanEstimate(slice.filamentMm,
                 grams(slice.filamentMm, config.filamentDiameter, config.filament,
@@ -72,13 +72,13 @@ public final class PrintPlanEstimate {
     }
 
     static String formatTime(Slicer.Result slice) {
-        if (slice == null || slice.printTimeSeconds < 0f) return "No time estimate reported";
+        if (slice == null || slice.printTimeSeconds < 0f) return "Time not known";
         String source;
         if (Slicer.Result.PRINT_TIME_SOURCE_ESTIMATED.equals(slice.printTimeSource))
-            source = "slicer estimate; actual time may vary";
+            source = "an estimate";
         else if (Slicer.Result.PRINT_TIME_SOURCE_MODEL.equals(slice.printTimeSource))
-            source = "model time from file; actual time may vary";
-        else source = "slicer-reported time; actual time may vary";
+            source = "an estimate, without heating up";
+        else source = "an estimate";
         return duration(slice.printTimeSeconds) + "  ·  " + source;
     }
 

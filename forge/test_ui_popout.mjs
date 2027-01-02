@@ -219,7 +219,7 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
     await touchDrag(page, 'loops', { x: 195, y: 420 }); await page.waitForSelector('#pw-loops:not([hidden])'); }
   await page.waitForTimeout(300); await page.tap('#pw-loops .pw-in'); assert.deepEqual(await out(page), []); assert.equal(await popped(page, 'pt-loops'), 'false');
   // the Model tab as a sheet over Loops: the viewport is in the sheet
-  await page.tap('#pt-loops'); await page.waitForSelector('#pw-design:not([hidden])'); await page.waitForTimeout(300);
+  await page.tap('#pt-loops'); await page.waitForSelector('#pw-design.min:not([hidden])'); await page.tap('#pw-design .pw-min'); await page.waitForTimeout(300); // it starts as its title bar: the loop canvas is what was asked for
   { const w = await box(page, '#pw-design .pw-body'), v = await box(page, '#vp'); assert.ok(inside(v, w, 2.5) && v.h > 100, 'phone: the viewport is in the Model sheet ' + JSON.stringify({ v, w })); assert.ok(await page.evaluate(() => document.querySelector('#pw-design').classList.contains('sheet'))); }
   assert.equal(await canvases(page), nCanvas, 'phone: no second WebGL context');
   await page.tap('#pt-design'); await page.waitForTimeout(300); assert.deepEqual(await out(page), []); assert.equal(await page.evaluate(() => document.querySelector('#vp').getAttribute('style') || ''), '', 'phone: the viewport is as it was');

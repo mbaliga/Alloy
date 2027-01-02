@@ -2,7 +2,7 @@
 // (invalid, na) through the result model and the check rows. Pure, headless.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { verdictFor, analysisKind, assumedPower } from './src/analysis/verdict.js';
+import { verdictFor, leadOf, analysisKind, assumedPower } from './src/analysis/verdict.js';
 import { etaSeconds, etaText, autoQuality, loadHistory, remember } from './src/analysis/eta.js';
 import { finalizeResult, validateResult } from './src/analysis/result.js';
 import { createAnalysisRunner } from './src/analysis/runner.js';
@@ -20,6 +20,7 @@ test('heat: the board reaches about X (limit Y): looks fine; the outside is name
   // one temperature per wall hides a warm spot: Heat gave 41 °C outside where Heat 3D gave 53 °C (room 30 °C), so Heat alone does not pass that outside
   const warm = verdictFor({ id: 'thermal-estimate', result: heat({ board_temp: 60, max_component_temp: 60, max_outer_surface_temp: 41 }), setup: { ...setup(), conditions: { heat: [{ id: 'board', power_W: 2.6 }], ambient: { temperature_K: 303.15 } } }, limits: LIM });
   assert.equal(warm.level, 'info'); assert.doesNotMatch(warm.text, /looks fine/); assert.match(warm.text, /can reach about 54 °C\. Run Heat 3D/);
+  const near = verdictFor({ id: 'thermal-estimate', result: heat({ board_temp: 54, max_component_temp: 54, max_outer_surface_temp: 42.5 }), setup: setup(), limits: LIM }); assert.match(near.text, /a warm spot can reach about 54 °C/, 'no spot outside is hotter than the hottest part');
   assert.equal(v.assumed, null);
 });
 
@@ -167,4 +168,8 @@ test('heat: the assumed-power words follow its basis (an imported file, the temp
   assert.match(v('file'), /\(the imported file has no power information\)/);
   assert.match(v('template'), /\(the template's board power is assumed\)/); assert.ok(!/file/.test(v('template')));
   assert.match(v(null), /\(nothing sets the board power\)/);
+});
+test('a verdict leads with the sentence that answers; a decimal point does not end it', () => {
+  assert.deepEqual(leadOf('Strength: cannot say whether it holds. Add its yield strength, then run again.'), ['Strength: cannot say whether it holds.', 'Add its yield strength, then run again.']);
+  assert.deepEqual(leadOf('The case reaches 41.5 °C with 1.5 W'), ['The case reaches 41.5 °C with 1.5 W', '']); assert.deepEqual(leadOf(''), ['', '']);
 });

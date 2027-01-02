@@ -4,11 +4,12 @@
 //   openingsOf(project)                 -> [{ name, dir, box, bare, removed, size:[w,h], pad, shift }]   every connector opening, current and default box
 //   nearestOpening(project, pt, face)   -> { ...opening, dist } | null                                   the opening nearest to a point (document mm)
 //   openingPickBoxes(project)           -> [{ name, box }]                                               what a click in the 3D view is tested against
-//   sizeNote(project, ops, name)        -> 'Opening size: 8.4 x 5.2 -> 8.9 x 5.7 mm.' | ''              before and after a set_port op
+//   sizeNote(project, ops, name)        -> 'The opening is 8.9 mm wide, 5.7 mm high (was 8.4 by 5.2 mm).' | ''              before and after a set_port op
 //   openingFacts(project, name)         -> numbers for the model
 import { fieldValue } from '../../packages/core/src/expr.js';
 import { portCutouts } from '../../packages/core/src/assembly-design.js';
-import { portPads, portOverride } from '../../packages/core/src/part-overrides.js';
+import { portPads, portOverride, portWide } from '../../packages/core/src/part-overrides.js';
+import { plainPartName } from '../../packages/core/src/labels.js';
 import { applyOps } from '../../packages/core/src/model.js';
 
 const AXI = { x: 0, y: 1, z: 2 };
@@ -25,7 +26,9 @@ export function boxSize(box, dir) {
   for (let k = 0; k < 3; k++) if (k !== a) out.push(r2(box[k * 2 + 1] - box[k * 2]));
   return out;
 }
-const sizeText = (s) => `${s[0]} x ${s[1]}`;
+/** [width, height] as the wall is looked at from outside: a case stands with y up. */
+const wideHigh = (o) => { const a = AXI[o.dir[1]], w = portWide(o.dir), h = [0, 1, 2].find((k) => k !== a && k !== w), at = (k) => r2(o.box[2 * k + 1] - o.box[2 * k]); return [at(w), at(h)]; };
+const sizeText = (o) => { const [w, h] = wideHigh(o); return `${w} mm wide, ${h} mm high`; };
 
 export function openingsOf(project) {
   if (!project || !enc(project) || !project.pcb) return [];
@@ -79,19 +82,24 @@ export function openingPickBoxes(project) {
   return out;
 }
 
-/** "Opening size: A -> B mm." for the ops of a plan (set_port only), simulated on a copy. '' when nothing about the size is known. */
+/** What the opening measures, width first, for the ops of a plan (set_port only), simulated on a copy. '' when nothing about the size is known. */
 export function sizeNote(project, ops, name) {
   try {
     const before = openingsOf(project).find((o) => o.name === name); if (!before) return '';
     const r = applyOps(project, ops.filter((o) => o.op === 'set_port'), { actor: 'user' }), after = openingsOf(r.project).find((o) => o.name === name);
     if (!after) return '';
-    if (after.removed) return `Opening size: ${sizeText(before.size)} mm -> closed.`;
-    if (before.removed) return `Opening size: closed -> ${sizeText(after.size)} mm.`;
+    if (after.removed) return `It was ${sizeText(before)}.`;
+    if (before.removed) return `The opening is ${sizeText(after)}.`;
     const moved = after.shift.some((v, i) => v !== before.shift[i]);
-    return `Opening size: ${sizeText(before.size)} -> ${sizeText(after.size)} mm${moved ? ` (shift now ${after.shift.map(r2).join(', ')} mm)` : ''}.`;
+    return `The opening is ${sizeText(after)}${sizeText(before) === sizeText(after) ? '' : ` (was ${wideHigh(before).join(' by ')} mm)`}${moved ? ` (shift now ${after.shift.map(r2).join(', ')} mm)` : ''}.`;
   } catch (_) { return ''; }
 }
 
+/** Each opening with the size it has after some set_port ops: 'Mini HDMI (13.8 × 3.8 mm)'; the name alone when it is closed or cannot be measured. */
+export function openingsNow(project, ops, names) {
+  let all = []; try { all = openingsOf(applyOps(project, ops, { actor: 'user' }).project); } catch (_) { /* the op itself says why */ }
+  return names.map((n) => { const o = all.find((x) => x.name === n); return `${plainPartName(n)}${o && !o.removed ? ` (${wideHigh(o).join(' × ')} mm)` : ''}`; });
+}
 /** Numbers about an opening for the model: where it is and how big, never a mesh. */
 export function openingFacts(o) {
   return { part: o.name, dir: o.dir, box: o.box.map(r2), size_mm: o.size, pad_mm: r2(o.pad), ...(o.pads.w !== o.pads.h ? { pad_w_mm: r2(o.pads.w), pad_h_mm: r2(o.pads.h) } : {}), shift_mm: o.shift.map(r2), removed: o.removed };

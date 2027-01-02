@@ -1,5 +1,6 @@
 // How a body stands on the bed when it is printed: one answer for the print plate (forge/src/export-3mf.js), the Inspector and the strength of the layers (Structural, Fatigue). Pure.
 import { frameOfProject, sideOf, sideWord } from './sides.js';
+import { fieldValue } from './expr.js';
 
 /** The named orientations: which face goes down. The names are the sides of the design as the view buttons say them (sides.js). */
 export const ORIENTS = ['auto', 'asbuilt', 'rear', 'front', 'top', 'bottom', 'left', 'right'];
@@ -7,11 +8,8 @@ export const ORIENT_LABEL = { auto: 'largest flat face down', asbuilt: 'as model
 const AX = { x: 0, y: 1, z: 2 }, vec = (dir) => { const v = [0, 0, 0]; v[AX[dir[1]]] = dir[0] === '+' ? 1 : -1; return v; };
 const norm = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
 
-/**
- * The outward direction of the largest planar face that can rest on a bed (every vertex lies behind it). Null when the mesh has none.
- * Triangles are grouped by plane (normal rounded to 0.001, offset to 0.01 mm), so a face made of many triangles counts as one.
- */
-export function largestFlatFace(pos, idx) {
+/** The planes of a mesh, the largest first: [{ n, d, area }]. Triangles are grouped by plane (normal rounded to 0.001, offset to 0.01 mm), so a face made of many triangles counts as one. */
+function flatFaces(pos, idx) {
   const groups = new Map();
   for (let t = 0; t < idx.length; t += 3) {
     const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
@@ -22,7 +20,11 @@ export function largestFlatFace(pos, idx) {
     const d = nx * pos[a] + ny * pos[a + 1] + nz * pos[a + 2], key = `${Math.round(nx * 1000)},${Math.round(ny * 1000)},${Math.round(nz * 1000)},${Math.round(d * 100)}`;
     const g = groups.get(key); if (g) g.area += area; else groups.set(key, { n: [nx, ny, nz], d, area });
   }
-  const top = [...groups.values()].sort((p, q) => q.area - p.area).slice(0, 40);
+  return [...groups.values()].sort((p, q) => q.area - p.area);
+}
+/** The outward direction of the largest planar face that can rest on a bed (every vertex lies behind it). Null when the mesh has none. */
+export function largestFlatFace(pos, idx) {
+  const top = flatFaces(pos, idx).slice(0, 40);
   const tol = 0.02;
   let best = null;
   for (const g of top) {
@@ -50,4 +52,29 @@ export function resolveOrient(project, body, mesh) {
   const side = o !== 'auto' && sideOf(o, frameOfProject(project)); if (side) return { orient: o, down: vec(side), label: ORIENT_LABEL[o], source };
   const f = largestFlatFace(mesh.pos, mesh.idx);
   return f ? { orient: 'auto', down: f.n, label: ORIENT_LABEL.auto, source } : { orient: 'auto', down: [0, 0, -1], label: 'as modelled (no flat face found)', source };
+}
+
+/** How far a step stands out of the plane n·p = d of its body, with its name in words, or null. */
+function standsOut(P, f, n, d) {
+  const ev = (v) => fieldValue(P, v, NaN), k = n.findIndex((v) => Math.abs(v) > 0.999), s = n[k]; if (k < 0 || f.suppressed || f.op === 'cut' || f.op === 'ref') return null; const dir = (s > 0 ? '+' : '-') + 'xyz'[k];
+  if (f.type === 'text') return f.mode === 'emboss' && f.face === dir && Math.abs(ev(f.at[k]) * s - d) < 0.6 ? { what: 'raised letters', fix: ' or engrave the letters' } : null;
+  const at = Array.isArray(f.pos) ? ev(f.pos[k]) * s : NaN; if (f.type === 'standoff') return f.dir === dir && Math.abs(at - d) < 1 ? { what: 'boss', fix: '' } : null;
+  const half = f.type === 'box' && Array.isArray(f.size) ? ev(f.size[k]) / 2 : NaN; return (f.anchor || 'center') === 'center' && at - half < d + 0.05 && at + half > d + 0.05 && !(f.rot || []).some((v) => ev(v)) ? { what: /^Rib/.test(f.name) ? 'rib' : /^Thicker/.test(f.name) ? 'thicker patch' : `"${f.name}"`, fix: '' } : null;
+}
+/**
+ * What was put on the largest face of a body and keeps it from lying flat on the bed, as a sentence, or ''. A case that stands another way by design, and a side that was chosen, are left alone.
+ */
+export function raisedText(project, body) {
+  const m = body && (body.mesh || body.view); if (!m || !m.pos || !m.idx || !m.idx.length) return ''; if (resolveOrient(project, body, m).source !== 'default') return '';
+  const all = flatFaces(m.pos, m.idx), rest = largestFlatFace(m.pos, m.idx), face = all.find((g) => !rest || g.area > rest.area * 1.05 ? ((project || {}).features || []).some((f) => f.body === body.name && standsOut(project, f, g.n, g.d)) : false); if (!face) return '';
+  const on = project.features.filter((f) => f.body === body.name).map((f) => standsOut(project, f, face.n, face.d)).filter(Boolean), what = [...new Set(on.map((x) => x.what))].map((w) => (w[0] === '"' ? w : `the ${w}`)), fix = on.every((x) => x.fix) ? on[0].fix : '', many = what.length > 1 || /letters$/.test(what[0]);
+  return `${body.name}: ${what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what.at(-1)}` : what[0]} ${many ? 'keep' : 'keeps'} it from lying flat on the printer. Print it with supports${fix ? `,${fix}` : ''}.`;
+}
+
+const ASKS_PRINT = /^\s*(?:(?:do|does|will|would|are|is)\b.*\bsupports?\b.*|(?:which|what) (?:way|side|face|orientation)\b.*\b(?:print\w*|bed|plate)\b.*)$/i;
+/** "Which way up do I print the lid?", "do I need supports?": how the print plate stands each body, and what keeps one from lying flat. null for any other question. */
+export function printAnswer(text, project, bodies) {
+  const list = (bodies || []).filter((b) => !b.ghost && (b.mesh || b.view)); if (!ASKS_PRINT.test(text) || !list.length) return null;
+  const stands = list.map((b) => `${b.name} ${resolveOrient(project, b, b.mesh || b.view).label}`), up = list.map((b) => raisedText(project, b)).filter(Boolean);
+  return `The 3MF from Export lays them out for printing: ${stands.join('; ')}.${up.length ? ` ${up.join(' ')}` : ' Your slicer shows whether a spot needs supports.'}`;
 }

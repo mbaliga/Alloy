@@ -17,7 +17,8 @@ import java.util.List;
  */
 public final class PlateArrangementPlanner {
     private static final float EPSILON = 0.0001f;
-    private static final int MAX_PARTS = 64;
+    /** As many as PlateStore.MAX_MODELS; written out because this file is also built on its own. */
+    static final int MAX_PARTS = 64;
 
     private PlateArrangementPlanner() { }
 
@@ -65,6 +66,34 @@ public final class PlateArrangementPlanner {
     public static ArrayList<Placement> plan(List<Part> input,
                                             float bedWidth, float bedDepth,
                                             float clearanceMm) {
+        ArrayList<Part> left = new ArrayList<>();
+        ArrayList<Placement> placed = pack(sorted(input, bedWidth, bedDepth, clearanceMm), bedWidth, bedDepth, clearanceMm, left);
+        if (!left.isEmpty()) throw new IllegalArgumentException("The parts do not fit together on the build plate");
+        Collections.sort(placed, Comparator.comparingInt(value -> value.sourceIndex));
+        return placed;
+    }
+
+    /** Whether rows can stand on the plate the way they are. */
+    interface Room { boolean holds(List<Placement> rows); }
+
+    /** As above, on as many plates as it takes: each is filled as far as it goes, and what is left starts the next. */
+    static ArrayList<ArrayList<Placement>> spread(List<Part> input, float bedWidth, float bedDepth, float clearanceMm, Room room) {
+        ArrayList<Part> rest = sorted(input, bedWidth, bedDepth, clearanceMm);
+        ArrayList<ArrayList<Placement>> plates = new ArrayList<>();
+        while (!rest.isEmpty()) {
+            ArrayList<Placement> placed = pack(rest, bedWidth, bedDepth, clearanceMm, new ArrayList<>());
+            // The last in the rows is the smallest.
+            while (placed.size() > 1 && !room.holds(placed)) placed.remove(placed.size() - 1);
+            boolean[] gone = new boolean[MAX_PARTS];
+            for (Placement place : placed) gone[place.sourceIndex] = true;
+            rest.removeIf(part -> gone[part.sourceIndex]);
+            plates.add(placed);
+        }
+        return plates;
+    }
+
+    /** What is to be packed, the largest first. */
+    private static ArrayList<Part> sorted(List<Part> input, float bedWidth, float bedDepth, float clearanceMm) {
         checkFinitePositive(bedWidth, "bed width");
         checkFinitePositive(bedDepth, "bed depth");
         checkFiniteNonNegative(clearanceMm, "clearance");
@@ -89,23 +118,28 @@ public final class PlateArrangementPlanner {
                 .comparingDouble((Part part) -> -((double) part.width * part.depth))
                 .thenComparingDouble(part -> -Math.max(part.width, part.depth))
                 .thenComparingInt(part -> part.sourceIndex));
+        return sorted;
+    }
 
+    /** Lays the parts in rows, one after the other. What finds no place goes to those that are left. */
+    private static ArrayList<Placement> pack(List<Part> sorted, float bedWidth, float bedDepth, float clearanceMm, List<Part> left) {
         ArrayList<Shelf> shelves = new ArrayList<>();
-        ArrayList<Placement> placed = new ArrayList<>(input.size());
+        ArrayList<Placement> placed = new ArrayList<>(sorted.size());
         float packedDepth = 0f;
         for (Part part : sorted) {
             Candidate best = null;
             for (int shelfIndex = 0; shelfIndex < shelves.size(); shelfIndex++) {
                 Shelf shelf = shelves.get(shelfIndex);
-                best = chooseBetter(best, candidateForShelf(part, shelf, shelfIndex,
+                // Only the top shelf can grow deeper: the next one starts right above every other.
+                boolean canGrow = shelfIndex == shelves.size() - 1;
+                best = chooseBetter(best, candidateForShelf(part, shelf, shelfIndex, canGrow,
                         bedWidth, bedDepth));
             }
             float newShelfY = packedDepth == 0f ? 0f : packedDepth + clearanceMm;
             Candidate newShelf = candidateForNewShelf(part, shelves.size(), newShelfY,
                     bedWidth, bedDepth);
             best = chooseBetter(best, newShelf);
-            if (best == null)
-                throw new IllegalArgumentException("The parts do not fit together on the build plate");
+            if (best == null) { left.add(part); continue; }
 
             Shelf shelf;
             if (best.newShelf) {
@@ -120,18 +154,17 @@ public final class PlateArrangementPlanner {
             placed.add(new Placement(part.sourceIndex, best.x, best.y,
                     best.width, best.depth, best.rotationDegrees));
         }
-
-        Collections.sort(placed, Comparator.comparingInt(value -> value.sourceIndex));
         return placed;
     }
 
-    private static Candidate candidateForShelf(Part part, Shelf shelf, int shelfIndex,
+    private static Candidate candidateForShelf(Part part, Shelf shelf, int shelfIndex, boolean canGrow,
                                                 float bedWidth, float bedDepth) {
         Candidate best = null;
-        best = chooseBetter(best, candidate(part, shelf.nextX, shelf.y,
-                part.width, part.depth, 0f, shelfIndex, false,
-                shelf.height, bedWidth, bedDepth));
-        if (Math.abs(part.width - part.depth) > EPSILON) {
+        if (canGrow || part.depth <= shelf.height)
+            best = chooseBetter(best, candidate(part, shelf.nextX, shelf.y,
+                    part.width, part.depth, 0f, shelfIndex, false,
+                    shelf.height, bedWidth, bedDepth));
+        if ((canGrow || part.width <= shelf.height) && Math.abs(part.width - part.depth) > EPSILON) {
             best = chooseBetter(best, candidate(part, shelf.nextX, shelf.y,
                     part.depth, part.width, 90f, shelfIndex, false,
                     shelf.height, bedWidth, bedDepth));

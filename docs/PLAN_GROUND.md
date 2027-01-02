@@ -14,6 +14,12 @@ Two switches in both apps, alone or together: **Contours** (lines of equal heigh
 - **Both see roofs and trees**, so built-up streets read a little high. FABDEM takes them out, but its free edition is not for commercial use as far as we know; ask Fathom for terms and a price before relying on it.
 - At Tolichowki, Hyderabad, the two sources read here agree within 2.4 m (one standard deviation) and 0.3 m on average.
 
+## A survey file
+
+- **Points** as text or CSV, one on a line. With a heading, columns go by it: Easting, Northing and Elevation, or Latitude, Longitude and Height, in any order, beside any others. Without one they are read as x, y, height, and a first column that only numbers the points is left out, also when the numbers have gaps. Commas, semicolons, tabs, decimal commas and quoted numbers with thousands in them all work. A heading such as `Elevation (ft)` says the unit: feet, centimetres and millimetres are turned into metres, and the card says so. -999, -9999 and the other usual marks for no height are left out.
+- **Where the points are** is worked out from the numbers: metres from the middle of the map, latitude and longitude, or UTM on WGS 84 in the zone of the map or the one beside it. Another map grid is refused, with the zone it should be saved in.
+- **Nothing goes in unseen.** Plan first shows how many heights it read, their range, the ground they cover and how it read them, and warns when they lie outside the map or stand more than 12 m off the free heights. It fetches those for the check when they are not there yet, and says so when they do not arrive.
+
 ## Rules
 
 - **No line closer than the heights support without saying so.** A step is supported when nine in ten heights lie within half of it. The automatic step never goes below that. The person may choose a closer one: those lines are dashed and the card says why.

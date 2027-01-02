@@ -126,6 +126,7 @@
     "machine_min_extruding_rate": "0",
     "machine_min_travel_rate": "0",
     "printer_model": "Bambu Lab P1S",
+    "bed_exclude_area": "0x0,18x0,18x28,0x28",
     "retract_lift_above": "0,0",
     "retract_lift_below": "249,249",
     "bridge_speed": "50,50",
@@ -221,6 +222,16 @@
     "ironing_flowrate": "10%",
     "spiral_vase": "0",
     "brim_separation": "0.1",
-    "complete_objects": "0"
+    "complete_objects": "0",
+    "cool_plate_temp": "30",
+    "cool_plate_temp_initial_layer": "30",
+    "eng_plate_temp": "30",
+    "eng_plate_temp_initial_layer": "30",
+    "hot_plate_temp": "35",
+    "hot_plate_temp_initial_layer": "35",
+    "textured_plate_temp": "35",
+    "textured_plate_temp_initial_layer": "35",
+    "supertack_plate_temp": "0",
+    "supertack_plate_temp_initial_layer": "0"
   }
 }

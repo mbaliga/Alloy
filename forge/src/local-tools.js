@@ -2,11 +2,11 @@
 // extrude it 10 mm", "round the top edges 2 mm", "hollow it 2 mm open top", "subtract Hole from Body", "mirror it across x".
 // It returns typed ops (the same ones the copilot writes) or null when the words are not about these tools. It never invents geometry
 // it was not told: a missing size takes the default said in the reply.
-import { toolGap } from '../../packages/core/src/kernel-tools.js';
+import { toolGap, heldTo } from '../../packages/core/src/kernel-tools.js';
 import { FACE_UV, dot3 } from '../../packages/kernel/src/profile.js';
 import { inMm, SIDE_AXES, frameOfProject, findNamed, sideOf, sideWord } from './read-words.js';
 import { bodyCalled, caseBodies } from './direct-words.js';
-import { isBoxLid } from './box-words.js';
+import { isBox, isBoxLid, boxBodies } from './box-words.js';
 
 const encOf = (P) => ((P && P.features) || []).find((f) => f.type === 'enclosure' && !f.suppressed);
 const NUM = '(\\d+(?:\\.\\d+)?)';
@@ -64,14 +64,17 @@ export function planTools(text, project, { bodies: built = [] } = {}) {
     for (const re of [/\b(?:of|on|from) (?:the |my |this )?([a-z][\w-]*)/g, /\b(?:hollow|shell|mirror|pattern|array|repeat|fillet|chamfer|bevel|round)(?: out)? (?:the |my |this )?(?:(?:top|bottom|vertical|outer|sharp) )?([a-z][\w-]*)/g]) for (const m of t.matchAll(re)) if (!ANY.test(m[1])) return { missing: m[1] };
     if (encOf(P) && !ops.length && caseBodies(P).length > 1 && /\b(?:mirror|array|pattern|repeat)\b/.test(t) && all.every((n) => caseBodies(P).includes(n))) return { names: caseBodies(P) };
     if (isBoxLid(P) && !ops.length) { // a box and its lid are one thing in two bodies: neither is changed alone unless it is named
-      if (/\b(?:mirror|array|pattern|repeat)\b/.test(t)) return { names: ['Base', 'Lid'] };
-      const one = /\b(?:fillet|round|rounded|chamfer|bevel)\b/.test(t) && /\b(top|bottom)\b/.exec(t); return one ? { names: [one[1] === 'top' ? 'Lid' : 'Base'] } : { ask: true };
+      if (/\b(?:mirror|array|pattern|repeat)\b/.test(t)) return { names: boxBodies(P) };
+      const one = /\b(?:fillet|round|rounded|chamfer|bevel)\b/.test(t) && /\b(top|bottom)\b/.exec(t); return one ? { names: [boxBodies(P)[one[1] === 'top' ? 1 : 0]] } : { ask: true };
     }
     return { names: [all.slice(-1)[0] || 'Body'] };
   };
   const unknown = (w) => refuse(w ? `There is no body called "${w}": there is ${every().join(', ') || 'none yet'}. Nothing was changed.` : 'Which part, the base or the lid? Say it like "round the edges of the lid 1 mm". Nothing was changed.');
-  const noExact = (type) => ((toolGap(P, type) || {}).why ? 'That needs exact curves. A twisted, scaled or flowing step in this design only works without them. Nothing was changed.' : '');
-  const needBrep = () => { if (P.settings?.kernel !== 'occt' && !ops.some((o) => o.op === 'set_setting')) { ops.unshift({ op: 'set_setting', key: 'kernel', value: 'occt' }); said.push('switched to the B-rep kernel (needed for this)'); } };
+  const noExact = (type) => { // the step that stands in the way is named, with the way round it
+    if (!(toolGap(P, type) || {}).why) return ''; const held = heldTo(P, 'occt'), file = held.find((f) => f.type === 'import'), did = type === 'hollow' ? 'hollowed' : 'given round or bevelled edges';
+    return `${file ? `An imported STL can't be ${did}. Import it as STEP.` : held.length ? `The body can't be ${did} while "${held[0].name || held[0].type}" is in the design: that step only works without exact curves. Hide it in Layers and try again.` : `The body can't be ${did} here: that needs exact curves.`} Nothing was changed.`;
+  };
+  const needBrep = () => { if (P.settings?.kernel !== 'occt' && !ops.some((o) => o.op === 'set_setting')) { ops.unshift({ op: 'set_setting', key: 'kernel', value: 'occt' }); said.push('switched to exact curves (needed for this)'); } };
 
   /** Where a sketch goes: { plane } a work plane, { body, dir } a face of a body ("on the lid", "on top", "on the left side of the base"), or { ask }. */
   const hints = [], cb = caseBodies(P), enc = encOf(P), lidDir = cb.length > 1 ? (enc && !/^(?:clamshell|snap|slide)$/.test(enc.architecture || '') ? '+x' : sides.top) : null, frame = frameOfProject(P);
@@ -113,7 +116,7 @@ export function planTools(text, project, { bodies: built = [] } = {}) {
     const size = `${r2(f.w)}${f.h ? ` x ${r2(f.h)}` : ''} mm`, shape = f.shape.replace('_', ' ');
     if (at.dir) lie(f, at);
     said.push(`sketched ${shape === 'ellipse' ? 'an' : 'a'} ${shape} (${size}) on ${at.dir ? `the ${sideWord(at.dir, frameOfProject(P))} of ${at.body}` : plane}`);
-    if (!at.dir && !at.said && bodies().length) hints.push(`The sketch lies on ${plane} through the origin${enc || isBoxLid(P) ? ', inside the case. For a face of the case, say "on the lid"' : '. For a face of a body, say "on top"'} or "on the left side".`);
+    if (!at.dir && !at.said && bodies().length) hints.push(`The sketch lies on ${plane} through the origin${enc || isBox(P) ? ', inside the case. For a face of the case, say "on the lid"' : '. For a face of a body, say "on top"'} or "on the left side".`);
   }
 
   // extrude

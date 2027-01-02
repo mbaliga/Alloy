@@ -1,0 +1,38 @@
+// What the drawings, the lists and the hours of sun say of a building that stands at an angle, leans, or has windows in its roof.
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { emptyDoc, applyOps, byId, OpError } from '../src/doc.js'; import { draw, fmtVol } from '../src/drawings.js'; import { openings, csv } from '../src/schedule.js'; import { sunHours } from '../src/sun.js'; import { ifc } from '../src/ifc.js'; import { rot } from '../src/geom.js'; import { placeOf, placeAt, outlineOf, facesOf } from '../src/place.js';
+import { make, near, wasm } from './helpers.mjs';
+const run = (d, ...ops) => applyOps(d, ops, { actor: 'user' }).doc, box = (x, y, w, d, more = {}) => ({ op: 'add_walls', closed: true, pts: [[x, y], [x + w, y], [x + w, y + d], [x, y + d]], ...more }), turned = (deg, w = 10000, d = 6000) => ({ op: 'add_walls', closed: true, pts: [[0, 0], [w, 0], [w, d], [0, d]].map((p) => rot(p, deg)) });
+const plan = (r, more) => draw(r.model, r.bodies, wasm, 'plan-L0', more), dims = (g) => g.items.filter((i) => i.k === 'text' && i.layer === 'DIM').map((i) => i.s).sort();
+
+test('a building at an angle is measured along its walls', () => {
+  const win = { op: 'add', type: 'window', wall: 'w1', at: 3000, w: 1200 }, straight = plan(make(run(emptyDoc(), box(0, 0, 10000, 6000), win))), want = dims(straight); assert.ok(want.includes('10.23') && want.includes('6.23'), want.join());
+  for (const deg of [30, -20, 45, 90, 120]) { const g = plan(make(run(emptyDoc(), turned(deg), win))); assert.deepEqual(dims(g), want, `${deg}`); const size = g.items.find((i) => i.layer === 'ROOM' && /×/.test(i.s || '')); assert.match(size.s, /^(9\.77 × 5\.77|5\.77 × 9\.77)$/); }
+  const g = plan(make(run(emptyDoc(), turned(30)))), D = g.items.filter((i) => i.layer === 'DIM' && i.k === 'line' && Math.hypot(i.pts[0][0] - i.pts[1][0], i.pts[0][1] - i.pts[1][1]) > 5000), marks = g.items.filter((i) => i.layer === 'SECTION').flatMap((i) => i.pts || [i.at]), off = (p, a, b) => { const L = Math.hypot(b[0] - a[0], b[1] - a[1]), t = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / L / L; return t < 0 || t > 1 ? Infinity : Math.abs((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) / L; };
+  assert.ok(D.length >= 4); assert.ok(marks.length && marks.every((p) => D.every((l) => off(p, ...l.pts) > 200)), 'the section marks stand clear of the sizes');
+});
+test('windows and doors in a wall that leans are drawn where the plan cuts them', () => {
+  for (const lean of [20, -20]) {
+    const r = make(run(emptyDoc(), { op: 'add', type: 'wall', a: [0, 0], b: [6000, 0], lean }, { op: 'add', type: 'window', wall: 'w1', at: 2000, w: 1000 }, { op: 'add', type: 'door', wall: 'w1', at: 4500 })), g = plan(r), y = Math.tan(lean * Math.PI / 180) * 1200;
+    const cut = g.items.filter((i) => i.k === 'fill' && i.layer === 'WALL').flatMap((i) => i.loops.flat()).map((p) => p[1]), mid = (Math.min(...cut) + Math.max(...cut)) / 2; assert.ok(near(mid, y, 1e-2)); const pane = g.items.find((i) => i.layer === 'GLASS'); assert.ok(near(pane.pts[0][1], y, 1e-6), `${pane.pts} for ${y}`);
+    const leaf = g.items.filter((i) => i.layer === 'DOOR' && i.closed).flatMap((i) => i.pts).map((p) => p[1]); assert.ok(leaf.some((v) => near(v, y + 115, 1e-3)), 'the leaf hangs on the face of the wall'); const ring = g.items.filter((i) => i.layer === 'MARK' && i.k === 'line')[0].pts.map((p) => p[1]); assert.ok(Math.abs((Math.min(...ring) + Math.max(...ring)) / 2 - y) > 300);
+  }
+  const c = plan(make(run(emptyDoc(), { op: 'add', type: 'wall', a: [0, 0], b: [6000, 0], lean: 20, kind: 'curtain' }))).items.filter((i) => i.layer === 'GLASS').flatMap((i) => i.pts).map((p) => p[1]); assert.ok(c.every((v) => Math.abs(v - Math.tan(Math.PI / 9) * 1200) < 10));
+});
+test('the sun reaches glass in a leaning wall where the glass is, and the way it looks', () => {
+  const H = (lean, more = {}) => { const r = make(run(emptyDoc(), box(0, 0, 8000, 6000), { op: 'set', id: 'w1', set: { lean, ...more } }, ...(more.kind ? [] : [{ op: 'add', type: 'window', wall: 'w1', at: 4000, w: 1600, h: 1200 }]), { op: 'set_site', lat: 17.4, lon: 78.5, tz: 5.5 })); return sunHours(r.model, r.bodies, { y: 2026, m: 6, d: 21 }).filter((x) => x.id === (more.kind ? 'w1' : 'n1')).reduce((s, x) => s + x.hours, 0); };
+  assert.equal(H(0), 0, 'an upright south window has no sun in June so near the equator'); assert.ok(H(35) > 4, `one that looks up at the sky does: ${H(35)}`); assert.equal(H(-20), 0, 'one that looks down does not'); assert.ok(H(35, { kind: 'curtain' }) > 4);
+});
+test('the window in a dormer is in the lists, in the hours of sun and in the IFC', () => {
+  const d = run(emptyDoc(), box(0, 0, 8000, 6000), { op: 'add', type: 'window', wall: 'w1', at: 4000 }, { op: 'add', type: 'roof', kind: 'gable', pitch: 45, dir: 0 }, { op: 'add', type: 'dormer', roof: 'r1', at: [4000, 700], w: 1800, h: 1200 }, { op: 'set_site', lat: 17.4, lon: 78.5, tz: 5.5 }), r = make(d); assert.deepEqual(r.errors || [], []);
+  const W = openings(r.model, 'window'), y = W.find((w) => w.ids.includes('y1')); assert.ok(y && y.mark && y.mark !== byId(d, 'n1').mark); assert.deepEqual([y.w, y.h, y.count, y.faces], [1440, 870, 1, ['S']]); assert.match(csv(r.model, r.bodies), new RegExp(`${y.mark},1,1440,870,in a dormer,S,y1`));
+  const g = r.bodies.find((b) => b.id === 'y1' && b.role === 'glass').bbox; assert.ok(Math.abs(g.max[2] - g.min[2] - (870 - 90)) < 2, 'the list has the size of the hole that is there'); assert.ok(sunHours(r.model, r.bodies, { y: 2026, m: 12, d: 21 }).find((w) => w.id === 'y1').hours > 6);
+  const f = ifc(r.model, r.bodies), w = f.split('\n').filter((l) => /=IFCWINDOW\(/.test(l)); assert.equal(w.length, 2); assert.ok(w.some((l) => /Window in y1/.test(l) && /,870\.?,1440\.?,/.test(l)), w.join('\n')); assert.ok(f.includes(`'${y.mark}'`)); const ids = [...f.matchAll(/=IFC\w+\('([^']{22})'/g)].map((m) => m[1]); assert.equal(new Set(ids).size, ids.length);
+});
+test('volumes are said in the unit of the building', () => { assert.equal(fmtVol(10, 'ft'), '353 cu ft'); assert.equal(fmtVol(0.1, 'ft'), '3.5 cu ft'); assert.equal(fmtVol(10), '10.00 m³'); assert.equal(fmtVol(1.234, 'mm'), '1.23 m³'); });
+test('a stair, a column and a free shape go to a typed place, and a floor or roof can have its own outline', () => {
+  const d = run(emptyDoc(), box(0, 0, 8000, 6000), { op: 'add', type: 'column', at: [1000, 1000] }, { op: 'add', type: 'stair', at: [3000, 2000] }, { op: 'add', type: 'volume', pts: [[5000, 5000], [6000, 5000], [6000, 5500]] }, { op: 'add', type: 'slab' }, { op: 'add', type: 'roof', kind: 'flat' }), m = make(d).model, o = (id) => m.byId.get(id);
+  for (const [id, x, y] of [['c1', 2500, 1200], ['t1', 1200, 900], ['v1', 0, -300]]) { const e = run(run(d, placeAt(o(id), 0, x)), placeAt(make(run(d, placeAt(o(id), 0, x))).model.byId.get(id), 1, y)); assert.deepEqual(placeOf(make(e).model.byId.get(id)).at, [x, y], id); } for (const id of ['w1', 's1', 'r1']) assert.equal(placeOf(o(id)), null);
+  assert.throws(() => run(d, { op: 'push', id: 's1', face: 'edge:0', by: 500 }), (e) => e instanceof OpError && /own outline first/.test(e.message));
+  for (const id of ['s1', 'r1']) { const e = run(d, outlineOf(o(id))), k = make(e).model.byId.get(id); assert.equal(k.auto, false); assert.equal(outlineOf(k), null); assert.ok(near(make(e).body(id).volume, make(d).body(id).volume, 1e-6), 'it looks the same'); assert.equal(facesOf(k).filter(([f]) => /^edge/.test(f)).length, 4); assert.ok(make(run(e, { op: 'push', id, face: 'edge:0', by: 500 })).body(id).volume > make(d).body(id).volume); assert.equal(make(run(e, { op: 'set', id, set: { pts: null } })).model.byId.get(id).auto, true); }
+});

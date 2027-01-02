@@ -121,7 +121,7 @@ export function profileSolid(f, c) {
     }
     return A(ringsToManifold(wasm, rings));
   }
-  throw new Error('cannot build ' + f.type);
+  throw new Error(`There is no way to build a "${f.type}" step here`);
 }
 
 /** The adapter body-ops.js uses, over Manifold solids. */
@@ -150,7 +150,7 @@ export function modellingStep(f, c) {
     c.refs.push({ id: f.id, name: f.name, sketch: true, manifold: A(A(m.translate([0, 0, -0.1])).transform(frame(s.plane.o, s.plane.u, s.plane.v, s.plane.n))) });
     return true;
   }
-  if (['fillet', 'hollow', 'offset_body'].includes(f.type)) throw new Error(`${f.type === 'fillet' ? 'fillet and chamfer need' : f.type === 'hollow' ? 'hollow needs' : 'offset needs'} the OCCT kernel (exact B-rep): switch the kernel to B-rep in the header. The mesh kernel cannot round or thicken existing edges honestly.`);
+  if (['fillet', 'hollow', 'offset_body'].includes(f.type)) throw new Error('This step needs exact curves');
   if (BODY_OPS.has(f.type)) { runBodyOp(f, c.bodies, manifoldAdapter(c.A), c.num, c.vec); return true; }
   return false;
 }

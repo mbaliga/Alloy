@@ -5,6 +5,7 @@
 //
 // Hard checks (severity "hard") must all pass for the loop to finish:
 //   features        no feature failed to build
+//   cuts            a hole or a cut made by hand reaches the plastic (only there when one does not)
 //   bodies          the build produced at least one solid body
 //   interference    no body overlaps a reference / keep-out part (op "ref", e.g. the PCB) or another body
 //   closed          a lid drawn above its box (the wizard's lidGap) clears the box, the board and every port once it is on
@@ -14,22 +15,22 @@
 // min_wall is an ESTIMATE: rays are cast inward from sampled surface points and the nearest exit is measured, so it
 // finds thin walls and thin bosses but can miss a feature smaller than the sampling density. It is deterministic.
 
-import { bedDetail, bedState } from './bed.js';
+import { shownRow } from './plain.js';
+import { bedRows, bedState } from './bed.js';
 import { organicRows } from './organic-checks.js'; // ORGANIC
 import { bedSize } from './tokens.js';
 import { closedRow, MIN_WALL } from './box-lid.js';
+import { cutsRow } from './step-notes.js';
 
-/** The reference parts something can run into: not a sketch, whose thin plate is only drawn. */
-export const solidRefs = (result) => ((result && result.refs) || []).filter((r) => !r.sketch);
+/** The reference parts something can run into: not a sketch, whose thin plate is only drawn, nor an imported surface with gaps, which encloses nothing. */
+export const solidRefs = (result) => ((result && result.refs) || []).filter((r) => !r.sketch && !r.open);
 // The rays meet a mesh: on a rounded corner its flat facets lie a little inside the curve, so a wall of exactly the limit measures a few hundredths thin.
 const WALL_TOL = 0.02;
 export const DEFAULTS = { minWall: MIN_WALL, interferenceTol: 0.05, maxWallSamples: 900, maxRayWork: 4e7 };
 
 const r2 = (v) => Math.round(v * 100) / 100;
 
-export function fitsPrintVolume(bb, pv) {
-  return bb.min[0] >= -pv[0] / 2 - 1e-3 && bb.max[0] <= pv[0] / 2 + 1e-3 && bb.min[1] >= -pv[1] / 2 - 1e-3 && bb.max[1] <= pv[1] / 2 + 1e-3 && bb.min[2] >= -1e-3 && bb.max[2] <= pv[2] + 1e-3;
-}
+export const fitsPrintVolume = (bb, pv) => bedState(bb, pv) === 'ok';
 
 const overlap = (a, b) => [0, 1, 2].every((i) => a.min[i] < b.max[i] - 1e-6 && b.min[i] < a.max[i] - 1e-6);
 
@@ -42,6 +43,10 @@ export function sharedVolume(a, b) {
 
 // ---- minimum wall thickness estimate (inward ray casting on the mesh)
 
+/** How far from o, along d (a unit vector), the surface of a mesh is first met; Infinity when it is not. */
+export function firstHit({ pos, idx }, o, d) {
+  let best = Infinity; for (let k = 0; k < idx.length; k += 3) { const t = rayTri(o[0], o[1], o[2], d[0], d[1], d[2], pos, idx[k] * 3, idx[k + 1] * 3, idx[k + 2] * 3); if (t > 1e-6 && t < best) best = t; } return best;
+}
 /** Möller–Trumbore, returns t > 0 or -1. */
 function rayTri(ox, oy, oz, dx, dy, dz, pos, i0, i1, i2) {
   const ax = pos[i0], ay = pos[i0 + 1], az = pos[i0 + 2];
@@ -115,6 +120,7 @@ export function runChecks(project, result, opts = {}) {
   const failing = Object.entries(result.status || {}).filter(([, v]) => v.ok === false).map(([id, v]) => ({ feature: nameOf(id), id, error: v.error }));
   if (result.fatal) failing.push({ feature: '(build)', error: result.fatal });
   add({ id: 'features', label: 'No failing features', pass: failing.length === 0, detail: failing.length ? failing.map((f) => `"${f.feature}": ${f.error}`).join('; ') : `${features.length} features built`, items: failing });
+  const idle = cutsRow(project, result.status); if (idle) add(idle);
 
   // 2. bodies
   const bodies = result.bodies || [];
@@ -165,12 +171,11 @@ export function runChecks(project, result, opts = {}) {
 
   // 5. print volume
   const pv = project.settings?.printVolume || bedSize();
-  const off = bodies.filter((b) => !fitsPrintVolume(b.bbox, pv)).map((b) => ({ body: b.name, size_mm: b.bbox.max.map((v, i) => r2(v - b.bbox.min[i])), min: b.bbox.min.map(r2), max: b.bbox.max.map(r2) }));
-  add({ id: 'print_volume', label: `Fits the ${pv.join('×')} mm print volume`, pass: off.length === 0,
-    detail: off.length ? off.map((x) => bedDetail(x.body, { min: x.min, max: x.max }, pv)).join('; ') : 'every body fits', items: off.map((x) => ({ ...x, bed: bedState({ min: x.min, max: x.max }, pv) })) }); // "too big" only when it is (src/bed.js)
+  for (const row of bedRows(bodies, pv)) add(row); // too big, or under or beside the plate (src/bed.js)
 
   for (const c of organicRows(project, result, o)) if (!skip.has(c.id)) checks.push(c); // ORGANIC: advisory estimates, never gate the verdict
 
+  checks.forEach((c, i) => { checks[i] = shownRow(c); });
   const hard = checks.filter((c) => c.severity === 'hard');
   return {
     passed: hard.every((c) => c.pass), checks, failed: hard.filter((c) => !c.pass).map((c) => c.id),

@@ -228,9 +228,9 @@ export function renderKeepRegions(box, host) {
   };
   box.append(h('div', { class: 'chips' },
     h('button', { class: 'chip tg' + (draft.gizmo ? ' on' : ''), type: 'button', 'aria-pressed': String(!!draft.gizmo), 'data-act': 'keep-gizmo', title: 'Drag the box in the view',
-      onclick: () => { draft.gizmo = !draft.gizmo; bump(); if (draft.gizmo && view && view.attachGizmo) attach(); else if (view && view.detachGizmo) view.detachGizmo(); blip(620); host.renderPanes(); } }, 'move in view'),
+      onclick: () => { draft.gizmo = !draft.gizmo; bump(); if (draft.gizmo && view && view.attachGizmo) attach(); else if (view && view.detachGizmo) view.detachGizmo(); blip(620); host.renderPanes(); } }, 'Move in view'),
     h('button', { class: 'chip', type: 'button', 'data-act': 'keep-apply', onclick: keepIt }, 'Keep it'),
-    h('button', { class: 'chip', type: 'button', 'data-act': 'keep-cancel', onclick: () => { if (view && view.detachGizmo) view.detachGizmo(); S.keepDraft = null; blip(300); host.renderPanes(); } }, 'cancel')));
+    h('button', { class: 'chip', type: 'button', 'data-act': 'keep-cancel', onclick: () => { if (view && view.detachGizmo) view.detachGizmo(); S.keepDraft = null; blip(300); host.renderPanes(); } }, 'Cancel')));
   const nodes = []; for (let n = draftFrom ? draftFrom.nextSibling : box.firstChild; n; n = n.nextSibling) nodes.push(n);
   draftDom.set(draft, { sig, asset: a2, nodes, it, sync });
   if (draft.gizmo && view && view.attachGizmo) sync();

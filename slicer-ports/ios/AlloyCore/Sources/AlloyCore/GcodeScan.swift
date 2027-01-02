@@ -76,32 +76,40 @@ enum GcodeScan {
         return before != after
     }
 
-    /// `^\s*(?:N\s*\d+\s+)?([GMT]\s*\d+)(?=\s|$)` (case-insensitive).
-    /// Returns the command code with spaces removed and upper-cased, e.g. "G1".
-    static func command(_ s: [UInt16]) -> String? {
+    /// The code of a line, such as "G1" for G1, G01 and G1.0; nil when it has none. `unreadable` is set for what starts like a command or
+    /// a coordinate and is neither a command, a variant of one such as G29.1 nor the name of a macro. GcodeSafetyValidator.java says it as
+    /// two patterns, COMMAND and UNREADABLE.
+    static func command(_ s: [UInt16]) -> (code: String?, unreadable: Bool) {
         func skipSpace(_ i: Int) -> Int { var j = i; while j < s.count, isSpace(s[j]) { j += 1 }; return j }
         func digits(_ i: Int) -> Int { var j = i; while j < s.count, isDigit(s[j]) { j += 1 }; return j }
-        func tryCode(_ start: Int) -> String? {
-            guard start < s.count else { return nil }
-            let letter = upper(s[start])
-            guard letter == 0x47 || letter == 0x4D || letter == 0x54 else { return nil }
-            let d0 = skipSpace(start + 1)
-            let d1 = digits(d0)
-            guard d1 > d0 else { return nil }
-            guard d1 == s.count || isSpace(s[d1]) else { return nil }
-            return String(UnicodeScalar(UInt8(letter))) + String(decoding: s[d0..<d1], as: UTF16.self)
-        }
-        let start = skipSpace(0)
+        func ends(_ i: Int) -> Bool { i == s.count || isSpace(s[i]) }
+        var start = skipSpace(0)
         if start < s.count, upper(s[start]) == 0x4E {
-            let d0 = skipSpace(start + 1)
-            let d1 = digits(d0)
-            if d1 > d0, d1 < s.count, isSpace(s[d1]) {
-                let afterN = skipSpace(d1)
-                if let code = tryCode(afterN) { return code }
-            }
-            return nil
+            let d0 = skipSpace(start + 1), d1 = digits(d0)
+            guard d1 > d0, d1 < s.count, isSpace(s[d1]) else { return (nil, false) }
+            start = skipSpace(d1)
         }
-        return tryCode(start)
+        guard start < s.count else { return (nil, false) }
+        let letter = upper(s[start])
+        let isCommand = letter == 0x47 || letter == 0x4D || letter == 0x54
+        guard isCommand || (letter >= 0x58 && letter <= 0x5A) else { return (nil, false) }
+        var d0 = skipSpace(start + 1)
+        let d1 = digits(d0)
+        if d1 == d0 {
+            let signed = d0 + 1 < s.count && (s[d0] == 0x2B || s[d0] == 0x2D || s[d0] == 0x2E) && isDigit(s[d0 + 1])
+            return (nil, signed)
+        }
+        while d0 + 1 < d1, s[d0] == 0x30 { d0 += 1 }
+        let dot = d1 < s.count && s[d1] == 0x2E
+        let end = dot ? digits(d1 + 1) : d1
+        let plain = !dot || s[(d1 + 1)..<end].allSatisfy { $0 == 0x30 }
+        if isCommand && plain && ends(end) {
+            return (String(UnicodeScalar(UInt8(letter))) + String(decoding: s[d0..<d1], as: UTF16.self), false)
+        }
+        let variant = dot && end > d1 + 1
+        if letter == 0x47 && variant && d1 == d0 + 1 && s[d0] <= 0x33 { return (nil, true) }
+        if isCommand && variant && ends(end) { return (nil, false) }
+        return (nil, !(d1 < s.count && s[d1] == 0x5F))
     }
 
     /// First match of `(?:^|\s)<letter>\s*NUM\b` for any letter in `letters`.

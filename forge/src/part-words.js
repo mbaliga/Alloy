@@ -2,7 +2,7 @@
 // part ops of src/part-ops.js. Returns null when the words are not about parts (the other rules then get them). It never guesses between
 // several parts: when a name fits more than one it says so and does nothing.
 import { moveIn, MOVE_WORDS } from '../../packages/core/src/sides.js';
-import { live } from '../../packages/core/src/part-ops.js';
+import { live, onBoard } from '../../packages/core/src/part-ops.js';
 import { findNamed, nameWords, maskNames, amountIn, inMm, REMOVE, flat, kindOnly } from './read-words.js';
 
 /** The part chosen in the list or the view, kept here by the parts panel so the rules can read "this part". */
@@ -84,8 +84,8 @@ function plan(text, project, sel) {
     name = rest.replace(mm.text, ' ').replace(/\b(?:by|to the|towards?|a (?:bit|little))\b/g, ' ');
     for (const r2 of MOVE_WORDS) name = name.replace(new RegExp(r2.source, 'g'), ' ');
     const r = pickFrom(name, thisWord || !nameWords(name).length); if (r.say) return r.say; target = r.i;
-    const hole = ((project.pcb || {}).components || []).some((c) => c.opening && c.source === id && c.part === target); // the hole in the wall follows its part: said, with the words for the hole alone
-    return reply([{ op: 'move_part', asset: id, part: target, [dir.key]: dir.sign * amount }], `Moving "${a.parts[target].name}" ${amount} mm ${dir.word}.${hole ? ` That is the part on the board, and its opening goes with it. For the hole in the wall alone, say "move the ${flat(a.parts[target].name)} opening ${amount} mm ${dir.word}".` : ''}`);
+    const on = onBoard(a, target).length, what = on ? `the board and ${on === 1 ? 'the part' : `the ${on} parts`} on it` : `"${a.parts[target].name}"`, hole = ((project.pcb || {}).components || []).some((c) => c.opening && c.source === id && c.part === target); // the hole in the wall follows its part: said, with the words for the hole alone
+    return reply([{ op: 'move_part', asset: id, part: target, [dir.key]: dir.sign * amount }], `Moving ${what} ${amount} mm ${dir.word}.${hole ? ` That is the part on the board, and its opening goes with it. For the hole in the wall alone, say "move the ${flat(a.parts[target].name)} opening ${amount} mm ${dir.word}".` : ''}`);
   }
   if (/^(?:the |my )?(?:case|enclosure|housing|shell|box|lid|cap|cover)$/.test(rest) && findNamed(a.parts.map((p) => ({ name: p.name })), rest).how !== 'exact') return NONE; // a body of the case, not a part of the board
   const loose = verb === 'delete' && !thisWord ? looseName(project, flat(mask.back(rest))) : null; if (loose) return { ops: [], run: null, understood: true, say: `Nothing changed. ${askLoose(mask.back(rest), loose)}${tail}` };

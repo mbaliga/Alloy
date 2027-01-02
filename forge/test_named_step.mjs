@@ -1,0 +1,124 @@
+// A request that names a thing is done to that thing and to nothing else, whatever was made last: holes, vents and letters made in every order, on a plain box and on a case round a board. "It" and the same kind mean the last
+// one, a shape, a size or a side says which, and where several fit the person is asked. Shares ("10 %"), ways to move, and the talk with a model about a thing of one's own.   node --test test_named_step.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { page } from './tools/standin/page.mjs';
+import { readNamed, whichStep } from './src/named-step.js';
+import { changeIn, amountIn } from './src/read-words.js';
+import { newThing, leavesExample } from './src/start-words.js';
+import { aboutStep, partFocusOfComp, planFocus } from './src/local-focus.js';
+import { planRemove } from './src/remove-words.js';
+import { holdBelow } from '../packages/core/src/analysis/defaults.js';
+import fs from 'node:fs';
+import { registerLibraries } from '../packages/core/src/part-types.js';
+import { starterProject } from './src/starter.js';
+import { projectFromParts } from './tools/synth-boards.mjs';
+import { applyOps, emptyProject } from '../packages/core/src/model.js';
+
+const LIB = JSON.parse(fs.readFileSync(new URL('./examples/ext/component-library/alloy-extension.json', import.meta.url), 'utf8')); registerLibraries(LIB.id, LIB.contributes.libraries);
+const kind = (f) => (f.type === 'text' ? 'text' : /hole/.test(f.type) ? 'hole' : /^Vents/.test(f.name) ? 'vents' : 'body'), steps = (P) => new Map(P.features.map((f) => [f.id, JSON.stringify({ ...f, spec: null })]));
+/** The kinds of step that differ between two designs. */
+const changed = (A, B) => { const a = steps(A), b = steps(B), all = new Map([...A.features, ...B.features].map((f) => [f.id, f])); return [...new Set([...all].filter(([id]) => a.get(id) !== b.get(id)).map(([, f]) => kind(f)))]; };
+const SAYS = { hole: ['make the hole bigger', 'remove the hole', 'move the hole 3 mm to the left', 'make the hole 8 mm', 'delete the hole', 'make the round hole 2 mm bigger', 'undo the hole', 'make the hole 10 % bigger'], text: ['make the text bigger', 'remove the text', 'move the text 2 mm to the right', 'make the letters 4 mm high', 'delete the letters', 'change the text to "B"', 'make the text 20 % smaller'], vents: ['more vents', 'make the vents wider', 'remove the vents', 'delete the vents', 'fewer vents', 'make the vents 10 % longer'] };
+const orders = (l) => (l.length < 2 ? [l] : l.flatMap((x) => orders(l.filter((y) => y !== x)).map((r) => [x, ...r])));
+/** Makes the things in this order, then says every sentence from the same state. */
+async function table(begin, make, order) {
+  const p = await begin(); for (const k of order) await make[k](p); const { project, it, focus } = p.S, undo = [...p.S.undo];
+  for (const k of Object.keys(SAYS)) for (const t of SAYS[k]) {
+    Object.assign(p.S, { project, it, focus, undo: [...undo] }); await p.E.rebuildDone(); const s = await p.type(t), what = changed(project, p.S.project);
+    assert.deepEqual(what, [k], `${order.join(', ')}: "${t}" changed ${what.join(' and ') || 'nothing'}: ${s}`);
+  }
+}
+const box = async () => { const p = page(); await p.type('box 120 x 80 x 40 mm'); return p; }, caseOf = async (how = 'design a case') => { const p = page(starterProject()); await p.E.rebuildDone(); await p.type(how); return p; };
+const ON_BOX = { hole: async (p) => { p.point('Base', '-y', { z: 20 }); await p.type('add a 10 mm hole here'); }, text: async (p) => { p.point('Lid', '+z'); await p.type('write "PUMP" here'); }, vents: async (p) => { p.point('Base', '+x', { z: 20 }); await p.type('add vents here'); } };
+const ON_CASE = { hole: async (p) => { p.point('Shell', '+y', { x: 22, z: -9 }); await p.type('add a 6 mm hole here'); }, text: async (p) => { p.point('Shell', '+y', { x: 22, z: 9 }); await p.type('write "AB" here'); }, opening: async (p) => { await p.type('make the hdmi opening bigger'); } };
+
+for (const order of orders(['hole', 'text', 'vents'])) test(`a box with ${order.join(', then ')}: every sentence changes what it names`, () => table(box, ON_BOX, order));
+for (const order of orders(['hole', 'text', 'opening'])) test(`a case with ${order.join(', then ')}: every sentence changes what it names`, () => table(caseOf, ON_CASE, order));
+
+test('a thing the design does not have is never the last thing that was made', async () => {
+  for (const [what, make] of Object.entries(ON_BOX)) { const p = await box(); await make(p); const { project, it, focus } = p.S, undo = [...p.S.undo]; for (const t of ['remove the hole', 'make the hole bigger', 'remove the window', 'make the slot longer', 'remove the vents', 'more vents', 'remove the text', 'make the letters bigger', 'remove the boss', 'make the post taller', 'remove the rib', 'move the patch 2 mm left', 'undo the hole']) { if (what === 'hole' && /hole/.test(t) || what === 'vents' && /vents|slot/.test(t) || what === 'text' && /text|letters/.test(t)) continue; Object.assign(p.S, { project, it, focus, undo: [...undo] }); await p.E.rebuildDone(); const s = await p.type(t); assert.equal(p.S.project, project, `${what}, "${t}": ${s}`); } }
+});
+test('"it" and its own kind mean the last thing; several that fit are asked about, and a button answers', async () => {
+  const p = await box(); await ON_BOX.hole(p); p.point('Base', '+x', { z: 20 }); await p.type('add a 20 x 10 mm hole here'); const f = (type) => p.S.project.features.find((x) => x.type === type);
+  await p.type('make the hole 2 mm taller'); assert.equal(f('rect_hole').h, '12'); assert.equal(f('hole').d, '10'); await p.type('make the 10 mm hole 12 mm'); assert.equal(f('hole').d, '12'); assert.equal(f('rect_hole').w, '20'); await p.type('make it 1 mm bigger'); assert.equal(f('hole').d, '13', 'now it is the round one');
+  await p.type('make the holes 1 mm deeper, please'); await p.type('make the rectangular hole 22 mm wide'); assert.equal(f('rect_hole').w, '22'); await p.type('make the hole on the front 10 mm'); assert.equal(f('hole').d, '10');
+  await ON_BOX.text(p); const n = p.S.undo.length; assert.match(await p.type('make the hole bigger'), /^Which hole\?/); assert.equal(p.S.undo.length, n, 'nothing is done yet'); assert.deepEqual(p.chips(), ['10 mm hole on the front', '22 × 12 mm hole on the right']);
+  await p.press('10 mm hole on the front'); assert.equal(f('hole').d, '10.5'); assert.equal(f('rect_hole').w, '22'); await ON_BOX.text(p); assert.match(await p.type('remove the 8 mm hole'), /There is no hole like that\. There is the 10\.5 mm hole on the front and the 22 × 12 mm hole on the right\./);
+  await p.type('remove the round hole'); assert.ok(!f('hole') && f('rect_hole')); await ON_BOX.hole(p); await ON_BOX.vents(p); const t = p.S.project.features.filter((x) => x.type === 'text').length; await p.type('make the holes 1 mm bigger'); assert.equal(f('hole').d, '11'); assert.equal(f('rect_hole').w, '23', 'the holes are all of them'); await p.type('remove the holes'); assert.ok(!f('hole') && !f('rect_hole')); assert.equal(p.S.project.features.filter((x) => x.type === 'text').length, t); assert.ok(f('slot'));
+});
+test('two holes alike on one face have one name: the place is tapped', async () => {
+  const p = await box(); for (const x of [-20, 20]) { p.point('Base', '-y', { z: 20, x }); await p.type('add a 10 mm hole here'); } await ON_BOX.text(p); assert.match(await p.type('make the hole bigger'), /^Which hole\? Tap the place and say it again\./); assert.deepEqual(p.chips(), []); p.point('Base', '-y', { z: 20, x: -20 }); await p.type('make the hole bigger'); assert.deepEqual(p.S.project.features.filter((f) => f.type === 'hole').map((f) => f.d), ['10.5', '10']);
+});
+test('what is pointed at is meant by "this" and "here", and by a noun of what stands there', async () => {
+  const p = await box(); await ON_BOX.hole(p); p.point('Base', '+x', { z: 20 }); await p.type('add a 6 mm hole here'); await ON_BOX.text(p); const d = () => p.S.project.features.filter((x) => x.type === 'hole').map((x) => x.d);
+  p.point('Base', '-y', { z: 20 }); await p.type('make this hole 12 mm'); assert.deepEqual(d(), ['12', '6']); await p.type('undo'); p.point('Base', '+x', { z: 20 }); await p.type('remove the hole'); assert.deepEqual(d(), ['10']); await p.type('undo'); p.point('Base', '+x', { z: 20 }); await p.type('remove the text'); assert.deepEqual(d(), ['10', '6']); assert.ok(!p.S.project.features.some((x) => x.type === 'text'), 'a face with no letters on it is no reason to keep them');
+});
+test('a board part that is pointed at: "remove the vents" takes the vents away and adds none', async () => {
+  const p = await caseOf(), i = p.S.project.assets['asm-starter'].parts.findIndex((x) => x.name === 'MINI_HDMI'), f = { kind: 'part', asset: 'asm-starter', i, name: 'MINI_HDMI' }, rows = () => p.S.project.features.filter((x) => /^Vents/.test(x.name)).length;
+  for (const t of ['remove the vents', 'delete the vents', 'no vents']) { p.S.focus = f; await p.type(t); assert.equal(rows(), 0, t); await p.type('undo'); assert.equal(rows(), 2); } p.S.focus = f; await p.type('add vents over it'); assert.equal(rows(), 3); await p.type('remove the vents'); assert.equal(rows(), 2, 'the ones that were just made');
+  for (const t of ['remove the vents', 'move the vents', 'get rid of the vents']) assert.ok(!(planFocus(t, f, p.S.project, { bodies: p.S.result.bodies }).ops || []).some((o) => o.op === 'add_feature'), t);
+});
+test('an opening that is named is that one, wherever was pointed at last: a spot, a part or the case', async () => {
+  const c = await caseOf(); await ON_CASE.hole(c); const { project, it, focus } = c.S, hdmi = partFocusOfComp(project, project.pcb.components.find((x) => /hdmi/i.test(x.name))), undo = [...c.S.undo];
+  for (const f of [focus, hdmi, { kind: 'body', name: 'Shell' }]) for (const [t, want] of [['make the hdmi opening bigger', ['MINI_HDMI']], ['make the usb power opening 1 mm wider', ['USB_POWER']], ['bigger usb data opening', ['USB_DATA']], ['close the micro sd opening', ['MICRO_SD_SOCKET']], ['make the opening for the hdmi 2 mm taller', ['MINI_HDMI']], ['make the usb opening bigger', []]]) {
+    Object.assign(c.S, { project, it, focus: f, undo: [...undo] }); await c.E.rebuildDone(); const s = await c.type(t); assert.deepEqual(Object.keys(c.S.project.pcb.portOverrides || {}), want, `${f.kind}: "${t}": ${s}`); if (!want.length) assert.match(s, /Which opening\?/);
+  }
+  Object.assign(c.S, { project, it, focus, undo: [...undo] }); assert.match(await c.type('make this opening bigger'), /No connector opening within/);
+});
+test('another hole is as large as the last, where the next tap is', async () => {
+  const p = await box(); await ON_BOX.hole(p); for (const t of ['add another hole', 'add another hole here', 'add two more holes', 'another hole']) { const n = p.S.undo.length; assert.match(await p.type(t), /Tap the place for the next one, then say "add a 10 mm hole here"\./, t); assert.equal(p.S.undo.length, n); }
+  p.point('Base', '+x', { z: 20 }); await p.type('add another hole here'); assert.deepEqual(p.S.project.features.filter((x) => x.type === 'hole').map((x) => x.d), ['10', '10']); p.point('Base', '-x', { z: 20 }); const n = p.S.undo.length; await p.type('bigger posts'); assert.equal(p.S.undo.length, n, 'no boss is added');
+});
+test('a share is a factor of the size there is, and a number with another unit is never taken for mm', async () => {
+  for (const [t, k] of [['10 % bigger', 1.1], ['make it 20% smaller', 0.8], ['20 percent wider', 1.2], ['increase it by 5 %', 1.05], ['to 80 %', 0.8], ['make it 80 % of its size', 0.8], ['make it 50 %', 0.5], ['3 times bigger', 3], ['1.5 times as wide', 1.5], ['twice as wide', 2]]) { const c = changeIn(t); assert.equal(c.how, 'times', t); assert.ok(Math.abs(c.k - k) < 1e-9, `${t}: ${c.k}`); }
+  for (const t of ['10 % bigger', '20 percent', '12 pt', '5 degrees', '3 times', '10%']) assert.equal(amountIn(t), null, t); assert.deepEqual(changeIn('2 mm bigger').mm, 2);
+  const p = await box(), f = (type) => p.S.project.features.filter((x) => x.type === type).at(-1); await ON_BOX.hole(p); await p.type('make the hole 10 % bigger'); assert.equal(f('hole').d, '11'); await p.type('make it 50% smaller'); assert.equal(f('hole').d, '5.5'); await p.type('make it 200 percent bigger'); assert.equal(f('hole').d, '16.5');
+  p.point('Base', '+x', { z: 20 }); await p.type('add a 20 x 10 mm hole here', 'make it 10 % bigger'); assert.deepEqual([f('rect_hole').w, f('rect_hole').h], ['22', '11']); await p.type('make it 50 % wider'); assert.deepEqual([f('rect_hole').w, f('rect_hole').h], ['33', '11']); await ON_BOX.text(p); assert.doesNotMatch(await p.type('make the text 10 % bigger'), /Not used/); assert.equal(f('text').size, '5.5'); const n = p.S.undo.length; await p.type('make the text 12 pt'); assert.equal(p.S.undo.length, n);
+  p.point('Base', '-x', { z: 20 }); await p.type('add vents here'); const L = +f('slot').length, W = +f('slot').width; await p.type('make the vents 10 % bigger'); assert.ok(Math.abs(f('slot').length - 1.1 * L) < 0.02 && Math.abs(f('slot').width - 1.1 * W) < 0.02); for (const [t, k] of [['make the vents half the size', 0.55], ['make it twice as big', 1.1]]) { await p.type(t); assert.ok(Math.abs(f('slot').length - k * L) < 0.03 && Math.abs(f('slot').width - k * W) < 0.03, `${t}: ${f('slot').length} x ${f('slot').width}`); } await p.type('make the walls 50 % thicker'); assert.equal(p.S.project.params.find((x) => x.name === 'wall').expr, '3');
+  const c = await caseOf(), pads = () => c.S.project.pcb.portOverrides.MINI_HDMI; assert.match(await c.type('make the hdmi opening 50 % wider'), /5\.9 mm wider in total/); assert.ok(pads().padW > 3 && !(pads().padH > 1)); assert.match(await c.type('corner radius 20 % bigger'), /rounded to 3\.12 mm \(was 2\.6 mm\)/); assert.match(await c.type('corner radius 1 mm bigger'), /rounded to 4\.12 mm/); assert.match(await c.type('make the walls 25 % thicker'), /wall 2 mm/);
+});
+test('two ways to move are both done, of a hole, a part and an opening', async () => {
+  const p = await box(); await ON_BOX.hole(p); const at = () => p.S.project.features.find((x) => x.type === 'hole').pos.map(Number), a = at(); assert.match(await p.type('move it 5 mm up and 20 mm left'), /Moved the hole 5 mm up and 20 mm left\./); assert.deepEqual(at(), [a[0] - 20, a[1], a[2] + 5]); await p.type('move it 5 mm down, 10 mm right'); assert.deepEqual(at(), [a[0] - 10, a[1], a[2]]); const n = p.S.undo.length; assert.match(await p.type('move it 2 mm up and 3 mm back'), /cannot move back there/); assert.equal(p.S.undo.length, n, 'both or none');
+  const c = await caseOf(), i = c.S.project.assets['asm-starter'].parts.findIndex((x) => x.name === 'MINI_HDMI'), f = { kind: 'part', asset: 'asm-starter', i, name: 'MINI_HDMI' }, ctx = { bodies: c.S.result.bodies }; const o = planFocus('move the opening 1 mm up and 2 mm left', f, c.S.project, ctx).ops[0].shift; assert.equal(o.filter((v) => v).length, 2); const m = planFocus('move this part 1 mm up and 2 mm left', f, c.S.project, ctx).ops[0]; assert.equal(['dx', 'dy', 'dz'].filter((k) => m[k]).length, 2);
+});
+test('which step a sentence names, as it is read', () => {
+  const P = { features: [{ id: 'a', type: 'hole', op: 'cut', body: 'B', d: '10', dir: '+y', pos: ['0', '0', '0'] }, { id: 'b', type: 'rect_hole', op: 'cut', body: 'B', w: '20', h: '10', dir: '-x', pos: ['0', '0', '0'] }, { id: 'c', type: 'text', body: 'B', text: 'ON', size: '5', face: '+z', at: ['0', '0', '0'] }, { id: 'd', type: 'standoff', op: 'add', body: 'B', d: 'standoffD', pos: ['pcbL/2', '0', '0'] }] }, ids = (t) => { const n = readNamed(t, P); return n && !n.mixed ? n.list.map((f) => f.id).join('') : n; };
+  for (const [t, want] of [['remove the round hole', 'a'], ['the 20 x 10 mm hole', 'b'], ['make the 10 mm hole 12 mm', 'a'], ['remove the hole on the front', 'a'], ['remove the right hole', 'b'], ['remove the text "ON"', 'c'], ['remove the "OFF" text', ''], ['make the hole bigger', 'ab'], ['remove the post', '']]) assert.equal(ids(t), want, t);
+  for (const t of ['make it bigger', 'make the hdmi hole bigger', 'remove the lid', 'make it a slot', 'move it to the hole']) assert.equal(readNamed(t, P), null, t); assert.ok(readNamed('remove the hole and the text', P).mixed); assert.equal(readNamed('make the 10 mm hole 12 mm', P).text, 'make the hole 12 mm');
+  assert.deepEqual(whichStep('remove the text', P, { last: 'a', about: aboutStep }).ids, ['c']); assert.deepEqual(whichStep('remove the hole', P, { last: 'a', about: aboutStep }).ids, ['a']); assert.equal(whichStep('add a hole here', P, { about: aboutStep }), null); assert.deepEqual(whichStep('make the other hole bigger', P, { last: 'a', about: aboutStep }).ids, ['b']); assert.deepEqual(planRemove('remove the round hole', P).ops, [{ op: 'remove_feature', id: 'a' }]); assert.match(planRemove('remove the 8 mm hole', P).notes[0], /^There is no hole like that\./);
+});
+test('a case for a thing of one\'s own leaves the example and asks how large it is; what it is for, a wish and a part of the example do not', async () => {
+  const P = starterProject(); for (const t of ['case for my soil moisture sensor board', 'case for a 3 inch screen', 'case for a relay module', 'make a case for a camera module', 'a case for a gps tracker', 'a waterproof enclosure for my sensor outside', 'relay module case', 'enclosure to hold my sensor', 'design a compact case for my motor driver with vents']) { assert.ok(leavesExample(t, P), t); const p = page(starterProject()), was = p.S.project, s = await p.type(t); assert.equal(p.S.project, was, t); assert.match(s, /How large is it\? Say it like "box for .*, 90 x 50 x 20 mm", or upload its board\./, t); assert.deepEqual(p.chips(), ['Upload a PCB', 'Plain box and lid'], t); }
+  for (const t of ['design a case', 'design a case for my board', 'case for this board', 'case for it', 'design a case for my workshop', 'case for the camera', 'a case for outdoors', 'case with room for a battery', 'case with a hole for a cable', 'a case for my desk', 'case for a snug fit', 'snap fit case', 'make the camera case opening bigger', 'case for the pi zero', 'honeycomb enclosure']) assert.ok(!leavesExample(t, P), `${t}: ${newThing(t)}`);
+  const c = await caseOf(), was = c.S.project; assert.match(await c.type('case for a relay module'), /This project holds the Pi Zero 2 W\. Forge makes the case round it, not round a relay module\./); assert.equal(c.S.project, was); assert.deepEqual(c.chips(), ['New project']);
+});
+test('with a model: its question about a thing of one\'s own, and the first request, are still there when the person answers, and the example is not shown to it', async () => {
+  const calls = [], answer = async (o) => { calls.push({ history: [...(o.history || [])], project: o.project }); return { out: { assistantText: 'How big is that board?', plan: { ops: [], explanation: 'How big is that board?' }, res: { project: o.project, log: [] } } }; }, p = page(starterProject(), { model: answer }), example = p.S.project; await p.E.rebuildDone();
+  await p.type('case for my esp32 board'); assert.equal(p.S.project, example, 'the example is back'); assert.equal(p.S.chat.length, 2); await p.type('85 x 56 mm, sockets on the left'); assert.match(JSON.stringify(calls[1].history), /esp32[\s\S]*How big is that board/); assert.deepEqual([calls[1].project.features.length, Object.keys(calls[1].project.assets).length], [0, 0], 'an empty project'); assert.equal(p.S.project, example);
+  await p.type('use the example instead'); assert.equal(calls[2].project, example, 'asked for, it is the example again');
+});
+test('wide and deep of a box are as it stands: wide from left to right; a battery in it is no size of the box', async () => {
+  for (const t of ['make an enclosure 110 wide 50 deep 30 high', 'box 110 mm wide, 50 mm deep and 30 mm high']) { const p = page(); assert.match(await p.type(t), /110 × 50 × 30 mm outside/, t); } const q = await box(); await q.type('make it 110 wide, 50 deep and 30 high'); assert.match(q.last(), /110 × 50 × 30 mm/); const b = page(); assert.match(await b.type('case with a 50 x 30 x 5 mm battery inside'), /Is 50 × 30 × 5 mm the size of the box, or of what goes in it\?/); await b.press('What goes in it'); assert.match(b.last(), /52 × 32 × 9 mm inside/);
+});
+test('a row of vents that was taken away comes back when it is asked for', async () => {
+  const p = await caseOf(), rows = () => p.S.project.features.filter((x) => x.auto && /^Vents/.test(x.name)).map((x) => x.row).sort().join(); for (const t of ['add vents to the top', 'put vents on the top again', 'bring back the vents', 'bring back the top vents', 'add vents']) { await p.type('remove the vents from the top'); assert.equal(rows(), 'low', t); await p.type(t); assert.equal(rows(), 'low,top', t); } await p.type('remove the vents from the bottom', 'restore the bottom vents'); assert.equal(rows(), 'low,top'); assert.match(await p.type('add vents'), /It already has vents/); await p.type('remove all vents', 'bring back the vents'); assert.equal(rows(), 'low,top');
+});
+test('a button near a corner of the board builds at the usual wall, its lip as wide as there is room for; where it cannot, one sentence makes it build', async () => {
+  const uno = () => projectFromParts([['BOARD', [0, 68.6, 0, 53.3, 0, 1.6]], ['USB_B', [-4, 8, 30, 46, 1.6, 12.5]], ['HEADER_1', [28, 48, 1.3, 3.8, 1.6, 10.1]], ['HEADER_2', [45, 65, 49.5, 52, 1.6, 10.1]], ['U1', [27, 62, 12, 22, 1.6, 6.1]], ['SW1', [3.5, 9.5, 47, 53, 1.6, 5.1]]], 'Uno like');
+  for (const how of ['design a case', 'design a two-part case with screws', 'design a snap fit case']) {
+    const p = page(uno()); await p.type(how); const s = await p.type('button for SW1'); assert.doesNotMatch(s, /did not build/, `${how}: ${s}`); const f = p.S.project.features.find((x) => x.type === 'button_cap'), st = p.S.result.status[f.id]; assert.ok(!st || st.ok !== false, how); const held = p.S.result.checks.checks || p.S.result.checks, row = held.find((c) => /button over SW1: free in its hole and held captive/.test(c.label)); assert.ok(row && row.pass, `${how}: ${row && row.detail}`);
+    if (how !== 'design a case') assert.match(row.detail, /its flange is 0\.\d+ mm here, as wide as there is room for/, how);
+    const press = held.find((c) => /button over SW1: presses the switch/.test(c.label)); assert.ok(press.pass, press.detail); await p.type('make the walls 1.2 mm'); assert.ok(!Object.values(p.S.result.status).some((x) => x.ok === false), `${how}, thin walls`);
+  }
+  const q = page(projectFromParts([['BOARD', [0, 40, 0, 30, 0, 1.6]], ['U1', [10, 20, 10, 20, 1.6, 3]], ['SW1', [30, 36, 20, 26, 1.6, 5.1]]], 'Low')); await q.type('design a compact case'); assert.match(await q.type('button for SW1'), /did not build.*say "make the walls 2\.2 mm"/); assert.deepEqual(q.chips(), ['Make the walls 2.2 mm']); await q.press('Make the walls 2.2 mm'); assert.ok(!Object.values(q.S.result.status).some((x) => x.ok === false));
+});
+test('a plain box is held by its underside for a strength run, and watts on it get a way on', async () => {
+  const p = await box(), ops = holdBelow(p.S.project, p.S.result), run = (P) => applyOps(P, ops, { actor: 'user' }).project; assert.deepEqual(ops.filter((o) => o.list === 'mounts').map((o) => [o.item.body, o.item.kind, o.item.face]), [['Base', 'fixed', '-z'], ['Lid', 'fixed', '-z']]); assert.ok(ops.some((o) => o.op === 'ext_set' && o.value.preset === 'drop'));
+  const P = run(p.S.project), more = holdBelow(P, p.S.result); assert.ok(!more.some((o) => o.op === 'ext_set'), 'a load that is set stays'); assert.equal(new Set([...ops, ...more].filter((o) => o.item).map((o) => o.item.id)).size, 4, 'a second press adds no id twice'); assert.deepEqual(holdBelow(emptyProject(), null).filter((o) => o.item), []);
+  assert.match(await p.type('it uses 5 W'), /A plain box holds no board.*Import the board/);
+});
+test('plain answers: part names as people read them, screws, filament, and the projects of before', async () => {
+  const p = await caseOf(); assert.match(await p.type('make the foo opening bigger'), /there is Mini HDMI, USB data, USB power, Micro SD socket, Camera connector/); for (const t of ['put screws in it', 'make it a screw case', 'add 4 screws in the corners']) assert.match(await p.type(t), /For a case held shut by screws, say "two halves with screws"/, t); assert.match(await p.type('what filament should I use'), /^PLA is the easiest/); assert.match(await p.type('how much filament does it take'), /cm³ of plastic/);
+  for (const t of ['where are my old projects', 'open my last project', 'show recent projects']) { assert.match(await p.type(t), /under Import, Recent projects/, t); assert.deepEqual(p.chips(), ['Recent projects'], t); }
+});

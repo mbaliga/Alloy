@@ -85,4 +85,18 @@
     <color name="viewport_body_5">#B2AACB</color> <!-- viewport.body_palette[4] -->
     <color name="viewport_body_6">#CFC89F</color> <!-- viewport.body_palette[5] -->
     <color name="viewport_body_7">#98C3BF</color> <!-- viewport.body_palette[6] -->
+    <color name="look_ground">#EEF1F3</color> <!-- ui.light.ground -->
+    <color name="look_panel">#F7F9FA</color> <!-- ui.light.glass on the ground -->
+    <color name="look_control">#E3E5E7</color> <!-- ink, faint, on a panel -->
+    <color name="look_glass">#F2F7F9FA</color> <!-- a panel over the 3D view -->
+    <color name="look_ink">#162026</color> <!-- ui.light.ink -->
+    <color name="look_dim">#44555E</color> <!-- ui.light.dim -->
+    <color name="look_accent">#09694B</color> <!-- ui.light.acc -->
+    <color name="look_ok">#1B7A43</color> <!-- ui.light.v-ok -->
+    <color name="look_warn">#8F5200</color> <!-- ui.light.warn -->
+    <color name="look_bad">#B32626</color> <!-- ui.light.bad -->
+    <color name="look_on_accent">#EEF1F3</color> <!-- palette.paper -->
+    <color name="look_view_bg">#EEF1F3</color> <!-- viewport.light.bg -->
+    <color name="look_view_edge">#1D2429</color> <!-- viewport.light.edge -->
+    <color name="look_view_grey">#B7BCC0</color> <!-- viewport.light.grey -->
 </resources>

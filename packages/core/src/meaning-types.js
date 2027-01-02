@@ -14,6 +14,7 @@ import { cleanText, textExtent, FACE_AXES, textAxes } from './stroke-font.js';
 import { boardOf } from './port-edges.js';
 import { MEANING_TYPES } from './meaning-fields.js';
 import { frameOf } from '../templates/pcb-enclosure/generate.js';
+import { CLAM } from '../templates/pcb-enclosure/clamshell.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const FACES = ['+y', '-y', '+z', '-z', '+x', '-x'];
@@ -90,7 +91,7 @@ function flatOf(face, F, half = null, splitY = null) {
   if (face === '+y' || face === '-y') { const h = face === '+y' ? F.ht - F.rt : F.hb - F.rb; return [X, null, [F.zc - h + m, F.zc + h - m]]; }
   let Y = [F.yb + F.rb + m, F.yt - F.rt - m];
   if (F.arch === 'slide') Y = [Y[0], Math.min(Y[1], F.yt - F.rt - 2.5)]; // the rail and the lid's groove run along the top of the side walls
-  if (half === 'lid' && splitY != null) Y = [Math.max(Y[0], splitY + m), Y[1]];
+  if (half === 'lid' && splitY != null) Y = [Math.max(Y[0], splitY + CLAM.lipH + CLAM.lipGap + m), Y[1]]; // the groove for the lip takes half the wall there
   if (half === 'base' && splitY != null) Y = [Y[0], Math.min(Y[1], splitY - m)];
   if (face === '+z' || face === '-z') return [X, Y, null];
   const h = F.hb - F.rb; return [null, Y, [F.zc - h + m, F.zc + h - m]];
@@ -124,8 +125,8 @@ export function findSpot(P, face, w, h, want, { turn = 0, half = null } = {}) {
   return best ? { at: best, turn } : null;
 }
 
-/** Where a port's label goes: beside its opening on the same face, else on the top along that edge. Returns { face, at, turn, body } or null. */
-export function portLabelSpot(P, comp, w, h) {
+/** Where a port's label goes: beside its opening on the same face, else on the top along that edge; `face`: only there. Returns { face, at, turn, body } or null. */
+export function portLabelSpot(P, comp, w, h, face = '') {
   const f = enclosureOf(P), F = caseFrame(P, f); if (!F) return null;
   const pt = partTypeOf(P.pcb, comp.name), dir = plugDir(P.pcb, comp, pt), b = comp.box, c = [(b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2];
   const board = boardOf(P.pcb), splitY = board ? board.box[3] : null;
@@ -140,6 +141,7 @@ export function portLabelSpot(P, comp, w, h) {
   const topTurn = { '+z': 0, '-z': 180, '+x': 90, '-x': 270, '+y': 0 }[dir];
   tries.push({ face: '+y', turn: topTurn, half: null, body: topBody(f), top: true });
   for (const t of tries) {
+    if (face && t.face !== face) continue;
     let want = c.slice();
     if (t.top) { // as near the edge as the top's flat part allows
       const ax = dir === '+z' || dir === '-z' ? 2 : 0, s = dir[0] === '+' ? 1 : -1;
@@ -206,7 +208,7 @@ const numIn = (v, lo, hi, name, d) => { if (v == null || v === '') return d; con
  * The E7 ops. h = { defaultFeature, normalizeFeatureFields, featureLocked, guardBody, actor }.
  *   add_button     { part, type?, d?, proud?, gap?, clearance?, flange?, flangeT? }   a floating cap over a tactile switch (tags the switch first if needed)
  *   add_light_pipe { part, type?, d?, fit?, gap?, collar?, collarW? }                 a light pipe over an LED
- *   add_text       { text, port? | part? | face?, at?, mode?, size?, depth?, stroke?, turn?, body? }   a label; port = beside a connector's opening
+ *   add_text       { text, port? (+ face?) | part? | face?, at?, mode?, size?, depth?, stroke?, turn?, body? }   a label; port = beside a connector's opening
  *   set_part_type  { part, type }                                  what a part is (src/part-types.js)
  */
 export function meaningOp(P, op, h) {
@@ -241,8 +243,8 @@ export function meaningOp(P, op, h) {
     let place = null, sz = size, what = '';
     if (op.port || op.part) {
       needEnclosure(P, h); const comp = partOf(P, op.port || op.part);
-      for (const s of size ? [size] : [4, 3.5, 3]) { const e = textExtent(t, s, stroke); place = portLabelSpot(P, comp, e.w, e.h); if (place) { sz = s; break; } }
-      if (!place) throw new Error(`no flat room for a ${size || 3} mm label beside ${comp.name}'s opening or on the top along that edge: try a shorter label or a smaller size`);
+      for (const s of size ? [size] : [4, 3.5, 3]) { const e = textExtent(t, s, stroke); place = portLabelSpot(P, comp, e.w, e.h, op.port ? op.face : ''); if (place) { sz = s; break; } }
+      if (!place) throw new Error(op.port && op.face ? `the label of ${comp.name} does not fit on that side: leave the side out, and it goes beside the opening or on the top` : `no flat room for a ${size || 3} mm label beside ${comp.name}'s opening or on the top along that edge: try a shorter label or a smaller size`);
       what = ` beside ${comp.name}`;
     } else {
       const face = op.face || '+y'; if (!FACES.includes(face)) throw new Error(`face must be one of ${FACES.join(', ')}`);
@@ -275,6 +277,6 @@ export function meaningPrompt() {
  {"op":"set_part_type","part":"J1","type":"usb-c"}   (type = an id from project.part_library (connectors, switches, LEDs, coin cells, LiPo pouches); the values are typical datasheet values, not a specific vendor's; null clears the tag. A tagged external connector's opening grows to pass the plug's overmould plus clearance, and the checks add "opening passes the plug" and "plug path clear for N mm"; an internal one (JST-PH) gets room for the plug and its wires; a LiPo pouch gets room to swell. Run design_enclosure after tagging a part that needs room (JST, LiPo) so the case makes it. Refused when the part is locked.)
  {"op":"add_button","part":"SW1"}   (a button cap through the top wall over a switch (for "add a button over SW1"): tags the part as a switch first (op.type or a guess from its size), sizes the cap from the switch's plunger and travel and makes it a separate printed body "Button SW1" held captive by a flange under the wall; optional d, clearance, gap, proud, flange, flangeT in mm. Works with every architecture (sleeve: the Shell's top; clamshell, snap and slide: the lid, "Cap"). The checks add "presses the switch through its travel" and "free in its hole and held captive".)
  {"op":"add_light_pipe","part":"LED1"}   (a light pipe rod from the LED to the outer face of the top wall, a separate body "Light pipe LED1" with a collar under the wall; optional d, fit, gap, collar, collarW in mm. The check is "from the LED to the outer face, free in its hole".)
- {"op":"add_text","text":"USB","port":"J1"}   (engraved or embossed text, single-stroke capitals, digits and - + . / : _ (at most 24 characters). port = label a connector's opening: placed beside it on the same side face, or on the top along that edge. Or face = "+y" (top) | "-y" (bottom) | "+x" (rear) | "-x" (front) | "+z" | "-z" for a free spot on that face, or at = [x,y,z] with face to place it exactly; part = put it over a part. mode engrave (default) | emboss; size (mm tall, at least 3), stroke (line width, at least 0.5 engraved, 0.6 embossed), depth (at least 0.4), turn 0|90|180|270. The checks add "prints" and "flat on the face with 0.6 mm of wall behind it"; Forge finds a spot clear of vents and openings or says none is free.)
+ {"op":"add_text","text":"USB","port":"J1"}   (engraved or embossed text, single-stroke capitals, digits and - + . / : _ ' (at most 24 characters). port = label a connector's opening: placed beside it on the same side face, or on the top along that edge. Or face = "+y" (top) | "-y" (bottom) | "+x" (rear) | "-x" (front) | "+z" | "-z" for a free spot on that face, or at = [x,y,z] with face to place it exactly; part = put it over a part. mode engrave (default) | emboss; size (mm tall, at least 3), stroke (line width, at least 0.5 engraved, 0.6 embossed), depth (at least 0.4), turn 0|90|180|270. The checks add "prints" and "flat on the face with 0.6 mm of wall behind it"; Forge finds a spot clear of vents and openings or says none is free.)
 Use these ops for "tag J1 as USB-C", "add a button over SW1", "light pipe for LED1", "label this port USB", "engrave ACME on the lid". Never add geometry yourself for them. Never invent library ids: use project.part_library; if it is absent, say the component library extension is not installed.`;
 }

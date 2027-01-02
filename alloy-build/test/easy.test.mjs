@@ -26,7 +26,7 @@ test('offers: only where there is something to fix, and each choice does what it
 });
 test('a dragged part catches on what is there: in line, in the middle, the same on both sides', () => {
   const m = make(go(emptyDoc(), [room(rect(0, 0, 8000, 5000)), { op: 'add', type: 'wall', a: [3000, 0], b: [3000, 5000], t: 100 }, { op: 'add', type: 'window', wall: 'w1', at: 2000 }, { op: 'add', type: 'window', wall: 'w3', at: 2000 }])).model, w = m.byId.get('w5'), sign = w.n[0] > 0 ? 1 : -1, mid = wallLine(w, sign * 960, m.levels[0].walls, 100); assert.equal(mid.word, 'in the middle'); assert.equal(mid.by, sign * 1000); assert.equal(wallLine(w, sign * 700, m.levels[0].walls, 100), null);
-  const n = m.byId.get('n1'), o = openingLine(n, 5950, [100, 7900], [n, m.byId.get('n2')], 100); assert.equal(o.at, 6000); assert.match(o.word, /in line with n2/); assert.equal(openingLine(n, 4050, [100, 7900], [], 100).at, 4000);
+  const n = m.byId.get('n1'), o = openingLine(n, 5950, [100, 7900], [n, m.byId.get('n2')], 100); assert.equal(o.at, 6000); assert.match(o.word, /in line with window 2/); assert.equal(openingLine(n, 4050, [100, 7900], [], 100).at, 4000);
   assert.deepEqual(boxLine({ min: [0, 0], max: [300, 300] }, [980, 500], [{ id: 'c2', min: [1000, 3000], max: [1300, 3300] }], 50).by, [1000, 500]);
 });
 test('handles and sizes: each size typed on the thing is the size it gets', () => {
@@ -41,4 +41,9 @@ test('shortcuts: one meaning each for whatever is picked, and written the way ea
 test('turned and mirrored where it stands: the same parts, names, openings and locks', () => {
   const d = go(emptyDoc(), [room(rect(0, 0, 8000, 5000)), { op: 'add', type: 'door', wall: 'w1', at: 2000 }, { op: 'add', type: 'stair', at: [2500, 2500], kind: 'corner', turn: 'left' }]), ids = ['w1', 'w2', 'w3', 'w4', 't1'], e = go(d, [{ op: 'turn', ids, mirror: 'x', about: [4000, 2500] }]), m = make(e); assert.deepEqual(m.errors, []); assert.deepEqual(e.elements.map((x) => x.id), d.elements.map((x) => x.id)); assert.equal(m.model.levels[0].rooms.length, 1); assert.equal(Math.round(m.model.byId.get('d1').c[0]), 6000); assert.equal(one(e, 'stair')[0].turn, 'right');
   const back = go(e, [{ op: 'turn', ids, mirror: 'x', about: [4000, 2500] }]); assert.deepEqual(make(back).model.byId.get('d1').c.map(Math.round), make(d).model.byId.get('d1').c.map(Math.round)); const t = make(go(d, [{ op: 'turn', ids, turn: 90, about: [4000, 2500] }])).model.levels[0].rooms[0]; assert.ok(Math.abs(t.area - 7.8 * 4.8) < 1e-6); assert.throws(() => go(go(d, [{ op: 'lock', id: 'w1', locked: true }]), [{ op: 'turn', ids: ['w1'], turn: 90 }]), /locked/);
+});
+test('a low wing that has its own roof is left alone, and a gap is said in the unit of the building', () => {
+  const low = go(emptyDoc(), [room(rect(0, 0, 9000, 5000)), { op: 'add', type: 'slab' }, { op: 'add_level' }, room(rect(0, 0, 5000, 5000), { level: 'L1' }), { op: 'add', type: 'slab', level: 'L1' }, { op: 'add', type: 'roof', level: 'L0', kind: 'flat', overhang: 0 }]), r = applyOps(low, [{ op: 'add', type: 'wall', level: 'L1', a: [2500, 0], b: [2500, 5000], t: 100 }], { actor: 'user' }), m = make(r.doc).model; assert.ok(m.items.find((x) => x.type === 'roof').part, 'it covers the wing alone');
+  assert.equal(offerAfter({ before: make(low).model, doc: r.doc, model: m, level: 'L1', ids: r.ids }), null);
+  const d = go(emptyDoc(), [room(rect(0, 0, 8000, 5000)), { op: 'set_project', units: 'ft' }]), g = applyOps(d, [{ op: 'add', type: 'wall', a: [3000, 0], b: [3000, 4500], t: 100 }], { actor: 'user' }), o = offerAfter({ before: make(d).model, doc: g.doc, model: make(g.doc).model, level: 'L0', ids: g.ids }); assert.match(o.text, /stops 1' 3 3\/4" short/); assert.doesNotMatch(o.text, /mm/);
 });

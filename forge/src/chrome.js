@@ -1,6 +1,6 @@
 // Interface chrome: icons, tooltips with shortcuts, the tool dock (views split button with cube, projection, section),
 // popovers, the kernel chip, the import sheet, the shortcut sheet and the prompt box. Behaviour that edits the project stays in main.js.
-import { secLink } from './section-link.js';
+import { cutRange, secLink } from './section-link.js';
 import { bloomOn } from './loop-activity.js';
 import { iconSvg } from './icons.js';
 import { keymap, keyLabel, tipText } from './shortcuts.js';
@@ -24,14 +24,14 @@ export function refreshTips(root = document) {
 }
 export function setIcon(el, name, size = 18) { const old = el.querySelector(':scope > svg.ic'); const t = document.createElement('template'); t.innerHTML = iconSvg(name, size); if (old) old.replaceWith(t.content.firstChild); else el.prepend(t.content.firstChild); }
 
-// Placeholders become Hyle toggles: [data-itoggle] the disc under its icon (the view rail), [data-disctoggle] the disc beside a label (settings).
+// Placeholders become toggles: [data-itoggle] a key with its icon and name (the View menu), [data-disctoggle] the switch beside a label (settings).
 // Every data-* attribute is carried over (data-gz, data-mode...) so existing hooks keep working.
 export function buildToggles(root = document) {
   const node = (name, size) => { const t = document.createElement('template'); t.innerHTML = iconSvg(name, size); return t.content.firstChild; };
   root.querySelectorAll('[data-itoggle]').forEach((ph) => {
     const d = ph.dataset, tip = tipText(d.tip || d.lbl || '', d.key);
     const b = iconToggle({ id: ph.id, icon: d.ic ? node(d.ic, +d.icSize || 20) : null, label: d.lbl, tip, checked: d.on === '1' });
-    if (d.key) { b.dataset.tipBase = d.tip || d.lbl || ''; b.dataset.tipKey = d.key; }
+    if (d.key) { b.dataset.tipBase = d.tip || d.lbl || ''; b.dataset.tipKey = d.key; if (d.lbl) { const k = document.createElement('kbd'); k.dataset.cmdKbd = d.key; k.textContent = keyLabel(d.key); b.append(k); } }
     for (const [k, v] of Object.entries(d)) if (!['itoggle', 'ic', 'icSize', 'lbl', 'tip', 'key', 'on'].includes(k)) b.dataset[k] = v;
     ph.replaceWith(b);
   });
@@ -43,6 +43,8 @@ export function buildToggles(root = document) {
 }
 // Popover helper: opens above/below an anchor, closes on outside click and Escape.
 const pops = new Set();
+/** Something lies open over the page that Escape closes: a menu, the phone's sheets of icons, the tool tray. */
+export const popIsOpen = () => [...pops].some((p) => !p.hidden) || !!document.querySelector('#hsec.open,#sbview.open,#sbitems.open,#dock.tools-open,#expm:not([hidden]),#ctxmenu:not([hidden])');
 export function closePops(except) { for (const p of pops) if (p !== except && !p.hidden) { p.hidden = true; p._anchor?.setAttribute('aria-expanded', 'false'); } }
 export function placePop(pop, anchor, where = 'above') {
   if (pop.parentElement !== document.body) document.body.append(pop); pop._anchor = anchor; pops.add(pop); pop.hidden = false; anchor.setAttribute?.('aria-expanded', 'true');
@@ -60,7 +62,7 @@ export const togglePop = (pop, anchor, where) => { if (!pop.hidden) { closePops(
 export function mountChrome(env) {
   const { S, view, h, blip, setMode, openKernel, store } = env;
   hydrate();
-  addEventListener('click', (e) => { for (const p of pops) if (!p.hidden && !p.contains(e.target) && !p._anchor?.contains(e.target)) { p.hidden = true; p._anchor?.setAttribute?.('aria-expanded', 'false'); } if (!e.target.closest('#hsec,#hmore')) $('#hsec').classList.remove('open'); });
+  addEventListener('click', (e) => { for (const p of pops) if (!p.hidden && !p.contains(e.target) && !p._anchor?.contains(e.target)) { p.hidden = true; p._anchor?.setAttribute?.('aria-expanded', 'false'); } if (!e.target.closest('#hsec,#hmore') || e.target.closest('#hsec button')) { $('#hsec').classList.remove('open'); $('#hmore').setAttribute('aria-expanded', 'false'); } }); // also once something in it was chosen: a dialog that is cancelled does not come back to an open menu
   addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePops(); $('#hsec').classList.remove('open'); } });
 
   // ── labels
@@ -102,7 +104,9 @@ export function mountChrome(env) {
     secBtn.checked = S.sec.on; secCtl.hidden = !S.sec.on;
     if (!S.sec.on) { view.setSection(null); secLink.current = null; secLink.notify(null); return; }
     const bb = view.getBounds(), i = 'xyz'.indexOf(S.sec.axis);
-    if (reset) { secPos.min = Math.floor(bb.min[i]); secPos.max = Math.ceil(bb.max[i]); secPos.value = (+secPos.min + +secPos.max) / 2; }
+    if (reset === 'model') { // another shape is on the screen: the slider runs over what is there now, and the plane stays where it was while it still meets it
+      const r = cutRange(bb.min[i], bb.max[i], { min: +secPos.min, max: +secPos.max, at: +secPos.value }); if (!r) return; secPos.min = r.min; secPos.max = r.max; secPos.value = r.at;
+    } else if (reset) { secPos.min = Math.floor(bb.min[i]); secPos.max = Math.ceil(bb.max[i]); secPos.value = (+secPos.min + +secPos.max) / 2; }
     secVal.textContent = `${S.sec.axis.toUpperCase()} ${(+secPos.value).toFixed(1)}`;
     view.setSection(S.sec.axis, +secPos.value);
     secLink.current = { axis: S.sec.axis, at: +secPos.value }; secLink.notify(secLink.current); // a Heat 3D slice follows the plane
@@ -142,7 +146,8 @@ export function mountChrome(env) {
 
   // ── prompt: disabled until there is text; Enter sends, Shift+Enter a new line
   const ask = $('#ask'), send = $('#send'), bar = $('#promptbar'), spark = $('#spark');
-  const sync = () => { send.disabled = !ask.value.trim(); ask.style.height = 'auto'; ask.style.height = Math.min(ask.scrollHeight, bar.classList.contains('open') && !bar.classList.contains('idle') ? 240 : 110) + 'px'; };
+  const sync = () => { send.disabled = !S.asking && !ask.value.trim(); // while the model is working the button is Stop
+    ask.style.height = 'auto'; ask.style.height = Math.min(ask.scrollHeight, bar.classList.contains('open') && !bar.classList.contains('idle') ? 240 : 110) + 'px'; };
   ask.addEventListener('input', sync);
   ask.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (ask.value.trim()) env.send(); }

@@ -1,10 +1,13 @@
 // The walls, the space round the parts, and the colours of a case, as a sentence says them. Each reader answers with what it read, the text without it, or why it cannot be done:
 // a number that belongs to one part, one wall or the lid is never put on the whole case. Pure functions over the shared reader (read-words.js).
-import { amountIn, changeIn, applyChange, CASE } from './read-words.js';
+import { N, amountIn, changeIn, applyChange, CASE, FACTOR } from './read-words.js';
 import { findPartIn, manyParts } from './part-words.js';
+import { canBeName } from './everyday-asks.js';
+import { COLOURS, COLOUR, COLOUR_SAID } from './colour-names.js';
+export { COLOUR_SAID };
 
 const WALL = /\b(?:wall thickness(?:es)?|walls?(?![- ]?(?:mount|bracket|hook|plate|hang)))\b/, CMP = '(?:thicker|thinner|thick|thin|more|less|heavier)';
-const SIDE = /\b(top|bottom|front|back|rear|left|right|side|one|inner|outer|this|that|lid|cap|base)\s+walls?\b|\bwalls?\s+(?:at|on|around|round|near|of|by|under|over|behind)\s+(?:the\s+)?(?!(?:case|enclosure|housing|box|shell|most|least|about|exactly)\b|\d)([a-z][\w-]*(?:\s+[\w-]+)?)/;
+const SIDE = /\b(top|bottom|front|back|rear|left|right|side|one|inner|outer|this|that|lid|cap|base)\s+walls?\b|\bwalls?\s+(?:at|on|around|round|near|of|by|under|over|behind)\s+(?:the\s+)?(?!(?:case|enclosure|housing|box|shell|most|least|about|exactly|it|this|that|them|all|a|an|half)\b|\d)([a-z][\w-]*(?:\s+(?!(?:thick\w*|thin\w*|to|by|be|is|are|and|with|more|less|at)\b|\d)[\w-]+)?)/;
 /** The piece of a sentence round `re` that holds its number: up to a comma, "with", "and". */
 function piece(t, re) {
   let at = 0, best = null;
@@ -21,7 +24,7 @@ const without = (t, m) => `${t.slice(0, m.index)} ${t.slice(m.index + m.text.len
 export function readWall(t, now) {
   let p = piece(t, WALL);
   if (p) { // the words of the wall and its number only: "a compact case with 2 mm walls" keeps its other words
-    const w = WALL.exec(p.text), a = amountIn(p.text), k = /\b(?:twice|double|half|three times|triple|two times)\b/.exec(p.text);
+    const w = WALL.exec(p.text), close = new RegExp(`${N}\\s*mm\\s+(?:(?:thick|thin|outer|strong)\\s+)*$`).exec(p.text.slice(0, w.index)), a = close ? { mm: +close[1], text: close[0], index: close.index } : amountIn(p.text), k = FACTOR.exec(p.text) || /\b(?:twice|double|half|three times|triple|two times)\b/.exec(p.text);
     if (!a && !k) return null; // "thicker walls" with no number is a step, read elsewhere
     const from = Math.min(w.index, a ? a.index : w.index, k ? k.index : w.index), to = Math.max(w.index + w[0].length, a ? a.index + a.text.length : 0, k ? k.index + k[0].length : 0);
     const lead = /(?:\b(?:increase|decrease|reduce|thicken|raise|lower|add|set|make|change|use|give it|to|by|at least|at most|up to|about)\s+)*(?:(?:the|its|all|my|outer|case)\s+)*$/.exec(p.text.slice(0, from)), tail = new RegExp(`^\\s*(?:as\\s+)?${CMP}?(?:\\s+(?:in|as)\\s+(?:thickness|now|before))?`).exec(p.text.slice(to));
@@ -42,40 +45,51 @@ export function readWall(t, now) {
   return { wall: +to.toFixed(2), text: p.text, rest: p.between ? `${t.slice(0, p.index)} ${p.between} ${t.slice(p.index + p.text.length)}` : without(t, p) };
 }
 
+/** The widest space round the parts that words set, in mm: a number above it is hardly ever meant as one. */
+const GAP_MOST = 10;
 const GAP = /\b(?:clearance|gap|space|spacing|room|headroom|breathing room)\b/;
 const ALL = /^(?:the |all |every |each |all the |its |any )*(?:parts?|components?|board|pcb|electronics|everything|it|them|inside|circuit|device|sides?)\b(?:\s+(?:inside|everywhere|in the \w+))?$/;
+const SIZED = /\b\d+(?:\.\d+)?\s*(?:mm)?(?:\s*(?:x|×|by)\s*\d+(?:\.\d+)?\s*(?:mm)?)*\s*/g;
+/** Why no space was made round something the board does not hold. `said` as typed ("a 50 mm x 30 mm x 8 mm battery"): an article or a size is never part of a name. */
+export function noSuchPart(said) {
+  const s = String(said).trim().replace(/\s+(?:that|which)\s+(?:is|are|has|have)\b.*$/i, ''), some = /^(?:an?|another|some|\d+|two|three|four)\b/i.test(s), name = s.replace(/^(?:an?|another|some|the|my|its|two|three|four)\s+/i, '').replace(SIZED, '').trim() || 'part', sizes = (s.match(/\d+(?:\.\d+)?/g) || []).map(Number), high = some && /\bmm\b/.test(s) && sizes.length ? Math.min(...sizes) : 10;
+  return some ? `The board has no ${name}, so there is nothing to leave space round. For room over the board, say "add ${high} mm space above the board".` : `There is no part called "${name}", so the space was not changed.`;
+}
 /**
  * The space round the parts a sentence asks for: { gap } for all of them, { part, gap | by } for the one it names, { above: mm } for the room over the board, { no: why }; each with
  * `rest`, the text without it. null when no number is said of a space.
  */
 export function readGap(t, now, project) {
   let p = piece(t, GAP); if (!p) return null;
+  const wish = /\b(?:space|room)\s+for\s+((?:an?|another|some|\d+|two|three|four)\s+(?!(?:mm|cm)\b)[a-z\d][\w .-]*?)\s*$/.exec(p.text); if (wish && !/\b(?:more|extra|less)\s+(?:space|room)\b/.test(p.text) && !/^\d+(?:\.\d+)?\s*(?:mm|cm)/.test(wish[1]) && findPartIn(project, wish[1]).none) return { no: noSuchPart(wish[1]), rest: without(t, p) }; // "leave room for a battery"
   const a = amountIn(p.text); if (!a && !/\b(?:twice|double|half)\b/.test(p.text)) return null;
-  const g = GAP.exec(p.text), whereRe = /\b(around|round|about|on|for|near|at(?!\s+(?:most|least))|by|beside|behind|next to|above|over|below|under|underneath|between)\s+(.+)$/.exec(p.text.slice(g.index)) || /\b(around|round|above|over|below|under|underneath|on|for)\s+(.+?)\s*(?=$)/.exec(p.text.slice(Math.max(g.index, a ? a.index + a.text.length : 0)));
+  if (new RegExp(`\\d\\s*(?:mm\\s*)?(?:x|×|by)\\s*${N}`).test(p.text)) return null; // a row of sizes is no gap
+  const g = GAP.exec(p.text), whereRe = /\b(?!(?:by|about|around|round|at|on)\s+(?:about\s+|around\s+)?\d)(around|round|about|on|for|near|at(?!\s+(?:most|least))|by|beside|behind|next to|above|over|below|under|underneath|between)\s+(.+)$/.exec(p.text.slice(g.index)) || /\b(around|round|above|over|below|under|underneath|on|for)\s+(.+?)\s*(?=$)/.exec(p.text.slice(Math.max(g.index, a ? a.index + a.text.length : 0)));
   const from = Math.min(g.index, a ? a.index : g.index), lead = /(?:\b(?:increase|decrease|reduce|raise|lower|add|set|make|change|use|leave|give(?: it)?|have|want|keep|another|extra|at least|at most|up to|about)\s+)*(?:(?:the|its|a|an)\s+)*$/.exec(p.text.slice(0, from))[0].length;
   const where = whereRe && whereRe[2].trim(), named = where && where.replace(/\s+(?:(?:to|of|is|by|at (?:most|least))\s+)?[\d.]+\s*mm\b.*$/, ''), put = /^(?:the|an?|my|its)$/.test(named) ? where : named, all = !put || ALL.test(put.replace(/\b(?:again|please)\b/g, '').trim()) && !/^(?:above|over|below|under|underneath)$/.test(whereRe[1]);
-  const to = put ? p.text.length : Math.max(g.index + g[0].length, a ? a.index + a.text.length : 0) + (/^\s*(?:more|less|extra)\b/.exec(p.text.slice(Math.max(g.index + g[0].length, a ? a.index + a.text.length : 0))) || [''])[0].length;
+  const to = put ? p.text.length : Math.max(g.index + g[0].length, a ? a.index + a.text.length : 0) + (/^\s*(?:(?:more|less|extra)\b)?(?:\s*(?:inside|within|in (?:it|there))\b)?/.exec(p.text.slice(Math.max(g.index + g[0].length, a ? a.index + a.text.length : 0))) || [''])[0].length;
   p = { text: p.text.slice(from - lead, to), index: p.index + from - lead }; const rest = without(t, p), said = put ? p.text.slice(0, p.text.lastIndexOf(whereRe[0])) : p.text;
   const c = changeIn(said) || changeIn(p.text); if (!c) return null;
   if (all) {
     if (now != null && c.bound && applyChange(c, now, 0) === now) return { no: heldText('The space round the parts is', now, c), held: true, rest };
     if (now == null && c.how !== 'set' && !/\badd|leave|with\b/.test(t)) return { no: 'There is no case yet, so no space to change. Say it as a size, like "0.5 mm clearance".', rest };
-    return { gap: +Math.max(0, applyChange(c, now ?? 0, 0.5)).toFixed(2), text: p.text, rest };
+    const gap = +Math.max(0, applyChange(c, now ?? 0, 0.5)).toFixed(2); if (gap > GAP_MOST) return { no: `${gap} mm round every part? The most is ${GAP_MOST} mm. For a larger case, say its outside size, like "100 mm long". For a space it has to fit in, say "at most 100 mm long".`, rest };
+    return { gap, text: p.text, rest };
   }
   const name = put.replace(/\b(?:again|please)\b/g, '').trim();
   if (/^(?:above|over)$/.test(whereRe[1]) && ALL.test(name) || /\bheadroom\b/.test(g[0]) && ALL.test(name)) return { above: c, text: p.text, rest };
   if (/^(?:below|under|underneath)$/.test(whereRe[1]) && ALL.test(name)) return { no: 'The space under the board was not changed. It is the same as round the other parts.', rest };
   const f = findPartIn(project, name);
-  if (f.i == null) return { no: f.many ? `Space round which part? ${manyParts(name, f.many)}. Nothing was changed for it.` : `There is no part called "${name}" to leave space round, so the space was not changed.`, rest };
+  if (f.i == null) return { no: f.many ? `Space round which part? ${manyParts(name, f.many)}. Nothing was changed for it.` : canBeName(name) ? noSuchPart(name) : 'The space was not changed. Say a part by its name, like "1 mm more room around J1", or "0.5 mm clearance" for all of them.', rest };
   return { part: f, change: c, text: p.text, rest };
 }
 
 // ───────── corners
-const CORNERS = /\b(?:(?:with|and|make|give it|set|have|want)\s+)*(?:the |its |a |an )?(?:(?:corner|edge) radius(?:es)?(?: (?:of|to|=|:|is|at (?:most|least)))?(?: \d+(?:\.\d+)?(?: ?mm)?)?|(?:more |much )?(?:round(?:ed|er)?|fillet(?:ed)?|soft(?:er|ened)?|sharp(?:er)?|square)(?: off)?\s+(?:the |its |all |all the )*(?:(top|bottom|upper|lower|outer|outside)\s+)?(?:corners?|edges?)|(?:the |its )?(?:(top|bottom) )?(?:corners?|edges?)\s+(?:more |to be |are |a (?:bit|little) )*(?:round(?:ed|er)?|soft(?:er)?|sharp(?:er)?|square))(?:\s+(?:of|on) (?:the (?:enclosure|case|housing|box|shell)|it))?(?:\s*(?:by|to|of|with|at (?:most|least)|at|a radius of|,)*\s*\d+(?:\.\d+)?(?: ?mm)?(?: radius)?)?/;
+const CORNERS = /\b(?:(?:with|and|make|give it|set|have|want)\s+)*(?:the |its |a |an )?(?:(?:(top|bottom|upper|lower) )?(?:corner|edge) radius(?:es)?(?: (?:of|to|=|:|is|at (?:most|least)))?(?: \d+(?:\.\d+)?(?: ?mm)?)?|(?:more |much )?(?:round(?:ed|er)?|fillet(?:ed)?|soft(?:er|ened)?|sharp(?:er)?|square)(?: off)?\s+(?:the |its |all |all the )*(?:(top|bottom|upper|lower|outer|outside)\s+)?(?:corners?|edges?)|(?:the |its )?(?:(top|bottom) )?(?:corners?|edges?)\s+(?:more |to be |are |a (?:bit|little) )*(?:round(?:ed|er)?|soft(?:er)?|sharp(?:er)?|square))(?:\s+(?:of|on) (?:the (?:enclosure|case|housing|box|shell)|it))?(?:\s*(?:by|to|of|with|at (?:most|least)|at|a radius of|,)*\s*\d+(?:\.\d+)?(?![\d.])(?: ?mm)?(?!\s*(?:mm\s*)?(?:x|by|×|long(?:er)?|short(?:er)?|wide(?:r)?|narrow(?:er)?|high(?:er)?|tall(?:er)?|low(?:er)?|deep(?:er)?)\b)(?: radius)?)?/;
 /** The words about the corners or edges of a case, with their number: { text, rest, at: 'top' | 'bottom' .., less: sharper, round: no exact radius asked } | null. A chamfer and a body's own edges stay with the edge tools. */
 export function cornerWords(t) {
   const m = CORNERS.exec(t); if (!m || /\bchamfer|\bbevel/.test(t)) return null;
-  const less = /\b(?:sharp(?:er)?|square)\b/.test(m[0]); return { text: m[0], index: m.index, rest: `${t.slice(0, m.index)} ${t.slice(m.index + m[0].length)}`.replace(/\b(?:and|with)\s*(?=$|,)/g, ' '), at: m[1] || m[2], less, round: !less && !/\bradius\b/.test(m[0]) };
+  const less = /\b(?:sharp(?:er)?|square)\b/.test(m[0]); return { text: m[0], index: m.index, rest: `${t.slice(0, m.index)} ${t.slice(m.index + m[0].length)}`.replace(/\b(?:and|with)\s*(?=$|,)/g, ' '), at: m[1] || m[2] || m[3], less, round: !less && !/\bradius\b/.test(m[0]) };
 }
 
 // ───────── words for how a case round a board is made: they name no body and no part, so a colour or a material beside them is said of the case
@@ -84,8 +98,6 @@ const TALK = /\b(?:clam\s*shell|(?:two|2|one|single)[- ](?:part|piece)|snap[- ]?
 export function caseTalk(t) { const list = [...new Set((String(t).match(TALK) || []).map((x) => x.trim()))]; return { list, rest: list.length ? t.replace(TALK, ' ') : t }; }
 
 // ───────── colours: each one goes to the noun it is said of
-const COLOURS = { red: 'c0392b', orange: 'e67e22', yellow: 'f1c40f', green: '2e9e5b', blue: '2f6fd0', navy: '1f3a68', teal: '1a8f8a', cyan: '25b5c8', turquoise: '2ec4b6', purple: '7d4bc4', violet: '8e5bd6', pink: 'e77fa6', magenta: 'c2388b', brown: '7a5236', beige: 'd8c8a4', cream: 'ece2c6', white: 'f2f2f0', black: '1d1f21', gray: '8a8f94', grey: '8a8f94', silver: 'b9bec4', gold: 'c9a227', olive: '7d7a2e', lime: '9bd32f', maroon: '7b2230' };
-const COLOUR = `(?:(light|pale|dark|deep)\\s+)?\\b(${Object.keys(COLOURS).join('|')})\\b|#([0-9a-f]{6})\\b`;
 const shade = (hex, how) => (!how ? hex : [0, 2, 4].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16), to = /light|pale/.test(how) ? 255 : 0; return Math.round(v + (to - v) * 0.4).toString(16).padStart(2, '0'); }).join(''));
 const LINK = '(?:is|are|be|to be|in|to|as|should be|must be|a|an|nice|matte?|glossy|bright|plain|solid|all|completely)';
 /**

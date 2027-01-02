@@ -4,9 +4,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'manifold-3d';
 import { applyOps, emptyProject } from '../packages/core/src/model.js';
-import { exportFrame, inFrame, frameText } from '../packages/core/src/export-frame.js';
+import { exportFrame, filedBodies, filedMoves, inFrame, frameText } from '../packages/core/src/export-frame.js';
 import { createSession } from '../packages/kernel/src/occt/session.js';
 import { buildReportHtml } from './src/report-html.js';
+import { stlBodies } from './src/export-3mf.js';
+import { localPlan } from './src/local-prompt.js';
 import { STEP_BOARDS, IDF_BOARDS, stepProject, idfProject } from './tools/varied-boards.mjs';
 import { standIn, standInSession } from './tools/standin/kernel.mjs';
 
@@ -45,4 +47,22 @@ test('no board, no turn; the report says where the files stand', () => {
   assert.equal(exportFrame(emptyProject()), null); assert.equal(frameText(emptyProject()), ''); const same = [{ mesh: { pos: new Float32Array(3) } }]; assert.equal(inFrame(same, null), same);
   const say = frameText(stepProject(wasm, Object.keys(STEP_BOARDS)[0])), html = buildReportHtml({ name: 'x', when: 0, kernel: 'occt', images: [], card: null, size: {}, heat: [], analyses: [], warnings: [], frame: say });
   assert.match(html, /id="r-frame">STEP, STL and OBJ files stand where the board file/);
+});
+
+const span = (bodies, k) => { const bs = bodies.map((b) => boxOf(b.mesh.pos)); return [Math.min(...bs.map((b) => b.mn[k])), Math.max(...bs.map((b) => b.mx[k]))]; };
+test('a plain box: STEP and OBJ have the lid on, as high as the box is said to be; STL has both parts on the bed, side by side', async () => {
+  const wrote = [], s = createSession({ ...standIn, stepBlob: (list) => { wrote.push(list.map((x) => standIn.bounds(x.shape))); return { arrayBuffer: async () => new ArrayBuffer(4) }; } });
+  for (const [t, high] of [['box 100 x 60 x 30 mm', 30], ['box for a 90 x 50 x 20 mm pcb', 26.5]]) {
+    const r = localPlan(t, emptyProject(), { bodies: [] }), P = applyOps(r.start, r.ops, user).project, b = await s.build(P), near = (a, x, what) => assert.ok(Math.abs(a - x) < 0.01, `${t}, ${what}: ${a}, not ${x}`), drawn = span(b.bodies, 2);
+    assert.ok(drawn[1] - drawn[0] > high + 2, 'on the screen the lid stands above the box'); const filed = span(filedBodies(P, b), 2); near(filed[1] - filed[0], high, 'STEP and OBJ');
+    wrote.length = 0; await s.stepBytes(b.id, undefined, undefined, filedMoves(P)); near(Math.max(...wrote[0].map((q) => q.max[2])) - Math.min(...wrote[0].map((q) => q.min[2])), high, 'the exact STEP'); assert.deepEqual(span(b.bodies, 2), drawn, 'the design is not moved');
+    const parts = stlBodies(P, b).map((q) => boxOf(q.mesh.pos)); assert.equal(parts.length, 2); for (const q of parts) near(q.mn[2], 0, 'STL on the bed'); const [x, y] = parts; assert.ok([0, 1].some((k) => x.mx[k] <= y.mn[k] || y.mx[k] <= x.mn[k]), `${t}: the parts stand side by side`);
+    assert.match(frameText(P), /^STEP and OBJ files have the lid on\. STL \(all bodies\) and 3MF lay the parts side by side for printing\.$/); s.dispose(b.id);
+  }
+  for (const how of [{}, { architecture: 'clamshell' }]) { // a case round a board: closed in STEP and OBJ, open in the one STL, or a slicer prints it shut
+    const P = applyOps(stepProject(wasm, Object.keys(STEP_BOARDS)[0]), [{ op: 'design_enclosure', ...how }], user).project, b = await S.build(P); assert.equal(filedMoves(P), null); const parts = stlBodies(P, b).map((q) => boxOf(q.mesh.pos)); assert.equal(parts.length, b.bodies.filter((q) => !q.ghost).length); assert.ok(parts.length > 1);
+    for (const q of parts) assert.ok(Math.abs(q.mn[2]) < 0.01, 'on the bed'); for (const [i, x] of parts.entries()) for (const y of parts.slice(i + 1)) assert.ok([0, 1].some((k) => x.mx[k] <= y.mn[k] + 1e-6 || y.mx[k] <= x.mn[k] + 1e-6), 'side by side');
+    const one = b.bodies.find((q) => !q.ghost).name; assert.deepEqual(span(stlBodies(P, b, one), 2), span(filedBodies(P, b, one), 2), 'the STL of one part is written in place, as before');
+    assert.match(frameText(P), /^STEP and OBJ files, and the STL of one part, stand where the board file ".*" has the board\. STL \(all bodies\) and 3MF lay the parts side by side for printing\.$/); S.dispose(b.id);
+  }
 });

@@ -2,7 +2,7 @@
 //   PLAYWRIGHT=/opt/node-tools/node_modules/playwright/index.mjs CHROME=/usr/bin/google-chrome node test_ui_assembly.mjs
 // Without Playwright it says so and skips (exit 0). The STEP is a synthetic assembly built here with replicad (never a real model).
 // Desktop: import, the assembly is drawn (pixels change where it sits when it is shown vs hidden), one fill + one line draw call,
-// the header does not collide, selects have an accessible name and a "no role" placeholder, hovering a row lights that solid,
+// the header does not collide, selects have an accessible name and a "No role" placeholder, hovering a row lights that solid,
 // clicking a solid selects and scrolls to its row, tags tint the solid, "×N" tags all like this, the filter, "untagged only",
 // orientation turns the preview live and is saved, the preview comes back from the saved STEP bytes after a reload, and
 // "re-import to preview" shows when the bytes were dropped. Phone (390 px): rows fit with no sideways scroll, 40 px targets.
@@ -45,7 +45,7 @@ const importAsm = async (page) => {
   await page.waitForFunction(() => document.querySelectorAll('#p-layers .asmrow').length === 4 && window.__af.view.asmInfo().length === 1, null, { timeout: 30000 });
   // Import now guesses the orientation and the tags (see test_ui_demo); these tests start from the raw file: untagged, as exported
   await page.evaluate(() => { const A = window.__af, P = JSON.parse(JSON.stringify(A.S.project)); for (const a of Object.values(P.assets)) { delete a.orient; a.parts.forEach((p) => { p.tag = ''; }); } A.commit(P); });
-  await page.waitForFunction(() => [...document.querySelectorAll('#p-layers .asmrow select')].every((s) => s.options[s.selectedIndex].text === 'no role'), null, { timeout: 10000 });
+  await page.waitForFunction(() => [...document.querySelectorAll('#p-layers .asmrow select')].every((s) => s.options[s.selectedIndex].text === 'No role'), null, { timeout: 10000 });
 };
 const info = (page) => page.evaluate(() => window.__af.view.asmInfo()[0]);
 const asmId = (page) => page.evaluate(() => Object.keys(window.__af.S.project.assets).find((k) => window.__af.S.project.assets[k].kind === 'assembly'));
@@ -83,6 +83,9 @@ const centre = await page.evaluate(() => { const b = window.__af.view.asmBox(); 
 const vp = await page.evaluate(() => { const r = document.querySelector('#vp').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; });
 assert.ok(centre[0] > vp[0] && centre[0] < vp[0] + vp[2] && centre[1] > vp[1] && centre[1] < vp[1] + vp[3], 'assembly centre is on screen: ' + centre);
 const shown = await pixels(page, ...centre);
+// the parts come first: what is done with the board as a whole is one folded row, which stays open once it was opened
+assert.equal(await page.isVisible('#p-layers [data-act=show]'), false, 'the board tools are folded'); assert.ok(await page.isVisible('#p-layers .asmrow'), 'the parts show');
+await page.click('#asm-board>summary'); await page.waitForSelector('#p-layers [data-act=show]', { state: 'visible' });
 await page.click('#p-layers [data-act=show]'); await settle(page);
 assert.equal((await info(page)).visible, false, 'visibility toggle hides the whole assembly');
 const hidden = await pixels(page, ...centre);
@@ -96,7 +99,7 @@ const hd = await page.evaluate(() => { const n = document.querySelector('#p-laye
 assert.ok(hd.nr <= hd.cl, `name (${hd.nr}) and count (${hd.cl}) do not collide`); assert.equal(hd.count, '4 solids');
 assert.match(hd.title, /pcb-assembly-with-a-rather-long-file-name-rev-C/);
 const sel0 = await page.evaluate(() => { const s = document.querySelector('#p-layers .asmrow[data-part="3"] select'); return { label: s.getAttribute('aria-label'), text: s.options[s.selectedIndex].text }; });
-assert.equal(sel0.label, 'Tag for USB_C_RECEPTACLE_WITH_A_VERY_LONG_MANUFACTURER_PART_NAME'); assert.equal(sel0.text, 'no role');
+assert.equal(sel0.label, 'Tag for USB_C_RECEPTACLE_WITH_A_VERY_LONG_MANUFACTURER_PART_NAME'); assert.equal(sel0.text, 'No role');
 assert.match(await page.getAttribute('#p-layers .asmrow[data-part="3"] .nm', 'title'), /VERY_LONG_MANUFACTURER_PART_NAME/, 'the full part name on hover');
 
 // hover a row: that solid lights up in the accent, in the view
@@ -217,6 +220,7 @@ const openParts = async (page) => {
   await page.tap('#reply [data-act="parts"]'); await page.waitForSelector('#left.show', { timeout: 5000 });
 };
 await openParts(page);
+await page.tap('#asm-board>summary'); await page.waitForSelector('#p-layers .asmctl', { state: 'visible' });
 const lay = await page.evaluate(() => {
   const rows = [...document.querySelectorAll('#p-layers .asmrow')], pane = document.querySelector('#p-layers');
   return { sideways: pane.scrollWidth > pane.clientWidth + 1, rows: rows.map((r) => { const b = r.getBoundingClientRect(), d = r.querySelector('.dims').getBoundingClientRect(), s = r.querySelector('select').getBoundingClientRect(), n = r.querySelector('.nm');

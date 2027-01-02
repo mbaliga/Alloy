@@ -28,3 +28,8 @@ export function classifyView(dir, tolDeg = 3) {
 // Azimuth and elevation (degrees) of a camera direction, for the little view cube (front = 0 azimuth, +x side = 90).
 export function dirAngles(dir) { const d = norm(dir); return { az: (Math.atan2(d[0], -d[1]) * 180) / Math.PI, el: (Math.asin(Math.max(-1, Math.min(1, d[2]))) * 180) / Math.PI }; }
 export const viewLabel = (id) => (VIEWS.find((v) => v.id === id) || { label: 'Custom' }).label;
+/** How far, in px, a point on the screen has to move to stand in a band ({ left, right, top, bottom }): [0, 0] when it does already. Upright it goes to the band's middle, sideways just inside. */
+export function shiftInto(p, band) {
+  const dy = p.y >= band.top && p.y <= band.bottom ? 0 : (band.top + band.bottom) / 2 - p.y, dx = p.x < band.left ? band.left - p.x : p.x > band.right ? band.right - p.x : 0;
+  return [dx, dy];
+}

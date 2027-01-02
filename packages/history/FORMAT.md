@@ -54,7 +54,7 @@ Only the first line is needed. A commit with no trailer, or a word not in this l
 
 ## Branches and names
 
-- A branch is a branch. `Night version` is `night-version`: small letters, with a hyphen for anything that is not a letter or a digit.
+- A branch is a branch. `Night version` is `night-version`: small letters, with a hyphen for anything that is not a letter or a digit. The browser that made it also keeps the name as typed in its own record of the design. That does not travel: elsewhere the branch reads as its Git name does.
 - A name given to a version later is an annotated tag. The tag's message is the name as typed.
 
 ## What another app has to do

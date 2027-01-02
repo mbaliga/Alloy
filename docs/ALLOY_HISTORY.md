@@ -6,7 +6,7 @@ One history for the whole family, in [`packages/history`](../packages/history/RE
 
 - **Versions.** Type a name and press Keep. Alloy also keeps one by itself after ten minutes of work and a pause, after 80 changes, and before anything that would replace the design. Each lists what was done. A request to an AI model is a version of its own, named by the request.
 - **Looking back.** Tap a version and the canvas shows it, with what is different; tap a difference and it is picked out. "Go on from here" puts the old state on top as a new version, so nothing is lost.
-- **Branches.** A second line of work on the same design. Bringing one into another works wall by wall and step by step. Only what was changed on both sides in different ways is asked about.
+- **Branches.** A second line of work on the same design. Bringing one into another works wall by wall and step by step. Only what was changed on both sides in different ways is asked about. In Build walls stay joined: two pushed walls meet where both pushes lead, a partition reaches the wall the other side moved, a window stays at its place in the building, and a room that opens on the way is named.
 - **Clones.** A second design with the same past, free to go its own way.
 - **Git, when wanted.** A folder on the computer, GitHub, a Git server or a file. Nothing is sent until Sync is pressed, and Sync never writes over anything.
 
@@ -25,7 +25,7 @@ A design is written as a few text files with one wall, street or step to a line.
 
 **Where the designer's view and Git's pull apart.** Git joins text by line, Alloy by wall and step. Two people who each add a wall get both in Alloy; Git alone may call that a conflict, and it cannot see that a door no longer fits its wall. Chosen: the files stay readable and joinable with plain Git, and bringing branches together is best done in Alloy. A joined history made in either place opens in both.
 
-**Plan's options and branches.** They stay two things. Options sit side by side in one plan, over the same map and the same traffic, so that they can be compared. A branch is a whole plan. If one option was changed in two ways that do not add up, theirs is kept as an option beside yours.
+**Plan's options and branches.** They stay two things. Options sit side by side in one plan, over the same map and the same traffic, so that they can be compared. A branch is a whole plan. If one option was changed in two ways that do not add up, like one street set to 20 km/h in yours and 60 in theirs, theirs is kept as an option beside yours, and a note names the street. A junction that was set comes to the same corner in the merged plan, or is left out and named when that corner is not there. Corrections of the map, under Today, come together the same way and are run before the options.
 
 **One small change in Build's document.** An id is never handed out twice (`last` in the file). Before, a new window could take the name of a removed one, and a comparison would have called it "moved".
 

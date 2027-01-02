@@ -10,35 +10,39 @@ import { advises, paramLabel, projectSummaryLine } from '../../packages/core/src
 import { build } from '../../packages/kernel/src/kernel.js';
 import { createView } from './view.js';
 import { icon } from './icons.js';
-import { mountChrome, buildToggles, setTip, setIcon, closePops, togglePop } from './chrome.js';
+import { mountChrome, buildToggles, setTip, setIcon, closePops, togglePop, popIsOpen } from './chrome.js';
 import { createLayersPanel } from './layers-panel.js';
 import { checkMove } from './layers-tree.js';
 import { describeChange } from './describe.js';
-import { tipText, keymap } from './shortcuts.js';
+import { tipText, keymap, keyLabel as keyName } from './shortcuts.js';
 import { VIEWS } from './viewnav.js';
-import { frameOfProject, sideWord, sideOf } from '../../packages/core/src/sides.js';
+import { createPress } from './taps.js';
+import { frameOfProject, sideWord, sideOf, lengthWidthHeight } from '../../packages/core/src/sides.js';
 import { rememberFace, refreshFaces } from '../../packages/core/src/on-face.js';
 import { confirmDialog } from './confirm.js';
-import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } from '../../packages/core/src/io.js';
+import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, packAsset, zipOne } from '../../packages/core/src/io.js';
+import { b64ToBytes } from '../../packages/core/src/b64.js';
+import { closeGaps } from '../../packages/core/src/mesh-repair.js';
 import { buildIdfProject, mountBoardImport, readIdfFiles, isIdfFile } from './ecad/idf.js';
 import { replaceWithIdf } from './ecad/idf-diff.js';
 import { previewCache, ensurePreview, storable } from '../../packages/core/src/assembly.js';
 import { readAgain, guessOrient, guessTags, applyGuess } from '../../packages/core/src/assembly-design.js';
-import { summaryOf, wrapSentence, recessText, sizeHint } from '../../packages/core/src/device.js';
+import { summaryOf, wrapSentence, wrapHeadline, recessText, sizeHint } from '../../packages/core/src/device.js';
 import { canFlush, flushPlan, recessedTips } from './flush-tips.js';
 import { keepEditing } from './keep-edit.js';
 import { mountReview } from './review-ui.js'; // the review card after an import: one model call in the background, or the local rules
-import { stepModelImport, asksEnclosure, modelToAssembly, assemblyId } from './import-review.js';
+import { stepModelImport, modelToAssembly, assemblyId } from './import-review.js';
 import { bedState, bedLabel, bedTitle, dropToBedOps } from '../../packages/core/src/bed.js';
 import { containCheck, realRefs } from './device-refs.js';
-import { mountAskFocus, focusForAI, focusFromHit, focusFromSelection, selectionKey } from './ask-focus.js';
-import { isUndoText, plainLabel as focusPlainLabel, plainPartName } from './local-focus.js';
-import { landed, runFocusPrompt, failingRows, brokenBy, reshapes } from './focus-run.js';
+import { createAsk } from './ask.js'; // sending a request: the rules, the model, what is said
+import { mountAskFocus, focusFromHit, focusFromSelection } from './ask-focus.js';
+import { plainPartName } from './local-focus.js';
+import { landed, plainRow, wayOut } from './focus-run.js';
 import { openingPickBoxes } from './focus-open.js';
 import { describeHit, distanceRows, xyzText } from './measure-hover.js';
 import { mountViewport } from './viewport.js';
 import { isPlain, unitWord, showValue, readValue, showResult, numberTrouble, paramUnit, newParamUnit, mmHint, showMm, readMm, lengthBox } from './fields.js';
-import { wizardProblems, asUsed } from '../../packages/core/src/box-lid.js';
+import { wizardProblems, asUsed, outsideOf, fromOutside } from '../../packages/core/src/box-lid.js';
 import { unitOf } from '../../packages/core/src/field-units.js';
 import { loadUnits, getUnits, keepUnits, openUnits, fmtLen, fmtLens } from './units.js';
 import { mountStatusBar } from './statusbar.js';
@@ -48,7 +52,8 @@ import { runChecks } from '../../packages/core/src/checks.js';
 import { addDefaults, pickList, pointTable } from './modelling-ui.js'; // F8 modelling tools
 import { setCaseField, refitNotes } from './case-fields.js';
 import { isHoleType, HOLE_FAMILY, HOLE_LABEL } from '../../packages/core/src/hole-types.js'; // HOLES
-import { exportFrame, inFrame, frameText } from '../../packages/core/src/export-frame.js';
+import { exportFrame, filedBodies, filedMoves, frameText } from '../../packages/core/src/export-frame.js';
+import { fieldLabel, fieldTip, groupOf, optionLabel, repeats, typeAbout } from './field-labels.js';
 import { nameFields } from './field-names.js'; // what a screen reader calls each field of the Inspector
 import { addTurn, turnFrom } from './turns.js';
 import { mountTools, FEATURE_ITEMS, centreHit, withWall } from './tools.js'; // the three creation tools: Feature, Draw, Modify
@@ -60,7 +65,10 @@ import { piZeroProject } from '../templates/pi-zero-2w/index.js';
 import { mountModels } from './models-ui.js';
 import { mountOffline } from './offline.js';
 import { mountApp, askTapWith, sheet } from './app-ui.js';
-import { createWork } from './work.js';
+import { createWork, partWords } from './work.js';
+import { noGraphicsCard } from './no-graphics.js';
+import { builtOr, exportList } from './export-list.js';
+import { stlBodies } from './export-3mf.js';
 import { createTabs } from '../../packages/pwa/src/tabs.js';
 import { createOwnKeys } from './own-keys.js';
 import { notBuilt } from './not-built.js';
@@ -70,9 +78,10 @@ import { createSnapshots } from './snapshots.js';
 import { createKeep, createStartGuard } from '../../packages/pwa/src/keep.js';
 import { saveFile } from '../../packages/pwa/src/save-file.js';
 import { openFilePickers } from '../../packages/pwa/src/platform.js';
+import { readProject, readJson } from './project-file.js';
 import { sketchFeatures, isDraftSketch } from './draft-sketch.js';
 import { createBack } from '../../packages/pwa/src/back.js';
-import { NEEDS_FILE, isFetchFailure, kernelNote } from '../../packages/core/src/offline-msg.js';
+import { NEEDS_FILE, friendly, isFetchFailure, kernelNote } from '../../packages/core/src/offline-msg.js';
 import { localPlan } from './local-prompt.js';
 import { settle, stepsOnly, stepText, compactState, reportParts, levelLabel } from '../../packages/core/src/compact.js';
 import { withoutTallest, assumedTallText, chipLabel, nice } from './compact-lever.js';
@@ -83,10 +92,10 @@ import { partActions, attachPartGizmo } from './parts-panel.js';
 import { previewState } from '../../packages/core/src/part-ops.js';
 import { mountLoopPane } from './loop-pane.js';
 import { createLibrary } from './loop-library.js';
-import { assist, resolveField, PROVIDERS, needsKey, noModel, hostedSample, testModel, explainModelError, callModel, currentModel } from '../../packages/core/src/ai.js';
+import { resolveField, PROVIDERS, needsKey, noModel, hostedSample, testModel, explainModelError, callModel, currentModel, withTimeLimit } from '../../packages/core/src/ai.js';
 import { ExtRegistry, idbStore, memoryStore, enabledIn, projectEntry } from '../../packages/core/src/ext/registry.js';
 import { ExtHost, ExtError, browserWorkerFactory } from '../../packages/core/src/ext/host.js';
-import { ExtApi } from '../../packages/core/src/ext/api.js';
+import { ExtApi, NEEDS_EXACT } from '../../packages/core/src/ext/api.js';
 import { createResolver, hasExtFeatures } from '../../packages/core/src/ext/resolve.js';
 import { createPaneHost } from './ext/panes.js';
 import { mountExtensions } from './ext/ui.js';
@@ -108,16 +117,20 @@ import { afterRunStrip, afterEditStrip } from './next-steps.js';
 import { mountUx2 } from './ux2.js';
 import { mountPanelStyle } from './panel-style.js';
 import { mountVignette } from './vignette.js';
+import { mountLook } from './look.js';
+import { isOpen, keepOpen, fold } from './fold.js';
 import { mountLoopsPage } from './loops-page.js';
 import { mountPopout } from './popout.js';
 import { createActivity } from './loop-activity.js';
 import { mountNoKeyLine } from './nokey.js';
 import { mountHintRow } from './hint-row.js';
 import { createResultCache, idbStore as idbResultStore, memoryStore as memResultStore } from './analysis/cache.js';
-import { toolGap } from '../../packages/core/src/kernel-tools.js';
-import { stepMark, undoLink } from './undo-link.js';
-import { forget, otherDocument } from './new-document.js';
+import { heldTo, lacks, toolGap } from '../../packages/core/src/kernel-tools.js';
+import { undoLink } from './undo-link.js';
+import { forget, newName, otherDocument } from './new-document.js';
+import { takeStock, gateText } from './change-gate.js';
 import { markOn, spokenName } from './spoken.js';
+import { mountTabStrips } from './tab-strip.js';
 import { plainReply } from './plain-reply.js';
 import { readProjectSettings } from './project-settings.js';
 import { CONNECTOR_DEPTH, depthText } from '../../packages/core/src/connector-depth.js';
@@ -156,6 +169,7 @@ function blip(f = 660, d = 0.04) {
   } catch (_) {}
 }
 
+const press = createPress();
 const S = {
   project: null, sel: null, selBody: null, solo: null, result: null, undo: [], redo: [], pick: null, measure: [], mode: 'orbit',
   clip: null, pane: 'layers', undoL: [], redoL: [], gizmo: 'translate', snap: true, theme: store.get('theme') || 'dark',
@@ -170,20 +184,22 @@ const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(
 
 // ───────────────────────── project lifecycle ─────────────────────────
 const snaps = createSnapshots(), snapshot = () => snaps.pack(S.project);
-function commit(np, { quiet = false } = {}) { // quiet: a set-up step the app takes by itself (undo-steps.js)
+let byHand = null; // what the design had before changes made in a panel or in the view, until their build has landed (src/change-gate.js)
+function commit(np, { quiet = false, told = false } = {}) { // quiet: a set-up step the app takes by itself (undo-steps.js); told: the request that made it says what it did
   try { syncVents(np, S.result); } catch (e) { console.warn('vents', e); } // the list the heat analysis reads follows the vent features (src/vents.js)
   if (np.features && np.features.some((f) => f.type === 'enclosure')) { prewarmHeat(); prewarmParts(); }
   takeStep(S, { quiet, snapshot, label: () => describeChange(S.project, np), trim: (...l) => snaps.trim(...l) });
   try { refreshFaces(np, S.project); } catch (e) { console.warn('faces', e); } // a step moved, turned or copied by hand is on the face it stands on now
+  if (quiet || told || otherDocument(S.project, np)) byHand = null; else if (!byHand && S.result && !buildGate.isBuilding()) byHand = { was: takeStock(S.project, S.result), stale: !!(S.project.pcb || {}).stale, rid: replyCard && replyCard.id() };
   S.project = keepUnits(np); scheduleRebuild(); renderTop(); renderKState(); // the kernel picker follows the document at once, not when its build lands
 }
 // The per-flag history (project.risk) records analysis runs that really happened, so a design Undo/Redo keeps it: the restored project takes the
 // CURRENT log unless the snapshot has a longer one (Undo of "clear risk history"). Limit: Redo of a clear does not clear again.
 function carryRisk(restored) { const cur = S.project.risk, was = restored.risk; if (cur && !(was && was.next > cur.next)) restored.risk = cur; return restored; }
 function turnTo(p) { if (otherDocument(S.project, p)) S.chat = []; S.project = keepUnits(p); } // back over a New or an Open: the conversation was about the other design
-function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); S.redoL.push(S.undoL.pop()); turnTo(carryRisk(snaps.unpack(S.undo.pop()))); scheduleRebuild(); renderTop(); blip(440); }
+function undo() { if (!S.undo.length) return; byHand = null; S.redo.push(snapshot()); S.redoL.push(S.undoL.pop()); turnTo(carryRisk(snaps.unpack(S.undo.pop()))); scheduleRebuild(); renderTop(); blip(440); }
 const UNDO = { h, S, undo, say: (...a) => say(...a) }; // what an Undo beside a reply needs (undo-link.js)
-function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); S.undoL.push(S.redoL.pop()); turnTo(carryRisk(snaps.unpack(S.redo.pop()))); scheduleRebuild(); renderTop(); blip(520); }
+function redo() { if (!S.redo.length) return; byHand = null; S.undo.push(snapshot()); S.undoL.push(S.redoL.pop()); turnTo(carryRisk(snaps.unpack(S.redo.pop()))); scheduleRebuild(); renderTop(); blip(520); }
 function scheduleRebuild() { if (analyzeUi) analyzeUi.invalidate(true); buildGate.start(); clearTimeout(rebuildT); rebuildT = setTimeout(() => rebuild().catch((e) => { console.error(e); buildGate.done(); }), 30); }
 const meta = () => {
   const B = S.project.bodies || {};
@@ -206,22 +222,23 @@ function getOcct() {
 function renderKState() {
   const el = $('#kstate'); if (!el) return;
   const on = usesOcct(S.project);
-  el.textContent = on ? (S.kstate === 'error' && S.kdetail ? 'kernel error: ' + S.kdetail : KSTATE[S.kstate] || '') : '';
-  el.title = on ? 'The OCCT B-rep kernel runs in a background worker. The 22 MB Open CASCADE wasm loads once, on first use.' : '';
+  el.textContent = on ? (S.kstate === 'error' && S.kdetail ? 'Could not build: ' + friendly(S.kdetail) : KSTATE[S.kstate] || '') : ''; el.dataset.at = on ? S.kstate : '';
+  el.title = on ? 'Exact curves build in the background. Their engine, 22 MB, loads once.' : '';
   document.body.classList.toggle('kbusy', on && (S.kstate === 'loading' || S.kstate === 'building'));
   $('#kernel').value = on ? 'occt' : 'manifold';
   const chip = $('#kchip'); if (chip) {
-    $('#kname').textContent = on ? 'B-rep' : 'Mesh'; chip.classList.toggle('brep', on);
-    setTip(chip, on ? 'Kernel: B-rep (exact)' : 'Kernel: Mesh (fast)');
-    document.querySelectorAll('#kerneldlg .kcard').forEach((c) => c.setAttribute('aria-pressed', String((c.dataset.k === 'occt') === on)));
-    const note = $('#kernel-note'); if (note) note.textContent = on ? 'B-rep keeps exact curves and writes true STEP. The 22 MB engine loads once.' : 'Mesh is fast and the default. B-rep gives exact surfaces, fillets and true STEP.';
+    $('#kname').textContent = on ? 'Exact' : 'Fast'; chip.classList.toggle('brep', on);
+    setTip(chip, on ? 'Curves: exact' : 'Curves: fast');
+    const stuck = heldTo(S.project, on ? 'manifold' : 'occt'); // the steps the other engine cannot make: its card is off, and the note names them
+    document.querySelectorAll('#kerneldlg .kcard').forEach((c) => { const cur = (c.dataset.k === 'occt') === on; c.setAttribute('aria-pressed', String(cur)); c.disabled = !cur && stuck.length > 0; });
+    const note = $('#kernel-note'); if (note) note.textContent = stuck.length ? `${stepsNamed(stuck)} ${stuck.length > 1 ? 'need' : 'needs'} ${on ? 'exact' : 'fast'} curves.` : on ? 'Exact curves give round edges and a true STEP file. The engine loads once (22 MB).' : 'Fast curves are the default. Change to exact ones for rounded edges and a true STEP file.';
   }
 }
 const untouched = () => isEmptyProject(S.project) && S.project.name === 'Untitled';
 let toldPart = false; // said once, until it is whole again
 const saveWork = async () => {
   const ok = await work.save(S.project, untouched());
-  if (work.whole) toldPart = false; else if (!ok && !toldPart) { toldPart = true; say('⚠ This device has no room for the whole project. The imported board would be gone after a reload, so save the project as a file (Export > Project).'); }
+  if (work.whole) toldPart = false; else if (!ok && !toldPart) { toldPart = true; say(partWords(work.kept)); }
   return ok;
 }, saveChanged = () => work.saveChanged(S.project, untouched());
 function applyResult(res) {
@@ -232,6 +249,7 @@ function applyResult(res) {
   syncAssemblies(false); if (askFocus) askFocus.validate();
   const first = !S.fitted && (S.result.bodies.length || view.asmBox());
   view.setResult(S.result, meta());
+  if (S.sec && S.sec.on && chrome) chrome.applySec('model'); // the cut runs over the shape that is there now
   if (first) { view.fit(); S.fitted = true; }
   renderPanes(); renderInspector(); renderStats(); updateGizmo(); renderKState(); refreshBar();
   const wsig = (res.extWarnings || []).map((w) => w.message).join('|');
@@ -242,7 +260,13 @@ function applyResult(res) {
   startGuard.done(); // Forge opened and built: this start is a good one
   // an untouched empty project is not 'the project': the next visit starts empty again by itself, and a saved design is not overwritten by a New that was never used
   saveWork(); // the assembly preview meshes are never in the project (assembly.js cache)
-  runCard(false);
+  runCard(false); gateByHand();
+}
+/** After a change by hand: a hole, a vent or a screw it took away, and a case that no longer stands round its board, are said as after a request. */
+function gateByHand() {
+  const b = byHand; byHand = null; if (!b || !S.result || S.result.fatal || S.busy) return;
+  const now = S.project, moved = !b.stale && (now.pcb || {}).stale && /^(?:moved|turned)$/.test(now.pcb.stale.why) ? [{ op: 'move_part' }] : [], g = gateText(b.was, S, { hand: true, ops: moved }), text = [g.lost, g.stale].filter(Boolean).join(' '); if (!text) return;
+  if (!replyCard || replyCard.id() === b.rid || !replyCard.miss(text, replyCard.id())) say(text, h('div', { class: 'log' }, undoLink(UNDO)), { outcome: 'done', wrong: text });
 }
 // Resolves when the build started by the last commit has landed (the OCCT kernel builds in a Worker), so an analysis never reads a stale build.
 const rebuildWaiters = [];
@@ -312,6 +336,8 @@ function preview(p) {
 
 // ───────────────────────── helpers ─────────────────────────
 const r3 = (v) => +(+v).toFixed(3);
+/** Why a typed value cannot be read, when it was meant as a sum and not as words; else ''. */
+function sumTrouble(text) { const t = String(text).trim(); if (/[a-z]\s+[a-z]/i.test(t) || !/^[\w\s.+\-*/%^(),]+$/.test(t)) return ''; try { checkSyntax(t); makeScope(S.project.params).ev(t); } catch (e) { return String(e.message || e); } return ''; }
 function isExpr(text) {
   if (String(text).trim() === '') return true;
   try { checkSyntax(text); makeScope(S.project.params).ev(text); return true; } catch (_) { return false; }
@@ -337,7 +363,7 @@ function setBodyMeta(name, patch) {
 // ───────────────────────── panels ─────────────────────────
 function renderTop() {
   if (startCard) startCard.sync(); // the start card follows the project: gone as soon as there is something in it, and it does not come back by itself
-  $('#pname').value = S.project.name; $('#pname').title = S.project.name || 'Project name'; // the whole name, when a phone shows two lines of it
+  $('#pname').value = S.project.name; $('#pname').title = S.project.name || 'Project name'; // the whole name, when the field is too short for it
   $('#undo').disabled = !S.undo.length; $('#redo').disabled = !S.redo.length;
   setTip($('#undo'), S.undo.length ? `Undo ${S.undoL[S.undoL.length - 1] || 'change'}` : 'Nothing to undo', 'undo');
   setTip($('#redo'), S.redo.length ? `Redo ${S.redoL[S.redoL.length - 1] || 'change'}` : 'Nothing to redo', 'redo');
@@ -346,6 +372,7 @@ function renderTop() {
   const ask = $('#ask');
   if (ask) {
     ask.dataset.base = S.start ? START_COPY.placeholder : asm && !enc ? 'Design around this board…' : asm && enc ? 'Tap a part, or refine…' : 'Tap a part, then say what…';
+    ask.dataset.brief = S.start || asm && !enc ? 'Design a case…' : asm ? 'Say a change…' : ''; // for a line too short for the whole hint (src/ux.js)
     if (askFocus) askFocus.render(); else ask.placeholder = ask.dataset.base;
   }
   if (ux) ux.refresh();
@@ -446,13 +473,13 @@ async function refineInLoop() {
 // the actions behind the "next steps" chips after an analysis or an edit (src/next-steps.js); each is a typed op or an existing prompt
 const nextAct = {
   addVents: (n) => { const asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly'); if (!asm) return say('No board assembly to add vents to. Point at a part and say "add vents here".'); try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, vents: n }], { actor: 'user' }); S.fitted = false; S.solo = null; commit(r.project); blip(980); say(`Vents: ${n} slots per row. Run Heat again.`, h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink(UNDO))); } catch (e) { say('✕ ' + String(e.message || e)); } },
-  refine: () => refineInLoop(), send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); },
+  refine: () => refineInLoop(), send: (t) => sendPrompt(t),
   point: () => startPick(), analyze: (k) => openAnalysis(k, { run: true }), more: () => openPicker(),
 };
 function nextStrip() {
   const b = (k, t, tip) => h('button', { class: 'chip', type: 'button', 'data-an': k, title: tip, onclick: () => openAnalysis(k, { run: true }) }, t);
-  return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'heat', 'Quick heat estimate'), b('airflow', 'airflow', 'Airflow through the vents'),
-    b('thermal3d', 'heat 3D', 'Wall and part temperatures; slower than Heat'), b('structural', 'strength', 'Screening drop check'),
+  return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'Heat', 'Quick heat estimate'), b('airflow', 'Airflow', 'Airflow through the vents'),
+    b('thermal3d', 'Heat 3D', 'Wall and part temperatures; slower than Heat'), b('structural', 'Strength', 'Screening drop check'),
     h('button', { class: 'chip', type: 'button', 'data-act': 'refine', title: 'Iterate against the checks', onclick: refineInLoop }, 'Refine loop'));
 }
 function setExtension(op, how) { const r = applyOps(S.project, [op], { actor: 'user' }); commit(r.project, how); }
@@ -522,7 +549,7 @@ function renameFeature(id, name) { // what is built from a sketch follows its na
 const sayNo = (e) => { const m = String(e.message || e); say(m[0].toUpperCase() + m.slice(1) + (/[.!?]$/.test(m) ? '' : '.')); blip(150, 0.1); };
 /** Commits a change to the steps, unless it would change something locked: then it says so and leaves the document alone. */
 function commitHeld(np) { const why = lockRefusal(S.project, np); if (!why) { commit(np); return true; } say(why); blip(150, 0.1); renderInspector(); return false; }
-function openRowMenu(x, y) { openCtxMenu($('#ctxmenu'), withImprove(selectionActions(selCtx())), x, y, h); S.ctxAt = performance.now(); blip(700); }
+function openRowMenu(x, y) { openCtxMenu($('#ctxmenu'), withImprove(selectionActions(selCtx())), x, y, h); press.opened(); blip(700); }
 
 function renderParams() {
   const box = $('#p-params'); box.textContent = '';
@@ -542,8 +569,9 @@ function renderParams() {
         try { commit(applyOps(S.project, [{ op: 'remove_param', name: p.name }], { actor: 'user' }).project); blip(200, 0.08); } catch (e) { sayNo(e); }
       }, { disabled: !!p.locked })));
   });
-  const nn = h('input', { class: 'pn-in', placeholder: 'name', spellcheck: 'false' });
-  const ne = h('input', { class: 'pe', placeholder: 'value, expression or words', spellcheck: 'false' });
+  if (!S.project.params.length) box.append(h('div', { class: 'empty' }, 'A number you name once can set many sizes.'));
+  const nn = h('input', { class: 'pn-in', placeholder: 'Name', 'aria-label': 'Name of a new parameter', spellcheck: 'false' });
+  const ne = h('input', { class: 'pe', placeholder: 'Value or sum', 'aria-label': 'Value or sum', spellcheck: 'false' });
   const conv = getUnits().len !== 'mm'; let picked = null; // with another unit picked, a new parameter says what its number is
   const nu = conv ? h('select', { class: 'pu', 'aria-label': 'What the number is', title: 'What the number is', onchange: (e) => { picked = e.target.value; } }, [['mm', getUnits().len], ['deg', 'deg'], ['', 'number']].map(([v, t]) => h('option', { value: v }, t))) : null, unitNow = () => (conv ? picked ?? newParamUnit(nn.value) : undefined);
   if (nu) nn.addEventListener('input', () => { nu.value = unitNow(); });
@@ -566,15 +594,15 @@ async function fieldInput(input, o) {
     if (snaps.pack(np) === snapshot()) return; // the same value again (a field that loses focus after Enter): not another undo step
     if (commitHeld(np)) { const hint = mmHint(text, o.unit); if (hint) say(hint); } return;
   }
-  if (noModel(S.cfg)) { say('That isn’t a number or expression. Add an AI key in Settings to type values in words.'); input.value = o.prev ?? ''; return; }
+  if (noModel(S.cfg)) { const why = sumTrouble(text); say(why ? `${why}${/[.?!]$/.test(why) ? '' : '.'} Nothing was changed.` : 'That is not a number or a sum. To type values in words, add an AI key in Settings.'); input.value = o.prev ?? ''; return; }
   input.classList.add('nl'); input.disabled = true;
   say('✦ Working out “' + text + '”…');
   try {
     const f = selFeature();
-    const out = await resolveField(S.cfg, {
+    const out = await withTimeLimit(null, 60000, (signal) => resolveField(S.cfg, {
       field: o.kind === 'param' ? 'parameter ' + o.name : o.field, kind: vec ? 'vec3' : 'num', text,
       feature: o.kind === 'param' ? null : f, params: S.project.params, values: S.result?.params, bodies: (S.result?.bodies || []).map((b) => ({ name: b.name, min: b.bbox.min.map(r3), max: b.bbox.max.map(r3) })),
-    });
+    }, signal)).catch((e) => { throw Object.assign(e, { fromModel: true }); });
     const np = clone(S.project);
     for (const p of out.new_params) {
       if (badParamName(np, p.name)) continue;
@@ -585,8 +613,8 @@ async function fieldInput(input, o) {
     exprs.forEach((e) => sc.ev(e));
     if (vec) o.applyVec(exprs, np); else o.apply(exprs[0], np);
     if (!commitHeld(np)) { input.classList.remove('nl'); input.disabled = false; return; } blip(980);
-    say(`✦ ${o.kind === 'param' ? o.name : o.field} ← ${exprs.join(', ')}` + (out.new_params.length ? `  (+ ${out.new_params.map((p) => p.name).join(', ')})` : '') + (out.note ? ' · ' + out.note : ''));
-  } catch (e) { say('✕ ' + (e.message || e)); input.value = o.prev ?? ''; blip(150, 0.15); }
+    say(`✦ ${o.kind === 'param' ? o.name : o.label || o.field} ← ${exprs.join(', ')}` + (out.new_params.length ? `  (+ ${out.new_params.map((p) => p.name).join(', ')})` : '') + (out.note ? ' · ' + out.note : ''));
+  } catch (e) { say('✕ ' + (e.fromModel ? `${explainModelError(S.cfg, e)} Type a number instead.` : String(e.message || e))); input.value = o.prev ?? ''; blip(150, 0.15); }
   input.classList.remove('nl'); input.disabled = false;
 }
 
@@ -610,10 +638,10 @@ function drawInspector() {
   const scope = makeScope(S.project.params);
   const T = typeOf(f);
   const lk = featureLocked(S.project, f);
-  const refit = (k, v, np) => { const c = setCaseField(np, f.id, k, v); if (!c) return false; for (const key of Object.keys(np)) delete np[key]; Object.assign(np, c.project); if (c.notes.length) say(c.notes.join('. ') + '.'); return true; }; // the wall of a case moves its outside too
+  const refit = (k, v, np, i) => { const c = setCaseField(np, f.id, k, v, i); if (!c) return false; for (const key of Object.keys(np)) delete np[key]; Object.assign(np, c.project); if (c.notes.length) say(c.notes.join('. ') + '.'); return true; }; // the wall of a case moves its outside too
   const set = (k, v) => { if (k === 'name') return renameFeature(f.id, v); if (f.type === 'enclosure') { const np = clone(S.project); try { if (refit(k, v, np)) return void commitHeld(np); } catch (e) { say(String(e.message || e)); renderInspector(); return; } } const np = clone(S.project); np.features.find((x) => x.id === f.id)[k] = v; if (k === 'locked') commit(np); else commitHeld(np); };
   const resolved = (e, u) => { try { return isPlain(e) || e === '' ? '' : showResult(scope.ev(e), u); } catch (_) { return '= ?'; } };
-  const [ib, it] = tipToggle(T.desc);
+  const [ib, it] = tipToggle(typeAbout(f.type, T));
   box.append(h('div', { class: 'ihead' }, h('b', {}, T.label), ib,
     h('span', { class: 'acts' },
       ibtn(f.locked ? 'on' : '', f.locked ? 'lock' : 'lock-open', f.locked ? 'Unlock' : 'Lock', 'lock', () => set('locked', !f.locked)),
@@ -626,41 +654,54 @@ function drawInspector() {
     box.append(h('div', { class: 'seg holekind', role: 'group', 'aria-label': 'Kind of hole' }, HOLE_FAMILY.map((k) => h('button', { type: 'button', class: 'chip' + (f.type === k ? ' on' : ''), 'data-kind': k, 'aria-pressed': String(f.type === k), disabled: lk,
       onclick: () => { if (f.type === k) return; try { commit(applyOps(S.project, [{ op: 'retype_feature', id: f.id, type: k }], { actor: 'user' }).project); blip(800); } catch (e) { say(String(e.message || e)); } } }, HOLE_LABEL[k]))));
   }
-  const flds = fieldsFor(f.type);
+  const flds = fieldsFor(f.type); let more = null;
   if (isHoleType(f.type)) { const first = ['d', 'w', 'h', 'length', 'width', 'depth', 'rr', 'spin', 'cboreD', 'cboreDepth', 'cskD']; flds.sort((a, b) => (first.includes(a.k) ? first.indexOf(a.k) : 99) - (first.includes(b.k) ? first.indexOf(b.k) : 99)); }
   for (const fd of flds) {
     if (fd.show && !fd.show(f)) continue;
     if (fd.kind === 'json' && T.organic) continue; // ORGANIC: edited by the tables below
-    const [tb, tt] = fd.tip ? tipToggle(fd.tip) : [null, null];
+    const why = fieldTip(fd, f.type), [tb, tt] = why ? tipToggle(why) : [null, null];
     const un = unitOf(fd, f), uw = unitWord(un);
-    const label = h('label', {}, h('span', { class: 'lb' }, fd.k), uw ? h('span', { class: 'un' }, uw) : null, tb);
+    const label = h('label', {}, h('span', { class: 'lb' }, fieldLabel(fd, f.type)), uw ? h('span', { class: 'un' }, uw) : null, tb);
     let ctl;
-    if (fd.kind === 'enum') ctl = h('select', { disabled: lk, 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) }, fd.opts.map((o) => h('option', { value: o, selected: f[fd.k] === o, disabled: f[fd.k] !== o && f.type === 'transform' && fd.k === 'mode' && !!toolGap(S.project, 'transform', o) }, o === '' ? '—' : o)));
+    if (fd.kind === 'enum') ctl = h('select', { disabled: lk, 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) }, fd.opts.map((o) => h('option', { value: o, selected: f[fd.k] === o, disabled: f[fd.k] !== o && f.type === 'transform' && fd.k === 'mode' && !!toolGap(S.project, 'transform', o) }, optionLabel(fd.k, o, f.type))));
     else if (fd.kind === 'vec3') {
       ctl = h('div', { class: 'vec' }, [0, 1, 2].map((i) => h('input', { value: showValue(f[fd.k][i], un), spellcheck: 'false', title: resolved(f[fd.k][i], un), disabled: lk, 'data-f': fd.k + i,
-        onchange: (e) => fieldInput(e.target, { kind: 'vec3', field: fd.k, unit: un, prev: showValue(f[fd.k][i], un),
-          apply: (_, np, text) => { np.features.find((x) => x.id === f.id)[fd.k][i] = text; },
-          applyVec: (ex, np) => { np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) })));
+        onchange: (e) => fieldInput(e.target, { kind: 'vec3', field: fd.k, label: fieldLabel(fd, f.type), unit: un, prev: showValue(f[fd.k][i], un),
+          apply: (_, np, text) => { if (!refit(fd.k, text, np, i)) np.features.find((x) => x.id === f.id)[fd.k][i] = text; },
+          applyVec: (ex, np) => ex.forEach((e, k) => { if (!refit(fd.k, e, np, k)) np.features.find((x) => x.id === f.id)[fd.k][k] = e; }) }) })));
     } else if (fd.kind === 'num') {
       ctl = h('input', { value: showValue(f[fd.k], un), spellcheck: 'false', disabled: lk, 'data-f': fd.k,
         oninput: (e) => { if (!isPlain(e.target.value) || un === 'mm' && getUnits().len !== 'mm') return; const np = clone(S.project), typed = e.target.value.trim(); try { const c = setCaseField(np, f.id, fd.k, typed); if (c) return void preview(c.project); } catch (_) { return; /* half a number, or a wall no case can have: wait for the rest */ } np.features.find((x) => x.id === f.id)[fd.k] = typed; preview(np); }, // typing is live: the part rebuilds as you type, Enter / leaving the field is the one undo step
-        onchange: (e) => fieldInput(e.target, { kind: 'num', field: fd.k, unit: un, prev: showValue(f[fd.k], un), apply: (ex, np) => { if (!refit(fd.k, ex, np)) np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) });
+        onchange: (e) => fieldInput(e.target, { kind: 'num', field: fd.k, label: fieldLabel(fd, f.type), unit: un, prev: showValue(f[fd.k], un), apply: (ex, np) => { if (!refit(fd.k, ex, np)) np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) });
     } else if (fd.kind === 'pts') ctl = pointTable(h, f, lk, (n) => set(fd.k, n), () => (S.project.features.find((x) => x.id === f.id) || f)[fd.k]);
-    else if (pickList(fd, f, S.project, S.result)) ctl = h('select', { disabled: lk, 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) }, pickList(fd, f, S.project, S.result).map((o) => h('option', { value: o, selected: f[fd.k] === o }, o === '' ? '—' : o)));
+    else if (pickList(fd, f, S.project, S.result)) ctl = h('select', { disabled: lk, 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) }, pickList(fd, f, S.project, S.result).map((o) => h('option', { value: o, selected: f[fd.k] === o }, o === '' ? (fd.k === 'to' ? 'The origin' : 'None') : o === '*' ? 'Every body' : o)));
     else ctl = h('input', { value: showValue(f[fd.k], un), spellcheck: 'false', disabled: lk && fd.k !== 'name', 'data-f': fd.k, onchange: (e) => set(fd.k, un ? readValue(e.target.value, un) : e.target.value) });
     const val = fd.kind === 'num' ? h('span', { class: 'rv' }, resolved(f[fd.k], un)) : null;
-    box.append(h('div', { class: 'fld' + (fd.kind === 'vec3' ? ' v3' : '') }, label, ctl, val, tt));
+    const row = h('div', { class: 'fld' + (fd.kind === 'vec3' ? ' v3' : '') }, label, ctl, val, tt);
+    if (groupOf(fd.k) !== 'repeat') { box.append(row); continue; }
+    if (!more) { // copies of a step are one folded heading, which says what is set
+      const now = repeats(f, (v) => { try { return scope.ev(v); } catch (_) { return NaN; } });
+      more = h('details', { class: 'fgrp', open: S.openRepeat ?? !!now, ontoggle: (e) => { if (e.target.isConnected) S.openRepeat = e.target.open; } }, h('summary', {}, h('span', { class: 'lb' }, 'Repeat and mirror'), now ? h('span', { class: 'un' }, now) : null, icon('chevron-down', 14))); box.append(more);
+    }
+    more.append(row);
   }
   if (T.organic) organicInspector(box, f, { h, tipToggle, locked: lk, set, ops: (ops) => { try { commit(applyOps(S.project, ops, { actor: 'user' }).project); } catch (e) { say(String(e.message || e)); renderInspector(); } } }); // ORGANIC
-  box.append(h('div', { class: 'hint' }, 'Fields take numbers, expressions or plain words.'));
+  box.append(h('div', { class: 'hint' }, noModel(S.cfg) ? 'Fields take numbers or sums, such as wall * 2.' : 'Fields take numbers, sums such as wall * 2, or plain words.'));
   const st = S.result?.status?.[f.id];
-  if (st && st.ok === false) box.append(h('div', { class: 'errbox' }, st.error));
+  const exact = !usesOcct(S.project) && lacks('manifold', f.type, f.mode); // a step the fast curves cannot make: one tap changes the design to exact ones
+  if (st && st.ok === false) box.append(h('div', { class: 'errbox' }, st.error, exact ? h('button', { class: 'chip', type: 'button', 'data-act': 'exact', onclick: () => useExact() }, 'Use exact curves') : null));
   if (st && st.warning) box.append(h('div', { class: 'errbox warn' }, st.warning));
   function move(d) { const i = S.project.features.findIndex((x) => x.id === f.id); const j = i + d; if (j < 0 || j >= S.project.features.length) return; moveFeature(f.id, j); }
   function dup() { runAction('dup'); }
-  async function del() { if (!await confirmDialog({ title: 'Delete step', dontAsk: 'delete', lose: [`"${f.name}" (${f.type}) and its settings`], note: 'Undo brings it back.' })) return; const np = clone(S.project); np.features = np.features.filter((x) => x.id !== f.id); if (commitHeld(np)) { S.sel = null; refreshSel(); blip(200, 0.08); } }
+  async function del() { if (!await confirmDialog({ title: 'Delete step', dontAsk: 'delete', lose: [`"${f.name}" and its settings`], note: 'Undo brings it back.' })) return; const np = clone(S.project); np.features = np.features.filter((x) => x.id !== f.id); if (commitHeld(np)) { S.sel = null; refreshSel(); blip(200, 0.08); } }
 }
 
+/** Changes the design to exact curves, or says which steps keep it from that. */
+function useExact() {
+  const by = heldTo(S.project, 'occt'); if (by.length) return say(`Exact curves cannot make ${stepsNamed(by)}. Delete or suppress ${by.length > 1 ? 'them' : 'it'} first.`);
+  const np = clone(S.project); np.settings.kernel = 'occt'; commit(np); blip(640); say('Changed to exact curves. Undo goes back.');
+}
+const stepsNamed = (l) => l.slice(0, 2).map((f) => `"${f.name || typeOf(f).label}"`).join(', ') + (l.length > 2 ? ` and ${l.length - 2} more` : '');
 function renderBodyInspector(box) {
   const name = S.selBody;
   const b = S.result?.bodies.find((x) => x.name === name) || S.result?.refs.find((x) => x.name === name);
@@ -677,11 +718,11 @@ function renderBodyInspector(box) {
       ibtn(m.locked ? 'on' : '', m.locked ? 'lock' : 'lock-open', m.locked ? 'Unlock' : 'Lock', 'lock', () => setBodyMeta(name, { locked: !m.locked })),
       ibtn('', m.hidden ? 'eye-off' : 'eye', m.hidden ? 'Show' : 'Hide', 'hide', () => setBodyMeta(name, { hidden: !m.hidden })))));
   const nameIn = h('input', { value: name, spellcheck: 'false', disabled: !!m.locked || b.ghost, onchange: (e) => renameBody(name, e.target.value.trim()) });
-  box.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'name')), nameIn));
-  if (!b.ghost) box.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'colour')), h('input', { type: 'color', value: b.color, onchange: (e) => setBodyMeta(name, { color: e.target.value }) })));
+  box.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'Name')), nameIn));
+  if (!b.ghost) box.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'Colour')), h('input', { type: 'color', value: b.color, onchange: (e) => setBodyMeta(name, { color: e.target.value }) })));
   if (!b.ghost) box.append(exportsFor().printField(name, b));
   box.append(h('div', { class: 'facts' },
-    h('div', {}, h('span', {}, 'size'), fmtLens(sz, { dec: Math.max(2, getUnits().dec) })),
+    h('div', {}, h('span', { title: 'Length × width × height' }, 'size'), fmtLens(lengthWidthHeight(sz, frameOfProject(S.project)), { dec: Math.max(2, getUnits().dec) })),
     h('div', {}, h('span', {}, 'centre'), fmtLens(ctr, { sep: ', ', dec: Math.max(2, getUnits().dec) })),
     b.ghost ? null : h('div', {}, h('span', {}, 'volume'), `${(b.volume / 1000).toFixed(2)} cm³`),
     b.ghost ? null : h('div', {}, h('span', {}, 'weight'), `${massOf(S.project, name, b.volume).toFixed(1)} g (${densityText(S.project, [name])})`),
@@ -718,23 +759,31 @@ function dropToBed(name) {
   try { const r = applyOps(S.project, ops, { actor: 'user' }); commit(r.project); blip(820); say(`Dropped ${name} to the bed.`, h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink(UNDO))); }
   catch (e) { say('✕ ' + String(e.message || e)); blip(200, 0.08); }
 }
+// The readout is one line, the weight of everything; it unfolds to a row per part. Folded it still says what is wrong (beside the plate, too big, a step that failed).
 function renderStats() {
   const R = S.result, box = $('#stats'); if (!R) return;
-  box.textContent = '';
-  const pv = S.project.settings.printVolume;
-  for (const b of R.bodies) {
-    const sz = b.bbox.max.map((v, i) => v - b.bbox.min[i]);
+  const open = isOpen('weight'), had = box.contains(document.activeElement); let wrong = false;
+  box.textContent = ''; box.classList.toggle('folded', !open);
+  const pv = S.project.settings.printVolume, rows = h('div', { class: 'stb', id: 'stats-rows' }), mass = R.bodies.map((b) => massOf(S.project, b.name, b.volume));
+  R.bodies.forEach((b, i) => {
+    const sz = b.bbox.max.map((v, k) => v - b.bbox.min[k]);
     const st = b.noPlate ? 'ok' : bedState(b.bbox, pv); // "too big" only when a side is longer than the print volume; under the bed or beside the plate is said as such (src/bed.js)
     const drop = st === 'below' || st === 'off' ? h('button', { class: 'chip', type: 'button', 'data-act': 'drop-to-bed', 'data-body': b.name, title: 'Move it onto the plate', onclick: () => dropToBed(b.name) }, 'Drop to bed') : null;
-    box.append(h('div', { class: 'stat' + (S.selBody === b.name ? ' cur' : '') }, h('i', { style: `background:${b.color}` }), h('b', {}, b.name),
-      h('span', { title: 'Size: width × depth × height' }, fmtLens(sz)),
-      h('span', { 'data-weight': b.name }, `${massOf(S.project, b.name, b.volume).toFixed(1)} g`),
+    if (st !== 'ok') wrong = true;
+    rows.append(h('div', { class: 'stat' + (S.selBody === b.name ? ' cur' : '') + (st === 'ok' ? ' fine' : '') }, h('i', { style: `background:${b.color}` }), h('b', { title: b.name }, b.name),
+      h('span', { 'data-size': b.name, title: 'Size: length × width × height' }, fmtLens(lengthWidthHeight(sz, frameOfProject(S.project)))),
+      h('span', { 'data-weight': b.name }, `${mass[i].toFixed(1)} g`),
       st === 'ok' ? null : h('span', { class: 'warn', 'data-bed': st, title: bedTitle(st, b.bbox, pv) }, bedLabel(st)), drop));
-  }
-  const guess = assumedText(S.project, R.bodies.map((b) => b.name)); if (guess) box.append(h('div', { class: 'stat', 'data-assumed': 'density' }, guess));
-  if (R.fatal) box.append(h('div', { class: 'warn' }, R.fatal));
+  });
+  const guess = assumedText(S.project, R.bodies.map((b) => b.name)); if (guess) rows.append(h('div', { class: 'stnote', 'data-assumed': 'density' }, guess));
+  if (R.fatal) rows.append(h('div', { class: 'warn' }, `The design could not be built. ${friendly(String(R.fatal).replace(/^OCCT kernel:\s*/i, ''))}`));
   const bad = Object.values(R.status).filter((s) => s.ok === false).length;
-  if (bad) box.append(h('div', { class: 'warn' }, `${bad} feature${bad > 1 ? 's' : ''} failing`));
+  if (bad) rows.append(h('div', { class: 'warn' }, `${bad} step${bad > 1 ? 's' : ''} failing`));
+  box.classList.toggle('tall', open || wrong || !!R.fatal || bad > 0);
+  if (!R.bodies.length) { if (rows.childElementCount) box.append(rows); return; }
+  const head = h('button', { class: 'sthead', id: 'stats-fold', type: 'button', 'aria-expanded': String(open), 'aria-controls': 'stats-rows', title: open ? 'Fold sizes and weights' : 'Show sizes and weights', onclick: () => { keepOpen('weight', !open); renderStats(); blip(520, 0.03); } },
+    h('span', { class: 'stn' }, R.bodies.length > 1 ? `${R.bodies.length} parts` : 'Weight'), h('span', {}, `${mass.reduce((x, y) => x + y, 0).toFixed(1)} g`));
+  box.append(head, rows); if (had) head.focus();
 }
 
 // ───────────────────────── selection + gizmo ─────────────────────────
@@ -773,12 +822,17 @@ function runAction(id) {
   if (!a || a.disabled) return false;
   a.run(); return true;
 }
+/** Delete on a chosen part of the board: only where the model is the page being worked on, so a part is never lost behind Reports or Render. */
+function delPart() {
+  const a = pageOf(S.pane) === 'design' || popout && popout.isOut('design') ? partActions(selCtx()).find((x) => x.id === 'pdel') : null;
+  if (!a || a.disabled) return false; a.run(); return true;
+}
 function onContext(hit, x, y) {
   // right-click / long-press: select what is under the pointer (keeping a selected feature of that body), then show the actions
   if (hit && hit.asm) { S.asmSel = { id: hit.asm, i: hit.part }; S.sel = null; S.selBody = null; S.pick = null; syncAssemblies(false); refreshSel(); }
   else if (hit) { const f = selFeature(); if (!(f && f.body === hit.body) && S.selBody !== hit.body) { S.sel = null; S.selBody = hit.body; refreshSel(); } }
   else if (!S.clip) { S.sel = null; S.selBody = null; refreshSel(); }
-  openCtxMenu($('#ctxmenu'), withImprove(hit && hit.asm ? [] : selectionActions(selCtx()), hit), x, y, h); S.ctxAt = performance.now(); blip(700);
+  openCtxMenu($('#ctxmenu'), withImprove(hit && hit.asm ? [] : selectionActions(selCtx()), hit), x, y, h); press.opened(); blip(700);
 }
 
 // Every selectable thing either gets a gizmo in both modes or says, in one line near the selection bar, why not (and offers the one tap that fixes it).
@@ -1022,8 +1076,14 @@ function showSheet(name) {
     $('#left').classList.toggle('show', showLeft);
     $('#inspsec').classList.toggle('show', name === 'insp');
   }
-  const lf = $('#left'); view.setInset(mobile && showLeft && lf && pageOf(S.pane) === 'design' ? innerHeight * 0.5 : 0); // the sheet is at most half the screen
+  clearOfSheet(!mobile ? null : name === 'insp' ? $('#inspsec') : showLeft && pageOf(S.pane) === 'design' ? $('#left') : null, name === 'insp');
   markPanels();
+}
+/** A phone: the model is centred between the header and the open sheet, and what was picked is moved into that band (no zoom, no turn). A sheet that stands at the side (a phone held sideways) leaves the view alone. */
+function clearOfSheet(sheet, picked) {
+  const r = sheet && sheet.getBoundingClientRect(), over = !!r && r.width > innerWidth * 0.7, top = $('header').getBoundingClientRect().bottom;
+  view.setInset(over ? innerHeight - top - r.top : 0); if (!over || !picked) return;
+  const f = selFeature(), b = [...builtOr(S.result).bodies, ...builtOr(S.result).refs].find((x) => x.name === (f ? f.body : S.selBody)); if (b && b.bbox) view.reveal(b.bbox, top + 12, r.top - 12);
 }
 
 // The Android back button closes the open sheet or menu before it leaves the installed app (packages/pwa/src/back.js).
@@ -1040,7 +1100,7 @@ async function offerAside() {
   const file = `${fileName(p.name)}.alloy.json`;
   const pick = await sheet({ h, title: 'Project set aside', body: [h('p', { class: 'note' }, `Forge closed twice while opening "${p.name}". It is still on this device.`)], acts: [{ label: 'Later', ghost: true }, { label: 'Save file', ghost: true, act: 'aside-file', value: 'file' }, { label: 'Try again', act: 'aside-open', value: 'open' }] });
   if (pick === 'file' && await download(new Blob([text], { type: 'application/json' }), file)) await keep.dropAside();
-  if (pick === 'open' && (!hasWork(S.project) || await confirmReplace('Open the project set aside'))) { startGuard.begin(); const np = openUnits(migrate(p)); forget(S, askFocus); commit(np); await rebuildDone(); await keep.dropAside(); }
+  if (pick === 'open' && (!hasWork(S.project) || await confirmReplace('Open the project set aside'))) { startGuard.begin(); const np = openUnits(migrate(p)); forget(S, askFocus); commit(np); await rebuildDone(); await saveChanged(); if (await work.holds(S.project)) await keep.dropAside(); }
 }
 
 // ───────────────────────── dialogs ─────────────────────────
@@ -1050,9 +1110,9 @@ function projectSummary() {
 }
 const confirmReplace = async (title, extra) => {
   const work = hasWork(S.project), P = S.project; // the example board has nothing to put away
-  if (!await confirmDialog({ title, confirmLabel: 'Replace project', ...(work ? { head: 'This will put away', note: 'It stays on this device, under Import > Recent projects.' } : { note: 'Undo (Ctrl+Z) brings it back this session.' }), lose: projectSummary().concat(extra || []) })) return false;
+  if (!await confirmDialog({ title, kind: 'replace', confirmLabel: 'Replace project', ...(work ? { head: 'This will put away', note: 'It stays on this device, under Import > Recent projects.' } : { note: `Undo (${keyName('undo')}) brings it back this session.` }), lose: projectSummary().concat(extra || []) })) return false;
   if (!work || await putAway(P)) return true;
-  return confirmDialog({ title: 'No room to keep it', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' });
+  return confirmDialog({ title: 'No room to keep it', kind: 'lose', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' });
 };
 // Another tab of Forge saved since this one did. Both copies are kept: the one that gives way goes to Recent projects.
 let asking = false;
@@ -1070,11 +1130,11 @@ async function offerUnread() {
   if (pick === 'retry') location.reload();
 }
 const putAway = (P) => keep.shelf.put({ name: P.name || 'Untitled', info: projectSummaryLine(P).replace(/^Project ".*": /s, '') }, JSON.stringify(P));
-/** Opens a project from the shelf; the one open now goes there in its place, so nothing is asked. */
+/** Opens a project from the shelf; the one open now goes there in its place, so nothing is asked. True when it may leave the shelf: it is saved as the open project. */
 async function openShelved(text) {
-  let p; try { p = JSON.parse(text); if (!p || !p.features) throw new Error('it is damaged'); p = migrate(p); } catch (e) { say('Could not open: ' + e.message); return false; }
-  if (hasWork(S.project) && !await putAway(S.project) && !await confirmDialog({ title: 'No room to keep it', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' })) return false;
-  forget(S, askFocus); S.start = false; commit(openUnits(p)); await rebuildDone(); await work.flush(); return work.whole;
+  let p; try { p = readProject(text); } catch (e) { say(e.message); return false; }
+  if (hasWork(S.project) && !await putAway(S.project) && !await confirmDialog({ title: 'No room to keep it', kind: 'lose', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' })) return false;
+  forget(S, askFocus); S.start = false; commit(openUnits(p)); await rebuildDone(); await saveChanged(); return work.holds(S.project);
 }
 const projects = mountProjects({ h, shelf: keep.shelf, ask: confirmDialog, open: openShelved, say: (t) => say(t), blip: (f) => blip(f) });
 // New project: the empty start (the card). A project with content asks first (Undo brings it back); an empty one just shows the card.
@@ -1089,8 +1149,9 @@ async function newProject() {
 }
 // The example on the start card: the Pi Zero 2 W board alone, as the first screen used to be (not an edit, so the next upload replaces it without asking).
 function loadExample() {
-  S.project = keepUnits(starterProject()); S.undo = []; S.undoL = []; S.redo = []; S.redoL = []; forget(S, askFocus); S.start = false;
-  scheduleRebuild(); renderTop(); starterHint(); blip(980);
+  forget(S, askFocus); S.start = false;
+  if (isEmptyProject(S.project) && !S.undo.length && !S.redo.length) { S.project = keepUnits(starterProject()); scheduleRebuild(); renderTop(); } else commit(starterProject()); // what was there before comes back with Undo
+  starterHint(); blip(980);
 }
 // What a person gives the app to start from: a STEP or an IDF pair is read as a board with parts, an STL or OBJ as one model, a .json as a project.
 function uploadFiles(files) {
@@ -1122,14 +1183,19 @@ async function openIdf(data) {
 function openWizard() {
   const d = $('#wizard'), body = $('#wbody'); body.textContent = '';
   body.append(h('p', { class: 'wlead' }, `A plain box and lid, sizes in ${getUnits().len}. It is not designed around a board file.`));
-  const w = { ...WIZARD_DEFAULTS, ports: WIZARD_DEFAULTS.ports.map((p) => ({ ...p })) };
-  const labels = { pcbL: 'PCB length', pcbW: 'PCB width', pcbT: 'PCB thickness', clr: 'Clearance', wall: 'Wall', floor: 'Floor', lidT: 'Lid', cornerR: 'Corner radius', innerH: 'Height above floor', standoffH: 'Standoff height', standoffD: 'Standoff Ø', screwD: 'Screw pilot Ø', holeInset: 'Mount hole inset', lipH: 'Lid lip', lipTol: 'Lip tolerance' };
-  const shown = (mm) => showMm(mm), typed = (t) => readMm(t); // the unit picked in the status bar; the project itself is in mm
-  const grid = h('div', { class: 'wgrid' });
-  for (const k of Object.keys(labels)) grid.append(h('label', {}, h('span', {}, labels[k]), h('input', { ...lengthBox(), value: shown(w[k]), oninput: (e) => { w[k] = typed(e.target.value); judge(); } })));
+  let w = { ...WIZARD_DEFAULTS, board: 'follows', ports: WIZARD_DEFAULTS.ports.map((p) => ({ ...p })) }, inset = w.holeInset;
+  const labels = { wall: 'Wall', floor: 'Floor', lidT: 'Lid', cornerR: 'Corner radius', pcbL: 'Board length', pcbW: 'Board width', pcbT: 'Board thickness', clr: 'Room round the board', standoffH: 'Standoff height', standoffD: 'Standoff Ø', screwD: 'Screw pilot Ø', holeInset: 'Mount hole inset', lipH: 'Lid lip', lipW: 'Lip width', lipTol: 'Lip tolerance' };
+  const shown = (mm) => (Number.isFinite(mm) ? showMm(mm) : ''), typed = (t) => readMm(t); // the unit picked in the status bar; the project itself is in mm
+  const field = (label, mm, put) => { const box = h('input', { ...lengthBox(), value: shown(mm), oninput: (e) => { put(typed(e.target.value)); follow(e.target); judge(); } }); return [box, h('label', {}, h('span', {}, label), box)]; };
+  // the outside comes first; the board, the walls and the lid fold away, and each side follows the other as it is typed (packages/core/src/box-lid.js)
+  const outer = h('div', { class: 'wgrid', id: 'wouter' }), grid = h('div', { class: 'wgrid' }), outs = {}, ins = {}, result = h('p', { class: 'wlead', id: 'wresult' });
+  for (const [k, l] of [['length', 'Length'], ['width', 'Width'], ['height', 'Height']]) { const [box, row] = field(l, outsideOf(w)[k], (v) => { w = { ...fromOutside(w, k, v, inset), ...(k === 'height' ? {} : { board: 'follows' }) }; }); outs[k] = box; outer.append(row); }
+  for (const k of Object.keys(labels)) { const [box, row] = field(labels[k], w[k], (v) => { w[k] = v; if (k === 'holeInset') inset = v; if (/^pcb[LW]$/.test(k)) w.board = 'given'; }); ins[k] = box; grid.append(row); } // a board whose size was typed stays; the one that only fills the box follows it later
+  const follow = (at) => { const o = outsideOf(w); for (const k of Object.keys(outs)) if (outs[k] !== at) outs[k].value = shown(o[k]); for (const k of Object.keys(ins)) if (ins[k] !== at) ins[k].value = shown(w[k]); };
   const portBox = h('div', { class: 'ports' }), why = h('div', { id: 'wwhy', role: 'status' });
   // sizes that cannot make a box that closes are refused here, with the reason and the size that would do (packages/core/src/box-lid.js)
-  const judge = () => { const l = wizardProblems(w, (v) => fmtLen(v)); why.textContent = ''; for (const p of l) why.append(h('div', { class: 'errbox', 'data-wizard-problem': p.key }, p.text)); $('#wgo').disabled = !!l.length; return !l.length; };
+  const judge = () => { const l = wizardProblems(w, (v) => fmtLen(v)); why.textContent = ''; for (const p of l) why.append(h('div', { class: 'errbox', 'data-wizard-problem': p.key }, p.text)); $('#wgo').disabled = !!l.length;
+    const o = outsideOf(w), x = (...v) => fmtLens(v); result.hidden = !!l.length; if (!l.length) result.textContent = `${x(o.length, o.width, o.height)} outside with the lid on, ${x(o.length - 2 * w.wall, o.width - 2 * w.wall, w.innerH)} inside.`; return !l.length; };
   const drawPorts = () => {
     portBox.textContent = '';
     w.ports.forEach((p, i) => portBox.append(h('div', { class: 'port' },
@@ -1140,7 +1206,7 @@ function openWizard() {
   };
   drawPorts();
   const [tb, tt] = tipToggle('Openings in the wall. Along is the offset from centre, lift the height above the board, w × h the size.');
-  body.append(grid, h('div', { class: 'sub' }, 'Wall cutouts', tb, h('button', { class: 'lnk', onclick: () => { w.ports.push({ name: 'Port', side: '-y', along: 0, z: 0, w: 8, h: 4 }); drawPorts(); judge(); } }, '+ add')), tt, portBox, why);
+  body.append(outer, result, why, fold(h, 'wizard.more', 'Walls, board and lid', grid), fold(h, 'wizard.ports', 'Wall cutouts', [h('div', { class: 'sub' }, 'Openings in the walls', tb, h('button', { class: 'lnk', onclick: () => { w.ports.push({ name: 'Port', side: '-y', along: 0, z: 0, w: 8, h: 4 }); drawPorts(); judge(); } }, '+ add')), tt, portBox]));
   judge();
   $('#wgo').onclick = async () => {
     if (!judge()) return;
@@ -1281,9 +1347,9 @@ const exportsFor = () => exportsUi || (exportsUi = mountExports({ S, view, h, sa
 // A file always holds the shape on the page: an exact build can take half a minute, and until it lands S.result is still the shape from before the last change.
 async function built() {
   if (buildGate.isBuilding()) { say('Building the latest change. The file follows.'); await buildGate.whenReady(); }
-  if (S.result && S.result.fatal) { say('✕ The model could not be built, so there is no file: ' + S.result.fatal); return false; }
+  if (S.result && S.result.fatal) { say('✕ The model could not be built, so there is no file. ' + friendly(String(S.result.fatal).replace(/^OCCT kernel:\s*/i, ''))); return false; }
   const gone = notBuilt(S.project, S.result);
-  return !gone.length || confirmDialog({ title: 'Part of it did not build', head: 'The file will lack', confirmLabel: 'Save without it', lose: gone, note: 'Fix these in the feature list first if you want them in the file.' });
+  return !gone.length || confirmDialog({ title: 'Part of it did not build', kind: 'save', head: 'The file will lack', confirmLabel: 'Save without it', lose: gone, note: 'Fix these in the feature list first if you want them in the file.' });
 }
 // the project as a file of the person's own: the one copy no browser can clear, so the Settings row remembers when it was made
 async function saveProjectFile() {
@@ -1293,14 +1359,13 @@ async function saveProjectFile() {
 async function doExport(kind, body) {
   if (kind === 'json') return saveProjectFile(); // the project itself, with or without a solid
   if (!await built()) return;
-  const bodies = S.result.bodies.filter((b) => !body || b.name === body);
-  if (!bodies.length) return say('Nothing to export yet.');
-  const frame = exportFrame(S.project), placed = inFrame(bodies, frame); // next to the board, as its own file has it
-  if (kind === 'stl') download(toSTL(placed), `${slug()}${body ? '_' + fileName(body) : ''}.stl`);
+  const placed = filedBodies(S.project, S.result, body); // next to the board, as its own file has it, and the lid of a plain box on it
+  if (!placed.length) return say('Nothing to export yet.');
+  if (kind === 'stl') download(toSTL(stlBodies(S.project, S.result, body)), `${slug()}${body ? '_' + fileName(body) : ''}.stl`);
   if (kind === 'obj') download(toOBJ(placed), `${slug()}.obj`);
   if (kind === 'step') {
     if (S.result.kernel === 'occt') { // true B-rep STEP from the OCCT kernel (not the faceted writer)
-      ux2 && ux2.toast(`Preparing ${slug()}.stp…`, 9000); S.result.stepBlob(body ? [body] : undefined, frame && frame.m).then((b) => download(b, `${slug()}.stp`)).catch((e) => say('✕ STEP export: ' + e.message));
+      ux2 && ux2.toast(`Preparing ${slug()}.stp…`, 9000); S.result.stepBlob(body ? [body] : undefined, (exportFrame(S.project) || {}).m, filedMoves(S.project)).then((b) => download(b, `${slug()}.stp`)).catch((e) => say('✕ STEP export: ' + e.message));
       return;
     }
     download(toSTEP(placed, slug()), `${slug()}.stp`);
@@ -1342,7 +1407,7 @@ async function doImportAssembly(file) {
     if (!g) { say(`Read ${a.name}: ${a.parts.length} solids.`, h('div', { class: 'chips', id: 'import-chips' }, partsChip())); showParts(); return; }
     // the invite (a fresh import only: the local prompt rules read it; nothing is invented) and the two body styles
     const mk = ([l, act, tt, fn]) => h('button', { class: 'chip', type: 'button', 'data-act': act, title: tt, onclick: fn }, l);
-    const invite = ['Design an enclosure', 'design-enclosure', 'Sends "Design an enclosure" to the prompt', () => { $('#ask').value = 'Design an enclosure'; sendPrompt(); }];
+    const invite = ['Design an enclosure', 'design-enclosure', 'Sends "Design an enclosure" to the prompt', () => sendPrompt('Design an enclosure')];
     const chipDefs = [invite, ...[['Slimmer', 'slimmer body', 'A tighter body: 1.2 mm walls, 0.2 mm around the parts'], ['Organic', 'organic shape', 'A smooth body that follows the parts']].map(([l, t, tt]) => [l, l.toLowerCase(), tt, () => runLocalPlan(localPlan(t, S.project))])];
     const chips = h('div', { class: 'chips', id: 'import-chips' }, chipDefs.map(mk), partsChip());
     // the headline names the solid count and the board (r18 Q7: it is what a person sees; the families and the next words are under DETAILS)
@@ -1364,9 +1429,9 @@ async function doImport(file) {
   if (!file) return;
   if (S.startPick) { S.startPick = false; return uploadFiles([file]); }
   if (S.asmPending) { S.asmPending = false; return doImportAssembly(file); }
-  if (/\.alloy-sketch$/i.test(file.name)) { try { addDraftSketches(JSON.parse(await file.text()), file.name); } catch (e) { say('Could not open: ' + e.message); } return; }
-  if (file.name.endsWith('.json')) {
-    try { const p = JSON.parse(await file.text()); if (isDraftSketch(p)) { addDraftSketches(p, file.name); return; } if (!p.features) throw new Error('not an Alloy Forge project'); if (!isEmptyProject(S.project) && !await confirmReplace('Open project', [`It is replaced by "${p.name || 'Untitled'}" from ${file.name}`])) return; const np = openUnits(migrate(p)); forget(S, askFocus); commit(np); } catch (e) { say('Could not open: ' + e.message); }
+  if (/\.alloy-sketch$/i.test(file.name)) { let d; try { d = readJson(await file.text()); } catch (_) { say('This sketch file is damaged. Save it again from Alloy Draft.'); return; } try { addDraftSketches(d, file.name); } catch (e) { sayNo(e); } return; }
+  if (uploadKind(file.name) === 'project') {
+    try { const text = await file.text(), d = readJson(text, null); if (d && isDraftSketch(d)) { addDraftSketches(d, file.name); return; } const p = readProject(text); if (!isEmptyProject(S.project) && !await confirmReplace('Open project', [`It is replaced by "${p.name || 'Untitled'}" from ${file.name}`])) return; const np = openUnits(p); forget(S, askFocus); commit(np); } catch (e) { sayNo(e); }
     return;
   }
   say('Reading ' + file.name + '…');
@@ -1377,10 +1442,22 @@ async function doImport(file) {
     const f = defaultFeature('import', { asset: id, name: a.name, body: importedBody(S.project, S.result, a.name), op: 'add' });
     if (!S.project.features.length && !Object.keys(S.project.assets || {}).length && S.project.name === 'Untitled') np.name = a.name.slice(0, 40) || 'Model'; // an upload that starts the project names it
     np.features.push(f); S.sel = f.id; S.fitted = false; S.solo = null; commit(np);
-    const said = `Imported ${a.name}: ${a.tris} triangles${a.solids > 1 ? `, ${a.solids} solids` : ''}.`;
+    await rebuildDone(); // whether it is a solid is known once it is built
+    const st = (S.result && S.result.status[f.id]) || {}, said = `Imported ${a.name}: ${a.tris} triangles${a.solids > 1 ? `, ${a.solids} solids` : ''}.`;
+    if (st.ok === false) { say(`✕ ${st.error}.`, h('div', { class: 'log' }, st.open ? h('button', { class: 'chip', type: 'button', 'data-act': 'close-gaps', title: 'Each hole gets a flat patch', onclick: () => mendImport(f.id) }, 'Close the gaps') : null, undoLink(UNDO))); return; }
     say(said);
-    if (a.stepB64 && reviewUi) { reviewUi.cancel(true); await rebuildDone(); reviewUi.start({ kind: 'review', auto: true, importText: said }); } // a STEP model is reviewed like an assembly
+    if (a.stepB64 && reviewUi) { reviewUi.cancel(true); reviewUi.start({ kind: 'review', auto: true, importText: said }); } // a STEP model is reviewed like an assembly
   } catch (e) { say(String(e.message || e)); }
+}
+
+/** "Close the gaps": the holes of an imported surface are patched, and it stays as it was when that does not make it a solid. One undoable step. */
+async function mendImport(id) {
+  const f = S.project.features.find((x) => x.id === id), a = f && S.project.assets[f.asset]; if (!a) return;
+  const pos = new Float32Array(b64ToBytes(a.pos).buffer), idx = new Uint32Array(b64ToBytes(a.idx).buffer), m = closeGaps(pos, idx), np = clone(S.project), to = 'a' + Date.now().toString(36);
+  np.assets[to] = packAsset(a.name, m.pos, m.idx); const g = np.features.find((x) => x.id === id); g.asset = to; if (!np.features.some((x) => x.asset === f.asset)) delete np.assets[f.asset];
+  const r = m.closed ? runBuild(np) : null, ok = !!r && r.status[id].ok; if (r) r.dispose();
+  if (!ok) { say(`✕ These gaps could not be closed here. ${a.name} stays a reference. Close them in the program that made it, or export it as STEP, and import it again.`); blip(150, 0.1); return; }
+  commit(np); blip(980); say(`Closed ${m.holes || 'the'} ${m.holes === 1 ? 'gap' : 'gaps'} in ${a.name} with flat patches. Look it over before you print it.`, h('div', { class: 'log' }, undoLink(UNDO)));
 }
 
 /**
@@ -1420,8 +1497,7 @@ async function containmentVerdict() {
 function starterHint() {
   const P = S.project, asm = Object.values(P.assets || {}).find((a) => a && a.starter);
   if (!asm || P.features.some((f) => f.type === 'enclosure')) return;
-  const inp = $('#ask'); if (inp) inp.placeholder = 'Describe your enclosure…';
-  const chips = h('div', { class: 'chips starter' }, STARTER.prompts.map((t) => h('button', { class: 'chip', type: 'button', onclick: () => { $('#ask').value = t; sendPrompt(); } }, t)));
+  const chips = h('div', { class: 'chips starter' }, STARTER.prompts.map((t) => h('button', { class: 'chip', type: 'button', onclick: () => sendPrompt(t) }, t)));
   say('Describe the enclosure you want, or tap one', chips, { passive: true });
 }
 /** Add a line (and an `i` tip with the longer explanation) to the reply without replacing it, so Undo and the next steps stay. */
@@ -1442,32 +1518,36 @@ async function designGuard({ before, lead = '' } = {}) {
     if (replyCard && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly' && a.parts.filter((p) => !p.deleted).length > 40)) replyCard.headline('Building the body, then checking that every part is inside…', rid);
     await rebuildDone(); let R = S.result; if (!R || R.kernel !== 'occt' || typeof R.check !== 'function') return true;
     const asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly');
-    const bad = (x) => x.checks.filter((c) => !c.pass && !advises(c)).map((c) => `${c.label}: ${c.detail}`);
+    const bad = (x) => x.checks.filter((c) => !c.pass && !advises(c)).map(plainRow);
     // a Sticks-out tip below the surface is said on the card and fixed by its own chip (Make them flush): a looser level or a straight body would not
     // bring it out, so that row does not send the design down the ladder (it stays failing on the scorecard)
+    const tight = (x) => x.checks.some((c) => !c.pass && /^(?:no interference|wall around )/.test(c.label || '')); // more room helps only where plastic is in a part's way
     const FLUSH_ROW = /^(?:Sticks-out tips flush or proud|connectors close enough to the outside to plug in)$/, gate = (x) => ({ ...x, passed: x.checks.every((c) => c.pass || advises(c) || FLUSH_ROW.test(c.label || c.check || '')) });
     const caseNow = () => JSON.stringify(S.project.features.find((f) => f.type === 'enclosure') || null); let mine = caseNow(), left = false; // an undo or another case made while this one was being checked: nothing is stepped down on top of it
     const check = async () => { if (left) return { passed: true, checks: [] }; await rebuildDone(); R = S.result; return R && typeof R.check === 'function' ? gate(await R.check({})) : { passed: true, checks: [] }; };
-    const read = () => { const st = compactState(S.project); return { level: st ? st.level : 0, style: st ? st.style : '' }; };
+    const read = () => { const st = compactState(S.project); return { level: st ? st.step : 0, style: st ? st.style : '' }; };
     const redesign = async (o) => { const enc = S.project.features.find((f) => f.type === 'enclosure'); if (caseNow() !== mine) { left = true; return; } if (!enc || !asm) return; const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, ...o }], { actor: 'user' }); S.project = r.project; mine = caseNow(); scheduleRebuild(); renderTop(); };
     const asked = S.project, restore = async () => { if (left || caseNow() !== mine) return false; S.project = keepUnits(asked); mine = caseNow(); scheduleRebuild(); renderTop(); await rebuildDone(); R = S.result; return true; }; // no rung passed: the case that was asked for stands, with its own look
     const out = await settle({ check, read, redesign, restore }); if (left) return true;
     if (out.steps.length) addNote(out.steps.map(stepText).join(' '), null, rid);
-    if (!out.passed) { if (replyCard && replyCard.id() !== rid) return false; /* a newer reply (the person went on to Heat) is not overwritten by a late verdict on the earlier request: the ops stay undoable */ say(L('This design fails the exact check: ' + bad(out.res).join('; ') + (stepsOnly(out.res) ? '. The case itself is fine: change or remove that step, or undo.' : '. Undo, or ask for more room around the board.'))); return false; }
+    if (!out.passed) { if (replyCard && replyCard.id() !== rid) return false; /* a newer reply (the person went on to Heat) is not overwritten by a late verdict on the earlier request: the ops stay undoable */ say(L('This design fails the exact check: ' + bad(out.res).join('; ') + '.' + (stepsOnly(out.res) ? ' The case itself is fine: change or remove that step, or undo.' : wayOut(bad(out.res), ' Undo, or ask for more room around the board.')))); return false; }
     const st = compactState(S.project), env = out.res.metrics && out.res.metrics.envelope_mm;
     if (st && st.meta && env) {
       const rp = reportParts(st.meta, env, S.project.pcb), now = env[0] * env[1] * env[2] / 1000;
       const ports = (S.project.pcb.cutouts || []).some((c) => /^port:/.test(c.name || '')), ws0 = wrapSentence(S.project, env), ws = ws0;
-      if (replyCard) replyCard.headline(L(ws ? ws + '.' : `Designed a fitted enclosure: ${fmtLens(env, { sep: ' x ' })}${ports ? ', ports open' : ''}.`), rid);
-      if (ws && ports && replyCard) replyCard.note(`With the ports open: ${(S.project.pcb.cutouts || []).filter((c) => /^port:/.test(c.name || '')).map((c) => c.name.replace(/^port:\s*/, '').replace(/_/g, ' ').toLowerCase()).join(', ')}.`, null, rid); // the wrap sentence names what sticks out; DETAILS says the ports are open (the demo script waits for it) // the card says what was made, in the past tense, once it is measured
+      const deep = depthText({ features: [] }, S.project); // a connector no plug reaches is not "open"
+      if (replyCard) replyCard.headline(L(ws ? wrapHeadline(S.project, { deep: !!deep }) : `Designed a fitted enclosure: ${fmtLens(lengthWidthHeight(env), { sep: ' x ' })}${ports && !deep ? ', ports open' : ''}.`), rid);
+      if (ws && replyCard) replyCard.note(ws + '.', null, rid); // what was wrapped and how each port is reached: the whole of it under DETAILS
+      if (deep && replyCard) replyCard.miss(deep, rid);
+      if (ws && ports && !deep && replyCard) replyCard.note(`With the ports open: ${(S.project.pcb.cutouts || []).filter((c) => /^port:/.test(c.name || '')).map((c) => c.name.replace(/^port:\s*/, '').replace(/_/g, ' ').toLowerCase()).join(', ')}.`, null, rid); // the wrap sentence names what sticks out; DETAILS says the ports are open (the demo script waits for it) // the card says what was made, in the past tense, once it is measured
       const rcx = ws && recessText(S.project); if (rcx) addNote(rcx, null, rid); // a tip an Inside part keeps inside the outer face: under DETAILS, the headline stays the one sentence the demo script quotes
-      const deep = depthText({ features: [] }, S.project); if (deep) addNote(deep, null, rid);
       if (ws && asm && replyCard) { // one-tap levers on the reply: tighter, smooth, roomier (each is a design_enclosure op: undoable, checked again)
         const org = st.style === 'organic';
         const go = (ops, say2) => () => runLocalPlan({ ops, run: null, understood: true, say: say2 }, { before: S.lastCm3 });
-        replyCard.addChip('Roomier', st.level > 0 ? 'One step looser' : '3 mm around the parts', go(st.level > 0 ? [{ op: 'design_enclosure', asset: asm, step: -1 }] : [{ op: 'design_enclosure', asset: asm, clearance: 3 }], st.level > 0 ? 'Roomier: one step looser.' : 'Roomier: 3 mm around the parts.'), { 'data-act': 'roomier' }, rid, true);
+        const wide = st.clearance < 3 ? 3 : Math.min(10, +(st.clearance + 1).toFixed(2)), around = `${wide} mm around the parts`; // never less than there is
+        replyCard.addChip('Roomier', st.step > 0 ? 'One step looser' : around, go([{ op: 'design_enclosure', asset: asm, ...(st.step > 0 ? { step: -1 } : { clearance: wide }) }], st.step > 0 ? 'Roomier: one step looser.' : `Roomier: ${around}.`), { 'data-act': 'roomier' }, rid, true);
         replyCard.addChip(org ? 'Boxy' : 'Organic', org ? 'A straight body again' : 'A smooth body that follows the parts', go([{ op: 'design_enclosure', asset: asm, style: org ? 'monolith' : 'organic' }], org ? 'A straight body.' : 'An organic body: smooth outside, following the parts.'), { 'data-act': 'organic' }, rid, true);
-        replyCard.addChip('Slimmer', 'One step tighter: 1.2 mm walls, 0.2 mm around the parts, margins from the parts', go([{ op: 'design_enclosure', asset: asm, step: 1 }], 'Slimmer: one step tighter.'), { 'data-act': 'slimmer' }, rid, true);
+        if (!st.two || st.step < st.top || st.sized) replyCard.addChip('Slimmer', st.two ? 'A tighter fit: 0.2 mm around the parts' : 'One step tighter: 1.2 mm walls, 0.2 mm around the parts, margins from the parts', go([{ op: 'design_enclosure', asset: asm, step: 1 }], 'Slimmer: one step tighter.'), { 'data-act': 'slimmer' }, rid, true);
         // Sticks-out tips an Inside part keeps below the surface (round 19 Q9): one tap sets the parts that hold the face out to Sticks out and designs again
         if (canFlush(S.project)) { const by = [...new Set(recessedTips(S.project).map((c) => c.recessBy).filter(Boolean))].join(', '); const who = by || 'the parts that hold the face out'; replyCard.addChip('Make them flush', `Set ${who} to Sticks out and design again. The tips come to the surface; each opening faces the side of its tips.`, () => makeFlush(), { 'data-act': 'flush' }, rid, true); }
       }
@@ -1480,26 +1560,6 @@ async function designGuard({ before, lead = '' } = {}) {
     }
     return true;
   } catch (e) { return true; /* the guard never blocks the design: a check that cannot run says nothing */ }
-}
-/** Apply a plan the rules made (or a chip made) as typed ops, say what was done, check the design on the exact scorecard, then run the analysis it asked for. */
-async function runLocalPlan(lp, { before } = {}) {
-  const inp = $('#ask');
-  try {
-    const env = { S, rebuildDone }, check = reshapes(S.project, lp.ops), was = check ? await failingRows(env) : null; // a case made taller or wider, or given a hole: no design guard follows, so the fit is compared with what it was
-    const r = lp.ops.length ? applyOps(S.project, lp.ops, { actor: 'user' }) : null;
-    if (r) { S.fitted = false; S.solo = null; commit(r.project); blip(980); } const step = stepMark(S); // the step the Undo of these replies is for
-    inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
-    const designed = lp.ops.some((o) => o.op === 'design_enclosure');
-    const log = r ? r.log.filter((l) => !(designed && /^! the enclosure was designed with the old roles/.test(l))) : []; // a role changed and the design ran again in the same step: it is not out of date
-    const reply = (text) => say(text, h('div', { class: 'log' }, log.map((l) => h('code', {}, l)), log.length ? undoLink(UNDO, step) : null, designed && !lp.run ? nextStrip() : null));
-    reply(lp.say); const mine = replyCard ? replyCard.id() : 0;
-    if (lp.note) addNote(lp.note);
-    if (designed) await designGuard({ before, lead: lp.lead });
-    if (check) { const broke = brokenBy(was, await failingRows(env, true)); if (broke && (!replyCard || replyCard.id() === mine)) reply(`${lp.say} ${broke}`); }
-    const kf = designed ? kernelNote(S) : null; // designGuard has waited for the build: if the kernel failed, say so (the ops stay undoable)
-    if (kf) { say('✕ ' + kf, h('div', { class: 'log' }, undoLink(UNDO, step))); return; }
-    if (lp.run) { await rebuildDone(); await openAnalysis(lp.run, { run: true }); }
-  } catch (e) { say('✕ ' + String(e.message || e)); }
 }
 /** The chip "Make them flush": the plan is tried on a copy (src/flush-tips.js), then applied as one undoable step; DETAILS names the parts it opened. */
 function makeFlush() {
@@ -1515,82 +1575,12 @@ function dropAssumed(w) {
 }
 /** "Point at a part": open the prompt panel and switch Pick on, so the next tap in the view chooses what the request is about. */
 function startPick() { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }
-async function sendPrompt() {
-  const inp = $('#ask'); const prompt = inp.value.trim();
-  if (!prompt) return;
-  if (matchMedia('(max-width:899px)').matches && $('#left').classList.contains('show') && pageOf(S.pane) === 'design') showSheet('none'); // a phone: sending steps the sheet aside
-  if (S.busy) { say('Still working on your last request. Your text is kept: send it again in a moment.'); return; } // never a silent nothing
-  if (isUndoText(prompt)) { inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); if (!S.undo.length) say('Nothing to undo yet: no change has been made in this session.'); else { undo(); say('Undid the last change.'); } return; }
-  if (asksEnclosure(prompt) && stepModelImport(S.project) && !assemblyId(S.project)) { // a STEP model imported as a model: read it as an assembly first, then design around it
-    S.busy = true; // set before the read starts: a second Send while the file is being read gets "Still working", not a second read
-    try { if (askFocus) askFocus.set(null); await modelAsAssembly(); S.focusSelKey = selectionKey(S); } catch (e) { say('✕ Could not read the model as an assembly: ' + String(e.message || e)); return; } finally { S.busy = false; }
-  }
-  // a part or body selected since the focus was last set is what "this" means: adopt it (a stale selection that was already used or cleared is not brought back)
-  if (askFocus && selectionKey(S) && selectionKey(S) !== S.focusSelKey) { const sf = focusFromSelection(S); if (sf) askFocus.set(sf); else S.focusSelKey = selectionKey(S); }
-  const pointed = S.focus ? focusPlainLabel(S.project, S.focus) : '';
-  if (S.focus && (noModel(S.cfg) || S.focusChip)) { // a request about what was pointed at is read against it first (src/local-focus.js): typed ops, never a silent redesign
-    S.focusChip = false;
-    const fr = await runFocusPrompt({ S, commit, rebuildDone, say, undo, blip, h, setFocus: (f) => askFocus.set(f), pick: startPick, collapse: () => { const c = $('#pclose'); if (c) c.click(); }, runAnalysis: async (k) => { await rebuildDone(); await openAnalysis(k, { run: true }); } }, prompt);
-    if (fr) { if (fr === 'applied') { inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); } return; }
-  }
-  const convNote = S.convertNote || ''; S.convertNote = '';
-  if (noModel(S.cfg)) { // no model: the words are read by rules (src/local-prompt.js) and become the same typed ops
-    const lp = localPlan(prompt, S.project, { bodies: usedBodies() });
-    if (convNote) { lp.say = convNote + ' ' + lp.say; lp.lead = convNote; }
-    if (!lp.understood) {
-      if (!S.focus && /\b(this|these|that|here|it)\b/i.test(prompt)) { say('"' + prompt + '" is about one thing, and nothing is pointed at yet. Tap a part in the view (or a row in Layers) first, then say it again.', h('div', { class: 'chips' }, h('button', { class: 'chip', type: 'button', 'data-act': 'point', onclick: startPick }, 'Point at a part'))); return; }
-      say(lp.say); return;
-    }
-    if (S.focus) { lp.say += ` (Read as a whole-case request, not about ${pointed}: the pointer was cleared.)`; askFocus.set(null); } // a leftover focus never reaches the next whole-case request
-    await runLocalPlan(lp);
-    return;
-  }
-  S.busy = true; document.body.classList.add('thinking'); say('Thinking…');
-  const pre = Object.entries(S.result?.status || {}).filter(([, v]) => v.ok === false).map(([k]) => k);
-  const f = selFeature();
-  const summary = {
-    bodies: (S.result?.bodies || []).map((b) => ({ name: b.name, size_mm: b.bbox.max.map((v, i) => r3(v - b.bbox.min[i])), min: b.bbox.min.map(r3), max: b.bbox.max.map(r3), volume_mm3: Math.round(b.volume), locked: bodyLocked(S.project, b.name) || undefined })),
-    refs: realRefs(S.result).filter((b) => b.bbox).map((b) => ({ name: b.name, size_mm: b.bbox.max.map((v, i) => r3(v - b.bbox.min[i])), min: b.bbox.min.map(r3), max: b.bbox.max.map(r3) })), // reference bodies: what an enclosure must contain
-    errors: Object.entries(S.result?.status || {}).filter(([, v]) => v.ok === false).map(([k, v]) => ({ feature: S.project.features.find((x) => x.id === k)?.name, error: v.error })),
-    param_values: S.result?.params,
-  };
-  try {
-    let base = S.project;
-    const out = await assist({
-      cfg: S.cfg, history: S.chat, prompt, project: S.project, summary,
-      selection: { focus: focusForAI(S.focus, S.project), selected_feature: f ? f.id : null, selected_body: S.selBody, picked: S.pick ? { point: S.pick.point.map(r2), normal_axis: axisOf(S.pick.normal), body: S.pick.body } : null },
-      tools: agentTools(),
-      afterApply: (r) => {
-        base = S.project; // what these ops were applied to
-        if (usesOcct(r.project)) return r; // the B-rep build is async in a worker; the result is checked after it is applied
-        const res = build(r.project, wasm);
-        const newBad = Object.entries(res.status).filter(([k, v]) => v.ok === false && !pre.includes(k));
-        const msg = newBad.map(([k, v]) => `"${r.project.features.find((x) => x.id === k)?.name}": ${v.error}`).join('; ');
-        res.dispose();
-        if (newBad.length) throw new Error('Build errors after applying: ' + msg);
-        return r;
-      },
-    });
-    S.chat.push({ role: 'user', content: 'REQUEST: ' + prompt }, { role: 'assistant', content: out.assistantText });
-    S.chat = S.chat.slice(-8);
-    const env = { S, rebuildDone }, check = out.res.log.length > 0 && reshapes(S.project, out.plan.ops), was = check ? await failingRows(env) : null;
-    if (out.res.log.length) { out.res = landed(S.project, base, out.res, out.plan.ops, 'ai'); commit(out.res.project); blip(980); } const step = stepMark(S);
-    const undoBtn = out.res.log.length ? undoLink(UNDO, step) : null;
-    const want = ['thermal', 'airflow', 'structural'].includes(out.plan.run) ? out.plan.run : null;
-    const bad = out.res.log.length ? await containmentVerdict() : null; // bodies made around the device must contain it: say so instead of "Designed…"
-    const depth = out.res.log.length ? depthText(base, out.res.project) : '';
-    if (bad) say(convNote ? convNote + ' ' + bad : bad, h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn));
-    else say((convNote ? convNote + ' ' : '') + (out.plan.explanation || 'Done.') + (depth ? ' ' + depth : '') + (want ? ` Running ${want === 'thermal' ? 'the heat' : want} analysis…` : ''), h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? nextStrip() : null));
-    inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
-    if (bad) { S.busy = false; document.body.classList.remove('thinking'); return; }
-    const guarded = out.res.log.some((l) => /enclosure/.test(l)) && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly');
-    if (guarded) await designGuard({ lead: convNote }); else if (check) { const mine = replyCard ? replyCard.id() : 0, broke = brokenBy(was, await failingRows(env, true)); if (broke && (!replyCard || replyCard.id() === mine)) addNote(broke, null, mine); }
-    const kf = guarded ? kernelNote(S) : null; // the kernel could not build it: say so, the ops stay undoable
-    if (kf) say('✕ ' + kf, h('div', { class: 'log' }, undoLink(UNDO, step)));
-    else if (want) { await rebuildDone(); await openAnalysis(want, { run: true }); }
-  } catch (e) { say('✕ ' + (e.name === 'AbortError' ? 'cancelled' : e.message)); blip(150, 0.15); }
-  S.busy = false; document.body.classList.remove('thinking');
-}
+// Sending a request, by the box or by a chip: src/ask.js.
+const commitSaid = (np, how) => commit(np, { ...how, told: true }); // the reply of a request says itself what it took away
+const asker = createAsk({ S, $, h, UNDO, commit: commitSaid, keepUnits, undo, redo, rebuildDone, designGuard, openAnalysis, nextStrip, startPick, usedBodies, modelAsAssembly, agentTools, containmentVerdict, showSheet, pageOf, setIcon, setTip, selFeature, realRefs, axisOf, addNote, blip,
+  say: (...a) => say(...a), card: () => replyCard, focus: () => askFocus, sync: () => { chromeEnv.syncPrompt && chromeEnv.syncPrompt(); }, noModel: () => noModel(S.cfg), forget: () => forget(S, askFocus), buildNow: (P) => build(P, wasm),
+  ways: { pizero: () => loadExample(), upload: () => chromeEnv.pickFile('start'), box: () => openWizard(), new: () => newProject(), newpi: async () => { await newProject(); if (isEmptyProject(S.project)) asker.send('design a pi zero enclosure'); }, draw: () => setTimeout(() => tools.openMenu('draw'), 0), export: () => setTimeout(() => $('#exp').click(), 0), check: () => showSheet('check'), recent: () => projects.show() } }); // later: the press that asks for a menu would close it
+const { runLocalPlan, rulesTurn } = asker, sendPrompt = (text = null) => asker.send(text);
 
 function setTheme(t) { S.theme = t; document.body.classList.toggle('light', t === 'light'); view.setTheme(t); statusBarFor(t); store.set('theme', t); if (panes) setTimeout(() => panes.theme(), 0); }
 
@@ -1598,11 +1588,14 @@ function setTheme(t) { S.theme = t; document.body.classList.toggle('light', t ==
 let bootFailed = false;
 async function boot() {
   wasm = await Module({ wasmBinary: wasmBin }); wasm.setup();
-  view = createView($('#vp'), { onPick, getOpenings: () => openingPickBoxes(S.project), isPicking: () => !!S.focusPick, onContext, onProbe: (p) => extUi && extUi.showProbe(p), onHover, tapMeasures: () => S.mode === 'measure', onCamera: (c) => { hoverCam = c.name; chromeEnv.onCamera && chromeEnv.onCamera(c); } });
-  buildToggles();
+  // the saved project is read first: without 3D graphics Forge cannot open, and the work must still be within reach (src/no-graphics.js)
   const stuck = startGuard.begin(); // the last two starts never finished: most likely the saved project was too much for this device
-  addEventListener('pagehide', () => { if (!bootFailed) startGuard.done(); }); // closed or reloaded by the person, not by a crash
   let proj = await work.load();
+  const seen = { onGraphics: (back) => say(back ? 'The 3D view is back.' : 'This device switched the 3D view off for a moment. It comes back by itself; your work is safe.') };
+  try { view = createView($('#vp'), { ...seen, onPick, getOpenings: () => openingPickBoxes(S.project), isPicking: () => !!S.focusPick, onContext, onProbe: (p) => extUi && extUi.showProbe(p), onHover, tapMeasures: () => S.mode === 'measure', onCamera: (c) => { hoverCam = c.name; chromeEnv.onCamera && chromeEnv.onCamera(c); } }); }
+  catch (e) { console.error(e); bootFailed = true; startGuard.done(); document.body.append(noGraphicsCard({ h, project: proj, save: (blob, name) => saveFile(blob, name, { askTap: askTapWith(h) }), reload: () => location.reload() })); return; }
+  buildToggles();
+  addEventListener('pagehide', () => { if (!bootFailed) startGuard.done(); }); // closed or reloaded by the person, not by a crash
   if (stuck && proj && await keep.setAside(JSON.stringify(proj))) proj = null; else if (stuck) startGuard.done();
   const startQ = new URLSearchParams(location.search).get('start');
   // first visit (nothing saved): the Pi Zero starter, or (START_EMPTY, owner decision pending) an empty project and the start card. ?start=box opens the plain box and lid and ?start=pizero the Pi Zero example (tests)
@@ -1635,8 +1628,8 @@ async function boot() {
   const template = async (t) => {
     if (t === 'box') return openWizard(); // the plain box and lid keeps its own dialog; it asks before it replaces anything
     if (!isEmptyProject(S.project) && !await confirmReplace('New from template')) return;
-    if (t === 'pi-zero-2w') { const p = piZeroProject(); p.sample = t; forget(S, askFocus); commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('Pi Zero 2 W enclosure loaded. Outline, holes and ports are from the official drawing; heights are assumed (templates/pi-zero-2w/SOURCE.md). The first build loads the B-rep kernel once.', undefined, { passive: true }); }
-    if (t === 'pcb-enclosure') { const p = pcbEnclosureProject(); p.sample = t; forget(S, askFocus); commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('PCB enclosure template: an invented demo board on the OCCT kernel. The first build loads the B-rep kernel (once).', undefined, { passive: true }); }
+    if (t === 'pi-zero-2w') { const p = piZeroProject(); p.sample = t; forget(S, askFocus); commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('Pi Zero 2 W enclosure loaded. Outline, holes and ports are from the official drawing; heights are assumed. The first build loads the exact curves once.', undefined, { passive: true }); }
+    if (t === 'pcb-enclosure') { const p = pcbEnclosureProject(); p.sample = t; forget(S, askFocus); commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('PCB enclosure template loaded. The board is invented. The first build loads the exact curves once.', undefined, { passive: true }); }
   };
   const pickFile = mountBoardImport($('#file'), {
     hint: $('#impasm small'),
@@ -1663,22 +1656,23 @@ async function boot() {
     putStep(np, f); if (!commitHeld(np)) return; S.sel = f.id; blip(900); showSheet('insp'); if (gap) say('Changed to exact curves, which this step needs. Undo goes back.');
   };
   const exp = $('#expm');
-  $('#exp').onclick = (e) => {
+  $('#exp').onclick = (e) => { // the list is there from the start: a file waits for the build (built()), and the project itself needs none
     e.stopPropagation(); exp.textContent = '';
     const item = (t, fn) => exp.append(h('button', { class: 'mi', onclick: () => { exp.hidden = true; fn(); } }, t));
-    item('STEP', () => doExport('step')); item('STL (all bodies)', () => doExport('stl'));
-    S.result.bodies.forEach((b) => item(`STL — ${b.name}`, () => doExport('stl', b.name)));
-    item('OBJ', () => doExport('obj')); item('3MF (print plate)', () => exportsFor().threeMF()); item('Report (.html)', () => exportsFor().report()); item('Project (.json)', () => doExport('json'));
-    const stands = frameText(S.project); if (stands) exp.append(h('div', { class: 'mh', id: 'exp-frame' }, stands));
-    const lic = licence(); if (lic.state.mode !== 'licensed') exp.append(h('div', { class: 'mh', id: 'exp-lic', 'data-mode': lic.state.mode }, lic.line())); // the trial days left, quietly, under the list
+    for (const x of exportList(S.result)) item(x.label, () => (x.kind === '3mf' ? exportsFor().threeMF() : x.kind === 'report' ? exportsFor().report() : doExport(x.kind, x.body)));
+    const stands = frameText(S.project); if (stands) { const [ib, it] = tipToggle(stands); ib.id = 'exp-frame'; exp.append(h('div', { class: 'exnote', onclick: (e) => e.stopPropagation() }, 'Where the files stand', ib, it)); }
+    const lic = licence(); if (lic.state.mode !== 'licensed') exp.append(h('div', { id: 'exp-lic', 'data-mode': lic.state.mode }, lic.line())); // the trial days left, quietly, under the list
     if (matchMedia('(max-width:899px)').matches) { $('#hsec').classList.remove('open'); togglePop(exp, $('#hmore'), 'below'); return; } // phone: the "..." menu closes first and the list opens under its button, never on top of it
     const open = exp.hidden; closePops(); exp.hidden = !open;
   };
-  // the click that ends a long-press must not close the menu it just opened
-  document.addEventListener('click', () => { exp.hidden = true; if (performance.now() - (S.ctxAt || 0) > 600) $('#ctxmenu').hidden = true; });
+  document.addEventListener('click', () => { exp.hidden = true; if (!press.fresh()) $('#ctxmenu').hidden = true; });
+  // a finger on the view: what its press opened (a sheet, the menu) is not pressed by the rest of the same press, however late that comes
+  addEventListener('pointerdown', (e) => press.down(e.pointerType, e.target.tagName === 'CANVAS' && $('#vp').contains(e.target)), true);
+  addEventListener('keydown', () => press.down('key', false), true);
+  for (const t of ['mousedown', 'mouseup', 'click']) addEventListener(t, (e) => { if (!e.isTrusted || !press.stray($('#vp').contains(e.target))) return; e.preventDefault(); e.stopImmediatePropagation(); if (t === 'click') { closePops(); exp.hidden = true; } }, true);
   addEventListener('keydown', (e) => { if (e.key === 'Escape') exp.hidden = true; }); // Escape closes the desktop Export list, so the next click on Export opens it (it used to toggle it closed)
   addEventListener('wheel', () => { $('#ctxmenu').hidden = true; }, { passive: true });
-  $('#send').onclick = sendPrompt;
+  $('#send').onclick = () => { if (S.asking) { S.asking.abort(); blip(300); } else sendPrompt(); };
   document.querySelectorAll('[data-pane]').forEach((b) => b.onclick = () => { if (pageOf(b.dataset.pane) !== 'design') showSheet(b.dataset.pane); else { S.pane = b.dataset.pane; renderPanes(); } blip(700); });
   document.querySelectorAll('[data-gz]').forEach((b) => b.onclick = () => setGizmo(b.dataset.gz));
   $('#edges').onclick = (e) => { view.setEdges(e.currentTarget.checked); blip(620); };
@@ -1686,7 +1680,7 @@ async function boot() {
   document.querySelectorAll('.ptabs [data-sec]').forEach((b) => b.onclick = () => { showSheet(b.dataset.sec); blip(740); }); // the phone's panel strip: Inspect (More has its own menu)
   document.querySelectorAll('#moremenu [data-sec]').forEach((b) => b.addEventListener('click', () => { showSheet(b.dataset.sec); blip(740); }));
   const mountChromeNow = () => {
-    chromeEnv = { S, askFocus, view, h, blip, store, setMode, openKernel, template, pickFile: (kind, again = null) => { S.asmReplace = again; pickFile(kind); }, recent: () => projects.show(), send: sendPrompt, centre: () => { if (!runAction('frame')) view.fit(); }, setView: (n) => { view.setView(n); blip(620); } };
+    chromeEnv = { S, askFocus, view, h, blip, store, setMode, openKernel, template, pickFile: (kind, again = null) => { S.asmReplace = again; pickFile(kind); }, recent: () => projects.show(), send: () => sendPrompt(), centre: () => { if (!runAction('frame')) view.fit(); }, setView: (n) => { view.setView(n); blip(620); } };
     chromeEnv.viewkit = window.__vk = mountViewKit({ $, setView: (n) => { view.setView(n); blip(620); }, home: () => { view.setView('iso'); blip(620); } });
     chrome = mountChrome(chromeEnv);
     statusBar = mountStatusBar({ $, h, blip, S, store, setSound, soundOn: () => soundOn, onUnitsChange: () => { if (S.result) { renderPanes(); renderInspector(); renderStats(); } } });
@@ -1694,10 +1688,10 @@ async function boot() {
   };
   // Shortcuts are data (src/shortcuts.js): the key map maps a key press to a command id, these are the handlers. A handler returns false when it did nothing.
   const click = (sel) => () => { const el = $(sel); if (!el) return false; el.click(); };
-  const act = (id, fallback) => () => runAction(id) || (fallback ? (fallback(), true) : false);
+  const act = (id, fallback) => () => runAction(id) || (fallback ? fallback() !== false : false);
   keymap.handle({
     undo: () => { undo(); }, redo: () => { redo(); },
-    dup: act('dup'), copy: act('copy'), paste: act('paste'), del: act('del'),
+    dup: act('dup'), copy: act('copy'), paste: act('paste'), del: act('del', () => delPart()),
     move: act('move', () => setGizmo('translate')), rotate: act('rotate', () => setGizmo('rotate')),
     hide: act('hide'), lock: act('lock'), solo: act('solo'),
     frame: act('frame', () => view.fit()), fit: () => { view.fit(); },
@@ -1713,6 +1707,7 @@ async function boot() {
   addEventListener('input', (e) => { if (e.target && e.target.matches && e.target.matches('input[type=number]')) e.target._typing = true; }, true); // a number box being typed in keeps its own undo
   addEventListener('change', (e) => { if (e.target) e.target._typing = false; }, true);
   addEventListener('focusin', (e) => { if (e.target) e.target._typing = false; }, true);
+  const shut = new WeakSet(); addEventListener('keydown', (e) => { if (e.key === 'Escape' && popIsOpen()) shut.add(e); }, true); // looked at before anything closes
   addEventListener('keydown', (e) => {
     const t = e.target, idU = keymap.match(e);
     // never while typing in a field; but undo and redo reach the project from a control whose value is already applied (a select, a checkbox, a slider, or a
@@ -1722,6 +1717,7 @@ async function boot() {
     if (keymap.capturing) return; // never while the Shortcuts dialog is listening for a new key
     if ([...document.querySelectorAll('dialog[open]')].some((d) => d.matches(':modal'))) return;
     const id = keymap.match(e); if (!id) return;
+    if (id === 'deselect' && shut.has(e)) { $('#ctxmenu').hidden = true; return; } // one Escape, one thing: it closed what lay open, the selection and the measurement stay
     if (keymap.run(id, e)) e.preventDefault();
   });
   { const st = document.createElement('style'); st.textContent = organicStyle(); document.head.append(st); } // ORGANIC
@@ -1735,7 +1731,7 @@ async function boot() {
     getProject: () => S.project, getBuild: () => S.result, isEnabled: (id) => enabledIn(S.project, id), userStore,
     commitOps: async (ops, { extId }) => { const r = applyOps(S.project, ops, { actor: 'ext', extId }); commit(r.project); return { log: r.log }; },
     brep: async (name) => {
-      if (S.result?.kernel !== 'occt') throw new ExtError('E_UNAVAILABLE', 'B-rep access needs the OCCT kernel (switch the kernel in the header)');
+      if (S.result?.kernel !== 'occt') throw new ExtError('E_UNAVAILABLE', NEEDS_EXACT);
       return new Uint8Array(await (await S.result.stepBlob([name])).arrayBuffer());
     },
     onOverlay: (e, i, o) => extUi.setOverlay(e, i, o), onPane: (m) => extUi.onPane(m),
@@ -1753,7 +1749,7 @@ async function boot() {
   const themeNow = () => { const cs = getComputedStyle(document.body); return { ink: cs.getPropertyValue('--ink').trim(), dim: cs.getPropertyValue('--dim').trim(), acc: cs.getPropertyValue('--acc').trim(), dark: S.theme !== 'light' }; };
   panes = createPaneHost({ host: extHost, getPkg: (id) => registry.get(id), getTheme: themeNow });
   extUi = mountExtensions({ client: runnerClient, h, $, tip: tipToggle, S, registry, host: extHost, resolver, panes, view, say, blip, setExtension, rebuild: scheduleRebuild, showSheet, renderPanes, refreshAddMenu });
-  if (!renderEnabled()) { for (const s of ['#pt-render', '#p-render', '#s-img-note', '#s-img-box']) { const el = $(s); if (el) el.remove(); } const ip = $('#s-img-provider'); if (ip) (ip.closest('label') || ip).remove(); } // a build with the Render switch off (src/render/flag.js): no tab, pane or image settings
+  if (!renderEnabled()) { for (const s of ['#pt-render', '#p-render', '#sg-img', '#s-img-note', '#s-img-box']) { const el = $(s); if (el) el.remove(); } const ip = $('#s-img-provider'); if (ip) (ip.closest('label') || ip).remove(); } // a build with the Render switch off (src/render/flag.js): no tab, pane or image settings
   // the pop-out windows (src/popout.js): the page tabs are MODEL, LOOPS, ANALYSIS; an unselected tab dragged out becomes a window holding that page
   { const home = { p: null, next: null, r: null, rn: null }, homeR = { p: null, next: null };
     popout = mountPopout({ S, $, h, store, view, blip, onChange: (p) => { if (pageTabs) pageTabs.paint(); if (p === 'analysis' || p === 'loops' || p === 'reports' || p === 'render') renderPanes(); },
@@ -1797,7 +1793,7 @@ async function boot() {
     return {
       summarize: (p) => (mesh(p) ? summarize(p) : { size: 'n/a', mass: 'n/a', checks: 'n/a' }),
       show(p) {
-        if (!mesh(p)) { this.restore(); return { unsupported: 'B-rep and extension outcomes build in a worker. Summary only.', summary: null }; }
+        if (!mesh(p)) { this.restore(); return { unsupported: 'An outcome with exact curves or a package is shown as a summary only.', summary: null }; }
         const r = runBuild(p); view.setResult(r, meta()); if (prev) prev.dispose && prev.dispose(); prev = r;
         return { summary: summarize(p, r) };
       },
@@ -1811,11 +1807,11 @@ async function boot() {
     callText: (messages, signal, system) => callModel(S.cfg, messages, signal, system), openSettings, isPopped: (p) => !!(popout && popout.isOut(p)) });
   layersPanel = createLayersPanel({ h, S, $, blip, say, tip: tipToggle, typeOf, refreshSel, showSheet, openMenu: openRowMenu, moveFeature, renameFeature, renameBody, setFeatureFlag, setBodyFlag, bulk,
     extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip, undo, updateGizmo, showSheet,
-      design: (id, opts) => { const go = () => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; S.solo = null; S.asmDesign = null; /* the form shows the new enclosure's values */ commit(r.project); blip(980); say('Designed a fitted enclosure. The first build loads the B-rep kernel (once).', h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l.replace(/^~ /, ''))), undoLink(UNDO), nextStrip())); designGuard(); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } };
+      design: (id, opts) => { const go = () => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; S.solo = null; S.asmDesign = null; /* the form shows the new enclosure's values */ commit(r.project); blip(980); say('Designed a fitted enclosure. The first one takes a little longer, while the shape tools load.', h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l.replace(/^~ /, ''))), undoLink(UNDO), nextStrip())); designGuard(); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } };
         if (matchMedia('(max-width:899px)').matches) { showSheet('none'); requestAnimationFrame(() => setTimeout(go, 0)); } else go(); /* on a phone the sheet would hide the result and the next steps: it closes at the press, the work starts after the next paint, however long it takes */ },
       reimport: (id) => { chromeEnv.pickFile ? chromeEnv.pickFile('assembly', id) : null; }, review: (kind) => reviewUi && reviewUi.start({ kind }) }) });
-  askFocus = mountAskFocus({ S, $, say, blip, fold: () => { if (chromeEnv && chromeEnv.foldAsk) chromeEnv.foldAsk(); }, mark: (pts) => view.setMarks(pts), run: (t) => { if (S.busy) return; S.focusChip = true; $('#ask').value = t; sendPrompt(); } });
-  replyCard = mountReplyCard({ S, h, $, gate: buildGate, send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); }, pickPart: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }, undo, more: () => openPicker(), after: () => afterEditStrip({ h, act: nextAct, hasEnclosure: S.project.features.some((f) => f.type === 'enclosure') }) });
+  askFocus = mountAskFocus({ S, $, say, blip, fold: () => { if (chromeEnv && chromeEnv.foldAsk) chromeEnv.foldAsk(); }, mark: (pts) => view.setMarks(pts), run: (t) => { if (S.busy) return; S.focusChip = true; sendPrompt(t); } });
+  replyCard = mountReplyCard({ S, h, $, gate: buildGate, send: (t) => sendPrompt(t), pickPart: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }, undo, more: () => openPicker(), after: () => afterEditStrip({ h, act: nextAct, hasEnclosure: S.project.features.some((f) => f.type === 'enclosure') }) });
   // a new reply takes the bottom row over the selection that is current NOW: the next selection that differs from it (even one made again after a deselect
   // that never redrew the bar) makes the reply yield; a key left over from an older selection must not swallow it
   $('#reply').addEventListener('replyshown', () => { const b = $('#selbar'); refreshBar.key = b && !b.hidden && S.project ? selLabel() : ''; refreshBar.ref = refreshBar.key ? S.asmSel || S.pick || null : null;
@@ -1845,8 +1841,8 @@ async function boot() {
   mountBack();
   licence(); // the Settings row, the trial start recorded on this device, a saved licence checked (offline)
   viewportFx = mountViewport({ $ });
-  mountVignette(); mountPanelStyle(); mountAlign(); // last, so its id-weighted rules settle the panel and popover
-  renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers'); pageTabs.restore();
+  mountTabStrips(); mountVignette(); mountPanelStyle(); mountAlign(); mountLook(); // last, so its id-weighted rules settle the panel and popover
+  renderTop(); renderKState(); buildGate.start(); rebuild().catch((e) => { console.error(e); buildGate.done(); }); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers'); pageTabs.restore();
   starterHint();
   window.__af = { get licence() { return licence(); }, get review() { return reviewUi; }, get render() { return renderUi; }, dropToBed, get reports() { return reportsUi; }, ask: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); return sendPrompt(); }, popout, updateGizmo, refreshSel, infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, renderPanes, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready'); readyNative();

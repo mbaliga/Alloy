@@ -19,7 +19,7 @@ final class BambuHandyHandoff {
     /** Current Google Play application id for Bambu Handy, reviewed 2026-10-01. */
     static final String PACKAGE_NAME = "bbl.intl.bambulab.com";
     static final String MIME_TYPE = "application/octet-stream";
-    static final String CHOOSER_TITLE = "Share Alloy package — review before printing";
+    static final String CHOOSER_TITLE = "Share the sliced file";
 
     private BambuHandyHandoff() { }
 
@@ -30,7 +30,7 @@ final class BambuHandyHandoff {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         // ClipData is required on several Android releases for a receiver to
         // inherit the same one-time content-URI read permission as EXTRA_STREAM.
-        send.setClipData(ClipData.newRawUri("Alloy printer package", artifactUri));
+        send.setClipData(ClipData.newRawUri("Sliced file", artifactUri));
         return send;
     }
 
@@ -58,10 +58,10 @@ final class BambuHandyHandoff {
                                         boolean engineVerified,
                                         boolean printerProfileVerified,
                                         boolean supportParityReady) {
-        if (!packageStructurallyValid) return "The .gcode.3mf package did not pass structural and motion-safety checks.";
-        if (!engineVerified) return "This slicer output has not passed the required desktop parity checks.";
-        if (!printerProfileVerified) return "This printer profile is for planning and has not been qualified for printing.";
-        if (!supportParityReady) return "The requested support output has not passed Bambu TreeSupport3D parity checks.";
+        if (!packageStructurallyValid) return "The sliced file did not pass its safety checks.";
+        if (!engineVerified) return "Alloy's slicing engine is not approved for printing yet.";
+        if (!printerProfileVerified) return "This printer profile is for planning and is not approved for printing.";
+        if (!supportParityReady) return "The supports in this file are not approved for printing.";
         return null;
     }
 

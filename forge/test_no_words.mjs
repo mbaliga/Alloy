@@ -28,7 +28,7 @@ test('two materials: each goes to the body it is said of', () => {
   const want = { Shell: 'petg', Cap: 'pla' };
   for (const t of ['PETG for the shell and PLA for the cap', 'shell in PETG and cap in PLA', 'make the shell PETG and the cap PLA', 'lid in PLA, the rest in PETG', 'a petg case with a pla lid', 'case out of petg and lid out of pla', 'red PETG shell and black PLA cap']) assert.deepEqual(mats(t), want, t);
   assert.deepEqual(mats('print it in petg'), { Shell: 'petg', Cap: 'petg' }); assert.deepEqual(mats('cap in PLA'), { Cap: 'pla' }); assert.deepEqual(mats('make it petg, not pla'), { Shell: 'petg', Cap: 'petg' });
-  assert.deepEqual(mats('a case for my pc in petg'), { Shell: 'petg', Cap: 'petg' }); assert.deepEqual(mats('PETG case with nylon screws'), { Shell: 'petg', Cap: 'petg' });
+  assert.deepEqual(mats('make the case in petg, it goes on my pc'), { Shell: 'petg', Cap: 'petg' }); { const r = say('a case for my pc in petg'); assert.deepEqual(r.ops, []); assert.match(r.say, /holds the Pi Zero 2 W\b.*not round your pc/); } assert.deepEqual(mats('PETG case with nylon screws'), { Shell: 'petg', Cap: 'petg' });
   const r = say('PETG and PLA'); assert.deepEqual(r.ops, []); assert.match(r.say, /Which body is PETG and which is PLA\?/);
 });
 test('a drop lands on the side that was said, wherever in the sentence it stands, and the reply names the side', () => {

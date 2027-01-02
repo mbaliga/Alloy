@@ -65,3 +65,5 @@ Uses: jewellery drawings, parametric 2D CAD drawings, icons, posters, laser/CNC 
 6. Parameters, constraints and dimensions.
 7. `.fig` import; AI prompt bar and MCP tools.
 8. Export to Forge as a sketch profile.
+
+All eight are built ([what each holds](../draft/README.md)). Beyond the cut, and built too: turning and mirroring, copy, cut and paste between pages and windows, dimensions on SVG, DXF, PDF and PNG exports, palm rejection, and Recent drawings on the device. Still open from the sections above: the command line, extend, join, break, chamfer and arrays, gradients, images, PDF import, components, a canvas measure toggle for touch, text at an angle, and pressure for the pencil.

@@ -1,10 +1,8 @@
 package com.mbaliga.alloy;
 
 import android.content.Context;
-import android.graphics.Color;
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.TextView;
 
 /**
  * Product viewport container. The Stage 2 renderer lives behind this stable
@@ -12,8 +10,8 @@ import android.widget.TextView;
  * the rendering implementation.
  */
 public final class ViewportView extends FrameLayout {
-    /** Maximum mesh triangles the phone renderer submits in one frame. */
-    public static final int MAX_DRAW_TRIANGLES = 120_000;
+    /** The most triangles one picture is made of; a larger model is drawn with points joined, see {@link DrawnMesh}. */
+    public static final int MAX_DRAW_TRIANGLES = 200_000;
 
     public interface PartSelectionListener {
         void onPartSelected(int part);
@@ -24,34 +22,36 @@ public final class ViewportView extends FrameLayout {
     }
 
     private final GlesViewportSurface surface;
-    private final TextView emptyHint;
     private boolean machineStudy;
-    private boolean hasModel;
+    private MeshModel shownModel;
+    private Slicer.Result shownResult;
 
     public ViewportView(Context context) {
         super(context);
-        setBackgroundColor(android.graphics.Color.rgb(250, 249, 246));
+        Look look = new Look(context);
+        setBackgroundColor(look.ground);
         setClipChildren(true);
         surface = new GlesViewportSurface(context, MAX_DRAW_TRIANGLES);
         addView(surface, new FrameLayout.LayoutParams(-1, -1));
-        emptyHint = new TextView(context);
-        emptyHint.setText("Import an STL, OBJ, 3MF or STEP to begin");
-        emptyHint.setTextColor(Color.rgb(88, 82, 73));
-        emptyHint.setTextSize(16f);
-        emptyHint.setGravity(android.view.Gravity.CENTER);
-        emptyHint.setPadding(24, 18, 24, 18);
-        emptyHint.setContentDescription("Import an STL, OBJ, 3MF or STEP to begin");
-        addView(emptyHint, new FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER));
+        describe();
+    }
+
+    /** The drawing itself says nothing to a screen reader, so its surface carries what is on it in words. */
+    private void describe() {
+        surface.setContentDescription(machineStudy ? "3D view of the printer."
+                : ViewWords.description(shownModel, shownResult, surface.getSelectedLayer(), surface.isToolpathOnly()));
     }
 
     public void setModel(MeshModel model) {
-        hasModel = model != null;
+        shownModel = model;
+        shownResult = null;
         surface.setModel(model);
-        emptyHint.setVisibility(model == null && !machineStudy ? VISIBLE : GONE);
+        describe();
     }
     public void setBuildVolume(float x, float y, float z) { surface.setBuildVolume(x, y, z); }
-    public void setResult(Slicer.Result result) { surface.setResult(result); }
-    public void setToolpathOnly(boolean value) { surface.setToolpathOnly(value); }
+    void setNoPrintArea(NoPrintArea area) { surface.setNoPrintArea(area); }
+    public void setResult(Slicer.Result result) { shownResult = result; surface.setResult(result); describe(); }
+    public void setToolpathOnly(boolean value) { surface.setToolpathOnly(value); describe(); }
     public void setPresentationMode(boolean value) { surface.setPresentationMode(value); }
     public void setCleanPresentation(boolean value) { surface.setCleanPresentation(value); }
     public void setExplodedPresentation(boolean value) { surface.setExplodedPresentation(value); }
@@ -65,11 +65,11 @@ public final class ViewportView extends FrameLayout {
     public void setMachineStudy(boolean value) {
         machineStudy = value;
         surface.setMachineStudy(value);
-        emptyHint.setVisibility(value || hasModel ? GONE : VISIBLE);
+        describe();
     }
     public boolean isMachineStudy() { return machineStudy; }
     public boolean isToolpathOnly() { return surface.isToolpathOnly(); }
-    public void setSelectedLayer(int layer) { surface.setSelectedLayer(layer); }
+    public void setSelectedLayer(int layer) { surface.setSelectedLayer(layer); describe(); }
     public int getSelectedLayer() { return surface.getSelectedLayer(); }
     public void setSelectedPart(int part) { surface.setSelectedPart(part); }
     public int getSelectedPart() { return surface.getSelectedPart(); }

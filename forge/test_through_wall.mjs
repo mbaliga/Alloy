@@ -7,7 +7,7 @@ import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
 import { makeOps } from '../packages/kernel/src/occt/ops.js';
 import { throughWallPart, skinDistance } from '../packages/kernel/src/occt/checks.js';
-import { compactPlan, monolithTable, surfaceDistance } from '../packages/core/templates/pcb-enclosure/compact.js';
+import { compactPlan, inwardDistance, monolithTable, surfaceDistance } from '../packages/core/templates/pcb-enclosure/compact.js';
 
 let k;
 before(async () => { const oc = await initOC(); R.setOC(oc); k = makeOps(R, oc); });
@@ -54,4 +54,13 @@ test('the compact planner keeps the wall around an opening when it cuts the rear
   // the part's end at the aperture (1.2 mm inside the rear plane) keeps 1.2 mm to the lofted skin
   const st = monolithTable(thru, thru.xF, thru.xR), x = thru.xR - 1.2;
   for (const y of [1.6, 4.8]) for (const z of [-4.5, 4.5]) assert.ok(surfaceDistance(st, x, y, z) >= 1.2 - 1e-6, `vertex ${x},${y},${z}`);
+});
+
+test('the distance to the skin is found from the nearest slice outwards, and is the least over every slice', () => {
+  const t = { hw: 15.2, yB: -2.4, yT: 11.3, rb: 2.6, rt: 1.4, fi: 1.2, fl: 1.5, ri: 0.8 }, st = monolithTable(t, -6, 6), mix = (a, b, k) => Object.fromEntries(['hw', 'yB', 'yT', 'rb', 'rt'].map((q) => [q, a[q] + (b[q] - a[q]) * k]));
+  for (const [x, y, z] of [[0, 0, 0], [-5.9, 1, 14], [5.9, 11, -14], [-4.4, -2, 3], [7, 4, 2], [-9, 12, 20], [3, 5, 15.1]]) {
+    let best = Infinity; for (let i = 0; i + 1 < st.length; i++) { const a = st[i], b = st[i + 1], len = b.x - a.x, n = Math.max(2, Math.ceil(len / 0.02)); for (let k = 0; k <= n; k++) best = Math.min(best, Math.hypot(a.x + len * k / n - x, inwardDistance(z, y, mix(a, b, k / n)))); }
+    if (inwardDistance(z, y, st[0]) >= 0) best = Math.min(best, x - st[0].x); if (inwardDistance(z, y, st.at(-1)) >= 0) best = Math.min(best, st.at(-1).x - x);
+    assert.ok(Math.abs(surfaceDistance(st, x, y, z) - best) < 1e-9, `${x}, ${y}, ${z}`);
+  }
 });

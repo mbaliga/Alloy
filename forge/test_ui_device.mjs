@@ -190,7 +190,7 @@ async function flushFlow(label, ctx, touch) {
   await page.waitForFunction(() => { const a = Object.values(window.__af.S.project.assets).find((x) => x.kind === 'assembly'); return a && a.parts.filter((p) => /^BASE_MAGNET/.test(p.name)).every((p) => p.role === 'sticks'); }, null, { timeout: 30000 });
   await waitReply(page, /Wrapped \d+ parts, [^;]*4 pogo pin tips[^;]* stick out;/);
   assert.doesNotMatch(await page.evaluate(() => document.querySelector('#reply .txt span').textContent), /below the surface/, label + ': every tip at the surface');
-  assert.match(await reply(page), /Opened BASE_MAGNET1, BASE_MAGNET2 \(now Sticks out, on the same side as the tips\)/, label + ': DETAILS names the parts it opened');
+  assert.match(await reply(page), /Opened Base magnet 1, Base magnet 2 \(now Sticks out, on the same side as the tips\)/, label + ': DETAILS names the parts it opened');
   const r2 = await row(/^Sticks-out tips flush or proud$/); assert.ok(r2 && r2.pass, label + ': ' + JSON.stringify(r2));
   assert.equal(await page.evaluate(() => window.__af.S.undo.length), undo0 + 1, label + ': one undoable step');
   await page.evaluate(() => window.__af.undo ? window.__af.undo() : document.querySelector('#undo').click());

@@ -4,8 +4,8 @@ import { unitWord, showMm, readMm, lengthBox } from './fields.js';
 import { formNow, formOp } from './enclosure-form.js';
 import { TAGS, setTag, setTagMany, setOrient, pcbFromTags } from '../../packages/core/src/pcb-tags.js';
 import { renderParts } from './parts-panel.js';
-import { live } from '../../packages/core/src/part-ops.js';
 import { originalCase } from '../../packages/core/src/assembly-design.js';
+import { frameOfProject, lengthWidthHeight } from '../../packages/core/src/sides.js';
 import { clone, applyOps, COMPONENT_STIFFNESS } from '../../packages/core/src/model.js';
 import { renderKeepRegions } from './keep-region-ui.js';
 import { hasLibrary, libraryEntries, partTypeOf, requirementText } from '../../packages/core/src/part-types.js'; // E7
@@ -13,7 +13,7 @@ import { shapesMode, realOffer } from '../../packages/core/src/part-shapes.js'; 
 import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel, advises, cardVerdict, ASM_WORDS, roleLabel } from '../../packages/core/src/labels.js';
 
 export const KSTATE = {
-  idle: 'ready on demand', loading: 'loading B-rep kernel (first use, ~22 MB)…', building: 'building…', ready: 'ready', error: 'kernel error',
+  idle: '', loading: 'loading exact curves (once, 22 MB)…', building: 'building…', ready: 'ready', error: 'could not build',
 };
 
 const METRIC_LABEL = {
@@ -85,38 +85,38 @@ const dims = (p) => [0, 1, 2].map((k) => (p.bbox.max[k] - p.bbox.min[k]).toFixed
 function renderAssembly(box, host, id, a) {
   const { h, S, commit, blip, view, tip, syncAssemblies } = host;
   const v = S.asmView[id] || (S.asmView[id] = { hidden: false, onlyUntagged: false });
-  box.append(h('div', { class: 'sub asmhd' }, h('span', { class: 'asmname', title: a.name }, `Assembly: ${a.name}`), h('span', { class: 'tag asmcount' }, `${a.parts.filter(live).length} solids`)));
-  const [ib, it] = tip ? tip('Orient the assembly first: x = length, y = up, z = width. Then tag each solid; ×N tags all with the same name.') : [null, null];
+  const [ib, it] = tip ? tip('Turn the board until its length, height and width are right. Then give each part its role.') : [null, null];
+  const tools = [];
   const tog = (key, label, title) => h('button', { class: 'chip tg' + (v[key] ? ' on' : ''), type: 'button', 'aria-pressed': String(!!v[key]), title, 'data-act': key,
     onclick: () => { v[key] = !v[key]; syncAssemblies(); host.renderPanes(); blip(620); } }, label);
   // the view turns with the click; the case follows when its build lands
   const turnB = (axis) => h('button', { class: 'chip turn', type: 'button', 'data-turn': axis, title: `Turn 90° about the ${ASM_WORDS.axes[axis]} (${axis})`, 'aria-label': `Turn 90° about ${axis}`,
-    onclick: () => { commit(setOrient(S.project, id, axis)); syncAssemblies(false); blip(760); } }, '↻ ' + ASM_WORDS.axes[axis]);
+    onclick: () => { commit(setOrient(S.project, id, axis)); syncAssemblies(false); blip(760); } }, '↻ ' + ASM_WORDS.axes[axis][0].toUpperCase() + ASM_WORDS.axes[axis].slice(1));
   const turnTip = tip ? tip(ASM_WORDS.turn[1]) : [null, null];
   const turned = Array.isArray(a.orient) && a.orient.some((x, i) => x !== [1, 0, 0, 0, 1, 0, 0, 0, 1][i]);
-  box.append(h('div', { class: 'chips asmctl' },
+  tools.push(h('div', { class: 'chips asmctl' },
     h('button', { class: 'chip tg' + (v.hidden ? '' : ' on'), type: 'button', 'aria-pressed': String(!v.hidden), 'data-act': 'show', title: v.hidden ? 'Show the assembly' : 'Hide the assembly',
-      onclick: () => { v.hidden = !v.hidden; syncAssemblies(); host.renderPanes(); blip(620); } }, v.hidden ? 'hidden' : 'shown'),
+      onclick: () => { v.hidden = !v.hidden; syncAssemblies(); host.renderPanes(); blip(620); } }, v.hidden ? 'Hidden' : 'Shown'),
     tog('onlyUntagged', ASM_WORDS.onlyUntagged[0], ASM_WORDS.onlyUntagged[1]), ib,
     h('button', { class: 'chip', type: 'button', id: 'asm-replace', title: 'Read a newer board file', onclick: () => host.reimport && host.reimport(id) }, 'Replace board file')));
-  if (it) box.append(it);
-  box.append(h('div', { class: 'chips asmctl' }, h('span', { class: 'tag' }, ASM_WORDS.turn[0]), turnB('x'), turnB('y'), turnB('z'), turnTip[0],
-    h('button', { class: 'chip turn', type: 'button', 'data-turn': 'reset', disabled: !turned, title: 'Back to the file orientation', onclick: () => { commit(setOrient(S.project, id, null)); syncAssemblies(false); blip(500); } }, 'reset')));
-  if (turnTip[1]) box.append(turnTip[1]);
-  box.append(...shapesRow(host, id, a)); // E5: keep-outs from boxes or from the parts' real shapes
+  if (it) tools.push(it);
+  tools.push(h('div', { class: 'chips asmctl' }, h('span', { class: 'tag' }, ASM_WORDS.turn[0]), turnB('x'), turnB('y'), turnB('z'), turnTip[0],
+    h('button', { class: 'chip turn', type: 'button', 'data-turn': 'reset', disabled: !turned, title: 'Back to the file orientation', onclick: () => { commit(setOrient(S.project, id, null)); syncAssemblies(false); blip(500); } }, 'Reset')));
+  if (turnTip[1]) tools.push(turnTip[1]);
+  tools.push(...shapesRow(host, id, a)); // E5: keep-outs from boxes or from the parts' real shapes
   const st = S.asmPrev[id];
-  if (st === 'missing') box.append(h('div', { class: 'asmmiss' }, h('span', {}, 'No preview: the STEP data was dropped to fit browser storage.'),
-    h('button', { class: 'chip', type: 'button', id: 'asm-reimport', onclick: () => host.reimport && host.reimport(id) }, 're-import to preview')));
+  if (st === 'missing') box.append(h('div', { class: 'asmmiss' }, h('span', {}, 'No preview: the board file was too big to keep in this browser.'),
+    h('button', { class: 'chip', type: 'button', id: 'asm-reimport', onclick: () => host.reimport && host.reimport(id) }, 'Import it again')));
   else if (st === 'loading') box.append(h('div', { class: 'hint' }, 'Loading preview…'));
   else if (st && st.startsWith('error')) box.append(h('div', { class: 'errbox' }, 'Preview: ' + st.slice(7)));
   // the parts come first (src/parts-panel.js); the enclosure design form sits below them in a disclosure, open until there is an enclosure
-  renderParts(box, host, id, a);
+  renderParts(box, host, id, a, tools);
   const nTagged = a.parts.filter((p) => p.tag && !p.deleted).length, hasEnc = S.project.features.some((f) => f.type === 'enclosure');
   const det = h('details', { class: 'asmdet', id: 'asm-det', ...((S.asmDesignOpen == null ? !hasEnc : S.asmDesignOpen) ? { open: '' } : {}), ontoggle: (e) => { S.asmDesignOpen = e.target.open; } }, h('summary', {}, 'Design enclosure'));
   det.append(designPanel(host, id, a));
   det.append(h('div', { class: 'chips', style: 'margin-top:8px' },
     h('button', { class: 'chip', disabled: !nTagged, id: 'gen-keepouts', onclick: () => {
-      try { const r = pcbFromTags(S.project, id); commit(r.project); blip(980); host.say(`Generated ${r.components} keep-out${r.components === 1 ? '' : 's'}${r.keeps ? ` and ${r.keeps} kept region${r.keeps === 1 ? '' : 's'}` : ''} from the tagged solids${r.addedFeature ? '; added a PCB enclosure feature on the OCCT kernel' : ''}.`); }
+      try { const r = pcbFromTags(S.project, id); commit(r.project); blip(980); host.say(`Generated ${r.components} keep-out${r.components === 1 ? '' : 's'}${r.keeps ? ` and ${r.keeps} kept region${r.keeps === 1 ? '' : 's'}` : ''} from the tagged solids${r.addedFeature ? ', and a case is made round them' : ''}.`); }
       catch (e) { host.say('✕ ' + e.message); }
     } , title: 'Keep-outs from tagged parts, then enclosure' }, 'Fit the case')));
   box.append(det);
@@ -127,14 +127,14 @@ function renderAssembly(box, host, id, a) {
 function shapesRow(host, id, a) {
   const { h, S, commit, blip } = host;
   const mode = shapesMode(S.project.pcb), off = realOffer(a);
-  const [ib, it] = host.tip ? host.tip(`Box: every part is kept out by its box (fast, the default). Real: each part is kept out by its outline seen along the length, grown by the space around it, and the interference and wall checks measure the part's own solid. Real can make a smaller case around round, tilted or turned parts; the Check rows say what each one measured (shape, outline or box).`) : [null, null];
+  const [ib, it] = host.tip ? host.tip('Box is fast: each part counts as its box. Real follows each part\'s outline, and can make the case smaller around round or turned parts.') : [null, null];
   const set = (m) => {
     if (m === mode) return;
     try { commit(applyOps(S.project, [{ op: 'set_part_shapes', mode: m }], { actor: 'user' }).project); blip(m === 'real' ? 820 : 520); host.say && host.say(m === 'real' ? 'Part shapes: real. Keep-outs follow each part\'s outline; the checks measure the parts\' own solids.' : 'Part shapes: boxes.'); }
     catch (e) { host.say && host.say('✕ ' + e.message); blip(200, 0.08); }
   };
-  const chip = (m, label) => h('button', { class: 'chip tg' + (mode === m ? ' on' : ''), type: 'button', 'aria-pressed': String(mode === m), 'data-part-shapes': m, title: m === 'real' ? 'Keep-outs and checks from the parts\' real shapes' : 'Keep-outs from the parts\' boxes', onclick: () => set(m) }, label);
-  const out = [h('div', { class: 'chips asmctl', id: 'part-shapes', 'data-mode': mode }, h('span', { class: 'tag' }, 'part shapes'), chip('box', 'box'), chip('real', 'real'), ib)];
+  const chip = (m, label) => h('button', { class: 'chip tg' + (mode === m ? ' on' : ''), type: 'button', 'aria-pressed': String(mode === m), 'data-part-shapes': m, title: m === 'real' ? 'Measured from the real shapes' : 'Each part as its box', onclick: () => set(m) }, label);
+  const out = [h('div', { class: 'chips asmctl', id: 'part-shapes', 'data-mode': mode }, h('span', { class: 'tag' }, 'Part shapes'), chip('box', 'Box'), chip('real', 'Real'), ib)];
   if (it) out.push(it);
   if (!off.ok && mode === 'box' && a.stepB64) out.push(h('div', { class: 'hint', id: 'part-shapes-why' }, `Real shapes are not offered for this file: ${off.why}. Tap real to use them anyway.`));
   return out;
@@ -155,11 +155,11 @@ function designPanel(host, id, a) {
   const oc = originalCase(a), ef = (S.project.features || []).find((f) => f.type === 'enclosure') || {}, shell = S.result && S.result.bodies.find((b) => b.name === (ef.body || 'Shell'));
   let cmp = null;
   if (oc && shell) {
-    const cap = S.result.bodies.find((b) => b.name === (ef.capBody || 'Cap')), env = shell.bbox.max.map((v, i) => v - shell.bbox.min[i]), plastic = shell.volume + (cap ? cap.volume : 0);
+    const cap = S.result.bodies.find((b) => b.name === (ef.capBody || 'Cap')), env = lengthWidthHeight(shell.bbox.max.map((v, i) => v - shell.bbox.min[i])), plastic = shell.volume + (cap ? cap.volume : 0);
     const vo = oc.envelope_mm.reduce((x, y) => x * y, 1), vn = env.reduce((x, y) => x * y, 1), pct = (n, o) => (o ? Math.round((n / o - 1) * 100) : 0);
     const sign = (n) => (n > 0 ? '+' : '') + n + '%';
     cmp = h('div', { class: 'asmcmp', id: 'asm-compare' }, h('div', { class: 'tag' }, 'compared with the original case'),
-      h('div', {}, h('span', {}, 'envelope'), h('b', {}, `${oc.envelope_mm.join(' × ')} → ${env.map((v) => v.toFixed(1)).join(' × ')} mm`), h('em', {}, sign(pct(vn, vo)) + ' volume')),
+      h('div', {}, h('span', { title: 'Length × width × height' }, 'envelope'), h('b', {}, `${lengthWidthHeight(oc.envelope_mm).join(' × ')} → ${env.map((v) => v.toFixed(1)).join(' × ')} mm`), h('em', {}, sign(pct(vn, vo)) + ' volume')),
       oc.plastic_mm3 ? h('div', {}, h('span', {}, 'plastic'), h('b', {}, `${(oc.plastic_mm3 / 1000).toFixed(1)} → ${(plastic / 1000).toFixed(1)} cm³`), h('em', {}, sign(pct(plastic, oc.plastic_mm3)))) : null);
   }
   return h('div', { class: 'asmdesign', id: 'asm-design' }, cmp,
@@ -167,7 +167,7 @@ function designPanel(host, id, a) {
       field(inUnit(ASM_WORDS.wall[0]), mmBox('wall', 'd-wall', 'Wall thickness', 0.8)), field(ASM_WORDS.heat[0], num('power', 'd-power', 'Board heat in watts', '0.1', '0'))),
     dtip ? dtip[1] : null,
     h('div', { class: 'chips' }, dtip ? dtip[0] : null, h('button', { class: 'chip on', id: 'design-enc', type: 'button', title: 'Orient, tag and fit; undoable',
-      onclick: () => host.design(id, formOp(S.project, typed)) }, has ? 'redesign enclosure' : 'design enclosure')));
+      onclick: () => host.design(id, formOp(S.project, typed)) }, has ? 'Redesign enclosure' : 'Design enclosure')));
 }
 
 const isNotRun = (k) => !k.pass && /not run yet/i.test(k.detail || '');
@@ -176,9 +176,9 @@ export function renderCheckPane(box, host) {
   const { h, S } = host;
   box.textContent = '';
   const c = S.card;
-  const kern = S.project.settings.kernel === 'occt' ? 'Exact checks' : 'Quick checks (estimates)', kernTip = S.project.settings.kernel === 'occt' ? 'OCCT B-rep checks (exact)' : 'Manifold mesh checks (estimates)';
+  const kern = S.project.settings.kernel === 'occt' ? 'Exact checks' : 'Quick checks (estimates)', kernTip = S.project.settings.kernel === 'occt' ? 'Measured on exact curves' : 'Estimated on fast curves';
   box.append(h('div', { class: 'sub' }, 'Checks', h('span', { class: 'tag', title: kernTip, style: 'margin-left:auto' }, kern)));
-  box.append(h('div', { class: 'chips' }, h('button', { class: 'chip', id: 'run-checks', onclick: () => host.runCheck(true) }, c && c.busy ? 'checking…' : 'run checks')));
+  box.append(h('div', { class: 'chips' }, h('button', { class: 'chip', id: 'run-checks', onclick: () => host.runCheck(true) }, c && c.busy ? 'Checking…' : 'Run checks')));
   if (!c || (!c.res && !c.error)) { box.append(h('div', { class: 'empty' }, c && c.busy ? 'Checking…' : 'No results yet')); return; }
   if (c.error) { box.append(h('div', { class: 'errbox' }, c.error)); return; }
   const res = c.res;
@@ -186,15 +186,15 @@ export function renderCheckPane(box, host) {
   for (const k of res.checks) {
     const nr = isNotRun(k), look = !k.pass && !nr && advises(k);
     box.append(h('div', { class: 'row crow ' + (k.pass ? 'pass' : nr ? 'notrun' : look ? 'look' : 'fail'), title: k.detail },
-      h('span', { class: 'ico', style: `color:${k.pass ? 'var(--pal-mint)' : nr || look ? 'var(--faint)' : 'var(--bad, var(--pal-salmon))'}` }, k.pass ? '✓' : nr ? '○' : look ? 'i' : '✕'),
+      h('span', { class: 'ico' }, k.pass ? '✓' : nr ? '○' : look ? 'i' : '✕'),
       h('span', { class: 'nm' }, checkLabel(k.label || k.check, k.pass)), h('span', { class: 'tag' }, nr ? 'Not run yet. One tap to run it.' : detailLabel(k.detail)),
-      nr ? h('button', { class: 'chip on run-it', type: 'button', onclick: () => host.runCheck(true) }, 'run it') : null));
+      nr ? h('button', { class: 'chip on run-it', type: 'button', onclick: () => host.runCheck(true) }, 'Run it') : null));
   }
   const m = res.metrics || {};
   const rows = Object.entries(METRIC_LABEL).filter(([key]) => m[key] != null);
   if (m.envelope_mm) rows.push(['envelope_mm', ['envelope', 'mm']]);
   if (rows.length) {
     box.append(h('div', { class: 'sub' }, 'Metrics'));
-    box.append(h('div', { class: 'facts', id: 'card-metrics' }, rows.map(([key, [lb, u]]) => h('div', {}, h('span', {}, lb), Array.isArray(m[key]) ? m[key].join(' × ') + ' ' + u : `${m[key]} ${u}`))));
+    box.append(h('div', { class: 'facts', id: 'card-metrics' }, rows.map(([key, [lb, u]]) => h('div', {}, h('span', {}, lb), Array.isArray(m[key]) ? lengthWidthHeight(m[key], frameOfProject(S.project)).join(' × ') + ' ' + u : `${m[key]} ${u}`))));
   }
 }

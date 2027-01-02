@@ -52,7 +52,7 @@ test('a part with no type: the reply says what to say and where to tap, and that
   assert.equal(localPlan('the run pads are a 12x12 tactile switch', cased, { bodies: [] }).ops[0].type, 'tact-12x12');
   assert.deepEqual(localPlan('add a button above the run pads', op(cased, ...tagged.ops), { bodies: [] }).ops.map((o) => o.op), ['add_button']);
   assert.ok(!localPlan('the usb power is not a usb-c', cased, { bodies: [] }).ops.length);
-  assert.match(localPlan('engrave ACME on the lid', box, { bodies: [] }).say, /import a board and design one round it first/);
+  assert.match(localPlan('engrave ACME on the lid', box, { bodies: [] }).say, /tap the face, then say engrave "ACME" here/);
 });
 
 test('messages from the design model turn into plain words on the way to the screen', () => {

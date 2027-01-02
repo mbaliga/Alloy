@@ -43,8 +43,8 @@ public final class InitialMaterialInventoryTest {
             if ("tpu".equals(item.id)) tpu |= unknownStock(item);
             if ("pva".equals(item.id)) {
                 pva |= unknownStock(item);
-                Assert.assertTrue(item.care.contains("dry PVA only may use AMS Lite"));
-                Assert.assertTrue(item.care.contains("wet/absorbent PVA stays external/direct"));
+                Assert.assertTrue(item.care.contains("Only dry PVA may go in the AMS lite"));
+                Assert.assertTrue(item.care.contains("damp PVA goes from the holder"));
             }
             if ("support-pla".equals(item.id)) plaSupport |= unknownStock(item);
             if ("support-petg".equals(item.id)) petgSupport |= unknownStock(item);
@@ -53,7 +53,7 @@ public final class InitialMaterialInventoryTest {
                 Assert.assertFalse(item.id + " unknown stock is not a reorder alert", item.needsReorder());
                 Assert.assertTrue(item.id + " must be labeled track-only and not recommended for A1 Mini",
                         item.minimum == 0 && item.care.contains("Track only")
-                                && item.care.contains("not recommended on A1 Mini"));
+                                && item.care.contains("not recommended on A1 mini"));
             }
         }
         Assert.assertTrue("A1 mini starter material families should be visible without implying stock",

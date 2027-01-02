@@ -83,7 +83,7 @@ for (const [T, vp, touch] of [['desktop', DESK, false], ['phone', PHONE, true]])
   assert.equal(await page.locator('#startcard').count(), 1, T + ': one card');
   const txt = await page.textContent('#startcard');
   assert.match(txt, /NEW PROJECT/i); assert.match(txt, /designed around your board/); assert.match(txt, /Upload a PCB/); assert.match(txt, /Try the Pi Zero 2 W example/);
-  assert.match(await page.evaluate(() => document.querySelector('#ask').dataset.full || document.querySelector('#ask').placeholder), /Upload a PCB first/, T + ': the prompt asks for the board first');
+  assert.match(await page.evaluate(() => document.querySelector('#ask').dataset.full || document.querySelector('#ask').placeholder), /Describe your case, or upload a PCB/, T + ': the prompt asks for the board first');
   assert.ok(!/Describe the enclosure/.test(await page.evaluate(() => (document.querySelector('#reply').hidden ? '' : document.querySelector('#reply').innerText))), T + ': no line that contradicts the card');
   assert.equal(await page.getAttribute('#new', 'aria-label'), 'New project…', T + ': the header button is New project');
   for (const sel of ['#sc-upload', '#sc-example']) { const b = await rect(page, sel); assert.ok(b.b - b.t >= 44 - 0.5, `${T}: ${sel} is at least 44 px high (${b.b - b.t})`); }
@@ -128,7 +128,7 @@ for (const [T, vp, touch] of [['desktop', DESK, false], ['phone', PHONE, true]])
   assert.equal(await cardShown(page), false, T + ': the card is gone');
   assert.equal(await page.evaluate(() => Object.values(window.__af.S.project.assets)[0].parts.some((p) => p.tag === 'board'), null), true, T + ': the board is tagged');
   assert.equal(await page.textContent('#reply [data-act=design-enclosure]'), 'Design an enclosure');
-  assert.ok(!/Upload a PCB first/.test(await page.getAttribute('#ask', 'placeholder')), T + ': the prompt moved on');
+  assert.ok(!/Describe your case, or upload a PCB/.test(await page.getAttribute('#ask', 'placeholder')), T + ': the prompt moved on');
   // it never returns by itself, not even when the project goes back to empty by Undo
   await page.click('#undo'); await page.waitForTimeout(300); assert.equal(await cardShown(page), false, T + ': the card does not come back on its own');
   await page.click('#redo'); await page.waitForFunction(() => Object.keys(window.__af.S.project.assets).length === 1);
@@ -158,7 +158,7 @@ for (const [T, vp, touch] of [['desktop', DESK, false], ['phone', PHONE, true]])
   assert.equal(await cardShown(page), false); assert.match(await page.innerText('#reply'), /Describe the enclosure/); assert.equal(await page.locator('#reply .chip').count(), 3);
   assert.ok(await page.evaluate(() => Object.values(window.__af.S.project.assets)[0].parts.some((p) => /assumed/.test(p.name))), T + ': assumed values stay labelled');
   if (touch) { // r17 dry1: "tap Model to see ... the line is then a short chip in the hint row" (it folded away on the Model tap), and it is there again after closing the sheet
-    const chip = () => page.evaluate(() => { const e = document.querySelector('#nokey'), rp = document.querySelector('#reply'), t = e && e.querySelector('.nk-t'); if (!t || e.hidden) return null; const r = t.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { inrow: e.classList.contains('inrow') && !rp.hidden && rp.dataset.passive === '1', hit: !!hit && !!hit.closest('#nokey') }; });
+    const chip = () => page.evaluate(() => { const e = document.querySelector('#nokey'), rp = document.querySelector('#reply'), t = e && e.querySelector('.nk-t'); if (!t || e.hidden) return null; e.scrollIntoView({ inline: 'nearest', block: 'nearest' }); /* the last chip of the sliding row, after the examples */ const r = t.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { inrow: e.classList.contains('inrow') && !rp.hidden && rp.dataset.passive === '1', hit: !!hit && !!hit.closest('#nokey') }; });
     assert.deepEqual(await chip(), { inrow: true, hit: true }, T + ': the no-key chip is in the hint row at load');
     await page.tap('#pt-design'); await page.waitForTimeout(500); assert.ok(await page.evaluate(() => document.querySelector('#left').classList.contains('show')), T + ': Model opens the sheet');
     assert.match(await page.textContent('#p-layers'), /6 solids/i); assert.deepEqual(await chip(), { inrow: true, hit: true }, T + ': after tapping Model the line is still a short chip in the hint row');
@@ -177,7 +177,7 @@ for (const [T, vp, touch] of [['desktop', DESK, false], ['phone', PHONE, true]])
   if (touch) await page.click('#hmore');
   await page.click('#new'); await page.waitForSelector('dialog.confirm[open]'); await page.click('dialog.confirm [data-act=confirm]'); await page.waitForFunction(() => window.__af.S.project.name === 'Untitled' && !Object.keys(window.__af.S.project.assets).length);
   assert.ok(await cardShown(page), T + ': New project gives the empty start'); await page.waitForTimeout(400); await noOverlap(page, T + ' after New project');
-  assert.match(await page.evaluate(() => document.querySelector('#ask').dataset.full || document.querySelector('#ask').placeholder), /Upload a PCB first/);
+  assert.match(await page.evaluate(() => document.querySelector('#ask').dataset.full || document.querySelector('#ask').placeholder), /Describe your case, or upload a PCB/);
   assert.ok(!(await page.evaluate(() => localStorage.getItem('af.project'))), T + ': the empty project replaced the saved one');
   // New on an empty project just shows the card, no confirm
   if (touch) await page.click('#hmore');
@@ -193,6 +193,10 @@ for (const [T, vp, touch] of [['desktop', DESK, false], ['phone', PHONE, true]])
   assert.match(await page.textContent('#tmplm'), /Blank box and lid/); assert.match(await page.textContent('#tmplm'), /Raspberry Pi Zero 2 W enclosure/); assert.ok(await page.$('#tmplm [data-tmpl="pcb-enclosure"]'));
   await page.click('#tmplm [data-tmpl="box"]'); await page.waitForSelector('#wizard[open]');
   const wz = await page.textContent('#wizard'); assert.match(wz, /Blank box and lid/); assert.match(wz, /not designed around a board/, T + ': the wizard says what it is'); assert.ok(!/New enclosure/.test(wz));
+  // the outside size comes first, the result follows as it is typed, and the board, the walls and the lid are folded away
+  assert.deepEqual(await page.locator('#wouter label span').allTextContents(), ['Length', 'Width', 'Height']); const size = page.locator('#wouter input'), was0 = await size.first().inputValue();
+  assert.equal(await page.locator('#wizard details[open]').count(), 0, T + ': the rest is folded'); await size.first().fill('100'); assert.match(await page.textContent('#wresult'), /^100\D.* outside with the lid on, 96\D.* inside\.$/, T + ': the result is live');
+  await size.first().fill(was0); for (const s of await page.locator('#wizard summary').all()) await s.click();
   assert.ok((await page.locator('#wizard .wgrid input').count()) >= 15, T + ': the wizard keeps its fields'); assert.ok(await page.locator('#wizard .port').count() >= 1, T + ': and its wall cutouts');
   // a size that cannot make a box is refused in the dialog, with the reason
   { const pilot = page.locator('#wizard .wgrid label', { hasText: 'Screw pilot' }).locator('input'), was = await pilot.inputValue();

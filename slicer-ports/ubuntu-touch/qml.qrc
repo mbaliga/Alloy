@@ -1,6 +1,8 @@
 <RCC>
   <qresource prefix="/">
     <file>qml/Main.qml</file>
+    <file>qml/Look.qml</file>
+    <file>qml/Tip.qml</file>
     <file>qml/HonestyBanner.qml</file>
     <file>qml/FilePicker.qml</file>
     <file>qml/ContentHubImporter.qml</file>

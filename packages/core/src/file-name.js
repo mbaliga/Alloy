@@ -14,3 +14,5 @@ export function idFor(name, taken = () => false, fallback = 'item', max = 40) {
   for (let n = 2; taken(id); n++) id = `${base.slice(0, max - 4)}-${n}`;
   return id;
 }
+/** What the keep-out made from a part is called: the part's name without the marks a name may not have. Two that come out the same are numbered (pcb-tags.js). */
+export const keepOutName = (name, i) => String(name || '').replace(/[^\w -]+/g, '').trim().slice(0, 64) || `part ${i}`;

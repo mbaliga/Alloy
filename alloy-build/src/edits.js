@@ -7,7 +7,7 @@ const R = (v) => Math.round(v * 100) / 100, hosted = (d, w) => d.elements.filter
 
 /** The piece of a wall from s0 to s1 along its line, as the fields that place it. */
 function piece(k, w, s0, s1) {
-  const line = k.path(w), a = line.at(s0).p, b = line.at(s1).p, h0 = k.val(w, 'h'), h2 = k.val(w, 'h2'), at = (s) => R(h0 + (h2 - h0) * s / line.len);
+  const line = k.path(w), [a, b] = [s0, s1].map((s) => line.at(s).p.map((v) => R(v) + 0)), h0 = k.val(w, 'h'), h2 = k.val(w, 'h2'), at = (s) => R(h0 + (h2 - h0) * s / line.len);
   const bow = line.arc ? R(Math.sign(line.arc.sg) * line.arc.r * (1 - Math.cos((s1 - s0) / line.arc.r / 2))) : 0;
   return { a, b, bow, ...(h2 != null && h0 != null ? { h: at(s0), h2: at(s1) } : {}) };
 }
@@ -42,18 +42,20 @@ export function trimWalls(k, level, pts, { only, not } = {}) {
     const run = []; for (const g of gone) if (run.length && g[0] - run.at(-1)[1] < 1) run.at(-1)[1] = g[1]; else run.push([...g]); for (const [a, b] of run.reverse()) cutWall(k, w, a, b); // from the far end, so the distances of the others still hold
   } return n;
 }
-const same = (x, y) => Object.keys(x).every((f) => ['id', 'a', 'b', 'name', 'locked', 'flip', 'group'].includes(f) || JSON.stringify(x[f]) === JSON.stringify(y[f]));
+const same = (x, y) => Object.keys(x).every((f) => ['id', 'a', 'b', 'name', 'locked', 'flip', 'out', 'group'].includes(f) || JSON.stringify(x[f]) === JSON.stringify(y[f]));
 /** Make one wall of two that carry on from each other in one line. Returns false when they do not. */
 export function mergeWalls(k, x, y) {
   if (x === y || x.level !== y.level || x.bow || y.bow || x.h2 !== '' || y.h2 !== '' || !same(x, y)) return false; const ux = unit(sub(x.b, x.a)), uy = unit(sub(y.b, y.a)); if (Math.abs(cross(ux, uy)) > 0.001) return false;
-  const back = dot(ux, uy) < 0, flip = (v) => (v === 'yes' ? 'no' : 'yes'); if (x.build && (back ? flip(y.flip) : y.flip) !== x.flip) return false; const [ya, yb] = back ? [y.b, y.a] : [y.a, y.b], after = dist(x.b, ya) < 2; if (!after && dist(x.a, yb) > 2) return false;
+  const back = dot(ux, uy) < 0, first = (w) => (w.out === 'left' ? 1 : -1) * (w.flip === 'yes' ? -1 : 1); if (x.build && first(y) * (back ? -1 : 1) !== first(x)) return false; // their layers run the same way
+  const [ya, yb] = back ? [y.b, y.a] : [y.a, y.b], after = dist(x.b, ya) < 2; if (!after && dist(x.a, yb) > 2) return false;
   k.touch(x); k.touch(y); const Lx = dist(x.a, x.b), Ly = dist(y.a, y.b), swap = { left: 'right', right: 'left', start: 'end', end: 'start' };
   if (!after) for (const o of hosted(k.d, x)) o.at = R(k.val(o, 'at') + Ly); for (const o of hosted(k.d, y)) { const at = k.val(o, 'at'); o.wall = x.id; o.at = R((back ? Ly - at : at) + (after ? Lx : 0)); if (back && o.type === 'door') { o.side = swap[o.side]; o.hinge = swap[o.hinge]; } }
   if (after) x.b = yb; else x.a = ya; for (const r of k.d.elements) if (r.type === 'repeat' && r.ids.includes(y.id)) r.ids = [...new Set(r.ids.map((i) => (i === y.id ? x.id : i)))]; k.drop(y); return true;
 }
 /** Walls cut up by earlier steps become whole again where nothing tells their parts apart. `ids`: the ones that may be touched. */
 export function healWalls(k, ids) {
-  let n = 0; for (let again = true; again;) { again = false; const l = ids.map((i) => k.d.elements.find((e) => e.id === i)).filter((e) => e?.type === 'wall' && !e.locked); for (const x of l) for (const y of l) if (!again && mergeWalls(k, x, y)) { again = true; n++; } } return n;
+  const through = (x, y) => [x.a, x.b].some((p) => [y.a, y.b].some((q) => dist(p, q) < 2) && k.d.elements.some((z) => z !== x && z !== y && z.type === 'wall' && z.level === x.level && !z.bow && onSegment(p, z.a, z.b).d < 2 && dist(p, z.a) > 5 && dist(p, z.b) > 5)); // where another wall runs on past their joint they stay two, or the walls would cross
+  let n = 0; for (let again = true; again;) { again = false; const l = ids.map((i) => k.d.elements.find((e) => e.id === i)).filter((e) => e?.type === 'wall' && !e.locked); for (const x of l) for (const y of l) if (!again && ((!through(x, y) && mergeWalls(k, x, y)) || (x !== y && !hosted(k.d, y).length && k.within(x, y) && (k.drop(y), true)))) { again = true; n++; } } return n; // one that has vanished in a thicker one goes too
 }
 /** Bring two walls together: one wall when they are in line, a corner when they are not. */
 export function joinWalls(k, x, y) {

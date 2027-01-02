@@ -71,7 +71,7 @@ export function makeModify(k) {
         return R.loft(loftRings(sks.map((s) => ccw(samplePoly(s.segs, true, 48)).map((p) => toWorld(s.plane, p)))).map(polyWire), { ruled });
       }
     }
-    throw new Error('cannot build ' + f.type);
+    throw new Error('This step is of a kind this version of Forge does not know');
   }
 
   // ── edge and face selection

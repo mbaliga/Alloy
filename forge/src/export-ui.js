@@ -10,6 +10,7 @@ import { export3MF, ORIENT_LABEL, caseOrient } from './export-3mf.js';
 import { bedState } from '../../packages/core/src/bed.js';
 import { previewCache } from '../../packages/core/src/assembly.js';
 import { assemblyPartMesh } from './space-report.js';
+import { ventRows } from '../../packages/core/src/vents.js';
 import { sampleParts, sampledRows } from './sampled-checks.js';
 import { resolveSetup } from '../../packages/core/src/analysis/setup.js';
 import { frameOfProject } from '../../packages/core/src/sides.js';
@@ -19,8 +20,9 @@ import { assumedFor, withDefaults, ASSUMED_FOR } from '../../packages/core/src/a
 import { metricLabel, rowLabel, fmtValue, fmtRow, canonAnalysis } from '../../packages/core/src/labels.js';
 import { bedSize } from '../../packages/core/src/tokens.js';
 
-/** Rows "sampled on the real part meshes" for the scorecard: the board and the parts tagged component, against the enclosure bodies. Advisory; [] when there is nothing to sample. */
-export function sampledForBuild(P, build) {
+/** The advisory rows of a build: vents that open onto closed plastic (src/vents.js), and the rows "sampled on the real part meshes": the board and the parts tagged component, against the enclosure bodies. [] when there is nothing to say. */
+export function sampledForBuild(P, build) { return build ? [...ventRows(P, build), ...onPartMeshes(P, build)] : []; }
+function onPartMeshes(P, build) {
   try {
     const enc = (P.features || []).find((f) => f.type === 'enclosure' && !f.suppressed); if (!enc || !build) return [];
     const names = new Set([enc.body || 'Shell', enc.capBody].filter(Boolean)), shell = (build.bodies || []).filter((b) => names.has(b.name) && b.mesh).map((b) => b.mesh);
@@ -113,7 +115,7 @@ export function mountExports(env) {
     const lines = plan.objects.map((o) => `${o.name}: ${o.label}`).join('; ');
     const n = plan.objects.length, pv = (S.project.settings && S.project.settings.printVolume) || bedSize();
     const moved = bodies.filter((b) => !b.noPlate && ['below', 'off'].includes(bedState(b.bbox, pv))).map((b) => b.name); // under the bed or beside the plate in the model: the plate places them; only a size over the plate is a warning
-    say(`3MF print plate saved: ${n} object${n === 1 ? '' : 's'}, orientation under DETAILS. Plate ${plan.plate[0]} × ${plan.plate[1]} mm. Orientation of each body: ${lines}.${moved.length ? ` ${moved.join(', ')}: placed on the plate.` : ''}${plan.warnings.length ? ' ✕ ' + plan.warnings.join('; ') : ''} Also written to each object's metadata. It is a plain 3MF (no slicer settings); orientation as listed. Supports and filament are chosen in your slicer.`);
+    say(`3MF print plate saved: ${n} object${n === 1 ? '' : 's'}, orientation under DETAILS. Plate ${plan.plate[0]} × ${plan.plate[1]} mm. Orientation of each body: ${lines}.${moved.length ? ` ${moved.join(', ')}: placed on the plate.` : ''}${plan.warnings.length ? ` ✕ ${plan.warnings.join('. ').replace(/\.$/, '')}.` : ''} Also written to each object's metadata. It is a plain 3MF (no slicer settings); orientation as listed. Supports and filament are chosen in your slicer.`);
   }
 
   /** A row for the body inspector: how this body is turned for printing (used by the 3MF export). */
@@ -121,8 +123,8 @@ export function mountExports(env) {
     const cur = ((S.project.bodies || {})[name] || {}).print, val = cur && typeof cur.orient === 'string' ? cur.orient : '';
     const dflt = caseOrient(S.project, name) || { label: ORIENT_LABEL.auto };
     const sel = h('select', { id: 'print-orient', 'aria-label': 'Print orientation of ' + name, title: 'Orientation on the 3MF plate', onchange: (e) => setBodyMeta(name, { print: e.target.value ? { orient: e.target.value } : undefined }) },
-      h('option', { value: '', selected: !val }, `default (${dflt.label})`), ...ORIENTS.map((k) => h('option', { value: k, selected: val === k }, ORIENT_LABEL[k])));
-    return h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'print')), sel);
+      h('option', { value: '', selected: !val }, `Default (${dflt.label})`), ...ORIENTS.map((k) => h('option', { value: k, selected: val === k }, ORIENT_LABEL[k])));
+    return h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'Print side')), sel);
   }
   return { report, reportHtml, threeMF, printField };
 }

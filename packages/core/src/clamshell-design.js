@@ -45,6 +45,12 @@ export function mountingHoles(project, assetId) {
     // IDF: the board plane is the file's x-z plane (idf.js maps the drill table's (x, y) to (x, -y) there), the hole axis is the file's y
     project.pcb.board.holes.filter((h) => h.mounting && !h.panel).forEach((h, i) => add([h.center[0], 0, h.center[1]], [0, 1, 0], +h.diameter, h.refdes || `hole ${i + 1}`));
   } else if (bi >= 0) solidHoles(a, assetId, bi).forEach((h, i) => add(h.center, h.axis, +h.diameter, `hole ${i + 1}`));
+  // a hole the file gives no name of its own is told by where it is on the board
+  const seen = new Map();
+  if (bb) for (const h of out.holes) if (/^(?:hole \d+|board|norefdes|panel)$/i.test(h.name)) {
+    const at = (v, k, a0, b0) => { const t = (v - bb.min[k]) / (bb.max[k] - bb.min[k]); return t < 0.4 ? a0 : t > 0.6 ? b0 : ''; }, place = [at(h.x, 0, 'front', 'rear'), at(h.z, 2, 'left', 'right')].filter(Boolean).join(' ') || 'middle', n = (seen.get(place) || 0) + 1;
+    seen.set(place, n); h.name = `${place} hole${n > 1 ? ` ${n}` : ''}`;
+  }
   return out;
 }
 
@@ -163,14 +169,32 @@ export function fitClamshellVents(top, low, plan, { capBody = 'Cap', yTop, yBott
   return null; // no row fits between the screws
 }
 
+/** The screws and clamps of a clamshell as the document has it. */
+function planOf(P, f) {
+  const v = makeScope(P.params || []), spec = f.spec || {}, e = { wall: v.ev(f.wall), clearance: v.ev(f.clearance), fastener: f.fastener || 'M2', style: f.style, stations: spec.stations, xFront: spec.xFront, xRear: spec.xRear ?? null, yBottom: spec.yBottom, clamshell: spec.clamshell }, ref = frameOf(P.pcb, e);
+  return clamshellPlan(P.pcb, e, stationsFor(e, ref, f.style), ref);
+}
+/** The ends of a clamshell that a screw holds: 'front', 'rear'. */
+function caseEnds(P) {
+  try { const p = planOf(P, P.features.find((x) => x.type === 'enclosure' && !x.suppressed)), mid = (p.board[0] + p.board[1]) / 2; return p.bolts.map((b) => (b.x < mid ? 'front' : 'rear')); } catch (_) { return ['front', 'rear']; }
+}
 /** The screws that close a case made round a board: [{ size, long, count }] (long: mm, null where the drawing does not say), or [] for one that closes without them. */
 export function caseScrews(P) {
   const f = ((P && P.features) || []).find((x) => x.type === 'enclosure' && !x.suppressed), spec = (f && f.spec) || {}, size = (f && f.fastener) || 'M2'; if (!f || /^(?:snap|slide)$/.test(f.architecture || '')) return [];
   if (f.architecture !== 'clamshell') { const n = /^(?:none|push-fit)$/.test(f.cap || '') ? 0 : ((spec.cap || {}).screwPositions || []).length; return n ? [{ size, long: null, count: n }] : []; }
   try {
-    const v = makeScope(P.params || []), e = { wall: v.ev(f.wall), clearance: v.ev(f.clearance), fastener: size, style: f.style, stations: spec.stations, xFront: spec.xFront, xRear: spec.xRear ?? null, yBottom: spec.yBottom, clamshell: spec.clamshell }, ref = frameOf(P.pcb, e), out = [];
-    for (const b of clamshellPlan(P.pcb, e, stationsFor(e, ref, f.style), ref).bolts || []) { const was = out.find((o) => o.size === (b.fastener || size) && o.long === (b.L ?? null)); if (was) was.count++; else out.push({ size: b.fastener || size, long: b.L ?? null, count: 1 }); }
+    const out = [];
+    for (const b of planOf(P, f).bolts || []) { const was = out.find((o) => o.size === (b.fastener || size) && o.long === (b.L ?? null)); if (was) was.count++; else out.push({ size: b.fastener || size, long: b.L ?? null, count: 1 }); }
     return out;
   } catch (_) { return [{ size, long: null, count: ((spec.clamshell || {}).holes || []).length }]; }
+}
+/** What holds a case shut now, when a change of the design took screws away or an end has none: one plain sentence for the card, or ''. was: the design before, or null for the first one. */
+export function shutNote(was, now) {
+  const at = (P) => ((P && P.features) || []).find((x) => x.type === 'enclosure' && !x.suppressed), f = at(now), f0 = at(was), count = (P) => caseScrews(P).reduce((n, s) => n + s.count, 0), sleeve = (x) => !/^(?:clamshell|snap|slide)$/.test(x.architecture || ''); if (!f) return '';
+  const n = count(now);
+  if (sleeve(f)) return f0 && sleeve(f0) && count(was) && !n && f.cap !== 'none' ? 'The cap has no screws now: it is a push fit, held with glue or tape. For screws, say "with screws".' : '';
+  if (f.architecture !== 'clamshell') return '';
+  const held = new Set(caseEnds(now)), loose = ['front', 'rear'].filter((e) => !held.has(e)); if (!loose.length) return '';
+  return loose.length > 1 ? 'No screw fits in this case, so only its lip holds the halves together. Say "snap-fit" for one that clips shut.' : `No screw fits at the ${loose[0]}, so only the lip holds the halves together there.`;
 }
 export { CLAM, fastenerForHole };

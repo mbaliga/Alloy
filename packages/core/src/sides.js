@@ -9,6 +9,8 @@ const SAME = { lid: 'top', upper: 'top', roof: 'top', base: 'bottom', underside:
 export const frameOfProject = (P) => (((P && P.features) || []).some((f) => f.type === 'enclosure' && !f.suppressed) || Object.values((P && P.assets) || {}).some((a) => a && a.kind === 'assembly' && Array.isArray(a.orient)) ? 'case' : 'part'); // a board laid flat for a case stands the same way
 /** A direction said in the drawing's own terms (x right, y back, z up) as it is in the model, and the other way round. */
 export const toModel = (v, frame = 'part') => (frame === 'case' ? [v[1], v[2], v[0]] : [v[0], v[1], v[2]]);
+/** The three sizes of something in the order they are read, length, width, height: a case round a board is measured x, y, z with y up. */
+export const lengthWidthHeight = (v, frame = 'case') => (v && frame === 'case' ? [v[0], v[2], v[1]] : v);
 export const fromModel = (v, frame = 'part') => (frame === 'case' ? [v[2], v[0], v[1]] : [v[0], v[1], v[2]]);
 /** The outward direction ('+y') of a side said in words, or null. */
 export const sideOf = (word, frame = 'part') => { const w = String(word || '').toLowerCase(); return SIDE_AXES[frame][SAME[w] || w] || null; };

@@ -52,7 +52,7 @@ test('a lip or standoffs of 0 mm: the box is made without them, and nothing fail
 test('a wall of exactly the least passes the wall row, and a thinner one does not', () => {
   const row = (wall, cornerR) => built({ wall, cornerR, clr: 2 }).card.find((c) => c.id === 'min_wall');
   for (const r of [0, 3, 6]) { const c = row(1.2, r); assert.ok(c.pass, `${r}: ${c.detail}`); assert.ok(!c.items || !c.items.length); }
-  assert.equal(row(1.1, 3).pass, false);
+  const thin = built({ cornerR: 3, clr: 2 }, (P) => { P.params.find((x) => x.name === 'wall').expr = '1.1'; return P; }).card.find((c) => c.id === 'min_wall'); assert.equal(thin.pass, false); assert.throws(() => wizardProject({ wall: 1.1 }), /thinnest that prints well is 1\.2 mm/);
 });
 test('an opening beside a well-rounded corner goes right through the wall', () => {
   const M = (m) => { const q = new wasm.Mesh({ numProp: 3, vertProperties: Float32Array.from(m.pos), triVerts: Uint32Array.from(m.idx) }); q.merge(); return wasm.Manifold.ofMesh(q); };
@@ -67,7 +67,7 @@ test('an opening beside a well-rounded corner goes right through the wall', () =
 test('"how big is it" measures the box shut, however far its lid is drawn up', () => {
   const P = wizardProject(), b = build(P, wasm), H = WIZARD_DEFAULTS.floor + WIZARD_DEFAULTS.innerH + WIZARD_DEFAULTS.lidT, r1 = (v) => Math.round(v * 10) / 10;
   assert.match(say(P, 'how big is it', asUsed(P, b).bodies).r.say, new RegExp(`× ${String(r1(H)).replace('.', '\\.')} mm`));
-  const main = readFileSync('src/main.js', 'utf8'); assert.match(main, /usedBodies = \(\) => \(S\.result && asUsed\(S\.project, S\.result\)\.bodies\)/); assert.match(main, /localPlan\(prompt, S\.project, \{ bodies: usedBodies\(\) \}\)/);
+  const main = readFileSync('src/main.js', 'utf8'); assert.match(main, /usedBodies = \(\) => \(S\.result && asUsed\(S\.project, S\.result\)\.bodies\)/); assert.match(main, /createAsk\(\{[^}]*\busedBodies\b/); assert.match(readFileSync('src/ask.js', 'utf8'), /\(away \? awayPlan : localPlan\)\(prompt, S\.project, \{ bodies: E\.usedBodies\(\) \}\)/);
 });
 
 // ───────── words
@@ -76,7 +76,7 @@ test('"connector" is said once, and "an" stands before a vowel', () => {
   const P = apply(stepProject(wasm, 'camera'), { op: 'design_enclosure' }), of = (re) => { const c = P.pcb.components.find((x) => re.test(x.name)); return { kind: 'part', asset: c.source, i: c.part, name: c.name }; }; delete STEP_BOARDS.camera;
   for (const c of P.pcb.components.filter((x) => x.opening)) { const l = plainLabel(P, of(new RegExp(c.name))); assert.match(l, /connector/i, c.name); assert.doesNotMatch(l, /connector connector/i); }
   assert.ok(P.pcb.components.some((c) => /camera/i.test(c.name) && c.opening), 'the camera connector has an opening');
-  const spot = say(P, 'add an opening').r.say; assert.match(spot, /An opening goes where you point: tap the face, then say "add an opening here"/);
+  const spot = say(P, 'add an opening').r.say; assert.match(spot, /An opening goes where you point: tap the face, then say "cut a 20 by 10 mm hole here"/, 'the words a tapped face takes: an opening belongs to a part');
   assert.match(say(P, 'add a boss').r.say, /A boss goes where you point.*"add a boss here"/); assert.match(say(P, 'add a hole').r.say, /A hole goes .*"add a 5 mm hole here"/);
   assert.deepEqual(['opening', 'USB-C receptacle', 'LED 3 mm (through-hole)', 'LiPo pouch cell', 'HDMI port', 'SIM card', '8 mm', '18 mm', '180 mm', '1.8 mm', 'M3 screw', 'slot'].filter((w) => an(w).startsWith('an ')), ['opening', 'LED 3 mm (through-hole)', 'HDMI port', '8 mm', '18 mm', 'M3 screw']);
   assert.equal(an('slot', true), 'A slot'); assert.equal(typeof planFocus, 'function');

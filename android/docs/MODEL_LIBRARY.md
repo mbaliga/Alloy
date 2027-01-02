@@ -28,9 +28,10 @@ in ordinary/public releases.
 The parts dialog reports each solid's X/Y/Z dimensions. Support generation is
 available as an explicit recipe setting for the native engine boundary; the
 offline fallback reports a warning and must not be used as a physical-print
-approval. The same inspector reports bounded geometry health (watertight,
-open-edge, non-manifold, or degenerate-facet status); very large meshes defer
-full edge topology to avoid exhausting phone memory.
+approval. The same inspector says whether the surface is closed: no holes, open
+edges, edges where more than two surfaces meet, or triangles without an area. A
+model of more than 100,000 triangles is too detailed to check for holes on a
+phone, and the app says so without calling it a fault.
 STL and OBJ do not carry a reliable unit declaration; if a downloaded design
 arrives at an implausible size, use **Prepare → Scale to known dimension** and
 anchor one measured width, depth or height before slicing. Alloy keeps that
@@ -39,8 +40,8 @@ build volume.
 
 The bundled showcase assembly is loaded on a fresh install, so the 3D viewport
 is useful before a user has downloaded or copied a design to the phone. The
-showcase is an Alloy-authored seven-part study model: body, inner rim, lid,
-hinge barrels, front clasp, front badge, and lid inlay. The **Examples** action
+showcase is an Alloy-authored stand for a phone and a clip for its cable, laid
+side by side so that they slice as they are, without supports. The **Examples** action
 can reopen the box, assembly, or mounting block at any time. Bundled examples
 are copied into the same content-addressed
 offline cache as imported sources, so they can be included in a portable
@@ -116,22 +117,8 @@ and scripts are ignored, and bounded entry/path checks run before the extracted
 meshes enter the normal cache and geometry validation flow. An `.alloy.zip`
 project must instead be opened through **Open project archive**.
 
-The Android model library also exposes a small, non-mirroring directory of
-community source pages. The entries are links only: Alloy opens the original
-page in the phone browser, and the user can share the downloaded STL/OBJ/3MF
-back to Alloy for normal validation and inspection. As checked on 2026-09-04:
-
-- [Recurve Bow on Pinshape](https://pinshape.com/items/33841-3d-printed-recurve-bow)
-  is listed as free with CC BY-ND terms; attribution is required and remixes
-  are not permitted under that license.
-- [100% 3D Printed Compound Bow on Cults3D](https://cults3d.com/en/3d-model/game/100-3d-printed-compound-bow)
-  is a personal-use listing and is not an open, redistributable Alloy asset.
-- [Compound Bow on MakerWorld](https://makerworld.com/es/models/1140708-compound-bow)
-  shows a Standard Digital File License; the current source terms must be
-  read before download, modification or sharing.
-
-These pages are not safety endorsements. A printed bow, limb, cam, string
+The app itself links to no model sites. A model found elsewhere is downloaded
+in the phone browser, under the terms of its page, and opened or shared into
+Alloy for normal validation and inspection. A printed bow, limb, cam, string
 anchor or other stored-energy part must not be treated as strength-rated or
-safe for firing merely because a model is downloadable. The app labels these
-entries as community sources and deliberately keeps them outside the trusted
-bundled catalog.
+safe for firing merely because a model is downloadable.

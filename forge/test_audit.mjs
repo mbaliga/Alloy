@@ -99,7 +99,7 @@ test('every icon the page asks for is in the inlined Lucide set', () => {
 test('OBJ import: vertices and faces, polygons fanned, negative indices', () => {
   const o = parseOBJ('v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\nf -4 -3 -2/1/1\n');
   assert.equal(o.pos.length, 12); assert.equal(o.idx.length, 9);
-  assert.throws(() => parseOBJ('v 0 0 0\nf 1 2 3'), /missing vertex/); assert.throws(() => parseOBJ('v 1 1 1'), /no faces/);
+  assert.throws(() => parseOBJ('v 0 0 0\nf 1 2 3'), /a face uses a point that is not in the file/); assert.throws(() => parseOBJ('v 1 1 1'), /no faces/);
 });
 
 // ── contrast: 4.5:1 for text, 3:1 for icons and focus rings, in both themes (tokens read from the page CSS)
@@ -126,13 +126,13 @@ test('every category colour is a distinct token and none equals another category
   const doc = fs.readFileSync('../docs/STYLE.md', 'utf8'); for (const w of ['Colour coding', '--c-cut', '--c-ref', '--c-xf', '--c-all', '--v-ok', 'never by hue alone']) assert.ok(doc.includes(w), 'STYLE.md documents ' + w);
 });
 
-test('toggles: raised and pressed keys on the rail, the Hyle disc beside a label (settings); the old # and * cap switch is gone', () => {
+test('toggles: raised and pressed keys on the rail, the disc beside a label (settings); the old # and * cap switch is gone', () => {
   const src = fs.readFileSync('src/toggles.js', 'utf8'), html = fs.readFileSync('index.src.html', 'utf8');
   assert.match(src, /export function iconToggle/); assert.match(src, /export function discToggle/); assert.doesNotMatch(src, /capToggle|CAP_SHAPES|capSvg/);
   assert.doesNotMatch(html, /data-captoggle|\.cap-svg|\.ctog/, 'no cap switch markup or styles');
   // state is shape as well as colour: off stands raised, on sits pressed in (lower, inset shadow)
   assert.match(html, /\.itog\.on,\.itog\[aria-checked=true\]\{[^}]*translateY\(1px\)[^}]*inset/); assert.match(html, /\.itog\{[^}]*translateY\(-1px\)/);
-  assert.doesNotMatch(src.slice(src.indexOf('export function iconToggle')), /DISC/, 'the rail keys carry no disc');
+  assert.doesNotMatch(src.slice(src.indexOf('export function iconToggle')), /DISC/, 'the keys carry no disc');
   const doc = fs.readFileSync('../docs/STYLE.md', 'utf8'); for (const w of ['icon toggle', 'view rail', 'disc']) assert.ok(doc.includes(w), 'STYLE.md documents ' + w);
 });
 test('no window.confirm, alert or prompt anywhere in the app source', () => {

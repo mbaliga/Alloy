@@ -30,14 +30,14 @@ export function exactSpace(k, { enclosure, outer = null, parts = [], pairs = [] 
     try {
       if (outer) {
         let c = outer; for (const e of enclosure) c = keep(c.cut(e.shape));
-        cav = solids(c); out.cavity = { volume_mm3: cav.reduce((s, x) => s + k.volume(x), 0), method: 'outer envelope minus the walls and the cap (B-rep)' };
+        cav = solids(c); out.cavity = { volume_mm3: cav.reduce((s, x) => s + k.volume(x), 0), method: 'outer envelope minus the walls and the cap, measured exactly' };
       } else {
         const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
         for (const e of enclosure) { const b = k.bounds(e.shape); for (let q = 0; q < 3; q++) { lo[q] = Math.min(lo[q], b.min[q]); hi[q] = Math.max(hi[q], b.max[q]); } }
         let air = keep(k.box(lo[0] - 2, hi[0] + 2, lo[1] - 2, hi[1] + 2, lo[2] - 2, hi[2] + 2));
         for (const e of enclosure) air = keep(air.cut(e.shape));
         cav = solids(air).filter((s) => { const b = k.bounds(s); return [0, 1, 2].every((q) => b.min[q] > lo[q] - 1.5 && b.max[q] < hi[q] + 1.5); });
-        if (cav.length) out.cavity = { volume_mm3: cav.reduce((s, x) => s + k.volume(x), 0), method: 'closed air inside the case solids (B-rep)' };
+        if (cav.length) out.cavity = { volume_mm3: cav.reduce((s, x) => s + k.volume(x), 0), method: 'closed air inside the case solids, measured exactly' };
         else out.cavity = { error: 'not closed (an opening joins inside and outside): the void is sampled' };
       }
     } catch (e) { out.cavity = { error: 'the inside could not be cut exactly: ' + plainMsg(e) }; cav = []; }

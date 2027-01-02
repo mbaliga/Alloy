@@ -36,6 +36,8 @@ export function actorOf(actor) {
  *   locked(doc, id)       true when the user locked id (default: doc.locks is a list holding it).
  *   label(doc, id)        what to call id in a refusal (default: the id itself).
  *   marks                 the document key that holds the mark counters (default 'marks').
+ *   copy(doc)             the private copy the steps are applied to (default: everything is copied). An app whose ops replace values and never
+ *                         write into them can copy only the lists and the things in them, which is many times faster on a large document.
  */
 export function defineOps(defs, options = {}) {
   for (const [name, d] of Object.entries(defs)) {
@@ -49,6 +51,7 @@ export function defineOps(defs, options = {}) {
     locked: options.locked || ((doc, id) => Array.isArray(doc.locks) && doc.locks.includes(id)),
     label: options.label || ((doc, id) => String(id)),
     marks: options.marks || 'marks',
+    copy: options.copy || copy,
   });
 }
 
@@ -71,7 +74,7 @@ export function applyOps(registry, doc, ops, { actor, now = () => new Date().toI
     if (!d) throw new OpError(name ? `There is no "${name}" step.` : 'A step has no name.', { index, op: name || '' });
     if (d.by && !d.by.includes(by.kind)) throw new OpError(by.kind === 'person' ? 'That step is not one a person takes here.' : 'Only a person can do that.', { index, op: name });
   });
-  let draft = copy(doc);
+  let draft = (registry.copy || copy)(doc);
   const steps = [], log = [];
   const ctx = {
     actor: by,

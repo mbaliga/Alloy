@@ -62,16 +62,14 @@ for (const [name, vp, touch] of VPS) {
   const ph = await page.evaluate(() => { const a = document.querySelector('#ask'), cs = getComputedStyle(a), c = document.createElement('canvas').getContext('2d'); c.font = `${cs.fontSize} ${cs.fontFamily}`; return { text: a.placeholder, w: c.measureText(a.placeholder).width, avail: a.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), full: a.dataset.full }; });
   assert.ok(ph.w <= ph.avail + 1, `${T}: the placeholder fits its line (${Math.round(ph.w)} <= ${Math.round(ph.avail)}) "${ph.text}"`);
   assert.ok(/enclosure/i.test(ph.full || ph.text), T + ': and still says what to do (the whole line, shortened at a word on a phone: the tools button takes room beside the prompt)');
-  if (W < 900) { // a long file name (round 16 Q9): two whole lines show, a third is masked whole (never half drawn in the padding), the field stays 44 px to tap and says the whole name
+  if (W < 900) { // a long file name: one line that ends in an ellipsis, the field stays 44 px to tap and says the whole name
     const long = 'a-very-long-board-assembly-export-name_with_a_long_tail';
     await page.evaluate((v) => { const A = window.__af; const P = JSON.parse(JSON.stringify(A.S.project)); P.name = v; A.commit(P); }, long);
     await page.waitForTimeout(200);
-    const g = await page.evaluate(() => { const e = document.querySelector('#pname'), cs = getComputedStyle(e), r = e.getBoundingClientRect(), pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom); return { v: e.value, title: e.title, h: r.height, lines: (e.clientHeight - pad) / parseFloat(cs.lineHeight), mask: cs.maskClip || cs.webkitMaskClip, hit: document.elementFromPoint(r.left + 10, r.top + 3) === e, wraps: e.scrollHeight > e.clientHeight }; });
+    const g = await page.evaluate(() => { const e = document.querySelector('#pname'), cs = getComputedStyle(e), r = e.getBoundingClientRect(); return { v: e.value, title: e.title, h: r.height, tag: e.tagName, over: cs.textOverflow, wider: e.scrollWidth > e.clientWidth, hit: document.elementFromPoint(r.left + 10, r.bottom - 4) === e, top: document.elementFromPoint(r.left + 10, r.top + 3) === e }; });
     assert.equal(g.v, long); assert.equal(g.title, long, T + ': the whole name is in the tip');
-    assert.ok(g.wraps, T + ': the long name needs more than the field shows');
-    assert.ok(Math.abs(g.lines - Math.round(g.lines)) < 0.01 && Math.round(g.lines) === 2, T + ': the content box holds exactly two lines (' + g.lines + ')');
-    assert.match(String(g.mask), /content-box/, T + ': text past the content box is masked, not drawn in the padding');
-    assert.ok(g.h >= 43.5 && g.hit, T + ': the field is still 44 px to tap, padding included');
+    assert.ok(g.tag === 'INPUT' && g.over === 'ellipsis' && g.wider, T + ': one line that ends in an ellipsis ' + JSON.stringify(g));
+    assert.ok(g.h >= 43.5 && g.hit && g.top, T + ': the field is still 44 px to tap, padding included');
   }
   // Pick is reachable and asks to tap on touch
   if (touch) assert.equal(await page.textContent('#pf-hint'), 'Tap a part in the view…');
@@ -121,7 +119,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   await page.waitForSelector('#reply .nextstrip [data-an=thermal]', { timeout: 15000 });
   // the model is still building: the chips say so
   assert.equal(await page.evaluate(() => window.__af.buildGate.isBuilding()), true, T + ': the model is still building when the next steps appear');
-  assert.match(await page.textContent('#reply .nsb'), /building/, T + ': the strip says it is building');
+  assert.match(await page.textContent('#reply .nsb'), /^Building/, T + ': the strip says it is building');
   assert.equal(await page.evaluate(() => !!document.querySelector('#reply .nextstrip.waiting')), true);
   await shot(page, 'ux-3a-building');
   // exactly three next steps, in plain words; the others wait behind the details
@@ -193,8 +191,9 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   // the details: the notes and the other next steps are one tap away, Undo is on the surface
   await page.evaluate(() => { const l = document.createElement('div'); l.className = 'log'; l.innerHTML = '<code>~ one</code><code>~ two</code><button class="lnk">Undo</button>'; const s = document.createElement('div'); s.className = 'nextstrip'; s.innerHTML = '<span class="tag">next</span><button class="chip" data-an="thermal">heat</button><button class="chip" data-an="airflow">airflow</button>'; l.append(s); window.__af.replyCard.show('Enclosure designed (cell pattern, wall 1.2 mm, 0.2 mm around the parts). (Read by rules: no AI model was used.)', l); });
   assert.equal(await page.isVisible('#reply .lnk'), true, 'Undo is on the surface'); assert.equal(await page.isVisible('#reply .rc-body'), false);
-  assert.match(await page.textContent('#reply .rc-det'), /details/);
+  assert.match(await page.textContent('#reply .rc-det'), /^Details/);
   await page.tap('#reply .rc-det'); assert.equal(await page.isVisible('#reply .rc-body'), true, 'details open');
+  assert.ok(await page.evaluate(() => { const on = (e) => e && e.getBoundingClientRect().width > 0, u = document.querySelector('#reply .rc-acts .lnk'), c = [...document.querySelectorAll('#reply .rc-acts .chip')].find(on); if (!on(u) || !c) return true; const a = u.getBoundingClientRect(), b = c.getBoundingClientRect(); return Math.abs(a.top + a.bottom - b.top - b.bottom) < 8; }), 'Undo stands on the row of the next steps, not on a line alone');
   assert.ok((await page.innerText('#reply .rc-body')).includes('~ one') && /Cell pattern, wall 1\.2 mm/.test(await page.innerText('#reply .rc-body')) && /no AI model was used/.test(await page.innerText('#reply .rc-body')));
   assert.equal(await page.isVisible('#reply [data-an=airflow]'), true, 'the other next steps are in the details');
   const dh = await page.evaluate(() => document.querySelector('#reply').getBoundingClientRect().height); assert.ok(dh <= 844 * 0.4 + 1, 'open on demand the reply is a bottom sheet of at most 40% (it was a 22% inline card; the resting card is now one slim line): ' + dh); // changed on purpose: details open as a bottom sheet, src/reply-card.js
@@ -265,7 +264,7 @@ for (const [name, vp, touch] of R2) {
   await page.evaluate(() => document.querySelector('#pclose').click());
   // (4) Layers in plain words, names whole
   if (vp.width >= 900) await click('.ptabs [data-pane=layers]'); else { await openPane(page, 'layers'); }
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); await page.evaluate(() => { document.querySelector('#asm-board').open = true; }); await page.waitForTimeout(100);
   const L = await page.evaluate(() => { const p = document.querySelector('#p-layers'); const nm = [...p.querySelectorAll('.nm')].filter((e) => e.offsetParent); return { text: p.innerText, clipped: nm.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent), notPrinted: [...p.querySelectorAll('.tag.ref')].filter((e) => /not printed|reference/i.test(e.textContent)).map((e) => e.textContent) }; });
   assert.doesNotMatch(L.text, /untagged only|kept clear|keep original|board heat, W|space around parts, mm|\borient\b|reference \(not printed\)/i, T + ': plain words in Layers: ' + L.text.replace(/\n/g, ' | ').slice(0, 400));
   assert.deepEqual(L.clipped, [], T + ': no part name is cut off');
@@ -275,7 +274,7 @@ for (const [name, vp, touch] of R2) {
   // (5) Analyze: the sentence and the improving action first, the settings behind a disclosure
   await click('#t-an');
   await page.waitForSelector('#p-analyze #an-result');
-  const A = await page.evaluate(() => { const p = document.querySelector('#p-analyze'), pos = (s) => { const e = p.querySelector(s); return e ? e.getBoundingClientRect().top : null; }; return { verdict: pos('#an-verdict'), improve: pos('#an-improve'), more: pos('#an-more'), open: p.querySelector('#an-more').open, scroll: p.scrollHeight, view: p.clientHeight, summary: p.querySelector('#an-more > summary').textContent, tips: p.querySelector('.asec > .sub').querySelectorAll('.i').length }; });
+  const A = await page.evaluate(() => { const p = document.querySelector('#p-analyze'), pos = (s) => { const e = p.querySelector(s); return e ? e.getBoundingClientRect().top : null; }; return { verdict: pos('#an-verdict'), improve: pos('#an-improve'), more: pos('#an-more'), open: p.querySelector('#an-more').open, scroll: p.scrollHeight, view: p.clientHeight, summary: p.querySelector('#an-more > summary').textContent, tips: p.querySelector('.asec > .shead').querySelectorAll('.i').length }; });
   assert.ok(A.verdict !== null && A.improve !== null && A.verdict < A.improve && A.improve < A.more, T + ': sentence, then what to do, then Settings ' + JSON.stringify(A));
   assert.equal(A.open, false, T + ': Settings is closed to begin with'); assert.equal(A.summary, 'Settings');
   assert.ok(A.scroll <= 1500, `${T}: the Analyze pane is ${A.scroll} px, not a wall of settings`);

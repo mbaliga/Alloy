@@ -9,8 +9,12 @@ compile job.
 import json
 import os
 import re
+import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Set, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from verify_profile_snapshot import LEFT_OUT_WHEN_EMPTY
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +23,14 @@ ROOT = Path(__file__).resolve().parents[1]
 def require(text: str, token: str, path: Path) -> None:
     if token not in text:
         raise SystemExit(f"{path}: missing required native wiring: {token}")
+
+
+def settings_drift(approved: Set[str], profile: Set[str], compatibility: Set[str]) -> Tuple[List[str], List[str]]:
+    """Settings the shipped profile names and the app does not approve, and the other way round.
+
+    A field that the maker's preset leaves empty is not in the profile, although profiles of other printers have it.
+    """
+    return sorted(profile - approved), sorted(approved - profile - compatibility - LEFT_OUT_WHEN_EMPTY)
 
 
 def casefolded_path(root: Path, relative: str) -> Optional[Path]:
@@ -133,7 +145,7 @@ def main() -> None:
         "writeConfig",
         "support_material_auto",
         "support_material_threshold",
-        "support_material_angle",
+        "support_threshold_angle",
         "support_material_contact_distance",
         "support_material_interface_layers",
         "nativeSettings",
@@ -143,7 +155,7 @@ def main() -> None:
         "first_layer_temperature",
         "first_layer_bed_temperature",
         "extrusion_multiplier",
-        "max_volumetric_speed",
+        "filament_max_volumetric_speed",
         "arc_fitting",
         "gcode_comments",
         "start_gcode",
@@ -302,30 +314,21 @@ def main() -> None:
         "travel_slope",
     }
     # These source-backed compatibility fields are accepted for imported
-    # Bambu projects, while the compact shipped profile represents them via
-    # typed bed/filament fields instead of duplicating every plate variant.
+    # Bambu projects. The shipped profile names no plate of its own, and no
+    # pinned preset has a temperature for the textured cool plate.
     # Keep this list explicit: a newly approved native key must still be
     # added to the shipped profile or consciously documented here.
     import_only_compatibility_keys = {
-        "cool_plate_temp",
-        "cool_plate_temp_initial_layer",
         "curr_bed_type",
-        "eng_plate_temp",
-        "eng_plate_temp_initial_layer",
-        "hot_plate_temp",
-        "hot_plate_temp_initial_layer",
-        "supertack_plate_temp",
-        "supertack_plate_temp_initial_layer",
-        "textured_plate_temp",
-        "textured_plate_temp_initial_layer",
+        "textured_cool_plate_temp",
+        "textured_cool_plate_temp_initial_layer",
         "wipe_distance",
         "support_object_first_layer_gap",
         "support_interface_not_for_body",
     }
     compatibility_keys = experimental_keys | import_only_compatibility_keys
-    if (approved_keys - compatibility_keys) != profile_keys or not compatibility_keys.issubset(approved_keys):
-        missing = sorted(profile_keys - approved_keys)
-        extra = sorted(approved_keys - profile_keys - compatibility_keys)
+    missing, extra = settings_drift(approved_keys, profile_keys, compatibility_keys)
+    if missing or extra or profile_keys & compatibility_keys or not compatibility_keys.issubset(approved_keys):
         raise SystemExit(f"{native_settings_path}: approved native settings drift from {profile_asset_path}: missing={missing}, extra={extra}")
     require(gradle, "buildConfigField 'boolean', 'NATIVE_ENGINE_ENABLED'", gradle_path)
     require(gradle, "buildConfigField 'boolean', 'NATIVE_ENGINE_VERIFIED'", gradle_path)
@@ -480,7 +483,7 @@ def main() -> None:
         "GcodeSafetyValidator.inspect",
     ):
         require(smoke, token, smoke_path)
-    for token in ("MAX_GCODE_CHARS", "MAX_LINE_CHARS", "removeCommentsAndChecksum", "hasPrintableMotion", "class Stream"):
+    for token in ("MAX_GCODE_CHARS", "MAX_LINE_CHARS", "words(raw)", "hasPrintableMotion", "class Stream"):
         require(safety, token, safety_path)
     for token in ("testInstrumentationRunner", "androidTestImplementation 'androidx.test:runner:",
                   "androidTestImplementation 'androidx.test.ext:junit:"):

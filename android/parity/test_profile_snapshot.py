@@ -17,7 +17,43 @@ PROFILE = ROOT / "app/src/main/assets/profiles/a1-mini-0.4-pla-basic.json"
 PROFILE_DIRECTORY = ROOT / "app/src/main/assets/profiles"
 
 
+PLATES = {"cool_plate_temp": "35", "eng_plate_temp": "0", "hot_plate_temp": "60", "textured_plate_temp": "65", "supertack_plate_temp": "45"}
+
+
 class ProfileSnapshotTests(unittest.TestCase):
+    def test_every_recipe_has_its_plate_temperatures(self):
+        for path in PROFILE_DIRECTORY.glob("*.json"):
+            profile = json.loads(path.read_text(encoding="utf-8"))
+            native, filament = profile["native_settings"], profile["filament"]
+            read = profile["id"] not in verify_profile_snapshot.PLATES_NOT_READ
+            self.assertEqual([key in native for key in verify_profile_snapshot.PLATE_KEYS], [read] * 10, profile["id"])
+            if read:
+                self.assertEqual((float(native["hot_plate_temp"]), float(native["hot_plate_temp_initial_layer"])),
+                                 (filament["bed_temperature_c"], filament["first_layer_bed_temperature_c"]), profile["id"])
+        self.assertEqual({key: json.loads(PROFILE.read_text(encoding="utf-8"))["native_settings"][key] for key in PLATES}, PLATES)
+
+    def test_plate_temperatures_are_compared_with_the_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo, revision = self._make_orca_checkout(Path(directory))
+            profile = json.loads(PROFILE.read_text(encoding="utf-8"))
+            profile["provenance"]["revision"] = revision
+            for source in profile["provenance"]["files"]:
+                source["sha"] = self._git(repo, "rev-parse", f"{revision}:{source['path']}")
+            path = Path(directory) / "profile.json"
+            for key in verify_profile_snapshot.PLATE_KEYS:
+                changed = json.loads(json.dumps(profile))
+                changed["native_settings"][key] = "66"
+                path.write_text(json.dumps(changed), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, f"native_settings.{key}:"):
+                    verify_profile_snapshot.verify(repo, path)
+
+    def test_a_recipe_without_the_plate_temperatures_of_its_source_is_refused(self):
+        resolved = {"filament": {key: ["70"] for key in verify_profile_snapshot.PLATE_KEYS}}
+        missing = verify_profile_snapshot.missing_plates
+        self.assertEqual(missing("bambu.a1.0.4.petg-basic", resolved["filament"], set()), sorted(verify_profile_snapshot.PLATE_KEYS))
+        self.assertEqual(missing("bambu.a1.0.4.petg-basic", resolved["filament"], set(verify_profile_snapshot.PLATE_KEYS)), [])
+        self.assertEqual(verify_profile_snapshot.PLATES_NOT_READ, set())
+
     def test_percent_acceleration_projection_handles_mixed_extruder_arrays(self):
         resolved = {"process": {"default_acceleration": ["10000", "8000"]}}
         self.assertEqual(
@@ -263,8 +299,7 @@ class ProfileSnapshotTests(unittest.TestCase):
                 "filament_diameter": ["1.75"],
                 "nozzle_temperature": ["220"],
                 "nozzle_temperature_initial_layer": ["220"],
-                "hot_plate_temp": ["60"],
-                "hot_plate_temp_initial_layer": ["60"],
+                **{plate + layer: [value] for plate, value in PLATES.items() for layer in ("", "_initial_layer")},
                 "filament_flow_ratio": ["0.98"],
                 "filament_max_volumetric_speed": ["21"],
             },
@@ -327,7 +362,7 @@ class ProfileSnapshotTests(unittest.TestCase):
             self.assertEqual(report["projected_field_count"], 26)
             self.assertEqual(
                 report["native_projected_field_count"],
-                len(verify_profile_snapshot.NATIVE_PROJECTIONS)
+                len(verify_profile_snapshot.NATIVE_PROJECTIONS) - len(verify_profile_snapshot.LEFT_OUT_WHEN_EMPTY)
                 + len(verify_profile_snapshot.NATIVE_ENGINE_DEFAULTS),
             )
 

@@ -6,29 +6,28 @@
 #include <QJSValue>
 #include <QVariantMap>
 #include <QtConcurrent>
+#include <algorithm>
 
 using alloy::GcodeStream;
 
 AlloyBackend::AlloyBackend(QObject* parent) : QObject(parent) {
     connect(&watcher_, &QFutureWatcher<GcodeOutcome>::finished, this, &AlloyBackend::onGcodeDone);
+    connect(&reader_, &QFutureWatcher<std::vector<alloy::ReadModel>>::finished, this, &AlloyBackend::onModelsRead);
     refreshReview();
 }
 
 QString AlloyBackend::notice() const {
-    return tr("Preparation and inspection only. This build does not slice and its output is not print-qualified.");
+    return tr("This app looks at files and does not slice. What it shows is not approved for printing.");
 }
 
 QString AlloyBackend::privacyText() const {
-    return tr("No network access, no telemetry, no analytics, no accounts. The app's AppArmor policy requests no "
-              "networking permission, so the system would block a connection even if the code tried one. Files you "
-              "pick are read once and never leave the device.");
+    return tr("This app has no networking, no accounts and counts nothing. The system would block a connection even if it "
+              "tried one. The files you choose stay on this device.");
 }
 
 QString AlloyBackend::aboutText() const {
-    return tr("A companion for preparing and inspecting 3D-print files on Ubuntu Touch. It is not a port of the "
-              "Android slicer: the slicing engine (libslic3r/Orca through JNI) exists only for Android and has no "
-              "verified Linux arm64 build, so this app never slices. G-code safety rules and plate arrangement are "
-              "the same logic as the Android app, ported to C++ and checked against the Java classes on a test corpus. "
+    return tr("Looks at models and sliced files before you print them. It is not a port of the Android app: the engine that "
+              "slices runs only there. The checks of a file and the way parts are laid out are the same as on Android.\n\n"
               "Licence: GNU AGPL-3.0. Source: github.com/mbaliga/Alloy");
 }
 
@@ -38,6 +37,7 @@ QVariantList AlloyBackend::models() const {
         QVariantMap row;
         row["id"] = m.id;
         row["name"] = QString::fromStdString(m.name);
+        row["title"] = QString::fromStdString(session_.listTitle(static_cast<int>(out.size())));
         row["width"] = m.bounds.width();
         row["depth"] = m.bounds.depth();
         row["height"] = m.bounds.height();
@@ -53,7 +53,7 @@ QVariantList AlloyBackend::placements() const {
     for (const auto& p : review_.placements) {
         QVariantMap row;
         row["index"] = p.sourceIndex;
-        row["label"] = QString::number(p.sourceIndex + 1) + (p.rotationDegrees == 90.0f ? QString::fromUtf8(" (90\xC2\xB0)") : QString());
+        row["label"] = QString::fromStdString(alloy::PreparationSession::plateLabel(p.sourceIndex, p.rotationDegrees == 90.0f));
         row["name"] = p.sourceIndex < static_cast<int>(ms.size()) ? QString::fromStdString(ms[p.sourceIndex].name) : QString();
         row["x"] = p.x;
         row["y"] = p.y;
@@ -96,25 +96,78 @@ void AlloyBackend::refreshReview() {
     emit modelsChanged();
 }
 
+QStringList AlloyBackend::printers() const {
+    QStringList names;
+    for (const auto& each : alloy::PreparationSession::printers()) names << QString::fromStdString(each.name);
+    return names;
+}
+
+void AlloyBackend::choosePrinter(int index) {
+    if (index == session_.printer()) return;
+    session_.choosePrinter(index);
+    refreshReview();
+    // A file that is being checked now was asked about the other printer.
+    ++question_;
+    gcodeChecked_ = gcodeValid_ = false;
+    gcodeErrors_.clear();
+    gcodeNotes_.clear();
+    gcodeReadError_.clear();
+    emit gcodeChanged();
+}
+
 void AlloyBackend::importModels(const QVariant& urls) {
     const QVariant plain = unwrap(urls);
-    QVariantList list = plain.type() == QVariant::List ? plain.toList() : QVariantList{plain};
-    QStringList errors;
-    for (const QVariant& v : list) {
-        QString path = toLocalPath(v);
+    const QVariantList list = plain.type() == QVariant::List ? plain.toList() : QVariantList{plain};
+    for (const QVariant& v : list) waiting_ << toLocalPath(v);
+    // A reader that is through still has to hand its models over, and a new one in its place would drop them.
+    if (!importing_) readWaiting();
+}
+
+void AlloyBackend::readWaiting() {
+    if (waiting_.isEmpty()) return;
+    const QStringList paths = waiting_;
+    waiting_.clear();
+    importing_ = true;
+    reader_.setFuture(QtConcurrent::run(&AlloyBackend::readFiles, paths));
+    emit importingChanged();
+}
+
+std::vector<alloy::ReadModel> AlloyBackend::readFiles(const QStringList& paths) {
+    std::vector<alloy::ReadModel> read;
+    for (const QString& path : paths) {
         QFileInfo info(path);
-        QString name = info.fileName();
-        if (!info.isFile()) { errors << name + ": file not found or not readable"; continue; }
-        if (info.size() > kMaxModelBytes) { errors << name + ": larger than the 200 MB limit"; continue; }
+        const QString name = info.fileName();
+        QString problem;
+        QByteArray bytes;
         QFile f(path);
-        if (!f.open(QIODevice::ReadOnly)) { errors << name + ": " + f.errorString(); continue; }
-        QByteArray bytes = f.readAll();
-        std::vector<std::uint8_t> data(bytes.begin(), bytes.end());
-        auto r = session_.importModel(name.toStdString(), data);
-        if (!r.ok) errors << QString::fromStdString(r.error);
+        if (!info.isFile()) problem = name + ": not found, or it cannot be read";
+        else if (info.size() > kMaxModelBytes) problem = name + ": larger than the 200 MB limit";
+        else if (!f.open(QIODevice::ReadOnly)) problem = name + ": " + f.errorString();
+        else bytes = f.readAll();
+        if (problem.isEmpty()) {
+            read.push_back(alloy::PreparationSession::read(name.toStdString(), std::vector<std::uint8_t>(bytes.begin(), bytes.end())));
+        } else {
+            alloy::ReadModel none;
+            none.name = name.toStdString();
+            none.error = problem.toStdString();
+            read.push_back(none);
+        }
+    }
+    return read;
+}
+
+void AlloyBackend::onModelsRead() {
+    for (const auto& each : reader_.result()) {
+        const auto added = session_.add(each);
+        if (!added.ok) errors_ << QString::fromStdString(added.error);
     }
     refreshReview();
-    setImportError(errors.join('\n'));
+    if (!waiting_.isEmpty()) { readWaiting(); return; }
+    setImportError(errors_.join('\n'));
+    errors_.clear();
+    importing_ = false;
+    emit importingChanged();
+    emit importFinished();
 }
 
 void AlloyBackend::removeModel(int id) {
@@ -126,21 +179,25 @@ AlloyBackend::GcodeOutcome AlloyBackend::scanFile(const QString& path, alloy::Bu
     GcodeOutcome out;
     QFileInfo info(path);
     out.name = info.fileName();
-    if (!info.isFile()) { out.readError = out.name + ": file not found or not readable"; return out; }
+    if (!info.isFile()) { out.readError = out.name + ": not found, or it cannot be read"; return out; }
     if (info.size() > kMaxGcodeBytes) { out.readError = out.name + ": larger than the 128 MB limit"; return out; }
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) { out.readError = out.name + ": " + f.errorString(); return out; }
     GcodeStream stream{std::optional<alloy::BuildVolume>(volume)};
     QByteArray chunk(1 << 20, Qt::Uninitialized);
+    std::string first;
     // Stream in 1 MiB chunks so a large file is never held in memory.
     while (true) {
         qint64 n = f.read(chunk.data(), chunk.size());
         if (n < 0) { out.readError = out.name + ": " + f.errorString(); return out; }
         if (n == 0) break;
+        if (first.empty()) first.assign(chunk.constData(), static_cast<std::size_t>(std::min<qint64>(n, 4)));
+        if (alloy::isPackage(first)) break;
         if (!stream.accept(chunk.constData(), static_cast<std::size_t>(n))) break;
     }
-    // Note: a blank file yields the standard "missing G90 ..." errors rather than the in-memory "empty" message.
     out.report = stream.finish();
+    const std::string other = alloy::notGcode(first, out.report);
+    if (!other.empty()) out.readError = out.name + ": " + QString::fromStdString(other);
     return out;
 }
 
@@ -148,6 +205,7 @@ void AlloyBackend::inspectGcode(const QVariant& url) {
     if (busy_) return;
     QString path = toLocalPath(url);
     busy_ = true;
+    asked_ = question_;
     emit busyChanged();
     watcher_.setFuture(QtConcurrent::run(&AlloyBackend::scanFile, path, session_.volume));
 }
@@ -155,15 +213,17 @@ void AlloyBackend::inspectGcode(const QVariant& url) {
 void AlloyBackend::onGcodeDone() {
     GcodeOutcome o = watcher_.result();
     busy_ = false;
-    if (!o.readError.isEmpty()) {
-        gcodeChecked_ = false;
-        setImportError(o.readError);
-    } else {
-        gcodeChecked_ = true;
-        gcodeName_ = o.name;
-        gcodeValid_ = o.report.isValid();
-        gcodeErrors_.clear();
-        for (const auto& e : o.report.errors) gcodeErrors_ << QString::fromStdString(e);
+    if (asked_ != question_) { emit busyChanged(); emit gcodeFinished(); return; }
+    // Whatever the last file came to is not about this one.
+    gcodeReadError_ = o.readError;
+    gcodeChecked_ = o.readError.isEmpty();
+    gcodeName_ = o.name;
+    gcodeValid_ = gcodeChecked_ && o.report.isValid();
+    gcodeErrors_.clear();
+    gcodeNotes_.clear();
+    if (gcodeChecked_) {
+        for (const auto& e : alloy::findings(o.report)) gcodeErrors_ << QString::fromStdString(e);
+        for (const auto& n : o.report.notes) gcodeNotes_ << QString::fromStdString(n);
     }
     emit busyChanged();
     emit gcodeChanged();

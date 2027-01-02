@@ -6,7 +6,7 @@ const [, , src, out, level = '0.4', seed = '1', minutes = '40'] = process.argv; 
 let net, demand; const L = +level;
 if (src === 'crossroads') { net = crossroads({ arm: 500, main: { cls: 'primary', f: 2, b: 2 }, side: { f: 1, b: 1 }, ctl: { type: 'signal', cycle: 90, green: [45, 35] } }); demand = od(net, [['W', 1500 * L, { E: 8, N: 1, S: 1 }], ['E', 1500 * L, { W: 8, N: 1, S: 1 }], ['S', 700 * L, { N: 6, E: 2, W: 2 }], ['N', 700 * L, { S: 6, E: 2, W: 2 }]]); }
 else if (src === 'priority') { net = crossroads({ arm: 500, main: { cls: 'primary' }, side: { cls: 'residential', speed: 50 }, ctl: { type: 'priority' } }); demand = od(net, [['W', 700 * L, { E: 8, N: 1, S: 1 }], ['E', 700 * L, { W: 8, N: 1, S: 1 }], ['S', 250 * L, { N: 4, E: 3, W: 3 }], ['N', 250 * L, { S: 4, E: 3, W: 3 }]]); }
-else { const j = JSON.parse(fs.readFileSync(src, 'utf8')); const b = j.elements ? readOsm(j, { name: 'area' }) : j; net = buildNetwork(b.roads, { left: b.left, signals: b.signals, box: b.box }); demand = buildDemand(net, { level: L }); }
+else { const j = JSON.parse(fs.readFileSync(src, 'utf8')); const b = j.elements ? readOsm(j, { name: 'area' }) : j; net = buildNetwork(b.roads, { left: b.left, signals: b.signals, signs: b.signs, box: b.box }); demand = buildDemand(net, { level: L }); }
 const drivers = { ...PRESETS.lanes, mix: { car: 1 }, informed: 0 }, warm = 600, secs = warm + minutes * 60;
 const x = (s) => String(s).replace(/[&<>"]/g, ''), W = (f, s) => fs.writeFileSync(path.join(out, f), s), R = (v) => v.toFixed(2);
 const sim = new Sim(net, demand, drivers, { seed: +seed, warm });

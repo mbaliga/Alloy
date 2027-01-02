@@ -2,7 +2,7 @@
 // the old one: the model behind the prompt is not told of it again, and no tool is left aimed at a body that is gone.
 /** Lets go of it all. focus: the thing that is pointed at in the prompt (its set(null) also clears the picture of it). */
 export function forget(S, focus = null) {
-  Object.assign(S, { chat: [], convertNote: '', fitted: false, solo: null, sel: null, selBody: null, asmSel: null, pick: null, asmDesign: null });
+  Object.assign(S, { chat: [], convertNote: '', fitted: false, solo: null, sel: null, selBody: null, asmSel: null, pick: null, asmDesign: null, aside: false });
   if (S.focus && focus) focus.set(null);
 }
 /** What a design that is started from sizes is called: the name typed into an empty project, never the name of the design it takes the place of. */

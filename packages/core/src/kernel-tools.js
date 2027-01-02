@@ -12,6 +12,8 @@ export function lacks(kernel, type, mode = '') {
   if (kernel === 'occt') return MESH_ONLY.has(type) || (type === 'transform' && MESH_MODES.has(mode));
   return EXACT_ONLY.has(type) || !!(TYPES[type] && TYPES[type].occt);
 }
+/** The steps of a design that `kernel` cannot make: the reason the other engine is switched off, by name. */
+export const heldTo = (P, kernel) => ((P && P.features) || []).filter((f) => !f.suppressed && (lacks(kernel, f.type, f.mode) || (kernel === 'occt' && f.type === 'import' && !((P.assets || {})[f.asset] || {}).stepB64)));
 /**
  * What stands between a design and a tool: null when it just works; { fix: 'occt' } when the design can change to exact curves for it; { why } in a few words when it cannot
  * be done in this design at all.
@@ -19,6 +21,5 @@ export function lacks(kernel, type, mode = '') {
 export function toolGap(P, type, mode = '') {
   const kernel = P && P.settings && P.settings.kernel === 'occt' ? 'occt' : 'manifold'; if (!lacks(kernel, type, mode)) return null;
   if (kernel === 'occt') return { why: 'Not with exact curves' };
-  const meshes = (P.features || []).some((f) => !f.suppressed && (lacks('occt', f.type, f.mode) || (f.type === 'import' && !((P.assets || {})[f.asset] || {}).stepB64)));
-  return meshes ? { why: 'Needs exact curves' } : { fix: 'occt' };
+  return heldTo(P, 'occt').length ? { why: 'Needs exact curves' } : { fix: 'occt' };
 }

@@ -29,3 +29,5 @@ export function bowThrough(a, b, p) {
   const L = dist(a, b), u = unit(sub(b, a)), x = dot(sub(p, a), u) - L / 2, y = dot(sub(p, a), left(u)); if (Math.abs(y) < 1) return 0;
   const k = (x * x + y * y - L * L / 4) / (2 * y), r = Math.hypot(L / 2, k), h = y > 0 ? r + k : r - k; return Math.sign(y) * Math.min(h, L / 2); // k = the centre's distance to the left of the chord
 }
+/** How far to either side of its line a wall t thick reaches across an opening W wide: half its thickness, and on a curve also what it bends away. A cut goes at least this deep. */
+export function across(path, t, W) { if (!path.arc) return t / 2; const { r } = path.arc, k = (r - t / 2) ** 2 - W * W / 4; return Math.max(t / 2, k > 0 && r > t / 2 ? r - Math.sqrt(k) : r); }

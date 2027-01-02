@@ -344,7 +344,7 @@ export function mountLoopPane(host) {
   }
   const canvas = lib ? mountLoopCanvas({ h, root: canvasView, library: lib, getProfileOpts: profileOpts, say: host.say, blip: host.blip, onSaved: (d) => { renderLibrary(); if (act && d) act.saved(d); }, onRun: (id) => choose(id) }) : null;
   async function openCanvas(def) {
-    if (!canvas) return; if (canvas.isDirty() && !await confirmDialog({ title: 'Leave this loop', confirmLabel: 'Leave it', lose: ['The changes you did not save in the Editor'], note: 'Cancel, then press Save loop to keep them.' })) return;
+    if (!canvas) return; if (canvas.isDirty() && !await confirmDialog({ title: 'Leave this loop', kind: 'leave', confirmLabel: 'Leave it', lose: ['The changes you did not save in the Editor'], note: 'Cancel, then press Save loop to keep them.' })) return;
     canvas.open(def); show('canvas');
   }
   if (lib) choose(selId, { go: false });

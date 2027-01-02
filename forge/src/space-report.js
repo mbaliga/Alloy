@@ -6,7 +6,9 @@
 // Method (all on one voxel grid of cell h, at most `maxCells` cells over the enclosure's box):
 //   material   a cell centre inside the enclosure (parity of axis rays, 2 of 3 axes agree)
 //   cavity     not material, and a ray from it hits the enclosure in at least 5 of the 6 axis directions (so a port or vent does not
-//              let the inside "leak out"; outside points see at most a few walls). Pockets cut off from the main cavity by a wall
+//              let the inside "leak out"; outside points see at most a few walls). Air in line with two openings that face each other
+//              (a vent over a vent) sees walls in the other 4 directions and counts where it joins such a cavity, and so does air that
+//              no open way around the enclosure reaches (where the lines of three openings cross). Pockets cut off from the main cavity by a wall
 //              (a texture recess on the outside) are dropped: only cavity regions of at least 2 % of the largest are kept.
 //   parts      a cell centre inside a part mesh (parity along y)
 //   clearance  per part: a distance field from the material cells ranks the part's surface samples, then the closest few are measured
@@ -183,28 +185,34 @@ export async function spaceReport(input, opts = {}) {
       const base = i * st[u] + j * st[v];
       for (let k = 0; k < n[a]; k++) {
         const t = centre(a, k); while (p < L && col[p] < t) p++;
-        const c = base + k * st[a]; if (p & 1) votes[c]++; if (p > 0) hits[c]++; if (p < L) hits[c]++;
+        const c = base + k * st[a]; if (p & 1) votes[c]++; if (p > 0) hits[c] |= 1 << 2 * a; if (p < L) hits[c] |= 2 << 2 * a;
       }
     }
     await step(0.05 + 0.1 * a, 'enclosure rays');
   }
   const MAT = 1, CAV = 2; const cls = new Uint8Array(N); // 0 outside
-  for (let c = 0; c < N; c++) cls[c] = votes[c] >= 2 ? MAT : hits[c] >= 5 ? CAV : 0;
+  const walls = Uint8Array.from({ length: 64 }, (_, m) => [0, 1, 2, 3, 4, 5].filter((q) => m >> q & 1).length), through = (m) => m === 15 || m === 51 || m === 60; // open at both ends of one axis, walls on the other four sides
+  for (let c = 0; c < N; c++) cls[c] = votes[c] >= 2 ? MAT : walls[hits[c]] >= 5 || through(hits[c]) ? CAV : 0;
+  { // what the air outside cannot reach without crossing the cavity is inside too
+    const out = new Uint8Array(N), q = new Int32Array(N); let qh = 0, qt = 0; const go = (m) => { if (cls[m] === 0 && !out[m]) { out[m] = 1; q[qt++] = m; } };
+    go(0); while (qh < qt) { const c = q[qh++], x = c % n[0], y = ((c / n[0]) | 0) % n[1], z = (c / st[2]) | 0; if (x) go(c - 1); if (x < n[0] - 1) go(c + 1); if (y) go(c - st[1]); if (y < n[1] - 1) go(c + st[1]); if (z) go(c - st[2]); if (z < n[2] - 1) go(c + st[2]); }
+    for (let c = 0; c < N; c++) if (cls[c] === 0 && !out[c]) cls[c] = CAV;
+  }
   // keep the cavity regions that matter (6-connected, at least 2 % of the largest)
   {
     const lab = new Int32Array(N).fill(-1), sizes = [], q = new Int32Array(N);
     for (let s = 0; s < N; s++) {
       if (cls[s] !== CAV || lab[s] >= 0) continue;
-      const id = sizes.length; let qh = 0, qt = 0; q[qt++] = s; lab[s] = id; let cnt = 0;
+      const id = sizes.length; let qh = 0, qt = 0; q[qt++] = s; lab[s] = id; let cnt = 0, closed = false;
       while (qh < qt) {
-        const c = q[qh++]; cnt++;
+        const c = q[qh++]; cnt++; closed ||= !through(hits[c]);
         const x = c % n[0], y = ((c / n[0]) | 0) % n[1], z = (c / st[2]) | 0;
         const nb = [x > 0 ? c - 1 : -1, x < n[0] - 1 ? c + 1 : -1, y > 0 ? c - st[1] : -1, y < n[1] - 1 ? c + st[1] : -1, z > 0 ? c - st[2] : -1, z < n[2] - 1 ? c + st[2] : -1];
         for (const m of nb) if (m >= 0 && cls[m] === CAV && lab[m] < 0) { lab[m] = id; q[qt++] = m; }
       }
-      sizes.push(cnt);
+      sizes.push(closed ? cnt : 0); // a plain tunnel through the body is outside
     }
-    const big = Math.max(0, ...sizes), keep = sizes.map((s) => s >= big * 0.02);
+    const big = Math.max(0, ...sizes), keep = sizes.map((s) => s > 0 && s >= big * 0.02);
     let dropped = 0; for (let c = 0; c < N; c++) if (cls[c] === CAV && !keep[lab[c]]) { cls[c] = 0; dropped++; }
     if (!big) warnings.push('No closed inside space found: the enclosure is open or not a solid.');
     else if (dropped) caps.push(`${Math.round(dropped * h ** 3)} mm³ of outside recesses left out of the void`);
@@ -358,7 +366,7 @@ export async function spaceReport(input, opts = {}) {
     enclosure: { names: enc.map((m) => m.name), bbox: { min: eb.min.map(r2), max: eb.max.map(r2) }, size_mm: sz,
       plastic_mm3: { value: r1(mm.volume), method: 'sampled' }, density: dens, ...(input.density_text ? { density_text: String(input.density_text) } : {}), mass_g: { value: r1(mm.volume / 1000 * dens), method: 'estimate' },
       com: { value: mm.centroid ? mm.centroid.map(r2) : null, method: 'sampled' }, print: { volume: pv, fitsAsIs, fitsTurned, method: 'exact' } },
-    cavity: { volume_mm3: { value: r1(cavity_mm3), method: 'sampled' }, bbox: cavBox, note: 'cells that see the enclosure in 5 of 6 directions; openings count' },
+    cavity: { volume_mm3: { value: r1(cavity_mm3), method: 'sampled' }, bbox: cavBox, note: 'cells that see the enclosure in 5 of 6 directions, or lie between two openings; openings count' },
     parts: { count: parts.length, volume_mm3: { value: r1(partsVol), method: 'sampled' }, inCavity_mm3: { value: r1(used_mm3), method: 'sampled' }, envelope: envBox },
     unused: { volume_mm3: { value: r1(cavity_mm3 - used_mm3), method: 'sampled' }, share: cavity_mm3 ? r2((cavity_mm3 - used_mm3) / cavity_mm3) : null },
     slack: slack ? { ...slack, method: 'sampled' } : null,

@@ -20,10 +20,24 @@ import java.util.Set;
 public final class PrinterCapabilityCatalog {
     private static final String ASSET = "capabilities/bambu-initial-v1.json";
 
+    /** How well a material goes with a printer, in the order a page lists them. */
+    public enum Fit {
+        GOOD("Prints well"), CARE("Takes some care"), UNKNOWN("Ask Bambu Lab first"), NO("Not for this printer");
+        final String words;
+        Fit(String words) { this.words = words; }
+
+        static Fit of(String name) {
+            for (Fit fit : values()) if (fit.name().equalsIgnoreCase(name)) return fit;
+            throw new IllegalArgumentException("unknown fit: " + name);
+        }
+    }
+
+    /** {@code plain} is the one line a page shows; the other texts say what the source says, and open with a tap. */
     public static final class Material {
-        public final String id, name, bambuStatus, directSendState, note, sourceUrl, amsLiteStatus, amsLiteSourceUrl;
+        public final Fit fit;
+        public final String id, name, plain, bambuStatus, directSendState, note, sourceUrl, amsLiteStatus, amsLiteSourceUrl;
         Material(JSONObject o) {
-            id = need(o, "id"); name = need(o, "name"); bambuStatus = need(o, "bambu_status");
+            id = need(o, "id"); name = need(o, "name"); fit = Fit.of(need(o, "fit")); plain = need(o, "plain"); bambuStatus = need(o, "bambu_status");
             directSendState = need(o, "alloy_direct_send"); note = need(o, "note");
             sourceUrl = officialSourceUrl(o, "source_url");
             amsLiteStatus = o.optString("ams_lite_status", "").trim();
@@ -31,28 +45,28 @@ public final class PrinterCapabilityCatalog {
         }
     }
     public static final class FeedRoute {
-        public final String id, title, state, note, sourceUrl;
+        public final String id, title, plain, state, note, sourceUrl;
         FeedRoute(JSONObject o) {
-            id = need(o, "id"); title = need(o, "title"); state = need(o, "state"); note = need(o, "note");
+            id = need(o, "id"); title = need(o, "title"); plain = need(o, "plain"); state = need(o, "state"); note = need(o, "note");
             sourceUrl = o.has("source_url") ? officialSourceUrl(o, "source_url") : "";
         }
     }
     /** A physical spool/refill form; this is distinct from its material and feed route. */
     public static final class SpoolForm {
-        public final String id, title, form, compatibleRoutes, geometry, state, note, source, sourceUrl;
+        public final String id, title, plain, form, compatibleRoutes, geometry, state, note, source, sourceUrl;
         SpoolForm(JSONObject o) {
-            id = need(o, "id"); title = need(o, "title"); form = need(o, "form");
+            id = need(o, "id"); title = need(o, "title"); plain = need(o, "plain"); form = need(o, "form");
             compatibleRoutes = need(o, "compatible_routes"); geometry = need(o, "geometry");
             state = need(o, "state"); note = need(o, "note"); source = need(o, "source");
             sourceUrl = officialSourceUrl(o, "source_url");
         }
     }
     public static final class Printer {
-        public final String id, name, buildVolume, nozzle, bed, source, sourceUrl, reviewed, directSendState;
+        public final String id, name, plain, buildVolume, nozzle, bed, source, sourceUrl, reviewed, directSendState;
         public final List<Material> materials; public final List<FeedRoute> feedRoutes;
         public final List<SpoolForm> spoolForms; public final List<String> spoolGuidance;
         Printer(JSONObject o) {
-            id = need(o, "id"); name = need(o, "name"); buildVolume = need(o, "build_volume");
+            id = need(o, "id"); name = need(o, "name"); plain = need(o, "plain"); buildVolume = need(o, "build_volume");
             nozzle = need(o, "nozzle"); bed = need(o, "bed"); source = need(o, "source");
             sourceUrl = officialSourceUrl(o, "source_url");
             reviewed = need(o, "reviewed"); directSendState = need(o, "alloy_direct_send");
@@ -187,7 +201,7 @@ public final class PrinterCapabilityCatalog {
                 || genericFiber == null || !genericFiber.amsLiteStatus.toLowerCase(Locale.US).contains("unsupported"))
             throw new IOException("A1 mini AMS Lite exceptions are incomplete");
     }
-    private static boolean unavailable(String state) {
+    static boolean unavailable(String state) {
         String normalized = state.toLowerCase(Locale.US);
         return normalized.startsWith("not qualified") || normalized.startsWith("blocked");
     }

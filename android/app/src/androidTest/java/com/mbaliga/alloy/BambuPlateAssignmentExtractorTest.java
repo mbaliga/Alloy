@@ -15,19 +15,26 @@ import java.util.zip.ZipOutputStream;
 
 /** Guards against silently flattening a Bambu multi-plate project into one Alloy plate. */
 public final class BambuPlateAssignmentExtractorTest {
+    private static final String INSTANCE = "<model_instance><metadata key=\"object_id\" value=\"2\"/><metadata key=\"instance_id\" value=\"0\"/></model_instance>";
+
     @Test public void detectsTwoBambuPlateDeclarations() throws Exception {
-        Assert.assertTrue(hasMultiplePlates("<config><plate><metadata key=\"plater_id\" value=\"1\"/>"
-                + "</plate><plate><metadata key=\"plater_id\" value=\"2\"/></plate></config>"));
+        Assert.assertTrue(hasMultiplePlates("<config><plate><metadata key=\"plater_id\" value=\"1\"/>" + INSTANCE
+                + "</plate><plate><metadata key=\"plater_id\" value=\"2\"/>" + INSTANCE + "</plate></config>"));
+    }
+
+    @Test public void allowsEmptyPlatesBesideTheOneThatIsUsed() throws Exception {
+        Assert.assertFalse(hasMultiplePlates("<config><plate><metadata key=\"plater_id\" value=\"1\"/></plate>"
+                + "<plate><metadata key=\"plater_id\" value=\"2\"/>" + INSTANCE + "</plate><plate><metadata key=\"plater_id\" value=\"3\"/></plate></config>"));
     }
 
     @Test public void allowsSingleBambuPlateWithMultipleObjects() throws Exception {
         Assert.assertFalse(hasMultiplePlates("<config><object id=\"1\"/><object id=\"2\"/>"
-                + "<plate><metadata key=\"plater_id\" value=\"1\"/></plate></config>"));
+                + "<plate><metadata key=\"plater_id\" value=\"1\"/>" + INSTANCE + INSTANCE + "</plate></config>"));
     }
 
     @Test public void ignoresOtherSlicerPlateElementsWithoutBambuPlateIds() throws Exception {
-        Assert.assertFalse(hasMultiplePlates("<config><plate><metadata key=\"name\" value=\"one\"/>"
-                + "</plate><plate><metadata key=\"name\" value=\"two\"/></plate></config>"));
+        Assert.assertFalse(hasMultiplePlates("<config><plate><metadata key=\"name\" value=\"one\"/>" + INSTANCE
+                + "</plate><plate><metadata key=\"name\" value=\"two\"/>" + INSTANCE + "</plate></config>"));
     }
 
     @Test public void allowsPlain3mfWithoutBambuPlateMetadata() throws Exception {

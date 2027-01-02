@@ -86,6 +86,7 @@ for (const [vn, w, h, touch] of VP) {
   assert.ok(txt.every((t) => /^\d+(\.\d+)? x \d+(\.\d+)? x \d+(\.\d+)? mm$/.test(t)), `${vn}: sizes read 'W x H x D mm': ${txt.join(' | ')}`);
   const hd = await page.evaluate(() => { const e = document.querySelector('#p-layers .asmhd'), n = e.querySelector('.asmname'), c = e.querySelector('.asmcount'); const b = e.getBoundingClientRect(); return { h: b.height, nameH: n.getBoundingClientRect().height, same: Math.abs(n.getBoundingClientRect().y - c.getBoundingClientRect().y) < 8, title: n.title }; });
   assert.ok(hd.h < 30 && hd.same && /rev-C/.test(hd.title), `${vn}: the assembly header is one line (${JSON.stringify(hd)})`);
+  assert.equal(await page.isVisible('#p-layers .asmctl'), false, `${vn}: the board tools are one folded row`); await page.click('#asm-board>summary'); await page.waitForSelector('#p-layers .asmctl', { state: 'visible' });
   const left = await page.evaluate(() => [...document.querySelectorAll('#p-layers .asmctl, #p-layers .asmctl>:first-child, #p-layers .asmlegend, #p-layers .asmfilter, #p-layers .asmhd')].map((e) => Math.round(e.getBoundingClientRect().x)));
   assert.ok(Math.max(...left) - Math.min(...left) <= 12, `${vn}: chips, legend, filter and header share a left edge (${left.join(',')})`);
   if (touch) assert.ok(await page.evaluate(() => [...document.querySelectorAll('#p-layers .asmrow select, #p-layers .asmrow .pbtn')].every((e) => e.getBoundingClientRect().height >= 43.5)), `${vn}: 44 px targets on touch`);

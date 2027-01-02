@@ -1,25 +1,18 @@
 // Draft to Forge: the picked layers or a page as Forge sketches (an .alloy-sketch file Forge opens beside its features). Each closed
 // shape becomes a closed sketch and each open path an open one (a path to sweep along). Rectangles, rounded rectangles, circles and
 // ellipses keep Forge's own quick shapes; paths become Forge's point tables, where a curve that is part of a circle (a rounded corner,
-// an SVG arc) becomes a true arc (a bulge) and any other curve is cut into short straight pieces. Forge works with y up, so the
+// an SVG arc) becomes a true arc (a bulge) and any other curve is cut into
+// straight pieces that stay within a hundredth of a millimetre of it. A frame shows only what is inside it, and so do the sketches. Forge works with y up, so the
 // drawing is turned the right way up, with its lower left corner at the sketch's origin. No DOM.
-import { boxOf, walk, isEmpty } from './scene.js';
-import { segments } from './shapes.js';
+import { isEmpty, boxesOf } from './scene.js';
+import { asPath, arcBulge } from './shapes.js';
+import { edgesOf, breaks, at, within, anchorsOf, circleIn } from './curves.js';
+import { clipShape } from './regions.js';
+export { arcBulge };
 
 export const SKETCH_FORMAT = 'alloy-sketch';
+const MOST = 20000; // points Forge takes in one sketch
 const n4 = (v) => String(Math.round(v * 1e4) / 1e4 + 0);
-
-/** A cubic piece of a path, in (u, v) with v up: the bulge of the circular arc it draws, or null when it is not one. */
-export function arcBulge(p0, c1, c2, p3) {
-  const L = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]), h1 = L(p0, c1), h2 = L(c2, p3), d = L(p0, p3);
-  if (h1 < 1e-12 || h2 < 1e-12 || d < 1e-12) return null;
-  const t0 = [(c1[0] - p0[0]) / h1, (c1[1] - p0[1]) / h1], t1 = [(p3[0] - c2[0]) / h2, (p3[1] - c2[1]) / h2];
-  const th = Math.atan2(t0[0] * t1[1] - t0[1] * t1[0], t0[0] * t1[0] + t0[1] * t1[1]); if (Math.abs(th) < 1e-6 || Math.abs(th) > Math.PI / 2 + 1e-6) return null;
-  const r = d / (2 * Math.sin(Math.abs(th) / 2)), h = (4 / 3) * Math.tan(Math.abs(th) / 4) * r, tol = 1e-4 * Math.max(r, 1);
-  const chord = [(p3[0] - p0[0]) / d, (p3[1] - p0[1]) / d], half = Math.atan2(t0[0] * chord[1] - t0[1] * chord[0], t0[0] * chord[0] + t0[1] * chord[1]);
-  if (Math.abs(h1 - h) > tol || Math.abs(h2 - h) > tol || Math.abs(half - th / 2) > 1e-4) return null;
-  return Math.tan(th / 4);
-}
 
 /**
  * Forge sketches for `nodes`: { format, version, units, origin, sketches: [{ name, shape, closed?, w?, h?, r?, cx?, cy?, pts? }], notes }.
@@ -28,33 +21,39 @@ export function arcBulge(p0, c1, c2, p3) {
  */
 export function toForgeSketch(nodes, { box = null, name = 'Draft' } = {}) {
   const shown = nodes.filter((n) => !n.hidden), notes = new Map(), note = (s) => notes.set(s, (notes.get(s) || 0) + 1);
-  const b = box || shown.map(boxOf).reduce((a, q) => (isEmpty(q) ? a : { x0: Math.min(a.x0, q.x0), y0: Math.min(a.y0, q.y0), x1: Math.max(a.x1, q.x1), y1: Math.max(a.y1, q.y1) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+  const b = box || boxesOf(shown);
   if (!shown.length || isEmpty(b)) throw new Error('There is nothing to send to Forge.');
   const U = (x) => x - b.x0, V = (y) => b.y1 - y, uv = (p) => [U(p[0]), V(p[1])], out = [], names = new Set();
   const nameOf = (base) => { let n = String(base || 'Sketch').slice(0, 60), k = 2; while (names.has(n)) n = `${String(base).slice(0, 56)} ${k++}`; names.add(n); return n; };
-  const table = (anchors, closed) => {
-    const pts = [];
-    for (const [p0, c1, c2, q] of segments(anchors, closed)) {
-      const a = uv(p0), s = [uv(c1), uv(c2), uv(q)], straight = c1[0] === p0[0] && c1[1] === p0[1] && c2[0] === q[0] && c2[1] === q[1];
-      const bulge = straight ? 0 : arcBulge(a, ...s);
-      if (straight || bulge !== null) { pts.push(bulge ? [n4(a[0]), n4(a[1]), n4(bulge)] : [n4(a[0]), n4(a[1])]); continue; }
-      note('curves that are not parts of circles, cut into short straight pieces');
-      for (let i = 0; i < 12; i++) { const t = i / 12, m = 1 - t, x = m * m * m * a[0] + 3 * m * m * t * s[0][0] + 3 * m * t * t * s[1][0] + t * t * t * s[2][0], y = m * m * m * a[1] + 3 * m * m * t * s[0][1] + 3 * m * t * t * s[1][1] + t * t * t * s[2][1]; pts.push([n4(x), n4(y)]); }
+  const table = (edges, closed) => {
+    const pts = [], put = (p, bulge = 0) => pts.push(bulge ? [n4(p[0]), n4(p[1]), n4(bulge)] : [n4(p[0]), n4(p[1])]);
+    for (const e of edges) {
+      if (e.k === 'l') { put(uv(e.p)); continue; }
+      if (e.k === 'a') { const n = Math.ceil(Math.abs(e.s) / (Math.PI * 0.75)); for (let i = 0; i < n; i++) put(uv(at(e, i / n)), -Math.tan(e.s / n / 4)); continue; } // y is up in Forge, so a turn goes the other way
+      note('curves that are not parts of circles, cut into short straight pieces'); for (const t of breaks(e, 0.01).slice(0, -1)) put(uv(at(e, t)));
     }
-    if (!closed) { const z = anchors.at(-1); pts.push([n4(U(z.x)), n4(V(z.y))]); }
-    return pts;
+    if (!closed && edges.length) put(uv(edges.at(-1).q)); return pts;
   };
-  for (const { node: n } of walk(shown)) {
-    if (n.hidden) continue;
-    const c = (w, h) => ({ cx: n4(U(n.x + w / 2)), cy: n4(V(n.y + h / 2)) });
-    if (n.type === 'rect') out.push(n.radius > 0 ? { name: nameOf(n.name), shape: 'rounded_rect', w: n4(n.w), h: n4(n.h), r: n4(Math.min(n.radius, n.w / 2, n.h / 2)), ...c(n.w, n.h) } : { name: nameOf(n.name), shape: 'rect', w: n4(n.w), h: n4(n.h), ...c(n.w, n.h) });
-    else if (n.type === 'ellipse') out.push(Math.abs(n.w - n.h) < 1e-9 ? { name: nameOf(n.name), shape: 'circle', w: n4(n.w), ...c(n.w, n.h) } : { name: nameOf(n.name), shape: 'ellipse', w: n4(n.w), h: n4(n.h), ...c(n.w, n.h) });
-    else if (n.type === 'path') {
-      out.push({ name: nameOf(n.name), shape: 'points', closed: n.closed ? 'closed' : 'open', pts: table(n.anchors, n.closed) });
-      (n.rings || []).forEach((r, i) => out.push({ name: nameOf(`${n.name} hole ${i + 1}`), shape: 'points', closed: 'closed', pts: table(r, true) }));
-      if (n.rings) note('holes, sent as sketches of their own to cut');
-    } else if (n.type === 'text') note('text, which Forge sketches do not take');
-  }
+  const points = (name, edges, closed) => { const o = closed && circleIn(edges); if (o) { out.push({ name: nameOf(name), shape: 'circle', w: n4(2 * o.r), cx: n4(U(o.c[0])), cy: n4(V(o.c[1])) }); return; } const pts = table(edges, closed); if (pts.length >= 2) out.push({ name: nameOf(name), shape: 'points', closed: closed ? 'closed' : 'open', pts }); };
+  const rings = (n, list) => list.forEach((r, i) => points(i ? `${n.name} hole ${i}` : n.name, edgesOf(r, true), true));
+  const put = (n) => {
+    const at0 = { cx: n4(U(n.x + n.w / 2)), cy: n4(V(n.y + n.h / 2)) };
+    if (n.type === 'rect') out.push(n.radius > 0 ? { name: nameOf(n.name), shape: 'rounded_rect', w: n4(n.w), h: n4(n.h), r: n4(Math.min(n.radius, n.w / 2, n.h / 2)), ...at0 } : { name: nameOf(n.name), shape: 'rect', w: n4(n.w), h: n4(n.h), ...at0 });
+    else if (n.type === 'ellipse') out.push(Math.abs(n.w - n.h) < 1e-9 ? { name: nameOf(n.name), shape: 'circle', w: n4(n.w), ...at0 } : { name: nameOf(n.name), shape: 'ellipse', w: n4(n.w), h: n4(n.h), ...at0 });
+    else { points(n.name, edgesOf(n.anchors, n.closed), n.closed); (n.rings || []).forEach((r, i) => points(`${n.name} hole ${i + 1}`, edgesOf(r, true), true)); if (n.rings) note('holes, sent as sketches of their own to cut'); }
+  };
+  const go = (list, clip) => { for (const n of list) {
+    if (n.hidden) continue; if (n.type === 'group') { go(n.children || [], clip); continue; }
+    if (n.type === 'frame') { const c = clip || { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity }; go(n.children || [], { x0: Math.max(c.x0, n.x), y0: Math.max(c.y0, n.y), x1: Math.min(c.x1, n.x + n.w), y1: Math.min(c.y1, n.y + n.h) }); continue; }
+    if (n.type === 'text') { note('text, which Forge sketches do not take'); continue; } if (!clip) { put(n); continue; } if (clip.x1 <= clip.x0 || clip.y1 <= clip.y0) continue;
+    const { anchors, closed } = asPath(n), runs = [[anchors, closed], ...(n.rings || []).map((r) => [r, true])].map(([a, shut]) => within(edgesOf(a, shut), shut, clip));
+    if (runs.every((r) => r === null)) { put(n); continue; } // all of it shows
+    if (!closed) { runs[0].forEach((r, i) => points(i ? `${n.name} ${i + 1}` : n.name, edgesOf(anchorsOf(r, false), false), false)); continue; }
+    const shape = clipShape(n, clip); if (!shape) { put(n); note('shapes that could not be cut at the edge of their frame, sent whole'); continue; } if (!shape.length) continue;
+    rings(n, shape); if (shape.length > 1) note('holes and parts of a shape, sent as sketches of their own');
+  } };
+  go(shown, null);
   if (!out.length) throw new Error('Forge sketches are made from rectangles, ellipses and paths; there are none here.');
+  const long = out.findIndex((k) => k.pts && k.pts.length > MOST); if (long >= 0) throw new Error(`"${out[long].name}" has too many points for a Forge sketch. Draw it with fewer, or split it.`);
   return { format: SKETCH_FORMAT, version: 1, units: 'mm', name: String(name).slice(0, 80), origin: 'lower left', sketches: out, notes: [...notes].map(([w, k]) => `${k} × ${w}`) };
 }

@@ -88,14 +88,14 @@ test('relative asks: "even smaller" steps one level from the enclosure, at the f
   P = applyOps(P, lp.ops, { actor: 'user' }).project; assert.equal(compactState(P).level, 2);
   lp = localPlan('even smaller please', P);
   assert.equal(lp.understood, true); assert.equal(lp.ops.length, 0, 'nothing to design: already at the floor');
-  assert.match(lp.say, /Already at the smallest under Forge's rules: 27\.8 cm3, 67\.8 x 12\.6 x 32\.5 mm\. Level 2 \(super compact \(tightest\)\) with 1\.2 mm walls and 0\.2 mm clearance/);
+  assert.match(lp.say, /Already at the smallest under Forge's rules: 27\.8 cm3, 67\.8 x 32\.5 x 12\.6 mm\. It is super compact, with 1\.2 mm walls and 0\.2 mm clearance/);
   assert.match(lp.say, /Length: parts/);
   lp = localPlan('make it more compact', P); assert.equal(lp.ops.length, 0);
-  lp = localPlan('less compact', P); assert.equal(lp.ops[0].compact, 1); assert.match(lp.say, /one step looser/);
+  lp = localPlan('less compact', P); assert.equal(lp.ops[0].step, -1); assert.match(lp.say, /one step looser/);
   P = applyOps(P, lp.ops, { actor: 'user' }).project; assert.equal(compactState(P).level, 1);
-  lp = localPlan('roomier', P); assert.equal(lp.ops[0].compact, 0);
+  lp = localPlan('roomier', P); assert.equal(lp.ops[0].step, -1);
   P = applyOps(P, lp.ops, { actor: 'user' }).project; assert.equal(compactState(P).level, 0); assert.equal(+enc(P).wall, 1.6, 'back at the normal wall');
-  lp = localPlan('roomier', P); assert.equal(lp.ops.length, 0); assert.match(lp.say, /already at normal size/i);
+  lp = localPlan('roomier', P); assert.equal(lp.ops[0].compact, undefined); assert.equal(lp.ops[0].clearance, 0.8, 'looser than normal: 0.5 mm more round the parts'); for (const t of ['make it bigger', 'loosen the fit', 'make it less tight', 'give the board more room', 'it is too tight']) assert.match(localPlan(t, P).say, /0\.8 mm/, t);
   // a different word is absolute: "compact" after super compact is level 1, not a step
   P = design(P, { compact: 2 }).project; assert.equal(localPlan('compact enclosure', P).ops[0].compact, 1);
   // a request with no size word keeps the level (and the wall) the enclosure has
@@ -140,7 +140,7 @@ test('starter: normal, compact and tightest all pass the exact scorecard; each i
 test('the report: the envelope that was built, the smallest this board allows, how far above it, and what limits it', async () => {
   const P = design(starterProject('a1'), { compact: 1 }).project, x = await exact(P), st = compactState(P);
   const rp = reportParts(st.meta, x.env, P.pcb);
-  assert.match(rp.head, /^Envelope 67\.8 x 13\.3 x 33\.2 mm \(29\.9 cm3\)\. Smallest under Forge's rules: about 27\.8 cm3 \(67\.8 x 12\.6 x 32\.5 mm; 1\.2 mm walls, 0\.2 mm clearance\), you are 8% above it\./);
+  assert.match(rp.head, /^Envelope 67\.8 x 33\.2 x 13\.3 mm \(29\.9 cm3\)\. Smallest under Forge's rules: about 27\.8 cm3 \(67\.8 x 32\.5 x 12\.6 mm; 1\.2 mm walls, 0\.2 mm clearance\), you are 8% above it\./);
   assert.match(rp.head, /Say "even smaller"/);
   assert.match(rp.limits, /Length: parts \(BOARD, 65 mm\) plus 1\.4 mm wall and clearance per end/);
   assert.match(rp.limits, /height is GPIO_HEADER, the tallest part \(10\.1 mm/i); assert.match(rp.limits, /walls are 1\.2 mm, the thinnest that prints/i); assert.match(rp.limits, /no room for screw bosses/i);
@@ -148,7 +148,7 @@ test('the report: the envelope that was built, the smallest this board allows, h
   assert.match(r2.head, /this is that size/); assert.doesNotMatch(r2.head, /Say "even smaller"/); assert.match(r2.limits, /1\.05 mm, near the exact check's 1 mm limit/);
   const N = design(starterProject('a1'), { compact: 0 }).project, z = await exact(N), r0 = reportParts(compactState(N).meta, z.env, N.pcb);
   assert.match(r0.head, /% above it\. Say "compact" or "super compact"/);
-  assert.match(floorText(T), /^Already at the smallest under Forge's rules: 27\.8 cm3, 67\.8 x 12\.6 x 32\.5 mm/);
+  assert.match(floorText(T), /^Already at the smallest under Forge's rules: 27\.8 cm3, 67\.8 x 32\.5 x 12\.6 mm/);
 });
 
 test('the tightest level is the exact check\'s own limit: a hair smaller fails, so "the smallest this board allows" is true', async () => {
@@ -300,7 +300,7 @@ test('settle: a failing exact check steps tightest -> compact -> normal -> a str
   });
   assert.equal(out.passed, true); assert.deepEqual(calls, ['2:bullet', '1:bullet']);
   assert.equal(out.steps.length, 1); assert.deepEqual([out.steps[0].kind, out.steps[0].from, out.steps[0].to], ['level', 2, 1]);
-  assert.match(stepText(out.steps[0]), /Super compact \(tightest\) did not pass the exact check on this board \(wall around BOARD >= 1\.2 mm: min 1\.1 mm\), so I stepped back to compact/);
+  assert.match(stepText(out.steps[0]), /Super compact did not pass the exact check on this board \(wall around BOARD >= 1\.2 mm: min 1\.1 mm\), so I stepped back to compact/);
   assert.equal(compactState(P).level, 1); assert.equal(compactState(P).limit.level, 2); assert.equal(maxLevel(compactState(P)), 1);
   assert.equal(enc(P).style, 'bullet', 'the style is kept while a level is left');
   // everything fails but a straight body at normal: 2 -> 1 -> 0 -> monolith

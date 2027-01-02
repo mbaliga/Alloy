@@ -213,7 +213,7 @@ await importStep(page, fusedStep, 1);
 await page.waitForSelector('#parts-single');
 await page.click('#parts-split-one');
 await page.waitForSelector('text=one connected solid');
-assert.match(await page.textContent('body'), /ONE_BLOCK" is one connected solid/);
+assert.match(await page.textContent('body'), /(?:ONE_BLOCK|One block)" is one connected solid/);
 assert.equal(await page.locator('#p-layers .asmrow').count(), 1, 'nothing changed');
 await page.close();
 

@@ -53,11 +53,13 @@ for (const [size, opts, kind] of SIZES.filter((z) => !process.env.ONLY || z[0] =
   // status bar: items present (behind "..." on a phone)
   const ids = ['ortho', 'gridtog', 'sec-btn', 'edges', 'sb-units', 'theme', 'gear', 'sb-sound', 'kchip', 'sb-read'];
   if (phone) { assert.equal(await page.isVisible('#ortho'), false, T + ': items wait behind ...'); await page.tap('#sb-more'); await page.waitForSelector('#sbitems.open'); }
+  else { assert.equal(await page.isVisible('#ortho'), false, T + ': the view switches are one menu'); await click(page, '#sb-view', touch); await page.waitForSelector('#sbview.open'); }
   for (const id of ids) assert.ok(await rect(page, '#' + id), `${T}: status item #${id} is visible`);
   assert.ok(await page.evaluate(() => !!document.querySelector('#statusbar [data-gz=snap]')), T + ': snap');
-  // icons only: no visible label word, but an accessible name on every item
+  // every item has an accessible name and an icon; the switches show their name too, the bar itself shows words only where a picture says too little (View, the units, the curves)
+  const WORDS = { '#ortho': 'Orthographic', '#gridtog': 'Grid', '[data-gz=snap]': 'Snap to grid', '#sec-btn': 'Section', '#edges': 'Edges', '#sb-sound': 'Menu sounds', ...(phone ? { '#sb-units': 'Units', '#theme': 'Light or dark', '#gear': 'Settings' } : { '#sb-units': 'mm' }) };
   const lab = await page.evaluate(() => ['#layers-btn', '#ortho', '#gridtog', '[data-gz=snap]', '#sec-btn', '#edges', '#sb-units', '#theme', '#sb-sound', '#gear'].map((sel) => { const e = document.querySelector('#statusbar ' + sel); const cs = getComputedStyle(e, '::after'); const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(''); return { sel, name: e.getAttribute('aria-label'), after: cs.content, own, text: e.innerText.trim(), ic: !!e.querySelector('svg') }; }));
-  for (const l of lab) { assert.ok(l.name && l.name.length > 1, `${T}: ${l.sel} has an accessible name`); assert.ok(l.after === 'none' || l.after === 'normal' || l.after === '""', `${T}: ${l.sel} has no label text (${l.after})`); assert.equal(l.own, '', `${T}: ${l.sel} no own text`); assert.ok(l.text === '' || /^\d+$/.test(l.text), `${T}: ${l.sel} shows no word ("${l.text}")`); assert.ok(l.ic, `${T}: ${l.sel} has an icon`); }
+  for (const l of lab) { assert.ok(l.name && l.name.length > 1, `${T}: ${l.sel} has an accessible name`); assert.ok(l.after === 'none' || l.after === 'normal' || l.after === '""', `${T}: ${l.sel} has no label text (${l.after})`); assert.equal(l.own, '', `${T}: ${l.sel} no own text`); if (WORDS[l.sel]) assert.ok(l.text.startsWith(WORDS[l.sel]), `${T}: ${l.sel} reads "${l.text}"`); else assert.ok(l.text === '' || /^\d+$/.test(l.text), `${T}: ${l.sel} shows no word ("${l.text}")`); assert.ok(l.ic, `${T}: ${l.sel} has an icon`); }
   const sbr = await rect(page, '#statusbar'); if (!phone) assert.ok(sbr.r >= W - edge - 12 && sbr.l > W / 5, T + ': status bar at the bottom right ' + JSON.stringify(sbr));
 
   // perspective toggles the camera
@@ -130,9 +132,9 @@ for (const [size, opts, kind] of SIZES.filter((z) => !process.env.ONLY || z[0] =
   const shown = () => page.evaluate(() => { const t = document.querySelector('#lptip'); return t && !t.hidden ? t.textContent : null; });
   const ev = (sel, type) => page.evaluate(({ sel, type }) => { const e = document.querySelector(sel), r = e.getBoundingClientRect(); e.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); }, { sel, type });
   if (!touch) {
-    assert.equal(await page.evaluate(() => document.querySelector('#gridtog').hasAttribute('title')), false, T + ': one tooltip, not a native title as well');
-    await page.hover('#gridtog'); await page.waitForFunction(() => { const t = document.querySelector('#lptip'); return t && !t.hidden; }, null, { timeout: 3000 });
-    assert.match(await shown(), /^Grid/, T + ': hover names the item'); const tb2 = await rect(page, '#lptip'), gb = await rect(page, '#gridtog'); assert.ok(tb2.b <= gb.t, T + ': the bubble sits above the item');
+    assert.equal(await page.evaluate(() => document.querySelector('#theme').hasAttribute('title')), false, T + ': one tooltip, not a native title as well');
+    await page.hover('#theme'); await page.waitForFunction(() => { const t = document.querySelector('#lptip'); return t && !t.hidden; }, null, { timeout: 3000 });
+    assert.match(await shown(), /^Light or dark/, T + ': hover names the item'); const tb2 = await rect(page, '#lptip'), gb = await rect(page, '#theme'); assert.ok(tb2.b <= gb.t, T + ': the bubble sits above the item');
     await page.mouse.move(W / 2, 120); await page.waitForFunction(() => document.querySelector('#lptip').hidden); await page.hover('#rail #nav-pan'); await page.waitForFunction(() => { const t = document.querySelector('#lptip'); return t && !t.hidden; }); assert.match(await shown(), /^Pan/); await page.mouse.move(W / 2, 120);
   } else {
     for (const [sel, name] of [['#layers-btn', /Overlays/], ['#rail #nav-pan', /^Pan/], ['#vk-iso', /Default view/], ['#rail #fit-btn', /^Centre/]]) {

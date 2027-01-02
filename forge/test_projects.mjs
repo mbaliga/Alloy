@@ -11,6 +11,6 @@ test('a recent project says what is in it, how large it is and when it was put a
 });
 test('every replacement goes through the question that puts the project away; a failed copy asks again', () => {
   const src = fs.readFileSync(new URL('./src/main.js', import.meta.url), 'utf8'), body = src.slice(src.indexOf('const confirmReplace'), src.indexOf('const putAway'));
-  assert.match(body, /if \(!work \|\| await putAway\(P\)\) return true;\s+return confirmDialog\(\{ title: 'No room to keep it'/);
-  assert.equal((src.match(/confirmDialog\(\{ title, confirmLabel: 'Replace project'/g) || []).length, 1, 'one question');
+  assert.match(body, /if \(!work \|\| await putAway\(P\)\) return true;\s+return confirmDialog\(\{ title: 'No room to keep it', kind: 'lose'/);
+  assert.equal((src.match(/confirmDialog\(\{ title, kind: 'replace', confirmLabel: 'Replace project'/g) || []).length, 1, 'one question');
 });

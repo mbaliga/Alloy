@@ -15,7 +15,7 @@ public final class ArtifactValidator {
         if (config == null) errors.add("No recipe is available");
         if (mesh != null) {
             MeshModel.GeometryReport geometry = mesh.geometryReport();
-            if (!geometry.isWatertight()) warnings.add("Mesh health: " + geometry.summary());
+            if (geometry.hasFaults()) warnings.add("The surface of the model has " + geometry.summary() + ".");
         }
         if (result != null) {
             GcodeSafetyValidator.Report safety = config == null

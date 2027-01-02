@@ -217,7 +217,8 @@ function bbox(pos) {
   return { min: mn.map((v) => +v.toFixed(3)), max: mx.map((v) => +v.toFixed(3)) };
 }
 
-function packAsset(name, pos, idx) {
+/** A mesh as the project keeps it. */
+export function packAsset(name, pos, idx) {
   pos = pos instanceof Float32Array ? pos : new Float32Array(pos);
   idx = idx instanceof Uint32Array ? idx : new Uint32Array(idx);
   return {
@@ -241,7 +242,7 @@ function parseSTL(buf) {
   }
   const txt = new TextDecoder().decode(buf);
   const v = [...txt.matchAll(/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g)];
-  if (v.length < 3) throw new Error(n > 0 && size > buf.byteLength ? 'the STL file is cut short' : 'no triangles in this STL file');
+  if (v.length < 3) throw new Error(n > 0 && size > buf.byteLength ? 'This STL file is cut short. Export it again, or send it again.' : 'There are no triangles in this STL file. Export the model again, then import that file.');
   const pos = new Float32Array(v.length * 3), idx = new Uint32Array(v.length);
   v.forEach((m, i) => { pos[i * 3] = +m[1]; pos[i * 3 + 1] = +m[2]; pos[i * 3 + 2] = +m[3]; idx[i] = i; });
   return { pos, idx };
@@ -293,11 +294,11 @@ export function parseOBJ(text) {
     else if (t.startsWith('f ')) {
       const n = pos.length / 3;
       const f = t.slice(2).trim().split(/\s+/).map((w) => { const i = parseInt(w.split('/')[0], 10); return i < 0 ? n + i : i - 1; });
-      if (f.length < 3 || f.some((i) => !(i >= 0 && i < n))) throw new Error('OBJ face refers to a missing vertex');
+      if (f.length < 3 || f.some((i) => !(i >= 0 && i < n))) throw new Error('This OBJ file is damaged: a face uses a point that is not in the file');
       for (const i of trianglesOf(f, pos)) idx.push(i);
     }
   }
-  if (!idx.length) throw new Error('OBJ has no faces');
+  if (!idx.length) throw new Error('This OBJ file has no faces, so there is no solid to read. Export it again as a mesh, or use STL');
   return { pos, idx };
 }
 
@@ -322,7 +323,7 @@ export async function importFile(file, base = '') {
     // the STEP bytes stay with the model, so "design an enclosure" can read it again as an assembly (its solids apart) instead of guessing sizes
     return { ...packAsset(nm, pos, idx), solids: r.meshes.length, stepB64: bytesToB64(new Uint8Array(buf)) };
   }
-  throw new Error('Supported imports: .stp .step .stl .obj');
+  throw new Error('Forge can\'t read this kind of file. Use STEP, STL or OBJ');
 }
 
 // ───────────── minimal ZIP (store) so hosted pages can hand over .stp/.stl inside an allowed container ─────────────

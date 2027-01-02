@@ -5,6 +5,7 @@ import { buildLayerTree, planDrop, checkMove, ALL } from './layers-tree.js';
 import { featureLocked, bodyLocked } from '../../packages/core/src/model.js';
 import { soloOf } from './selbar.js';
 import { icon } from './icons.js';
+import { pressKeys, keepFocus, inQuotes } from './row-keys.js';
 import { tipText } from './shortcuts.js';
 import { tagLabel } from '../../packages/core/src/labels.js';
 
@@ -98,7 +99,7 @@ export function createLayersPanel(env) {
       onclick: (e) => select(key, e, row), ondblclick: (e) => { if (e.target.closest('.ra,.grip')) return; env.showSheet('layers'); const el = document.querySelector(`#p-layers [data-fid="${f.id}"] .nm`) || row.querySelector('.nm'); if (el) rename(el, f.name || T.label, (v) => env.renameFeature(f.id, v)); },
       onkeydown: (e) => {
         if (e.target !== row) return;
-        if (e.key === 'Enter') { e.preventDefault(); select(key, e, row); }
+        if (pressKeys((x) => select(key, x, row))(e)) keepFocus(`#p-layers [data-fid="${f.id}"]`);
         else if (e.key === 'F2') { e.preventDefault(); rename(row.querySelector('.nm'), f.name || T.label, (v) => env.renameFeature(f.id, v)); }
         else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); keyMove(f, e.key === 'ArrowUp' ? -1 : 1); }
       } });
@@ -106,7 +107,7 @@ export function createLayersPanel(env) {
     const ti = h('span', { class: 'ti', title: T.label }); ti.append(icon(typeIcon(f), 16));
     row.append(...[grip, ti, nm, tag,
       st.skipped && st.warning ? h('span', { class: 'tag cut needs', title: st.warning }, 'needs ' + (env.extName(f))) : null,
-      st.ok === false ? h('span', { class: 'err', title: st.error }, '!') : null,
+      st.ok === false ? h('span', { class: 'err', role: 'img', title: st.error, 'aria-label': `Did not build: ${st.error}` }, '!') : st.warning && !st.skipped ? h('span', { class: 'err note', role: 'img', title: st.warning, 'aria-label': st.warning }, '!') : null,
       act('hid' + (f.suppressed ? '' : ''), f.suppressed ? 'eye-off' : 'eye', f.suppressed ? 'Show' : 'Hide', 'hide', () => env.setFeatureFlag(f, 'suppressed', S.multi.has(key) ? S.multi : null), !!f.suppressed),
       act('lk' + (inh ? ' inh' : ''), lk ? 'lock' : 'lock-open', inh ? `Locked by body ${f.body}` : f.locked ? 'Unlock' : 'Lock', 'lock', () => (inh ? say(`Body ${f.body} is locked. Unlock the body to change this step.`) : env.setFeatureFlag(f, 'locked', S.multi.has(key) ? S.multi : null)), lk),
       (() => { const b = act('', 'ellipsis', 'More actions', null, () => menuAt(b, key)); return b; })()].filter(Boolean));
@@ -117,13 +118,14 @@ export function createLayersPanel(env) {
     if (key) order.push(key);
     const closed = S.collapsed.has(g.key), m = (S.project.bodies || {})[g.name] || {}, sel = key && S.selBody === g.name && !S.sel, multi = key && S.multi.has(key);
     const ghost = g.kind === 'ref', lk = key && bodyLocked(S.project, g.name);
-    const chev = h('span', { class: 'chev', role: 'button', 'aria-label': closed ? 'Expand' : 'Collapse', title: closed ? 'Expand' : 'Collapse', onclick: (e) => { e.stopPropagation(); closed ? S.collapsed.delete(g.key) : S.collapsed.add(g.key); render(); } }); chev.append(icon('chevron-down', 14));
+    const turn = () => { closed ? S.collapsed.delete(g.key) : S.collapsed.add(g.key); render(); }, mine = `#p-layers .row.grp[data-body="${inQuotes(g.key)}"]`, word = closed ? 'Expand' : 'Collapse';
+    const chev = h('button', { class: 'chev', type: 'button', 'aria-expanded': String(!closed), 'aria-label': `${word} ${g.kind === 'all' ? 'All bodies' : g.name}`, title: word, onclick: (e) => { e.stopPropagation(); turn(); keepFocus(`${mine} .chev`); } }); chev.append(icon('chevron-down', 14));
     const lead = g.kind === 'all' ? (() => { const s = h('span', { class: 'ti', title: 'Steps that apply to every body' }); s.append(icon('layers', 16)); return s; })() : h('i', { class: 'dot', style: `background:${g.result?.color || 'var(--pal-aqua)'};margin:0 5px`, title: ghost ? 'Reference body' : 'Body' });
     const nm = h('span', { class: 'nm', title: g.kind === 'all' ? 'Steps for every earlier body' : g.name }, g.kind === 'all' ? 'All bodies' : g.name);
-    const row = h('div', { class: 'row grp' + (closed ? ' closed' : '') + (sel ? ' sel' : '') + (multi ? ' multi' : '') + (m.hidden ? ' off' : '') + (soloOf(S) && S.solo !== g.name && key ? ' dimmed' : '') + (lk ? ' locked' : ''), 'data-body': g.key, 'data-key': key || '', tabindex: '0',
-      onclick: (e) => { if (key) select(key, e, row); else { closed ? S.collapsed.delete(g.key) : S.collapsed.add(g.key); render(); } },
+    const row = h('div', { class: 'row grp' + (closed ? ' closed' : '') + (sel ? ' sel' : '') + (multi ? ' multi' : '') + (m.hidden ? ' off' : '') + (soloOf(S) && S.solo !== g.name && key ? ' dimmed' : '') + (lk ? ' locked' : ''), 'data-body': g.key, 'data-key': key || '', tabindex: '0', role: 'button', ...(key ? { 'aria-pressed': String(!!sel) } : { 'aria-expanded': String(!closed) }),
+      onclick: (e) => { if (key) select(key, e, row); else turn(); },
       ondblclick: (e) => { if (!key || ghost || e.target.closest('.ra')) return; env.showSheet('layers'); rename((document.querySelector(`#p-layers [data-key="${key}"] .nm`) || row.querySelector('.nm')), g.name, (v) => env.renameBody(g.name, v)); },
-      onkeydown: (e) => { if (e.target !== row) return; if (e.key === 'Enter' && key) select(key, e, row); else if (e.key === 'F2' && key && !ghost) rename(row.querySelector('.nm'), g.name, (v) => env.renameBody(g.name, v)); } });
+      onkeydown: (e) => { if (e.target !== row) return; if (pressKeys((x) => (key ? select(key, x, row) : turn()))(e) || (e.key === 'ArrowLeft' && !closed || e.key === 'ArrowRight' && closed) && (turn(), true)) keepFocus(mine); else if (e.key === 'F2' && key && !ghost) rename(row.querySelector('.nm'), g.name, (v) => env.renameBody(g.name, v)); } });
     row.append(...[chev, lead, nm,
       ghost ? h('span', { class: 'tag ref', title: tagLabel('ref').tip }, tagLabel('ref').long) : g.result ? h('span', { class: 'tag', title: 'Volume' }, `${(g.result.volume / 1000).toFixed(1)} cm³`) : h('span', { class: 'tag', title: 'Applies to every body' }, 'all')].filter(Boolean));
     if (key) {

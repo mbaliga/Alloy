@@ -70,7 +70,7 @@ One milestone per session, one branch, one pull request, and the milestone's Don
 - The full headless suite took about half an hour on a two-core sandbox during the review. Run the test files your change touches while you work, and the full suite once before the pull request.
 - Never loosen a tolerance, a parity threshold or a validity label to make something pass. A missed target is reported as missed.
 - Never commit client geometry, owner-supplied models, keys or build output. The benchmark boards in the public repo are synthetic.
-- No telemetry and no network calls except the model endpoint the user configures.
+- No telemetry and no network calls except those the root README lists.
 - Stay inside your lane's paths for the session, listed in the lane tables. If the milestone needs a file outside them, stop and ask.
 - Record the result in `docs/status/<session>.md` in the same PR: every Done item as MET or NOT MET with its test, and what was not done. Do not edit the roadmap files. The roadmap sessions (T2 and each close-out) do that, so two open pull requests never collide on them.
 - Stop and ask when a milestone needs an owner decision (listed at the end), a licence change, a new runtime dependency over 1 MB, or a change to the vendored loop engine.

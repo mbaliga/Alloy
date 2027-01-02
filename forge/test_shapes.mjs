@@ -153,14 +153,16 @@ test('a failed outline prism falls back to the box, with a warning that names th
 });
 
 // ---------------------------------------------------------------- checks against shapes
-async function turnedBoard() {
+async function turnedBoard({ loose = false } = {}) {
   const { P } = await projectOf([{ shape: R.makeBaseBox(60, 30, 1.6), name: 'BOARD' }, { shape: R.makeBaseBox(10, 8, 2).translate(-15, 0, 1.6), name: 'CHIP' }, { shape: R.makeCylinder(3, 14, [10, 0, 1.6], [0, 0, 1]), name: 'POST' }]);
   let Q = ops(P, [{ op: 'design_enclosure', asset: 'a1', compact: 1 }]).project;
   Q = ops(Q, [{ op: 'rotate_part', part: 'POST', x: 30, z: 30 }, { op: 'design_enclosure', asset: 'a1' }]).project;
-  return Q;
+  if (!loose) return Q;
+  // the post sits loose, so it keeps a sleeve of its own (a part that is soldered to the board has none), and the sleeve follows its shape: that is where its box and its solid differ
+  return ops(Q, [{ op: 'set_pcb_component', component: { ...Q.pcb.components.find((c) => c.name === 'POST'), stiffness: 'compliant' } }, { op: 'design_enclosure', asset: 'a1' }]).project;
 }
 test('checks against shapes: on a board with a turned part, its box interferes with the real-mode shell and its solid does not; the wall from the solid is no smaller; the rows say shape', async () => {
-  const Pb = await turnedBoard(), Pr = ops(Pb, [{ op: 'set_part_shapes', mode: 'real' }]);
+  const Pb = await turnedBoard({ loose: true }), Pr = ops(Pb, [{ op: 'set_part_shapes', mode: 'real' }]);
   assert.ok(Pr.log.some((l) => /fitted again/.test(l)), Pr.log.join(' | '));
   const P = Pr.project, post = P.pcb.components.find((c) => c.name === 'POST');
   assert.equal(P.pcb.partShapes, 'real');
@@ -276,6 +278,6 @@ test('an imported STEP body is B-rep on the OCCT kernel: a fillet on its vertica
   const M = emptyProject(); M.settings.kernel = 'occt'; M.assets.s1 = { name: 'mesh', tris: 1, pos: '', idx: '', bbox: { min: [0, 0, 0], max: [1, 1, 1] } };
   M.features.push(defaultFeature('import', { asset: 's1', name: 'mesh', body: 'A', op: 'add' }));
   const b3 = await client.build(M), err = Object.values(b3.status).find((s) => !s.ok);
-  assert.match(err.error, /a mesh builds on the Manifold kernel only/);
+  assert.match(err.error, /is a mesh \(STL or OBJ\), which exact curves cannot use/);
   r0.dispose(); b3.dispose();
 });

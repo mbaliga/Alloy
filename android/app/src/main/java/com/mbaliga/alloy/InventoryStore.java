@@ -15,13 +15,13 @@ import java.util.UUID;
 
 /** Small local inventory store; the persistence boundary can later move to Room. */
 public final class InventoryStore {
-    private static final int MAX_QUANTITY = 100_000;
+    static final int MAX_QUANTITY = 100_000;
     private static final int MAX_CUSTOM_ITEMS = 64;
     private static final int MAX_NAME = 80;
     private static final int MAX_CATEGORY = 40;
     private static final int MAX_UNIT = 24;
     private static final int MAX_CARE = 240;
-    private static final int MAX_SERVICE_INTERVAL_DAYS = 3_650;
+    static final int MAX_SERVICE_INTERVAL_DAYS = 3_650;
     private static final long MAX_FILAMENT_USAGE_MM = 100_000_000L;
     private static final int MAX_CONSUMED_JOBS = 128;
     private static final long DAY_MILLIS = 24L * 60L * 60L * 1000L;
@@ -572,34 +572,34 @@ public final class InventoryStore {
 
     private static Item[] definitions() {
         return new Item[]{
-                builtin("nozzle-04", "0.4 mm nozzle", "Consumable", "spare", 1, 0, "Record current spare count; replace after wear or a clog"),
-                builtin("pei-plate", "Textured PEI plate", "Build surface", "in rotation", 1, 30, "Record plate count; clean and inspect adhesion surface"),
-                builtin("ptfe-tube", "PTFE tube", "Feed path", "spare", 1, 0, "Record current spare count"),
-                builtin("lubricant", "Silicone lubricant", "Maintenance", "bottle", 1, 90, "Record bottle count and service history"),
-                builtin("pla-basic", "Bambu PLA Basic", "Filament", "g", 250, 0, "Record measured stock · dry storage · confirm feed route"),
-                builtin("petg-basic", "Bambu PETG", "Filament", "g", 250, 0, "Record measured stock · confirm plate, route and dry storage"),
-                builtin("tpu", "Bambu TPU", "Filament", "g", 250, 0, "Record measured stock · external/direct path only; do not assume AMS lite compatibility"),
-                builtin("pva", "Bambu PVA", "Filament", "g", 250, 0, "Record measured stock · dry PVA only may use AMS Lite; wet/absorbent PVA stays external/direct · keep dry and confirm the exact recipe"),
-                builtin("support-pla", "Support material for PLA", "Filament", "g", 250, 0, "Record measured stock · confirm selected support material and feed route"),
-                builtin("support-petg", "Support material for PETG", "Filament", "g", 250, 0, "Record measured stock · confirm selected support material and feed route"),
-                builtin("abs", "ABS · printer-specific review", "Filament", "g", 0, 0, "Track only · not recommended on A1 Mini; check the active printer before use"),
-                builtin("asa", "ASA · printer-specific review", "Filament", "g", 0, 0, "Track only · not recommended on A1 Mini; check the active printer before use"),
-                builtin("pc", "PC · printer-specific review", "Filament", "g", 0, 0, "Track only · not recommended on A1 Mini; check the active printer before use"),
-                builtin("pa", "PA / Nylon · printer-specific review", "Filament", "g", 0, 0, "Track only · not recommended on A1 Mini; check the active printer before use"),
-                builtin("pet", "PET · printer-specific review", "Filament", "g", 0, 0, "Track only · not recommended on A1 Mini; check the active printer before use"),
-                builtin("pla-cf", "Bambu PLA-CF · printer-specific review", "Filament", "g", 0, 0, "Track only · not recommended on A1 Mini (fiber-filled class); check active printer and nozzle before use"),
-                builtin("petg-cf", "PETG-CF · printer-specific review", "Filament", "g", 0, 0, "Track only · not recommended on A1 Mini; check nozzle and active printer before use"),
-                builtin("cf-gf-filled", "Other CF/GF-filled polymer · review", "Filament", "g", 0, 0, "Track only · not recommended on A1 Mini; abrasive materials need printer/nozzle review"),
-                builtin("bvoh", "BVOH", "Filament", "g", 0, 0, "Track only · AMS Lite only lists dry BVOH; confirm exact A1 mini profile and route"),
-                builtin("pp", "PP · printer-specific review", "Filament", "g", 0, 0, "Track only · not listed in A1 mini printer material table; confirm exact profile and route"),
-                builtin("pom", "POM · printer-specific review", "Filament", "g", 0, 0, "Track only · not listed in A1 mini printer material table; confirm exact profile and route"),
-                builtin("hips", "HIPS · printer-specific review", "Filament", "g", 0, 0, "Track only · not listed in A1 mini printer material table; confirm exact profile and route"),
-                builtin("bambu-paht-cf", "Bambu PAHT-CF · printer-specific review", "Filament", "g", 0, 0, "Track only · A1 mini fiber-filled class is not recommended; check active printer and nozzle"),
-                builtin("pla-glow", "PLA Glow · printer-specific review", "Filament", "g", 0, 0, "Track only · not recommended for AMS Lite; confirm exact A1 mini product/profile route"),
-                builtin("pet-cf", "PET-CF · printer-specific review", "Filament", "g", 0, 0, "Track only · not recommended on A1 Mini; AMS Lite unsupported"),
-                builtin("pa6-cf", "PA6-CF · printer-specific review", "Filament", "g", 0, 0, "Track only · not recommended on A1 Mini; AMS Lite unsupported"),
-                builtin("tpu-95a", "TPU 95A · printer-specific review", "Filament", "g", 0, 0, "Track only · AMS Lite unsupported; confirm exact TPU grade and printer route"),
-                builtin("tpe", "TPE · printer-specific review", "Filament", "g", 0, 0, "Track only · AMS Lite unsupported; not rated for A1 mini; confirm exact product")
+                builtin("nozzle-04", "0.4 mm nozzle", "Consumable", "spare", 1, 0, "Change it when it is worn or clogged"),
+                builtin("pei-plate", "Textured PEI plate", "Build surface", "in rotation", 1, 30, "Keep it clean, and look whether prints still hold on it"),
+                builtin("ptfe-tube", "PTFE tube", "Feed path", "spare", 1, 0, "Change it when it is worn or kinked"),
+                builtin("lubricant", "Silicone lubricant", "Maintenance", "bottle", 1, 90, "Note when you last used it"),
+                builtin("pla-basic", "Bambu PLA Basic", "Filament", "g", 250, 0, "Store it dry"),
+                builtin("petg-basic", "Bambu PETG", "Filament", "g", 250, 0, "Store it dry. Check that the plate suits it"),
+                builtin("tpu", "Bambu TPU", "Filament", "g", 250, 0, "From the holder only, not from the AMS lite"),
+                builtin("pva", "Bambu PVA", "Filament", "g", 250, 0, "Keep it dry. Only dry PVA may go in the AMS lite; damp PVA goes from the holder"),
+                builtin("support-pla", "Support material for PLA", "Filament", "g", 250, 0, "Store it dry. Check which material it goes with"),
+                builtin("support-petg", "Support material for PETG", "Filament", "g", 250, 0, "Store it dry. Check which material it goes with"),
+                builtin("abs", "ABS", "Filament", "g", 0, 0, "Track only · not recommended on A1 mini"),
+                builtin("asa", "ASA", "Filament", "g", 0, 0, "Track only · not recommended on A1 mini"),
+                builtin("pc", "PC", "Filament", "g", 0, 0, "Track only · not recommended on A1 mini"),
+                builtin("pa", "PA / Nylon", "Filament", "g", 0, 0, "Track only · not recommended on A1 mini"),
+                builtin("pet", "PET", "Filament", "g", 0, 0, "Track only · not recommended on A1 mini"),
+                builtin("pla-cf", "Bambu PLA-CF", "Filament", "g", 0, 0, "Track only · not recommended on A1 mini. It wears the nozzle"),
+                builtin("petg-cf", "PETG-CF", "Filament", "g", 0, 0, "Track only · not recommended on A1 mini. It wears the nozzle"),
+                builtin("cf-gf-filled", "Other materials with fibres", "Filament", "g", 0, 0, "Track only · not recommended on A1 mini. It wears the nozzle"),
+                builtin("bvoh", "BVOH", "Filament", "g", 0, 0, "Track only · keep it dry. The A1 mini has no profile for it"),
+                builtin("pp", "PP", "Filament", "g", 0, 0, "Track only · Bambu Lab does not list it for the A1 mini"),
+                builtin("pom", "POM", "Filament", "g", 0, 0, "Track only · Bambu Lab does not list it for the A1 mini"),
+                builtin("hips", "HIPS", "Filament", "g", 0, 0, "Track only · Bambu Lab does not list it for the A1 mini"),
+                builtin("bambu-paht-cf", "Bambu PAHT-CF", "Filament", "g", 0, 0, "Track only · not recommended on A1 mini. It wears the nozzle"),
+                builtin("pla-glow", "PLA Glow", "Filament", "g", 0, 0, "Track only · not for the AMS lite"),
+                builtin("pet-cf", "PET-CF", "Filament", "g", 0, 0, "Track only · not recommended on A1 mini, and not for the AMS lite"),
+                builtin("pa6-cf", "PA6-CF", "Filament", "g", 0, 0, "Track only · not recommended on A1 mini, and not for the AMS lite"),
+                builtin("tpu-95a", "TPU 95A", "Filament", "g", 0, 0, "Track only · from the holder, not from the AMS lite"),
+                builtin("tpe", "TPE", "Filament", "g", 0, 0, "Track only · not rated for the A1 mini, and not for the AMS lite")
         };
     }
 
@@ -692,7 +692,7 @@ public final class InventoryStore {
         }
 
         public boolean needsServiceAttention() {
-            return serviceHistoryConfirmed && (serviceDue || serviceSoon());
+            return serviceHistoryConfirmed && (serviceOverdue() || serviceDue || serviceSoon());
         }
 
         /** Lower ranks are more urgent; reorder wins when an item has multiple alerts. */
@@ -705,11 +705,11 @@ public final class InventoryStore {
         }
 
         public String statusLabel() {
-            if (needsReorder()) return "REORDER";
-            if (serviceOverdue()) return "SERVICE OVERDUE";
-            if (serviceHistoryConfirmed && serviceDue) return "SERVICE";
-            if (serviceSoon()) return "SERVICE SOON";
-            return !quantityConfirmed || !serviceHistoryConfirmed ? "SET UP" : "READY";
+            if (needsReorder()) return "Reorder";
+            if (serviceOverdue()) return "Service overdue";
+            if (serviceHistoryConfirmed && serviceDue) return "Service due";
+            if (serviceSoon()) return "Service soon";
+            return !quantityConfirmed ? "Not counted" : !serviceHistoryConfirmed ? "No service noted" : "Ready";
         }
 
         public String quantityLabel() {
@@ -722,12 +722,12 @@ public final class InventoryStore {
         }
 
         public String serviceLabel() {
-            if (!serviceHistoryConfirmed) return "Service history not recorded";
-            if (serviceOverdue()) return "SERVICE OVERDUE";
-            if (serviceDue) return "SERVICE DUE";
-            if (nextServiceAt <= 0L) return "No service schedule";
+            if (!serviceHistoryConfirmed) return "No service noted yet";
+            if (serviceOverdue()) return "Service overdue";
+            if (serviceDue) return "Service due";
+            if (nextServiceAt <= 0L) return "Not needed";
             String date = new java.text.SimpleDateFormat("dd MMM yyyy", Locale.US).format(new java.util.Date(nextServiceAt));
-            return serviceSoon() ? "SERVICE SOON · " + date : "Next service · " + date;
+            return serviceSoon() ? "Service soon, " + date : "Next service on " + date;
         }
 
         public String glyph() {

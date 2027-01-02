@@ -44,7 +44,14 @@ public final class BatchSliceRequestStore {
     public static String write(File filesDir, ContentResolver resolver, String jobId,
                                ArrayList<PlateStore.Plate> plates, Slicer.Config config,
                                String displayName) throws IOException {
-        if (filesDir == null || resolver == null || !validJobId(jobId) || plates == null || config == null)
+        if (config == null) throw new IllegalArgumentException("batch request inputs are invalid");
+        return write(filesDir, resolver, jobId, plates, PlateRecipes.one(config), displayName);
+    }
+
+    static String write(File filesDir, ContentResolver resolver, String jobId,
+                        ArrayList<PlateStore.Plate> plates, PlateRecipes recipes,
+                        String displayName) throws IOException {
+        if (filesDir == null || resolver == null || !validJobId(jobId) || plates == null || recipes == null)
             throw new IllegalArgumentException("batch request inputs are invalid");
         if (PrinterTransport.isSymbolicLink(filesDir)) throw new IOException("Batch storage root must not be a symbolic link");
         ArrayList<PlateStore.Plate> nonEmpty = new ArrayList<>();
@@ -73,7 +80,8 @@ public final class BatchSliceRequestStore {
             try {
                 encodedPlates.put(encodePlate(new PlateStore.Plate(plate.index, plate.name, cachedUris, names,
                         plate.scale, plate.rotationDegrees, plate.tiltXDegrees, plate.tiltYDegrees,
-                        plate.selectedPart, plate.partTransforms)));
+                        plate.selectedPart, plate.partTransforms, plate.piecesApart, plate.geometryRepairEnabled, plate.packingWidth))
+                        .put("recipe", encodeConfig(recipes.config(plate.index))).put("sha256", identity(plate, recipes.config(plate.index))));
             } catch (Exception error) {
                 throw new IOException("Batch plate could not be encoded", error);
             }
@@ -83,15 +91,40 @@ public final class BatchSliceRequestStore {
         try {
             value.put("format", "alloy-batch-request").put("version", 1)
                     .put("job_id", jobId).put("display_name", boundedText(displayName))
-                    .put("project_sha256", fingerprint(plates, config))
-                    .put("recipe", encodeConfig(config)).put("plates", encodedPlates);
+                    .put("project_sha256", fingerprint(plates, recipes)).put("plates", encodedPlates);
         } catch (Exception error) {
             throw new IOException("Batch request could not be encoded", error);
         }
         byte[] bytes = value.toString().getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_REQUEST_BYTES) throw new IOException("Batch request exceeds its size limit");
         writeAtomic(new File(directory, REQUEST), bytes);
-        return fingerprint(plates, config);
+        return fingerprint(plates, recipes);
+    }
+
+    /** Adds the plates that an earlier request has and this one has not, as they stand there. */
+    static void addFrom(File filesDir, String from, String to) throws IOException {
+        // Both are checked as a whole, and then only their lists are joined.
+        read(filesDir, from);
+        read(filesDir, to);
+        File there = new File(jobDirectory(filesDir, from), REQUEST), here = new File(jobDirectory(filesDir, to), REQUEST);
+        try {
+            JSONObject earlier = new JSONObject(new String(Files.readAllBytes(there.toPath()), StandardCharsets.UTF_8));
+            JSONObject request = new JSONObject(new String(Files.readAllBytes(here.toPath()), StandardCharsets.UTF_8));
+            JSONArray plates = request.getJSONArray("plates"), others = earlier.getJSONArray("plates");
+            HashSet<Integer> own = new HashSet<>();
+            for (int index = 0; index < plates.length(); index++) own.add(plates.getJSONObject(index).getInt("index"));
+            for (int index = 0; index < others.length(); index++) {
+                JSONObject plate = others.getJSONObject(index);
+                if (own.contains(plate.getInt("index"))) continue;
+                if (!plate.has("recipe")) plate.put("recipe", earlier.getJSONObject("recipe"));
+                plates.put(plate);
+            }
+            byte[] bytes = request.toString().getBytes(StandardCharsets.UTF_8);
+            if (bytes.length > MAX_REQUEST_BYTES) throw new IOException("Batch request exceeds its size limit");
+            writeAtomic(here, bytes);
+        } catch (JSONException error) {
+            throw new IOException("Batch request is invalid", error);
+        }
     }
 
     public static Request read(File filesDir, String jobId) throws IOException {
@@ -106,7 +139,10 @@ public final class BatchSliceRequestStore {
             String displayName = boundedText(value.getString("display_name"));
             String projectSha256 = value.getString("project_sha256");
             if (!projectSha256.matches("[0-9a-fA-F]{64}")) throw new IOException("Batch project identity is invalid");
-            Slicer.Config config = parseConfig(value.getJSONObject("recipe"));
+            // Jobs from before each plate had a recipe of its own hold one for all.
+            JSONObject common = value.optJSONObject("recipe");
+            PlateRecipes recipes = null;
+            TreeMap<Integer, String> identities = new TreeMap<>();
             JSONArray values = value.getJSONArray("plates");
             if (values.length() <= 0 || values.length() > PlateStore.MAX_PLATES) throw new IOException("Batch plate count is invalid");
             ArrayList<PlateStore.Plate> plates = new ArrayList<>();
@@ -116,9 +152,16 @@ public final class BatchSliceRequestStore {
                 if (plate == null || plate.uris.isEmpty() || !seenIndexes.add(plate.index)) throw new IOException("Batch plate is invalid");
                 validateCachedSources(filesDir, plate);
                 plates.add(plate);
+                JSONObject own = values.getJSONObject(index).optJSONObject("recipe");
+                if (own == null && common == null) throw new IOException("Batch recipe is missing");
+                PlateRecipes.Recipe recipe = new PlateRecipes.Recipe(parseConfig(own == null ? common : own), null);
+                if (recipes == null) recipes = new PlateRecipes(recipe);
+                recipes.put(plate.index, recipe);
+                String identity = values.getJSONObject(index).optString("sha256", "");
+                identities.put(plate.index, identity.isEmpty() ? identity(plate, recipe.config) : identity);
             }
             Collections.sort(plates, Comparator.comparingInt(value1 -> value1.index));
-            return new Request(jobId, displayName, projectSha256.toLowerCase(Locale.US), config, plates);
+            return new Request(jobId, displayName, projectSha256.toLowerCase(Locale.US), recipes, plates, identities);
         } catch (IOException error) {
             throw error;
         } catch (Exception error) {
@@ -175,13 +218,36 @@ public final class BatchSliceRequestStore {
         }
     }
 
-    /** Fingerprint the user-visible project recipe and original plate snapshot. */
     public static String fingerprint(ArrayList<PlateStore.Plate> plates, Slicer.Config config) throws IOException {
-        if (plates == null || config == null) throw new IOException("Batch fingerprint inputs are invalid");
+        if (config == null) throw new IOException("Batch fingerprint inputs are invalid");
+        return fingerprint(plates, PlateRecipes.one(config));
+    }
+
+    /** Fingerprint of one plate with its recipe: a slice belongs to it for as long as this stays the same, whatever becomes of the other plates. */
+    static String identity(PlateStore.Plate plate, Slicer.Config config) throws IOException {
+        return fingerprint(new ArrayList<>(Collections.singletonList(plate)), config);
+    }
+
+    /** Fingerprint of a recipe with its profile, whichever plate has it. */
+    static String fingerprint(PlateRecipes.Recipe recipe) throws IOException {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            updateConfig(digest, recipe.config);
+            updateText(digest, recipe.profile == null ? "" : recipe.profile.id);
+            return hex(digest.digest());
+        } catch (NoSuchAlgorithmException error) {
+            throw new IOException("SHA-256 is unavailable", error);
+        }
+    }
+
+    /** Fingerprint of the plates as they are, each with its recipe. */
+    static String fingerprint(ArrayList<PlateStore.Plate> plates, PlateRecipes recipes) throws IOException {
+        if (plates == null || recipes == null) throw new IOException("Batch fingerprint inputs are invalid");
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             ArrayList<PlateStore.Plate> sorted = new ArrayList<>();
-            for (PlateStore.Plate plate : plates) if (plate != null) sorted.add(plate);
+            // An empty plate is no part of the job, so a new one leaves the results of the others as they are.
+            for (PlateStore.Plate plate : plates) if (plate != null && !plate.uris.isEmpty()) sorted.add(plate);
             Collections.sort(sorted, Comparator.comparingInt(value -> value.index));
             updateInt(digest, sorted.size());
             for (PlateStore.Plate plate : sorted) {
@@ -193,15 +259,19 @@ public final class BatchSliceRequestStore {
                 }
                 updateFloat(digest, plate.scale); updateFloat(digest, plate.rotationDegrees);
                 updateFloat(digest, plate.tiltXDegrees); updateFloat(digest, plate.tiltYDegrees);
-                updateInt(digest, plate.selectedPart); updateInt(digest, plate.partTransforms.size());
+                // Which part is selected is where the person looks, not what is printed.
+                updateFloat(digest, plate.packingWidth); updateInt(digest, plate.geometryRepairEnabled ? 1 : 0);
+                updateInt(digest, plate.partTransforms.size());
+                // The same moves are other ones where the parts are numbered in another way.
+                if (!plate.partTransforms.isEmpty() && !plate.piecesApart) updateText(digest, PlateStore.PIECES_JOINED);
                 for (MeshModel.PartTransform transform : plate.partTransforms) {
                     if (transform == null) throw new IOException("Batch part transform is missing");
                     updateFloat(digest, transform.scale); updateFloat(digest, transform.rotationDegrees);
                     updateFloat(digest, transform.tiltXDegrees); updateFloat(digest, transform.tiltYDegrees);
                     updateFloat(digest, transform.offsetX); updateFloat(digest, transform.offsetY);
                 }
+                updateConfig(digest, recipes.config(plate.index));
             }
-            updateConfig(digest, config);
             return hex(digest.digest());
         } catch (NoSuchAlgorithmException error) {
             throw new IOException("SHA-256 is unavailable", error);
@@ -232,7 +302,9 @@ public final class BatchSliceRequestStore {
         return new JSONObject().put("index", plate.index).put("name", boundedText(plate.name)).put("uris", uris)
                 .put("names", names).put("scale", plate.scale).put("rotation", plate.rotationDegrees)
                 .put("tilt_x", plate.tiltXDegrees).put("tilt_y", plate.tiltYDegrees)
-                .put("selected_part", plate.selectedPart).put("part_transforms", transforms);
+                .put("selected_part", plate.selectedPart).put("part_transforms", transforms).put(PlateStore.PIECES_JOINED, !plate.piecesApart)
+                .put("geometry_repair", plate.geometryRepairEnabled)
+                .put("packing_width", plate.packingWidth);
     }
 
     private static PlateStore.Plate parsePlate(JSONObject value) throws IOException, JSONException {
@@ -241,7 +313,7 @@ public final class BatchSliceRequestStore {
         String name = boundedText(value.getString("name"));
         JSONArray uriValues = value.getJSONArray("uris");
         JSONArray nameValues = value.getJSONArray("names");
-        if (uriValues.length() <= 0 || uriValues.length() > 32 || nameValues.length() != uriValues.length())
+        if (uriValues.length() <= 0 || uriValues.length() > PlateStore.MAX_MODELS || nameValues.length() != uriValues.length())
             throw new IOException("Batch plate sources are invalid");
         ArrayList<Uri> uris = new ArrayList<>(); ArrayList<String> names = new ArrayList<>();
         for (int item = 0; item < uriValues.length(); item++) {
@@ -252,7 +324,7 @@ public final class BatchSliceRequestStore {
         JSONArray transformValues = value.optJSONArray("part_transforms");
         ArrayList<MeshModel.PartTransform> transforms = new ArrayList<>();
         if (transformValues != null) {
-            if (transformValues.length() > 32) throw new IOException("Batch transform list is too large");
+            if (transformValues.length() > PlateStore.MAX_PART_TRANSFORMS) throw new IOException("Batch transform list is too large");
             for (int item = 0; item < transformValues.length(); item++) {
                 JSONObject transform = transformValues.getJSONObject(item);
                 transforms.add(new MeshModel.PartTransform(number(transform, "scale", 1f, 0.1f, 10f),
@@ -263,10 +335,11 @@ public final class BatchSliceRequestStore {
         }
         int selectedPart = value.optInt("selected_part", -1);
         if (selectedPart < -1 || selectedPart >= 1_000_000) throw new IOException("Batch selected part is invalid");
-        return new PlateStore.Plate(index, name, uris, names,
+        return PlateStore.numbered(value, new PlateStore.Plate(index, name, uris, names,
                 number(value, "scale", 1f, MeshModel.MIN_MODEL_SCALE, MeshModel.MAX_MODEL_SCALE), number(value, "rotation", 0f, -360f, 360f),
                 number(value, "tilt_x", 0f, -360f, 360f), number(value, "tilt_y", 0f, -360f, 360f),
-                selectedPart, transforms);
+                selectedPart, transforms, value.optBoolean("geometry_repair", false),
+                value.has("packing_width") ? number(value, "packing_width", 0f, 0f, 5000f) : 0f));
     }
 
     private static void validateCachedSources(File filesDir, PlateStore.Plate plate) throws IOException {
@@ -284,7 +357,7 @@ public final class BatchSliceRequestStore {
         }
     }
 
-    private static JSONObject encodeConfig(Slicer.Config config) throws Exception {
+    static JSONObject encodeConfig(Slicer.Config config) throws Exception {
         return new JSONObject().put("layer_height", config.layerHeight).put("first_layer_height", config.firstLayerHeight)
                 .put("nozzle", config.nozzle).put("filament_diameter", config.filamentDiameter).put("infill", config.infill)
                 .put("bed_x", config.bedX).put("bed_y", config.bedY).put("bed_z", config.bedZ)
@@ -301,7 +374,7 @@ public final class BatchSliceRequestStore {
                 .put("native_settings", NativeSettings.encode(config.nativeSettings));
     }
 
-    private static Slicer.Config parseConfig(JSONObject value) throws IOException, JSONException {
+    static Slicer.Config parseConfig(JSONObject value) throws IOException, JSONException {
         Slicer.Config config = new Slicer.Config();
         config.layerHeight = number(value, "layer_height", config.layerHeight, 0.001f, 2f);
         config.firstLayerHeight = number(value, "first_layer_height", config.firstLayerHeight, 0.001f, 2f);
@@ -377,10 +450,17 @@ public final class BatchSliceRequestStore {
 
     public static final class Request {
         public final String jobId, displayName, projectSha256;
+        /** The recipe of the first plate, which is that of all where only one was given. */
         public final Slicer.Config config;
+        final PlateRecipes recipes;
         public final ArrayList<PlateStore.Plate> plates;
-        Request(String jobId, String displayName, String projectSha256, Slicer.Config config, ArrayList<PlateStore.Plate> plates) {
-            this.jobId = jobId; this.displayName = displayName; this.projectSha256 = projectSha256; this.config = config; this.plates = new ArrayList<>(plates);
+        private final Map<Integer, String> identities;
+
+        /** {@link BatchSliceRequestStore#identity} of a plate as it was when this was asked for. */
+        String identity(int plate) { return identities.get(plate); }
+
+        Request(String jobId, String displayName, String projectSha256, PlateRecipes recipes, ArrayList<PlateStore.Plate> plates, Map<Integer, String> identities) {
+            this.identities = identities; this.jobId = jobId; this.displayName = displayName; this.projectSha256 = projectSha256; this.recipes = recipes; this.config = recipes.config(plates.get(0).index); this.plates = new ArrayList<>(plates);
         }
     }
 }

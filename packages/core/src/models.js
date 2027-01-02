@@ -44,9 +44,27 @@ export const noModel = (cfg) => cfg.provider === 'rules' || (needsKey(cfg) && !c
 /** The host's sample model where the page is hosted with one (window.claude); null elsewhere. */
 export async function hostedSample() { try { return window.claude ? await window.claude.use('sample') : null; } catch (_) { return null; } }
 
+/** A refusal from the provider, with its status kept: `modelAway` tells a service that is down or busy from a key it will not take. */
+const refused = (r, j, name) => Object.assign(new Error(j?.error?.message || (typeof j?.error === 'string' && j.error) || `${name} error ${r.status}`), { status: r.status });
+/** Runs `fn(signal)` with its own time limit: after `ms` the request is dropped and the error says `timedOut` and how long it waited. `signal` (the person's Stop) ends it too, as an AbortError. */
+export async function withTimeLimit(signal, ms, fn) {
+  if (!(ms > 0)) return fn(signal);
+  const ac = new AbortController(), stop = () => ac.abort(); let late = false, timer = 0;
+  if (signal) { if (signal.aborted) ac.abort(); else signal.addEventListener('abort', stop, { once: true }); }
+  const ended = new Promise((_, rej) => { // a provider that takes no signal (the hosted one, the device's own model) is let go as well
+    const on = () => rej(late ? Object.assign(new Error('The model did not answer in time.'), { timedOut: true, seconds: Math.round(ms / 1000) }) : Object.assign(new Error('Stopped.'), { name: 'AbortError' }));
+    if (ac.signal.aborted) on(); else ac.signal.addEventListener('abort', on, { once: true });
+  });
+  timer = setTimeout(() => { late = true; ac.abort(); }, ms);
+  try { return await Promise.race([ended, Promise.resolve().then(() => (ac.signal.aborted ? ended : fn(ac.signal)))]); } finally { clearTimeout(timer); if (signal) signal.removeEventListener('abort', stop); }
+}
+const NO_LINE = /Failed to fetch|NetworkError|Load failed|fetch failed|network connection was lost|Internet connection appears to be offline/i;
+/** The model gave no answer at all: no connection, no answer in time, or a service that is down or too busy. Not a key that was refused, and not a person's Stop. */
+export const modelAway = (e) => !!e && e.name !== 'AbortError' && (!!e.timedOut || [408, 425, 429].includes(e.status) || e.status >= 500 || NO_LINE.test(String(e.message || e)));
+
 /**
  * One request to the provider in `cfg` ({ provider, key, model, base }). `system` is the app's own instructions (required).
- * `meta` (optional) receives `usage: { inputTokens, outputTokens }` when the provider reports it; `meta.maxTokens` bounds the answer (default 4096).
+ * `meta` (optional) receives `usage: { inputTokens, outputTokens }` when the provider reports it; `meta.maxTokens` bounds the answer (default 4096). `meta.cut` is set when the answer stopped at that bound.
  * Message content is a string or a list of parts (see model-images.js); images reach only providers that take them, the rest get the text.
  */
 export async function callModel(cfg, messages, signal, system, meta = null) {
@@ -77,8 +95,9 @@ export async function callModel(cfg, messages, signal, system, meta = null) {
       body: JSON.stringify({ model: cfg.model || PROVIDERS.alloy.model, max_tokens: maxTokens, system, messages: toProvider(messages, 'anthropic') }),
     });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j?.error?.message || `Alloy credits error ${r.status}`);
+    if (!r.ok) throw refused(r, j, 'Alloy credits');
     if (meta && j.usage) meta.usage = { inputTokens: j.usage.input_tokens ?? 0, outputTokens: j.usage.output_tokens ?? 0 };
+    if (meta) meta.cut = j.stop_reason === 'max_tokens';
     return (j.content || []).map((c) => c.text || '').join('');
   }
   if (cfg.provider === 'anthropic') {
@@ -91,8 +110,9 @@ export async function callModel(cfg, messages, signal, system, meta = null) {
       body: JSON.stringify({ model: cfg.model, max_tokens: maxTokens, system, messages: toProvider(messages, 'anthropic') }),
     });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j?.error?.message || `Anthropic API error ${r.status}`);
+    if (!r.ok) throw refused(r, j, 'Anthropic API');
     if (meta && j.usage) meta.usage = { inputTokens: j.usage.input_tokens ?? 0, outputTokens: j.usage.output_tokens ?? 0 };
+    if (meta) meta.cut = j.stop_reason === 'max_tokens';
     return (j.content || []).map((c) => c.text || '').join('');
   }
   const r = await fetch((cfg.base || PROVIDERS.openai.base).replace(/\/$/, '') + '/chat/completions', {
@@ -101,9 +121,9 @@ export async function callModel(cfg, messages, signal, system, meta = null) {
     body: JSON.stringify({ model: cfg.model, ...(!(meta && meta.maxTokens) ? {} : isOpenAI(cfg) ? { max_completion_tokens: Math.max(maxTokens, OPENAI_ROOM) } : { max_tokens: maxTokens }), messages: [{ role: 'system', content: system }, ...toProvider(messages, 'openai')] }),
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j?.error?.message || `API error ${r.status}`);
+  if (!r.ok) throw refused(r, j, 'API');
   if (meta && j.usage) meta.usage = { inputTokens: j.usage.prompt_tokens ?? 0, outputTokens: j.usage.completion_tokens ?? 0 };
-  const c = j.choices?.[0], text = c?.message?.content || '';
+  const c = j.choices?.[0], text = c?.message?.content || ''; if (meta) meta.cut = c?.finish_reason === 'length';
   if (!text && c?.finish_reason === 'length') throw new Error('The model used up its whole answer thinking and wrote nothing. Ask for less at once, or pick another model in Settings.');
   return text;
 }
@@ -118,12 +138,18 @@ export async function testModel(cfg, signal) {
   await callModel(c, [{ role: 'user', content: 'Reply with the single word: ok' }], signal, 'Reply with the single word: ok');
   return true;
 }
-/** Plain words for a failed call: the key was refused, the endpoint cannot be reached, or the provider's own message. */
-export function explainModelError(cfg, e, timedOut = false) {
+/** Plain words for a failed call: the key was refused, the endpoint cannot be reached or is busy, the answer was no use, or the provider's own message. `seconds`: how long it was waited for. */
+export function explainModelError(cfg, e, timedOut = false, seconds = (e && e.seconds) || 20) {
   const m = String((e && e.message) || e || '');
-  const who = ({ anthropic: 'Anthropic', alloy: 'Alloy credits', openai: 'the service', local: 'the local server', claude: 'Claude' })[cfg.provider] || 'the provider';
-  if (timedOut || (e && e.name === 'AbortError')) return `No answer from ${who} in 20 seconds. Check the address and your connection.`;
-  if (/Failed to fetch|NetworkError|Load failed|fetch failed/i.test(m)) return `Could not reach ${who}. Check your connection${cfg.base ? ' and the Base URL' : ''}.`;
-  if (/invalid x-api-key|authentication|unauthor|incorrect api key|invalid api key|invalid.*key|access code|\b401\b|\b403\b/i.test(m)) return `${who} refused the ${cfg.provider === 'alloy' ? 'access code' : 'key'}: check it and try again. (${m})`;
-  return `${who} said: ${m || 'an error'}`;
+  const who = ({ anthropic: 'Anthropic', alloy: 'Alloy credits', openai: 'the service', local: 'the local server', claude: 'Claude', device: "this device's model" })[cfg.provider] || 'the provider', Who = who[0].toUpperCase() + who.slice(1);
+  if (timedOut || (e && (e.timedOut || e.name === 'AbortError'))) return `No answer from ${who} in ${seconds >= 120 ? `${Math.round(seconds / 60)} minutes` : `${seconds} seconds`}. Check the address and your connection.`;
+  if (NO_LINE.test(m)) return `Could not reach ${who}. Check your connection${cfg.base ? ' and the Base URL' : ''}.`;
+  if (e && e.step) return `${Who}'s changes did not fit this design: ${m.replace(/\.$/, '')}.`;
+  if (e && e.cut) return `${Who} ran out of room before it finished its answer. Ask for less at once.`;
+  if (/did not return valid JSON/.test(m)) return `${Who} gave an answer that could not be read. Send it again, or say it in fewer words.`;
+  if (/invalid x-api-key|authentication|unauthor|incorrect api key|invalid api key|invalid.*key|access code|\b401\b|\b403\b/i.test(m) || (e && (e.status === 401 || e.status === 403))) return `${Who} refused the ${cfg.provider === 'alloy' ? 'access code' : 'key'}: check it and try again. (${m})`;
+  if (e && (e.status === 404 || e.status === 400) && /\bmodel\b/i.test(m) && /^model:|not[ _]found|does not exist|no such|unknown|invalid model|not a valid model/i.test(m)) return `${Who} has no model called "${cfg.model}". Choose another in Settings.`;
+  if (e && e.status === 429) return `${Who} is busy, or your plan's limit is reached. Try again in a minute. (${m})`;
+  if (e && e.status >= 500) return `${Who} is having trouble. Try again in a minute. (${m})`;
+  return `${Who} said: ${m || 'an error'}`;
 }

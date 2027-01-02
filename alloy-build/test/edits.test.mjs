@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyDoc, applyOps, OpError } from '../src/doc.js';
-import { sidesOf, centreLoop, spanOf, sizeOp, neighbours, joinOps, divideOp, besideStep, overlapOf } from '../src/rooms.js';
+import { sidesOf, centreLoop, spanOf, sizeOp, neighbours, joinOps, divideOp, besideSteps, overlapOf } from '../src/rooms.js';
 import { roomsOverlap } from '../src/nudge.js';
 import { make, near } from './helpers.mjs';
 
@@ -49,8 +49,24 @@ test('slice cuts walls and volumes; two walls join in a corner', () => {
   const c = go(emptyDoc(), [{ op: 'add', type: 'wall', a: [0, 0], b: [4000, 0] }, { op: 'add', type: 'wall', a: [5000, 800], b: [5000, 3000] }, { op: 'join_walls', ids: ['w1', 'w2'] }]); assert.deepEqual(c.elements.map((w) => [w.a, w.b]), [[[0, 0], [5000, 0]], [[5000, 0], [5000, 3000]]]);
 });
 test('a copy of a room goes beside it and shares its wall', () => {
-  const d = go(emptyDoc(), [room(rect(0, 0, 4000, 3000))]), l = make(d).model.levels[0], by = besideStep(l.rooms[0], l); assert.deepEqual(by.map(Math.round), [4000, 0]); const e = go(d, [{ op: 'copy', ids: walls(d).map((w) => w.id), by }]); assert.equal(walls(e).length, 7); assert.equal(areas(e).length, 2); assert.equal(Math.round(overlapOf(rect(0, 0, 10, 10), rect(5, 5, 10, 10))), 25);
+  const d = go(emptyDoc(), [room(rect(0, 0, 4000, 3000))]), l = make(d).model.levels[0], by = besideSteps(l.rooms[0], l).free[0]; assert.deepEqual(by, [4000, 0]); const e = go(d, [{ op: 'copy', ids: walls(d).map((w) => w.id), by }]); assert.equal(walls(e).length, 7); assert.equal(areas(e).length, 2); assert.equal(Math.round(overlapOf(rect(0, 0, 10, 10), rect(5, 5, 10, 10))), 25);
 });
 test('two overlapping rooms joined one after the other leave no stub, whichever goes first', () => {
   const d0 = go(emptyDoc(), [room(rect(0, 0, 6000, 4000), { t: 230 }), room(rect(4000, 2000, 6000, 4000), { t: 115 })]); for (const i of [0, 1, 2]) for (const k of [0, 1]) { let d = d0; for (const [x, y] of [[i, k], [0, 0]]) { const L = make(d).model.levels[0], n = neighbours(L.rooms[x], L); if (n.length) d = go(d, joinOps(n[y % n.length])); } const L = make(d).model.levels[0]; assert.equal(L.rooms.length, 1, `${i} ${k}`); assert.equal(walls(d).length, 8); }
+});
+test('a layered wall cut in two and healed keeps its layers the same way round, and two that face apart stay two', () => {
+  const d = go(emptyDoc(), [{ op: 'add_walls', closed: true, pts: rect(0, 0, 8000, 5000), build: 'cavity' }]), V = (x) => sound(x).bodies.reduce((s, b) => s + b.volume, 0), side = (x, id) => { const w = make(x).model.byId.get(id); return w.out; };
+  const cut = go(d, [{ op: 'split_wall', id: 'w1', at: 3000 }]); assert.equal(side(cut, 'w5'), side(d, 'w1')); assert.ok(near(V(cut), V(d), 1e-6)); const one = go(cut, [{ op: 'heal_walls' }]); assert.equal(walls(one).length, 4); assert.equal(side(one, 'w1'), side(d, 'w1')); assert.ok(near(V(one), V(d), 1e-6));
+  const apart = go(cut, [{ op: 'set', id: 'w5', set: { flip: 'yes' } }, { op: 'heal_walls' }]); assert.equal(walls(apart).length, 5); assert.throws(() => go(apart, [{ op: 'join_walls', ids: ['w1', 'w5'] }]), /made differently/);
+});
+test('rooms keep their names when their walls are cut, sliced, joined, turned or healed', () => {
+  const d = go(emptyDoc(), [room(rect(0, 0, 8000, 5000)), { op: 'add', type: 'wall', a: [3000, 0], b: [3000, 5000], t: 100 }, { op: 'name_room', at: [1500, 2500], name: 'Study' }, { op: 'name_room', at: [5500, 2500], name: 'Living' }]), names = (x) => make(x).model.levels[0].rooms.map((r) => [r.name, Math.round(r.area)]).sort((a, b) => a[1] - b[1]), was = names(d); assert.deepEqual(was.map((x) => x[0]), ['Study', 'Living']);
+  const cut = go(d, [{ op: 'split_wall', id: 'w1', at: 5000 }]), sliced = go(d, [{ op: 'slice', a: [5500, -1000], b: [5500, 6000] }]); for (const x of [cut, sliced, go(sliced, [{ op: 'heal_walls' }]), go(sliced, [{ op: 'join_walls', ids: ['w1', 'w6'] }])]) assert.deepEqual(names(x), was);
+  assert.deepEqual(names(go(d, [{ op: 'split_wall', id: 'w1', at: 3500 }, { op: 'push', id: 'w2', face: 'left', by: 3000 }])).map((x) => x[0]).sort(), ['Living', 'Study'], 'the wall moves past where the name stood'); assert.deepEqual(names(go(d, [{ op: 'turn', ids: walls(d).map((w) => w.id), turn: 90, about: [4000, 2500] }])), was);
+  const far = go(d, [{ op: 'turn', ids: walls(d).map((w) => w.id), mirror: 'x', about: [20000, 2500] }]); assert.deepEqual(names(far), was, 'mirrored to the other side of a line far away');
+});
+test('a model that only heals or trims where there is nothing to do is told that nothing changed', () => {
+  const d = go(emptyDoc(), [room(rect(0, 0, 8000, 5000))]); for (const ops of [[{ op: 'heal_walls' }], [{ op: 'trim_walls', pts: rect(20000, 0, 1000, 1000) }]]) { const r = applyOps(d, ops, { actor: 'ai' }); assert.equal(r.changed, false); assert.deepEqual(r.doc.elements, d.elements); }
+  const r = applyOps(d, [{ op: 'set_project', name: 'Clinic' }, { op: 'heal_walls' }], { actor: 'ai' }); assert.equal(r.changed, true); assert.equal(r.log[0], 'Changed the project'); assert.match(r.log[1], /nothing changed/);
+  assert.throws(() => applyOps(go(d, [{ op: 'lock', id: 'w1', locked: true }]), [{ op: 'slice', a: [4000, -1000], b: [4000, 6000] }], { actor: 'ai' }), /locked/);
 });

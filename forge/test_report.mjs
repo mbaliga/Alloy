@@ -57,7 +57,7 @@ test('report: two scorecard rows with the same words name the analysis they come
 
 test('report: honest when there is nothing: no checks, no analyses, no images, no original case', () => {
   const html = buildReportHtml({ name: 'x', kernel: 'manifold', images: [], card: null, size: { envelope_mm: [10, 10, 10], plastic_mm3: 1000, density: 1.24, mass_g: 1.2, original: null, bodies: [] }, heat: [], analyses: [], warnings: [] });
-  assert.match(html, /checks not run/); assert.match(html, /have not been run/); assert.match(html, /No analysis has been run/); assert.match(html, /No renders were available/); assert.match(html, /Mesh checks: estimates/);
+  assert.match(html, /checks not run/); assert.match(html, /have not been run/); assert.match(html, /No analysis has been run/); assert.match(html, /No renders were available/); assert.match(html, /Estimates, made on fast curves/);
   assert.match(html, /no original case/); assert.doesNotMatch(html, /<img /);
 });
 
@@ -66,7 +66,7 @@ test('gathering: size facts against the original, analysis sections only for res
   const asm = { kind: 'assembly', orient: [1, 0, 0, 0, 1, 0, 0, 0, 1], parts: [{ name: 'CASE', tag: 'case', bbox: { min: [0, 0, 0], max: [70, 46, 26] }, vol: 22000 }] };
   const S = { project: { name: 'p', settings: { density: 1.24 }, assets: { a: asm }, bodies: {}, features: [], pcb: { components: [] }, analysis: { materials: [], conditions: { ambient: { temperature_K: 298.15, airspeed_ms: 0, gravity: 'down' }, heat: [{ id: 'board', target: { pcb: 'BOARD' }, power_W: 1, assumed: true }], mounts: [], loads: [], limits: {} } }, ext: {} }, result: { bodies } };
   const f = sizeFacts(S, null);
-  assert.deepEqual(f.envelope_mm, [42, 30, 20]); assert.equal(f.plastic_mm3, 9000); assert.equal(f.bodies.length, 2); assert.ok(f.original && f.original.plastic_mm3 === 22000);
+  assert.deepEqual(f.envelope_mm, [42, 20, 30], 'a case stands with y up: length, width, height'); assert.deepEqual(f.original.envelope_mm, [70, 26, 46], 'and so does the one it came in'); assert.equal(f.plastic_mm3, 9000); assert.equal(f.bodies.length, 2); assert.ok(f.original && f.original.plastic_mm3 === 22000);
   assert.ok(Math.abs(f.mass_g - 11.16) < 1e-9);
   const res = { id: 'xyz.heat/thermal-estimate', validity: 'estimate', summary: [{ metric: 'max_component_temp', value: 60.14, unit: '°C' }, { metric: 'total_heat', value: 1, unit: 'W' }], warnings: ['w1'], fields: [] };
   const mk = (fresh) => ({ declared: () => [{ ext: 'xyz.heat', item: { id: 'thermal-estimate', label: 'Heat', checks: [] } }, { ext: 'xyz.heat', item: { id: 'thermal-3d', label: 'Heat 3D', checks: [] } }], currentAll: async () => new Map(fresh ? [[res.id, res]] : []) });

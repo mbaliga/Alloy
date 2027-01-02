@@ -20,6 +20,25 @@ from tools.bambu_lan_probe import (
 
 
 class BambuLanProbeTests(unittest.TestCase):
+    def test_help_names_the_place_that_is_used(self) -> None:
+        # Runs up to the first thing that would reach the network.
+        from unittest import mock
+        from tools import bambu_lan_probe as probe
+        import contextlib, io, tempfile
+        shown = io.StringIO()
+        with mock.patch.object(sys, "argv", ["probe", "--help"]), contextlib.redirect_stdout(shown), self.assertRaises(SystemExit):
+            probe.main()
+        said = " ".join(shown.getvalue().split())
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "box.gcode.3mf"
+            file.write_bytes(b"x")
+            arguments = ["probe", "--host", "192.168.1.2", "--serial", "01S123", "--access-code", "12345678", "--file", str(file), "--upload-only"]
+            with mock.patch.object(sys, "argv", arguments), mock.patch.object(probe, "upload_ftps") as upload, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(probe.main(), 0)
+        self.assertEqual(upload.call_args[0][3], "box.gcode.3mf")
+        self.assertIn("defaults to the file name, in the root", said)
+        self.assertNotIn("cache/", said)
+
     def test_remote_path_is_bounded_and_relative(self) -> None:
         self.assertEqual(validate_remote("cache/box.gcode.3mf"), "cache/box.gcode.3mf")
         for value in ("/box.gcode.3mf", "cache/../box.gcode.3mf", "cache/bad name.gcode.3mf", "box.stl"):

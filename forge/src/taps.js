@@ -34,3 +34,21 @@ export function createTaps({ now = () => performance.now() } = {}) {
     get start() { return start; },
   };
 }
+
+/**
+ * One press and what it set off. A finger on the 3D view opens a sheet or the menu while it is still down; the browser then sends the mouse events and the click of that same press to
+ * whatever lies under the finger by now. Those are strays. And a menu opened by a press is not closed by the click that ends it: only a later press closes it. No clock is involved,
+ * because a slow device can take a second between the two.
+ */
+export function createPress() {
+  let type = '', onView = false, open = false;
+  return {
+    down(t, view) { type = t; onView = !!view; open = false; },
+    /** A menu was opened by the press (or key) that is going on. */
+    opened() { open = true; },
+    /** True while the press that opened the menu has not been followed by another. */
+    fresh: () => open,
+    /** True for a mouse event or click of a finger's (or a pen's) press on the view that lands on something else. */
+    stray: (view) => (type === 'touch' || type === 'pen') && onView && !view,
+  };
+}

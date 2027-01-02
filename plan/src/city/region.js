@@ -53,3 +53,5 @@ function run(p, tol) { if (p.length < 3) return p; let d = 0, k = 0; const a = p
 
 export const sizeText = (a) => (a < 0.0995 ? `${(a * 100).toFixed(a < 0.0095 ? 1 : 0)} hectares` : `${a.toFixed(a < 9.95 ? 1 : 0)} km²`);
 export function spanText(ring) { const b = bounds(metres(ring).ring), f = (v) => (v < 995 ? `${Math.round(v / 10) * 10} m` : `${(v / 1000).toFixed(1)} km`); return `${f(b[2] - b[0])} across, ${f(b[3] - b[1])} north to south`; }
+/** The same for the eye: 860 × 860 m. */
+export function sidesText(ring) { const b = bounds(metres(ring).ring), v = [b[2] - b[0], b[3] - b[1]], km = Math.max(...v) >= 995, f = (q) => (km ? (q / 1000).toFixed(1) : `${Math.round(q / 10) * 10}`); return `${f(v[0])} × ${f(v[1])} ${km ? 'km' : 'm'}`; }

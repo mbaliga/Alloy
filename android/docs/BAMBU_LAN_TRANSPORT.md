@@ -1,6 +1,8 @@
 # Bambu A1 Mini LAN transport proof
 
 Status: Android transport adapter and protocol tool committed; **physical-printer gate not yet executed**.
+Nothing in this document has been tried on a real printer. What is said below about how a printer
+answers comes from public descriptions of the protocol and from test servers written for this repository.
 
 Alloy must not treat an MQTT publish as proof that a print actually started. The Android implementation subscribes to printer telemetry and models upload/start/accepted/running/error as distinct states. Immediately before publishing `project_file`, it also blocks explicit `PREPARE`, `RUNNING`, `PAUSE`, `PAUSED`, and `SLICING` snapshots so a phone cannot replace a visibly active job; firmware that provides no immediate snapshot remains compatible and is still subject to post-start telemetry confirmation.
 
@@ -42,7 +44,21 @@ code is rejected by both the Activity and foreground service before upload.
 
 ## FTPS session reuse
 
-The printer's FTPS server may require TLS session reuse between the FTP control and data connections. Generic FTP clients can authenticate successfully and then fail data transfer with a 522 error. Alloy's read-only probe and pinned physical-print path both use Bouncy Castle JSSE (BCJSSE); the probe retains Android's system trust store, while the send path additionally pins the printer leaf. The transport uses the explicit `BCSSLSocket.setBCSessionToResume` API, forces TLS 1.2 for this service, and compares the resumed data-session ID with the control-session ID before `STOR`.
+The printer's FTPS server may require TLS session reuse between the FTP control and data connections. Generic FTP clients can authenticate successfully and then fail data transfer with a 522 error. Alloy's read-only probe and pinned physical-print path both use Bouncy Castle JSSE (BCJSSE); the probe retains Android's system trust store, while the send path additionally pins the printer leaf. The transport uses the explicit `BCSSLSocket.setBCSessionToResume` API, forces TLS 1.2 for this service, and compares the resumed data-session ID with the control-session ID before any byte of the file is written. When they differ, nothing is sent and the upload fails.
+
+The order is the one ordinary servers keep:
+
+1. `PASV`, and open the data connection without encryption yet;
+2. send `STOR` and read the `150` answer;
+3. shake hands on the data connection, resuming the control session;
+4. compare the two session IDs;
+5. send the file.
+
+A server that wants the handshake as soon as the data connection opens answers `STOR` only afterwards.
+When there is no answer within three seconds, the transport therefore shakes hands first and reads the
+answer next; the comparison still comes before the first byte. Both orders are tested against a TLS
+server on the test computer (`parity/java/com/mbaliga/alloy/AppPrinterCheck.java`), which cannot show
+whether an A1 Mini accepts the resumed session. That is part of the physical gate.
 
 The standalone proof may use curl/OpenSSL. Alloy Android now has an explicit
 session-reuse implementation, but the physical A1 Mini gate remains open until
@@ -120,6 +136,38 @@ accepted-job requirement. This preserves support for firmware that omits
 filename fields after a stop without treating stale or unrelated telemetry as
 job evidence.
 
+## What is done at the printer
+
+A print can be paused, resumed or stopped at the printer, and a printer pauses by itself when filament
+runs out. The app follows these reports without having asked for them: the job becomes `PAUSED`, goes
+back to `RUNNING`, or ends. It does not guess the reason, because the report's codes for it have not
+been checked on a real printer; it points to the printer's screen. A stop at the printer is reported as
+`FAILED` by current firmware, so the app says that the print was stopped there or that the printer
+reported an error. After a stop was asked for in the app, a pause or resume no longer replaces the
+pending stop.
+
+## When the connection is lost
+
+A print goes on without the phone, so a lost connection is looked for again for ten minutes, with pauses
+of half a second that grow to half a minute. Each try counts once. The job keeps its state meanwhile and
+the app shows "reconnecting". A connection that stays silent for 90 seconds, although the app pings every
+half minute, counts as lost too.
+
+- Reconnecting only subscribes and asks for a full report. A start, pause, resume or stop is never sent
+  again, whether or not its answer arrived.
+- A pause, resume or stop that is tapped during the outage is refused with a message. It is not kept for later.
+- The watch goes on once the printer has named this print again. Until then no command is sent either,
+  because someone may have started another print meanwhile.
+- `RECOVERY_REQUIRED` is final, and comes only when the ten minutes are over, when the printer names
+  another print or is idle, or when it does not say within 30 seconds which print it has.
+
+## Pilot build
+
+The transport checks the package itself right before the upload and before the start. An ordinary build
+accepts only a package from a verified engine. A build with the physical-pilot flag accepts only the
+pilot's package: native engine, marked as unverified, A1 Mini PLA Basic recipe, PLA, no supports. The
+checks on screen and the operator's confirmations come on top of that; see `NO_SUPPORT_PLA_PILOT.md`.
+
 ## Existing probe
 
 ```bash
@@ -132,6 +180,9 @@ python tools/bambu_lan_probe.py \
   --file ./known-good.gcode.3mf \
   --upload-only
 ```
+
+Without `--remote` the probe uploads to the root of the printer's storage under the file's own name,
+which is the path preferred above. `--remote cache/<name>.gcode.3mf` tries the other one.
 
 The probe is a bench tool, not the shipping Android transport. It now subscribes
 to the report topic before publishing and exits successfully only after a

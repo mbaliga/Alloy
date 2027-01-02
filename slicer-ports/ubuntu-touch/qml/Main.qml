@@ -12,14 +12,20 @@ ApplicationWindow {
     width: 360
     height: 720
     title: "Alloy"
+    Look { id: look }
 
     header: ToolBar {
+        implicitHeight: look.touch + look.gap
         Label {
-            anchors.centerIn: parent
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.margins: look.edge
+            elide: Text.ElideRight
             text: tabs.currentIndex === 0 ? qsTr("Models")
-                : tabs.currentIndex === 1 ? qsTr("Plate (A1 Mini 180 mm)")
+                : tabs.currentIndex === 1 ? qsTr("Plate of the %1").arg(backend.printerName)
                 : tabs.currentIndex === 2 ? qsTr("G-code check") : qsTr("About")
-            font.bold: true
+            font.pixelSize: look.title
             Accessible.role: Accessible.Heading
         }
     }
@@ -28,10 +34,10 @@ ApplicationWindow {
         id: tabs
         objectName: "tabs"
         currentIndex: 0
-        TabButton { text: qsTr("Models") }
-        TabButton { text: qsTr("Plate") }
-        TabButton { text: qsTr("G-code") }
-        TabButton { text: qsTr("About") }
+        TabButton { implicitHeight: look.touch; text: qsTr("Models") }
+        TabButton { implicitHeight: look.touch; text: qsTr("Plate") }
+        TabButton { implicitHeight: look.touch; text: qsTr("G-code") }
+        TabButton { implicitHeight: look.touch; text: qsTr("About") }
     }
 
     StackLayout {

@@ -53,6 +53,7 @@ public final class BambuLanTransportFakePrinterTest {
     // Keeping a small structurally valid fixture here avoids spending most of
     // its wall-clock budget in LegacyOfflineEngine before the fake printer is
     // even contacted on a cold hosted emulator.
+    private static final int HANDSHAKE = 0x16;
     private static final String LOOPBACK_GCODE = "G90\n"
             + "M82\n"
             + "G28\n"
@@ -490,6 +491,8 @@ public final class BambuLanTransportFakePrinterTest {
                 credentials.name, credentials.host, credentials.serial);
         BambuLanTransport transport = new BambuLanTransport(credentials, new PlaintextSocketFactory(),
                 fake.ftpPort(), fake.mqttPort(), false);
+        // Ten minutes in the app; here the printer stays away for as long as it is looked for.
+        transport.reconnectForMs = 2_000L;
         List<PrinterTransport.State> states = Collections.synchronizedList(new ArrayList<>());
         AtomicReference<String> terminal = new AtomicReference<>("");
         CountDownLatch recovered = new CountDownLatch(1);
@@ -527,7 +530,7 @@ public final class BambuLanTransportFakePrinterTest {
         PrinterTransport.PrinterTarget target = new PrinterTransport.PrinterTarget(
                 credentials.name, credentials.host, credentials.serial);
         BambuLanTransport transport = new BambuLanTransport(credentials,
-                new FailOnThirdFlushSocketFactory(), fake.ftpPort(), fake.mqttPort(), false);
+                new FailOnFourthFlushSocketFactory(), fake.ftpPort(), fake.mqttPort(), false);
         AtomicReference<PrinterTransport.State> terminal = new AtomicReference<>();
         CountDownLatch finished = new CountDownLatch(1);
         try {
@@ -566,7 +569,7 @@ public final class BambuLanTransportFakePrinterTest {
         PrinterTransport.PrinterTarget target = new PrinterTransport.PrinterTarget(
                 credentials.name, credentials.host, credentials.serial);
         BambuLanTransport transport = new BambuLanTransport(credentials,
-                new FailOnFlushSocketFactory(4), fake.ftpPort(), fake.mqttPort(), false);
+                new FailOnFlushSocketFactory(5), fake.ftpPort(), fake.mqttPort(), false);
         AtomicReference<PrinterTransport.State> terminal = new AtomicReference<>();
         CountDownLatch finished = new CountDownLatch(1);
         AtomicBoolean requested = new AtomicBoolean();
@@ -607,7 +610,7 @@ public final class BambuLanTransportFakePrinterTest {
         PrinterTransport.PrinterTarget target = new PrinterTransport.PrinterTarget(
                 credentials.name, credentials.host, credentials.serial);
         BambuLanTransport transport = new BambuLanTransport(credentials,
-                new FailOnFlushSocketFactory(4), fake.ftpPort(), fake.mqttPort(), false);
+                new FailOnFlushSocketFactory(5), fake.ftpPort(), fake.mqttPort(), false);
         AtomicReference<PrinterTransport.State> terminal = new AtomicReference<>();
         CountDownLatch finished = new CountDownLatch(1);
         AtomicBoolean requested = new AtomicBoolean();
@@ -753,6 +756,7 @@ public final class BambuLanTransportFakePrinterTest {
                 for (int session = 0; session < 2; session++) {
                     try (Socket control = ftp.accept()) {
                 control.setSoTimeout(10_000);
+                shakeHands(control);
                 BufferedReader input = new BufferedReader(new InputStreamReader(
                         control.getInputStream(), StandardCharsets.US_ASCII));
                 BufferedWriter output = new BufferedWriter(new OutputStreamWriter(
@@ -772,8 +776,10 @@ public final class BambuLanTransportFakePrinterTest {
                             String store = input.readLine();
                             if (store == null || !store.toUpperCase(java.util.Locale.US).startsWith("STOR "))
                                 throw new IOException("fake FTP expected STOR");
-                            line(output, "150 Opening data channel");
+                            // As ordinary servers do: the answer to STOR first, then the handshake on the data connection.
                             try (Socket data = dataServer.accept()) {
+                                line(output, "150 Opening data channel");
+                                shakeHands(data);
                                 InputStream bytes = data.getInputStream();
                                 byte[] buffer = new byte[16 * 1024];
                                 long total = 0L;
@@ -807,6 +813,7 @@ public final class BambuLanTransportFakePrinterTest {
             try {
                 try (Socket socket = mqtt.accept()) {
                 socket.setSoTimeout(10_000);
+                shakeHands(socket);
                 InputStream input = socket.getInputStream();
                 OutputStream output = socket.getOutputStream();
                 MqttFrame connect = readFrame(input);
@@ -818,6 +825,9 @@ public final class BambuLanTransportFakePrinterTest {
                     throw new IOException("fake MQTT expected SUBSCRIBE");
                 send(output, 0x90, new byte[]{subscribe.body[0], subscribe.body[1], 0});
 
+                assertFullReportRequest(readFrame(input));
+                // Most reports name only what changed; this one says nothing of the state yet.
+                send(output, 0x30, publishBody("report", new JSONObject().put("print", new JSONObject().put("nozzle_temper", 24)).toString()));
                 if (busyMode) {
                     sendTelemetry(output, "RUNNING", "existing-job", "/existing-job.gcode.3mf");
                     try {
@@ -830,6 +840,7 @@ public final class BambuLanTransportFakePrinterTest {
                     return;
                 }
 
+                sendTelemetry(output, "FINISH", "an-earlier-job", "/an-earlier-job.gcode.3mf");
                 MqttFrame publish = readFrame(input);
                 if (publish.type() != 3) throw new IOException("fake MQTT expected PUBLISH");
                 startCommands.incrementAndGet();
@@ -842,7 +853,7 @@ public final class BambuLanTransportFakePrinterTest {
                 if (cancelMode) {
                     MqttFrame cancel = readFrame(input);
                     assertControl(cancel, "stop");
-                    sendTelemetry(output, "IDLE", remoteName, "/" + remoteName);
+                    send(output, 0x30, publishBody("report", new JSONObject().put("print", new JSONObject().put("gcode_state", "FAILED")).toString()));
                     return;
                 }
                 if (reconnectMode) {
@@ -863,6 +874,7 @@ public final class BambuLanTransportFakePrinterTest {
                 if (reconnectMode && reconnectRemoteName != null && !reconnectExhaustionMode) {
                     try (Socket socket = mqtt.accept()) {
                     socket.setSoTimeout(10_000);
+                    shakeHands(socket);
                     InputStream input = socket.getInputStream();
                     OutputStream output = socket.getOutputStream();
                     MqttFrame connect = readFrame(input);
@@ -872,6 +884,7 @@ public final class BambuLanTransportFakePrinterTest {
                     if (subscribe.type() != 8 || subscribe.body.length < 2)
                         throw new IOException("fake MQTT expected reconnect SUBSCRIBE");
                     send(output, 0x90, new byte[]{subscribe.body[0], subscribe.body[1], 0});
+                    assertFullReportRequest(readFrame(input));
                     sendTelemetry(output, "FINISH", reconnectRemoteName, "/" + reconnectRemoteName);
                     }
                 }
@@ -884,6 +897,18 @@ public final class BambuLanTransportFakePrinterTest {
             } finally {
                 mqttDone.countDown();
             }
+        }
+
+        /** The server's half of the stand-in for a TLS handshake: it only comes about when both sides are at it. */
+        private static void shakeHands(Socket socket) throws IOException {
+            if (socket.getInputStream().read() != HANDSHAKE) throw new IOException("fake printer expected a handshake");
+            socket.getOutputStream().write(HANDSHAKE);
+            socket.getOutputStream().flush();
+        }
+
+        private static void assertFullReportRequest(MqttFrame frame) throws Exception {
+            if (frame.type() != 3 || !"pushall".equals(new JSONObject(frame.payload()).getJSONObject("pushing").getString("command")))
+                throw new IOException("fake MQTT expected a request for the full report");
         }
 
         private static void assertControl(MqttFrame frame, String command) throws Exception {
@@ -997,7 +1022,12 @@ public final class BambuLanTransportFakePrinterTest {
         @Override public SSLSession getSession() { return null; }
         @Override public void addHandshakeCompletedListener(HandshakeCompletedListener listener) { }
         @Override public void removeHandshakeCompletedListener(HandshakeCompletedListener listener) { }
-        @Override public void startHandshake() { }
+        /** One byte each way, so that a handshake at the wrong moment hangs here as it does with real TLS. */
+        @Override public void startHandshake() throws IOException {
+            delegate.getOutputStream().write(HANDSHAKE);
+            delegate.getOutputStream().flush();
+            if (delegate.getInputStream().read() != HANDSHAKE) throw new IOException("the handshake was not answered");
+        }
         @Override public void setUseClientMode(boolean mode) { }
         @Override public boolean getUseClientMode() { return true; }
         @Override public void setNeedClientAuth(boolean need) { needClientAuth = need; }
@@ -1089,8 +1119,8 @@ public final class BambuLanTransportFakePrinterTest {
         protected SSLSocket wrap(Socket socket) { return new FailOnFlushSocket(socket, failOnFlush); }
     }
 
-    private static final class FailOnThirdFlushSocketFactory extends FailOnFlushSocketFactory {
-        FailOnThirdFlushSocketFactory() { super(3); }
+    private static final class FailOnFourthFlushSocketFactory extends FailOnFlushSocketFactory {
+        FailOnFourthFlushSocketFactory() { super(4); }
     }
 
     private static final class FailOnFlushSocket extends PlaintextTlsSocket {

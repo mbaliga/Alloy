@@ -20,6 +20,8 @@ public final class ModelHistoryStore {
     private static final int MAX_LABEL = 120;
     private static final int MAX_STORAGE_BYTES = 512 * 1024;
     private static final String STATE = "state";
+    /** Beside a plate that a step made, here and in a project file. */
+    static final String MADE_WITH = "made_with";
 
     private final android.content.SharedPreferences preferences;
 
@@ -117,6 +119,23 @@ public final class ModelHistoryStore {
         return copy(document.entries.get(document.cursor).plate);
     }
 
+    /** To any step of the list, back or forth; null when there is no such step or it is the one on screen. */
+    public synchronized PlateStore.Plate goTo(int plateIndex, int step) {
+        validatePlateIndex(plateIndex);
+        ArrayList<Document> documents = readDocuments();
+        Document document = documentFor(documents, plateIndex, false);
+        if (document == null || step < 0 || step >= document.entries.size() || step == document.cursor) return null;
+        document.cursor = step;
+        saveDocuments(documents);
+        return copy(document.entries.get(step).plate);
+    }
+
+    /** The step that is on screen, or -1. */
+    public synchronized int current(int plateIndex) {
+        Document document = documentFor(readDocuments(), plateIndex, false);
+        return document == null || document.entries.isEmpty() ? -1 : document.cursor;
+    }
+
     public synchronized boolean canUndo(int plateIndex) {
         Document document = documentFor(readDocuments(), plateIndex, false);
         return document != null && document.cursor > 0;
@@ -127,30 +146,44 @@ public final class ModelHistoryStore {
         return document != null && document.cursor + 1 < document.entries.size();
     }
 
-    public synchronized String summary(int plateIndex) {
-        Document document = documentFor(readDocuments(), plateIndex, false);
-        if (document == null || document.entries.isEmpty()) return "No edit history";
-        return "Undo " + document.cursor + "  ·  Redo " + (document.entries.size() - document.cursor - 1);
-    }
-
-    /** Human-readable newest-first entries for the in-app history inspector. */
+    /** What was done to a plate, the first step first. */
     public synchronized ArrayList<String> labels(int plateIndex) {
         ArrayList<String> result = new ArrayList<>();
         Document document = documentFor(readDocuments(), plateIndex, false);
-        if (document == null) return result;
-        for (int index = document.entries.size() - 1; index >= 0; index--) {
-            Entry entry = document.entries.get(index);
-            String marker = index == document.cursor ? "CURRENT" : index < document.cursor ? "UNDO" : "REDO";
-            result.add(marker + "  ·  " + entry.label);
-        }
+        if (document != null) for (Entry entry : document.entries) result.add(entry.label);
         return result;
+    }
+
+    /** The plate as it was after each step, the first step first. */
+    synchronized ArrayList<PlateStore.Plate> steps(int plateIndex) {
+        ArrayList<PlateStore.Plate> result = new ArrayList<>();
+        Document document = documentFor(readDocuments(), plateIndex, false);
+        if (document != null) for (Entry entry : document.entries) result.add(copy(entry.plate));
+        return result;
+    }
+
+    /** The plates that a step put the parts on that had no room, as they were then. */
+    synchronized ArrayList<PlateStore.Plate> made(int plateIndex, int step) {
+        ArrayList<PlateStore.Plate> result = new ArrayList<>();
+        Document document = documentFor(readDocuments(), plateIndex, false);
+        if (document != null && step >= 0 && step < document.entries.size()) result.addAll(document.entries.get(step).made);
+        return result;
+    }
+
+    synchronized void setMade(int plateIndex, int step, ArrayList<PlateStore.Plate> plates) {
+        ArrayList<Document> documents = readDocuments();
+        Document document = documentFor(documents, plateIndex, false);
+        if (document == null || step < 0 || step >= document.entries.size()) return;
+        Entry entry = document.entries.get(step);
+        document.entries.set(step, new Entry(entry.plate, entry.label, entry.at, plates));
+        saveDocuments(documents);
     }
 
     /** Keep every historical file-backed model alive while it can still be undone. */
     public synchronized ArrayList<PlateStore.Plate> referencedPlates() {
         ArrayList<PlateStore.Plate> result = new ArrayList<>();
         for (Document document : readDocuments()) {
-            for (Entry entry : document.entries) result.add(copy(entry.plate));
+            for (Entry entry : document.entries) { result.add(copy(entry.plate)); result.addAll(entry.made); }
         }
         return result;
     }
@@ -161,7 +194,7 @@ public final class ModelHistoryStore {
         for (Document document : readDocuments()) {
             ArrayList<HistoryEntry> entries = new ArrayList<>();
             for (Entry entry : document.entries)
-                entries.add(new HistoryEntry(copy(entry.plate), entry.label, entry.at));
+                entries.add(new HistoryEntry(copy(entry.plate), entry.label, entry.at, entry.made));
             result.add(new Timeline(document.plateIndex, document.cursor, entries));
         }
         return result;
@@ -192,11 +225,33 @@ public final class ModelHistoryStore {
                         || entry.at <= 0L || entry.label == null || entry.label.trim().length() == 0
                         || entry.label.length() > MAX_LABEL)
                     throw new IllegalArgumentException("project history entry is invalid");
-                document.entries.add(new Entry(copy(entry.plate), normalizeLabel(entry.label), entry.at));
+                document.entries.add(new Entry(copy(entry.plate), normalizeLabel(entry.label), entry.at, entry.made));
             }
             documents.add(document);
         }
         saveDocuments(documents);
+    }
+
+    /** As PlateStore.fillPackingWidth, for the steps back and forth. */
+    public synchronized void fillPackingWidth(float width) { inEveryStep(plate -> plate.packedFor(width)); }
+
+    /** As PlateStore.readdress, for the steps back and forth: a file that moved is no other model, so they stay. */
+    public synchronized void readdress(java.util.Map<String, android.net.Uri> moved) { inEveryStep(plate -> plate.readdressed(moved)); }
+
+    private void inEveryStep(java.util.function.Function<PlateStore.Plate, PlateStore.Plate> change) {
+        ArrayList<Document> documents = readDocuments();
+        boolean changed = false;
+        for (Document document : documents) for (int index = 0; index < document.entries.size(); index++) {
+            Entry entry = document.entries.get(index);
+            PlateStore.Plate now = change.apply(entry.plate);
+            ArrayList<PlateStore.Plate> made = new ArrayList<>();
+            boolean same = now == entry.plate;
+            for (PlateStore.Plate plate : entry.made) { made.add(change.apply(plate)); same &= made.get(made.size() - 1) == plate; }
+            if (same) continue;
+            document.entries.set(index, new Entry(now, entry.label, entry.at, made));
+            changed = true;
+        }
+        if (changed) saveDocuments(documents);
     }
 
     private static void resetInMemory(ArrayList<Document> documents, int plateIndex,
@@ -239,7 +294,13 @@ public final class ModelHistoryStore {
                     String label = normalizeLabel(encodedEntry.optString("label", "Edit"));
                     if (plate == null || plate.index != plateIndex || at <= 0L || label.length() == 0)
                         return new ArrayList<>();
-                    document.entries.add(new Entry(plate, label, at));
+                    ArrayList<PlateStore.Plate> made = new ArrayList<>();
+                    JSONArray encodedMade = encodedEntry.optJSONArray("made");
+                    for (int each = 0; encodedMade != null && each < Math.min(encodedMade.length(), PlateStore.MAX_PLATES); each++) {
+                        PlateStore.Plate other = PlateStore.decodeSnapshot(encodedMade.optJSONObject(each));
+                        if (other != null && !other.uris.isEmpty()) made.add(other.madeWith(encodedMade.optJSONObject(each).optString(MADE_WITH, null)));
+                    }
+                    document.entries.add(new Entry(plate, label, at, made));
                 }
                 result.add(document);
             }
@@ -258,8 +319,7 @@ public final class ModelHistoryStore {
                 trim(document);
                 JSONArray entries = new JSONArray();
                 for (Entry entry : document.entries) {
-                    entries.put(new JSONObject().put("label", entry.label).put("at", entry.at)
-                            .put("plate", PlateStore.encodeSnapshot(entry.plate)));
+                    entries.put(encode(entry));
                 }
                 byPlate.put(Integer.toString(document.plateIndex), new JSONObject()
                         .put("cursor", document.cursor).put("entries", entries));
@@ -285,8 +345,7 @@ public final class ModelHistoryStore {
                     if (document == null || document.entries.isEmpty()) continue;
                     JSONArray entries = new JSONArray();
                     for (Entry entry : document.entries) {
-                        entries.put(new JSONObject().put("label", entry.label).put("at", entry.at)
-                                .put("plate", PlateStore.encodeSnapshot(entry.plate)));
+                        entries.put(encode(entry));
                     }
                     byPlate.put(Integer.toString(document.plateIndex), new JSONObject()
                             .put("cursor", document.cursor).put("entries", entries));
@@ -299,6 +358,14 @@ public final class ModelHistoryStore {
         } catch (org.json.JSONException error) {
             throw new IllegalStateException("model history could not be encoded", error);
         }
+    }
+
+    private static JSONObject encode(Entry entry) throws org.json.JSONException {
+        JSONObject value = new JSONObject().put("label", entry.label).put("at", entry.at).put("plate", PlateStore.encodeSnapshot(entry.plate));
+        if (entry.made.isEmpty()) return value;
+        JSONArray made = new JSONArray();
+        for (PlateStore.Plate plate : entry.made) made.put(PlateStore.encodeSnapshot(plate).put(MADE_WITH, plate.madeWith));
+        return value.put("made", made);
     }
 
     private static Document documentFor(ArrayList<Document> documents, int plateIndex, boolean create) {
@@ -323,8 +390,8 @@ public final class ModelHistoryStore {
     private static PlateStore.Plate copy(PlateStore.Plate plate) {
         return new PlateStore.Plate(plate.index, plate.name, new ArrayList<>(plate.uris),
                 new ArrayList<>(plate.names), plate.scale, plate.rotationDegrees, plate.tiltXDegrees,
-                plate.tiltYDegrees, plate.selectedPart, new ArrayList<>(plate.partTransforms),
-                plate.geometryRepairEnabled);
+                plate.tiltYDegrees, plate.selectedPart, new ArrayList<>(plate.partTransforms), plate.piecesApart,
+                plate.geometryRepairEnabled, plate.packingWidth);
     }
 
     private static boolean same(PlateStore.Plate left, PlateStore.Plate right) {
@@ -362,8 +429,11 @@ public final class ModelHistoryStore {
         final PlateStore.Plate plate;
         final String label;
         final long at;
-        Entry(PlateStore.Plate plate, String label, long at) {
-            this.plate = plate; this.label = label; this.at = at;
+        final ArrayList<PlateStore.Plate> made;
+        Entry(PlateStore.Plate plate, String label, long at) { this(plate, label, at, new ArrayList<>()); }
+
+        Entry(PlateStore.Plate plate, String label, long at, ArrayList<PlateStore.Plate> made) {
+            this.plate = plate; this.label = label; this.at = at; this.made = new ArrayList<>(made);
         }
     }
 
@@ -377,17 +447,29 @@ public final class ModelHistoryStore {
             this.cursor = cursor;
             this.entries = entries == null ? new ArrayList<>() : new ArrayList<>(entries);
         }
+
+        /** The same steps for the plate in another place of the project. */
+        Timeline at(int index) {
+            ArrayList<HistoryEntry> there = new ArrayList<>();
+            for (HistoryEntry entry : entries) there.add(new HistoryEntry(entry.plate.at(index), entry.label, entry.at, entry.made));
+            return new Timeline(index, cursor, there);
+        }
     }
 
     public static final class HistoryEntry {
         public final PlateStore.Plate plate;
         public final String label;
         public final long at;
+        /** The plates this step put parts on, as {@link #made(int, int)} gives them. */
+        final ArrayList<PlateStore.Plate> made;
 
-        HistoryEntry(PlateStore.Plate plate, String label, long at) {
+        HistoryEntry(PlateStore.Plate plate, String label, long at) { this(plate, label, at, new ArrayList<>()); }
+
+        HistoryEntry(PlateStore.Plate plate, String label, long at, ArrayList<PlateStore.Plate> made) {
             this.plate = plate;
             this.label = label;
             this.at = at;
+            this.made = new ArrayList<>(made);
         }
     }
 }

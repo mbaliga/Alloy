@@ -128,10 +128,10 @@ test('the in-app agent: ai.assist applies the model\'s ops through the registry,
 });
 
 test('main.js applies the in-app agent\'s ops through the registry, not around it', () => {
-  const src = readFileSync(new URL('./src/main.js', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('./src/main.js', import.meta.url), 'utf8'), ask = readFileSync(new URL('./src/ask.js', import.meta.url), 'utf8');
   assert.match(src, /import \{ createToolRegistry \} from '\.\/tools\/registry\.js'/);
-  assert.match(src, /tools: agentTools\(\),/);
-  assert.doesNotMatch(src, /tryApply: \(ops\) => \{\s*const r = applyOps\(S\.project, ops\)/, 'the old direct applyOps path is gone');
+  assert.match(src, /createAsk\(\{[^}]*\bagentTools\b/); assert.match(ask, /tools: E\.agentTools\(\),/);
+  for (const t of [src, ask]) assert.doesNotMatch(t, /tryApply: \(ops\) => \{\s*const r = applyOps\(S\.project, ops\)/, 'the old direct applyOps path is gone');
 });
 
 test('the caller cannot choose who it is: the registry applies as "ai" (or as the owner of the registry), so user-only ops stay out of a model\'s reach', async () => {

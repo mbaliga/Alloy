@@ -78,7 +78,7 @@ function heatRead(kind, { result: r, setup, limits }) {
     const bits = [hotS === 'close' ? `the part ${num(hot)} of ${num(hotLim)} °C` : null, outS === 'close' ? `the outside ${num(out)} of ${num(outLim)} °C` : null].filter(Boolean).join(', ');
     text = `${parts.join(' and ')}: close to the limit (${bits}). That is inside the model's own margin of about ${unc} K, so it is not a clear pass; a little less power or a bit more venting would bring it clear of the limit.`; level = 'warn';
   } else {
-    const room = setup && setup.conditions && setup.conditions.ambient && setup.conditions.ambient.temperature_K, amb = (Number.isFinite(room) ? room : 298.15) - 273.15, spot = est && out !== null ? amb + HEAT_SPOT * (out - amb) : null;
+    const room = setup && setup.conditions && setup.conditions.ambient && setup.conditions.ambient.temperature_K, amb = (Number.isFinite(room) ? room : 298.15) - 273.15, spot = est && out !== null ? Math.min(hot, amb + HEAT_SPOT * (out - amb)) : null; // no spot outside is hotter than the hottest part
     if (spot !== null && spot > outLim - unc) { text = `${parts.join(' and ')}: fine inside. The outside is not settled: this estimate has one temperature per wall, and a warm spot can reach about ${deg(spot)}. Run Heat 3D before you call it safe to touch.`; level = 'info'; }
     else { text = `${parts.join(' and ')}: looks fine.`; level = 'ok'; }
   }
@@ -284,3 +284,6 @@ export function verdictFor(o) {
   if (o.setup && o.setup.shut && v.text) v = { ...v, text: `${v.text} ${o.setup.shut}` }; // the lid is drawn open and was analysed shut
   return { kind, ...v };
 }
+
+/** A verdict in two: the sentence that answers, and the rest. "1.5 m" and "0.45" do not end a sentence; a label ("Strength: ") stays with its words. */
+export function leadOf(text) { const t = String(text || '').trim(), m = /[.!?](?=\s+\S)/.exec(t); return m ? [t.slice(0, m.index + 1), t.slice(m.index + 1).trim()] : [t, '']; }

@@ -52,7 +52,7 @@ test('rules read walls, clearance, power, style, ambient and what to run; nothin
   lp = localPlan('how does the airflow look', P); assert.equal(lp.run, 'airflow');
   lp = localPlan('is it strong enough for a drop', P); assert.equal(lp.run, 'structural');
   lp = localPlan('banana', P); assert.equal(lp.understood, false); assert.match(lp.say, /simple rules/);
-  lp = localPlan('make it compact', emptyProject()); assert.equal(lp.understood, false, 'without a board there is nothing to design around'); assert.match(lp.say, /Import a board/);
+  lp = localPlan('make it compact', emptyProject()); assert.deepEqual([lp.ops, lp.refused], [[], true], 'without a board there is nothing to design around'); assert.match(lp.say, /Start with a board/); assert.deepEqual(lp.choices.map((c) => c.act), ['pizero', 'upload', 'box']);
 });
 
 test('design_enclosure leaves the analyses ready: heat on the board, gravity, vents low and high that the heat analysis uses, a mount, a drop', () => {

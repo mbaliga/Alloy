@@ -65,6 +65,12 @@ export function seedOps(P, build, kinds = null) {
   return { ops: keep.map((i) => i.op), notes: keep.filter((i) => i.kind !== 'gravity').map((i) => ({ kind: i.kind, text: i.text })) };
 }
 
+/** The ops of "Hold it from below", for a strength run that nothing holds: every body fixed by its underside, and the 1 m drop where no load was set. A person asked for them, so they are not marked assumed. */
+export function holdBelow(P, build) {
+  const cond = (P.analysis && P.analysis.conditions) || {}, face = (cond.ambient && cond.ambient.gravity) || '-z', used = new Set((cond.mounts || []).map((m) => m.id)), id = (n) => { let q = `hold${n}`; while (used.has(q)) q += 'b'; used.add(q); return q; }, set = ((P.ext || {})[ST] || {}).settings;
+  return [...((build && build.bodies) || []).filter((b) => !b.ghost).map((b, i) => ({ op: 'set_condition', list: 'mounts', item: { id: id(i + 1), kind: 'fixed', body: b.name, face } })), ...(!(cond.loads || []).length && !(set && set.preset !== undefined) ? [{ op: 'ext_set', id: ST, key: 'settings', value: { ...(set || {}), preset: 'drop', drop_m: 1, preset_dir: face } }] : [])];
+}
+
 /** The ops of seedOps on a plain project object, in place (set_condition, set_ambient, ext_set, set_duty only). */
 export function applySeed(P, ops) {
   const A = (P.analysis = P.analysis || { materials: [], conditions: {} }), c = (A.conditions = A.conditions || {});

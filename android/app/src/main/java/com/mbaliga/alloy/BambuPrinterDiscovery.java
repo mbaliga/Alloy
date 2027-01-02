@@ -24,8 +24,8 @@ import java.util.concurrent.Executors;
 /**
  * Read-only Bambu LAN discovery.
  *
- * Bambu Studio-compatible printers answer an SSDP discovery request with a
- * small HTTP-like announcement. Discovery only learns a host, serial and
+ * Bambu Studio-compatible printers announce themselves every few seconds with a
+ * small HTTP-like message, and some also answer an SSDP discovery request. Discovery only learns a host, serial and
  * model; it never learns an access code and never sends a printer command.
  * Pairing and certificate pinning remain separate explicit user actions.
  */
@@ -38,7 +38,10 @@ public final class BambuPrinterDiscovery {
     private static final int[] SEARCH_PORTS = {SSDP_PORT, BAMBU_SSDP_PORT, LISTEN_PORT};
     private static final int MAX_PACKET_BYTES = 16 * 1024;
     private static final int READ_TIMEOUT_MS = 250;
-    private static final long DEFAULT_TIMEOUT_MS = 5_000L;
+    /** Long enough for an announcement to come by; a printer that does not answer a search is heard only then. */
+    static final long DEFAULT_TIMEOUT_MS = 12_000L;
+    /** How much longer to listen once one printer is known, in case there are more. */
+    private static final long AFTER_FIRST_MS = 2_500L;
     private static final ExecutorService EXECUTOR = Executors.newCachedThreadPool(r -> {
         Thread thread = new Thread(r, "alloy-bambu-discovery");
         thread.setPriority(Thread.NORM_PRIORITY);
@@ -156,14 +159,16 @@ public final class BambuPrinterDiscovery {
 
             byte[] buffer = new byte[MAX_PACKET_BYTES];
             DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
-            long deadline = System.currentTimeMillis() + timeoutMs;
-            while (!scan.closed && System.currentTimeMillis() < deadline) {
+            long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+            while (!scan.closed && deadline - System.nanoTime() > 0L) {
                 try {
                     packet.setLength(buffer.length);
                     socket.receive(packet);
-                    Printer printer = parseResponse(buffer, packet.getLength(),
+                    Printer printer = heard(buffer, packet.getLength(),
                             packet.getAddress() == null ? "" : packet.getAddress().getHostAddress());
-                    if (printer != null) found.put(printer.identityKey(), printer);
+                    if (printer == null) continue;
+                    if (found.isEmpty()) deadline = Math.min(deadline - System.nanoTime(), AFTER_FIRST_MS * 1_000_000L) + System.nanoTime();
+                    found.put(printer.identityKey(), printer);
                 } catch (java.net.SocketTimeoutException ignored) {
                     // Short reads make cancellation responsive while the scan is open.
                 }
@@ -199,11 +204,17 @@ public final class BambuPrinterDiscovery {
                 + "ST: " + DEVICE_TYPE + "\r\n\r\n";
     }
 
-    /** Parse one bounded SSDP response without performing any network I/O. */
+    /** The printer a packet speaks of. Anything on the network may send here, so what cannot be read is passed over. */
+    static Printer heard(byte[] packet, int length, String sourceHost) {
+        try { return parseResponse(packet, length, sourceHost); }
+        catch (IOException | RuntimeException notForUs) { return null; }
+    }
+
+    /** Parse one bounded SSDP message, an announcement or an answer to a search, without performing any network I/O. */
     static Printer parseResponse(byte[] packet, int length, String sourceHost) throws IOException {
         if (packet == null || length <= 0 || length > MAX_PACKET_BYTES || length > packet.length)
             throw new IOException("discovery packet is invalid");
-        String payload = new String(packet, 0, length, StandardCharsets.US_ASCII);
+        String payload = new String(packet, 0, length, StandardCharsets.UTF_8);
         return parseResponse(payload, sourceHost);
     }
 
@@ -212,7 +223,9 @@ public final class BambuPrinterDiscovery {
         if (payload == null || payload.length() == 0 || payload.length() > MAX_PACKET_BYTES)
             throw new IOException("discovery response is invalid");
         String[] lines = payload.split("\\r?\\n", -1);
-        if (lines.length == 0 || !"HTTP/1.1 200 OK".equalsIgnoreCase(lines[0].trim())) return null;
+        String opening = lines[0].trim();
+        boolean announcement = "NOTIFY * HTTP/1.1".equalsIgnoreCase(opening);
+        if (!announcement && !"HTTP/1.1 200 OK".equalsIgnoreCase(opening)) return null;
         Map<String, String> headers = new LinkedHashMap<>();
         for (int index = 1; index < lines.length; index++) {
             String line = lines[index];
@@ -224,7 +237,9 @@ public final class BambuPrinterDiscovery {
             if (key.length() > 128 || value.length() > 1024) continue;
             headers.put(key, value);
         }
-        if (!DEVICE_TYPE.equalsIgnoreCase(headers.get("st"))) return null;
+        // An answer names what was searched for, an announcement what is there.
+        if (!DEVICE_TYPE.equalsIgnoreCase(headers.get(announcement ? "nt" : "st"))) return null;
+        if (announcement && "ssdp:byebye".equalsIgnoreCase(headers.get("nts"))) return null;
 
         String serial = safeToken(headers.get("usn"), 128);
         String model = safeToken(headers.get("devmodel.bambu.com"), 64);

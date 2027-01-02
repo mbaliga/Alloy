@@ -1,6 +1,6 @@
 // Small pieces of the "easy to reach, simple to understand" pass that are about the page itself rather than one panel:
 // the styles (ux-style.js), a visible label under each panel tab on touch, a long-press tip bubble for icon buttons (src/longpress-tip.js; a title tooltip never
-// shows on a touch screen), a prompt placeholder that always fits its line, the project name that may take two lines, one plain sentence
+// shows on a touch screen), a prompt placeholder that always fits its line, one plain sentence
 // on each kernel card, a "no AI" badge in the prompt panel (once, instead of on every reply) and the touch-first hint for Pick.
 // main.js calls mountUx() once at boot and refresh() when the project or settings change.
 import { injectUxStyle } from './ux-style.js';
@@ -10,6 +10,8 @@ import { mountLongPressTip } from './longpress-tip.js';
 const PANE_NAMES = { layers: 'Layers', params: 'Params', check: 'Check', loop: 'Loop', analyze: 'Analyze', ext: 'Add-ons' };
 
 /** Cut a placeholder at a word boundary so it fits `maxPx` (measured with `measure`), ending in an ellipsis. Pure given `measure`; tested headless. */
+/* the whole hint where it fits, else the short one that goes with it, else as many whole words as fit */
+export const hintText = (full, brief, maxPx, measure) => (brief && measure(full) > maxPx && measure(brief) <= maxPx ? brief : fitText(full, maxPx, measure));
 export function fitText(text, maxPx, measure) {
   const t = String(text || '');
   if (!t || measure(t) <= maxPx) return t;
@@ -33,7 +35,7 @@ export function mountUx({ S, $, h, noModel, view, closeSheet, openSettings, aiLa
     b.addEventListener('click', () => closeSheet && closeSheet()); el.prepend(b);
   }
 
-  // ── project name: Enter commits (it is a field that may wrap on a phone, so it is a textarea)
+  // ── project name: Enter commits
   const pn = $('#pname');
   if (pn) { pn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); pn.blur(); } }); pn.title = pn.value || 'Project name'; }
 
@@ -45,7 +47,7 @@ export function mountUx({ S, $, h, noModel, view, closeSheet, openSettings, aiLa
     const full = ask.dataset.full && ask.placeholder === ask.dataset.shown ? ask.dataset.full : ask.placeholder;
     const cs = getComputedStyle(ask), avail = ask.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0) - 2;
     if (!(avail > 40)) return;
-    const shown = fitText(full, avail, measure);
+    const shown = hintText(full, full === ask.dataset.base ? ask.dataset.brief : '', avail, measure);
     ask.dataset.full = full; ask.dataset.shown = shown;
     if (shown !== ask.placeholder) { setting = true; ask.placeholder = shown; setting = false; }
     ask.title = full === shown ? '' : full;
@@ -55,7 +57,7 @@ export function mountUx({ S, $, h, noModel, view, closeSheet, openSettings, aiLa
   // ── one plain sentence on each kernel card
   document.querySelectorAll('#kerneldlg .kcard').forEach((c) => {
     if (c.querySelector('.kone')) return;
-    const k = kernelBlurb(c.dataset.k === 'occt' ? 'occt' : 'manifold'), kt = c.querySelector('.kt'); if (kt) kt.after(h('span', { class: 'kone', style: 'font-size:12.5px;color:var(--ink);margin:-2px 0 2px' }, k.blurb));
+    const k = kernelBlurb(c.dataset.k === 'occt' ? 'occt' : 'manifold'), kt = c.querySelector('.kt'); if (kt) kt.after(h('span', { class: 'kone', style: 'font-size:var(--t-4);color:var(--ink);margin:-2px 0 2px' }, k.blurb));
   });
 
   // ── "Pick" says tap on a touch screen
@@ -66,7 +68,7 @@ export function mountUx({ S, $, h, noModel, view, closeSheet, openSettings, aiLa
   if (title) { badge = h('button', { type: 'button', class: 'tag', id: 'pf-ai', style: 'margin-right:4px', onclick: () => openSettings && openSettings() }, 'No AI'); title.after(badge); }
 
   // ── long-press tip: hold an icon button to read its name (touch has no hover)
-  mountLongPressTip({ selector: '.ib,.rbtn,.itog,.ptabs button,#ptabs button,[data-tip]', hoverSelector: '#statusbar button,#rail button,#viewkit button' }); // src/longpress-tip.js
+  mountLongPressTip({ selector: '.ib,.rbtn,.itog,.ptabs button,#ptabs button,[data-tip]', hoverSelector: '#statusbar button:not(#sbview button),#rail button,#viewkit button' }); // src/longpress-tip.js
 
   // ── tablet: the left panel stays open, so the model is centred in the part of the view it leaves free
   function sideInset() {

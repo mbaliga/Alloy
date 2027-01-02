@@ -5,6 +5,7 @@
     {
       "id": "a1-mini",
       "name": "Bambu Lab A1 mini",
+      "plain": "It comes with a 0.4 mm nozzle; 0.2, 0.6 and 0.8 mm fit too. The plate heats up to 80 °C.",
       "build_volume": "180 × 180 × 180 mm",
       "nozzle": "0.4 mm stainless supplied; 0.2 / 0.6 / 0.8 mm options",
       "bed": "up to 80 °C",
@@ -16,6 +17,8 @@
         {
           "id": "pla",
           "name": "PLA",
+          "fit": "good",
+          "plain": "From the holder or the AMS lite",
           "bambu_status": "Ideal",
           "alloy_direct_send": "Not qualified",
           "note": "Start with an exact reviewed recipe; 1.75 mm filament.",
@@ -26,6 +29,8 @@
         {
           "id": "petg",
           "name": "PETG",
+          "fit": "good",
+          "plain": "From the holder or the AMS lite",
           "bambu_status": "Ideal",
           "alloy_direct_send": "Not qualified",
           "note": "Bambu ideal classification is not an Alloy send qualification.",
@@ -36,6 +41,8 @@
         {
           "id": "tpu",
           "name": "TPU",
+          "fit": "good",
+          "plain": "From the holder only",
           "bambu_status": "Ideal",
           "alloy_direct_send": "Not qualified",
           "note": "Specific flexible TPU grades may be direct-feed only; inspect the chosen feed route.",
@@ -46,6 +53,8 @@
         {
           "id": "pva",
           "name": "PVA",
+          "fit": "good",
+          "plain": "Keep it dry. Damp PVA never goes in the AMS lite",
           "bambu_status": "Ideal",
           "alloy_direct_send": "Not qualified",
           "note": "Use only a reviewed material/profile/route combination.",
@@ -56,6 +65,8 @@
         {
           "id": "support-pla",
           "name": "Support for PLA",
+          "fit": "care",
+          "plain": "Ask which support material goes with your PLA",
           "bambu_status": "Supported as support filament (product/profile-specific)",
           "alloy_direct_send": "Not qualified",
           "note": "A1 mini guidance includes support-filament families, and Bambu describes AMS Lite support for snap-away or dissolvable support. Confirm the exact product, slicer profile, feed route and purge behavior; this row does not imply AMS lite compatibility.",
@@ -66,6 +77,8 @@
         {
           "id": "support-petg",
           "name": "Support for PETG",
+          "fit": "care",
+          "plain": "Ask which support material goes with your PETG",
           "bambu_status": "Supported as support filament (product/profile-specific)",
           "alloy_direct_send": "Not qualified",
           "note": "A1 mini guidance includes support-filament families, and Bambu describes AMS Lite support for snap-away or dissolvable support. Confirm the exact product, slicer profile, feed route and purge behavior; this row does not imply AMS lite compatibility.",
@@ -76,6 +89,8 @@
         {
           "id": "abs",
           "name": "ABS",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended",
           "alloy_direct_send": "Blocked",
           "note": "Alloy will not prepare a direct job for this A1 mini material class.",
@@ -86,6 +101,8 @@
         {
           "id": "asa",
           "name": "ASA",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended",
           "alloy_direct_send": "Blocked",
           "note": "Alloy will not prepare a direct job for this A1 mini material class.",
@@ -96,6 +113,8 @@
         {
           "id": "pc",
           "name": "PC",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended",
           "alloy_direct_send": "Blocked",
           "note": "Alloy will not prepare a direct job for this A1 mini material class.",
@@ -106,6 +125,8 @@
         {
           "id": "pa",
           "name": "PA",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended",
           "alloy_direct_send": "Blocked",
           "note": "Alloy will not prepare a direct job for this A1 mini material class.",
@@ -116,6 +137,8 @@
         {
           "id": "pet",
           "name": "PET",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended",
           "alloy_direct_send": "Blocked",
           "note": "Alloy will not prepare a direct job for this A1 mini material class.",
@@ -126,6 +149,8 @@
         {
           "id": "bambu-pla-cf",
           "name": "Bambu PLA-CF",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended (A1 mini fiber-filled class)",
           "alloy_direct_send": "Blocked",
           "note": "Bambu's AMS Lite listing is brand-specific; it does not override the A1 mini printer/nozzle warning for fiber-filled materials.",
@@ -136,6 +161,8 @@
         {
           "id": "petg-cf",
           "name": "PETG-CF",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended (A1 mini fiber-filled class)",
           "alloy_direct_send": "Blocked",
           "note": "Alloy will not prepare a direct job for this A1 mini material class.",
@@ -145,7 +172,9 @@
         },
         {
           "id": "cf-gf-filled",
-          "name": "Third-party CF/GF-filled polymer",
+          "name": "Other filament with fibres",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended",
           "alloy_direct_send": "Blocked",
           "note": "A1 mini printer guidance marks fiber-filled polymers not recommended; AMS Lite excludes third-party CF/GF. No direct-send qualification.",
@@ -156,6 +185,8 @@
         {
           "id": "bvoh",
           "name": "BVOH",
+          "fit": "unknown",
+          "plain": "Keep it dry, above all in the AMS lite",
           "bambu_status": "Not listed in the A1 mini printer material table; review an exact Bambu printer profile.",
           "alloy_direct_send": "Not qualified",
           "note": "Bambu lists only dry BVOH as AMS Lite compatible; use the exact material and drying guidance.",
@@ -166,6 +197,8 @@
         {
           "id": "pp",
           "name": "PP",
+          "fit": "unknown",
+          "plain": "The AMS lite takes it, the printer is not listed",
           "bambu_status": "Not listed in the A1 mini printer material table; review an exact Bambu printer profile.",
           "alloy_direct_send": "Not qualified",
           "note": "AMS Lite feeder listing is not printer/profile qualification.",
@@ -176,6 +209,8 @@
         {
           "id": "pom",
           "name": "POM",
+          "fit": "unknown",
+          "plain": "The AMS lite takes it, the printer is not listed",
           "bambu_status": "Not listed in the A1 mini printer material table; review an exact Bambu printer profile.",
           "alloy_direct_send": "Not qualified",
           "note": "AMS Lite feeder listing is not printer/profile qualification.",
@@ -186,6 +221,8 @@
         {
           "id": "hips",
           "name": "HIPS",
+          "fit": "unknown",
+          "plain": "The AMS lite takes it, the printer is not listed",
           "bambu_status": "Not listed in the A1 mini printer material table; review an exact Bambu printer profile.",
           "alloy_direct_send": "Not qualified",
           "note": "AMS Lite feeder listing is not printer/profile qualification.",
@@ -196,6 +233,8 @@
         {
           "id": "bambu-paht-cf",
           "name": "Bambu PAHT-CF",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended for A1 mini (fiber-filled material class).",
           "alloy_direct_send": "Not qualified",
           "note": "Bambu-specific AMS Lite listing does not override A1 mini printer/nozzle suitability.",
@@ -206,6 +245,8 @@
         {
           "id": "pla-glow",
           "name": "PLA Glow",
+          "fit": "care",
+          "plain": "It wears parts down. Not in the AMS lite",
           "bambu_status": "PLA-family specialty filament; review exact product guidance and printer limits.",
           "alloy_direct_send": "Not qualified",
           "note": "Not recommended for AMS Lite; Bambu warns of loading errors and/or faster wear.",
@@ -216,6 +257,8 @@
         {
           "id": "pet-cf",
           "name": "PET-CF",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended for A1 mini (fiber-filled material class).",
           "alloy_direct_send": "Not qualified",
           "note": "Unsupported for AMS Lite per Bambu guidance.",
@@ -226,6 +269,8 @@
         {
           "id": "pa6-cf",
           "name": "PA6-CF",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended for A1 mini (fiber-filled material class).",
           "alloy_direct_send": "Not qualified",
           "note": "Unsupported for AMS Lite per Bambu guidance.",
@@ -236,6 +281,8 @@
         {
           "id": "tpu-95a",
           "name": "TPU 95A",
+          "fit": "care",
+          "plain": "Only the HF kind has a profile. From the holder",
           "bambu_status": "A1 Mini profile exists for Bambu TPU 95A HF; this is grade-specific, not generic TPU approval.",
           "alloy_direct_send": "Not qualified",
           "note": "Use the A1 Mini-specific Bambu TPU 95A HF profile only; other grades need review. Unsupported for AMS Lite.",
@@ -246,6 +293,8 @@
         {
           "id": "tpe",
           "name": "TPE",
+          "fit": "unknown",
+          "plain": "No rating for this printer. Not in the AMS lite",
           "bambu_status": "Not rated for A1 mini; use exact product and printer guidance.",
           "alloy_direct_send": "Not qualified",
           "note": "Unsupported for AMS Lite per Bambu guidance.",
@@ -257,33 +306,38 @@
       "feed_routes": [
         {
           "id": "external-direct",
-          "title": "External holder / direct feed",
+          "title": "External holder",
+          "plain": "The simplest way, for every material",
           "state": "Initial path",
           "note": "Begin qualification here with 1.75 mm filament; spool geometry, tangles and remaining material still require review."
         },
         {
           "id": "ams-lite",
           "title": "AMS lite",
+          "plain": "Four spools. Not for TPU",
           "state": "Capability-specific",
           "note": "Use only material records explicitly compatible with AMS lite. TPU 85A/90A guidance excludes AMS and AMS lite."
         },
         {
           "id": "regular-ams",
-          "title": "Original AMS (A1 Series AMS Hub)",
+          "title": "AMS",
+          "plain": "Needs the AMS Hub for the A1 series",
           "state": "Requires A1 Series AMS Hub",
           "note": "Bambu introduced Original AMS support on the A1 series in public-beta firmware 01.06.10.33; the A1 release history subsequently records stable 01.07.01.00. Use current compatible A1 mini firmware, Bambu Studio 2.3.0 or later, and select the matching AMS type in printer settings. Do not mix AMS Lite with this AMS family. Hardware support only: exact material/profile and spool fit still require review, and Alloy send remains unqualified.",
           "source_url": "https://forum.bambulab.com/t/a1-series-firmware-v01-06-10-33-now-in-public-beta/201055"
         },
         {
           "id": "ams-2-pro",
-          "title": "AMS 2 Pro (A1 Series AMS Hub)",
+          "title": "AMS 2 Pro",
+          "plain": "Needs the AMS Hub for the A1 series",
           "state": "Requires A1 Series AMS Hub",
           "note": "Bambu introduced AMS 2 Pro support on the A1 series in public-beta firmware 01.06.10.33; the A1 release history subsequently records stable 01.07.01.00. Use current compatible A1 mini firmware, Bambu Studio 2.3.0 or later, and select the matching AMS type in printer settings. Do not mix AMS Lite with this AMS family. Hardware support only: exact material/profile and spool fit still require review, and Alloy send remains unqualified.",
           "source_url": "https://forum.bambulab.com/t/a1-series-firmware-v01-06-10-33-now-in-public-beta/201055"
         },
         {
           "id": "ams-ht",
-          "title": "AMS HT (A1 Series AMS Hub)",
+          "title": "AMS HT",
+          "plain": "Needs the AMS Hub for the A1 series",
           "state": "Requires A1 Series AMS Hub",
           "note": "Bambu introduced AMS HT support on the A1 series in public-beta firmware 01.06.10.33; the A1 release history subsequently records stable 01.07.01.00. Use current compatible A1 mini firmware, Bambu Studio 2.3.0 or later, and select the matching AMS type in printer settings. Do not mix AMS Lite with this AMS family. Hardware support only: exact material/profile and spool fit still require review, and Alloy send remains unqualified.",
           "source_url": "https://forum.bambulab.com/t/a1-series-firmware-v01-06-10-33-now-in-public-beta/201055"
@@ -293,6 +347,7 @@
         {
           "id": "bambu-spooled",
           "title": "Bambu filament on reusable spool",
+          "plain": "Ready to use",
           "form": "Complete spool",
           "compatible_routes": "External/direct; AMS lite only when the selected material permits it",
           "geometry": "1.75 mm filament. For AMS lite, confirm 40–68 mm width and 53–58 mm inner diameter.",
@@ -304,6 +359,7 @@
         {
           "id": "bambu-refill",
           "title": "Bambu filament refill",
+          "plain": "Put it on an empty spool first",
           "form": "Refill; no spool supplied",
           "compatible_routes": "External/direct after fitting a compatible reusable spool; AMS lite only after the assembled spool fit and material are checked",
           "geometry": "The refill must be installed on a reusable spool before loading.",
@@ -315,6 +371,7 @@
         {
           "id": "third-party-direct",
           "title": "Third-party 1.75 mm spool",
+          "plain": "On the holder. Measure it before it goes in the AMS lite",
           "form": "Manufacturer spool",
           "compatible_routes": "External/direct only until a specific AMS lite fit is measured and reviewed",
           "geometry": "No universal Bambu fit claim. Inspect flange clearance, hub engagement, width, winding and free rotation.",
@@ -325,7 +382,8 @@
         },
         {
           "id": "regular-ams-spool",
-          "title": "Regular AMS-compatible spool",
+          "title": "Spool for the AMS",
+          "plain": "For the closed AMS units, not for the AMS lite",
           "form": "AMS spool",
           "compatible_routes": "Original AMS, AMS 2 Pro or AMS HT only with the A1 Series AMS Hub and compatible printer firmware; not AMS Lite",
           "geometry": "Check the exact spool against the selected AMS unit. AMS Lite dimensions do not apply to these enclosed AMS systems.",
@@ -348,6 +406,7 @@
     {
       "id": "a1",
       "name": "Bambu Lab A1",
+      "plain": "It comes with a 0.4 mm nozzle. The plate heats up to 100 °C.",
       "build_volume": "256 × 256 × 256 mm",
       "nozzle": "0.4 mm supplied; nozzle/profile must be selected exactly",
       "bed": "up to 100 °C",
@@ -359,6 +418,8 @@
         {
           "id": "pla",
           "name": "PLA",
+          "fit": "good",
+          "plain": "From the holder or the AMS lite",
           "bambu_status": "Ideal",
           "alloy_direct_send": "Not qualified",
           "note": "A1-series printer guidance marks PLA ideal. This is not an Alloy recipe or send qualification.",
@@ -369,6 +430,8 @@
         {
           "id": "petg",
           "name": "PETG",
+          "fit": "good",
+          "plain": "From the holder or the AMS lite",
           "bambu_status": "Ideal",
           "alloy_direct_send": "Not qualified",
           "note": "A1-series printer guidance marks PETG ideal. AMS Lite loading is a separate compatibility check.",
@@ -379,6 +442,8 @@
         {
           "id": "tpu",
           "name": "TPU",
+          "fit": "good",
+          "plain": "From the holder only",
           "bambu_status": "Ideal",
           "alloy_direct_send": "Not qualified",
           "note": "A1-series printer guidance marks TPU ideal; do not infer AMS Lite compatibility.",
@@ -389,6 +454,8 @@
         {
           "id": "pva",
           "name": "PVA",
+          "fit": "good",
+          "plain": "Keep it dry. Damp PVA never goes in the AMS lite",
           "bambu_status": "Ideal",
           "alloy_direct_send": "Not qualified",
           "note": "A1-series printer guidance marks PVA ideal; AMS Lite lists dry PVA only and route must be reviewed.",
@@ -399,6 +466,8 @@
         {
           "id": "abs",
           "name": "ABS",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended",
           "alloy_direct_send": "Blocked",
           "note": "Bambu does not recommend ABS for the open-frame A1; Alloy blocks direct-send preparation.",
@@ -409,6 +478,8 @@
         {
           "id": "asa",
           "name": "ASA",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended",
           "alloy_direct_send": "Blocked",
           "note": "Bambu does not recommend ASA for the open-frame A1; AMS Lite feeder support does not change printer suitability.",
@@ -419,6 +490,8 @@
         {
           "id": "pc",
           "name": "PC",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended",
           "alloy_direct_send": "Blocked",
           "note": "Bambu does not recommend PC for the open-frame A1; AMS Lite feeder support does not change printer suitability.",
@@ -429,6 +502,8 @@
         {
           "id": "pa",
           "name": "PA / Nylon",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended",
           "alloy_direct_send": "Blocked",
           "note": "Bambu does not recommend PA for the open-frame A1; AMS Lite feeder support does not change printer suitability.",
@@ -439,6 +514,8 @@
         {
           "id": "pet",
           "name": "PET",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended",
           "alloy_direct_send": "Blocked",
           "note": "Bambu does not recommend PET for the open-frame A1; AMS Lite feeder support does not change printer suitability.",
@@ -448,7 +525,9 @@
         },
         {
           "id": "cf-gf-filled",
-          "name": "Carbon / glass fiber reinforced polymer",
+          "name": "Other filament with fibres",
+          "fit": "no",
+          "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended",
           "alloy_direct_send": "Blocked",
           "note": "Bambu does not recommend carbon/glass-fiber reinforced polymers for the A1; no nozzle or feeder exception is implied.",
@@ -460,33 +539,38 @@
       "feed_routes": [
         {
           "id": "external-direct",
-          "title": "External holder / direct feed",
+          "title": "External holder",
+          "plain": "The simplest way, for every material",
           "state": "Review required",
           "note": "Validate physical route, spool and recipe."
         },
         {
           "id": "ams-lite",
           "title": "AMS lite",
+          "plain": "Four spools. Not for TPU",
           "state": "Capability-specific",
           "note": "Route and material compatibility must be explicit."
         },
         {
           "id": "regular-ams",
-          "title": "Original AMS (A1 Series AMS Hub)",
+          "title": "AMS",
+          "plain": "Needs the AMS Hub for the A1 series",
           "state": "Requires A1 Series AMS Hub",
           "note": "Bambu introduced Original AMS support on the A1 series in public-beta firmware 01.06.10.33; the A1 release history subsequently records stable 01.07.01.00. Use current compatible A1 firmware, Bambu Studio 2.3.0 or later, and select the matching AMS type in printer settings. Do not mix AMS Lite with this AMS family. Hardware support only: exact material/profile and spool fit still require review, and Alloy send remains unqualified.",
           "source_url": "https://forum.bambulab.com/t/a1-series-firmware-v01-06-10-33-now-in-public-beta/201055"
         },
         {
           "id": "ams-2-pro",
-          "title": "AMS 2 Pro (A1 Series AMS Hub)",
+          "title": "AMS 2 Pro",
+          "plain": "Needs the AMS Hub for the A1 series",
           "state": "Requires A1 Series AMS Hub",
           "note": "Bambu introduced AMS 2 Pro support on the A1 series in public-beta firmware 01.06.10.33; the A1 release history subsequently records stable 01.07.01.00. Use current compatible A1 firmware, Bambu Studio 2.3.0 or later, and select the matching AMS type in printer settings. Do not mix AMS Lite with this AMS family. Hardware support only: exact material/profile and spool fit still require review, and Alloy send remains unqualified.",
           "source_url": "https://forum.bambulab.com/t/a1-series-firmware-v01-06-10-33-now-in-public-beta/201055"
         },
         {
           "id": "ams-ht",
-          "title": "AMS HT (A1 Series AMS Hub)",
+          "title": "AMS HT",
+          "plain": "Needs the AMS Hub for the A1 series",
           "state": "Requires A1 Series AMS Hub",
           "note": "Bambu introduced AMS HT support on the A1 series in public-beta firmware 01.06.10.33; the A1 release history subsequently records stable 01.07.01.00. Use current compatible A1 firmware, Bambu Studio 2.3.0 or later, and select the matching AMS type in printer settings. Do not mix AMS Lite with this AMS family. Hardware support only: exact material/profile and spool fit still require review, and Alloy send remains unqualified.",
           "source_url": "https://forum.bambulab.com/t/a1-series-firmware-v01-06-10-33-now-in-public-beta/201055"
@@ -496,6 +580,7 @@
         {
           "id": "bambu-spooled",
           "title": "Bambu filament on reusable spool",
+          "plain": "Ready to use",
           "form": "Complete spool",
           "compatible_routes": "External/direct; AMS lite only when material and physical fit permit",
           "geometry": "1.75 mm filament; inspect exact spool fit before loading.",
@@ -507,6 +592,7 @@
         {
           "id": "bambu-refill",
           "title": "Bambu filament refill",
+          "plain": "Put it on an empty spool first",
           "form": "Refill; no spool supplied",
           "compatible_routes": "External/direct or AMS lite only after a compatible reusable spool is assembled and checked",
           "geometry": "Refill must be installed on a reusable spool.",
@@ -518,6 +604,7 @@
         {
           "id": "third-party-direct",
           "title": "Third-party 1.75 mm spool",
+          "plain": "On the holder. Measure it before it goes in the AMS lite",
           "form": "Manufacturer spool",
           "compatible_routes": "External/direct pending manual fit; AMS lite requires explicit measured compatibility",
           "geometry": "Inspect width, hub, flange clearance, winding and free rotation.",
@@ -528,7 +615,8 @@
         },
         {
           "id": "ams-hub-spool",
-          "title": "Original AMS / AMS 2 Pro / AMS HT spool",
+          "title": "Spool for the AMS",
+          "plain": "For the closed AMS units, not for the AMS lite",
           "form": "AMS feeder-compatible spool",
           "compatible_routes": "Original AMS, AMS 2 Pro or AMS HT only with the A1 Series AMS Hub and compatible printer firmware; not AMS Lite",
           "geometry": "Check the exact spool against the selected AMS unit. AMS Lite dimensions do not apply to these enclosed AMS systems.",
@@ -547,6 +635,7 @@
     {
       "id": "p1s",
       "name": "Bambu Lab P1S",
+      "plain": "It comes with a 0.4 mm nozzle. The plate heats up to 100 °C.",
       "build_volume": "256 × 256 × 256 mm",
       "nozzle": "0.4 mm supplied; nozzle/profile must be selected exactly",
       "bed": "up to 100 °C",
@@ -558,6 +647,8 @@
         {
           "id": "pla",
           "name": "PLA",
+          "fit": "good",
+          "plain": "From the holder or an AMS",
           "bambu_status": "Ideal",
           "alloy_direct_send": "Not qualified",
           "note": "Bambu lists PLA as ideal for P1S. The exact plate, nozzle and recipe remain profile-specific.",
@@ -566,6 +657,8 @@
         {
           "id": "petg",
           "name": "PETG",
+          "fit": "good",
+          "plain": "Check that your AMS takes the spool",
           "bambu_status": "Ideal",
           "alloy_direct_send": "Not qualified",
           "note": "Bambu lists PETG as ideal for P1S. AMS compatibility remains a separate material/feeder check.",
@@ -574,6 +667,8 @@
         {
           "id": "tpu",
           "name": "TPU",
+          "fit": "good",
+          "plain": "From the holder, unless your AMS takes that kind",
           "bambu_status": "Ideal",
           "alloy_direct_send": "Not qualified",
           "note": "Bambu lists TPU as ideal for P1S; do not infer compatibility with a powered AMS feed route.",
@@ -582,6 +677,8 @@
         {
           "id": "pva",
           "name": "PVA",
+          "fit": "good",
+          "plain": "Keep it dry",
           "bambu_status": "Ideal",
           "alloy_direct_send": "Not qualified",
           "note": "Bambu lists PVA as ideal for P1S. Keep material dryness and exact feeder-route checks explicit.",
@@ -590,6 +687,8 @@
         {
           "id": "pet",
           "name": "PET",
+          "fit": "good",
+          "plain": "Check that your AMS takes the spool",
           "bambu_status": "Ideal",
           "alloy_direct_send": "Not qualified",
           "note": "Bambu lists PET as ideal for P1S; AMS Lite is not compatible with the P1 series.",
@@ -598,6 +697,8 @@
         {
           "id": "abs",
           "name": "ABS",
+          "fit": "good",
+          "plain": "Keep the door shut and the room aired",
           "bambu_status": "Ideal",
           "alloy_direct_send": "Not qualified",
           "note": "Bambu lists ABS as ideal for P1S. Enclosure, ventilation, plate and exact profile remain user-critical checks.",
@@ -606,6 +707,8 @@
         {
           "id": "asa",
           "name": "ASA",
+          "fit": "good",
+          "plain": "Keep the door shut and the room aired",
           "bambu_status": "Ideal",
           "alloy_direct_send": "Not qualified",
           "note": "Bambu lists ASA as ideal for P1S. Enclosure, ventilation, plate and exact profile remain user-critical checks.",
@@ -614,6 +717,8 @@
         {
           "id": "pa",
           "name": "PA / Nylon",
+          "fit": "care",
+          "plain": "Dry it first",
           "bambu_status": "Capable",
           "alloy_direct_send": "Not qualified",
           "note": "Bambu lists PA as capable for P1S; exact grade, drying, build surface and profile require review.",
@@ -622,6 +727,8 @@
         {
           "id": "pc",
           "name": "PC",
+          "fit": "care",
+          "plain": "Dry it first",
           "bambu_status": "Capable",
           "alloy_direct_send": "Not qualified",
           "note": "Bambu lists PC as capable for P1S; exact grade, drying, build surface and profile require review.",
@@ -629,7 +736,9 @@
         },
         {
           "id": "cf-gf-filled",
-          "name": "Carbon / glass fiber reinforced polymer",
+          "name": "Other filament with fibres",
+          "fit": "no",
+          "plain": "It needs a harder extruder and hotend first",
           "bambu_status": "Not recommended",
           "alloy_direct_send": "Blocked",
           "note": "Bambu says not to directly print fiber-reinforced filaments before an extruder and hotend upgrade. A nozzle change alone is not the stated prerequisite; review the exact material and upgraded hardware separately. This does not qualify an Alloy profile or send.",
@@ -639,13 +748,15 @@
       "feed_routes": [
         {
           "id": "external-direct",
-          "title": "External holder / direct feed",
+          "title": "External holder",
+          "plain": "The simplest way, for every material",
           "state": "Review required",
           "note": "Validate physical route and recipe."
         },
         {
           "id": "ams",
-          "title": "Original AMS",
+          "title": "AMS",
+          "plain": "Up to four units, with a hub for more than one",
           "state": "Capability-specific",
           "note": "Original AMS is supported on P1 Series printers. One AMS can use the supplied buffer; multiple units require the AMS Hub. Check exact spool and material fit; Alloy multi-material jobs remain unqualified.",
           "source_url": "https://forum.bambulab.com/t/the-ams-filament-drying-feature-is-now-available/165280"
@@ -653,6 +764,7 @@
         {
           "id": "ams-2-pro",
           "title": "AMS 2 Pro",
+          "plain": "Update the printer first",
           "state": "Requires compatible P1 Series firmware",
           "note": "Bambu adds AMS 2 Pro support for P1 Series with compatible printer and feeder firmware; update the printer before connecting. P1 Series supports up to four AMS units total across models. Exact spool/material fit and Alloy multi-material send remain separately unqualified.",
           "source_url": "https://forum.bambulab.com/t/the-ams-filament-drying-feature-is-now-available/165280"
@@ -660,6 +772,7 @@
         {
           "id": "ams-ht",
           "title": "AMS HT",
+          "plain": "Update the printer first",
           "state": "Requires compatible P1 Series firmware",
           "note": "Bambu adds AMS HT support for P1 Series with compatible printer and feeder firmware; update the printer before connecting. P1 Series supports up to four AMS units total across models. Exact spool/material fit and Alloy multi-material send remain separately unqualified.",
           "source_url": "https://forum.bambulab.com/t/the-ams-filament-drying-feature-is-now-available/165280"
@@ -669,6 +782,7 @@
         {
           "id": "bambu-spooled",
           "title": "Bambu filament on reusable spool",
+          "plain": "Ready to use",
           "form": "Complete spool",
           "compatible_routes": "External/direct; Original AMS, AMS 2 Pro or AMS HT only when exact material and spool fit permit",
           "geometry": "1.75 mm filament; inspect exact spool fit before loading.",
@@ -680,6 +794,7 @@
         {
           "id": "bambu-refill",
           "title": "Bambu filament refill",
+          "plain": "Put it on an empty spool first",
           "form": "Refill; no spool supplied",
           "compatible_routes": "External/direct or Original AMS / AMS 2 Pro / AMS HT only after assembly on a compatible spool and route review",
           "geometry": "Refill must be installed on a reusable spool.",
@@ -691,6 +806,7 @@
         {
           "id": "third-party-ams",
           "title": "Third-party 1.75 mm spool",
+          "plain": "On the holder. Measure it before it goes in an AMS",
           "form": "Manufacturer spool",
           "compatible_routes": "External/direct pending manual fit; AMS, AMS 2 Pro and AMS HT require a unit-specific measured compatibility decision",
           "geometry": "Inspect width, hub, flange clearance, winding and free rotation.",

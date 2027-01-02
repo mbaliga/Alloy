@@ -370,9 +370,10 @@ export function organicPlan(text, project) {
     const more = /more/.test(tp[0]), cur = String(f.taper);
     ops.push({ op: 'update_feature', id: f.id, set: { taper: more ? `(${cur})*(1-0.25*t)` : `(${cur})*(1+0.25*t)` } }); said.push(more ? 'more taper' : 'less taper');
   }
-  const sz = t.match(/\b(taller|higher|shorter|lower)\b/);
+  const round = project.features.some((x) => !x.suppressed && (x.type === 'enclosure' || x.type === 'shell_box')) && !/\bthe (?:tower|canopy|pavilion|bridge|vase|vessel|form|building)\b/.test(t); // in a box or a case, "taller" is the box
+  const sz = round ? null : t.match(/\b(taller|higher|shorter|lower)\b/), mm = t.match(/(\d+(?:\.\d+)?)\s*mm\b/);
   if (sz && f && re.test(t) && (f.type === 'skin')) {
-    const up = /taller|higher/.test(sz[1]); ops.push({ op: 'update_feature', id: f.id, set: { height: Number.isFinite(Number(f.height)) ? String(r1(Number(f.height) * (up ? 1.25 : 0.8))) : `(${f.height})*${up ? 1.25 : 0.8}` } }); said.push(up ? '25% taller' : '20% shorter');
+    const up = /taller|higher/.test(sz[1]), by = mm && (up ? 1 : -1) * Number(mm[1]); if (by && Number.isFinite(Number(f.height)) && Number(f.height) + by > 1) { ops.push({ op: 'update_feature', id: f.id, set: { height: String(r1(Number(f.height) + by)) } }); said.push(`${mm[1]} mm ${up ? 'taller' : 'shorter'}`); } else { ops.push({ op: 'update_feature', id: f.id, set: { height: Number.isFinite(Number(f.height)) ? String(r1(Number(f.height) * (up ? 1.25 : 0.8))) : `(${f.height})*${up ? 1.25 : 0.8}` } }); said.push(up ? '25% taller' : '20% shorter'); }
   }
   if (!ops.length) {
     const asked = twistM || tp || sz;

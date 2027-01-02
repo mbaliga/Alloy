@@ -5,7 +5,7 @@ import { CASE, sideWord, frameOfProject } from './read-words.js';
 import { sideOfFeature } from './remove-words.js';
 
 const encOf = (P) => ((P && P.features) || []).find((f) => f.type === 'enclosure' && !f.suppressed);
-const NO = "(?:do not|don'?t|dont|never|please don'?t)", WHO = "(?:i|we)\\s+(?:really\\s+)?(?:do not|don'?t|dont)\\s+(?:want|need|like)|(?:i|we)(?:'d| would) rather (?:not have|have no)|(?:stop|quit|avoid)\\s+(?:using|having|putting|leaving|with)";
+const NO = "(?:do not|don'?t|dont|never|please don'?t)", WHO = `(?:it|this|that|the (?:${CASE}))\\s+(?:should|must)(?:\\s+not|n'?t)\\s+(?:have|include|contain)|` + "(?:i|we)\\s+(?:really\\s+)?(?:do not|don'?t|dont)\\s+(?:want|need|like)|(?:i|we)(?:'d| would) rather (?:not have|have no)|(?:stop|quit|avoid)\\s+(?:using|having|putting|leaving|with)";
 const HAVE = `(?:${WHO}|${NO}\\s+(?:use|have|want|need|put|leave|keep|open|cut|make|give (?:it|me)|include))`, ADD = `(?:${NO}|avoid|stop)\\s+(?:add(?:ing)?|includ(?:e|ing))`;
 const SAID = new RegExp(`^(?:please\\s+)?(?:(${HAVE})|(${ADD}))\\s+(.+)$`), CHANGE = /\b(?:to|be|bigger|smaller|wider|narrower|longer|shorter|taller|thicker|thinner|deeper|different|change[sd]?|moved?|hotter|too|than|so)\b/;
 
@@ -14,7 +14,17 @@ const LEAD = "(?:(?:please|make|put|have|keep|leave|with|the|some|all|i (?:want|
 const NONE = [new RegExp(`^(?:with\\s+)?(?:no|without|leave out|skip|omit|close|block|shut|cover)\\s+(?:up\\s+)?(?:any\\s+|the\\s+|all\\s+)*${V}\\s+${AT}$`), new RegExp(`^(?:with\\s+)?(?:no|without|leave out|skip|omit|close|block|shut|cover)\\s+(?:up\\s+)?(?:any\\s+|the\\s+|all\\s+)*${SIDE}\\s+${V}$`)];
 const ONLY = [new RegExp(`^${LEAD}(?:only|just)\\s+(?:the\\s+)?${V}\\s+${AT}$`), new RegExp(`^${LEAD}(?:only|just)\\s+(?:the\\s+)?${SIDE}\\s+${V}$`), new RegExp(`^${LEAD}${V}${BE}\\s+(?:only|just)\\s+${AT}$`), new RegExp(`^${LEAD}${V}${BE}\\s+${AT}\\s+only$`)];
 const hit = (list, t) => { for (const re of list) { const m = re.exec(t); if (m) return m[1]; } return null; };
-export const FIRST_VENTS = 'The first design puts vents in the top and the bottom. Once it is there, say "remove the vents from the bottom" or "from the top".';
+export const FIRST_VENTS = 'The first design puts vents in the top and the bottom. For another side, tap that side of the case and say "add vents here".';
+const PLACED = [[`(?:only|just)\\s+(?:the\\s+)?${V}\\s+${AT}`, 1], [`(?:only|just)\\s+(?:the\\s+)?${SIDE}\\s+${V}`, 1], [`${V}${BE}\\s+(?:only|just)\\s+${AT}`, 1], [`${V}${BE}\\s+${AT}\\s+only`, 1], [`(?:no|without)\\s+(?:any\\s+|the\\s+)?${V}\\s+${AT}`, 0], [`(?:no|without)\\s+(?:any\\s+|the\\s+)?${SIDE}\\s+${V}`, 0]]
+  .map(([re, only]) => [new RegExp(`(?:(?:^|,|\\band|\\bwith|\\bbut|\\bhave|\\bhas|\\bput|\\bkeep)\\s*)*(?<![\\w-])(?:${re})(?![\\w-])`, 'i'), only]);
+/** "a case with vents only on top", "no vents at the bottom": { on: 'top' | 'bottom', rest: the sentence without those words } | null. Only the two sides a design makes vents in. */
+export function oneVentSide(text) {
+  for (const [re, only] of PLACED) {
+    const m = re.exec(text); if (!m) continue; const w = m.slice(1).find(Boolean).toLowerCase(), at = /^(?:top|lid|cover)$/.test(w) ? 'top' : /^(?:bottom|underside|base)$/.test(w) ? 'bottom' : null; if (!at) return null;
+    return { on: only ? at : at === 'top' ? 'bottom' : 'top', rest: `${text.slice(0, m.index)}, ${text.slice(m.index + m[0].length)}`.replace(/^[\s,]+|[\s,.!]+$/g, '').replace(/(?:\s*,)+/g, ',') };
+  }
+  return null;
+}
 /** "no vents at the bottom", "vents only on the lid": the rows that go, as the requests that take them away; or what to say when words cannot do it. null when the clause says neither. */
 export function ventSides(t, P) {
   const none = hit(NONE, t), only = none ? null : hit(ONLY, t), word = none || only; if (!word) return null;

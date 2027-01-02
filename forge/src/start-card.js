@@ -33,7 +33,7 @@ export const START_COPY = {
   recent: 'Recent projects',
   example: 'Try the Pi Zero 2 W example',
   exampleTip: 'Outline and ports are from the official drawing. Heights, chip and power are assumed.',
-  placeholder: 'Upload a PCB first…',
+  placeholder: 'Describe your case, or upload a PCB…',
 };
 
 const CSS = `
@@ -44,16 +44,12 @@ const CSS = `
 @media(min-width:900px){#startcard{--sc-l:calc(var(--edge,16px) + var(--lp-w,340px) + var(--gap,8px));--sc-r:calc(var(--edge,16px) + var(--rcol-w,48px) + var(--gap,8px));bottom:auto;
   top:calc((var(--top,64px) + var(--bar-h,48px) + 2 * var(--gap,8px) + var(--bot-top,70vh)) / 2);transform:translateY(-50%);
   --sc-w:min(420px,calc(100vw - var(--sc-l) - var(--sc-r)));width:var(--sc-w);margin-inline:0;right:auto;left:min(max(var(--sc-l),calc(50vw - var(--sc-w) / 2)),calc(100vw - var(--sc-r) - var(--sc-w)))}} /* centred on the window (the prompt row's centre), never over the left panel or the right column */
-#startcard .sc-l{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--acc)}
-#startcard .sc-t{font-size:13.5px;line-height:1.4;color:var(--ink)}
-#startcard .sc-b{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border-radius:14px;font:600 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;cursor:pointer;border:0;color:inherit;background:none}
-#startcard .sc-b.pri{background:var(--acc);color:var(--on-acc,var(--pal-chip-ink))}
-#startcard .sc-b.alt{background:var(--pt-fill,rgba(255,255,255,.1))}
-#startcard .sc-b:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-#startcard .sc-f{font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;color:var(--dim);text-align:center}
-#startcard .sc-r{display:flex;align-items:center;gap:6px}#startcard .sc-r .sc-b{flex:1}#startcard .sc-r button.i{margin:0;flex:none}#startcard .tip{font-size:12px;color:var(--dim)}
+#startcard h2{margin:0;font-size:var(--t-6);line-height:1.25;font-weight:600;color:var(--ink)}
+#startcard .sc-t{margin-top:-6px;font-size:var(--t-4);line-height:1.45;color:var(--dim)}
+#startcard .btn{min-height:44px;width:100%}
+#startcard .sc-f{margin:-4px 0 4px;font-size:var(--t-3);line-height:1.4;color:var(--dim);text-align:center}
+#startcard .sc-r{display:flex;align-items:center;gap:6px}#startcard .sc-r .btn{flex:1}#startcard .sc-r button.i{margin:0;flex:none}#startcard .tip{font-size:var(--t-3);color:var(--dim)}
 #startcard.drop{outline:2px dashed var(--acc);outline-offset:3px}
-body.light #startcard .sc-b.pri{color:#fff}
 html body #startcard>#nokey.incard{background:none!important;box-shadow:none!important;border:0;border-radius:0;margin:-4px 0 -6px;padding:0;height:auto;min-height:44px;backdrop-filter:none;-webkit-backdrop-filter:none}
 html body #startcard>#nokey.incard .nk-i,html body #startcard>#nokey.incard .nk-x{display:none}
 html body #startcard>#nokey.incard .nk-t{box-sizing:border-box;min-height:44px;padding-block:13px;margin-block:0} /* the tap target is 44 px tall inside the card */
@@ -71,12 +67,12 @@ export function mountStartCard({ S, h, tip, setIcon, upload, example, recent, ha
   const [tb, tt] = tip ? tip(START_COPY.exampleTip) : [null, null];
   // the no-key note (the same #nokey element, its tap and its Settings button) is the last line of this card while the card is up, on a phone and on a desktop,
   // so only ONE card sits above the bar; it goes back to its row above the prompt when the card goes (restore(), the hint row's own placement)
-  const pri = h('button', { type: 'button', class: 'sc-b pri', id: 'sc-upload', onclick: () => upload() }, START_COPY.upload);
-  const alt = h('button', { type: 'button', class: 'sc-b alt', id: 'sc-example', onclick: () => example() }, START_COPY.example);
-  const rec = h('button', { type: 'button', class: 'sc-b alt', id: 'sc-recent', hidden: true, onclick: () => recent() }, START_COPY.recent); // only when there is one
+  const pri = h('button', { type: 'button', class: 'btn', id: 'sc-upload', onclick: () => upload() }, START_COPY.upload);
+  const alt = h('button', { type: 'button', class: 'btn ghost', id: 'sc-example', onclick: () => example() }, START_COPY.example);
+  const rec = h('button', { type: 'button', class: 'btn ghost', id: 'sc-recent', hidden: true, onclick: () => recent() }, START_COPY.recent); // only when there is one
   if (setIcon) setIcon(pri, 'upload', 18);
   const el = h('section', { id: 'startcard', class: 'glass', 'aria-label': 'Start a project', hidden: true },
-    h('div', { class: 'sc-l' }, START_COPY.label),
+    h('h2', {}, START_COPY.label),
     h('div', { class: 'sc-t' }, START_COPY.line),
     pri, h('div', { class: 'sc-f' }, START_COPY.formats), rec,
     h('div', { class: 'sc-r' }, alt, tb), tt);

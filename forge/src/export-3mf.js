@@ -4,9 +4,10 @@
 import { zipStore } from './zip-store.js';
 import { bedSize, plateSize } from '../../packages/core/src/tokens.js';
 import { sharedMesh } from '../../packages/core/src/shells.js';
+import { filedBodies, laidForPrint } from '../../packages/core/src/export-frame.js';
 
 export { ORIENT_LABEL, largestFlatFace, resolveOrient, caseOrient } from '../../packages/core/src/print-orient.js';
-import { resolveOrient } from '../../packages/core/src/print-orient.js';
+import { resolveOrient, raisedText } from '../../packages/core/src/print-orient.js';
 
 const norm = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
 
@@ -98,6 +99,7 @@ export function planPlate(bodies, project, { plate = bedSize() } = {}) {
     return { name: it.b.name, pos, idx: m.idx, size: m.size, at, volume: signedVolume(pos, m.idx), orient: it.o.orient, label: it.o.label, source: it.o.source, fits: !lay.over.includes(it.b.name) };
   });
   for (const o of objects) if (!o.fits) warnings.push(`${o.name} (${o.size.map((v) => v.toFixed(1)).join(' × ')} mm) ${lay.alone.includes(o.name) ? `has no room beside the others on the ${plate[0]} × ${plate[1]} mm plate. Print it on its own` : `does not fit the ${plate[0]} × ${plate[1]} mm plate in this orientation`}`);
+  for (const { b } of list) { const t = raisedText(project, b); if (t) warnings.push(t.replace(/\.$/, '')); }
   return { objects, plate, warnings };
 }
 
@@ -122,4 +124,9 @@ export function export3MF(bodies, project, opts = {}) {
   const plate = (project && project.settings && project.settings.printVolume) || bedSize();
   const plan = planPlate(bodies, project, { plate });
   return { plan, bytes: build3MF(plan, { title: (project && project.name) || 'Alloy Forge plate', ...opts }) };
+}
+/** The bodies of an STL file. A slicer takes one STL as one thing, so a case or a box in it lies open, its parts side by side as on the print plate; closed, it would print shut. */
+export function stlBodies(project, build, only = '') {
+  const plate = (project && project.settings && project.settings.printVolume) || bedSize(); if (only || !laidForPrint(project)) return filedBodies(project, build, only);
+  return planPlate(build.bodies, project, { plate }).objects.map((o) => ({ name: o.name, mesh: { pos: Float32Array.from(o.pos), idx: o.idx } }));
 }

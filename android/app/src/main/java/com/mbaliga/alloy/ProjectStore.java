@@ -13,7 +13,7 @@ import java.util.ArrayList;
  * history, thumbnails and searchable project metadata.
  */
 public final class ProjectStore {
-    private static final int MAX_SAVED_MODELS = 32;
+    private static final int MAX_SAVED_MODELS = PlateStore.MAX_MODELS;
     private static final int MAX_SAVED_URI_LENGTH = 4096;
     private static final int MAX_SAVED_NAME_LENGTH = 150;
     private static final String MODEL_URI = "model_uri";
@@ -48,8 +48,8 @@ public final class ProjectStore {
     private static final String BOTTOM_LAYERS = "bottom_layers";
     private static final String NATIVE_SETTINGS = "native_settings";
     private static final String PART_TRANSFORMS = "part_transforms";
+    private static final String PIECES_JOINED = PlateStore.PIECES_JOINED;
     private static final String GEOMETRY_REPAIR = "geometry_repair";
-    private static final int MAX_PART_TRANSFORMS = 32;
 
     private final SharedPreferences preferences;
 
@@ -111,7 +111,13 @@ public final class ProjectStore {
     public float savedRotation() { return preferences.getFloat(MODEL_ROTATION, 0f); }
     public float savedTiltX() { return boundedFloat(MODEL_TILT_X, 0f, -360f, 360f); }
     public float savedTiltY() { return boundedFloat(MODEL_TILT_Y, 0f, -360f, 360f); }
-    public int savedSelectedPart() { return preferences.getInt(SELECTED_PART, -1); }
+    /** The part that was looked at; none where an earlier version saved only its number, which may be another part's now. */
+    public int savedSelectedPart() {
+        return preferences.getBoolean(PIECES_JOINED, false) || savedPiecesApart() ? preferences.getInt(SELECTED_PART, -1) : -1;
+    }
+
+    /** Whether the parts are numbered as in {@link PlateStore.Plate#piecesApart}. */
+    boolean savedPiecesApart() { return !preferences.getBoolean(PIECES_JOINED, false) && !savedPartTransforms(PlateStore.MAX_PART_TRANSFORMS).isEmpty(); }
 
     public boolean savedGeometryRepair() { return preferences.getBoolean(GEOMETRY_REPAIR, false); }
 
@@ -123,8 +129,10 @@ public final class ProjectStore {
         preferences.edit().putInt(SELECTED_PART, part).apply();
     }
 
-    public void savePartTransforms(ArrayList<MeshModel.PartTransform> transforms) {
-        if (transforms == null || transforms.size() > MAX_PART_TRANSFORMS)
+    public void savePartTransforms(ArrayList<MeshModel.PartTransform> transforms) { savePartTransforms(transforms, false); }
+
+    void savePartTransforms(ArrayList<MeshModel.PartTransform> transforms, boolean piecesApart) {
+        if (transforms == null || transforms.size() > PlateStore.MAX_PART_TRANSFORMS)
             throw new IllegalArgumentException("part transform list is invalid");
         JSONArray values = new JSONArray();
         for (MeshModel.PartTransform transform : transforms) {
@@ -147,14 +155,14 @@ public final class ProjectStore {
                 throw new IllegalArgumentException("part transform could not be encoded", error);
             }
         }
-        preferences.edit().putString(PART_TRANSFORMS, values.toString()).apply();
+        preferences.edit().putString(PART_TRANSFORMS, values.toString()).putBoolean(PIECES_JOINED, !piecesApart).apply();
     }
 
     public ArrayList<MeshModel.PartTransform> savedPartTransforms(int partCount) {
         ArrayList<MeshModel.PartTransform> result = new ArrayList<>();
-        if (partCount <= 0 || partCount > MAX_PART_TRANSFORMS) return result;
+        if (partCount <= 0) return result;
         String encoded = preferences.getString(PART_TRANSFORMS, null);
-        if (encoded == null || encoded.length() > MAX_PART_TRANSFORMS * 160) return result;
+        if (encoded == null || encoded.length() > PlateStore.MAX_PART_TRANSFORMS * 256) return result;
         try {
             JSONArray values = new JSONArray(encoded);
             if (values.length() > partCount) return result;
@@ -176,20 +184,20 @@ public final class ProjectStore {
     }
 
     public void restoreRecipe(Slicer.Config config) {
-        config.layerHeight = boundedFloat(LAYER_HEIGHT, config.layerHeight, 0.08f, 0.40f);
-        config.firstLayerHeight = boundedFloat(FIRST_LAYER_HEIGHT, config.firstLayerHeight, 0.08f, 0.40f);
+        config.layerHeight = boundedFloat(LAYER_HEIGHT, config.layerHeight, 0.01f, 2f);
+        config.firstLayerHeight = boundedFloat(FIRST_LAYER_HEIGHT, config.firstLayerHeight, 0.01f, 2f);
         config.infill = boundedFloat(INFILL, config.infill, 0f, 1f);
         config.nozzleTemperature = boundedFloat(NOZZLE_TEMPERATURE, config.nozzleTemperature, 0f, 400f);
         config.firstLayerNozzleTemperature = boundedFloat(FIRST_LAYER_NOZZLE_TEMPERATURE, config.firstLayerNozzleTemperature, 0f, 400f);
         config.bedTemperature = boundedFloat(BED_TEMPERATURE, config.bedTemperature, 0f, 150f);
         config.firstLayerBedTemperature = boundedFloat(FIRST_LAYER_BED_TEMPERATURE, config.firstLayerBedTemperature, 0f, 150f);
-        config.extrusionMultiplier = boundedFloat(EXTRUSION_MULTIPLIER, config.extrusionMultiplier, 0.5f, 2f);
-        config.maxVolumetricSpeed = boundedFloat(MAX_VOLUMETRIC_SPEED, config.maxVolumetricSpeed, 0.1f, 200f);
-        config.travelSpeed = boundedFloat(TRAVEL_SPEED, config.travelSpeed, 1f, 2_000f);
-        config.outerWallSpeed = boundedFloat(OUTER_WALL_SPEED, config.outerWallSpeed, 1f, 1_000f);
-        config.innerWallSpeed = boundedFloat(INNER_WALL_SPEED, config.innerWallSpeed, 1f, 1_000f);
-        config.infillSpeed = boundedFloat(INFILL_SPEED, config.infillSpeed, 1f, 1_000f);
-        config.initialLayerSpeed = boundedFloat(INITIAL_LAYER_SPEED, config.initialLayerSpeed, 1f, 1_000f);
+        config.extrusionMultiplier = boundedFloat(EXTRUSION_MULTIPLIER, config.extrusionMultiplier, 0.01f, 2f);
+        config.maxVolumetricSpeed = boundedFloat(MAX_VOLUMETRIC_SPEED, config.maxVolumetricSpeed, 0.01f, 200f);
+        config.travelSpeed = boundedFloat(TRAVEL_SPEED, config.travelSpeed, 0.1f, 2_000f);
+        config.outerWallSpeed = boundedFloat(OUTER_WALL_SPEED, config.outerWallSpeed, 0.1f, 1_000f);
+        config.innerWallSpeed = boundedFloat(INNER_WALL_SPEED, config.innerWallSpeed, 0.1f, 1_000f);
+        config.infillSpeed = boundedFloat(INFILL_SPEED, config.infillSpeed, 0.1f, 1_000f);
+        config.initialLayerSpeed = boundedFloat(INITIAL_LAYER_SPEED, config.initialLayerSpeed, 0.1f, 1_000f);
         config.fanMinPercent = boundedFloat(FAN_MIN_PERCENT, config.fanMinPercent, 0f, 100f);
         config.fanMaxPercent = Math.max(config.fanMinPercent, boundedFloat(FAN_MAX_PERCENT, config.fanMaxPercent, 0f, 100f));
         config.supports = preferences.getBoolean(SUPPORTS, config.supports);
@@ -265,7 +273,7 @@ public final class ProjectStore {
         String encodedUris = preferences.getString(MODEL_URIS, null);
         String encodedNames = preferences.getString(MODEL_NAMES, null);
         if (encodedUris != null && encodedUris.length() <= MAX_SAVED_MODELS * MAX_SAVED_URI_LENGTH
-                && (encodedNames == null || encodedNames.length() <= MAX_SAVED_MODELS * MAX_SAVED_NAME_LENGTH)) {
+                && (encodedNames == null || encodedNames.length() <= MAX_SAVED_MODELS * MAX_SAVED_NAME_LENGTH * 2)) {
             try {
                 JSONArray uriArray = new JSONArray(encodedUris);
                 JSONArray nameArray = encodedNames == null ? new JSONArray() : new JSONArray(encodedNames);
@@ -297,7 +305,7 @@ public final class ProjectStore {
     public void clearModel() {
         preferences.edit().remove(MODEL_URI).remove(MODEL_NAME).remove(MODEL_URIS).remove(MODEL_NAMES)
                 .remove(MODEL_SCALE).remove(MODEL_ROTATION).remove(MODEL_TILT_X).remove(MODEL_TILT_Y)
-                .remove(SELECTED_PART).remove(PART_TRANSFORMS).remove(GEOMETRY_REPAIR).apply();
+                .remove(SELECTED_PART).remove(PART_TRANSFORMS).remove(PIECES_JOINED).remove(GEOMETRY_REPAIR).apply();
     }
 
     public static final class SavedProject {

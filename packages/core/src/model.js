@@ -4,7 +4,7 @@ import { allMaterials, validateMaterial, isBuiltin } from './analysis/materials.
 import { defaultConditions, validateConditions } from './analysis/conditions.js';
 import { giveWay } from './analysis/defaults.js';
 import { validateDuty, validateJoint, jointBodies } from './analysis/durability.js';
-import { wizardProblems, needsNotch, notchFields } from './box-lid.js';
+import { wizardProblems, needsNotch, notchFields, notchOps, boxSizeOps } from './box-lid.js';
 // How deep a wizard port is cut, centred on the outer face: past the thickest place of the wall, which is where a rounded corner starts.
 const PORT_CUT = 'max(wall*3, 2*cornerR + 2)';
 import { markUnits, unitFromTip } from './field-units.js';
@@ -17,6 +17,7 @@ import { fitForAI } from './compact.js';
 import { keepFeatureFields } from './keep-region.js';
 import { stationsForAI, setStations } from './enclosure-stations.js';
 import { caseFaces, followFaces, followLines, rememberFace, rereadFace, facesMoved } from './on-face.js'; // steps put on a face of the case go with it
+import { boxFollower } from './box-faces.js'; // and the ones on the plain box with its walls
 import { orientOf, orientBox } from './assembly.js';
 import { originalCase } from './assembly-design.js';
 import { setPort, setPartClearance } from './port-ops.js';
@@ -127,7 +128,7 @@ export const TYPES = {
     fields: [
       { k: 'size', kind: 'vec3', def: V3(60, 40, 20), tip: 'Outer X, Y, Z' },
       { k: 'wall', kind: 'num', def: '2' },
-      { k: 'floor', kind: 'num', def: '2', tip: 'Thickness of the bottom' },
+      { k: 'floor', kind: 'num', def: '2', tip: 'Thickness of the bottom (0 = open below, a rim)' },
       { k: 'radius', kind: 'num', def: '3', tip: 'Outer corner radius' },
       { k: 'top', kind: 'enum', opts: ['open', 'closed'], def: 'open' },
     ],
@@ -309,25 +310,32 @@ export const needsOcct = (P) => (P.features || []).some((f) => !f.suppressed && 
 
 // ───────────────────────── Enclosure wizard ─────────────────────────
 
+/** What design_enclosure reads; a model that sends anything else is told. */
+const DESIGN_FIELDS = ['style', 'fit', 'wall', 'clearance', 'textureDensity', 'orient', 'retag', 'fastener', 'cap', 'screws', 'power_W', 'compact', 'step', 'architecture', 'vents', 'vents_on', 'natural', 'limit'];
 export const WIZARD_DEFAULTS = {
   pcbL: 60, pcbW: 40, pcbT: 1.6, clr: 0.6, wall: 2, floor: 2, lidT: 2, cornerR: 3,
-  innerH: 14, standoffH: 4, standoffD: 6, screwD: 2.5, holeInset: 3.5, lipH: 2.5, lipTol: 0.25,
+  innerH: 14, standoffH: 4, standoffD: 6, screwD: 2.5, holeInset: 3.5, lipH: 2.5, lipTol: 0.25, lipW: 1.6,
   ports: [{ name: 'USB-C', side: '-y', along: 0, z: 2, w: 9.5, h: 3.4 }],
 };
 
-/** A plain box and lid. Throws, with the reason, on sizes that cannot make one that closes (box-lid.js wizardProblems says all of them). */
+/**
+ * A plain box and lid. Throws, with the reason, on sizes that cannot make one that closes (box-lid.js wizardProblems says all of them).
+ * o.board: 'given' (a board of a stated size, the default), 'follows' (its size is only what fits the box) or 'none' (the box holds loose things: no posts, no board drawn).
+ * o.boardH: how high that board is with its parts on, where that was said; the reference is then drawn as high, so the lid is checked against it.
+ * Of a board nobody gave, pcbL and pcbW carry `follows`, the size that was stated: 'outside' (the default) or 'inside' (o.follows). The box may then be made smaller than they say.
+ */
 export function wizardProject(o = {}) {
-  const w = { ...WIZARD_DEFAULTS, ...o };
+  const w = { ...WIZARD_DEFAULTS, ...o, ...(o.board === 'none' ? { standoffH: 0 } : {}) }, loose = w.board === 'none', free = loose || w.board === 'follows' ? { follows: o.follows || 'outside' } : {};
   const wrong = wizardProblems(w); if (wrong.length) throw new Error(wrong[0].text);
   const P = emptyProject();
   P.name = o.name || 'Enclosure';
   P.params = [
-    { name: 'pcbL', expr: String(w.pcbL) }, { name: 'pcbW', expr: String(w.pcbW) }, { name: 'pcbT', expr: String(w.pcbT) },
+    { name: 'pcbL', expr: String(w.pcbL), ...free }, { name: 'pcbW', expr: String(w.pcbW), ...free }, { name: 'pcbT', expr: String(w.pcbT) }, ...(w.boardH > 0 ? [{ name: 'boardH', expr: String(w.boardH) }] : []),
     { name: 'clr', expr: String(w.clr) }, { name: 'wall', expr: String(w.wall) }, { name: 'floorT', expr: String(w.floor) },
     { name: 'lidT', expr: String(w.lidT) }, { name: 'cornerR', expr: String(w.cornerR) },
     { name: 'innerH', expr: String(w.innerH) }, { name: 'standoffH', expr: String(w.standoffH) },
     { name: 'standoffD', expr: String(w.standoffD) }, { name: 'screwD', expr: String(w.screwD) },
-    { name: 'holeInset', expr: String(w.holeInset) }, { name: 'lipH', expr: String(w.lipH) }, { name: 'lipTol', expr: String(w.lipTol) },
+    { name: 'holeInset', expr: String(w.holeInset) }, { name: 'lipH', expr: String(w.lipH) }, { name: 'lipTol', expr: String(w.lipTol) }, { name: 'lipW', expr: String(w.lipW) },
     { name: 'inL', expr: 'pcbL + 2*clr' }, { name: 'inW', expr: 'pcbW + 2*clr' },
     { name: 'outL', expr: 'inL + 2*wall' }, { name: 'outW', expr: 'inW + 2*wall' },
     { name: 'baseH', expr: 'floorT + innerH' }, { name: 'lidGap', expr: String(Math.max(8, w.lipH + 4)) },
@@ -342,15 +350,15 @@ export function wizardProject(o = {}) {
     ...offAt0(w.standoffH), name: 'PCB standoffs', body: 'Base', op: 'add', d: 'standoffD', h: 'standoffH', holeD: 'screwD', holeDepth: 'standoffH',
     pos: ['pcbL/2 - holeInset', 'pcbW/2 - holeInset', 'floorT'], dir: '+z', mirror: 'xy',
   }));
-  // Lid: plate + lip that drops into the cavity. Drawn lidGap above the base so both are visible; the checks shut it (box-lid.js).
+  // Lid: plate + lip, a rim that drops into the cavity along its walls, so the height inside is free up to the plate. Drawn lidGap above the base so both are visible; the checks shut it (box-lid.js).
   F.push(defaultFeature('box', {
     name: 'Lid plate', body: 'Lid', op: 'add', size: ['outL', 'outW', 'lidT'], radius: 'cornerR', edges: 'vertical', anchor: 'bottom', pos: ['0', '0', 'baseH + lidGap'],
   }));
-  F.push(defaultFeature('box', {
-    ...offAt0(w.lipH), name: 'Lid lip', body: 'Lid', op: 'add', size: ['inL - 2*lipTol', 'inW - 2*lipTol', 'lipH'], radius: 'max(cornerR - wall, 0.5)', edges: 'vertical', anchor: 'bottom', pos: ['0', '0', 'baseH + lidGap - lipH'],
+  F.push(defaultFeature('shell_box', {
+    ...offAt0(w.lipH), name: 'Lid lip', body: 'Lid', op: 'add', size: ['inL - 2*lipTol', 'inW - 2*lipTol', 'lipH'], wall: 'min(lipW, inL/4, inW/4)', floor: '0', radius: 'max(cornerR - wall, 0.5)', top: 'open', pos: ['0', '0', 'baseH + lidGap - lipH'],
   }));
   F.push(defaultFeature('box', {
-    name: 'PCB (reference)', body: 'PCB', op: 'ref', size: ['pcbL', 'pcbW', 'pcbT'], anchor: 'bottom', pos: ['0', '0', 'floorT + standoffH'],
+    ...(loose ? { suppressed: true } : {}), name: 'PCB (reference)', body: 'PCB', op: 'ref', size: ['pcbL', 'pcbW', w.boardH > 0 ? 'boardH' : 'pcbT'], anchor: 'bottom', pos: ['0', '0', 'floorT + standoffH'],
   }));
   for (const port of w.ports || []) {
     const side = port.side || '-y';
@@ -469,8 +477,11 @@ function findFeature(P, ref) {
 export function applyOps(project, ops, opts = {}) {
   const actor = opts.actor || 'ai';
   let P = clone(project);
-  const log = [];
+  const log = [], box = boxFollower(featureLocked);
   for (const op of ops) {
+    const inner = op.op === 'set_param' && !(P.params.find((p) => p.name === op.name) || {}).locked ? boxSizeOps(P, op.name, op.expr) : null; // the outside of the plain box is its room inside and its walls: the lid and its lip follow that
+    if (inner) { box.before(P, {}); const r = applyOps(P, inner, opts); P = r.project; log.push(...r.log); continue; }
+    box.before(P, op);
     const held = op.op === 'rename_body' ? null : lockedShapes(P); // what the locks hold, checked again after the op
     const facesBefore = /^(?:update_feature|set_part_clearance|apply_style|remove_style|apply_template|remove_template|set_param|set_port)$/.test(op.op) ? caseFaces(P) : null; // these can move a face of the case too (a design and the section table see to it themselves)
     switch (op.op) {
@@ -483,6 +494,7 @@ export function applyOps(project, ops, opts = {}) {
         if (ex && ex.expr !== expr) guardParam(P, op.name, 'change');
         if (ex) { log.push(`~ ${op.name}: ${ex.expr} → ${expr}`); ex.expr = expr; }
         else { P.params.push({ name: op.name, expr }); log.push(`+ param ${op.name} = ${expr}`); }
+        const par = P.params.find((p) => p.name === op.name); if (/^(?:outside|inside)$/.test(op.follows)) par.follows = op.follows; else delete par.follows; // a size somebody sets is given; only the box's own words let it follow (wizardProject)
         break;
       }
       case 'remove_param': {
@@ -570,7 +582,7 @@ export function applyOps(project, ops, opts = {}) {
       case 'design_enclosure': {
         // one op for "design an enclosure around the imported board": orient, tag, keep-outs, the enclosure feature, optional board heat
         if (P.features.some((f) => f.type === 'enclosure' && featureLocked(P, f))) throw new Error('the enclosure is locked by the user');
-        const { asset, ...opts } = op;
+        const { asset, ...opts } = op, odd = actor === 'ai' ? Object.keys(opts).filter((k) => k !== 'op' && !DESIGN_FIELDS.includes(k)) : []; if (odd.length) throw new Error(`design_enclosure has no field ${odd.map((k) => `"${k}"`).join(', ')}; an outer size is set with set_enclosure_stations`); // never dropped in silence: the answer would claim it
         const d = designEnclosure(P, asset, opts); P = d.project; log.push(...d.log.map((l) => '~ ' + l)); break;
       }
       case 'set_pcb_component': {
@@ -758,6 +770,8 @@ export function applyOps(project, ops, opts = {}) {
     const lost = held && held.size ? lockBroken(held, P) : '';
     if (lost) throw new Error(`${lost} is locked by the user, and this would change it. Tell the user it needs unlocking.`);
   }
+  log.push(...followLines(box.done(P), 'box').map((l) => '~ ' + l));
+  const notches = ops.some((o) => o.op === 'set_param') && !bodyLocked(P, 'Lid') ? notchOps(P) : []; if (notches.length) { const r = applyOps(P, notches, opts); P = r.project; log.push(...r.log); } // the lid's lip stays clear of a port that is nearer to the rim now
   return { project: P, log };
 }
 

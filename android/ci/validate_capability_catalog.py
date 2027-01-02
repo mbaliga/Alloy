@@ -14,11 +14,11 @@ MAX_BYTES = 128 * 1024
 PRINTER_FIELDS = {
     "id", "name", "build_volume", "nozzle", "bed", "reviewed",
     "alloy_direct_send", "source", "source_url", "materials", "feed_routes",
-    "spool_forms", "spool_guidance",
+    "spool_forms", "spool_guidance", "plain",
 }
-MATERIAL_FIELDS = {"id", "name", "bambu_status", "alloy_direct_send", "note", "source_url"}
-ROUTE_FIELDS = {"id", "title", "state", "note"}
-SPOOL_FIELDS = {"id", "title", "form", "compatible_routes", "geometry", "state", "note", "source", "source_url"}
+MATERIAL_FIELDS = {"id", "name", "fit", "plain", "bambu_status", "alloy_direct_send", "note", "source_url"}
+ROUTE_FIELDS = {"id", "title", "plain", "state", "note"}
+SPOOL_FIELDS = {"id", "title", "plain", "form", "compatible_routes", "geometry", "state", "note", "source", "source_url"}
 
 # These are deliberately material records rather than one marketing string.  A
 # later picker must not silently turn a printer-level material family into a
@@ -62,6 +62,35 @@ def unique_ids(values, label):
         ids.append(identifier)
     if len(ids) != len(set(ids)):
         raise ValueError(f"{label} has duplicate ids")
+
+
+# The one line a page shows. It says less than the source and must not say more: what Bambu Lab calls ideal prints well, what it advises
+# against does not fit, and what stays out of a feeder is said where a person would try it.
+FITS = {"good", "care", "unknown", "no"}
+NOT_PLAIN = ("qualif", "provenance", "direct-send", "external/direct", "capability", "route", "infer", "envelope", "gate")
+
+
+def plain_words(printer):
+    """What is shown without a tap is short, without trade words, and agrees with the source."""
+    longest = {"plain": 100}
+    for group, limit in (("materials", 52), ("feed_routes", 52), ("spool_forms", 62)):
+        for value in printer[group]:
+            longest[value["plain"]] = limit
+    texts = [(printer["plain"], longest.pop("plain"))] + list(longest.items())
+    for text, limit in texts:
+        if len(text) > limit or text.endswith(".") and limit < 100 or any(word in text.lower() for word in NOT_PLAIN):
+            raise ValueError(f"{printer['id']}: not a short plain line: {text}")
+    for material in printer["materials"]:
+        name, fit, status = f"{printer['id']} {material['id']}", material["fit"], material["bambu_status"].lower()
+        if fit not in FITS:
+            raise ValueError(f"{name} has an unknown fit")
+        if (fit == "good") != (status == "ideal"):
+            raise ValueError(f"{name} prints well only where the source says ideal")
+        if (fit == "no") != status.startswith("not recommended"):
+            raise ValueError(f"{name} does not fit only where the source advises against it")
+        feeder = material.get("ams_lite_status", "").lower()
+        if fit != "no" and "unsupported for ams lite" in feeder and "the holder" not in material["plain"].lower() and "not in the ams lite" not in material["plain"].lower():
+            raise ValueError(f"{name} has to say that it stays out of the AMS lite")
 
 
 def validate_catalog(path):
@@ -133,6 +162,8 @@ def validate_catalog(path):
                 raise ValueError(f"A1 {route['id']} must have a sourced hub requirement")
             if "public-beta firmware 01.06.10.33" not in note or "stable 01.07.01.00" not in note or "do not mix ams lite" not in note or "alloy send remains unqualified" not in note:
                 raise ValueError(f"A1 {route['id']} must distinguish beta introduction from stable firmware and retain route/qualification caveats")
+    for printer in printers:
+        plain_words(printer)
     a1_ams_spool = next((form for form in a1["spool_forms"] if form["id"] == "ams-hub-spool"), None)
     if a1_ams_spool is None or a1_ams_spool["state"] != "Manual review required":
         raise ValueError("A1 must disclose hub-enabled AMS spool fit as manual review only")

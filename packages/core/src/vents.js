@@ -5,10 +5,12 @@
 // the features say, on every commit, unless a person entered that list by hand (vents_source "manual"). Pure functions over the
 // document, no DOM, Node-testable. A cut that is tilted, or does not reach through the wall, is not counted, and the reason is returned.
 // What is added after a cut fills it: a patch or a boss over a slot is taken off its area. With the build of this very document at hand ({ final: true }, how every analysis
-// asks) the area is measured on the finished bodies instead, so whatever filled an opening, or left a skin over it, counts.
+// asks) the area is measured on the finished bodies instead, so whatever filled an opening, or left a skin over it, counts, and an opening onto a
+// closed plate inside, which lets no air to the parts, is none.
 import { makeScope } from './expr.js';
 import { caseFaces } from './on-face.js';
 import { frameOf, stationsFor } from '../templates/pcb-enclosure/generate.js';
+import { roomsAlong } from './vent-reach.js';
 
 export const TE_ID = 'xyz.mdhv.thermal-estimate';
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
@@ -161,7 +163,7 @@ export function cutBoxes(project) {
  * The openings of the shell, measured from the cut features that go through its wall.
  * project: the document; build: optional result of a build (the shell's real box; without it the enclosure feature's spec is used). final: the build is of this very
  * document, so each opening is measured on its bodies.
- * Returns { vents: [{ area_mm2, z_mm, width_mm, n, face, feature, note }], total_mm2, count, min_width_mm, shell, skipped: [string], filled: [{ feature, of, shut, by }] }.
+ * Returns { vents: [{ area_mm2, z_mm, width_mm, n, face, feature, note }], total_mm2, count, min_width_mm, shell, skipped: [string], filled: [{ feature, of, shut, by }], closed: [{ feature, of, closed }] }.
  */
 export function ventsFromFeatures(project, build, { final = false } = {}) {
   if (!final || !build) return measure(project, build, false);
@@ -172,7 +174,7 @@ export function ventsFromFeatures(project, build, { final = false } = {}) {
 }
 const measured = new WeakMap();
 function measure(project, build, final) {
-  const out = { vents: [], total_mm2: 0, count: 0, min_width_mm: null, shell: null, skipped: [], filled: [] };
+  const out = { vents: [], total_mm2: 0, count: 0, min_width_mm: null, shell: null, skipped: [], filled: [], closed: [] };
   const feats = (project.features || []).filter(cuts);
   if (!feats.length) return out;
   const sc = makeScope(project.params), enc = (project.features || []).find((f) => f.type === 'enclosure' && !f.suppressed);
@@ -180,7 +182,8 @@ function measure(project, build, final) {
   // a two-part case is closed by its lid, so the lid is half of the wall the air goes through; the rear cap of a sleeve is a plug and is not
   const two = !!enc && !!enc.architecture && enc.architecture !== 'sleeve', shellName = (enc && enc.body) || 'Shell', walls = two ? [shellName, enc.capBody || 'Cap'] : [shellName], faces = two ? caseFaces(project) : null;
   const all = project.features || [], solids = solidsOf(all, sc), built = final && build ? (build.bodies || []).filter((b) => b.mesh && !b.ghost) : [];
-  const groups = new Map(); let minW = Infinity, count = 0;
+  const groups = new Map(), rooms = new Map(); let minW = Infinity, count = 0;
+  const insideOf = (a, shell, wall) => { if (!enc || !built.length) return null; if (!rooms.has(a)) { let r = null; try { r = roomsAlong(a, { shell, bodies: built, parts: (project.pcb || {}).components || [], wall }); } catch (_) { /* not looked at: the opening counts as it is */ } rooms.set(a, r); } return rooms.get(a); };
   for (const f of feats) {
     const body = f.body && f.body !== '*' ? f.body : (enc && enc.body) || 'Shell';
     if (enc && !walls.includes(body)) continue; // with an enclosure feature the shell is its body (and its lid); cuts in other bodies are not its vents
@@ -190,7 +193,7 @@ function measure(project, build, final) {
     const wall = enc ? safe(() => sc.ev(enc.wall), 1.6) : 1.2;
     let inst; try { inst = instances(f, sc); } catch (e) { out.skipped.push(`${f.name}: ${String(e.message || e).slice(0, 80)}`); continue; }
     if (inst.skip) { out.skipped.push(`${f.name}: ${inst.skip}`); continue; }
-    const tol = 0.3, SKIN = 0.05, n0 = count, later = solids.filter((s) => s.at > all.indexOf(f) && (f.body === '*' || s.body === body)); let seen = 0, shut = 0; const by = new Set();
+    const tol = 0.3, SKIN = 0.05, n0 = count, later = solids.filter((s) => s.at > all.indexOf(f) && (f.body === '*' || s.body === body)); let seen = 0, shut = 0, closed = 0; const by = new Set();
     for (const b of inst.boxes) {
       for (const a of inst.axis != null ? [inst.axis] : [0, 1, 2]) {
         const u = [0, 1, 2].filter((k) => k !== a);
@@ -207,6 +210,7 @@ function measure(project, build, final) {
             const open = pts.filter((p, i) => (tris ? !blocked(tris, a, u, p, from, s, face1, Math.max(0.5, (inst.width != null ? inst.width : Math.min(...u.map((k) => b.hi[k] - b.lo[k]))) / 2)) : !later.some((x) => { const hit = inSolid(x, over1[i]) || inSolid(x, over1[i].map((v, k) => (k === a ? face1 + s * 0.05 : v))); if (hit) by.add(x.name); return hit; }))).length;
             share = pts.length ? open / pts.length : 1; if (share < 0.98) shut++; if (share < 0.05) continue;
           }
+          const gets = insideOf(a, shell, wall); if (gets && !gets(b, side, (inst.area ?? 0) * share || 1)) { closed++; continue; }
           const ext = u.map((k) => b.hi[k] - b.lo[k]);
           const area = (inst.area != null ? inst.area * lat[0] * lat[1] : ext[0] * ext[1] * lat[0] * lat[1]) * share;
           const width = inst.width != null ? inst.width : Math.min(ext[0], ext[1]);
@@ -220,12 +224,19 @@ function measure(project, build, final) {
       }
     }
     if (shut) { out.filled.push({ feature: f.name || f.type, of: seen, shut, by: [...by] }); out.skipped.push(`${f.name}: ${shut} of ${seen} ${seen === 1 ? 'opening is' : 'openings are'} filled or covered${by.size ? ` by ${[...by].join(', ')}` : ''}`); }
-    else if (count === n0) out.skipped.push(`${f.name}: does not go through an outer wall`);
+    if (closed) { out.closed.push({ feature: f.name || f.type, of: seen, closed }); out.skipped.push(`${f.name}: ${closed} of ${seen} ${seen === 1 ? 'opening leads' : 'openings lead'} to closed plastic inside, so no air gets to the board`); }
+    else if (!shut && count === n0) out.skipped.push(`${f.name}: does not go through an outer wall`);
   }
   for (const e of groups.values()) out.vents.push({ area_mm2: r1(e.area_mm2), z_mm: r2(e.z_mm), width_mm: r2(e.width_mm), n: e.n, face: e.face, feature: e.feature, note: `${e.feature}: ${e.n} opening${e.n === 1 ? '' : 's'} on ${e.face}` });
   out.vents.sort((p, q) => p.z_mm - q.z_mm);
   out.total_mm2 = r1(out.vents.reduce((t, v) => t + v.area_mm2, 0)); out.count = count; out.min_width_mm = Number.isFinite(minW) ? r2(minW) : null;
   return out;
+}
+
+/** The scorecard row for vents of the built case that open onto closed plastic: [] when all of them reach the board. */
+export function ventRows(project, build) {
+  let v; try { v = ventsFromFeatures(project, build, { final: true }); } catch (_) { return []; }
+  return v.closed.length ? [{ id: 'vents-reach', label: 'vents open to the board', pass: false, severity: 'advisory', detail: `${v.closed.map((x) => `${x.closed} of ${x.of} openings of "${x.feature}"`).join(', ')} lead to closed plastic inside, so no air gets to the board: heat and airflow do not count them. Design the case again, or open what stands behind them` }] : [];
 }
 
 /** True when a stored list was written by hand (the set-vents tool, or older documents with notes that are not the generated ones). */

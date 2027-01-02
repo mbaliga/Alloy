@@ -1,23 +1,30 @@
 name: Alloy Plan (urban planning)
 
-# plan/ bundles packages/core/src/models.js (the model connection), tokens.js and packages/tokens, and takes its logo from forge/brand.
+# plan/ bundles packages/core/src/models.js (the model connection), tokens.js, packages/tokens, packages/history and packages/pwa, and takes its logo and icons from forge/brand.
 on:
   push:
     branches: [main]
-    paths: ['plan/**', 'packages/core/**', 'packages/tokens/**', 'packages/site/**', 'forge/brand/**', '.github/workflows/alloy-plan.yml']
+    paths: ['plan/**', 'packages/core/**', 'packages/tokens/**', 'packages/site/**', 'packages/history/**', 'packages/pwa/**', 'forge/brand/**', '.github/workflows/alloy-plan.yml']
   pull_request:
-    paths: ['plan/**', 'packages/core/**', 'packages/tokens/**', 'packages/site/**', 'forge/brand/**', '.github/workflows/alloy-plan.yml']
+    paths: ['plan/**', 'packages/core/**', 'packages/tokens/**', 'packages/site/**', 'packages/history/**', 'packages/pwa/**', 'forge/brand/**', '.github/workflows/alloy-plan.yml']
   workflow_dispatch:
     inputs:
       only:
         description: Run just the first-page checks whose name holds these words
+        default: ''
+      pictures:
+        description: 'Only print pictures of every main screen in the log (page-pictures.mjs), and run nothing else'
+        type: boolean
+        default: false
+      picture_words:
+        description: 'With pictures: just the screens whose name holds these words, such as "phone dark, tablet"'
         default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: alloy-plan-${{ github.ref }}
+  group: alloy-plan-${{ github.ref }}${{ inputs.pictures && '-pictures' || '' }} # pictures and checks do not stop each other
   cancel-in-progress: true
 
 defaults:
@@ -26,7 +33,7 @@ defaults:
 
 jobs:
   test:
-    if: ${{ !inputs.only }}
+    if: ${{ !inputs.only && !inputs.pictures }}
     name: Map, plan, drivers and browser checks
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -48,7 +55,8 @@ jobs:
           tools_dir="$RUNNER_TEMP/playwright"
           npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
           printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
-      - run: npm run test:ui -- --shots "$RUNNER_TEMP/shots"
+      - name: The page in a browser, with no connection too
+        run: npm run test:ui -- --shots "$RUNNER_TEMP/shots"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -59,6 +67,7 @@ jobs:
             plan/dist
 
   start:
+    if: ${{ !inputs.pictures }}
     name: First page in ${{ matrix.browser }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -107,3 +116,35 @@ jobs:
           name: alloy-plan-first-page-${{ matrix.browser }}
           retention-days: 5
           path: ${{ runner.temp }}/shots
+
+  # By hand only: the other jobs are skipped then. What it prints, and how to turn a log back into pictures, is at the top of page-pictures.mjs.
+  pictures:
+    if: ${{ inputs.pictures }}
+    name: Pictures of every main screen
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: plan/package-lock.json
+      - run: node --test ../.github/workflows/page-pictures.test.mjs
+      - run: npm ci && npm run build
+      - name: Install Playwright and select the runner's Chrome
+        run: |
+          tools_dir="$RUNNER_TEMP/playwright"
+          npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
+          printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
+      - name: Print the pictures
+        env:
+          WORDS: ${{ inputs.picture_words }}
+        run: node ../.github/workflows/page-pictures.mjs --app plan --dist dist --only "$WORDS" --out "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alloy-plan-pictures
+          retention-days: 5
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore

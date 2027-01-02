@@ -45,7 +45,8 @@ async function open(viewport, opts = {}) {
 }
 const ready = (page) => page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
 const ask = async (page, text) => { await page.fill('#ask', text); await page.click('#send'); };
-const reply = (page) => page.textContent('#reply');
+/** The finished reply: the card says "Working…" while the request is read. */
+const reply = async (page) => { await page.waitForFunction(() => { const t = (document.querySelector('#reply') || {}).textContent || ''; return t && !/(?:Working|Thinking)…|Checking the fit…/.test(t) && !window.__af.S.busy; }, null, { timeout: 240000 }); return page.textContent('#reply'); };
 const settled = (page) => page.waitForFunction(() => !document.body.classList.contains('kbusy') && !document.body.classList.contains('thinking'), null, { timeout: 240000 });
 const hasShell = (page) => page.waitForFunction(() => { const A = window.__af; return A.S.result && A.S.result.bodies.some((b) => b.name === 'Shell') && Object.values(A.S.result.status || {}).every((s) => s.ok !== false); }, null, { timeout: 240000 });
 // Asks by prompt and waits for THAT analysis to finish. The Run button on screen can still be the previous analysis's: pressing it starts that one again, and the prompt's run is then dropped.
@@ -185,11 +186,11 @@ await page.close(); await ctx.close();
 ({ ctx, page } = await open({ width: 390, height: 844 }, { hasTouch: true, isMobile: true }));
 await page.goto(url + 'index.html'); await ready(page);
 await page.waitForFunction(() => window.__af.offline.state.phase === 'ready', null, { timeout: 180000 });
-// the first-run note is one line with an ellipsis on a phone; a tap on its words opens the whole sentence above the middle of the view, a second tap shortens it (r16 dry1 #3)
+// the first-run note is its first words on a phone; a tap on its words opens the whole sentence above the middle of the view, a second tap shortens it (r16 dry1 #3)
 await page.waitForSelector('#offtoast[data-mode=first]:not([hidden]) .ot-t', { timeout: 15000 });
 const ftOne = await page.$eval('#offtoast .ot-t', (e) => { const p = document.createElement('div'); p.style.cssText = 'position:fixed;height:var(--bar-h)'; document.body.append(p); const bar = p.getBoundingClientRect().height; p.remove(); return { cut: e.scrollWidth > e.clientWidth + 1, h: e.closest('#offtoast').getBoundingClientRect().height, bar }; });
-assert.ok(ftOne.cut && ftOne.h <= ftOne.bar + 0.5, 'the first-run note starts as one cut line, one bar high: ' + JSON.stringify(ftOne));
-{ // r17 dry1: the cut line shows a real ellipsis. text-overflow draws one only on a block (or inline-block) box, never on a flex box, so the words were cut bare
+assert.ok(!ftOne.cut && ftOne.h <= ftOne.bar + 0.5, 'the first-run note starts as one short line, whole, one bar high: ' + JSON.stringify(ftOne)); assert.equal((await page.$eval('#offtoast .ot-t', (e) => e.innerText)).trim(), 'Ready offline');
+{ // on the narrowest phone the line may still be cut: then it shows a real ellipsis. text-overflow draws one only on a block (or inline-block) box, never on a flex box, so the words were cut bare
   const cs = await page.$eval('#offtoast .ot-t', (e) => { const c = getComputedStyle(e); return { display: c.display, to: c.textOverflow, ws: c.whiteSpace, ov: c.overflowX }; });
   assert.ok(['block', 'inline-block'].includes(cs.display) && cs.to === 'ellipsis' && cs.ws === 'nowrap' && cs.ov === 'hidden', 'the shortened banner draws an ellipsis: ' + JSON.stringify(cs));
   const mid = await page.$eval('#offtoast .ot-t', (e) => { const r = e.getBoundingClientRect(), t = e.closest('#offtoast').getBoundingClientRect(); return Math.abs((r.top + r.bottom) / 2 - (t.top + t.bottom) / 2); });

@@ -1,5 +1,5 @@
-// CR-1 (11a): the stray-solid row. A body printed as one part must be one connected solid. A wall so thick that the inner cut splits the shell
-// leaves a loose piece that every other row passes; the row catches it, names the body and the pieces, and sits just before "solid bodies are
+// CR-1 (11a): the stray-solid row. A body printed as one part must be one connected solid. A piece that touches nothing
+// passes every other row; the row catches it, names the body and the pieces, and sits just before "solid bodies are
 // valid", which stays the last row.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,8 +29,8 @@ test('the row passes on a normal enclosure and sits just before "solid bodies ar
   assert.equal(c.passed, true);
 });
 
-test('break: update_feature wall 8 splits the shell in two, and the row (only that row) fails with the pieces', async () => {
-  const P0 = designed(), P = applyOps(P0, [{ op: 'update_feature', id: encOf(P0).id, set: { wall: '8' } }], { actor: 'user' }).project;
+test('break: a block added to the Shell that touches nothing is a loose piece, and the row (only that row) fails with the pieces', async () => {
+  const P = applyOps(designed(), [{ op: 'add_feature', feature: { type: 'box', name: 'Loose', body: 'Shell', op: 'add', size: ['2', '1', '2'], anchor: 'center', pos: ['0', '6', '0'] } }], { actor: 'user' }).project; // in the air over the board
   const { c, bodies } = await check(P);
   assert.deepEqual(bodies, [['Shell', 2], ['Cap', 1]], 'the fixture: the shell really is two solids');
   const row = c.checks.find((x) => x.label === LABEL);
@@ -39,6 +39,11 @@ test('break: update_feature wall 8 splits the shell in two, and the row (only th
   assert.equal(c.passed, false);
   assert.deepEqual(c.checks.filter((x) => !x.pass).map((x) => x.label), [LABEL], 'every other row passes, which is why the row is needed');
   assert.equal(c.checks.find((x) => x.label === 'solid bodies are valid').pass, true, 'each piece is a valid solid on its own');
+});
+
+test('a wall of 8 mm set by hand leaves the shell in one piece: the board sits on rails, so there is no sleeve to be cut loose', async () => {
+  const P0 = designed(), { bodies } = await check(applyOps(P0, [{ op: 'update_feature', id: encOf(P0).id, set: { wall: '8' } }], { actor: 'user' }).project);
+  assert.deepEqual(bodies, [['Shell', 1], ['Cap', 1]]);
 });
 
 test('strayRow: absent bodies are left out, and each body in pieces is named', () => {

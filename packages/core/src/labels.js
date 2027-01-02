@@ -56,11 +56,15 @@ const OPS = { '<=': 'within limit', '<': 'under the limit', '>=': 'at least the 
 export function ruleLabel(metric, op) { return `${metricLabel(metric)} ${OPS[op] || humanize(op)}`.trim(); }
 /** A check's outcome line ("max_component_temp 60.144 °C <= 85 °C · estimate"): metric ids in words, the operator as a symbol. */
 export function detailLabel(detail) {
-  return String(detail == null ? '' : detail).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (id) => metricLabel(id)).replace(/\s<=\s/g, ' ≤ ').replace(/\s>=\s/g, ' ≥ ');
+  return partsInWords(detail).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (id) => metricLabel(id)).replace(/ \([+-][xyz], ([\d.]+ mm³) of body between its tip and the outside\)/g, ' ($1 of plastic in front of it)').replace(/\s<=\s/g, ' ≤ ').replace(/\s>=\s/g, ' ≥ ');
 }
 /** A check's own label may carry the symbols ("Hottest part ≤ limit"): say them in words too. */
-export function checkLabel(label, pass) { if (/^No failing features$/i.test(String(label || '').trim())) return pass === false ? 'Some features did not build' : 'All features built'; return String(label || '').replace(/\s*≤\s*limit/i, ' within limit').replace(/\s*≥\s*limit/i, ' at least the limit').replace(/\s*<=\s*limit/i, ' within limit').replace(/\s*>=\s*limit/i, ' at least the limit'); }
+export function checkLabel(label0, pass) { const label = partsInWords(label0); if (/^No failing features$/i.test(String(label || '').trim())) return pass === false ? 'Some features did not build' : 'All features built'; return String(label || '').replace(/\s*≤\s*limit/i, ' within limit').replace(/\s*≥\s*limit/i, ' at least the limit').replace(/\s*<=\s*limit/i, ' within limit').replace(/\s*>=\s*limit/i, ' at least the limit'); }
 
+/** Part names as words in a line that is read: "MICRO_SD_SOCKET at the front" -> "Micro SD socket at the front", "no interference: BOARD" -> "no interference: board". What stands in quotes is there to be typed, and stays. */
+export function partsInWords(text) {
+  return String(text == null ? '' : text).split(/("[^"]*")/).map((p, i) => (i % 2 && !/^"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+"$/.test(p) ? p : p.replace(/(?<![\w.-])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?![\w-])/g, (n) => plainPartName(n)).replace(/(?<![\w-])BOARD\b(?!-)/g, 'board'))).join('');
+}
 /** An overlay or field name: "surface_temperature:Shell" or "SURFACE_TEMPERATURE:SHELL" -> "Surface temperature (Shell)". */
 export function fieldLabel(name) {
   const s = String(name || ''), i = s.indexOf(':');
@@ -114,8 +118,8 @@ export function flagLabel(flag) {
 }
 
 const KERNELS = {
-  occt: { name: 'Exact curves', blurb: 'Exact curves (slower to start)', tip: 'B-rep kernel (OCCT): true curved surfaces and exact STEP export. The engine loads once, on first use.' },
-  manifold: { name: 'Fast', blurb: 'Fast, faceted', tip: 'Mesh kernel (Manifold): builds fast from triangles. Switch to exact curves for fillets and true STEP.' },
+  occt: { name: 'Exact curves', blurb: 'Exact curves (slower to start)', tip: 'True curved surfaces and exact STEP files. The engine loads once, on first use.' },
+  manifold: { name: 'Fast', blurb: 'Fast, faceted', tip: 'Builds fast from triangles. Switch to exact curves for fillets and true STEP.' },
 };
 /** One plain sentence for each kernel card. */
 export function kernelBlurb(kind) { return (KERNELS[kind === 'occt' || kind === 'brep' || kind === 'b-rep' ? 'occt' : 'manifold']); }
@@ -173,13 +177,13 @@ export function fmtValue(metric, value, unit) {
 
 // The assembly controls of the Layers panel in plain words: [label, explanation for the i tip]. A person sees the label; the tip says the rest.
 export const ASM_WORDS = {
-  onlyUntagged: ['not labelled yet', 'Shows only unlabelled solids (technical name: untagged).'],
+  onlyUntagged: ['No role yet', 'Show only these'],
   space: ['Space around parts (mm)', 'The gap kept between each part and the wall of the case, in millimetres.'],
   wall: ['Wall (mm)', 'Wall thickness in millimetres.'],
   heat: ['Board heat (W)', 'How much heat the board gives off in watts. The heat check and the vents are sized from it.'],
   style: ['Style', 'Plain, tapered, or with a cell pattern in the wall.'],
   turn: ['Turn the board', 'Turns the board 90° about its length, height or width. The case follows the same orientation.'],
-  noRole: ['no role', 'No role has been given to this solid yet.'],
+  noRole: ['No role', 'No role has been given to this solid yet.'],
   roles: { board: 'Board', component: 'Part', keepout: 'Room left free', keep: 'Left as it is', case: 'Original case' },
   axes: { x: 'length', y: 'height', z: 'width' },
 };
@@ -189,10 +193,10 @@ export function roleLabel(role, fallback) { const r = String(role || '').toLower
 // Parameter names are the variables the model's expressions use (pcbL, clr, wall). The panel shows them in plain words with the unit;
 // the raw name stays in the title and in the edit tip. Unknown names are split at camelCase and underscores, never shown as typed.
 export const PARAM_WORDS = {
-  pcbL: ['Board length', 'mm'], pcbW: ['Board width', 'mm'], pcbT: ['Board thickness', 'mm'], clr: ['Clearance', 'mm'], wall: ['Wall thickness', 'mm'],
+  pcbL: ['Board length', 'mm'], pcbW: ['Board width', 'mm'], pcbT: ['Board thickness', 'mm'], boardH: ['Board height with its parts', 'mm'], clr: ['Clearance', 'mm'], wall: ['Wall thickness', 'mm'],
   floor: ['Floor thickness', 'mm'], floorT: ['Floor thickness', 'mm'], lidT: ['Lid thickness', 'mm'], cornerR: ['Corner radius', 'mm'], innerH: ['Height above floor', 'mm'],
-  standoffH: ['Standoff height', 'mm'], standoffD: ['Standoff diameter', 'mm'], screwD: ['Screw pilot diameter', 'mm'], holeInset: ['Mount hole inset', 'mm'],
-  lipH: ['Lid lip height', 'mm'], lipTol: ['Lip tolerance', 'mm'],
+  standoffH: ['Standoff height', 'mm'], standoffD: ['Standoff diameter', 'mm'], screwD: ['Screw pilot diameter', 'mm'], holeInset: ['Mount hole inset', 'mm'], holeInsetW: ['Mount hole inset across', 'mm'],
+  lipH: ['Lid lip height', 'mm'], lipTol: ['Lip tolerance', 'mm'], lipW: ['Lip width', 'mm'],
   roomL: ['Extra room along the length', 'mm'], roomW: ['Extra room along the width', 'mm'],
   inL: ['Inside length', 'mm'], inW: ['Inside width', 'mm'], outL: ['Outside length', 'mm'], outW: ['Outside width', 'mm'], baseH: ['Base height', 'mm'], lidH: ['Lid height', 'mm'], lidGap: ['Gap the lid is drawn at', 'mm'],
 };
@@ -241,4 +245,17 @@ export function cardRows(checks) {
 export function cardVerdict(checks) {
   const { fails, notRun, look } = cardRows(checks), nr = notRun.length;
   return `${fails.length ? `${fails.length} failing${nr ? `, ${nr} not run yet` : ''}` : nr ? `incomplete: ${nr} not run yet` : 'all checks pass'}${look.length ? `, ${look.length} to look at` : ''}`;
+}
+
+const ACRONYMS = new Set(['USB', 'HDMI', 'GPIO', 'SOC', 'CPU', 'LED', 'PCB', 'SD', 'CSI', 'DSI', 'I2C', 'SPI', 'UART', 'RF', 'LCD', 'OLED', 'RJ45', 'HAT', 'IR', 'JST', 'MCU', 'RAM', 'DC', 'AC', 'TX', 'RX']);
+/** The short names in a lower-case label as they are written: "mini hdmi" -> "mini HDMI", "usb b th" -> "USB B" (TH and SMD only say how it is soldered). */
+export const inCapitals = (label) => String(label).replace(/\bsw tact\b/, 'tact switch').replace(/\s+(?:th|tht|smd|smt)\b/g, '').replace(/\s+\d+ \d+ ?mm\b/, '').split(' ').map((w, i, l) => (ACRONYMS.has(w.toUpperCase()) || /^[b-z]$/.test(w) && i && ACRONYMS.has(l[i - 1].toUpperCase()) ? w.toUpperCase() : w)).join(' ');
+/** A part's name from a file in words: "USB_DATA" -> "USB data", "GPIO_HEADER (footprint)" -> "GPIO header". */
+export function plainPartName(raw) {
+  const words = String(raw || '').replace(/\(.*?\)/g, ' ').replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  return words.flatMap((w) => { const m = /^([A-Z]{4,})(\d+)$/.exec(w); return m && !ACRONYMS.has(m[1]) ? [m[1], m[2]] : [w]; }).map((w, i) => { // MAGNET1 is "magnet 1"
+    if (/\d/.test(w) || w.length < 2 || (w !== w.toUpperCase() && w !== w.toLowerCase())) return w; // RP3A0, SoC, the C of USB C: as written
+    if (ACRONYMS.has(w.toUpperCase())) return w.toUpperCase();
+    return i === 0 ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w.toLowerCase();
+  }).join(' ') || 'part';
 }

@@ -33,13 +33,13 @@ public final class ProfileCatalogImportTest {
         };
         String[] materials = {"PLA", "PETG", "PETG", "PETG", "TPU", "PVA"};
         PrinterCapabilityCatalog capabilities = PrinterCapabilityCatalog.load(context.getAssets());
-        String guidance = MainActivity.a1MiniMaterialPickerGuidance();
-        Assert.assertTrue(guidance.contains("PLA, PETG, TPU and PVA as ideal"));
+        String guidance = MaterialWords.guidance("bambu.a1-mini");
+        Assert.assertTrue(guidance.contains("PLA, PETG, TPU and PVA ideal"));
         Assert.assertTrue(guidance.contains("ABS, ASA, PC, PA, PET"));
-        Assert.assertTrue(guidance.contains("AMS Lite does not support TPU or wet/absorbent PVA"));
-        Assert.assertTrue(guidance.contains("dry PVA is listed as compatible"));
-        Assert.assertTrue(guidance.contains("Check that every spool physically fits the AMS Lite"));
-        Assert.assertTrue(guidance.contains("Alloy print/send actions remain unqualified"));
+        Assert.assertTrue(guidance.contains("PVA only while it is dry"));
+        Assert.assertTrue(guidance.contains("TPU never goes through it"));
+        Assert.assertTrue(guidance.contains("Check that the spool fits"));
+        Assert.assertTrue(guidance.contains("not approved for printing"));
         for (int index = 0; index < profiles.size(); index++) {
             ProfileCatalog.Profile profile = profiles.get(index);
             Assert.assertEquals(ids[index], profile.id);
@@ -57,15 +57,15 @@ public final class ProfileCatalogImportTest {
             Assert.assertNotNull(printer);
             Assert.assertEquals("a1-mini", printer.id);
             Assert.assertTrue(printer.directSendState, printer.directSendState.contains("Not qualified"));
-            String pickerLabel = MainActivity.a1MiniMaterialPickerLabel(profile);
-            Assert.assertTrue(pickerLabel.contains("0.4 mm nozzle · planning only"));
+            Assert.assertFalse(MaterialWords.name(profile.filamentName).contains("@"));
+            String feeding = MaterialWords.feeding(profile.printerId, profile.material, profile.filamentName);
             if ("TPU".equals(materials[index])) {
-                Assert.assertTrue(pickerLabel, pickerLabel.contains("external/direct feed only"));
-                Assert.assertTrue(pickerLabel, pickerLabel.contains("dry before use"));
+                Assert.assertTrue(feeding, feeding.contains("From the holder only"));
+                Assert.assertTrue(feeding, feeding.contains("dry it first"));
             } else if ("PVA".equals(materials[index])) {
-                Assert.assertTrue(pickerLabel, pickerLabel.contains("dry PVA only in AMS Lite; otherwise external"));
+                Assert.assertEquals("Keep it dry", feeding);
             } else {
-                Assert.assertTrue(pickerLabel, pickerLabel.contains("AMS Lite-compatible spool (check fit) or external"));
+                Assert.assertEquals("From the holder or the AMS lite", feeding);
             }
             Assert.assertEquals(profile.id, ProfileCatalog.loadPlanningById(
                     context.getAssets(), profile.id).id);
@@ -93,27 +93,21 @@ public final class ProfileCatalogImportTest {
             Assert.assertFalse("source-backed planning recipes are not print qualification", petg.verified);
             Assert.assertTrue(capabilities.forProfile(petg).directSendState.contains("Not qualified"));
             Assert.assertEquals(petg.id, ProfileCatalog.loadPlanningById(context.getAssets(), petg.id).id);
-            Assert.assertTrue(MainActivity.materialRecipePickerLabel(petg).contains("planning only"));
-            Assert.assertTrue(MainActivity.materialRecipePickerGuidance(printer[0])
-                    .contains("Alloy print/send actions remain unqualified"));
-            String guidance = MainActivity.materialRecipePickerGuidance(printer[0]);
+            String guidance = MaterialWords.guidance(printer[0]);
+            Assert.assertTrue(guidance.contains("for planning and not approved for printing"));
             if ("bambu.p1s".equals(printer[0])) {
-                Assert.assertTrue(guidance.contains("Bambu TPU 95A HF should be dried before use (70 °C for 8 hours)"));
+                Assert.assertTrue(guidance.contains("TPU 95A HF for 8 hours at 70 °C"));
             } else {
-                Assert.assertFalse(guidance.contains("70 °C for 8 hours"));
+                Assert.assertFalse(guidance.contains("8 hours at 70 °C"));
             }
             ProfileCatalog.Profile tpu = profiles.get(2);
             Assert.assertEquals(printer[0], tpu.printerId);
             Assert.assertEquals("TPU", tpu.material);
             Assert.assertEquals(40, tpu.provenanceRevision.length());
             Assert.assertFalse(tpu.verified);
-            Assert.assertTrue(MainActivity.materialRecipePickerLabel(tpu)
-                    .contains("external/direct feed only · do not infer AMS compatibility"));
-            if (tpu.filamentName.contains("95A HF")) {
-                Assert.assertTrue(MainActivity.materialRecipePickerLabel(tpu).contains("dry before use"));
-            } else {
-                Assert.assertFalse(MainActivity.materialRecipePickerLabel(tpu).contains("dry before use"));
-            }
+            String feeding = MaterialWords.feeding(tpu.printerId, tpu.material, tpu.filamentName);
+            Assert.assertTrue(feeding, feeding.startsWith("From the holder only"));
+            Assert.assertEquals(tpu.filamentName.contains("95A HF"), feeding.contains("dry it first"));
             Assert.assertEquals(tpu.id, ProfileCatalog.loadPlanningById(context.getAssets(), tpu.id).id);
         }
     }
@@ -182,7 +176,7 @@ public final class ProfileCatalogImportTest {
         byte[][] documents = {
                 json("{\"type\":\"machine\",\"name\":\"Bambu Lab A1 mini\","
                         + "\"printer_model\":\"Bambu Lab A1 mini\",\"printable_area\":[\"0x0\",\"180x0\",\"180x180\",\"0x180\"],"
-                        + "printable_height\":\"180\"}"),
+                        + "\"printable_height\":\"180\"}"),
                 json("{\"type\":\"process\",\"name\":\"0.20mm Standard @BBL A1M\","
                         + "\"enable_support\":\"1\",\"support_type\":\"tree(auto)\","
                         + "\"support_style\":\"default\",\"support_base_pattern\":\"default\","
@@ -340,6 +334,9 @@ public final class ProfileCatalogImportTest {
         Assert.assertEquals("Cool Plate", imported.nativeSettings.get("curr_bed_type"));
         Assert.assertEquals("35", imported.nativeSettings.get("cool_plate_temp"));
         Assert.assertEquals("35", imported.nativeSettings.get("cool_plate_temp_initial_layer"));
+        Assert.assertEquals(35f, imported.bedTemperature, 0.001f);
+        Assert.assertEquals(35f, imported.firstLayerBedTemperature, 0.001f);
+        Assert.assertEquals("Alloy G3 PLA @BBL A1M", imported.filamentName);
         Assert.assertEquals("0.28", imported.nativeSettings.get("max_layer_height"));
         Assert.assertEquals("0.08", imported.nativeSettings.get("min_layer_height"));
         Assert.assertEquals("disabled", imported.nativeSettings.get("draft_shield"));
@@ -569,7 +566,7 @@ public final class ProfileCatalogImportTest {
             ProfileCatalog.importBambu(baseline, new byte[0][]);
             Assert.fail("empty import must be rejected");
         } catch (java.io.IOException expected) {
-            Assert.assertTrue(expected.getMessage().contains("Select one"));
+            Assert.assertTrue(expected.getMessage().contains("Choose between one"));
         }
     }
 
@@ -623,7 +620,7 @@ public final class ProfileCatalogImportTest {
             ProfileCatalog.importBambu(baseline, documents);
             Assert.fail("ambiguous process presets must be rejected");
         } catch (java.io.IOException expected) {
-            Assert.assertTrue(expected.getMessage().contains("exactly one active process"));
+            Assert.assertTrue(expected.getMessage().contains("There are 2 process presets"));
         }
     }
 
@@ -640,7 +637,7 @@ public final class ProfileCatalogImportTest {
             ProfileCatalog.importBambu(baseline, documents);
             Assert.fail("duplicate preset IDs must be rejected");
         } catch (java.io.IOException expected) {
-            Assert.assertTrue(expected.getMessage().contains("Duplicate Bambu process preset"));
+            Assert.assertTrue(expected.getMessage().contains("Two of the files are the process preset"));
         }
     }
 
@@ -674,7 +671,7 @@ public final class ProfileCatalogImportTest {
             ProfileCatalog.importBambu(baseline, documents);
             Assert.fail("unsupported preset types must be rejected");
         } catch (java.io.IOException expected) {
-            Assert.assertTrue(expected.getMessage().contains("Unsupported Bambu preset type"));
+            Assert.assertTrue(expected.getMessage().contains("is not a printer, process or filament preset"));
         }
     }
 

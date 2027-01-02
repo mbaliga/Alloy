@@ -11,8 +11,9 @@ const wasm = await Module(); wasm.setup();
 const { Manifold, CrossSection } = wasm;
 const SEG = 48;
 
+const FREED = new FinalizationRegistry((m) => { try { m.delete(); } catch (_) { /* freed already */ } }); // the memory of a solid nobody holds is given back, or a long test fills it
 class Solid {
-  constructor(m) { this.m = m; }
+  constructor(m) { this.m = m; FREED.register(this, m); }
   cut(b) { return new Solid(this.m.subtract(b.m)); }
   fuse(b) { return new Solid(this.m.add(b.m)); }
   intersect(b) { return new Solid(this.m.intersect(b.m)); }
@@ -95,14 +96,15 @@ function nearest(p, A, B, C) {
   const cp = sub(p, C), d5 = dot(ab, cp), d6 = dot(ac, cp); if (d6 >= 0 && d5 <= d6) return C;
   const vb = d5 * d2 - d1 * d6; if (vb <= 0 && d2 >= 0 && d6 <= 0) return A.map((v, i) => v + (d2 / (d2 - d6)) * ac[i]);
   const va = d3 * d6 - d5 * d4; if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) return B.map((v, i) => v + ((d4 - d3) / (d4 - d3 + (d5 - d6))) * (C[i] - B[i]));
-  const n = 1 / (va + vb + vc); return A.map((v, i) => v + ab[i] * vb * n + ac[i] * vc * n);
+  const all = va + vb + vc; if (!(all > 0)) return A; // three corners on one line: its neighbours have the nearer point
+  const n = 1 / all; return A.map((v, i) => v + ab[i] * vb * n + ac[i] * vc * n);
 }
 /** From the corners of `a` to the surface of `b` and back: exact for the boxes and prisms the scorecard measures against a body. */
 function distance(a, b) {
   let best = Infinity;
   for (const [P, Q] of [[meshOf(a), meshOf(b)], [meshOf(b), meshOf(a)]]) for (let i = 0; i < P.pos.length; i += 3) {
     const p = [P.pos[i], P.pos[i + 1], P.pos[i + 2]];
-    for (let t = 0; t < Q.idx.length; t += 3) { const v = [0, 1, 2].map((q) => { const j = Q.idx[t + q] * 3; return [Q.pos[j], Q.pos[j + 1], Q.pos[j + 2]]; }), q = nearest(p, ...v); best = Math.min(best, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])); }
+    for (let t = 0; t < Q.idx.length; t += 3) { const v = [0, 1, 2].map((q) => { const j = Q.idx[t + q] * 3; return [Q.pos[j], Q.pos[j + 1], Q.pos[j + 2]]; }), q = nearest(p, ...v); const d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); if (d < best) best = d;  }
   }
   return best;
 }

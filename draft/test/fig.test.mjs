@@ -81,6 +81,10 @@ test('the kiwi reader takes the schema from the file and reads every kind of fie
   near(m.nodeChanges[3].fillPaints[0].color.a, 0.5); assert.deepEqual([...m.blobs[0].bytes], [...triangle()]);
 });
 
+test('a layer that is hidden in a Figma file is left out, and it is said', async () => {
+  const { nodes, notes } = figToLayers(await readFig(figFile({ data: 'zlib', schemaPack: 'zlib' }))); assert.ok(!JSON.stringify(nodes).includes('"Hidden"')); assert.ok(notes.includes('1 × hidden layers, left out'), notes.join('; '));
+});
+
 test('a Figma file comes in as frames, shapes and text, in millimetres, packed any of the ways Figma packs it', async () => {
   for (const f of [figFile(), figFile({ data: 'raw' }), figFile({ data: 'zlib', schemaPack: 'zlib' }), zip('canvas.fig', figFile()), zip('canvas.fig', figFile(), false)]) {
     const { nodes, notes } = figToLayers(await readFig(f));
@@ -103,4 +107,9 @@ test('Figma files are told by their bytes, refused in words when they cannot be 
   const got = await readAnyFile('Card.fig', figFile()); assert.equal(got.kind, 'shapes');
   let d = newDoc(); d = act(d, [{ op: 'import_nodes', page: d.pages[0].id, nodes: got.nodes, name: 'Card.fig' }]).doc; const top = d.pages[0].nodes[0];
   assert.deepEqual([top.type, top.children.map((n) => n.type)], ['group', ['frame', 'frame', 'frame']]); assert.equal(top.children[0].children.length, 5);
+});
+
+test('what a frame loses on the way from Figma is listed: its outline, round corners and a turn', () => {
+  const nodeChanges = [MESSAGE.nodeChanges[0], MESSAGE.nodeChanges[1], { ...MESSAGE.nodeChanges[2], cornerRadius: 8, strokePaints: [solid(0, 0, 0)], strokeWeight: 1 }, { ...MESSAGE.nodeChanges[2], guid: g(20), name: 'Turned', transform: { m00: 0.7071, m01: -0.7071, m02: 30, m10: 0.7071, m11: 0.7071, m12: 70 } }, { ...MESSAGE.nodeChanges[3], guid: g(21), parentIndex: at(20, 'a'), fillGeometry: [{ commandsBlob: 0 }] }];
+  const { nodes, notes } = figToLayers({ message: { blobs: MESSAGE.blobs, nodeChanges } }), all = notes.join('; '); assert.match(all, /outlines of frames/); assert.match(all, /round corners of frames/); assert.match(all, /turned frames/); assert.equal(nodes[1].kind, 'group');
 });

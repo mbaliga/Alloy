@@ -55,13 +55,13 @@ test('rules: the reply says what was built: the snaps with their strain at assem
   const P = boardProject(SENSOR);
   const s = localPlan(SNAP_PROMPT, P).say;
   assert.match(s, /snap-fit halves, tool-free/);
-  assert.match(s, /4 cantilever snaps .* each beam 1\.2 mm thick, 4 mm wide and [\d.]+ mm long with a 0\.5 mm undercut, sized for PLA \(allowable strain 1\.5 % at assembly, a typical value; PLA assumed: no material is set on Shell\): about [\d.]+ % strain at assembly \(an estimate, 1\.5·t·y\/L²\)/);
+  assert.match(s, /4 cantilever snaps .* each beam 1\.2 mm thick, 4 mm wide and [\d.]+ mm long with a 0\.5 mm undercut, sized for PLA \(allowable strain 1\.5 % at assembly, a typical value; PLA assumed: no material is set on Shell\): about [\d.]+ % strain at assembly \(an estimate\)/); assert.doesNotMatch(s, /L²/, 'no formula in a reply');
   const l = localPlan(SLIDE_PROMPT, P).say;
   assert.match(l, /open box with a sliding lid/);
   assert.match(l, /The front wall stops the lid, and a detent bump on the rear wall holds it shut/);
   assert.match(l, /Prints without support/);
-  assert.match(localPlan('compact case with a sliding lid', P).say, /A sliding lid is built at the normal size: its rails need 2 mm walls/);
-  assert.match(localPlan('compact snap-fit case', P).say, /A snap-fit is built at the normal size/);
+  assert.match(localPlan('compact case with a sliding lid', P).say, /A sliding lid takes the tighter fit only: its rails need 2 mm walls/);
+  assert.match(localPlan('compact snap-fit case', P).say, /A snap-fit takes the tighter fit only/);
 });
 
 // ── the field, the op and the material data

@@ -13,6 +13,7 @@
 //   pcb.stale = { parts: [name], why, board } is set when a part the design was built around moved or went: the shell is out of date.
 import { orientOf, orientBox, apply3, rotInFile, mergeMeshes, boxOf, meshVolume, previewCache } from './assembly.js';
 import { stashSetup } from './yours.js';
+import { keepOutName } from './file-name.js';
 import { ROLES, ROLE_LABEL, findFamily, applyRole, roleOf } from './device.js';
 
 export const live = (p) => !p.deleted;
@@ -141,6 +142,26 @@ const markStale = (P, name, why, board) => {
 };
 const shiftBox = (box, d) => box.map((v, n) => r3(v + d[n >> 1]));
 
+const GAP = 0.3, touches = (a, b) => [0, 1, 2].every((k) => a.min[k] <= b.max[k] + GAP && b.min[k] <= a.max[k] + GAP);
+/** The parts that sit on the board, straight or on one another: a board and what is soldered to it are one rigid thing. [] when part i is not the board. */
+export function onBoard(a, i) {
+  if (!a.parts[i] || a.parts[i].tag !== 'board') return []; const box = a.parts.map((p, k) => (live(p) && p.tag !== 'case' ? partBox(a, k) : null)), on = new Set([i]), todo = [i];
+  while (todo.length) { const b = box[todo.pop()]; box.forEach((q, k) => { if (q && !on.has(k) && touches(q, b)) { on.add(k); todo.push(k); } }); } on.delete(i); return [...on];
+}
+const deepIn = (b, q) => Math.min(...[0, 1, 2].map((k) => Math.min(b.max[k], q.max[k]) - Math.max(b.min[k], q.min[k])));
+/**
+ * The parts a person moved into the board, and how far beyond where they stood: [{ name, mm }]. A pin that goes through the board in the file is no fault, and a part that is only turned stays where it was: its
+ * box reaches further than it does. meets(asset id, part, board) -> true | false where the exact solids can say whether the move took the part into the board, null where there is none (the box then counts).
+ */
+export function partsInBoard(P, meets = () => null) {
+  const out = [];
+  for (const id of assemblyIds(P)) {
+    const a = P.assets[id], i = a.parts.findIndex((p) => live(p) && p.tag === 'board'); if (i < 0) continue; const still = { ...a, parts: a.parts.map((p) => ({ ...p, offset: undefined })) }, b = partBox(a, i), b0 = partBox(still, i);
+    a.parts.forEach((p, k) => { if (k === i || !live(p) || p.tag === 'case' || !p.tag || isZero(offOf(p)) && isZero(offOf(a.parts[i]))) return; const mm = deepIn(b, partBox(a, k)) - Math.max(0, deepIn(b0, partBox(still, k))); if (mm > 0.05 && meets(id, k, i) !== false) out.push({ name: p.name, mm: Math.round(mm * 100) / 100 }); });
+  }
+  return out;
+}
+
 /** A part that feeds the design cannot be moved or deleted by a locked thing. Throws the plain-words reason. */
 function checkLocks(P, id, i, p, verb) {
   if (p.locked) throw new Error(`part "${p.name}" is locked by the user — cannot ${verb} it. Tell the user it needs unlocking.`);
@@ -162,18 +183,23 @@ function followMove(P, id, i, p, delta, log) {
   if (k) { k.boxes = (k.boxes || []).map((b) => shiftBox(b, delta)); k.offset = offOf(p).slice(); log.push(`~ kept region "${k.name}" moved with the part`); }
   if (c || k) markStale(P, p.name, 'moved', c && c.role === 'board');
 }
+function heatFollows(P, was, now) { for (const h of ((P.analysis || {}).conditions || {}).heat || []) if (h.target && h.target.pcb === was) h.target.pcb = now; }
 /** Takes a keep-out out, with its opening and the heat on it. */
 function dropComp(P, c, log) {
   P.pcb.components = P.pcb.components.filter((x) => x !== c);
   P.pcb.cutouts = (P.pcb.cutouts || []).filter((x) => x.name !== 'port: ' + c.name);
-  const heat = P.analysis && P.analysis.conditions && P.analysis.conditions.heat;
-  if (heat) { const keep = heat.filter((x) => !(x.target && x.target.pcb === c.name)); if (keep.length !== heat.length) { P.analysis.conditions.heat = keep; log.push(`− heat source on "${c.name}" (the part is gone)`); } }
+  dropHeat(P, c.name, log);
   log.push(`− keep-out "${c.name}"`);
+}
+function dropHeat(P, name, log) {
+  const heat = P.analysis && P.analysis.conditions && P.analysis.conditions.heat; if (!heat) return;
+  const keep = heat.filter((x) => !(x.target && x.target.pcb === name)); if (keep.length !== heat.length) { P.analysis.conditions.heat = keep; log.push(`− heat source on "${name}" (the part is gone)`); }
 }
 /** After a part was deleted: its keep-out, opening, kept region and the heat it gave off go; the design is flagged. */
 function followDelete(P, id, i, p, log) {
   const c = compOf(P, id, i), k = keepOf(P, id, i);
   if (c && !c.members) { stashSetup(P.assets[id], c); dropComp(P, c, log); }
+  if (!c && !((P.pcb || {}).components || []).length) dropHeat(P, keepOutName(p.name, p.i), log); // watts that were given before there is a case
   if (k) { P.pcb.keep = P.pcb.keep.filter((x) => x !== k); log.push(`− kept region "${k.name}"`); }
   if (c || k) { markStale(P, p.name, 'deleted', c && c.role === 'board'); if (c && c.role === 'board') log.push('! the board was deleted: the enclosure has nothing to fit; undo, or tag another solid as the board and redesign'); }
 }
@@ -219,14 +245,14 @@ export function partOp(P, op, actor = 'ai') {
       const held = (i) => a.parts[i].locked || (compOf(P, id, i) || {}).locked, locked = todo.filter(held); // a locked keep-out holds the part it was made from
       if (locked.length === todo.length) throw new Error(`${label} ${todo.length === 1 ? 'is' : 'are'} locked by the user — cannot change the role. Tell the user it needs unlocking.`);
       const go = todo.filter((i) => !held(i));
-      let changed = 0;
-      for (const i of go) { const p = a.parts[i], was = roleOf(p) + '|' + (p.roleSet ? 1 : 0); applyRole(p, r, true); if (face && p.face !== face) { p.face = face; changed++; } else if (roleOf(p) + '|1' !== was) changed++; }
+      let changed = 0; // a side said of a part that sticks out by itself is the side alone: its role stays the one it was given
+      for (const i of go) { const p = a.parts[i], was = roleOf(p) + '|' + (p.roleSet ? 1 : 0); const only = !!face && p.role === 'sticks' && !p.roleSet; applyRole(p, r, !only); if (face && p.face !== face) { p.face = face; changed++; } else if (roleOf(p) + '|1' !== was) changed++; }
       log.push(`~ ${label}: ${ROLE_LABEL[r]}${face ? ` (opening on ${face})` : ''}${locked.length ? ` (${locked.length} locked part${locked.length === 1 ? '' : 's'} left as they were)` : ''}${boards ? ' (the board keeps its role)' : ''}`);
       if (changed && hasEnclosure(P)) { markStale(P, label.replace(/"/g, ''), 'changed', false); log.push('! the enclosure was designed with the old roles: it is out of date until you press redesign'); }
       break;
     }
     case 'move_part': {
-      const { id, i, p } = resolvePart(P, op);
+      const { id, a, i, p } = resolvePart(P, op);
       checkLocks(P, id, i, p, 'move');
       const old = offOf(p).slice(), next = old.slice();
       if (op.reset) next.fill(0);
@@ -236,13 +262,17 @@ export function partOp(P, op, actor = 'ai') {
       }
       const o = next.map((v) => r3(v) + 0);
       if (o.every((v, k) => v === old[k])) { log.push(`~ part "${p.name}" already there`); break; }
+      const by = o.map((v, k) => v - old[k]), riders = onBoard(a, i); for (const k of riders) checkLocks(P, id, k, a.parts[k], 'move the board under');
       if (isZero(o)) delete p.offset; else p.offset = o;
       log.push(`~ move part "${p.name}" to ${o.map((v) => v.toFixed(2)).join(', ')} mm from where the file has it`);
-      followMove(P, id, i, p, o.map((v, k) => v - old[k]), log); break;
+      followMove(P, id, i, p, by, log);
+      for (const k of riders) { const q = a.parts[k], n = offOf(q).map((v, j) => r3(v + by[j]) + 0); if (isZero(n)) delete q.offset; else q.offset = n; followMove(P, id, k, q, by, []); } // what sits on the board goes with it
+      if (riders.length) { for (const c of P.pcb ? P.pcb.components || [] : []) if (c.source === id && Array.isArray(c.members) && c.box && c.members.every((k) => riders.includes(k))) c.box = shiftBox(c.box, by); log.push(`~ ${riders.length === 1 ? 'the part' : `the ${riders.length} parts`} on the board moved with it`); }
+      break;
     }
     case 'rotate_part': {
-      const { id, i, p } = resolvePart(P, op);
-      checkLocks(P, id, i, p, 'rotate');
+      const { id, a, i, p } = resolvePart(P, op);
+      checkLocks(P, id, i, p, 'rotate'); if (onBoard(a, i).length) throw new Error('The parts sit on the board, so it is not turned alone. To turn the whole board, turn it in the file and import it again.');
       if (keepOf(P, id, i)) throw new Error(`part "${p.name}" is kept in the design (its region is cut to a box that stays put): turning it would change what is kept. Move it, or remove the kept region first.`);
       const old = rotOf(p).slice(), next = old.slice(), ang = (v, what) => { const n = Number(v); if (v === '' || v == null || !Number.isFinite(n) || Math.abs(n) > 720) throw new Error(`${what} must be a number of degrees between -720 and 720`); return n; };
       if (op.reset) next.fill(0);
@@ -268,10 +298,11 @@ export function partOp(P, op, actor = 'ai') {
         let nn = safe, n = 2; while (taken.has(nn)) nn = `${safe} ${n++}`;
         const was = c.name; c.name = nn;
         for (const cu of P.pcb.cutouts || []) if (cu.name === 'port: ' + was) cu.name = 'port: ' + nn;
-        const heat = P.analysis && P.analysis.conditions && P.analysis.conditions.heat; for (const h of heat || []) if (h.target && h.target.pcb === was) h.target.pcb = nn;
+        heatFollows(P, was, nn);
         for (const key of ['portOverrides', 'partClearance', 'partTypes']) { const o = P.pcb[key]; if (o && typeof o === 'object' && !Array.isArray(o) && was in o) { o[nn] = o[was]; delete o[was]; } }
         for (const f of P.features || []) if (['button_cap', 'light_pipe'].includes(f.type) && f.part === was) f.part = nn; // the cap or pipe stays on its part
       }
+      if (!c && !((P.pcb || {}).components || []).length) heatFollows(P, keepOutName(old, p.i), keepOutName(name, p.i));
       log.push(`~ rename part "${old}" to "${name}"`); break;
     }
     case 'set_part_locked': {

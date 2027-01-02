@@ -9,6 +9,11 @@ export const secLink = {
   notify(sec) { for (const fn of [...this.subs]) { try { fn(sec); } catch (e) { console.warn('section link', e); } } },
   current: null,
 };
+/** The range of the section slider over a shape from `lo` to `hi`, and where the plane stands: it stays at `at` while it still meets that shape, else it goes to the middle. null when nothing has to change. */
+export function cutRange(lo0, hi0, was) {
+  const lo = Math.floor(lo0), hi = Math.ceil(hi0); if (!(hi > lo) || was && was.min === lo && was.max === hi) return null;
+  return { min: lo, max: hi, at: was && was.at > lo && was.at < hi ? was.at : (lo + hi) / 2 };
+}
 /** Index of the voxel layer holding world coordinate `at` along `axis`, clamped to the grid. */
 export function layerAt(grid, axis, at) {
   const ax = 'xyz'.indexOf(axis), n = grid.dims[ax];

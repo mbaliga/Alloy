@@ -209,7 +209,7 @@ test('bed: "too big for the print bed" only when it is; below the bed and off th
   let P = wizardProject({ name: 'Box' });
   P = applyOps(P, [{ op: 'add_feature', feature: { type: 'transform', name: 'sink', body: 'Base', mode: 'move', offset: ['0', '0', '-4'] } }], { actor: 'user' }).project;
   let r = build(P, wasm); const base = r.bodies.find((b) => b.name === 'Base'); assert.equal(bedState(base.bbox, pv), 'below');
-  const row = runChecks(P, r).checks.find((c) => c.id === 'print_volume'); assert.equal(row.pass, false); assert.match(row.detail, /Base fits but sits below the bed/); assert.doesNotMatch(row.detail, /too big/);
+  const row = runChecks(P, r).checks.find((c) => c.id === 'on_bed'); assert.equal(row.pass, false); assert.equal(row.label, 'Stands on the bed'); assert.equal(runChecks(P, r).checks.find((c) => c.id === 'print_volume').pass, true, 'it fits the printer'); assert.match(row.detail, /Base fits but sits below the bed/); assert.doesNotMatch(row.detail, /too big/);
   const ops = dropToBedOps('Base', base.bbox, pv); assert.equal(ops.length, 1); r.dispose();
   const Q = applyOps(P, ops, { actor: 'user' }).project; r = build(Q, wasm);
   assert.ok(Math.abs(r.bodies.find((b) => b.name === 'Base').bbox.min[2]) < 1e-3, 'on the bed'); r.dispose();

@@ -5,7 +5,7 @@ import { applyOps } from '../packages/core/src/model.js';
 import { SIDE_AXES, frameOfProject, toModel, fromModel, sideOf, sideWord, faceWordIn, moveIn } from '../packages/core/src/sides.js';
 import { caseOrient } from '../packages/core/src/print-orient.js';
 import { starterProject } from './src/starter.js';
-import { VIEW_DIRS, viewDirIn, axisViews } from './src/viewnav.js';
+import { VIEW_DIRS, viewDirIn, axisViews, shiftInto } from './src/viewnav.js';
 import { localPlan } from './src/local-prompt.js';
 import { planFocus } from './src/local-focus.js';
 
@@ -37,4 +37,8 @@ test('a drop direction, an edge and the print bed use the same names', () => {
   const f = localPlan('round the top edges of the lid 1 mm', CASE).ops.find((o) => o.op === 'add_feature').feature; assert.equal(f.edges, 'top'); assert.equal(f.up, 'y', 'the top edges of a case are at +y');
   assert.equal(localPlan('round the top edges 1 mm', apply({ ...CASE, features: [], assets: {} }, [{ op: 'add_feature', feature: { type: 'box', name: 'Block', body: 'Body', size: ['20', '20', '20'], pos: ['0', '0', '0'] } }])).ops.find((o) => o.op === 'add_feature').feature.up, undefined, 'of a plain part at +z');
   assert.equal(caseOrient(CASE, 'Shell').label, 'rear face down'); assert.equal(caseOrient(apply(CASE, [{ op: 'design_enclosure', architecture: 'clamshell' }]), 'Shell').label, 'bottom face down');
+});
+test('a part picked behind a sheet slides into the free band, no further than it has to', () => {
+  const band = { left: 40, right: 350, top: 80, bottom: 400 };
+  assert.deepEqual(shiftInto({ x: 200, y: 200 }, band), [0, 0]); assert.deepEqual(shiftInto({ x: 200, y: 600 }, band), [0, -360]); assert.deepEqual(shiftInto({ x: 10, y: 240 }, band), [30, 0]); assert.deepEqual(shiftInto({ x: 400, y: 20 }, band), [-50, 220]);
 });

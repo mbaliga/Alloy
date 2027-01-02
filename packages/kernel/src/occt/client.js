@@ -17,7 +17,7 @@ function wrap(raw, api) {
   let gone = false;
   res.dispose = () => { if (gone) return; gone = true; api.dispose(raw.id).catch(() => {}); };
   res.check = (opts) => api.check(raw.id, { ...opts, status: undefined });
-  res.stepBlob = async (names, turn) => new Blob([await api.step(raw.id, names, turn)], { type: 'application/step' });
+  res.stepBlob = async (names, turn, moves) => new Blob([await api.step(raw.id, names, turn, moves)], { type: 'application/step' });
   return res;
 }
 
@@ -38,7 +38,7 @@ export function createOcctClient({ workerUrl = 'occt-worker.js', onState = () =>
       ok ? p.res(result) : p.rej(new Error(error));
     };
     // a worker script that cannot be fetched fires an error with no message: say that a file is missing, not "load error"
-    worker.onerror = (ev) => { const gone = !ev.message || isFetchFailure(ev.message); set('error', gone ? NEEDS_FILE : ev.message); fail(new Error(gone ? NEEDS_FILE : 'OCCT worker failed: ' + ev.message)); worker = null; ready = null; };
+    worker.onerror = (ev) => { const gone = !ev.message || isFetchFailure(ev.message); set('error', gone ? NEEDS_FILE : ev.message); fail(new Error(gone ? NEEDS_FILE : 'The exact curves stopped: ' + ev.message)); worker = null; ready = null; };
   }
   function call(type, payload, transfer = []) {
     spawn();
@@ -59,7 +59,7 @@ export function createOcctClient({ workerUrl = 'occt-worker.js', onState = () =>
       } catch (e) { set('error', e.message); restart = true; throw e; }
     },
     check: (build, opts) => call('check', { build, opts }),
-    step: (build, names, turn) => call('step', { build, names, turn }),
+    step: (build, names, turn, moves) => call('step', { build, names, turn, moves }),
     /** The exact half of the space report: build id (or null), the project, the subject (src/occt/session.js space). Loads the kernel when needed. */
     async space(build, project, subject) { await api.ready(); return call('space', { build, project, subject }); },
     dispose: (build) => call('dispose', { build }),
@@ -79,7 +79,7 @@ export function createLocalClient(session, { onState = () => {} } = {}) {
       return wrap(raw, api);
     },
     check: async (build, opts) => session.check(build, opts),
-    step: (build, names, turn) => session.stepBytes(build, names, turn),
+    step: (build, names, turn, moves) => session.stepBytes(build, names, turn, moves),
     space: async (build, project, subject) => session.space(build, project, subject),
     dispose: async (build) => session.dispose(build),
   };

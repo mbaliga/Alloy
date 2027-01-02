@@ -264,8 +264,9 @@ public final class NativeEngineSmokeTest {
         File defaultConfigFile = new File(context.getCacheDir(), "native-config-default-brim.ini");
         NativeSlicerEngine.writeConfig(config, defaultConfigFile);
         String defaultSerialized = new String(Files.readAllBytes(defaultConfigFile.toPath()), StandardCharsets.US_ASCII);
-        Assert.assertTrue(defaultSerialized.contains("cool_plate_temp = 60"));
-        Assert.assertTrue(defaultSerialized.contains("cool_plate_temp_initial_layer = 60"));
+        Assert.assertTrue("every plate has the maker's own temperature", defaultSerialized.contains("\ncool_plate_temp = 35"));
+        Assert.assertTrue("and the one the recipe is for decides", defaultSerialized.contains("\nbed_temperature = 60") && defaultSerialized.contains("\nhot_plate_temp = 60"));
+        Assert.assertTrue(defaultSerialized.contains("\ncool_plate_temp_initial_layer = 35"));
         Slicer.Config selectedCoolPlateConfig = config.copy();
         selectedCoolPlateConfig.nativeSettings.put("curr_bed_type", "Cool Plate");
         selectedCoolPlateConfig.nativeSettings.put("cool_plate_temp", "35");
@@ -350,7 +351,7 @@ public final class NativeEngineSmokeTest {
             Assert.assertTrue(serialized.contains("top_surface_pattern = concentric"));
             Assert.assertTrue(serialized.contains("bottom_surface_pattern = rectilinear"));
             Assert.assertTrue(serialized.contains("seam_position = nearest"));
-            Assert.assertTrue(serialized.contains("ironing = 1"));
+            Assert.assertTrue(serialized.contains("ironing_type = top"));
             Assert.assertTrue(serialized.contains("ironing_flowrate = 15%"));
             Assert.assertTrue(serialized.contains("bridge_speed = 42"));
             Assert.assertTrue(serialized.contains("default_acceleration = 1234"));
@@ -418,8 +419,8 @@ public final class NativeEngineSmokeTest {
             Assert.assertTrue(serialized.contains("gcode_flavor = marlin2"));
             Assert.assertTrue(serialized.contains("nozzle_temperature = 220"));
             Assert.assertTrue(serialized.contains("nozzle_temperature_initial_layer = 220"));
-            Assert.assertTrue(serialized.contains("cool_plate_temp = 60"));
-            Assert.assertTrue(serialized.contains("cool_plate_temp_initial_layer = 60"));
+            Assert.assertTrue(serialized.contains("\ncool_plate_temp = 35"));
+            Assert.assertTrue(serialized.contains("\ncool_plate_temp_initial_layer = 35"));
             Assert.assertTrue(serialized.contains("fan_cooling_layer_time = 80"));
             Assert.assertTrue(serialized.contains("slow_down_layer_time = 6"));
             Assert.assertTrue(serialized.contains("slow_down_min_speed = 20"));

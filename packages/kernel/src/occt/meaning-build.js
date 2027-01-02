@@ -10,6 +10,8 @@ import { partTypeOf, plugBox, gripOf, swellOf, plugDir } from '../../../core/src
 import { textSegments, strokeQuad, textExtent, textAxes } from '../../../core/src/stroke-font.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
+/** The least lip of a button cap under the wall (mm): past the gap round its stem there has to be enough of it to hold. */
+export const MIN_LIP = 0.6;
 /** The least wall left over a button's flange pocket or a light pipe's collar pocket (mm). */
 export const MIN_SKIN = 0.8;
 const AX = { x: 0, y: 1, z: 2 };
@@ -71,19 +73,25 @@ export function meaningStep(f, ctx) {
     // pocket cut up into the wall from the cavity, and at least MIN_SKIN of wall is left over the pocket.
     if (btn) {
       const clr = num(f.clearance), gap = num(f.gap), proud = num(f.proud), fl = num(f.flange), flT = num(f.flangeT), travel = pt.req.travel;
-      const flanged = fl > 0 && flT > 0, rF = d / 2 + fl;
+      const flanged = fl > 0 && flT > 0; let rF = d / 2 + fl;
       // the flange hangs under the wall where there is open room round the stem (a hollow lid); else it sits in a pocket cut up into the wall
       let hang = false;
       if (flanged && room >= gap + flT + 0.2 - 1e-9) { let v = 0; try { const x = W.intersect(k.cyl('y', rF + clr, yP + gap, w.yIn - 0.01, cx, cz)); v = x.solids.length ? k.volume(x) : 0; } catch (_) { v = 0; } hang = v <= 1e-6; }
+      // near a corner of the board the full lip meets the side of the case and a thin wall has no room for a pocket: the widest lip that hangs free on its way down and up is taken
+      const deep = gap + travel + 0.05 + flT + 0.2 + MIN_SKIN; let lip = fl;
+      if (flanged && !hang && Math.max(w.first, w.yOut) - w.yIn < deep - 1e-9 && room >= gap + travel + 0.05 + flT + 0.2 - 1e-9) {
+        const lo = w.yIn - 0.2 - flT - gap - travel - 0.05, hi = w.yIn - 0.01, least = Math.max(MIN_LIP, clr + 0.3), meets = (B, q) => { try { const x = B.intersect(k.cyl('y', d / 2 + q + clr, lo, hi, cx, cz)); return x.solids.length && k.volume(x) > 1e-4 ? x : null; } catch (_) { return null; } }, side = meets(W, fl);
+        for (let q = fl; q >= least - 1e-9; q = r2(q - 0.05)) if (!side || !meets(side, q)) { hang = true; lip = q; rF = d / 2 + q; break; }
+      }
       const yFb = hang ? w.yIn - 0.2 - flT : w.yIn + gap + travel + 0.05, yFt = yFb + flT, yK = yFt + 0.2; // in a pocket: it stays in it when the cap is pressed fully
-      if (flanged && !hang && Math.max(w.first, w.yOut) - yK < MIN_SKIN - 1e-9) throw new Error(`the wall over ${c.name} is ${r2(w.yOut - w.yIn)} mm thick and the cap's flange pocket needs ${r2(yK - w.yIn + MIN_SKIN)} mm (${MIN_SKIN} mm of wall left over it): give the part more room, a thicker wall or a thinner flange`);
+      if (flanged && !hang && Math.max(w.first, w.yOut) - yK < MIN_SKIN - 1e-9) throw new Error(`the wall over ${c.name} is ${r2(w.yOut - w.yIn)} mm thick and the cap's flange pocket needs ${r2(yK - w.yIn + MIN_SKIN)} mm: say "make the walls ${Math.ceil(r2(yK - w.yIn + MIN_SKIN) * 10 - 1e-6) / 10} mm"`);
       let tool = k.cyl('y', d / 2 + clr, w.yIn - 0.05, w.yOut + 0.5, cx, cz);
       if (flanged && !hang) tool = tool.fuse(k.cyl('y', rF + clr, w.yIn - 0.05, yK, cx, cz));
       bodies.set(f.wall, W.cut(tool));
       let cap = k.cyl('y', d / 2, yP + gap, w.yOut + proud, cx, cz);
-      if (flanged) cap = cap.fuse(k.cyl('y', d / 2 + fl, yFb, yFt, cx, cz));
+      if (flanged) cap = cap.fuse(k.cyl('y', rF, yFb, yFt, cx, cz));
       const cur = bodies.get(f.body); bodies.set(f.body, cur ? cur.fuse(cap) : cap);
-      extra.meaning.set(f.id, { kind: 'button', name: f.name, part: c.name, body: f.body, wall: f.wall, cx, cz, yP, yIn: w.yIn, yOut: w.yOut, yFt: flanged ? yFt : null, rF: flanged ? rF : null, d, clr, gap, proud, travel, plunger: pt.req.plunger });
+      extra.meaning.set(f.id, { kind: 'button', name: f.name, part: c.name, body: f.body, wall: f.wall, cx, cz, yP, yIn: w.yIn, yOut: w.yOut, yFt: flanged ? yFt : null, rF: flanged ? rF : null, d, clr, gap, proud, travel, plunger: pt.req.plunger, lip: lip < fl - 1e-9 ? lip : null });
     } else {
       const fit = num(f.fit), gap = num(f.gap), collar = num(f.collar), cw = num(f.collarW);
       const yC = w.yIn + collar, withCollar = collar > 0 && cw > 0 && w.yOut - yC >= MIN_SKIN - 1e-9 && Math.max(yP + gap, w.yIn) < yC - 0.05; // no collar when the rod starts above its pocket
@@ -109,8 +117,9 @@ export function meaningStep(f, ctx) {
     lo[a] = bb.min[a] - 1; hi[a] = bb.max[a] + 1;
     let local; try { local = B.intersect(k.box(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2])); } catch (_) { local = null; }
     const probes = pts.map((p) => (local && local.solids && local.solids.length ? faceAt(k, local, f.face, p) : null));
-    if (!probes[0]) throw new Error(`the label "${f.text}" is not over a ${f.face} face of "${f.body}" at [${at.map(r2).join(', ')}]`);
-    const S0 = probes[0].S, a0 = f.mode === 'emboss' ? S0 - s * 0.3 : S0 - s * depth, a1 = f.mode === 'emboss' ? S0 + s * depth : S0 + s * 1.0;
+    const met = probes.filter(Boolean).map((p) => p.S).sort((p, q) => p - q); if (!met.length) throw new Error(`the label "${f.text}" is not over a ${f.face} face of "${f.body}" at [${at.map(r2).join(', ')}]`);
+    // the face is where most of the label lies: its middle can be over a vent or an opening, and then it sees nothing there, or the far wall
+    const most = met[Math.floor(met.length / 2)], S0 = probes[0] && Math.abs(probes[0].S - most) <= 1 ? probes[0].S : most, a0 = f.mode === 'emboss' ? S0 - s * 0.3 : S0 - s * depth, a1 = f.mode === 'emboss' ? S0 + s * depth : S0 + s * 1.0;
     const tool = textSolid(k, f.text, f.face, turn, at, size, stroke, Math.min(a0, a1), Math.max(a0, a1));
     const v0 = k.volume(B), out = f.mode === 'emboss' ? B.fuse(tool) : B.cut(tool);
     bodies.set(f.body, out);
@@ -196,7 +205,7 @@ export function meaningRows(k, rec) {
       // captive: the path of the flange out through the top meets the wall (a sweep, so a flange that could pass the hole is caught)
       const v1 = overlap(k, body, wall), v2 = overlap(k, cs(-(Math.max(gap, 0) + r.travel)), wall), v3 = r.yFt == null ? 0 : overlap(k, k.cyl('y', r.rF - 0.01, r.yFt + 0.01, r.yOut + 1, r.cx, r.cz), wall);
       row(`button over ${r.part}: free in its hole and held captive`, r.clr >= MIN_FREE - 1e-9 && v1 <= OVERLAP_TOL && v2 <= OVERLAP_TOL && v3 > OVERLAP_TOL,
-        r.clr < MIN_FREE - 1e-9 ? `${r2(r.clr)} mm round the stem: at least ${MIN_FREE} mm, or the cap prints fused to the ${r.wall}` : v1 > OVERLAP_TOL ? `${r2(v1)} mm³ of the cap is inside the ${r.wall}` : v2 > OVERLAP_TOL ? `pressed fully, ${r2(v2)} mm³ of the cap meets the ${r.wall}` : v3 <= OVERLAP_TOL ? 'nothing stops the cap coming out through its hole: it needs a flange under the wall' : `${r.clr} mm round the stem; the flange keeps it in`);
+        r.clr < MIN_FREE - 1e-9 ? `${r2(r.clr)} mm round the stem: at least ${MIN_FREE} mm, or the cap prints fused to the ${r.wall}` : v1 > OVERLAP_TOL ? `${r2(v1)} mm³ of the cap is inside the ${r.wall}` : v2 > OVERLAP_TOL ? `pressed fully, ${r2(v2)} mm³ of the cap meets the ${r.wall}` : v3 <= OVERLAP_TOL ? 'nothing stops the cap coming out through its hole: it needs a flange under the wall' : `${r.clr} mm round the stem; ${r.lip ? `its flange is ${r.lip} mm here, as wide as there is room for, and` : 'the flange'} keeps it in`);
     } else if (r.kind === 'pipe') {
       if (!body) { row(`light pipe over ${r.part}: from the LED to the outer face, free in its hole`, false, `the body "${r.body}" is empty`); continue; }
       const b = k.bounds(body), gap = r2(b.min[1] - r.yP), topGap = r2(Math.abs(b.max[1] - r.yOut));

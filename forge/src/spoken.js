@@ -1,4 +1,5 @@
 // What a screen reader is told about the controls: the name of a button that shows only a sign, and whether a tab or a switch is on.
+import { oneStop } from './tab-strip.js';
 
 /** The name for a button whose own text is only a sign (✕, ●, □): its tip. Null when its text already says what it is, or it has a name. */
 export function spokenName(tag, attrs, kids) {
@@ -12,4 +13,5 @@ export function spokenName(tag, attrs, kids) {
 export function markOn(el, on) {
   el.classList.toggle('on', !!on);
   el.setAttribute(el.getAttribute('role') === 'tab' ? 'aria-selected' : 'aria-pressed', String(!!on));
+  const strip = el.closest && el.closest('.ptabs'); if (strip) oneStop([...strip.querySelectorAll('[role=tab]')]);
 }

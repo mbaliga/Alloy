@@ -10,6 +10,7 @@ Item {
     id: hub
     signal accepted(var urls)
     property var activeTransfer: null
+    property bool several: true
 
     function open() { picker.open() }
 
@@ -27,7 +28,7 @@ Item {
             contentType: ContentType.All
             handler: ContentHandler.Source
             onPeerSelected: {
-                peer.selectionType = ContentTransfer.Multiple
+                peer.selectionType = hub.several ? ContentTransfer.Multiple : ContentTransfer.Single
                 hub.activeTransfer = peer.request()
                 picker.close()
             }

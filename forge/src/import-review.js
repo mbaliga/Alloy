@@ -20,6 +20,7 @@ import { orientOf, orientBox } from '../../packages/core/src/assembly.js';
 import { guessTags, boardInfo } from '../../packages/core/src/assembly-design.js';
 import { presetKeepBox } from './keep-region-ui.js';
 import { extractJSON } from '../../packages/core/src/ai.js';
+import { lengthWidthHeight as lwh } from '../../packages/core/src/sides.js';
 import { bedSize, DEFAULT_DENSITY } from '../../packages/core/src/tokens.js';
 
 export const SUMMARY_MAX = 7000;          // characters of JSON the summary may take
@@ -191,7 +192,7 @@ function flatKeys(o, pre = '', out = new Set()) {
 const withAsset = (P, o) => (o && /^(design_enclosure|set_part_role)$/.test(o.op) && !o.asset && assemblyId(P) ? { ...o, asset: assemblyId(P) } : o);
 
 // ── local rules
-const sz = (v) => v.map((x) => r1(x).toFixed(1)).join(' x ');
+const sz = (v) => lwh(v).map((x) => r1(x).toFixed(1)).join(' x ');
 /**
  * What a fitted body at the compact level would measure: the kept envelope plus 0.2 mm clearance and 1.2 mm walls on every side. An estimate the
  * card labels as one; the exact check after a design is the judge.

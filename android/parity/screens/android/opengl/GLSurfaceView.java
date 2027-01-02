@@ -1,0 +1,5 @@
+package android.opengl;
+
+public class GLSurfaceView extends android.view.SurfaceView {
+public static final int RENDERMODE_WHEN_DIRTY=0,RENDERMODE_CONTINUOUSLY=1; public interface Renderer{void onSurfaceCreated(javax.microedition.khronos.opengles.GL10 g,javax.microedition.khronos.egl.EGLConfig c); void onSurfaceChanged(javax.microedition.khronos.opengles.GL10 g,int w,int h); void onDrawFrame(javax.microedition.khronos.opengles.GL10 g);} public interface EGLConfigChooser{javax.microedition.khronos.egl.EGLConfig chooseConfig(javax.microedition.khronos.egl.EGL10 e,javax.microedition.khronos.egl.EGLDisplay d);} public GLSurfaceView(android.content.Context c){super(c);} public GLSurfaceView(android.content.Context c,android.util.AttributeSet a){super(c);} public void setEGLContextClientVersion(int v){} public void setEGLConfigChooser(int a,int b,int c,int d,int e,int f){} public void setEGLConfigChooser(EGLConfigChooser c){} public void setRenderer(Renderer r){} public void setRenderMode(int m){} public void requestRender(){} public void onPause(){} public void onResume(){} public void queueEvent(Runnable r){} public void setPreserveEGLContextOnPause(boolean b){}
+}

@@ -166,7 +166,7 @@ test('manifold kernel reports that the enclosure feature needs OCCT instead of s
   const P = pcbEnclosureProject(); P.settings.kernel = 'manifold';
   const res = manifoldBuild(P, wasm);
   assert.equal(res.status[P.features[0].id].ok, false);
-  assert.match(res.status[P.features[0].id].error, /OCCT kernel/);
+  assert.match(res.status[P.features[0].id].error, /needs exact curves/);
   res.dispose();
 });
 

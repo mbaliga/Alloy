@@ -3,6 +3,7 @@
 // only the scene around it; the composite puts every object pixel back, so the object is exact. Creative: the render, depth and edge maps go to the model,
 // which redraws the object (its shape may drift). Nothing is sent before the user presses Generate, and the first send to a provider asks first.
 // The gallery lives in this browser (src/render/gallery.js), never in the project. Looks and tab settings are a per-browser convenience (af.render).
+import { icon } from '../icons.js';
 import { fileName } from '../../../packages/core/src/file-name.js';
 import { outSize, frameRect, alphaOf, withAlpha, providerMask, flatten, depthMap, edgeMap, resampleCover, composite, coverage, bytesToB64, b64ToBytes } from './pixels.js';
 import { modelContext, buildImagePrompt, rewriteMessages, parseRewrite, REWRITE_SYSTEM, FINISHES, MOODS, MODES } from './prompt.js';
@@ -18,36 +19,34 @@ const VIEWS = [['iso', 'Iso'], ['front', 'Front'], ['right', 'Right'], ['top', '
 export const RENDER_CSS = `
 #p-render{display:flex;flex-direction:column;gap:10px}
 #p-render[hidden]{display:none}
-#p-render .rhead{display:flex;align-items:center;gap:6px}
-#p-render .rhead h3{flex:1;margin:0}
 #p-render .rrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-#p-render .rlab{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);min-width:56px}
-#p-render .seg{display:inline-flex;gap:2px;padding:2px;border-radius:12px;background:var(--glass2)}
-#p-render .seg button{min-height:32px;padding:0 10px;border-radius:10px;font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
-#p-render .seg button[aria-pressed=true]{background:var(--glass);color:var(--acc);box-shadow:0 0 0 1px color-mix(in srgb,var(--acc) 40%,transparent)}
-#p-render select,#p-render textarea,#p-render input[type=text]{background:var(--glass2);border:1px solid transparent;border-radius:10px;color:var(--ink);font:inherit;font-size:13px;padding:6px 8px;min-height:32px;box-sizing:border-box}
+#p-render .rlab{font-family:var(--mono);font-size:var(--t-1);letter-spacing:.1em;text-transform:uppercase;color:var(--quiet);min-width:56px}
+#p-render .seg{display:inline-flex;gap:2px;padding:2px;border-radius:var(--item-r);background:var(--glass2)}
+#p-render .seg button{min-height:32px;padding:0 12px;border-radius:var(--item-r);font-size:var(--t-4);color:var(--dim)}
+#p-render .seg button[aria-pressed=true]{background:var(--panel);color:var(--acc);box-shadow:0 0 0 1px color-mix(in srgb,var(--acc) 40%,transparent)}
+#p-render select,#p-render textarea,#p-render input[type=text]{background:var(--glass2);border:1px solid transparent;border-radius:var(--item-r);color:var(--ink);font:inherit;font-size:var(--t-4);padding:6px 8px;min-height:32px;box-sizing:border-box}
 #p-render textarea{width:100%;resize:vertical;min-height:56px}
 #p-render textarea:focus,#p-render select:focus{outline:0;border-color:color-mix(in srgb,var(--acc) 55%,transparent)}
 #p-render .looks{display:flex;flex-direction:column;gap:4px}
 #p-render .look{display:grid;grid-template-columns:minmax(0,1fr) 36px auto;align-items:center;gap:6px}
-#p-render .look .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
-#p-render .look input[type=color]{width:36px;height:32px;padding:0;border:0;border-radius:8px;background:none}
-#p-render .rnote{font-size:12px;color:var(--dim)}
+#p-render .look .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--t-4)}
+#p-render .look input[type=color]{width:36px;height:32px;padding:0;border:0;border-radius:var(--item-r);background:none}
+#p-render .rnote{font-size:var(--t-3);color:var(--dim)}
 #p-render .rnote.warn{color:var(--warn)}
 #p-render .rnote.bad{color:var(--bad)}
 #p-render .racts{display:flex;gap:6px;flex-wrap:wrap}
 #p-render .racts .btn{flex:1 1 0}
-#p-render .rprog{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:11px;color:var(--dim)}
+#p-render .rprog{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:var(--t-2);color:var(--dim)}
 #p-render .rprog[hidden]{display:none}
 #p-render .rgal{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:6px}
-#p-render .rgal button{padding:0;border:0;border-radius:10px;overflow:hidden;aspect-ratio:1;background:var(--glass2)}
+#p-render .rgal button{padding:0;border:0;border-radius:var(--item-r);overflow:hidden;aspect-ratio:1;background:var(--glass2)}
 #p-render .rgal img{display:block;width:100%;height:100%;object-fit:cover}
 @media(pointer:coarse){#p-render .seg button,#p-render select,#p-render .chip,#p-render .btn,#p-render .rgal button,#p-render .look input[type=color]{min-height:44px}#p-render select,#p-render textarea{font-size:16px}}
 /* the framing guide: the picture is exactly what is inside it */
-#rframe{position:fixed;z-index:4;pointer-events:none;box-sizing:border-box;border:1px dashed color-mix(in srgb,var(--acc) 70%,transparent);border-radius:4px;box-shadow:0 0 0 100vmax rgba(0,0,0,.28)}
+#rframe{position:fixed;z-index:1;pointer-events:none;box-sizing:border-box;border:1px dashed color-mix(in srgb,var(--acc) 70%,transparent);border-radius:var(--r-sm);box-shadow:0 0 0 100vmax rgba(0,0,0,.28)}
 body.light #rframe{box-shadow:0 0 0 100vmax rgba(255,255,255,.35)}
 #rframe[hidden]{display:none}
-#rframe .rf-l{position:absolute;left:6px;top:6px;font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+#rframe .rf-l{position:absolute;left:6px;top:6px;font-family:var(--mono);font-size:var(--t-1);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
 /* the result viewer: the only thing that may sit over the middle of the view, and only on this page while a result is open */
 #rview{position:fixed;z-index:30;left:50%;top:calc(var(--top) + 4px);transform:translateX(-50%);width:min(860px,calc(100vw - 2 * var(--edge)));max-height:calc(var(--vh,100vh) - var(--top) - var(--tabs-h,60px) - 2 * var(--gap));display:flex;flex-direction:column;gap:8px;padding:var(--bar-pad,4px) var(--bar-pad,4px) 8px;border-radius:var(--bar-r,20px);box-sizing:border-box;overflow:auto}
 #rview[hidden]{display:none}
@@ -55,13 +54,13 @@ body.light #rframe{box-shadow:0 0 0 100vmax rgba(255,255,255,.35)}
 #rview.sbs .rv-imgs{grid-template-columns:1fr 1fr}
 #rview figure{margin:0;display:flex;flex-direction:column;gap:4px;min-width:0}
 #rview [hidden]{display:none!important}
-#rview img{display:block;max-width:100%;width:auto;height:auto;max-height:calc(var(--vh,100vh) - var(--top) - var(--tabs-h,60px) - 150px);margin:0 auto;border-radius:14px;object-fit:contain}
+#rview img{display:block;max-width:100%;width:auto;height:auto;max-height:calc(var(--vh,100vh) - var(--top) - var(--tabs-h,60px) - 150px);margin:0 auto;border-radius:var(--tab-r);object-fit:contain}
 #rview.sbs img{max-height:calc(var(--vh,100vh) - var(--top) - var(--tabs-h,60px) - 170px)}
-#rview .rv-cap{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--warn);text-align:center}
-#rview .rv-plain-cap{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);text-align:center}
+#rview .rv-cap{font-family:var(--mono);font-size:var(--t-1);letter-spacing:.1em;text-transform:uppercase;color:var(--warn);text-align:center}
+#rview .rv-plain-cap{font-family:var(--mono);font-size:var(--t-1);letter-spacing:.1em;text-transform:uppercase;color:var(--dim);text-align:center}
 #rview .rv-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:0 var(--pad-x,12px)}
 #rview .rv-bar .gap{flex:1}
-#rview .rv-p{font-size:12px;color:var(--dim);padding:0 var(--pad-x,12px);max-height:3.2em;overflow:auto}
+#rview .rv-p{font-size:var(--t-3);color:var(--dim);padding:0 var(--pad-x,12px);max-height:3.2em;overflow:auto}
 @media(pointer:coarse){#rview .chip{min-height:44px;min-width:44px}}
 @media(min-width:900px){#rview{left:calc(var(--edge) + var(--lp-w,340px) + var(--gap));right:calc(var(--edge) + var(--rcol-w,48px) + var(--gap));width:auto;transform:none}}
 @media(min-width:900px){
@@ -82,10 +81,10 @@ body[data-page=render] #bottom,body[data-page=render] #gzhint,body[data-page=ren
  #p-render.peek .rpeek{display:flex}
  #p-render.peek>:not(.rpeek):not(#r-prog):not(#r-status){display:none}
  #p-render.peek #r-status:empty{display:none}
- #p-render .rpeek input{flex:1 1 0;min-width:0;min-height:44px;background:var(--glass2);border:1px solid transparent;border-radius:10px;color:var(--ink);font:inherit;font-size:16px;padding:6px 10px;box-sizing:border-box}
+ #p-render .rpeek input{flex:1 1 0;min-width:0;min-height:44px;background:var(--glass2);border:1px solid transparent;border-radius:var(--item-r);color:var(--ink);font:inherit;font-size:16px;padding:6px 10px;box-sizing:border-box}
  #p-render .rpeek .btn{flex:none;min-height:44px}
- #p-render .rpeek #r-expand,#p-render #r-fold{min-width:44px;min-height:44px}
- #p-render:not(.peek) #r-fold{display:inline-flex;align-items:center;justify-content:center;margin-right:52px} /* left of the sheet × */
+ #p-render .rpeek #r-expand,#p-render #r-fold{flex:none;min-width:44px;min-height:44px}
+ #p-render:not(.peek) #r-fold{display:inline-flex;align-items:center;justify-content:center} /* left of the sheet × */
  html body[data-page=render] #left.sec.show:has(#p-render.peek):not(#_){top:auto;height:auto;max-height:calc(var(--vh,100vh) * .25);overflow:hidden}
  html body[data-page=render] #left.sec.show:has(#p-render.peek) #p-render{flex:none}
  html body[data-page=render] #left.sec.show:has(#p-render.peek) .sheet-close{display:none}
@@ -186,16 +185,16 @@ export function mountRender(deps) {
   const peekAsk = h('input', { type: 'text', id: 'r-ask-peek', placeholder: 'Describe the scene', 'aria-label': 'Describe the scene', oninput: (e) => { st.prompt = e.target.value; ask.value = st.prompt; save(); } }); peekAsk.value = st.prompt || '';
   ask.addEventListener('input', () => { peekAsk.value = ask.value; });
   const setPeek = (on) => { root.classList.toggle('peek', !!on); expandB.setAttribute('aria-expanded', String(!on)); requestAnimationFrame(place); };
-  const expandB = h('button', { type: 'button', class: 'chip', id: 'r-expand', 'aria-expanded': 'false', 'aria-label': 'Show all render settings', title: 'Show all render settings', onclick: () => { setPeek(false); blip(700); } }, '⌃');
-  const foldB = h('button', { type: 'button', class: 'chip', id: 'r-fold', 'aria-label': 'Fold to pose the model', title: 'Fold to pose the model', onclick: () => { setPeek(true); blip(700); } }, '⌄');
-  const peekRow = h('div', { class: 'rpeek' }, peekAsk, h('button', { type: 'button', class: 'btn', id: 'r-gen-peek', onclick: () => generate() }, 'Generate'), expandB);
+  const expandB = h('button', { type: 'button', class: 'ib', id: 'r-expand', 'aria-expanded': 'false', 'aria-label': 'Show all render settings', title: 'Show all render settings', onclick: () => { setPeek(false); blip(700); } }, icon('chevron-up', 18));
+  const foldB = h('button', { type: 'button', class: 'ib', id: 'r-fold', 'aria-label': 'Fold to pose the model', title: 'Fold to pose the model', onclick: () => { setPeek(true); blip(700); } }, icon('chevron-down', 18));
+  const genPeek = h('button', { type: 'button', class: 'btn', id: 'r-gen-peek', onclick: () => generate() }, 'Generate'), peekRow = h('div', { class: 'rpeek' }, peekAsk, genPeek, expandB);
   const [gi, gt] = tip('Kept in this browser only, never in the project file.');
   root.append(peekRow,
-    h('div', { class: 'rhead' }, h('h3', {}, 'Render'), ti, foldB), tt, provLine, views,
+    h('div', { class: 'shead' }, h('h2', {}, 'Render'), ti, foldB), tt, views,
     frameRow, h('div', { class: 'rrow' }, h('span', { class: 'rlab' }, 'Looks')), looksBox,
     h('div', { class: 'rrow' }, h('span', { class: 'rlab' }, 'Scene'), moodSel), ask, modeRow, mt, drift,
     h('div', { class: 'rrow' }, h('span', { class: 'rlab' }, 'Prompt'), writeB, finalBy, fi), ft, finalBox,
-    h('div', { class: 'racts' }, renderB, genB), prog, status,
+    provLine, h('div', { class: 'racts' }, renderB, genB), prog, status,
     h('div', { class: 'rrow' }, h('span', { class: 'rlab' }, 'Gallery'), gi), gt, galBox);
 
   // ---- looks per body (and one for imported parts)
@@ -216,9 +215,10 @@ export function mountRender(deps) {
     if (!looksBox.children.length) looksBox.append(h('div', { class: 'rnote' }, 'Nothing to render yet.'));
   }
   function drawProv() {
-    const c = imgCfg(); provLine.textContent = '';
-    if (imageSet(c)) provLine.append('Image model: ', h('b', {}, providerName(c)), ' ', h('button', { type: 'button', class: 'lnk', onclick: () => openSettings('image') }, 'Change'));
-    else provLine.append('No image model set. ', h('button', { type: 'button', class: 'lnk', id: 'r-setup', onclick: () => openSettings('image') }, 'Set one in Settings'));
+    const c = imgCfg(), has = imageSet(c); provLine.textContent = '';
+    genB.classList.toggle('ghost', !has); renderB.classList.toggle('ghost', has); genPeek.classList.toggle('ghost', !has); // the one that works now is the one that stands out
+    if (has) provLine.append('Image model: ', h('b', {}, providerName(c)), ' ', h('button', { type: 'button', class: 'lnk', onclick: () => openSettings('image') }, 'Change'));
+    else provLine.append('No image model set, so Generate has nothing to paint with. ', h('button', { type: 'button', class: 'lnk', id: 'r-setup', onclick: () => openSettings('image') }, 'Set one in Settings'));
     writeB.title = textReady() ? 'Written by ' + textName() : 'Written by rules (no text model)';
   }
 
