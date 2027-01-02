@@ -14,27 +14,33 @@ import { createActionQueue } from './build-gate.js';
 import { promptLabel, expandNames } from '../../packages/core/src/labels.js';
 
 const NOTE_RE = /\s*\(\s*Read by rules: no AI model was used\.?\s*\)\s*$/i;
-const LEAD_RE = /^(?:Nothing (?:was )?changed|No change)\.\s+(?=\S)/, MISSED = /\s(?=Not (?:used: "|done: ))/;
+const LEAD_RE = /^(?:Nothing (?:was )?changed|No change)\.\s+(?=\S)/, MISSED = /^Not (?:used: "|done: )/;
+// what was asked and is not so, or what the change broke: it stands on the card beside what was done, and the card does not fold away
+const WRONG = /^(?:Fit check: |The (?:case|box|walls?|corners?|top corners|bottom corners|lid|floor|board) stays? |The parts (?:need|set) |It was not made |It got no |The body was not |Vents were not placed )|, too deep to plug in\b/;
 const PROBLEM_RE = /^\s*[✕⚠]|\b(fails?|failed|could not|cannot|can't|couldn't|error|refused|nothing to do|found nothing)\b/i;
 
 const sentenceEnd = (t) => t.search(/[.!?]["”]?(\s|$)/); // up to the first . ! ? followed by a space, so 1.2 mm and 0.45 stay whole
 const endOf = (t, i) => i + (/["”]/.test(t[i + 1] || '') ? 2 : 1);
 /**
  * Split a reply into what stands on the card, the rest, and the "no AI used" note. Pure, tested headless. outcome: 'done' | 'answer' | 'refused' | 'failed' when the caller knows it; without it
- * the words decide. A refusal leads with its reason and the way to do it, never with "Nothing changed", and `unused` is the wish that was dropped from a request that was done.
+ * the words decide. wrong: a piece of the text that says what the change broke. A refusal leads with its reason and the way to do it, never with "Nothing changed", and `unused` is the wish that was dropped from a request that was done.
  */
-export function splitReply(text, max = 260, outcome = '') {
+export function splitReply(text, max = 260, outcome = '', wrong = '') {
   let t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
   let note = '', unused = '', nothing = false;
+  const tail = wrong && t.endsWith(wrong) && t.slice(0, -wrong.length).match(NOTE_RE); if (tail) t = `${t.slice(0, tail.index)} ${wrong}${tail[0]}`; // the verdict was added behind the note
   const m = t.match(NOTE_RE); if (m) { note = 'Read by rules: no AI model was used.'; t = t.slice(0, m.index).trim(); }
   // a failure ("✕ …") said after a lead-in ("Read <file> as an assembly …. ✕ The new body does not contain …") leads the card: the headline is never the neutral part
   const fx = t.search(/(^|\s)✕\s/);
   if (fx > 0) t = (t.slice(fx).trim() + ' ' + t.slice(0, fx).trim()).trim();
   const lead = LEAD_RE.exec(t); if (lead) { t = t.slice(lead[0].length); nothing = true; }
-  const problem = outcome ? outcome === 'refused' || outcome === 'failed' || /^✕/.test(t) : PROBLEM_RE.test(t), refused = nothing || outcome === 'refused';
-  for (let k = 0, m; !refused && k < 4 && (m = MISSED.exec(t)); k++) { // one sentence; a question brings its answer with it
-    const from = m.index + 1, end = (i) => { const n = sentenceEnd(t.slice(i)); return n < 0 ? t.length : i + endOf(t.slice(i), n); }; let to = end(from); if (/\?["”]?$/.test(t.slice(from, to)) && to < t.length) to = end(to + 1);
-    unused = `${unused} ${t.slice(from, to).replace(/^(Not used: [^:]*): .*$/, '$1.')}`.trim(); t = `${t.slice(0, m.index)} ${t.slice(to)}`.replace(/\s+/g, ' ').trim();
+  let warn = false; const problem = () => warn || (outcome ? outcome === 'refused' || outcome === 'failed' || /^✕/.test(t) : PROBLEM_RE.test(t)), refused = nothing || outcome === 'refused';
+  if (!refused && wrong && t.includes(wrong)) { t = t.replace(wrong, ' ').replace(/\s+/g, ' ').trim(); unused = wrong.replace(/ Undo, or ask for less\.$/, ''); warn = true; }
+  if (!refused && outcome !== 'answer') for (let from = 0, k = 0; k < 4;) { // one sentence after another, the first stays where it is; a question brings its answer with it
+    const end = (i) => { const n = sentenceEnd(t.slice(i)); return n < 0 ? t.length : i + endOf(t.slice(i), n); }, at = from ? from : end(0) + 1; if (at >= t.length) break;
+    let to = end(at); const s = t.slice(at, to), bad = WRONG.test(s); if (!bad && !MISSED.test(s)) { from = to + 1; continue; }
+    if (/\?["”]?$/.test(s) && to < t.length) to = end(to + 1); k++; warn = warn || bad && !!outcome;
+    unused = `${unused} ${t.slice(at, to).replace(/^(Not used: [^:]*): .*$/, '$1.')}`.trim(); t = `${t.slice(0, at)}${t.slice(to)}`.replace(/\s+/g, ' ').trim(); from = at;
   }
   const cut = sentenceEnd(t), endAt = (i) => endOf(t, i);
   let at = cut >= 0 ? endAt(cut) : t.length;
@@ -48,7 +54,7 @@ export function splitReply(text, max = 260, outcome = '') {
     const w = summary.slice(0, max - 1).replace(/\s+\S*$/, '');
     rest = (summary.slice(w.length).trim() + ' ' + rest).trim(); summary = w + '…';
   }
-  return { summary, rest, note, problem, unused, refused };
+  return { summary, rest, note, problem: problem(), unused, refused, warn };
 }
 
 export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, more }) {
@@ -191,7 +197,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     box.dataset.head = text && opts && opts.head ? '1' : '';
     box.dataset.passive = text && opts && opts.passive ? '1' : ''; box.dataset.slim = text && !box.dataset.passive ? '1' : ''; box.dataset.sheet = ''; // a hint (first screen, a template loaded): one slim line above the bar, src/hint-row.js
     if (!text) { box.dispatchEvent(new CustomEvent('replyshown')); return; }
-    const { summary, rest, note, problem, unused, refused } = splitReply(text, 260, (opts && opts.outcome) || '');
+    const { summary, rest, note, problem, unused, refused, warn } = splitReply(text, 260, (opts && opts.outcome) || '', (opts && opts.wrong) || '');
     box.dataset.problem = problem ? '1' : ''; box.dataset.tell = problem && refused ? '1' : '';
     const live = document.getElementById('reply-live'); if (live) live.textContent = [summary, unused, problem && note].filter(Boolean).join(' '); // the card itself holds buttons, so a screen reader hears its sentence from here
     const codes = [], acts = [];
@@ -210,7 +216,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     // a reply about an edit with no next steps of its own: honest ones (heat again, point at a part, make smaller)
     if (!problem && !hasStrip && !isUndone && after && acts.some((a) => (a.matches && a.matches('.lnk')) || (a.querySelector && a.querySelector('.lnk')))) { const st = after({ text }); if (st) acts.push(st); }
     // a reply that says something failed must not be a dead end: it keeps a next step even though the NEXT row was dropped
-    if (problem && !isUndone && !hasStrip && !(opts && opts.own)) {
+    if (problem && !warn && !isUndone && !hasStrip && !(opts && opts.own)) {
       acts.push(chip('Rephrase', 'Rephrase in the prompt', () => { const a = $('#ask'); if (a) { const pb = $('#promptbar'); if (pb) pb.classList.add('open'); a.focus(); } }, { 'data-act': 'retry' }));
       if (pickPart) acts.push(chip('Point', 'Tap a part, then say what', () => pickPart(), { 'data-act': 'point' }));
     }
@@ -288,6 +294,14 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     if (box.dataset.problem !== '1') { box.dataset.yield = ''; if (box.classList.contains('mini')) { box.classList.remove('mini'); arm(timing.compactMs); } } // the measured sentence is news: it shows again and takes the row back from the selection bar
     return true;
   }
+  /** What the finished design does not do as asked, on its own line of the reply `forRid`, which then stays open. */
+  function miss(text, forRid) {
+    if (!text || box.hidden || (forRid != null && String(forRid) !== box.dataset.rid)) return false;
+    let m = box.querySelector('.rc-miss'); if (!m) { m = h('div', { class: 'rc-miss' }); box.insertBefore(m, box.querySelector('.rc-body')); }
+    if (!m.textContent.includes(text)) m.textContent = `${m.textContent} ${text}`.trim(); box.dataset.problem = '1'; box.classList.remove('mini'); clearTimeout(timer);
+    const live = document.getElementById('reply-live'); if (live) live.textContent = `${(box.querySelector('.txt span') || {}).textContent || ''} ${m.textContent}`.trim();
+    return true;
+  }
   /** One more chip on the reply's next-step row (a lever the reply just named), for the reply `forRid`. */
   function addChip(label, tip, fn, extra, forRid, first) {
     if (box.hidden || (forRid != null && String(forRid) !== box.dataset.rid)) return null;
@@ -301,5 +315,5 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
   }
   /** A newer selection takes the reply's place (the selection bar and the reply share one row): the reply settles and yields the row until a new reply or its measured sentence. Its own timer only settles it; it keeps the row. */
   function settle() { if (box.hidden || box.dataset.passive === '1') return; box.dataset.yield = '1'; clearTimeout(timer); closeSheet(); box.classList.remove('open'); box.classList.add('mini'); const d = box.querySelector('.rc-det'); if (d) d.setAttribute('aria-expanded', 'false'); }
-  return { show, note, addBody, settle, openDetails, headline, addChip, id: () => rid, paintStrip, setDelays(c) { timing.compactMs = c; }, gate, queue };
+  return { show, note, miss, addBody, settle, openDetails, headline, addChip, id: () => rid, paintStrip, setDelays(c) { timing.compactMs = c; }, gate, queue };
 }

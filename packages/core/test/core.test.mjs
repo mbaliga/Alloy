@@ -9,6 +9,7 @@ import { emptyProject, wizardProject, applyOps, migrate, DOC_VERSION, TYPES } fr
 import { apiCompatible, MANIFEST_SCHEMA, validateSchema } from '../src/ext/manifest.js';
 import { b64ToBytes, bytesToB64 } from '../src/b64.js';
 import { fitsPrintVolume } from '../src/checks.js';
+import { bedRows } from '../src/bed.js';
 import { bedSize } from '../src/tokens.js';
 
 test('expressions read parameters and refuse nonsense', () => {
@@ -35,4 +36,11 @@ test('the extension manifest check and base64 helpers work from the package', ()
   const b = new Uint8Array([0, 1, 2, 250, 255]); assert.deepEqual([...b64ToBytes(bytesToB64(b))], [...b]);
   const [x, y, z] = bedSize(); assert.equal(fitsPrintVolume({ min: [-x / 2 + 1, -y / 2 + 1, 0], max: [x / 2 - 1, y / 2 - 1, z - 1] }, [x, y, z]), true);
   assert.equal(fitsPrintVolume({ min: [0, 0, 0], max: [x, 1, 1] }, [x, y, z]), false, 'the plate is centred');
+});
+
+test('too big for the printer and not standing on the bed are two rows, and the second is there only when it is needed', () => {
+  const pv = [180, 180, 180], box = (name, min, max) => ({ name, bbox: { min, max } }), rows = (...b) => bedRows(b, pv).map((r) => [r.id, r.pass]);
+  assert.deepEqual(rows(box('Body', [-30, -20, 0], [30, 20, 20])), [['print_volume', true]]); assert.deepEqual(rows(box('Body', [-30, -20, -10], [30, 20, 10])), [['print_volume', true], ['on_bed', false]], 'drawn round the origin');
+  assert.deepEqual(rows(box('Body', [-100, 0, -5], [100, 1, 1])), [['print_volume', false]]); const [fits, bed] = bedRows([box('A', [-10, -10, -3], [10, 10, 17]), box('B', [150, -10, 0], [170, 10, 20])], pv);
+  assert.equal(fits.detail, 'every body fits'); assert.equal(bed.label, 'Stands on the bed'); assert.match(bed.detail, /^A fits but sits below the bed \(lowest z -3 mm\): Drop to bed; B fits but sits off the plate: Drop to bed$/);
 });

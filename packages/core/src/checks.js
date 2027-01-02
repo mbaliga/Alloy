@@ -15,7 +15,7 @@
 // finds thin walls and thin bosses but can miss a feature smaller than the sampling density. It is deterministic.
 
 import { shownRow } from './plain.js';
-import { bedDetail, bedState } from './bed.js';
+import { bedRows, bedState } from './bed.js';
 import { organicRows } from './organic-checks.js'; // ORGANIC
 import { bedSize } from './tokens.js';
 import { closedRow, MIN_WALL } from './box-lid.js';
@@ -28,9 +28,7 @@ export const DEFAULTS = { minWall: MIN_WALL, interferenceTol: 0.05, maxWallSampl
 
 const r2 = (v) => Math.round(v * 100) / 100;
 
-export function fitsPrintVolume(bb, pv) {
-  return bb.min[0] >= -pv[0] / 2 - 1e-3 && bb.max[0] <= pv[0] / 2 + 1e-3 && bb.min[1] >= -pv[1] / 2 - 1e-3 && bb.max[1] <= pv[1] / 2 + 1e-3 && bb.min[2] >= -1e-3 && bb.max[2] <= pv[2] + 1e-3;
-}
+export const fitsPrintVolume = (bb, pv) => bedState(bb, pv) === 'ok';
 
 const overlap = (a, b) => [0, 1, 2].every((i) => a.min[i] < b.max[i] - 1e-6 && b.min[i] < a.max[i] - 1e-6);
 
@@ -166,9 +164,7 @@ export function runChecks(project, result, opts = {}) {
 
   // 5. print volume
   const pv = project.settings?.printVolume || bedSize();
-  const off = bodies.filter((b) => !fitsPrintVolume(b.bbox, pv)).map((b) => ({ body: b.name, size_mm: b.bbox.max.map((v, i) => r2(v - b.bbox.min[i])), min: b.bbox.min.map(r2), max: b.bbox.max.map(r2) }));
-  add({ id: 'print_volume', label: `Fits the ${pv.join('×')} mm print volume`, pass: off.length === 0,
-    detail: off.length ? off.map((x) => bedDetail(x.body, { min: x.min, max: x.max }, pv)).join('; ') : 'every body fits', items: off.map((x) => ({ ...x, bed: bedState({ min: x.min, max: x.max }, pv) })) }); // "too big" only when it is (src/bed.js)
+  for (const row of bedRows(bodies, pv)) add(row); // too big, or under or beside the plate (src/bed.js)
 
   for (const c of organicRows(project, result, o)) if (!skip.has(c.id)) checks.push(c); // ORGANIC: advisory estimates, never gate the verdict
 

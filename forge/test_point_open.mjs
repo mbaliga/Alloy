@@ -67,7 +67,7 @@ test('"add a screw boss here" adds a boss, "add a screw hole here" a hole; round
   assert.equal(planFocus('add a screw boss here', f, P, ctxOf()).ops[0].feature.type, 'standoff');
   assert.equal(planFocus('add a mounting hole here', f, P, ctxOf()).ops[0].feature.type, 'hole');
   assert.equal(planFocus('add a screw hole here', f, P, ctxOf()).ops[0].feature.type, 'hole');
-  const rc = planFocus('round this corner', f, P, ctxOf()); assert.ok(!rc.ops.length && /no "round one corner" op/.test(rc.say));
+  const rc = planFocus('round this corner', f, P, ctxOf()); assert.ok(!rc.ops.length && /one corner is not rounded by itself/.test(rc.say));
   assert.match(planFocus('add a heatsink here', f, P, ctxOf()).say, /heatsink is a part/);
   const tx = planFocus('add text here', f, P, ctxOf()); assert.equal(tx.ops[0].feature.name, 'Label here'); assert.equal(tx.ops[0].feature.op, 'cut'); assert.match(tx.say, /cannot engrave/);
 });

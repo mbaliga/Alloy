@@ -51,6 +51,10 @@ test('a passed check is the theme\'s success ink, readable on the glass in both 
   assert.ok(ratio(rgb(dark[1]), rgb(pal('glass-base'))) >= 4.5); assert.ok(ratio(rgb(light[1]), rgb(pal('pop-light'))) >= 4.5, light[1]);
   assert.match(page, /\.okv\{color:var\(--v-ok\)\}\.crow\.pass>\.ico\{color:var\(--v-ok\)\}/); assert.doesNotMatch(fs.readFileSync('src/pcb-ui.js', 'utf8'), /style: `color:/);
 });
+test('a chip that is hidden stays hidden under a finger, and the tip of a menu row stands in its circle', () => { // "Filter: ×" stood above the parts with nothing filtered
+  const shown = rules.filter(({ sel, body }) => /\.chip:not\(#_\)/.test(sel) && /display:(?!none)/.test(body)); assert.ok(shown.length); for (const r of shown) for (const s of r.sel.split(',')) if (/\.(?:chip|lnk):not\(#_\)/.test(s)) assert.match(s, /:not\(\[hidden\]\)/, `${r.f} ${s}`);
+  const tip = rules.find((r) => r.sel === '.toolpop .mtip::before'), own = rules.find((r) => r.sel === '.toolpop .mtip'); assert.match(tip.body, /border:1px solid/); assert.match(tip.body, /border-radius:50%/); assert.match(own.body, /font-size:0/);
+});
 test('a switch is a disc whose dot grows into a pill, 44 px to touch', () => {
   assert.match(page, /\.dtog\{width:44px;min-width:44px;height:var\(--field-h\)/); assert.match(page, /@media\(pointer:coarse\)\{:root\{--field-h:44px\}\}/); assert.match(page, /\.dtog \.disc\{width:28px;height:28px;border-radius:50%;background:var\(--off-grey\)/); assert.match(page, /\.dtog\.on \.disc\{background:var\(--acc\)\}/); assert.match(page, /\.dtog\.on \.pill\{width:16px/);
 });

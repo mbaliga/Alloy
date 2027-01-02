@@ -447,6 +447,12 @@ export function wrapSentence(P, env) {
   return `Wrapped ${kept} part${kept === 1 ? '' : 's'}${stick}; ${env ? sz(env) + ' mm' : 'size not measured'}${info.old_case_mm ? ` against the old case ${sz(info.old_case_mm)}` : ''}; say ${hint} to change`;
 }
 
+/** The same in a few words, for the card: "Wrapped 10 parts. Every port is reachable." deep: a connector sits too far in for a plug, so nothing is said of the ports. */
+export function wrapHeadline(P, { deep = false } = {}) {
+  const long = wrapSentence(P, null); if (!long) return null; const n = /^Wrapped \d+ parts?/.exec(long)[0], out = /^Wrapped \d+ parts?, ([^;]{1,60}? sticks? out)[;,]/.exec(long), open = ((P.pcb && P.pcb.components) || []).some((c) => c.opening);
+  const say = out ? `${out[1][0].toUpperCase()}${out[1].slice(1)}.` : ''; return `${n}.${say ? ` ${say}` : ''}${open && !deep ? ' Every port is reachable.' : ''}`;
+}
+
 /**
  * The tips an Inside part keeps inside the outer face (assembly-design.js), for DETAILS: how far in and why. "Inside the outer face: the pogo pin tips
  * 1.6 mm in (the magnet reaches as far); the openings stay open." When the holder ends short of the tip (a connector that overhangs the board edge),

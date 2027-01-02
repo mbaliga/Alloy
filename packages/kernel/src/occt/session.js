@@ -21,7 +21,7 @@ import { generateSnap } from '../../../core/templates/pcb-enclosure/snapfit.js';
 import { generateSlide } from '../../../core/templates/pcb-enclosure/slide.js'; // E4: sliding lid
 import { snapStrainOf } from '../../../core/src/analysis/materials.js';
 import { enclosureScorecard, scorecardToChecks } from './checks.js';
-import { bedDetail, bedState } from '../../../core/src/bed.js';
+import { bedRows } from '../../../core/src/bed.js';
 import { advises } from '../../../core/src/labels.js';
 import { reachLimit, ownDepths, heldBack } from '../../../core/src/connector-depth.js';
 import { closedRow } from '../../../core/src/box-lid.js';
@@ -520,9 +520,7 @@ export function createSession(k, { log = () => {} } = {}) {
       const shut = closedRow(P, { bodies: list(rec.bodies), refs: list(rec.refs), overlap: (a, b, mv) => vol(a, mv, b), inBox: (a, q, mv) => { const c = k.box(...q); try { return vol(a, mv, c); } finally { k.dispose(c); } } }, opts.interferenceTol ?? 0.05); // a lid drawn above its box, shut
       if (shut) add(shut);
       const pv = P.settings?.printVolume || bedSize();
-      const off = [];
-      for (const [bn, bs] of rec.bodies) { const b = k.bounds(bs); const ok = b.min[0] >= -pv[0] / 2 - 1e-3 && b.max[0] <= pv[0] / 2 + 1e-3 && b.min[1] >= -pv[1] / 2 - 1e-3 && b.max[1] <= pv[1] / 2 + 1e-3 && b.min[2] >= -1e-3 && b.max[2] <= pv[2] + 1e-3; if (!ok) off.push({ body: bn, min: b.min.map(r2), max: b.max.map(r2) }); }
-      add({ id: 'print_volume', label: `Fits the ${pv.join('×')} mm print volume`, pass: off.length === 0, detail: off.length ? off.map((x) => bedDetail(x.body, x, pv)).join('; ') : 'every body fits', items: off.map((x) => ({ ...x, bed: bedState(x, pv) })) }); // too big, below the bed or off the plate, said as such (src/bed.js)
+      for (const row of bedRows([...rec.bodies].map(([name, shape]) => ({ name, bbox: k.bounds(shape) })), pv)) add(row); // too big, or under or beside the plate (src/bed.js)
       metrics.kernel = 'occt';
       meaningRows(k, rec).forEach((c, i) => add({ id: 'meaning_' + (i + 1), label: c.check, pass: c.pass, detail: c.detail })); // E7: labels on a body with no enclosure
     }

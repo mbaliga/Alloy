@@ -36,5 +36,5 @@ export function planRoles(text, project) {
     if (p.i != null) byPart(); else if (/fits \d+ families/.test(e.message)) return { ops: [], run: null, understood: true, say: `Nothing changed: "${phrase}" fits more than one family: ${fams.slice(0, 5).join(', ')}. Name one of them.${tail}` }; else if (p.many) return ask(p.many); else return null; // not a family and not a part: the other rules may read it
   }
   const hasEnc = (project.features || []).some((f) => f.type === 'enclosure');
-  return { ops: hasEnc ? [op, { op: 'design_enclosure', asset: id }] : [op], run: null, understood: true, say: `${what}: ${ROLE_LABEL[role]}.${hasEnc ? ' Wrapped again around the new roles.' : ' Say "slimmer body" or "organic shape" to wrap.'}${tail}` };
+  return { ops: hasEnc ? [op, { op: 'design_enclosure', asset: id }] : [op], run: null, understood: true, say: `${what}: ${ROLE_LABEL[role]}.${hasEnc ? ' Wrapped again around the new roles.' : ' To wrap the board, say "design an enclosure".'}${tail}` };
 }

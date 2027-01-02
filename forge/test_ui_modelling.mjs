@@ -28,7 +28,7 @@ page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.
 await page.goto(url + 'index.html?start=box'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
 await page.evaluate(() => { window.__af.commit({ ...window.__af.S.project, features: [], bodies: {} }); });
 const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-const built = () => page.waitForFunction(() => window.__af.S.result && !window.__af.buildGate.isBuilding(), null, { timeout: 120000 });
+const built = () => page.waitForFunction(() => !window.__af.S.busy && window.__af.S.result && !window.__af.buildGate.isBuilding(), null, { timeout: 120000 });
 const shot = async (n) => { if (shots) await page.screenshot({ path: path.join(shots, n + '.png') }); };
 
 // ── the three creation menus: Draw holds the sketch and primitives, Modify the operations on a selection, Feature the things added to a surface

@@ -3,7 +3,8 @@
 import { stepMark, undoLink } from './undo-link.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { advises } from '../../packages/core/src/labels.js';
-import { planFocus, plainLabel } from './local-focus.js';
+import { planFocus, plainLabel, plainPartName } from './local-focus.js';
+import { frameOfProject } from './read-words.js';
 import { kernelNote } from '../../packages/core/src/offline-msg.js';
 
 /** The failing rows of the exact scorecard, or null when it cannot run (mesh kernel, or the check threw). */
@@ -43,17 +44,37 @@ export async function afterEdit(env, { was, rows = null, ops = [] }) {
 /** The rows an edit broke, in one sentence, or '' when it broke none (rows that failed before it are not its doing). */
 export function brokenBy(before, after) {
   const was = new Set((before || []).map((x) => x.key)), fresh = (after || []).filter((x) => !was.has(x.key));
-  return fresh.length ? `Fit check: ${fresh.map((x) => x.text).join('; ')}. Undo, or ask for less.` : '';
+  const more = fresh.length - 2, say = fresh.slice(0, more > 1 ? 2 : 3).map((x) => x.text).join('; '); // the rest is on the Check panel
+  return fresh.length ? `Fit check: ${say}${more > 1 ? `; and ${more} more under Check` : ''}. Undo, or ask for less.` : '';
 }
 /** The ops that change the shape of a case without designing it again: no design guard runs after them, so the fit is checked and a broken row is said. */
-const RESHAPES = new Set(['set_enclosure_stations', 'add_feature', 'update_feature', 'retype_feature', 'apply_template', 'keep_from', 'set_port', 'set_part_clearance', 'set_part_type', 'add_button', 'add_light_pipe', 'add_text', 'set_param']);
+const RESHAPES = new Set(['set_enclosure_stations', 'add_feature', 'update_feature', 'retype_feature', 'apply_template', 'keep_from', 'set_port', 'set_part_clearance', 'set_part_type', 'add_button', 'add_light_pipe', 'add_text', 'set_param', 'set_body_material']);
 export const reshapes = (P, ops) => ((P && P.features) || []).some((f) => f.type === 'enclosure' && !f.suppressed) && !(ops || []).some((o) => o.op === 'design_enclosure') && (ops || []).some((o) => RESHAPES.has(o.op));
+/** Would a request be done if the right thing were pointed at? Tried on the middle of each body's top and on the parts that have an opening. */
+export function pointedWould(text, P, bodies = []) {
+  if (!/\b(?:this|these|that|those|here|it)\b/i.test(text)) return false;
+  const up = frameOfProject(P) === 'case' ? 1 : 2, normal = [0, 1, 2].map((k) => (k === up ? 1 : 0)), asset = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'), open = ((P.pcb || {}).components || []).find((c) => c.opening && c.source === asset);
+  const at = bodies.filter((b) => b.bbox && !b.ghost).slice(0, 3).map((b) => ({ kind: 'point', body: b.name, face: `+${'xyz'[up]}`, normal, point: [0, 1, 2].map((k) => (k === up ? b.bbox.max[k] : (b.bbox.min[k] + b.bbox.max[k]) / 2)) })), on = [...at, ...(open ? [{ kind: 'part', asset, i: open.part, name: open.name }] : [])];
+  return on.some((f) => { try { const r = planFocus(text, f, P, { bodies }); return r.handled && r.ops.length > 0; } catch (_) { return false; } });
+}
+/** "Pointing at Base, front face: Nothing changed. Rules ..." -> the reason first, and what it is about at the end: the card shows as much as it holds. */
+export function reasonFirst(text, who) {
+  const t = String(text || ''), m = /^(?:Pointing at (?:(?!: ).)+: )?(?:[Nn]othing changed(?: yet)?|[Nn]othing was changed)[.:]\s*(?=\S)/.exec(t); if (!m) return t;
+  const why = t.slice(m[0].length); return `Nothing changed. ${why[0].toUpperCase()}${why.slice(1)}${who && !why.includes(who) ? ` (About: ${who}.)` : ''}`;
+}
 /** One failing row in plain words. */
 export function plainRow(c) {
   const m = /^no interference: (.+)$/.exec(c.label || '');
-  if (m) return `this would cut into ${m[1]} (${c.detail})`;
+  if (m) return `this would cut into ${/^(?:board|pcb)$/i.test(m[1]) ? 'the board' : plainPartName(m[1])}${/([\d.]+) mm³/.test(c.detail) ? ` by ${/([\d.]+) mm³/.exec(c.detail)[1]} mm³` : ''}`;
   const w = /^wall around (.+?) >= /.exec(c.label || '');
-  if (w) return `the wall around ${w[1]} would be too thin (${c.detail})`;
+  if (w) return `the wall around ${plainPartName(w[1])} would be too thin (${c.detail})`;
+  const d = String(c.detail || ''), l = c.label || '', names = (list) => { const n = list.map(plainPartName); return n.length > 3 ? `${n.slice(0, 2).join(', ')} and ${n.length - 2} more` : n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n.at(-1)}` : n[0]; };
+  if (/^every part that sticks out has an opening/.test(l)) { const shut = [...(/closed: (.*?)(?:; inside the outer face|; rear|$)/.exec(d) || ['', ''])[1].matchAll(/([^;(]+?) \([^)]*\)/g)].map((q) => q[1].trim()); if (shut.length) return `plastic closes the opening for ${names(shut)}`; }
+  if (/^connectors close enough to the outside/.test(l)) { const q = [...d.matchAll(/(?:^|; |, and |\. )([\w .()-]+?) is ([\d.]+) mm inside the outer face/g)]; if (q.length) return q.map((x) => `${plainPartName(x[1])} sits ${x[2]} mm inside the case, too deep to plug in`).join('; '); }
+  if (/^rear insertion path/.test(l)) return 'the board no longer goes in from the rear';
+  if (/^every kept part is inside/i.test(l)) return 'part of the board is outside the case';
+  if (/^every body is one solid/i.test(l)) return 'a loose piece of plastic is left over';
+  if (/^snap strain/.test(l)) return `the snaps bend further than the plastic takes (${d.replace(/,? ?\(?(?:an estimate)?[^()]*1\.5·t·y\/L²\)?/, '').split(/[;(]/)[0].trim()})`;
   return `${c.label}: ${c.detail}`;
 }
 
@@ -78,7 +99,7 @@ export async function runFocusPrompt(env, prompt) {
       if (c.focus && env.setFocus) env.setFocus(c.focus); // "which one?": the answer is the new focus
       env.send(c.text);
     } }, c.label)));
-    say(used(plan.say), chips || undefined); blip(200, 0.08);
+    const asked = !!plan.answer, bare = asked ? plan.say : reasonFirst(plan.say, who); say(asked ? used(plan.say) : bare, chips || undefined, { outcome: asked || plan.run ? 'answer' : 'refused', own: !!chips }); blip(200, 0.08);
     if (chips && env.collapse) env.collapse(); // the reply card hides its chips while the prompt panel is open: fold the panel so the answers can be tapped
     if (plan.run && env.runAnalysis) await env.runAnalysis(plan.run);
     return 'said';
@@ -91,14 +112,14 @@ export async function runFocusPrompt(env, prompt) {
     try { r = applyOps(S.project, plan.ops, { actor: 'user' }); } catch (e) { say('✕ ' + String(e.message || e)); blip(150, 0.15); return 'said'; }
     if (!r.log.length) { say('Nothing changed: ' + 'what you asked for is already how it is.'); return 'said'; }
     commit(r.project); blip(980); const step = stepMark(S);
-    const note = (extra) => say(used(plan.say) + (plan.warn ? ' ' + plan.warn : '') + (extra ? ' ' + extra : ''), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink({ h, S, undo, say }, step)));
+    const note = (extra, wrong = '') => say(used(plan.say) + (plan.warn ? ' ' + plan.warn : '') + (extra ? ' ' + extra : ''), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink({ h, S, undo, say }, step)), ...(wrong ? [{ outcome: 'done', wrong }] : []));
     note('Checking the fit…');
     const after = await failingRows(env, true), un = kernelNote(S) || notBuilt(was, S, plan.ops);
     if (un) { say('✕ ' + used(un), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink({ h, S, undo, say }, step))); blip(150, 0.15); return 'applied'; }
     if (after == null) note('(The exact fit check needs exact curves.)');
     else {
       const broke = brokenBy(before, after);
-      if (broke) note(broke);
+      if (broke) note(broke, broke);
       else if (after.length) note(`Fit check: still failing from before this change: ${after.map((x) => x.text).join('; ')}.`);
       else note('Fit check passes.');
     }

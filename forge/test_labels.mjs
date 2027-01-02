@@ -29,6 +29,7 @@ test('check rules read as sentences', () => {
 test('check outcome lines carry no ids', () => {
   assert.equal(detailLabel('max_component_temp 60.1 °C <= 85 °C · estimate'), 'Hottest part 60.1 °C ≤ 85 °C · estimate');
   assert.equal(detailLabel('not run yet (Analyze > Run)'), 'not run yet (Analyze > Run)');
+  assert.equal(detailLabel('closed: MINI_HDMI (+z, 9.06 mm³ of body between its tip and the outside)'), 'closed: MINI_HDMI (9.06 mm³ of plastic in front of it)');
   assert.equal(detailLabel('the result has no metric "foo_bar"'), 'the result has no metric "Foo bar"');
 });
 

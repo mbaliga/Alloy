@@ -266,7 +266,7 @@ body.kbusy #kstate{color:var(--acc)}
 .toolpop{max-height:70vh;overflow-y:auto;min-width:230px;padding:6px 6px 8px}
 .toolpop .mi{min-height:34px}.toolpop .mrow{display:flex;flex-wrap:wrap;align-items:center}.toolpop .mrow>.mi{flex:1;min-width:0}.toolpop .mic{display:inline-flex;color:var(--acc)}.toolpop .mtx{flex:1;text-align:left}
 .toolpop .mwhy{font-family:var(--mono);font-size:var(--t-1);letter-spacing:.04em;color:var(--quiet)}.toolpop .mi:disabled{opacity:.5;cursor:not-allowed}.toolpop .mi:disabled .mic{color:var(--quiet)}
-.toolpop .mtip{width:28px;height:28px;border-radius:50%;font-family:var(--mono);font-size:var(--t-2);color:var(--quiet);flex:none}.toolpop .mtip:hover,.toolpop .mtip[aria-expanded=true]{color:var(--acc);background:var(--glass2)}
+.toolpop .mtip{width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:0;color:var(--quiet);flex:none}.toolpop .mtip::before{content:"i";width:15px;height:15px;box-sizing:border-box;border:1px solid currentColor;border-radius:50%;font:italic var(--t-1)/13px serif;text-align:center}.toolpop .mtip:hover,.toolpop .mtip[aria-expanded=true]{color:var(--acc);background:var(--glass2)}
 .toolpop .mdesc{flex:1 0 100%;padding:0 10px 6px 38px;font-size:var(--t-3);color:var(--dim);line-height:1.35}.toolpop .mdesc[hidden]{display:none}
 @media(pointer:coarse){.toolpop .mtip{width:44px;height:44px}}
 .toolpop .mrow{flex-direction:row;align-items:center;gap:0;padding:0}.toolpop .mrow>.mi{padding-right:4px}.toolpop .mrow+.mrow{margin-top:2px} /* the i sits at the row end on every width (the Models list .mrow stacks under 520px and must not reach here) */
@@ -508,7 +508,7 @@ dialog{background:var(--pal-head-dark);color:var(--ink);border:0;box-shadow:0 20
 dialog::backdrop{background:rgba(var(--pal-edge-dark-rgb),.5);backdrop-filter:blur(3px)}body.light dialog::backdrop{background:rgba(var(--pal-steel-2-rgb),.34)}
 dialog h2{margin:0 0 14px;font-size:var(--t-6);line-height:1.25;font-weight:600;color:var(--ink)}
 .wlead{margin:0 0 12px;font-size:var(--t-4);color:var(--dim)}
-.wgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px}
+.wgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px}#wouter{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#wouter input{width:100%;box-sizing:border-box}#wresult{margin:8px 0}
 .wgrid label,.sg label{display:flex;flex-direction:column;gap:3px}
 .wgrid span,.sg span.l,.sg label.l{font-family:var(--mono);font-size:var(--t-1);color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
 .sub{margin:16px 0 6px;font-family:var(--mono);font-size:var(--t-2);text-transform:uppercase;letter-spacing:.1em;color:var(--dim);display:flex;align-items:center}

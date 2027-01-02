@@ -8,9 +8,11 @@ import Module from 'manifold-3d/manifold.js';
 import { createAsk, outcomeOf } from './src/ask.js';
 import { localPlan } from './src/local-prompt.js';
 import { splitReply } from './src/reply-card.js';
+import { plainRow, pointedWould } from './src/focus-run.js';
 import { plainReply } from './src/plain-reply.js';
 import { starterProject } from './src/starter.js';
-import { applyOps, emptyProject, wizardProject } from '../packages/core/src/model.js';
+import { applyOps, defaultFeature, emptyProject, wizardProject } from '../packages/core/src/model.js';
+import { wrapHeadline } from '../packages/core/src/device.js';
 import { build } from '../packages/kernel/src/kernel.js';
 import { runChecks } from '../packages/core/src/checks.js';
 import { createToolRegistry } from './src/tools/registry.js';
@@ -28,7 +30,7 @@ function page(project, { cfg = RULES, net = () => { throw new TypeError('Failed 
     rebuildDone: async () => { const P = S.project; if (P.settings.kernel === 'occt' || P.features.some((f) => f.type === 'enclosure')) { const b = await K.build(P); S.result = { ...b, check: async () => K.check(b.id) }; } else { const r = build(P, wasm); S.result = { ...r, kernel: 'manifold', checks: runChecks(P, r).checks }; } }, designGuard: async () => { log.guard++; await E.rebuildDone(); }, openAnalysis: async (k) => log.runs.push(k), nextStrip: () => el('div', { class: 'nextstrip' }),
     startPick() {}, usedBodies: () => (S.result || {}).bodies || [], modelAsAssembly: async () => {}, agentTools: () => createToolRegistry({ client: { build: (Q, o) => K.build(Q, o) }, getProject: () => S.project }), containmentVerdict: async () => null, showSheet() {}, pageOf: () => 'design', setIcon() {}, setTip() {}, sync: () => log.syncs++, selFeature: () => null, realRefs: () => [], axisOf: () => '+z', card: () => null, focus: () => null, noModel: () => S.cfg.provider === 'rules', forget: () => {}, frame: async () => {}, buildNow: (P) => build(P, wasm),
     ways: { pizero: () => log.ways.push('pizero'), upload: () => log.ways.push('upload'), box: () => log.ways.push('box') } };
-  const a = createAsk(E); return { ...a, E, S, ask, said, log, type: async (t) => { ask.value = t; await a.send(); return said.at(-1); }, last: () => said.at(-1), card: () => splitReply(said.at(-1).t, 260, (said.at(-1).o || {}).outcome) };
+  const a = createAsk(E); return { ...a, E, S, ask, said, log, type: async (t) => { ask.value = t; await a.send(); return said.at(-1); }, last: () => said.at(-1), card: () => splitReply(said.at(-1).t, 260, (said.at(-1).o || {}).outcome, (said.at(-1).o || {}).wrong) };
 }
 const PHRASES = ['design a pi zero enclosure', 'Design a Raspberry Pi Zero 2 W enclosure', 'Pi Zero 2 W case with vents', 'case for my pi zero'];
 
@@ -76,6 +78,29 @@ test('what is typed while the model works stays; a refusal stays; what was done 
 test('how a plan came out is known from the plan, not from its words', () => {
   const C = applyOps(starterProject(), [{ op: 'design_enclosure' }], { actor: 'user' }).project, of = (t, P = C) => outcomeOf(localPlan(t, P, { bodies: [] }), t);
   assert.deepEqual(['make it red', 'how big is it', 'do not move the ports', 'hide the lid', 'banana'].map((t) => of(t)), ['done', 'answer', 'answer', 'refused', 'refused']); assert.equal(of('add a 10 mm hole on the front', wizardProject({})), 'refused');
+});
+const caseNow = () => applyOps(starterProject(), [{ op: 'design_enclosure' }], { actor: 'user' }).project, built = async (P) => { const p = page(P); await p.E.rebuildDone(); return p; };
+test('what a change broke stands on the card, once, and the card is a problem', async () => {
+  for (const [t, head, why] of [['move the HDMI opening 2 mm left', /^Moved the opening/, /^Fit check: plastic closes the opening for Mini HDMI\.$/], ['mirror the case', /^Mirrored/, /^Fit check: this would cut into Camera connector/], ['make it 100 mm long', /^Done: the case is 100 mm long/, /^Fit check: Micro SD socket sits [\d.]+ mm inside the case, too deep to plug in\.$/]]) {
+    const p = await built(caseNow()); await p.type(t); const c = p.card(); assert.match(c.summary, head, t); assert.match(c.unused, why, t); assert.equal(c.warn, true, t); assert.equal(c.problem, true, t); assert.doesNotMatch(c.rest, /no AI model|too deep/, t); assert.match(c.note, /no AI model/, t);
+  }
+  const good = await built(caseNow()); await good.type('make it red'); assert.equal(good.card().problem, false); assert.equal(good.card().unused, '');
+  const low = await built(caseNow()); await low.type('snap fit case 10 mm high'); assert.match(low.card().unused, /^The case stays [\d.]+ mm high/, 'a wish that was not met is said on the card');
+  assert.equal(plainRow({ label: 'no interference: CAMERA_CONNECTOR', detail: '6.62 mm³ of the keep-out overlaps material' }), 'this would cut into Camera connector by 6.62 mm³');
+});
+test('another plastic for a snap-fit makes its snaps again, in the same step', async () => {
+  const p = await built(caseNow()); await p.type('make it snap fit'); await p.type('in ABS'); assert.match(p.card().summary, /^Done: Shell and Cap in ABS/); assert.match(p.card().rest, /The snaps were made again for it: [\d.]+ mm long, they were [\d.]+ mm/); const n = p.S.undo.length;
+  await p.type('use PLA'); assert.equal(p.S.undo.length, n + 1); assert.match(p.card().rest, /snaps were made again/); { const rows = (await p.S.result.check()).checks.filter((c) => /^snap strain/.test(c.label)); assert.ok(rows.length && rows.every((c) => c.pass), 'the hooks hold'); } assert.equal(p.card().problem, false);
+});
+test('"tap it first" is said only when tapping helps, and export, print and save are answered with their button', async () => {
+  const P = caseNow(), B = emptyProject(); B.features.push(defaultFeature('box', { body: 'Body', size: ['60', '40', '20'] })); const bodies = [{ name: 'Body', bbox: { min: [-30, -20, 0], max: [30, 20, 20] } }];
+  assert.equal(pointedWould('add a 5 mm hole here', B, bodies), true); for (const t of ['make it waterproof', 'export it as stl', 'what board is this', 'rotate it']) assert.equal(pointedWould(t, B, bodies), false, t);
+  for (const [t, chip] of [['export it as stl', 'Export'], ['print it', 'Export'], ['is it printable', null]]) { const p = await built(JSON.parse(JSON.stringify(P))); await p.type(t); assert.equal(p.last().o.outcome, 'answer', t); assert.doesNotMatch(p.last().t, /Tap a part|Tap it in the view/, t); if (chip) assert.ok(chips(p.last().x).map(text).includes(chip), t); }
+});
+test('the headline of a wrap is one short sentence, and never calls a port reachable that is not', () => {
+  const P = caseNow(), open = wrapHeadline(P), deep = wrapHeadline(P, { deep: true }); assert.match(open, /^Wrapped \d+ parts?\./); assert.match(open, /Every port is reachable\.$/); assert.doesNotMatch(deep, /reachable/); assert.ok(open.length < 90, open);
+  const m = fs.readFileSync(new URL('./src/main.js', import.meta.url), 'utf8'); assert.match(m, /replyCard\.headline\(L\(ws \? wrapHeadline\(/); assert.match(m, /if \(deep && replyCard\) replyCard\.miss\(deep, rid\)/); assert.match(m, /map\(plainRow\)/);
+  const ex = m.slice(m.indexOf('function loadExample()'), m.indexOf('// What a person gives the app to start from')); assert.match(ex, /else commit\(starterProject\(\)\)/, 'the built-in board is a step that Undo takes back');
 });
 test('the page gives every part that sending needs, and no chip writes over the box', () => {
   const a = fs.readFileSync(new URL('./src/ask.js', import.meta.url), 'utf8'), m = fs.readFileSync(new URL('./src/main.js', import.meta.url), 'utf8'), at = m.indexOf('createAsk({'), given = m.slice(at, m.indexOf('});', at));

@@ -193,6 +193,10 @@ for (const [T, vp, touch] of [['desktop', DESK, false], ['phone', PHONE, true]])
   assert.match(await page.textContent('#tmplm'), /Blank box and lid/); assert.match(await page.textContent('#tmplm'), /Raspberry Pi Zero 2 W enclosure/); assert.ok(await page.$('#tmplm [data-tmpl="pcb-enclosure"]'));
   await page.click('#tmplm [data-tmpl="box"]'); await page.waitForSelector('#wizard[open]');
   const wz = await page.textContent('#wizard'); assert.match(wz, /Blank box and lid/); assert.match(wz, /not designed around a board/, T + ': the wizard says what it is'); assert.ok(!/New enclosure/.test(wz));
+  // the outside size comes first, the result follows as it is typed, and the board, the walls and the lid are folded away
+  assert.deepEqual(await page.locator('#wouter label span').allTextContents(), ['Length', 'Width', 'Height']); const size = page.locator('#wouter input'), was0 = await size.first().inputValue();
+  assert.equal(await page.locator('#wizard details[open]').count(), 0, T + ': the rest is folded'); await size.first().fill('100'); assert.match(await page.textContent('#wresult'), /^100\D.* outside with the lid on, 96\D.* inside\.$/, T + ': the result is live');
+  await size.first().fill(was0); for (const s of await page.locator('#wizard summary').all()) await s.click();
   assert.ok((await page.locator('#wizard .wgrid input').count()) >= 15, T + ': the wizard keeps its fields'); assert.ok(await page.locator('#wizard .port').count() >= 1, T + ': and its wall cutouts');
   // a size that cannot make a box is refused in the dialog, with the reason
   { const pilot = page.locator('#wizard .wgrid label', { hasText: 'Screw pilot' }).locator('input'), was = await pilot.inputValue();

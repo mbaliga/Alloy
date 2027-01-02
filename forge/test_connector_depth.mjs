@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyOps } from '../packages/core/src/model.js';
+import { plainPartName } from '../packages/core/src/labels.js';
 import { CARD_LENGTH, CONNECTOR_DEPTH, connectorDepths, depthText, reachLimit } from '../packages/core/src/connector-depth.js';
 import { registerLibraries } from '../packages/core/src/part-types.js';
 import { starterProject } from './src/starter.js';
@@ -26,7 +27,7 @@ test('a case made wider or longer than its connectors reach is said in the reply
   const P = design();
   for (const [ask, names, mm, limit] of [['make the case 10 mm wider', ['MINI_HDMI', 'USB_DATA', 'USB_POWER'], 8.1, CONNECTOR_DEPTH], ['make the case 100 mm wide', ['MINI_HDMI', 'USB_DATA', 'USB_POWER'], 35, CONNECTOR_DEPTH], ['make the case 100 mm long', ['MICRO_SD_SOCKET'], 33.1, CARD_LENGTH]]) {
     const r = localPlan(ask, P), Q = run(P, r.ops), c = await row(Q);
-    for (const t of [r.say, c.detail]) { for (const n of names) assert.ok(t.includes(n), `${ask}: ${t}`); assert.match(t, new RegExp(`${mm} mm inside`), t); assert.match(t, new RegExp(`\\b${limit} mm`), t); }
+    for (const t of [r.say, c.detail]) { for (const n of names) assert.ok(t.includes(t === c.detail ? n : plainPartName(n)), `${ask}: ${t}`); assert.match(t, new RegExp(`${mm} mm inside`), t); assert.match(t, new RegExp(`\\b${limit} mm`), t); }
     assert.equal(c.pass, false); assert.equal(c.passed, false, 'the scorecard does not pass'); assert.match(r.say, /too deep to plug in/);
   }
   for (const ask of ['make it 5 mm taller', 'make the case 1 mm wider', 'make the walls 2 mm']) assert.doesNotMatch(localPlan(ask, P).say, /too deep/, ask);

@@ -7,6 +7,7 @@
 // A connector that the board itself holds back, or that a tapered nose covers, sits as deep in the case Forge makes by itself (ownDepths): nothing about that case was made
 // too large, so it is something to look at and not a failed check. Pure functions over the document, Node-testable.
 import { edgeConnectors } from './port-edges.js';
+import { plainPartName } from './labels.js';
 import { caseFaces } from './on-face.js';
 import { portOverride } from './part-overrides.js';
 import { kindOfPart } from './device.js';
@@ -60,6 +61,6 @@ export function depthText(before, after) {
   try {
     const was = new Map(connectorDepths(before).map((c) => [c.name, c])), now = connectorDepths(after).filter((c) => c.deep && !((was.get(c.name) || {}).deep && was.get(c.name).depth >= c.depth - 0.05)), own = now.length ? ownDepths(after) : null, by = new Map();
     for (const c of now) { const k = heldBack(own, c.name, c.depth) ? `check that your plug reaches (${c.why})` : `too deep to plug in: ${c.why}`; by.set(k, [...(by.get(k) || []), c]); }
-    return [...by].map(([why, cs]) => { const d = [...new Set(cs.map((c) => c.depth))].sort((p, q) => p - q), many = cs.length > 1; return `${list(cs.map((c) => c.name))} ${many ? 'are' : 'is'} now ${d.length > 1 ? `${d[0]} to ${d[d.length - 1]}` : d[0]} mm inside the case, ${why}.`; }).join(' ');
+    return [...by].map(([why, cs]) => { const d = [...new Set(cs.map((c) => c.depth))].sort((p, q) => p - q), many = cs.length > 1; return `${list(cs.map((c) => plainPartName(c.name)))} ${many ? 'are' : 'is'} now ${d.length > 1 ? `${d[0]} to ${d[d.length - 1]}` : d[0]} mm inside the case, ${why}.`; }).join(' ');
   } catch (_) { return ''; }
 }

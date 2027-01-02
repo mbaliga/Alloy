@@ -156,16 +156,17 @@ function wallRowsAgainst(d, appRows, sticks) {
 /** The phone sheet's icon tabs the script names ("icon tabs Layers, Params, Check;"). */
 const sheetTabsOf = (d) => d.match(/bottom sheet with icon tabs ([^;.(]+)[;.]/)[1].trim().split(/, | and /);
 /** The step 3 headline the script quotes, matched against the whole card line (nothing before or after it). */
+const wholeWrapOf = (d) => d.match(/DETAILS holds the whole sentence: "(Wrapped N parts[^"]+)"/)[1];
 const headlineOf = (d) => { const s3 = d.slice(d.indexOf('\n3. '), d.indexOf('\n4. ')); return s3.match(/"(Wrapped N parts[^"]+)"/)[1]; };
 const whole = (phrase, t) => new RegExp('^' + phraseRegex(phrase).source + '\\.?$', 'i').test(t);
 
 test('step 3 and step 7 words: the headline is the one sentence, DETAILS says the recess, the wall rows follow the script', () => {
-  const H = headlineOf(doc);
+  const H = headlineOf(doc), D = wholeWrapOf(doc), card = 'Wrapped 4 parts. Every port is reachable.'; assert.ok(whole(H, card)); assert.ok(!whole(H, card + ' Inside the outer face.'), 'a further sentence on the card is caught');
   // r19 Q9: a tip 1.9 mm in is not said to stick out; the card says it is reachable, how deep and why (the app's sentence on the generated file)
   const app = 'Wrapped 4 parts, the usb c receptacle with a very long manufacturer part name reachable through an opening, 1.9 mm below the surface (the board ends 2.6 mm short of the face); 45.2 x 13.0 x 31.6 mm against the old case 52.0 x 16.0 x 32.0; say organic or slimmer to change.';
-  assert.ok(whole(H, app));
-  assert.ok(!whole(H, app + ' Inside the outer face: the usb c receptacle 1.9 mm in (the board reaches as far); the opening stays open.'), 'a second sentence on the card is caught (dry run 0, step 3)');
-  assert.ok(phraseRegex('<part> reachable through an opening, <depth> mm below the surface (<why>)').test(app), 'the script quotes the recess wording the card uses');
+  assert.ok(whole(D, app));
+  assert.ok(!whole(D, app + ' Inside the outer face: the usb c receptacle 1.9 mm in (the board reaches as far); the opening stays open.'), 'a second sentence after it is caught (dry run 0, step 3)');
+  assert.ok(phraseRegex('<part> reachable through an opening, <depth> mm below the surface (<why>)').test(app), 'the script quotes the recess wording DETAILS uses');
   assert.match(doc, /"Inside the outer face: <part> <depth> mm in \(<why>\); the opening stays open\."/, 'the script quotes the DETAILS line');
   const rows = ['no interference: BOARD', 'wall around BOARD >= 2.0 mm', 'no interference: USB', 'no interference: NUT', 'wall around NUT >= 2.0 mm'];
   // CR-1 8a: a part that sticks out keeps its wall row, measured outside its opening, as the script says

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import Module from 'manifold-3d';
 import { build } from '../packages/kernel/src/kernel.js';
 import { wizardProject, WIZARD_DEFAULTS, applyOps } from '../packages/core/src/model.js';
-import { wizardProblems, closedMoves, needsNotch, asUsed } from '../packages/core/src/box-lid.js';
+import { wizardProblems, closedMoves, needsNotch, asUsed, outsideOf, fromOutside } from '../packages/core/src/box-lid.js';
 import { runChecks } from '../packages/core/src/checks.js';
 import { prepareInput } from '../packages/core/src/analysis/setup.js';
 import { verdictFor } from './src/analysis/verdict.js';
@@ -32,11 +32,20 @@ test('a lid that cannot close or a pilot as wide as its post fails the checks wh
 
 test('sizes that cannot work are refused with the reason and the size that would do; that size then works', () => {
   const says = (o, key, re) => { const l = wizardProblems(W(o)); assert.ok(l.some((p) => p.key === key && re.test(p.text)), `${JSON.stringify(o)}: ${JSON.stringify(l)}`); assert.throws(() => wizardProject(o)); };
-  says({ innerH: 7 }, 'innerH', /lip would press on the board\. Height above floor must be 8\.1 mm or more/); says({ screwD: 6 }, 'screwD', /as wide as the standoff.*8\.4 mm/); says({ screwD: 8 }, 'screwD', /no standoff is left/); says({ screwD: 5.5 }, 'screwD', /too thin round the screw/);
-  says({ ports: [{ ...USB_A, h: 9 }] }, 'port0', /taller than the box.*14\.6 mm/); says({ ports: [{ ...USB_A, h: 8 }] }, 'port0', /only 0\.4 mm of wall above it.*14\.8 mm/); says({ ports: [{ ...USB_A, along: 25 }] }, 'port0', /past the end of the front wall/); says({ ports: [{ ...USB_A, z: -7 }] }, 'port0', /cuts into the floor\. Lift it by 1\.4 mm/); says({ ports: [{ ...USB_A, w: NaN }] }, 'port0', /a width and a height/);
+  says({ innerH: 7 }, 'innerH', /lip would press on the board\. Make the box 12\.1 mm high or more, or the lip shorter\./); says({ screwD: 6 }, 'screwD', /as wide as the standoff.*8\.4 mm/); says({ screwD: 8 }, 'screwD', /no standoff is left/); says({ screwD: 5.5 }, 'screwD', /too thin round the screw/);
+  says({ ports: [{ ...USB_A, h: 9 }] }, 'port0', /taller than the box\. Make the box 18\.6 mm high or more/); says({ ports: [{ ...USB_A, h: 8 }] }, 'port0', /only 0\.4 mm of wall above it.*18\.8 mm high/); says({ ports: [{ ...USB_A, along: 25 }] }, 'port0', /past the end of the front wall/); says({ ports: [{ ...USB_A, z: -7 }] }, 'port0', /cuts into the floor\. Lift it by 1\.4 mm/); says({ ports: [{ ...USB_A, w: NaN }] }, 'port0', /a width and a height/);
   says({ wall: 0 }, 'wall', /above 0/); says({ clr: NaN }, 'clr', /needs a number/); says({ cornerR: 30 }, 'cornerR', /more than half/); says({ cornerR: 12 }, 'cornerR', /board's corners would hit.*4 mm or less/); says({ holeInset: 25 }, 'holeInset', /cross the middle/); says({ holeInset: 1 }, 'holeInset', /off the board's edge/);
-  assert.deepEqual(wizardProblems(W()), []); assert.match(wizardProblems(W({ innerH: 7 }), (v) => `${(v / 25.4).toFixed(2)} in`)[0].text, /0\.32 in/);
+  assert.deepEqual(wizardProblems(W()), []); assert.match(wizardProblems(W({ innerH: 7 }), (v) => `${(v / 25.4).toFixed(2)} in`)[0].text, /0\.48 in high/);
   for (const o of [{ innerH: 9.1, ports: [] }, { screwD: 6, standoffD: 8.4 }, { innerH: 14.6, ports: [{ ...USB_A, h: 9 }] }, { innerH: 14.8, ports: [{ ...USB_A, h: 8 }] }, { cornerR: 4 }, { lipH: 9, innerH: 20 }]) { const r = checks(wizardProject(o)); assert.ok(r.row('closed').pass && r.row('features').pass && r.row('min_wall').pass, `${JSON.stringify(o)}: ${r.row('closed').detail}`); }
+});
+
+test('the dialog asks for the outside first: a size outside sets what stands inside, and goes back to the same size', () => {
+  assert.deepEqual(outsideOf(W()), { length: 65.2, width: 45.2, height: 18 }); let w = W(); for (const [k, v] of [['length', 100], ['width', 60], ['height', 30]]) w = fromOutside(w, k, v);
+  assert.deepEqual(outsideOf(w), { length: 100, width: 60, height: 30 }); assert.deepEqual([w.pcbL, w.pcbW, w.innerH], [94.8, 54.8, 26]); assert.deepEqual(wizardProblems(w), []); assert.ok(checks(wizardProject(w)).row('closed').pass);
+  // a size that is typed digit by digit passes through small ones: the mount holes stay on the board, and come back to where they were asked for
+  const one = fromOutside(W(), 'length', 10, 3.5); assert.equal(one.holeInset, 1.9); assert.equal(fromOutside(one, 'length', 100, 3.5).holeInset, 3.5); assert.match(wizardProblems(fromOutside(W(), 'length', 1))[0].text, /^That leaves no room inside\. Make the box more than 5\.2 mm long\.$/);
+  assert.match(wizardProblems(fromOutside(W(), 'height', 3))[0].text, /more than 4 mm high/); assert.match(wizardProblems(fromOutside(W(), 'length', NaN))[0].text, /^Length needs a size above 0\.$/);
+  const m = fs.readFileSync('src/main.js', 'utf8'), at = (t) => m.indexOf(t, m.indexOf('function openWizard')); assert.ok(at("['length', 'Length'], ['width', 'Width'], ['height', 'Height']") > 0); assert.ok(at('body.append(outer, result, why, fold(') > 0, 'outside, result and reason first, the rest folded');
 });
 
 test('the closed position follows the parameters, a renamed lid and older projects; a lid someone moved is left alone', () => {

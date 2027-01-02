@@ -10,7 +10,7 @@ import { nothingYet, namesStarter } from './start-words.js';
 import { starterProject } from './starter.js';
 import { readSentence } from './direct-words.js';
 import { isUndoText, plainLabel } from './local-focus.js';
-import { runFocusPrompt, failingRows, landed, stepState, afterEdit, reshapes } from './focus-run.js';
+import { runFocusPrompt, pointedWould, failingRows, landed, stepState, afterEdit, reshapes } from './focus-run.js';
 import { stepMark, undoLink } from './undo-link.js';
 import { focusForAI, focusFromSelection, selectionKey } from './ask-focus.js';
 import { asksEnclosure, stepModelImport, assemblyId } from './import-review.js';
@@ -24,6 +24,7 @@ const QUIET = / ?\(Read by rules: no AI model was used\.\)/;
 /** How a plan came out: 'done' when it changes or runs something, 'answer' to a question or a request to leave things, else 'refused'. */
 export function outcomeOf(lp, text = '') {
   if ((lp.ops || []).length || lp.run || lp.start) return 'done';
+  if (lp.answer) return 'answer';
   if (lp.refused || lp.understood === false) return 'refused';
   return /^(?:Nothing to change\b|Nothing changed, as you asked)/.test(lp.say || '') || text && readSentence(text).question ? 'answer' : 'refused';
 }
@@ -38,26 +39,27 @@ export function createAsk(E) {
 
   /** Apply a plan the rules made (or a chip made) as typed ops, say what was done, check the design on the exact scorecard, then run the analysis it asked for. */
   async function runLocalPlan(lp, { before, away = '', text = '', done = () => {} } = {}) { // away: why the model did not answer, when the rules stood in for it
+    const held = S.busy; S.busy = true; // from the reading to the change nothing else is sent
     try {
       const base = lp.start ? E.keepUnits(lp.start) : S.project, outcome = outcomeOf(lp, text);
       const env = { S, rebuildDone: E.rebuildDone }, check = reshapes(base, lp.ops), rows = check && !lp.start ? await failingRows(env) : null, steps = stepState(S); // a case made taller or wider, or given a hole: no design guard follows, so the fit is compared with what it was
       const r = lp.ops.length ? takeMade(base, lp.ops) || applyOps(base, lp.ops, { actor: 'user' }) : lp.start ? { project: base, log: [] } : null;
       if (lp.start) { E.forget(); S.start = false; }
-      if (r) { S.fitted = false; S.solo = null; E.commit(r.project); E.blip(980); } const step = stepMark(S); // the step the Undo of these replies is for
+      if (r) { S.fitted = false; S.solo = null; E.commit(r.project); E.blip(980); } S.busy = held; const step = stepMark(S); // the step the Undo of these replies is for
       if (outcome !== 'refused') done();
       const designed = lp.ops.some((o) => o.op === 'design_enclosure');
       const log = r ? r.log.filter((l) => !(designed && /^! the enclosure was designed with the old roles/.test(l))) : []; // a role changed and the design ran again in the same step: it is not out of date
-      const reply = (words, how = outcome) => say(words, h('div', { class: 'log' }, log.map((l) => h('code', {}, l.replace(/^~ /, ''))), log.length || lp.start ? undoLink(UNDO, step) : null, tagAway(away), lp.choices ? wayChips(lp.choices) : null, designed && !lp.run ? E.nextStrip() : null), { outcome: how, own: !!lp.choices });
+      const reply = (words, how = outcome, wrong = '') => say(words, h('div', { class: 'log' }, log.map((l) => h('code', {}, l.replace(/^~ /, ''))), log.length || lp.start ? undoLink(UNDO, step) : null, tagAway(away), lp.choices ? wayChips(lp.choices) : null, designed && !lp.run ? E.nextStrip() : null), { outcome: how, own: !!lp.choices, wrong });
       reply(lp.say); if (away) E.addNote(awayNote(away)); const card = () => E.card(), mine = card() ? card().id() : 0;
       if (lp.note) E.addNote(lp.note);
       if (designed) await E.designGuard({ before, lead: lp.lead });
       else if (r) { // with or without a case, on either kernel: a step that did not build is never reported as done
-        const v = await afterEdit(env, { was: steps, rows, ops: lp.ops }); if (v && (!card() || card().id() === mine)) reply(v.failed ? '✕ ' + v.text : `${lp.say} ${v.text}`, v.failed ? 'failed' : 'done'); if (v.failed) return;
+        const v = await afterEdit(env, { was: steps, rows, ops: lp.ops }); if (v && (!card() || card().id() === mine)) reply(v.failed ? '✕ ' + v.text : `${/too deep to plug in/.test(v.text) ? lp.say.replace(/(^|[.!?]\s+)(?:(?![.!?]\s).)*, too deep to plug in\b(?:(?![.!?]\s).)*[.!?](?=\s|$)/, '$1') : lp.say} ${v.text}`, v.failed ? 'failed' : 'done', v.failed ? '' : v.text); if (v.failed) return;
       }
       const kf = designed ? kernelNote(S) : null; // designGuard has waited for the build: if the kernel failed, say so (the ops stay undoable)
       if (kf) { say('✕ ' + kf, h('div', { class: 'log' }, undoLink(UNDO, step))); return; }
       if (lp.run) { await E.rebuildDone(); await E.openAnalysis(lp.run, { run: true }); }
-    } catch (e) { say('✕ ' + String(e.message || e)); }
+    } catch (e) { S.busy = held; say('✕ ' + String(e.message || e)); }
   }
 
   /** Reads a request with the rules. It can take a moment on a phone, so the card says so and the page draws it first; nothing else is sent meanwhile. */
@@ -81,11 +83,11 @@ export function createAsk(E) {
     const lp = await readByRules(prompt, away);
     if (convNote) { lp.say = convNote + ' ' + lp.say; lp.lead = convNote; }
     if (!lp.understood) {
-      const point = !S.focus && /\b(this|these|that|here|it)\b/i.test(prompt); // about one thing, and nothing is pointed at yet
-      say(point ? `"${prompt}" is about one thing, and nothing is pointed at yet. Tap a part in the view (or a row in Layers) first, then say it again.` : lp.say, h('div', { class: 'chips' }, tagAway(away), point ? h('button', { class: 'chip', type: 'button', 'data-act': 'point', onclick: E.startPick }, 'Point at a part') : null), { outcome: 'refused', own: point });
+      const point = !S.focus && pointedWould(prompt, S.project, E.usedBodies()); // it would be done at a spot or a part, and nothing is pointed at yet
+      say(point ? `"${prompt}" is about one place. Tap it in the view first, then say it again.` : lp.say, h('div', { class: 'chips' }, tagAway(away), lp.choices && !point ? wayChips(lp.choices) : null, point ? h('button', { class: 'chip', type: 'button', 'data-act': 'point', onclick: E.startPick }, 'Point at a part') : null), { outcome: 'refused', own: point || !!lp.choices });
       if (away) E.addNote(awayNote(away)); return true;
     }
-    if (S.focus) { lp.say += ` (Read as a whole-case request, not about ${pointed}: the pointer was cleared.)`; E.focus().set(null); } // a leftover focus never reaches the next whole-case request
+    if (S.focus && outcomeOf(lp, prompt) !== 'answer') { lp.say += ` (Read as a whole-case request, not about ${pointed}: the pointer was cleared.)`; E.focus().set(null); } // a leftover focus never reaches the next whole-case request
     await runLocalPlan(lp, { away, text: prompt, done });
     return true;
   }

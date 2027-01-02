@@ -56,7 +56,7 @@ const OPS = { '<=': 'within limit', '<': 'under the limit', '>=': 'at least the 
 export function ruleLabel(metric, op) { return `${metricLabel(metric)} ${OPS[op] || humanize(op)}`.trim(); }
 /** A check's outcome line ("max_component_temp 60.144 °C <= 85 °C · estimate"): metric ids in words, the operator as a symbol. */
 export function detailLabel(detail) {
-  return String(detail == null ? '' : detail).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (id) => metricLabel(id)).replace(/\s<=\s/g, ' ≤ ').replace(/\s>=\s/g, ' ≥ ');
+  return String(detail == null ? '' : detail).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (id) => metricLabel(id)).replace(/ \([+-][xyz], ([\d.]+ mm³) of body between its tip and the outside\)/g, ' ($1 of plastic in front of it)').replace(/\s<=\s/g, ' ≤ ').replace(/\s>=\s/g, ' ≥ ');
 }
 /** A check's own label may carry the symbols ("Hottest part ≤ limit"): say them in words too. */
 export function checkLabel(label, pass) { if (/^No failing features$/i.test(String(label || '').trim())) return pass === false ? 'Some features did not build' : 'All features built'; return String(label || '').replace(/\s*≤\s*limit/i, ' within limit').replace(/\s*≥\s*limit/i, ' at least the limit').replace(/\s*<=\s*limit/i, ' within limit').replace(/\s*>=\s*limit/i, ' at least the limit'); }
@@ -241,4 +241,15 @@ export function cardRows(checks) {
 export function cardVerdict(checks) {
   const { fails, notRun, look } = cardRows(checks), nr = notRun.length;
   return `${fails.length ? `${fails.length} failing${nr ? `, ${nr} not run yet` : ''}` : nr ? `incomplete: ${nr} not run yet` : 'all checks pass'}${look.length ? `, ${look.length} to look at` : ''}`;
+}
+
+const ACRONYMS = new Set(['USB', 'HDMI', 'GPIO', 'SOC', 'CPU', 'LED', 'PCB', 'SD', 'CSI', 'DSI', 'I2C', 'SPI', 'UART', 'RF', 'LCD', 'OLED', 'RJ45', 'HAT', 'IR', 'JST', 'MCU', 'RAM', 'DC', 'AC', 'TX', 'RX']);
+/** A part's name from a file in words: "USB_DATA" -> "USB data", "GPIO_HEADER (footprint)" -> "GPIO header". */
+export function plainPartName(raw) {
+  const words = String(raw || '').replace(/\(.*?\)/g, ' ').replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  return words.map((w, i) => {
+    if (/\d/.test(w) || (w !== w.toUpperCase() && w !== w.toLowerCase())) return w; // RP3A0, SoC: as written
+    if (ACRONYMS.has(w.toUpperCase())) return w.toUpperCase();
+    return i === 0 ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w.toLowerCase();
+  }).join(' ') || 'part';
 }

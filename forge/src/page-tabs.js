@@ -340,6 +340,7 @@ html body #bottom>#reply[data-slim="1"][data-tell="1"]:not(#_) .rc-x{order:3;ali
 html body #bottom>#reply[data-slim="1"][data-tell="1"]:not(#_) .rc-acts{order:4;flex:1 1 100%;min-width:0;margin:-4px 0 4px;padding:0}
 /* the words of a request that were not used, on a quiet line of their own under what was done */
 #reply .rc-miss{font-size:var(--t-3);line-height:1.35;color:var(--dim)}#reply.mini .rc-miss{display:none}
+#reply[data-problem="1"]:not([data-tell="1"]) .rc-miss{color:var(--warn)}
 html body #bottom>#reply[data-slim="1"]:has(>.rc-miss):not(.mini,#_){flex-wrap:wrap;height:auto;max-height:none}
 html body #bottom>#reply[data-slim="1"]>.rc-miss{order:5;flex:1 1 100%;padding:0 var(--ctl) 8px 0;overflow-wrap:anywhere}
 html body #bottom>#reply[data-sheet="1"]>.rc-miss{grid-column:1 / -1}

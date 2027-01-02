@@ -55,6 +55,7 @@ const ghosts = (page) => page.evaluate(() => window.__af.view.ghostCount());
   assert.equal(fmap.hole, 'Hole'); assert.equal(fmap.rect_hole, 'Rect hole'); assert.equal(fmap.slot_hole, 'Slot');
   assert.ok(['standoff', 'rib', 'vents', 'cbore', 'csk'].every((k) => k in fmap), JSON.stringify(fmap));
   assert.equal(new Set(await page.$$eval('#pop-feature [data-tool-item] svg', (s) => s.map((x) => x.innerHTML))).size, fm.length, 'every item has its own icon');
+  assert.deepEqual(await page.$eval('#pop-feature [data-tool-item=hole] + .mtip', (e) => { const c = getComputedStyle(e, '::before'); return [c.content, c.borderTopWidth, c.width]; }), ['"i"', '1px', '15px'], 'the i stands in its circle, as everywhere else');
   await page.click('#pop-feature [data-tool-item=hole] + .mtip'); assert.ok(await page.isVisible('#pop-feature .mdesc'), 'the i opens the short tip');
   await shot('01-feature-menu');
 

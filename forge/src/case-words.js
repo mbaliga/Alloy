@@ -1,6 +1,6 @@
 // The walls, the space round the parts, and the colours of a case, as a sentence says them. Each reader answers with what it read, the text without it, or why it cannot be done:
 // a number that belongs to one part, one wall or the lid is never put on the whole case. Pure functions over the shared reader (read-words.js).
-import { amountIn, changeIn, applyChange, CASE } from './read-words.js';
+import { N, amountIn, changeIn, applyChange, CASE } from './read-words.js';
 import { findPartIn, manyParts } from './part-words.js';
 import { canBeName } from './everyday-asks.js';
 
@@ -22,7 +22,7 @@ const without = (t, m) => `${t.slice(0, m.index)} ${t.slice(m.index + m.text.len
 export function readWall(t, now) {
   let p = piece(t, WALL);
   if (p) { // the words of the wall and its number only: "a compact case with 2 mm walls" keeps its other words
-    const w = WALL.exec(p.text), a = amountIn(p.text), k = /\b(?:twice|double|half|three times|triple|two times)\b/.exec(p.text);
+    const w = WALL.exec(p.text), close = new RegExp(`${N}\\s*mm\\s+(?:(?:thick|thin|outer|strong)\\s+)*$`).exec(p.text.slice(0, w.index)), a = close ? { mm: +close[1], text: close[0], index: close.index } : amountIn(p.text), k = /\b(?:twice|double|half|three times|triple|two times)\b/.exec(p.text);
     if (!a && !k) return null; // "thicker walls" with no number is a step, read elsewhere
     const from = Math.min(w.index, a ? a.index : w.index, k ? k.index : w.index), to = Math.max(w.index + w[0].length, a ? a.index + a.text.length : 0, k ? k.index + k[0].length : 0);
     const lead = /(?:\b(?:increase|decrease|reduce|thicken|raise|lower|add|set|make|change|use|give it|to|by|at least|at most|up to|about)\s+)*(?:(?:the|its|all|my|outer|case)\s+)*$/.exec(p.text.slice(0, from)), tail = new RegExp(`^\\s*(?:as\\s+)?${CMP}?(?:\\s+(?:in|as)\\s+(?:thickness|now|before))?`).exec(p.text.slice(to));
@@ -48,7 +48,7 @@ const ALL = /^(?:the |all |every |each |all the |its |any )*(?:parts?|components
 const SIZED = /\b\d+(?:\.\d+)?\s*(?:mm)?(?:\s*(?:x|×|by)\s*\d+(?:\.\d+)?\s*(?:mm)?)*\s*/g;
 /** Why no space was made round something the board does not hold. `said` as typed ("a 50 mm x 30 mm x 8 mm battery"): an article or a size is never part of a name. */
 export function noSuchPart(said) {
-  const s = String(said).trim(), some = /^(?:an?|another|some|\d+|two|three|four)\b/i.test(s), name = s.replace(/^(?:an?|another|some|the|my|its|two|three|four)\s+/i, '').replace(SIZED, '').trim() || 'part', sizes = (s.match(/\d+(?:\.\d+)?/g) || []).map(Number), high = some && /\bmm\b/.test(s) && sizes.length ? Math.min(...sizes) : 10;
+  const s = String(said).trim().replace(/\s+(?:that|which)\s+(?:is|are|has|have)\b.*$/i, ''), some = /^(?:an?|another|some|\d+|two|three|four)\b/i.test(s), name = s.replace(/^(?:an?|another|some|the|my|its|two|three|four)\s+/i, '').replace(SIZED, '').trim() || 'part', sizes = (s.match(/\d+(?:\.\d+)?/g) || []).map(Number), high = some && /\bmm\b/.test(s) && sizes.length ? Math.min(...sizes) : 10;
   return some ? `The board has no ${name}, so there is nothing to leave space round. For room over the board, say "add ${high} mm space above the board".` : `There is no part called "${name}", so the space was not changed.`;
 }
 /**
@@ -62,7 +62,7 @@ export function readGap(t, now, project) {
   const g = GAP.exec(p.text), whereRe = /\b(?!(?:by|about|around|round|at|on)\s+(?:about\s+|around\s+)?\d)(around|round|about|on|for|near|at(?!\s+(?:most|least))|by|beside|behind|next to|above|over|below|under|underneath|between)\s+(.+)$/.exec(p.text.slice(g.index)) || /\b(around|round|above|over|below|under|underneath|on|for)\s+(.+?)\s*(?=$)/.exec(p.text.slice(Math.max(g.index, a ? a.index + a.text.length : 0)));
   const from = Math.min(g.index, a ? a.index : g.index), lead = /(?:\b(?:increase|decrease|reduce|raise|lower|add|set|make|change|use|leave|give(?: it)?|have|want|keep|another|extra|at least|at most|up to|about)\s+)*(?:(?:the|its|a|an)\s+)*$/.exec(p.text.slice(0, from))[0].length;
   const where = whereRe && whereRe[2].trim(), named = where && where.replace(/\s+(?:(?:to|of|is|by|at (?:most|least))\s+)?[\d.]+\s*mm\b.*$/, ''), put = /^(?:the|an?|my|its)$/.test(named) ? where : named, all = !put || ALL.test(put.replace(/\b(?:again|please)\b/g, '').trim()) && !/^(?:above|over|below|under|underneath)$/.test(whereRe[1]);
-  const to = put ? p.text.length : Math.max(g.index + g[0].length, a ? a.index + a.text.length : 0) + (/^\s*(?:more|less|extra)\b/.exec(p.text.slice(Math.max(g.index + g[0].length, a ? a.index + a.text.length : 0))) || [''])[0].length;
+  const to = put ? p.text.length : Math.max(g.index + g[0].length, a ? a.index + a.text.length : 0) + (/^\s*(?:(?:more|less|extra)\b)?(?:\s*(?:inside|within|in (?:it|there))\b)?/.exec(p.text.slice(Math.max(g.index + g[0].length, a ? a.index + a.text.length : 0))) || [''])[0].length;
   p = { text: p.text.slice(from - lead, to), index: p.index + from - lead }; const rest = without(t, p), said = put ? p.text.slice(0, p.text.lastIndexOf(whereRe[0])) : p.text;
   const c = changeIn(said) || changeIn(p.text); if (!c) return null;
   if (all) {
@@ -79,7 +79,7 @@ export function readGap(t, now, project) {
 }
 
 // ───────── corners
-const CORNERS = /\b(?:(?:with|and|make|give it|set|have|want)\s+)*(?:the |its |a |an )?(?:(?:corner|edge) radius(?:es)?(?: (?:of|to|=|:|is|at (?:most|least)))?(?: \d+(?:\.\d+)?(?: ?mm)?)?|(?:more |much )?(?:round(?:ed|er)?|fillet(?:ed)?|soft(?:er|ened)?|sharp(?:er)?|square)(?: off)?\s+(?:the |its |all |all the )*(?:(top|bottom|upper|lower|outer|outside)\s+)?(?:corners?|edges?)|(?:the |its )?(?:(top|bottom) )?(?:corners?|edges?)\s+(?:more |to be |are |a (?:bit|little) )*(?:round(?:ed|er)?|soft(?:er)?|sharp(?:er)?|square))(?:\s+(?:of|on) (?:the (?:enclosure|case|housing|box|shell)|it))?(?:\s*(?:by|to|of|with|at (?:most|least)|at|a radius of|,)*\s*\d+(?:\.\d+)?(?: ?mm)?(?: radius)?)?/;
+const CORNERS = /\b(?:(?:with|and|make|give it|set|have|want)\s+)*(?:the |its |a |an )?(?:(?:corner|edge) radius(?:es)?(?: (?:of|to|=|:|is|at (?:most|least)))?(?: \d+(?:\.\d+)?(?: ?mm)?)?|(?:more |much )?(?:round(?:ed|er)?|fillet(?:ed)?|soft(?:er|ened)?|sharp(?:er)?|square)(?: off)?\s+(?:the |its |all |all the )*(?:(top|bottom|upper|lower|outer|outside)\s+)?(?:corners?|edges?)|(?:the |its )?(?:(top|bottom) )?(?:corners?|edges?)\s+(?:more |to be |are |a (?:bit|little) )*(?:round(?:ed|er)?|soft(?:er)?|sharp(?:er)?|square))(?:\s+(?:of|on) (?:the (?:enclosure|case|housing|box|shell)|it))?(?:\s*(?:by|to|of|with|at (?:most|least)|at|a radius of|,)*\s*\d+(?:\.\d+)?(?![\d.])(?: ?mm)?(?!\s*(?:mm\s*)?(?:x|by|×|long(?:er)?|short(?:er)?|wide(?:r)?|narrow(?:er)?|high(?:er)?|tall(?:er)?|low(?:er)?|deep(?:er)?)\b)(?: radius)?)?/;
 /** The words about the corners or edges of a case, with their number: { text, rest, at: 'top' | 'bottom' .., less: sharper, round: no exact radius asked } | null. A chamfer and a body's own edges stay with the edge tools. */
 export function cornerWords(t) {
   const m = CORNERS.exec(t); if (!m || /\bchamfer|\bbevel/.test(t)) return null;
@@ -94,6 +94,7 @@ export function caseTalk(t) { const list = [...new Set((String(t).match(TALK) ||
 // ───────── colours: each one goes to the noun it is said of
 const COLOURS = { red: 'c0392b', orange: 'e67e22', yellow: 'f1c40f', green: '2e9e5b', blue: '2f6fd0', navy: '1f3a68', teal: '1a8f8a', cyan: '25b5c8', turquoise: '2ec4b6', purple: '7d4bc4', violet: '8e5bd6', pink: 'e77fa6', magenta: 'c2388b', brown: '7a5236', beige: 'd8c8a4', cream: 'ece2c6', white: 'f2f2f0', black: '1d1f21', gray: '8a8f94', grey: '8a8f94', silver: 'b9bec4', gold: 'c9a227', olive: '7d7a2e', lime: '9bd32f', maroon: '7b2230' };
 const COLOUR = `(?:(light|pale|dark|deep)\\s+)?\\b(${Object.keys(COLOURS).join('|')})\\b|#([0-9a-f]{6})\\b`;
+export const COLOUR_SAID = new RegExp(COLOUR);
 const shade = (hex, how) => (!how ? hex : [0, 2, 4].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16), to = /light|pale/.test(how) ? 255 : 0; return Math.round(v + (to - v) * 0.4).toString(16).padStart(2, '0'); }).join(''));
 const LINK = '(?:is|are|be|to be|in|to|as|should be|must be|a|an|nice|matte?|glossy|bright|plain|solid|all|completely)';
 /**

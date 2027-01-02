@@ -130,14 +130,14 @@ await page.evaluate(() => { window.__af.S.asmSel = null; });
 await page.click('[data-pane=layers]'); await page.click(`#p-layers .asmrow[data-asm="${usb.id}"][data-part="${usb.i}"] .nm`);
 await page.waitForSelector('#selbar [data-act=improve]'); await page.click('#selbar [data-act=improve]'); await page.waitForSelector('#pf-chip:not([hidden])');
 // "less room" when there is none to take away says so, and nothing changes
-await page.click('#pf-acts .pact:has-text("less room")'); await waitReply(/Nothing changed/);
-// what rules cannot do names the focus and lists what can be done
-await send('make it purple'); await waitReply(/Pointing at USB data connector:/);
+await page.click('#pf-acts .pact:has-text("less room")'); await waitReply(/has no extra room to take away/);
+// what rules cannot do leads with the reason, names the focus and lists what can be done
+await send('make it waterproof'); await waitReply(/Rules cannot read that request[\s\S]*About: USB data connector/);
 assert.match(await reply(), /Try "bigger opening"/);
 assert.equal((await proj()).pcb.portOverrides.USB_DATA.pad, 0.8, 'nothing was redesigned');
 // "make" and "vents" no longer misfire: no redesign, no analysis
 const n0 = await page.evaluate(() => window.__af.S.undo.length);
-await send('make this part bigger'); await waitReply(/Opening for USB data connector|Nothing changed/); await settled();
+await send('make this part bigger'); await waitReply(/Opening for USB data connector/); await settled();
 assert.ok(!/Designed a fitted enclosure|Running the/.test(await reply()));
 
 // ───── a spot on the shell: tap it with Pick, then "add vents here"
@@ -190,7 +190,7 @@ const hole = (await proj()).feats.find((f) => /^Hole here/.test(f.name)); assert
 await send('thicker here'); await waitReply(/Thickened the right of Shell/); await settled();
 assert.ok((await proj()).feats.some((f) => /^Thicker here/.test(f.name)));
 // something rules cannot do, with a focus: specific, never "found nothing"
-await send('make it purple'); await waitReply(/Pointing at Shell, right face:/);
+await send('make it waterproof'); await waitReply(/Rules cannot read that request[\s\S]*About: Shell, right face/);
 assert.match(await reply(), /add vents here/);
 // repeating does not stack: the same ask says it is already there; a different size replaces the earlier patch
 const nThick = async () => (await proj()).feats.filter((f) => /^Thicker here/.test(f.name)).length;
@@ -200,7 +200,7 @@ await send('make this face thicker by 3 mm'); await waitReply(/replaces the earl
 await send('add a screw boss here'); await waitReply(/boss/i); await settled();
 assert.ok((await proj()).feats.some((f) => /^Boss here/.test(f.name) && f.type === 'standoff'), 'a boss feature: ' + JSON.stringify((await proj()).feats.map((f) => f.name)));
 // specific answers, never a bare "can't read that"
-await send('round this corner'); await waitReply(/no "round one corner" op/);
+await send('round this corner'); await waitReply(/one corner is not rounded by itself/);
 await send('add text here'); await waitReply(/label recess/); await settled();
 
 // ───── connectors are pickable in the 3D view: a click on (or through) the opening is the connector; a spot beside it resolves "this opening"

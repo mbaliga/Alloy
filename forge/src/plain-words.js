@@ -40,7 +40,7 @@ function spoken(t) {
 }
 /** Every way to say a limit, as "at most" or "at least" in front of the size it is said of. */
 function limits(t0) {
-  let t = t0; const M = 'at most', L = 'at least', END = `(?!\\s*(?:%|°|c\\b|f\\b|deg|w\\b|watts?|kg|g\\b|grams?|n\\b|newtons?|v\\b|volts?|a\\b|amps?|m\\b|met(?:er|re)|hours?|h\\b|min|sec|s\\b|days?|times|/))(?![\\w.]*\\d)`;
+  let t = t0.replace(new RegExp(`\\b(?:i|we)\\s+(?:do not|don'?t|dont|never)\\s+(?:want|need)\\s+(it|this|that|the (?:enclosure|case|casing|housing|box|shell))\\s+(?:to (?:be|get)\\s+)?(?=(?:any\\s+)?(?:${Object.keys(COMP).join('|')})\\s+than\\b|over\\b|above\\b|under\\b|below\\b)`, 'g'), '$1 not '); const M = 'at most', L = 'at least', END = `(?!\\s*(?:%|°|c\\b|f\\b|deg|w\\b|watts?|kg|g\\b|grams?|n\\b|newtons?|v\\b|volts?|a\\b|amps?|m\\b|met(?:er|re)|hours?|h\\b|min|sec|s\\b|days?|times|/))(?![\\w.]*\\d)`;
   t = t.replace(new RegExp(`\\b${MUST}(?:\\s+not|n'?t|not)\\s+(?:ever\\s+)?(?:be|get|go|become|measure|come out)?\\s*(?=(?:any\\s+)?(?:${Object.keys(COMP).join('|')})\\b|exceed|over|above|under|below)`, 'g'), 'not ').replace(/\bnever\s+(?:be\s+|get\s+)?/g, (m, at) => (new RegExp(`^(?:any\\s+)?(?:${Object.keys(COMP).join('|')})\\s+than\\b|^exceed`).test(t.slice(at + m.length)) ? 'not ' : m));
   // "no thicker than 2 mm", "less than 15 mm high", "smaller than 100 x 60 x 30 mm", "fewer than 6 vents"
   t = t.replace(new RegExp(`(?:\\b(no|not|nothing)\\s+(?:be\\s+|any\\s+|to be\\s+|much\\s+)?)?\\b(${Object.keys(COMP).join('|')})\\s+than\\s+(?:about\\s+|around\\s+|a\\s+)?(${SIZE})${END}(?:\\s+(?:in\\s+)?(${AXIS})\\b)?`, 'g'), (m, no, w, size, ...r) => {
@@ -50,7 +50,7 @@ function limits(t0) {
   t = t.replace(new RegExp(`\\b(?:not|to not|not to|don'?t|do not|without)\\s+(?:exceed|exceeding|over|above|(?:go(?:ing)? (?:over|above|past)))\\s+(?=${SIZE}${END})`, 'g'), `${M} `).replace(new RegExp(`\\bnot (?:under|below)\\s+(?=${SIZE}${END})`, 'g'), `${L} `);
   // it fits in, within, inside a space
   t = t.replace(new RegExp(`(?:\\b(?:(?:must|should|shall|has to|have to|needs? to|will|would|can|to|that|which|so it|so that it|it)\\s+)*)\\bfit(?:s|ting)?\\s+(?:in|into|inside|within|through)(?:\\s+of)?\\s+(?:an?\\s+|the\\s+|my\\s+)?(?:${ROOM}\\s+)?(?:of\\s+)?(${DIMS})(?:\\s+${ROOM}\\b)?`, 'g'), (m, d) => `${/\bit\s/.test(m) ? 'it ' : ''}${M} ${d}`);
-  t = t.replace(new RegExp(`\\b(?:within|inside)\\s+(?:of\\s+)?(?:an?\\s+|the\\s+)?(?:${ROOM}\\s+)?(?:of\\s+)?(${DIMS})(?:\\s+${ROOM}\\b)?`, 'g'), (m, d) => `${M} ${d}`);
+  t = t.replace(new RegExp(`(?<!\\b(?:with|the|its|an?|has|have|be|is)\\s+)\\b(?:within|inside)\\s+(?:of\\s+)?(?:an?\\s+|the\\s+)?(?:${ROOM}\\s+)?(?:of\\s+)?(${DIMS})(?:\\s+${ROOM}\\b)?`, 'g'), (m, d) => `${M} ${d}`);
   // the limit said before what it limits, or after the size
   t = t.replace(new RegExp(`\\b(?:an?\\s+)?(max(?:imum|imal)?|min(?:imum|imal)?)\\.?\\s+(${NOUN})\\s*(?:is|of|=|:|to|at)?\\s*(?=${SIZE}${END})`, 'g'), (m, w, noun) => `${noun} ${/^max/.test(w) ? M : L} `);
   t = t.replace(new RegExp(`\\b(?:an?\\s+)?(?:(max(?:imum|imal)?|min(?:imum|imal)?)\\.?\\s+${ALLSIZE}|${ALLSIZE}\\s+(max(?:imum)?|min(?:imum)?)\\.?)\\s*(?:is|of|=|:|to|at)?\\s*(?=${SIZE}${END})`, 'g'), (m, a, b) => `${/^max/.test(a || b) ? M : L} `);
@@ -71,12 +71,16 @@ function eachSide(t) {
   });
 }
 
+const LESS_OF = { tall: 'lower', high: 'lower', deep: 'lower', long: 'shorter', wide: 'narrower', thick: 'thinner' }, MORE_OF = { tall: 'taller', high: 'taller', deep: 'taller', long: 'longer', wide: 'wider', thick: 'thicker' };
+/** "5 mm less tall" is 5 mm lower. */
+const lessOf = (t) => t.replace(new RegExp(`(${Q}\\s*${MM})\\s+(less|more)\\s+(tall|high|deep|long|wide|thick)\\b`, 'g'), (m, size, ...r) => `${size} ${(r.includes('less') ? LESS_OF : MORE_OF)[r.find((x) => typeof x === 'string' && LESS_OF[x])]}`);
+
 /** plainWords(text) -> the request in the words the other readers know. A question is left alone, apart from its numbers. */
 export function plainWords(text) {
   const kept = [], src = String(text ?? ''); let t = src.replace(/(?<!\d)"[^"]*"|“[^”]*”/g, (q) => { kept.push(q); return `\u0001${kept.length - 1}\u0002`; }); // 4" is a length, "HELLO" is a text
   if (/\b(?:engrave|emboss|write|letter|label|rename|call)\w*\b/i.test(t)) return src; // the words to put on a case, or a new name, are nobody's to rewrite
   if (/\d/.test(t) || new RegExp(`\\b(?:${NAMES}|half|quarters?|hundred)\\b`, 'i').test(t)) {
-    const low = t.toLowerCase(); let u = rows(spoken(low)); if (!QUESTION.test(u)) u = eachSide(limits(u));
+    const low = t.toLowerCase(); let u = rows(spoken(low)); if (!QUESTION.test(u)) u = eachSide(limits(lessOf(u)));
     if (u !== low) t = u; // a sentence that needed none of this keeps its capitals
   }
   return t.replace(/\u0001(\d+)\u0002/g, (m, i) => kept[+i]);

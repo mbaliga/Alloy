@@ -5,7 +5,7 @@ import { CASE, sideWord, frameOfProject } from './read-words.js';
 import { sideOfFeature } from './remove-words.js';
 
 const encOf = (P) => ((P && P.features) || []).find((f) => f.type === 'enclosure' && !f.suppressed);
-const NO = "(?:do not|don'?t|dont|never|please don'?t)", WHO = "(?:i|we)\\s+(?:really\\s+)?(?:do not|don'?t|dont)\\s+(?:want|need|like)|(?:i|we)(?:'d| would) rather (?:not have|have no)|(?:stop|quit|avoid)\\s+(?:using|having|putting|leaving|with)";
+const NO = "(?:do not|don'?t|dont|never|please don'?t)", WHO = `(?:it|this|that|the (?:${CASE}))\\s+(?:should|must)(?:\\s+not|n'?t)\\s+(?:have|include|contain)|` + "(?:i|we)\\s+(?:really\\s+)?(?:do not|don'?t|dont)\\s+(?:want|need|like)|(?:i|we)(?:'d| would) rather (?:not have|have no)|(?:stop|quit|avoid)\\s+(?:using|having|putting|leaving|with)";
 const HAVE = `(?:${WHO}|${NO}\\s+(?:use|have|want|need|put|leave|keep|open|cut|make|give (?:it|me)|include))`, ADD = `(?:${NO}|avoid|stop)\\s+(?:add(?:ing)?|includ(?:e|ing))`;
 const SAID = new RegExp(`^(?:please\\s+)?(?:(${HAVE})|(${ADD}))\\s+(.+)$`), CHANGE = /\b(?:to|be|bigger|smaller|wider|narrower|longer|shorter|taller|thicker|thinner|deeper|different|change[sd]?|moved?|hotter|too|than|so)\b/;
 

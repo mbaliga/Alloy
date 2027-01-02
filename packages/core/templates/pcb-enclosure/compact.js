@@ -77,13 +77,10 @@ export function surfaceDistance(st, x, y, z) {
     const a = st[i], b = st[i + 1], len = b.x - a.x;
     if (len <= 1e-9) continue;
     const n = Math.max(2, Math.ceil(len / 0.02));
-    for (let k = 0; k <= n; k++) {
-      const t = k / n, xs = a.x + len * t, dx = xs - x;
-      if (dx * dx >= best * best) continue;
-      const inw = Math.abs(inwardDistance(z, y, blend(a, b, t)));
-      const d = Math.hypot(dx, inw);
-      if (d < best) best = d;
-    }
+    // outwards from the slice nearest to the point, each way until the slice alone is farther than the best: the same least distance as over every slice
+    const at = (k) => { const t = k / n, dx = a.x + len * t - x; if (dx * dx >= best * best) return false; const d = Math.hypot(dx, Math.abs(inwardDistance(z, y, blend(a, b, t)))); if (d < best) best = d; return true; };
+    const near = Math.min(n, Math.max(0, Math.round((x - a.x) / len * n)));
+    for (let k = near; k >= 0 && at(k); k--); for (let k = near + 1; k <= n && at(k); k++);
   }
   const f = st[0], r = st[st.length - 1];
   if (inwardDistance(z, y, f) >= 0) best = Math.min(best, x - f.x);

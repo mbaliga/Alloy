@@ -76,7 +76,7 @@ test('"connector" is said once, and "an" stands before a vowel', () => {
   const P = apply(stepProject(wasm, 'camera'), { op: 'design_enclosure' }), of = (re) => { const c = P.pcb.components.find((x) => re.test(x.name)); return { kind: 'part', asset: c.source, i: c.part, name: c.name }; }; delete STEP_BOARDS.camera;
   for (const c of P.pcb.components.filter((x) => x.opening)) { const l = plainLabel(P, of(new RegExp(c.name))); assert.match(l, /connector/i, c.name); assert.doesNotMatch(l, /connector connector/i); }
   assert.ok(P.pcb.components.some((c) => /camera/i.test(c.name) && c.opening), 'the camera connector has an opening');
-  const spot = say(P, 'add an opening').r.say; assert.match(spot, /An opening goes where you point: tap the face, then say "add an opening here"/);
+  const spot = say(P, 'add an opening').r.say; assert.match(spot, /An opening goes where you point: tap the face, then say "cut a 20 by 10 mm hole here"/, 'the words a tapped face takes: an opening belongs to a part');
   assert.match(say(P, 'add a boss').r.say, /A boss goes where you point.*"add a boss here"/); assert.match(say(P, 'add a hole').r.say, /A hole goes .*"add a 5 mm hole here"/);
   assert.deepEqual(['opening', 'USB-C receptacle', 'LED 3 mm (through-hole)', 'LiPo pouch cell', 'HDMI port', 'SIM card', '8 mm', '18 mm', '180 mm', '1.8 mm', 'M3 screw', 'slot'].filter((w) => an(w).startsWith('an ')), ['opening', 'LED 3 mm (through-hole)', 'HDMI port', '8 mm', '18 mm', 'M3 screw']);
   assert.equal(an('slot', true), 'A slot'); assert.equal(typeof planFocus, 'function');

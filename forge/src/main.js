@@ -27,7 +27,7 @@ import { buildIdfProject, mountBoardImport, readIdfFiles, isIdfFile } from './ec
 import { replaceWithIdf } from './ecad/idf-diff.js';
 import { previewCache, ensurePreview, storable } from '../../packages/core/src/assembly.js';
 import { readAgain, guessOrient, guessTags, applyGuess } from '../../packages/core/src/assembly-design.js';
-import { summaryOf, wrapSentence, recessText, sizeHint } from '../../packages/core/src/device.js';
+import { summaryOf, wrapSentence, wrapHeadline, recessText, sizeHint } from '../../packages/core/src/device.js';
 import { canFlush, flushPlan, recessedTips } from './flush-tips.js';
 import { keepEditing } from './keep-edit.js';
 import { mountReview } from './review-ui.js'; // the review card after an import: one model call in the background, or the local rules
@@ -37,12 +37,12 @@ import { containCheck, realRefs } from './device-refs.js';
 import { createAsk } from './ask.js'; // sending a request: the rules, the model, what is said
 import { mountAskFocus, focusFromHit, focusFromSelection } from './ask-focus.js';
 import { plainPartName } from './local-focus.js';
-import { landed } from './focus-run.js';
+import { landed, plainRow } from './focus-run.js';
 import { openingPickBoxes } from './focus-open.js';
 import { describeHit, distanceRows, xyzText } from './measure-hover.js';
 import { mountViewport } from './viewport.js';
 import { isPlain, unitWord, showValue, readValue, showResult, numberTrouble, paramUnit, newParamUnit, mmHint, showMm, readMm, lengthBox } from './fields.js';
-import { wizardProblems, asUsed } from '../../packages/core/src/box-lid.js';
+import { wizardProblems, asUsed, outsideOf, fromOutside } from '../../packages/core/src/box-lid.js';
 import { unitOf } from '../../packages/core/src/field-units.js';
 import { loadUnits, getUnits, keepUnits, openUnits, fmtLen, fmtLens } from './units.js';
 import { mountStatusBar } from './statusbar.js';
@@ -116,7 +116,7 @@ import { mountUx2 } from './ux2.js';
 import { mountPanelStyle } from './panel-style.js';
 import { mountVignette } from './vignette.js';
 import { mountLook } from './look.js';
-import { isOpen, keepOpen } from './fold.js';
+import { isOpen, keepOpen, fold } from './fold.js';
 import { mountLoopsPage } from './loops-page.js';
 import { mountPopout } from './popout.js';
 import { createActivity } from './loop-activity.js';
@@ -1137,8 +1137,9 @@ async function newProject() {
 }
 // The example on the start card: the Pi Zero 2 W board alone, as the first screen used to be (not an edit, so the next upload replaces it without asking).
 function loadExample() {
-  S.project = keepUnits(starterProject()); S.undo = []; S.undoL = []; S.redo = []; S.redoL = []; forget(S, askFocus); S.start = false;
-  scheduleRebuild(); renderTop(); starterHint(); blip(980);
+  forget(S, askFocus); S.start = false;
+  if (isEmptyProject(S.project) && !S.undo.length && !S.redo.length) { S.project = keepUnits(starterProject()); scheduleRebuild(); renderTop(); } else commit(starterProject()); // what was there before comes back with Undo
+  starterHint(); blip(980);
 }
 // What a person gives the app to start from: a STEP or an IDF pair is read as a board with parts, an STL or OBJ as one model, a .json as a project.
 function uploadFiles(files) {
@@ -1170,14 +1171,19 @@ async function openIdf(data) {
 function openWizard() {
   const d = $('#wizard'), body = $('#wbody'); body.textContent = '';
   body.append(h('p', { class: 'wlead' }, `A plain box and lid, sizes in ${getUnits().len}. It is not designed around a board file.`));
-  const w = { ...WIZARD_DEFAULTS, ports: WIZARD_DEFAULTS.ports.map((p) => ({ ...p })) };
-  const labels = { pcbL: 'PCB length', pcbW: 'PCB width', pcbT: 'PCB thickness', clr: 'Clearance', wall: 'Wall', floor: 'Floor', lidT: 'Lid', cornerR: 'Corner radius', innerH: 'Height above floor', standoffH: 'Standoff height', standoffD: 'Standoff Ø', screwD: 'Screw pilot Ø', holeInset: 'Mount hole inset', lipH: 'Lid lip', lipTol: 'Lip tolerance' };
-  const shown = (mm) => showMm(mm), typed = (t) => readMm(t); // the unit picked in the status bar; the project itself is in mm
-  const grid = h('div', { class: 'wgrid' });
-  for (const k of Object.keys(labels)) grid.append(h('label', {}, h('span', {}, labels[k]), h('input', { ...lengthBox(), value: shown(w[k]), oninput: (e) => { w[k] = typed(e.target.value); judge(); } })));
+  let w = { ...WIZARD_DEFAULTS, ports: WIZARD_DEFAULTS.ports.map((p) => ({ ...p })) }, inset = w.holeInset;
+  const labels = { wall: 'Wall', floor: 'Floor', lidT: 'Lid', cornerR: 'Corner radius', pcbL: 'Board length', pcbW: 'Board width', pcbT: 'Board thickness', clr: 'Room round the board', standoffH: 'Standoff height', standoffD: 'Standoff Ø', screwD: 'Screw pilot Ø', holeInset: 'Mount hole inset', lipH: 'Lid lip', lipTol: 'Lip tolerance' };
+  const shown = (mm) => (Number.isFinite(mm) ? showMm(mm) : ''), typed = (t) => readMm(t); // the unit picked in the status bar; the project itself is in mm
+  const field = (label, mm, put) => { const box = h('input', { ...lengthBox(), value: shown(mm), oninput: (e) => { put(typed(e.target.value)); follow(e.target); judge(); } }); return [box, h('label', {}, h('span', {}, label), box)]; };
+  // the outside comes first; the board, the walls and the lid fold away, and each side follows the other as it is typed (packages/core/src/box-lid.js)
+  const outer = h('div', { class: 'wgrid', id: 'wouter' }), grid = h('div', { class: 'wgrid' }), outs = {}, ins = {}, result = h('p', { class: 'wlead', id: 'wresult' });
+  for (const [k, l] of [['length', 'Length'], ['width', 'Width'], ['height', 'Height']]) { const [box, row] = field(l, outsideOf(w)[k], (v) => { w = fromOutside(w, k, v, inset); }); outs[k] = box; outer.append(row); }
+  for (const k of Object.keys(labels)) { const [box, row] = field(labels[k], w[k], (v) => { w[k] = v; if (k === 'holeInset') inset = v; }); ins[k] = box; grid.append(row); }
+  const follow = (at) => { const o = outsideOf(w); for (const k of Object.keys(outs)) if (outs[k] !== at) outs[k].value = shown(o[k]); for (const k of Object.keys(ins)) if (ins[k] !== at) ins[k].value = shown(w[k]); };
   const portBox = h('div', { class: 'ports' }), why = h('div', { id: 'wwhy', role: 'status' });
   // sizes that cannot make a box that closes are refused here, with the reason and the size that would do (packages/core/src/box-lid.js)
-  const judge = () => { const l = wizardProblems(w, (v) => fmtLen(v)); why.textContent = ''; for (const p of l) why.append(h('div', { class: 'errbox', 'data-wizard-problem': p.key }, p.text)); $('#wgo').disabled = !!l.length; return !l.length; };
+  const judge = () => { const l = wizardProblems(w, (v) => fmtLen(v)); why.textContent = ''; for (const p of l) why.append(h('div', { class: 'errbox', 'data-wizard-problem': p.key }, p.text)); $('#wgo').disabled = !!l.length;
+    const o = outsideOf(w), x = (...v) => fmtLens(v); result.hidden = !!l.length; if (!l.length) result.textContent = `${x(o.length, o.width, o.height)} outside with the lid on, ${x(o.length - 2 * w.wall, o.width - 2 * w.wall, w.innerH)} inside.`; return !l.length; };
   const drawPorts = () => {
     portBox.textContent = '';
     w.ports.forEach((p, i) => portBox.append(h('div', { class: 'port' },
@@ -1188,7 +1194,7 @@ function openWizard() {
   };
   drawPorts();
   const [tb, tt] = tipToggle('Openings in the wall. Along is the offset from centre, lift the height above the board, w × h the size.');
-  body.append(grid, h('div', { class: 'sub' }, 'Wall cutouts', tb, h('button', { class: 'lnk', onclick: () => { w.ports.push({ name: 'Port', side: '-y', along: 0, z: 0, w: 8, h: 4 }); drawPorts(); judge(); } }, '+ add')), tt, portBox, why);
+  body.append(outer, result, why, fold(h, 'wizard.more', 'Walls, board and lid', grid), fold(h, 'wizard.ports', 'Wall cutouts', [h('div', { class: 'sub' }, 'Openings in the walls', tb, h('button', { class: 'lnk', onclick: () => { w.ports.push({ name: 'Port', side: '-y', along: 0, z: 0, w: 8, h: 4 }); drawPorts(); judge(); } }, '+ add')), tt, portBox]));
   judge();
   $('#wgo').onclick = async () => {
     if (!judge()) return;
@@ -1502,7 +1508,7 @@ async function designGuard({ before, lead = '' } = {}) {
     if (replyCard && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly' && a.parts.filter((p) => !p.deleted).length > 40)) replyCard.headline('Building the body, then checking that every part is inside…', rid);
     await rebuildDone(); let R = S.result; if (!R || R.kernel !== 'occt' || typeof R.check !== 'function') return true;
     const asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly');
-    const bad = (x) => x.checks.filter((c) => !c.pass && !advises(c)).map((c) => `${c.label}: ${c.detail}`);
+    const bad = (x) => x.checks.filter((c) => !c.pass && !advises(c)).map(plainRow);
     // a Sticks-out tip below the surface is said on the card and fixed by its own chip (Make them flush): a looser level or a straight body would not
     // bring it out, so that row does not send the design down the ladder (it stays failing on the scorecard)
     const FLUSH_ROW = /^(?:Sticks-out tips flush or proud|connectors close enough to the outside to plug in)$/, gate = (x) => ({ ...x, passed: x.checks.every((c) => c.pass || advises(c) || FLUSH_ROW.test(c.label || c.check || '')) });
@@ -1518,10 +1524,12 @@ async function designGuard({ before, lead = '' } = {}) {
     if (st && st.meta && env) {
       const rp = reportParts(st.meta, env, S.project.pcb), now = env[0] * env[1] * env[2] / 1000;
       const ports = (S.project.pcb.cutouts || []).some((c) => /^port:/.test(c.name || '')), ws0 = wrapSentence(S.project, env), ws = ws0;
-      if (replyCard) replyCard.headline(L(ws ? ws + '.' : `Designed a fitted enclosure: ${fmtLens(env, { sep: ' x ' })}${ports ? ', ports open' : ''}.`), rid);
-      if (ws && ports && replyCard) replyCard.note(`With the ports open: ${(S.project.pcb.cutouts || []).filter((c) => /^port:/.test(c.name || '')).map((c) => c.name.replace(/^port:\s*/, '').replace(/_/g, ' ').toLowerCase()).join(', ')}.`, null, rid); // the wrap sentence names what sticks out; DETAILS says the ports are open (the demo script waits for it) // the card says what was made, in the past tense, once it is measured
+      const deep = depthText({ features: [] }, S.project); // a connector no plug reaches is not "open"
+      if (replyCard) replyCard.headline(L(ws ? wrapHeadline(S.project, { deep: !!deep }) : `Designed a fitted enclosure: ${fmtLens(env, { sep: ' x ' })}${ports && !deep ? ', ports open' : ''}.`), rid);
+      if (ws && replyCard) replyCard.note(ws + '.', null, rid); // what was wrapped and how each port is reached: the whole of it under DETAILS
+      if (deep && replyCard) replyCard.miss(deep, rid);
+      if (ws && ports && !deep && replyCard) replyCard.note(`With the ports open: ${(S.project.pcb.cutouts || []).filter((c) => /^port:/.test(c.name || '')).map((c) => c.name.replace(/^port:\s*/, '').replace(/_/g, ' ').toLowerCase()).join(', ')}.`, null, rid); // the wrap sentence names what sticks out; DETAILS says the ports are open (the demo script waits for it) // the card says what was made, in the past tense, once it is measured
       const rcx = ws && recessText(S.project); if (rcx) addNote(rcx, null, rid); // a tip an Inside part keeps inside the outer face: under DETAILS, the headline stays the one sentence the demo script quotes
-      const deep = depthText({ features: [] }, S.project); if (deep) addNote(deep, null, rid);
       if (ws && asm && replyCard) { // one-tap levers on the reply: tighter, smooth, roomier (each is a design_enclosure op: undoable, checked again)
         const org = st.style === 'organic';
         const go = (ops, say2) => () => runLocalPlan({ ops, run: null, understood: true, say: say2 }, { before: S.lastCm3 });
@@ -1558,7 +1566,7 @@ function startPick() { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#
 // Sending a request, by the box or by a chip: src/ask.js.
 const asker = createAsk({ S, $, h, UNDO, commit, keepUnits, undo, rebuildDone, designGuard, openAnalysis, nextStrip, startPick, usedBodies, modelAsAssembly, agentTools, containmentVerdict, showSheet, pageOf, setIcon, setTip, selFeature, realRefs, axisOf, addNote, blip,
   say: (...a) => say(...a), card: () => replyCard, focus: () => askFocus, sync: () => { chromeEnv.syncPrompt && chromeEnv.syncPrompt(); }, noModel: () => noModel(S.cfg), forget: () => forget(S, askFocus), buildNow: (P) => build(P, wasm),
-  ways: { pizero: () => loadExample(), upload: () => chromeEnv.pickFile('start'), box: () => openWizard() } });
+  ways: { pizero: () => loadExample(), upload: () => chromeEnv.pickFile('start'), box: () => openWizard(), draw: () => setTimeout(() => tools.openMenu('draw'), 0), export: () => setTimeout(() => $('#exp').click(), 0), check: () => showSheet('check') } }); // later: the press that asks for a menu would close it
 const { runLocalPlan, rulesTurn } = asker, sendPrompt = (text = null) => asker.send(text);
 
 function setTheme(t) { S.theme = t; document.body.classList.toggle('light', t === 'light'); view.setTheme(t); statusBarFor(t); store.set('theme', t); if (panes) setTimeout(() => panes.theme(), 0); }

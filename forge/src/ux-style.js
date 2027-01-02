@@ -88,7 +88,7 @@ body[data-page=analysis] #bottom>*,body[data-page=reports] #bottom>*,body[data-p
 @media(pointer:coarse){
  :root{--hit:44px;--field-h:44px}
  /* :not(#_) lifts these above the narrow-screen rules that set 40 px (an id counts more than any class) */
- .chip:not(#_),.lnk:not(#_){min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+ .chip:not(#_):not([hidden]),.lnk:not(#_):not([hidden]){min-height:44px;display:inline-flex;align-items:center;justify-content:center}
  .ptabs button{min-width:48px;min-height:44px;justify-content:center;padding:6px 8px}
  #rail .rbtn{min-height:44px;height:44px}
  .fchip{height:44px;padding-left:12px}.fchip button{width:44px;height:44px}

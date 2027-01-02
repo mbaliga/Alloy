@@ -64,9 +64,9 @@ for (const [w, h] of [[390, 844], [360, 740]]) {
   const whole = (r, what) => { assert.equal(r.acts.length, 2, `${T}: ${what}: the first two actions exist`); for (const a of r.acts) { assert.ok(a.l >= 0 && a.r <= r.W, `${T}: ${what}: "${a.t}" is whole on screen ${a.l}..${a.r} of ${r.W}`); assert.ok(a.h >= 44, `${T}: ${what}: "${a.t}" is ${a.h} px`); } assert.equal(r.wide, false, `${T}: ${what}: no sideways page scroll`); };
   await pickAt(spots[0]);
   whole(await rowFit(), 'first pick');
-  // an action whose reply is "Nothing changed": the reply and the actions coexist
+  // an action that changes nothing and says why: the reply and the actions coexist
   await page.evaluate(() => { const a = document.querySelector('#ask'); a.value = 'make these vents bigger'; a.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#send').click(); });
-  await page.waitForFunction(() => !document.querySelector('#reply').hidden && /Nothing changed/.test(document.querySelector('#reply').textContent), null, { timeout: 30000 }).catch(async () => { throw new Error(T + ': no "Nothing changed" reply: ' + (await page.evaluate(() => [document.querySelector('#reply').hidden, document.querySelector('#reply').textContent, JSON.stringify(window.__af.S.focus)].join(' | ')))); });
+  await page.waitForFunction(() => !document.querySelector('#reply').hidden && /No vents on .* to resize yet/.test(document.querySelector('#reply').textContent), null, { timeout: 30000 }).catch(async () => { throw new Error(T + ': no reply about the vents: ' + (await page.evaluate(() => [document.querySelector('#reply').hidden, document.querySelector('#reply').textContent, JSON.stringify(window.__af.S.focus)].join(' | ')))); });
   await page.waitForTimeout(500);
   const both = await rowFit();
   assert.ok(both.reply, T + ': the reply is showing');

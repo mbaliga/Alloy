@@ -37,8 +37,10 @@ export const nameWords = (phrase) => flat(phrase).split(' ').filter((w) => w && 
  * The thing a phrase names among items [{ name, ... }]: { one: item, how: 'exact' | 'word' | 'part' } | { many: [items] } | { none: true }.
  * Exact name first, then every word a whole word of the name, then the same without the words that only say what kind of thing it is, then inside a word.
  */
+const ALSO = [[/\b(?:ethernet|network|lan)\b/i, ['eth', 'rj45', 'lan', 'ethernet']], [/\b(?:headphones?|audio)\b/i, ['audio', 'jack', 'headphone']], [/\bpower\b/i, ['pwr', 'dc', 'barrel']]]; // what people call a part, and how board files shorten it
 export function findNamed(items, phrase) {
-  const f = byName(items, phrase); if (!f.none || !items.some((x) => x.what)) return f;
+  let f = byName(items, phrase); if (f.none) for (const [re, l] of ALSO) if (re.test(phrase)) for (const w of l) { const g = byName(items, String(phrase).replace(re, w)); if (!g.none) { f = g; break; } }
+  if (!f.none || !items.some((x) => x.what)) return f;
   const said = items.filter((x) => x.what), g = byName(said.map((x) => ({ name: x.what, x })), phrase); // J3 is the HDMI plug: what the board file says it is
   return g.one ? { one: g.one.x, how: 'word' } : g.many ? { many: g.many.map((q) => q.x) } : g;
 }

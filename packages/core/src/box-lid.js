@@ -14,6 +14,13 @@ function heights(w) {
   const board = w.floor + w.standoffH + w.pcbT, rim = w.floor + w.innerH;
   return { board, rim, lip: rim - w.lipH, port: (p) => ({ lo: board + (+p.z || 0), hi: board + (+p.z || 0) + +p.h }) };
 }
+/** The outside of the closed box, in mm: { length, width, height }. */
+export const outsideOf = (w) => ({ length: r2(w.pcbL + 2 * w.clr + 2 * w.wall + (+w.roomL || 0)), width: r2(w.pcbW + 2 * w.clr + 2 * w.wall + (+w.roomW || 0)), height: r2(w.floor + w.innerH + w.lidT) });
+/** The sizes that give the box one outside size: what stands inside follows, and the mount holes stay on the board (`inset`: the inset asked for). */
+export function fromOutside(w, axis, mm, inset = w.holeInset) {
+  const n = { ...w, ...(axis === 'height' ? { innerH: r2(mm - w.floor - w.lidT) } : { [axis === 'length' ? 'pcbL' : 'pcbW']: r2(mm - 2 * w.clr - 2 * w.wall) }) };
+  return { ...n, holeInset: Math.min(n.pcbL, n.pcbW) > 1 ? Math.min(inset, r2(Math.min(n.pcbL, n.pcbW) / 2 - 0.5)) : inset };
+}
 /** Does the closed lid's lip reach down past the top of this port? */
 export const needsNotch = (w, p) => w.lipH > 0 && heights(w).port(p).hi > heights(w).lip + 1e-6;
 
@@ -22,14 +29,15 @@ export const needsNotch = (w, p) => w.lipH > 0 && heights(w).port(p).hi > height
  */
 export function wizardProblems(w, len = (v) => `${r2(v)} mm`) {
   const out = [], bad = (key, text) => out.push({ key, text }), H = heights(w);
-  const NAMES = { pcbL: 'PCB length', pcbW: 'PCB width', pcbT: 'PCB thickness', wall: 'Wall', floor: 'Floor', lidT: 'Lid', innerH: 'Height above floor', standoffD: 'Standoff Ø' };
-  for (const [k, n] of Object.entries(NAMES)) if (!(w[k] > 0)) bad(k, `${n} needs a size above 0.`);
-  for (const [k, n] of [['clr', 'Clearance'], ['cornerR', 'Corner radius'], ['standoffH', 'Standoff height'], ['screwD', 'Screw pilot Ø'], ['holeInset', 'Mount hole inset'], ['lipH', 'Lid lip'], ['lipTol', 'Lip tolerance']]) if (!(w[k] >= 0)) bad(k, `${n} needs a number, 0 or more.`);
+  const NAMES = { pcbL: 'Length', pcbW: 'Width', pcbT: 'Board thickness', wall: 'Wall', floor: 'Floor', lidT: 'Lid', innerH: 'Height', standoffD: 'Standoff Ø' };
+  for (const [k, n] of Object.entries(NAMES)) if (!(w[k] > 0)) bad(k, w[k] <= 0 && (k === 'innerH' || /^pcb[LW]$/.test(k)) ? `That leaves no room inside. Make the box more than ${len(r2(k === 'innerH' ? w.floor + w.lidT : 2 * w.clr + 2 * w.wall))} ${{ pcbL: 'long', pcbW: 'wide', innerH: 'high' }[k]}.` : `${n} needs a size above 0.`);
+  for (const [k, n] of [['clr', 'Room round the board'], ['cornerR', 'Corner radius'], ['standoffH', 'Standoff height'], ['screwD', 'Screw pilot Ø'], ['holeInset', 'Mount hole inset'], ['lipH', 'Lid lip'], ['lipTol', 'Lip tolerance']]) if (!(w[k] >= 0)) bad(k, `${n} needs a number, 0 or more.`);
   if (out.length) return out;
   const roomL = +w.roomL || 0, roomW = +w.roomW || 0; // room beyond the clearance, both ends together: the box is larger than its board needs
   if (roomL < -1e-6 || roomW < -1e-6) bad('room', `The board is ${len(w.pcbL)} × ${len(w.pcbW)}, so the box needs ${len(r2(w.pcbL + 2 * w.clr + 2 * w.wall))} × ${len(r2(w.pcbW + 2 * w.clr + 2 * w.wall))} or more outside. For another board, say its size: "board 50 x 30 mm".`);
+  const high = (inner) => len(r1up(inner + w.floor + w.lidT)); // heights are said of the closed box, as everywhere else
   const inL = w.pcbL + 2 * w.clr + Math.max(0, roomL), inW = w.pcbW + 2 * w.clr + Math.max(0, roomW), need = w.standoffH + w.pcbT + w.lipH, ri = Math.max(w.cornerR - w.wall, 0);
-  if (w.innerH < need - 1e-6) bad('innerH', `The lid cannot close: its lip would press on the board. Height above floor must be ${len(r1up(need))} or more, or the lip shorter.`);
+  if (w.innerH < need - 1e-6) bad('innerH', `The lid cannot close: its lip would press on the board. Make the box ${high(need)} high or more, or the lip shorter.`);
   if (w.screwD > 0 && (w.standoffD - w.screwD) / 2 < MIN_POST - 1e-6) bad('screwD', w.screwD >= w.standoffD ? `The screw pilot is as wide as the standoff, so no standoff is left. Make the standoff ${len(r1up(w.screwD + 2 * MIN_POST))} or more.` : `The standoff wall is too thin round the screw. Make the standoff ${len(r1up(w.screwD + 2 * MIN_POST))} or more.`);
   if (w.cornerR > Math.min(inL, inW) / 2 + w.wall) bad('cornerR', `The corner radius is more than half the box. Use ${len(Math.floor((Math.min(inL, inW) / 2 + w.wall) * 10) / 10)} or less.`);
   else {
@@ -48,8 +56,8 @@ export function wizardProblems(w, len = (v) => `${r2(v)} mm`) {
       bad(key, `${name} runs into the rounded corner of the ${SIDE[p.side || '-y']} wall, which would leave a thin strip there. Move it ${len(over)} towards the middle, or use a corner radius of ${len(r)} or less.`);
     }
     if (q.lo < w.floor - 1e-6) bad(key, `${name} cuts into the floor. Lift it by ${len(r1up(w.floor - q.lo))}.`);
-    if (q.hi > H.rim + 1e-6) bad(key, `${name} is taller than the box. Height above floor must be ${len(r1up(q.hi - w.floor))} or more.`);
-    else if (H.rim - q.hi > 1e-6 && H.rim - q.hi < MIN_BRIDGE - 1e-6) bad(key, `${name} leaves only ${len(H.rim - q.hi)} of wall above it. Height above floor must be ${len(r1up(q.hi - w.floor + MIN_BRIDGE))} or more.`);
+    if (q.hi > H.rim + 1e-6) bad(key, `${name} is taller than the box. Make the box ${high(q.hi - w.floor)} high or more.`);
+    else if (H.rim - q.hi > 1e-6 && H.rim - q.hi < MIN_BRIDGE - 1e-6) bad(key, `${name} leaves only ${len(H.rim - q.hi)} of wall above it. Make the box ${high(q.hi - w.floor + MIN_BRIDGE)} high or more.`);
     (w.ports || []).slice(0, i).forEach((o, k) => { // two openings side by side, or one over the other: the strip between them
       if ((o.side || '-y') !== (p.side || '-y')) return; const e = H.port(o), across = Math.abs(p.along - o.along) - (+p.w + +o.w) / 2, up = Math.max(q.lo, e.lo) - Math.min(q.hi, e.hi), gap = up < 0 ? across : across < 0 ? up : 0;
       if (gap > 1e-6 && gap < MIN_BRIDGE - 1e-6) bad(key, `${name} leaves only ${len(gap)} of wall between it and ${o.name || `Port ${k + 1}`}. Move them ${len(r1up(MIN_BRIDGE - gap))} further apart, or let them meet.`);

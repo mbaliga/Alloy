@@ -55,7 +55,7 @@ test('rules: the reply says what was built: the snaps with their strain at assem
   const P = boardProject(SENSOR);
   const s = localPlan(SNAP_PROMPT, P).say;
   assert.match(s, /snap-fit halves, tool-free/);
-  assert.match(s, /4 cantilever snaps .* each beam 1\.2 mm thick, 4 mm wide and [\d.]+ mm long with a 0\.5 mm undercut, sized for PLA \(allowable strain 1\.5 % at assembly, a typical value; PLA assumed: no material is set on Shell\): about [\d.]+ % strain at assembly \(an estimate, 1\.5·t·y\/L²\)/);
+  assert.match(s, /4 cantilever snaps .* each beam 1\.2 mm thick, 4 mm wide and [\d.]+ mm long with a 0\.5 mm undercut, sized for PLA \(allowable strain 1\.5 % at assembly, a typical value; PLA assumed: no material is set on Shell\): about [\d.]+ % strain at assembly \(an estimate\)/); assert.doesNotMatch(s, /L²/, 'no formula in a reply');
   const l = localPlan(SLIDE_PROMPT, P).say;
   assert.match(l, /open box with a sliding lid/);
   assert.match(l, /The front wall stops the lid, and a detent bump on the rear wall holds it shut/);

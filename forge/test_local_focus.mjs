@@ -121,8 +121,11 @@ test('a request that is not about the focus goes to the global planner when it u
 test('unsupported requests name the focus and list what can be done for that kind of focus, in one line', () => {
   const P = mk();
   const cases = [[partFocus(P, 'USB_DATA'), 'make it purple', /bigger opening/], [partFocus(P, 'RP3A0 SoC (assumed size and place)'), 'make it blue', /more room around this/],
-    [pointFocus(), 'make it purple', /add vents here.*add a hole here/], [{ kind: 'body', name: 'Shell' }, 'what is this', /thicker walls/], [{ kind: 'feature', id: 'x', name: 'Vents', body: 'Shell' }, 'make this wider', /inspector/]];
+    [pointFocus(), 'make it waterproof', /add vents here.*add a hole here/], [{ kind: 'body', name: 'Shell' }, 'make it waterproof', /thicker walls/], [{ kind: 'feature', id: 'x', name: 'Vents', body: 'Shell' }, 'make this wider', /inspector/]];
   for (const [f, t, re] of cases) { const r = planFocus(t, f, P, ctxOf(P)); assert.ok(r.handled && r.ops.length === 0, t); assert.match(r.say, re, t); assert.ok(!/\n/.test(r.say), 'one line'); assert.match(r.say, /^Pointing at /); }
+  for (const t of ['make it purple', 'use PETG', 'make it 90 mm long']) assert.equal(planFocus(t, pointFocus(), P, ctxOf(P)).handled, false, `${t}: about the whole design, whatever is pointed at`);
+  for (const [f, t, re] of [[{ kind: 'body', name: 'Shell' }, 'what is this', /^That is /], [pointFocus(), 'how thick is it here', /^(?:Shell is [\d.]+ mm thick there|How thick Shell is there could not be measured)\.$/], [pointFocus(), 'how do I add a hole here?', /^Say "add a hole here"/]]) { const r = planFocus(t, f, P, ctxOf(P)); assert.ok(r.handled && r.answer && !r.ops.length, t); assert.match(r.say, re, t); }
+  for (const t of ['is there a hole here?', 'why is it so thick here?']) assert.deepEqual(planFocus(t, pointFocus(), P, ctxOf(P)).ops || [], [], `${t}: a question adds nothing`);
 });
 
 test('point focus: vents, hole, boss, thicker, rib, and removal are typed feature ops at the picked point', () => {
@@ -283,8 +286,8 @@ test('the pcb block with no overrides is exactly what the generator always got (
 
 // ───────────────────────── the runner: apply, say, never a false success, report a failing row
 const env = (P0, extra = {}) => {
-  const S0 = { project: P0, focus: null, busy: false, result: null, undo: [] }, said = [];
-  return { S: S0, said, commit: (np) => { S0.undo.push(S0.project); S0.project = np; }, rebuildDone: async () => {}, say: (t) => said.push(t), undo: () => { S0.project = S0.undo.pop(); }, blip: () => {}, h: (tag, a, ...kids) => ({ tag, a, kids }), ...extra };
+  const S0 = { project: P0, focus: null, busy: false, result: null, undo: [] }, said = [], outcomes = [];
+  return { S: S0, said, commit: (np) => { S0.undo.push(S0.project); S0.project = np; }, rebuildDone: async () => {}, outcomes, say: (t, x, o) => { said.push(t); outcomes.push((o || {}).outcome); }, undo: () => { S0.project = S0.undo.pop(); }, blip: () => {}, h: (tag, a, ...kids) => ({ tag, a, kids }), ...extra };
 };
 test('runFocusPrompt: applies a typed op once, says what changed with before and after, and offers undo', async () => {
   const e = env(mk()); e.S.focus = partFocus(e.S.project, 'USB_DATA');
@@ -295,8 +298,8 @@ test('runFocusPrompt: applies a typed op once, says what changed with before and
 });
 test('runFocusPrompt: nothing changed is said as such; unsupported gets the help; global goes back to the caller; a locked part is refused', async () => {
   const e = env(mk()); e.S.focus = partFocus(e.S.project, 'USB_DATA');
-  assert.equal(await runFocusPrompt(e, 'less room'), 'said'); assert.match(e.said.at(-1), /^Nothing changed: /); assert.equal(e.S.undo.length, 0);
-  assert.equal(await runFocusPrompt(e, 'make it purple'), 'said'); assert.match(e.said.at(-1), /^Pointing at USB data connector: /);
+  assert.equal(await runFocusPrompt(e, 'less room'), 'said'); assert.match(e.said.at(-1), /^Nothing changed\. USB data connector has no extra room to take away/); assert.equal(e.outcomes.at(-1), 'refused'); assert.equal(e.S.undo.length, 0);
+  assert.equal(await runFocusPrompt(e, 'make it purple'), 'said'); assert.match(e.said.at(-1), /^Nothing changed\. Rules cannot read that request\. .*\(About: USB data connector\.\)$/, 'the reason first, what it is about last');
   assert.equal(await runFocusPrompt(e, 'compact enclosure'), false);
   e.S.project.pcb.components.find((c) => c.name === 'USB_DATA').locked = true;
   assert.equal(await runFocusPrompt(e, 'bigger opening'), 'said'); assert.match(e.said.at(-1), /locked by the user/); assert.equal(e.S.undo.length, 0, 'nothing applied');
@@ -306,7 +309,7 @@ test('runFocusPrompt: a row of the exact scorecard that fails after the edit is 
   let e = env(mk()); e.S.focus = partFocus(e.S.project, 'USB_DATA'); e.S.result = rows([]);
   e.rebuildDone = async () => { e.S.result = rows(['no interference: BOARD']); };
   await runFocusPrompt(e, 'more room around this');
-  assert.match(e.said.at(-1), /Fit check: this would cut into BOARD \(0\.4 mm³ overlaps\)\. Undo, or ask for less\./);
+  assert.match(e.said.at(-1), /Fit check: this would cut into the board by 0\.4 mm³\. Undo, or ask for less\./);
   e = env(mk()); e.S.focus = partFocus(e.S.project, 'USB_DATA'); e.S.result = rows(['no interference: BOARD']); e.rebuildDone = async () => {};
   await runFocusPrompt(e, 'more room around this');
   assert.match(e.said.at(-1), /still failing from before this change/); assert.doesNotMatch(e.said.at(-1), /Undo, or ask for less/);
