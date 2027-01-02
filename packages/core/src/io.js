@@ -242,7 +242,7 @@ function parseSTL(buf) {
   }
   const txt = new TextDecoder().decode(buf);
   const v = [...txt.matchAll(/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g)];
-  if (v.length < 3) throw new Error(n > 0 && size > buf.byteLength ? 'the STL file is cut short' : 'no triangles in this STL file');
+  if (v.length < 3) throw new Error(n > 0 && size > buf.byteLength ? 'This STL file is cut short. Export it again, or send it again.' : 'There are no triangles in this STL file. Export the model again, then import that file.');
   const pos = new Float32Array(v.length * 3), idx = new Uint32Array(v.length);
   v.forEach((m, i) => { pos[i * 3] = +m[1]; pos[i * 3 + 1] = +m[2]; pos[i * 3 + 2] = +m[3]; idx[i] = i; });
   return { pos, idx };

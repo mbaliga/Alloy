@@ -8,6 +8,7 @@
 // model emits from the op lines in ai.js.
 import { an } from '../../packages/core/src/article.js';
 import { applyOps } from '../../packages/core/src/model.js';
+import { madeBodies } from '../../packages/core/src/bodies.js';
 import { libraryEntries, partTypeOf, roomBox, requirementText } from '../../packages/core/src/part-types.js';
 import { edgeConnectors } from '../../packages/core/src/port-edges.js';
 import { findNamed, sideOf, N, LEN, TO_MM, quotesIn, mapQuotes, labelWords } from './read-words.js';
@@ -54,7 +55,10 @@ function tryOps(P, ops, done) {
   try {
     const r = applyOps(P, ops);
     return { ops, run: null, say: done(r.project, r.log) + RULES, understood: true };
-  } catch (e) { return { ops: [], run: null, say: `Nothing changed: ${String(e.message || e).replace(/\.$/, '')}.${RULES}`, understood: true }; }
+  } catch (e) {
+    if (ops[0] && ops[0].op === 'add_text' && !enclosureHere(P) && madeBodies(P).size) return { ops: [], run: null, say: `Nothing changed. Letters go where you point: tap the face, then say engrave "${ops[0].text}" here.${RULES}`, understood: true, refused: true };
+    return { ops: [], run: null, say: `Nothing changed: ${String(e.message || e).replace(/\.$/, '')}.${RULES}`, understood: true };
+  }
 }
 const enclosureHere = (P) => (P.features || []).find((f) => f.type === 'enclosure' && !f.suppressed);
 const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);

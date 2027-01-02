@@ -7,17 +7,18 @@ import { pcbFromTags } from '../../packages/core/src/pcb-tags.js';
 import { portCutouts, designEnclosure } from '../../packages/core/src/assembly-design.js';
 import { planParts, findPartIn, manyParts, partNames, looseName, askLoose } from './part-words.js';
 import { depthText } from '../../packages/core/src/connector-depth.js';
+import { plainPartName } from '../../packages/core/src/labels.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { stationsForAI, cornersThatJoin } from '../../packages/core/src/enclosure-stations.js';
 import { caseScrews } from '../../packages/core/src/clamshell-design.js';
 import { autoRows } from '../../packages/core/src/vent-rows.js';
 import { madeBodies } from '../../packages/core/src/bodies.js';
 import { partExtra, PART_CLEARANCE_MAX } from '../../packages/core/src/part-overrides.js';
-import { splitRequests, amountIn, changeIn, applyChange, flat, clauseAt } from './read-words.js';
+import { splitRequests, amountIn, changeIn, applyChange, flat, clauseAt, asksAt } from './read-words.js';
 import { plainWords, typed } from './plain-words.js'; // limits, sizes and spoken numbers in one form, before anything else reads the sentence
 import { whose } from './whose-words.js'; // a slot that is a part's opening, a size said against the board
 import { readWall, readGap, cornerWords, heldText, COLOUR_SAID } from './case-words.js';
-import { planBox, isBoxLid, BOARD_GONE } from './box-words.js'; // the wizard's box and lid
+import { planBox, isBox, BOARD_GONE } from './box-words.js'; // the wizard's box and lid
 import { planRemove } from './remove-words.js';
 import { planRoles, planFace } from './role-words.js';
 import { inMm } from './word-lengths.js';
@@ -36,8 +37,9 @@ import { everydayAsk } from './everyday-asks.js'; // ordinary wishes in the word
 import { readSentence, planDirect, unreadWords, bodyCalled, caseBodies, materialName } from './direct-words.js'; // one thing to change or to know: a colour, a size, a weight, the watts, an opening
 import { planFocus } from './local-focus.js';
 import { readMinus } from './minus-words.js';
+import { turned, unheard, leaveOut } from './turned-words.js'; // "no", "without", "less": a wish that is turned round
 import { planNoCase, TRY_BODY } from './no-case.js'; // a body and no board: a plain box, an imported STL
-import { planStart, nothingYet, namesStarter, withoutStarter, startSay, waysFor } from './start-words.js'; // an empty project
+import { planStart, nothingYet, anotherBoard, namesStarter, withoutStarter, startSay, waysFor } from './start-words.js'; // an empty project
 import { readSizes } from './size-subject.js'; // whose each size of the sentence is
 import { readWish, buttonFor, askedHow, inPickedUnit, sayInUnit, unitOfProject } from './wish-words.js'; // a complaint as the wish it stands for; the unit picked in the status bar
 import { wishes, joined, doubtOf, askBack, onePlace } from './deciding-words.js'; // a word nobody knows that decides the request: asked about, never passed over
@@ -88,6 +90,7 @@ function setAside(t0) {
  * The corners of a case: { rest, op, say } | { rest, no } | null. "rounded corners", "round the edges 2 mm", "corner radius 5 mm", "sharper corners". A case is a rounded section swept
  * along its length, so its corners are one radius at the top and one at the bottom. Edges said of the lid, or upright ones, stay with the edge tools.
  */
+const SHARPEST = 0.5; // mm: a corner of a case is never sharper
 function readCorner(t, project) {
   const m = cornerWords(t);
   const near = m && t.slice(...clauseAt(t, m.index, m.index + m.text.length)); // only the words said with the corners count: "a sliding lid, rounded corners" is not about the edges of the lid
@@ -95,13 +98,14 @@ function readCorner(t, project) {
   const { rest } = m, st = stationsForAI(project); if (!st) return { rest, say: '' };
   const a = amountIn(m.text), { at, less, round } = m, keys = /top|upper/.test(at || '') ? ['radius_top_mm'] : /bottom|lower/.test(at || '') ? ['radius_bottom_mm'] : ['radius_bottom_mm', 'radius_top_mm'], now = Math.max(...st.stations.flatMap((q) => keys.map((k) => q[k])));
   const lim = a && changeIn(m.text), held = lim && lim.bound && applyChange(lim, now, 0) === now; if (held) return { rest, no: heldText(`The ${keys.length > 1 ? 'corners' : `${/top/.test(keys[0]) ? 'top' : 'bottom'} corners`} are`, now, lim) };
-  const want = a ? a.mm : less ? Math.max(0.5, now / 2) : /\b(?:rounder|softer|more)\b/.test(m.text) ? now + 1.5 : Math.max(4, now), where = keys.length > 1 ? 'corners' : `${/top/.test(keys[0]) ? 'top' : 'bottom'} corners`;
+  const want = a ? a.mm : less ? (/\bsharper\b|\bless\b/.test(m.text) ? Math.max(SHARPEST, now / 2) : SHARPEST) : /\b(?:rounder|softer|more)\b/.test(m.text) ? now + 1.5 : Math.max(4, now), where = keys.length > 1 ? 'corners' : `${/top/.test(keys[0]) ? 'top' : 'bottom'} corners`;
+  if (less && !a && now <= SHARPEST + 0.05) return { rest, no: `The ${where} of the case are as sharp as they can be, ${+now.toFixed(2)} mm.` };
   if (Math.abs(want - now) < 0.05 || round && want < now) return { rest, no: `The ${where} of the case are already rounded, ${+now.toFixed(2)} mm. Say "corner radius ${+want.toFixed(2)} mm" to make them exactly that.` }; // "round the edges 1 mm" never makes them sharper
   const fit = cornersThatJoin(project, st.stations, keys, want), op = { op: 'set_enclosure_stations', stations: fit.stations }, most = fit.joint ? `the most ${fit.joint === 'screws' ? 'its screws leave' : 'the joint between the halves has'} room for` : 'the most this case has room for';
   try { applyOps(project, [op], { actor: 'user' }); } catch (e) { return { rest, no: `The ${where} stay at ${+now.toFixed(2)} mm: ${String(e.message || e).replace(/ — .*$/, '').replace(/^set_enclosure_stations /, '')}.` }; }
   const got = Math.max(...op.stations.flatMap((q) => keys.map((k) => q[k]))), short = got < want - 0.05; // what the case has room for, read from the change itself
   if (short && Math.abs(got - now) < 0.05) return { rest, no: `The ${where} are ${+now.toFixed(2)} mm already, ${most}.` };
-  return { rest, op, say: `${where} rounded to ${+got.toFixed(2)} mm${short ? `, ${most}` : ` (was ${+now.toFixed(2)} mm)`}` };
+  return { rest, op, say: `${where} rounded to ${+got.toFixed(2)} mm${short ? `, ${most}` : `${!a && less && want === SHARPEST ? ', the sharpest a case can have' : ''} (was ${+now.toFixed(2)} mm)`}` };
 }
 const CASE_ANY = 'enclosure|case|casing|housing|box|shell|body';
 
@@ -143,7 +147,25 @@ function clamshellNote(project, asm, o) {
 /** localPlan(text, project, { bodies }) -> { ops, run, say, understood }. `bodies`: the built ones, for questions about weight and size. `run` is 'thermal' | 'thermal3d' | 'airflow' | 'structural' | null. */
 export function localPlan(text0, project, ctx = {}) {
   if (ctx.nested) return planText(text0, project, ctx);
-  const r = plainPlan(fromStart(inPickedUnit(text0, unitOfProject(project)), project, ctx)); return { ...r, say: sayInUnit(r.say, ((project || {}).settings || {}).units) }; // src/plain-reply.js
+  const r = plainPlan(heard(inPickedUnit(text0, unitOfProject(project)), project, ctx)); return { ...r, say: sayInUnit(r.say, ((project || {}).settings || {}).units) }; // src/plain-reply.js
+}
+const NOTHING = /^(?:(?:please|make|keep|get|have|want|it|this|that|the|and|but|with|a|an|be|should|case|box)\b\s*)*$/, without = (r, no) => ({ ...r, understood: true, say: r.ops.length || r.run ? `${r.say.replace(RULED, '')} ${/ was not done:/.test(no) ? '' : 'Not done: '}${no}${RULED}` : `Nothing changed. ${no}${RULED}`, ...(r.ops.length || r.run ? {} : { refused: true }) }), refuse = (say) => ({ ops: [], run: null, say: `Nothing changed. ${say}${RULED}`, understood: true, refused: true });
+/** A request with what it turns round read first, and nothing done on half of what was said: a clause whose "no" or "less" no rule heard is left out, and the reply says so (src/turned-words.js). */
+/** Words about an opening while there is no case: a case makes the openings, and the part behind one is not what was meant. '' when it is none of that. */
+function noOpeningYet(text, project) {
+  const t = String(text).toLowerCase(); if (!project || (project.features || []).some((f) => f.type === 'enclosure' && !f.suppressed) || !Object.values(project.assets || {}).some((a) => a && a.kind === 'assembly') || /["“”]|\b(?:design|build|create|generate|compact|wrap|case|enclosure|housing)\b|^\s*(?:what|how|why|which|who|is|are|does|do i)\b/.test(t)) return '';
+  const m = /\b(?:close|cover|seal|block|fill|shut|remove|delete|skip|drop|get rid of|take (?:out|away)|open|reopen|restore|enlarge|widen|move|shift|make)\b\s+(?:up\s+)?((?:the|all|every|my|its|an?)\s+)*([^,;]*?)\s*\b(?:openings?|cut-?outs?)\b/.exec(t) || /\b(?:no|needs? no|n.?t need an?|n.?t want an?)\s+(?:hole|opening|cut-?out)s?\b(?:\s+for\s+(?:the )?([^,;.]*))?/.exec(t); if (!m) return '';
+  const name = (m.length > 2 ? m[2] : m[1] || '').trim(), what = name && /^[\w -]{2,24}$/.test(name) ? name : 'hdmi'; return `There is no case yet, so there are no openings. Say "design a case", or "design a case with no ${what} opening".`;
+}
+function heard(text0, project, ctx) {
+  const { text: told, no } = turned(text0), text = isBox(project) ? told.replace(/^\s*,?\s*(?:please\s+)?(?:close|cover|seal|block|fill)(?:\s+up)?\s+((?:the\s+)?(?:(?!(?:and|or|with)\b)[\w-]+\s+){1,4}?(?:openings?|holes?|cut-?outs?|ports?|slots?))\s*$/i, 'remove $1') : told; if (no && NOTHING.test(text)) return refuse(no);
+  const more = text.split(/[,;]|\b(?:and|but|then)\b/).slice(1), early = more.length && (/\d/.test(text) || more.some(asksAt) || !/\b(?:openings?|cut-?outs?)\s*[.!]*$|\b(?:openings|cut-?outs) for\b/i.test(text)) ? '' : noOpeningYet(text, project); if (early) return refuse(early);
+  const other = anotherBoard(text, project); if (other) return { ...refuse(other.say), ...(other.choices.length ? { choices: other.choices } : {}) };
+  const seen = new Map(), plan = (x) => { if (!seen.has(x)) seen.set(x, fromStart(x, project, ctx)); return seen.get(x); }, r = plan(text), loose = r.start || !r.ops.some((o) => o.op === 'design_enclosure') ? null : (r.unread || []).find((w) => /^\d+(?:\.\d+)?$/.test(w) && new RegExp(`(?<![\\w.])${w}\\s*(?:mm\\b)?\\s*(?:$|[,;.!]|and\\b|with\\b)`).test(text.toLowerCase())); // "design a case, 60 mm": a size of nothing
+  if (loose) return refuse(`What is the ${loose} for? Say it with what it is the size of, like "${loose} mm long" or "2 mm walls".`);
+  const deaf = r.start || !(r.ops.length || r.run) ? [] : unheard(plainWords(text), plan); if (!deaf.length) return no ? without(r, no) : r;
+  const rest = deaf.reduce((t, c) => leaveOut(t, c.t), text), why = `${[...(no ? [no] : []), `${deaf.map((c) => `"${c.t}"`).join(' and ')} was not done: say what you want in its place.`].join(' ')}`;
+  return NOTHING.test(rest) || rest === text ? refuse(why) : without(plan(rest), why);
 }
 /** An empty project first gets what the request is about (the built-in board, a box of the size it says); what cannot be begun is answered with the ways to begin. */
 function fromStart(text0, project, ctx) {
@@ -166,11 +188,17 @@ function planText(text0, project, ctx) {
   const text = ask.text.replace(/\bsnap[- ]on(?=[- ](?:lid|cover|cap|top|case|enclosure|housing)\b)/gi, 'snap-fit'); // 2,5 mm is 2.5 mm; a snap-on lid is a snap fit, nothing on a lid
   const faced = ctx.nested ? null : planFace(text, project); if (faced) return faced;
   const own = ctx.nested ? { text } : whose(text, project, /\b(?:board|pcb|circuit)\b/i.test(text) ? withCase(project) : project); if (own.ask) return { ops: [], run: null, say: `Nothing changed. ${own.ask}${RULED}`, understood: true };
-  if (!ctx.sizes && project) ctx = { ...ctx, sizes: readSizes(inMm(own.text.toLowerCase()), project, { single: !compactState(project) && !isBoxLid(project) && madeBodies(project).size > 0 }) };
-  let r = planAll(own.text, project, ctx); if (!ctx.nested && r.say) r = { ...r, say: typed(r.say, num.text) };
+  if (!ctx.sizes && project) ctx = { ...ctx, sizes: readSizes(inMm(own.text.toLowerCase()), project, { single: !compactState(project) && !isBox(project) && madeBodies(project).size > 0 }) };
+  let r = planAll(own.text, project, ctx); if (!ctx.nested && r.say) r = { ...r, say: typed(r.say, num.text).replace(/^Designed a fitted enclosure \((?:default settings|with what you set)\)\. (?:Kept: [^]*?\. )?(?=Designed a fitted enclosure)/, '') }; // two clauses, one case
+  if (!ctx.nested && project) r = { ...r, ops: roundClosed(project, r.ops || []) };
   if (ctx.nested || !project || !(r.ops || []).some((o) => RESIZES.has(o.op))) return r;
   const P = designed(project, ...r.ops), note = P ? depthText(project, P) : '';
   return note && !r.say.includes(note) ? { ...r, say: r.say.includes(RULED) ? r.say.replace(RULED, ` ${note}${RULED}`) : `${r.say} ${note}` } : r;
+}
+/** A port that is closed in the sentence that asks for the case: the wall goes round that connector now, so the case is made with it closed, where that makes another one. */
+function roundClosed(project, ops) {
+  const d = ops.findIndex((o) => o.op === 'design_enclosure'); if (d < 0 || ops.findLastIndex((o) => o.op === 'set_port' && o.remove) < d) return ops;
+  const again = { op: 'design_enclosure', asset: ops[d].asset }, P = designed(project, ...ops), Q = P && designed(project, ...ops, again), size = (X) => JSON.stringify((X.features.find((f) => f.type === 'enclosure' && !f.suppressed) || { spec: {} }).spec.stations); return Q && size(Q) !== size(P) ? [...ops, again] : ops;
 }
 /** The project with its first case, when an imported board has none yet: only then the size of the board is known. */
 function withCase(P) {
@@ -215,7 +243,7 @@ function refusedBy(project, asm, o) {
 function keptNote(project, asm, o, typed = { wall: true, clearance: true }) {
   try {
     const { asset, op, ...opts } = o; if (opts.compact >= 1) for (const k of ['wall', 'clearance']) if (!typed[k]) delete opts[k]; // the level's own numbers, not asked for by name
-    const { kept, dropped, moved, lost } = tried(project, asm, opts).summary, out = [];
+    const { kept: all, dropped, moved, lost } = tried(project, asm, opts).summary, kept = all.filter((l) => !(typed.size && /^the case [\d.]+ mm/.test(l)) && !(typed.corner && new RegExp(`^(?:${typed.corner}) corners rounded`).test(l))), out = [];
     if (dropped.length) out.push(`Replaced: ${dropped.join('; ')}.`); if (kept.length) out.push(`Kept: ${kept.join('; ')}.`);
     if (moved.length) out.push(`Moved with the case: ${quoted(moved)}.`); if (lost.length) out.push(`Check ${lost.map((l) => `"${l.name}": ${l.why}`).join('; ')}.`);
     return out.join(' ');
@@ -312,7 +340,7 @@ function readPlan(text, project, sen, ctx) {
   }
   const rw = planRoles(text, project); if (rw) return rw; // leave out / sticks out / inside / old case for a family or a part (src/role-words.js)
   const pm = planMeaning(text, project); if (pm) return pm; // E7: "tag J1 as USB-C", "add a button over SW1", "label J1 USB" (src/meaning-words.js)
-  const rm = !sen.question && project && !(isBoxLid(project) && BOARD_GONE.test(firstWords)) ? planRemove(firstWords, project, { inCase: caseBodies(project) }) : null; // what is named to be taken away, and nothing near it (src/remove-words.js)
+  const rm = !sen.question && project && !(isBox(project) && BOARD_GONE.test(firstWords)) ? planRemove(firstWords, project, { inCase: caseBodies(project) }) : null; // what is named to be taken away, and nothing near it (src/remove-words.js)
   if (rm && rm.rewrite) return readPlan(rm.rewrite, project, { ...sen, text: rm.rewrite }, ctx);
   if (rm) return { ops: rm.ops.map((o) => (o.op === 'design_enclosure' ? { asset: asm, ...o } : o)), run: null, say: `${rm.said.length ? `Done: ${rm.said.join(', ')}. ` : rm.ops.length ? '' : /^Nothing/.test(rm.notes[0] || '') ? '' : 'Nothing changed. '}${rm.notes.join(' ')}`.trim() + RULED, understood: true };
   const bx = !sen.question && project ? planBox(low, project, ctx.sizes) : null;
@@ -335,7 +363,7 @@ function readPlan(text, project, sen, ctx) {
   // the wall and the space round the parts are read first, so their numbers are never taken for a size of the case
   let t = corner ? corner.rest : low; const early = [], after = []; let wall = null, clr = null, whole = false, screwsAsked = 0;
   if (!sen.question) {
-    if (asm && (/\bm\d(?:\.\d)?\s+(?:screws|bolts)\b/.test(t) || CLAMSHELL_WORDS.test(low))) t = t.replace(/\b(\d+|two|three|four|six|eight)\s+(?:x\s+)?(?=(?:m\d(?:\.\d)?\s+)?(?:screws|bolts)\b)/, (m, n) => { screwsAsked = { two: 2, three: 3, four: 4, six: 6, eight: 8 }[n] || +n; return ''; }); // how many is the case's own matter: it is said when it comes out otherwise
+    if (asm && (/\bm\d(?:\.\d)?\s+(?:screws|bolts)\b/.test(t) || CLAMSHELL_WORDS.test(low))) t = t.replace(/(?<![\w.])(\d+|two|three|four|six|eight)\s+(?:x\s+)?(?=(?:m\d(?:\.\d)?\s+)?(?:screws|bolts)\b)/, (m, n) => { screwsAsked = { two: 2, three: 3, four: 4, six: 6, eight: 8 }[n] || +n; return ''; }); // how many is the case's own matter: it is said when it comes out otherwise
     if (now) { const w = readWall(t, cs ? cs.wall : null); if (w) { t = w.rest; if (w.no) early.push(w.no); else { wall = w.wall; whole = true; } } }
     for (let k = 0; k < 2 && now; k++) { const g = readGap(t, cs ? cs.clearance : null, base); if (!g) break; t = g.rest; if (g.no) early.push(g.no); else if (g.gap != null) { clr = g.gap; whole = true; } else after.push(g); }
   }
@@ -344,11 +372,11 @@ function readPlan(text, project, sen, ctx) {
   let dr = dr0; const asSaid = t; if (dr) t = ` ${dr.rest} `;
   const apart = cs || design0 ? setAside(t) : { rest: t, away: [] }; t = apart.rest; // "a thicker lid", "bigger screws": said of one thing, so never done to the whole case
   early.push(...apart.away.map((x) => x.why).filter(Boolean));
-  let lead = ''; const ops = [], said = [], notes = [...early], read = []; // read: the pieces of the sentence a rule has used
+  let lead = ''; const out = [], ops = [], said = [], notes = [...early], read = []; // read: the pieces of the sentence a rule has used
   const num = (s, re) => { const m = s.match(re); if (m) read.push(m[0]); return m ? parseFloat(m[1]) : null; }, use = (re) => { const all = t.match(new RegExp(re.source, 'g')) || []; read.push(...all); return all.length > 0; };
   let run = dr ? dr.run : null, floorMsg = '', remade = null; // remade: the case made again only for its snaps
 
-  const typed = { wall: wall != null, clearance: clr != null };
+  const typed = { wall: wall != null, clearance: clr != null, size: !!dr && dr.ops.some((x) => x.op === 'set_enclosure_stations'), corner: corner && corner.op ? (/^(top|bottom) /.exec(corner.say) || ['', 'top|bottom'])[1] : '' }; // what the sentence sets itself is not "kept"
   const THIN = /\b(?:thinner|thin|slimmer|thinnest|minimum)\s+walls?\b/, thinWalls = !!cs && THIN.test(t);
   const hasNeg = !!cs && /\b(?:without|no)\s+(?:the\s+|a\s+|an\s+|any\s+)?[a-z0-9]/.test(t);
   const lever = !!cs && (wall != null || clr != null || thinWalls);
@@ -433,7 +461,7 @@ function readPlan(text, project, sen, ctx) {
       if (/^(?:holes?|gaps?)$/.test(w)) { notes.push(`I ignored "${m[0].trim()}": the openings are for the connectors and the vents are for air. Say "no vents" to close the vents, or name the opening to close.`); continue; }
       const f = findPartIn(project, w), loose = looseName(project, w); if (loose) { notes.push(askLoose(w, loose, 'remove')); continue; }
       if (f.i != null && project.assets[f.id].parts[f.i].tag === 'board') notes.push(`I ignored "${m[0].trim()}": the board cannot be left out.`);
-      else if (f.i != null) { if (!pre.some((x) => x.part === f.i)) { pre.push({ op: 'delete_part', asset: f.id, part: f.i }); said.push(`without ${nice(f.name)}`); } }
+      else if (f.i != null) { if (!pre.some((x) => x.part === f.i)) { pre.push({ op: 'delete_part', asset: f.id, part: f.i }); said.push(`without ${nice(f.name)}`); out.push(plainPartName(f.name)); } }
       else if (f.many) notes.push(`I ignored "${m[0].trim()}": ${manyParts(w, f.many)}. Name one of them.`);
       else notes.push(`I ignored "${m[0].trim()}": no part of the board is called "${w}".`);
     }
@@ -506,9 +534,10 @@ function readPlan(text, project, sen, ctx) {
     const plastic = !made && cs && cs.feature.architecture === 'snap' && asm && direct.find((o) => o.op === 'set_body_material'); // the snaps bend as far as their plastic lets them: another plastic, other snaps
     if (plastic) { const again = { op: 'design_enclosure', asset: asm }, beam = (Q) => { try { return (/and ([\d.]+) mm long/.exec(tried(Q, asm, {}).log.find((l) => /^snaps:/.test(l)) || '') || [])[1]; } catch (_) { return null; } }, was = beam(project), now2 = inPlastic(project, dr), to = now2 && beam(now2); if (to && designed(project, ...ops, again)) { ops.push(again); remade = again; notes.push(was && was !== to ? `The snaps were made again for it: ${to} mm long, they were ${was} mm.` : 'The snaps hold in it as they are.'); } else notes.push('The snaps could not be sized for it. Say "two halves with screws" for a case that closes without them.'); lead = `${dr.said.find((x) => / in /.test(x)) || 'New material'}.`; }
     if (made && !cs && made.architecture === 'snap' && direct.some((o) => o.op === 'set_body_material')) ops.push({ op: 'design_enclosure', asset: asm }); // the first case has no body to be of a plastic: made again, its snaps are sized for the one that was said
-    if (own.length && !d && asm) { const k = keptNote(project, asm, ops.find((o) => o.op === 'design_enclosure')); if (k) notes.push(k); }
+    if (own.length && !d && asm) { const k = keptNote(project, asm, ops.find((o) => o.op === 'design_enclosure'), { ...typed, wall: true, clearance: true }); if (k) notes.push(k); }
   }
   ops.push(...later);
+  if (out.length) lead = [lead, `The case has no room for ${out.length > 1 ? `${out.slice(0, -1).join(', ')} and ${out.at(-1)}` : out[0]} now.`].filter(Boolean).join(' '); // a part that is left out is on the face of the card: the real one no longer fits
   let rest = t; for (const m of [...read].sort((x, y) => y.length - x.length)) if (m.trim()) rest = rest.replace(new RegExp(`${/^\w/.test(m) ? '(?<!\\w)' : ''}${m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${/\w$/.test(m) ? '(?!\\w)' : ''}`, 'g'), ' '); // whole words: the "a" of "a day" is not in "and"
   const boardWords = new Set(flat(asm && project.assets[asm].name).split(' ')); // "a case for a raspberry pi zero": the board that is here
   const named = new Set(notes.flatMap((n) => [...String(n).matchAll(/nothing was changed for ((?:"[^"]+"(?: and )?)+)/g)].flatMap((m) => m[1].match(/[\w-]+/g)))); // said already

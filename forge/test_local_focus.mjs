@@ -121,7 +121,7 @@ test('a request that is not about the focus goes to the global planner when it u
 test('unsupported requests name the focus and list what can be done for that kind of focus, in one line', () => {
   const P = mk();
   const cases = [[partFocus(P, 'USB_DATA'), 'make it purple', /bigger opening/], [partFocus(P, 'RP3A0 SoC (assumed size and place)'), 'make it blue', /more room around this/],
-    [pointFocus(), 'make it waterproof', /add vents here.*add a hole here/], [{ kind: 'body', name: 'Shell' }, 'make it waterproof', /thicker walls/], [{ kind: 'feature', id: 'x', name: 'Vents', body: 'Shell' }, 'make this wider', /inspector/]];
+    [pointFocus(), 'make it waterproof', /add vents here.*add a hole here/], [{ kind: 'body', name: 'Shell' }, 'make it waterproof', /thicker walls/], [{ kind: 'feature', id: 'x', name: 'Vents', body: 'Shell' }, 'make this wider', /"make it 2 mm wider".*"remove it".*Inspector/]];
   for (const [f, t, re] of cases) { const r = planFocus(t, f, P, ctxOf(P)); assert.ok(r.handled && r.ops.length === 0, t); assert.match(r.say, re, t); assert.ok(!/\n/.test(r.say), 'one line'); assert.match(r.say, /^Pointing at /); }
   for (const t of ['make it purple', 'use PETG', 'make it 90 mm long']) assert.equal(planFocus(t, pointFocus(), P, ctxOf(P)).handled, false, `${t}: about the whole design, whatever is pointed at`);
   for (const [f, t, re] of [[{ kind: 'body', name: 'Shell' }, 'what is this', /^That is /], [pointFocus(), 'how thick is it here', /^(?:Shell is [\d.]+ mm thick there|How thick Shell is there could not be measured)\.$/], [pointFocus(), 'how do I add a hole here?', /^Say "add a hole here"/]]) { const r = planFocus(t, f, P, ctxOf(P)); assert.ok(r.handled && r.answer && !r.ops.length, t); assert.match(r.say, re, t); }

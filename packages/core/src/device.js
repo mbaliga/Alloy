@@ -11,7 +11,7 @@
 import { baseName, orientBox, orientOf } from './assembly.js';
 import { effAsset, live } from './part-ops.js';
 import { portPads, portWide } from './part-overrides.js';
-import { inCapitals } from './labels.js';
+import { inCapitals, plainPartName } from './labels.js';
 
 export const ROLES = ['inside', 'sticks', 'case', 'out'];
 export const ROLE_LABEL = { inside: 'Inside', sticks: 'Sticks out', case: 'Old case', out: 'Leave out', board: 'Board' };
@@ -405,6 +405,8 @@ export function organicStations(pcb, { wall = 1.6, clearance = 0.3, kappa = 0.8,
 export function keptBox(asset, i) { const e = effAsset(asset); return orientBox(e.parts[i].bbox, orientOf(asset)); }
 
 const r1 = (v) => Math.round(v * 10) / 10;
+/** Somebody closed the opening of this part (set_port remove). */
+const isShut = (P, c) => !!(((P.pcb || {}).portOverrides || {})[c.name] || {}).remove;
 /** What the assistant (and the summary line) need to know about the roles of an assembly: families, counts, and the envelope of what is wrapped and of the old case. */
 export function wrapInfo(asset) {
   const e = effAsset(asset), M = orientOf(asset), lv = e.parts.map((p, i) => ({ p, i })).filter(({ p }) => live(p));
@@ -430,7 +432,7 @@ export const the = (label) => (/^(part \d|\d)/i.test(String(label)) || BOARD_REF
 export function wrapSentence(P, env) {
   const id = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'); if (!id) return null;
   const a = P.assets[id], info = wrapInfo(a), enc = (P.features || []).find((f) => f.type === 'enclosure');
-  const comps = ((P.pcb && P.pcb.components) || []).filter((c) => c.opening && c.source === id && typeof c.part === 'number' && a.parts[c.part]);
+  const comps = ((P.pcb && P.pcb.components) || []).filter((c) => c.opening && !isShut(P, c) && c.source === id && typeof c.part === 'number' && a.parts[c.part]);
   const fams = new Map(familiesOf(a).map((f) => [f.key, f])), groups = new Map(), deep = new Map(), ports = new Map(), called = new Map(comps.map((c) => [familyKey(a.parts[c.part]), a.parts[c.part].name])); // called: one part of a board file goes by its own name there, J1
   const own = (k, f) => (BOARD_REF.test(called.get(k)) ? called.get(k) : f.label);
   // a tip more than 0.5 mm below the outer face does not stick out: it is reachable through its opening, and the sentence says how deep and why (round 19 Q9).
@@ -460,8 +462,8 @@ export function wrapSentence(P, env) {
 
 /** The same in a few words, for the card: "Wrapped 10 parts. Every port opens." deep: a connector sits too far in for a plug, so nothing is said of the ports. */
 export function wrapHeadline(P, { deep = false } = {}) {
-  const long = wrapSentence(P, null); if (!long) return null; const n = /^Wrapped \d+ parts?/.exec(long)[0], out = /^Wrapped \d+ parts?, ([^;]{1,60}? sticks? out)[;,]/.exec(long), open = ((P.pcb && P.pcb.components) || []).some((c) => c.opening);
-  const say = out ? `${out[1][0].toUpperCase()}${out[1].slice(1)}.` : ''; return `${n}.${say ? ` ${say}` : ''}${open && !deep ? ' Every port opens.' : ''}`;
+  const long = wrapSentence(P, null); if (!long) return null; const n = /^Wrapped \d+ parts?/.exec(long)[0], out = /^Wrapped \d+ parts?, ([^;]{1,60}? sticks? out)[;,]/.exec(long), pcb = P.pcb || {}, all = (pcb.components || []).filter((c) => c.opening), shut = all.filter((c) => isShut(P, c)).map((c) => plainPartName(c.name)), open = all.length > shut.length;
+  const say = out ? `${out[1][0].toUpperCase()}${out[1].slice(1)}.` : '', closed = !shut.length ? '' : shut.length > 2 ? ` ${shut.length} ports are closed.` : ` ${shut.join(' and ')} ${shut.length > 1 ? 'are' : 'is'} closed.`; return `${n}.${say ? ` ${say}` : ''}${closed}${open && !deep ? (shut.length ? ' Every other port opens.' : ' Every port opens.') : ''}`;
 }
 
 /**

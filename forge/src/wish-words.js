@@ -1,7 +1,7 @@
 // What a person says of what they have, turned into what they want: "the fit is too tight" asks for more room, never for a tighter case. Read before the readers of sizes and styles, which see
 // only the word. Also the numbers without a unit, which are in the unit picked in the status bar, and the words that make a size an inside size. Pure text functions over the design there is.
 import { compactState } from '../../packages/core/src/compact.js';
-import { isBoxLid } from './box-words.js';
+import { isBox, isBoxLid } from './box-words.js';
 import { N, CASE } from './read-words.js';
 
 const VERB = "(?:is|are|was|were|'s|came out|comes out|turned out|ended up|looks?|feels?|seems?|got|gets|has become)", SOME = '(?:a (?:bit|little|touch)|slightly|somewhat|much|way|far|really|just|still|always|rather|quite|very)';
@@ -14,15 +14,15 @@ const OPENING = /\b(?:openings?|ports?|cut-?outs?|holes?|slots?|windows?|connect
 const SIZE = { long: 'shorter', short: 'longer', wide: 'narrower', narrow: 'wider', high: 'lower', tall: 'lower', deep: 'lower', low: 'taller' };
 
 /** What to do about the heat, said the same way however it is asked; '' where there is nothing to cool. */
-const cooler = (P) => (compactState(P) ? 'For more air, say "more vents" or "bigger vents". To see how hot it gets, say "run the heat analysis".' : isBoxLid(P) ? 'For more air, tap the lid and say "add vents here". To see how hot it gets, say "run the heat analysis".' : '');
+const cooler = (P) => (compactState(P) ? 'For more air, say "more vents" or "bigger vents". To see how hot it gets, say "run the heat analysis".' : isBox(P) ? 'For more air, tap a face and say "add vents here". To see how hot it gets, say "run the heat analysis".' : '');
 /** What the words about one thing ask for: a sentence the readers know, { say } when words cannot do it, or null when it is not about the design. */
 function wishFor(who, adj, mm, P) {
-  const s = String(who || '').replace(/^\s*(?:i|we) (?:think|feel|believe|guess|find|fear)(?: that)?\b|^\s*(?:it seems|looks like)(?: that)?\b/, ' ').replace(/[^\w\s'-]/g, ' ').replace(/\s+/g, ' ').trim(), e = !!compactState(P), box = isBoxLid(P), tight = /^(?:tight|small|cramped|snug|compact|tiny|slim)$/.test(adj), loose = adj === 'loose', big = /^(?:big|large|bulky|huge|roomy|spacious|wobbly)$/.test(adj);
+  const s = String(who || '').replace(/^\s*(?:i|we) (?:think|feel|believe|guess|find|fear)(?: that)?\b|^\s*(?:it seems|looks like)(?: that)?\b/, ' ').replace(/[^\w\s'-]/g, ' ').replace(/\s+/g, ' ').trim(), e = !!compactState(P), box = isBox(P), lidded = isBoxLid(P), tight = /^(?:tight|small|cramped|snug|compact|tiny|slim)$/.test(adj), loose = adj === 'loose', big = /^(?:big|large|bulky|huge|roomy|spacious|wobbly)$/.test(adj);
   if (OPENING.test(s) && !/\bvent/.test(s)) return null; // the openings have a reader of their own
   if (/\bvents?\b|\bair ?holes\b/.test(s)) return tight || adj === 'narrow' || adj === 'thin' ? 'bigger vents' : big || adj === 'wide' ? 'smaller vents' : adj === 'few' ? 'more vents' : adj === 'many' ? 'fewer vents' : null;
   if (/\bwalls?\b|^(?:the )?plastic$/.test(s)) return /^(?:thin|weak|flimsy|flexible)$/.test(adj) ? 'thicker walls' : /^(?:thick|strong|heavy)$/.test(adj) ? 'thinner walls' : null;
   if (/\bcorners?\b|\bedges?\b/.test(s)) return /^(?:sharp|square|hard)$/.test(adj) ? 'rounder corners' : /^(?:round|rounded|soft)$/.test(adj) ? 'sharper corners' : null;
-  if (/\b(?:lid|cap|cover)\b/.test(s)) return tight || loose || adj === 'hard' ? { say: box ? `How tight the lid sits is the gap round its lip, "lipTol" under Parameters. Make it ${loose ? 'smaller' : 'larger'} by 0.05 mm and print the lid again.` : 'How tight the lid sits is not set in words. For a lid that closes another way, say "snap-fit", "sliding lid" or "two halves with screws".' } : /^(?:thin|thick)$/.test(adj) && box ? `make the lid ${adj === 'thin' ? 'thicker' : 'thinner'}` : null;
+  if (/\b(?:lid|cap|cover)\b/.test(s)) return tight || loose || adj === 'hard' ? { say: lidded ? `How tight the lid sits is the gap round its lip, "lipTol" under Parameters. Make it ${loose ? 'smaller' : 'larger'} by 0.05 mm and print the lid again.` : 'How tight the lid sits is not set in words. For a lid that closes another way, say "snap-fit", "sliding lid" or "two halves with screws".' } : /^(?:thin|thick)$/.test(adj) && lidded ? `make the lid ${adj === 'thin' ? 'thicker' : 'thinner'}` : null;
   if (!WHOLE.test(s)) return OTHER[adj] && !/\b(?:vents?|corners?|edges?|walls?)\b/.test(s) ? { say: `What should change about "${s.replace(/^(?:the|my|this|that|its) /, '')}"? Say it as a wish, like "more room inside" or "2 mm wider".` } : null; // never the word alone: "the snaps are too tight" asks for no tighter case
   if (mm && SIZE[adj]) return `${mm} mm ${SIZE[adj]}`;
   if (tight || loose || big) return e ? tight ? 'more room inside' : loose ? 'less room inside' : 'smaller' : { say: `How much ${tight ? 'bigger' : 'smaller'}? Say a size, like "${tight ? '5 mm wider' : '5 mm narrower'}" or "make it 80 x 50 x 30 mm".` };
@@ -71,6 +71,7 @@ export function buttonFor(text) {
   if (new RegExp(`^(?:3d[- ]?)?(?:print|slice)(?: ${THING})?$`).test(t)) return { say: 'Your slicer prints it, from a file. Choose Export, then 3MF or STL.', choices: EXPORT };
   if (new RegExp(`^save(?: ${THING})?$`).test(t)) return { say: 'This project is saved on this device as you work. For a file of it, choose Export, then Project.', choices: EXPORT };
   if (new RegExp(`^(?:is|will|can|does) ${THING} (?:be )?(?:print(?:able|ed|s)?|ready to print)\\b`).test(t)) return { say: 'Check says whether the walls, the fit and the size are right for a print.', choices: [{ act: 'check', label: 'Check' }] };
+  if (/^(?:(?:run|do|show|start|open|see) (?:me )?(?:the |all (?:the )?)?checks?(?: again)?|check\b(?: (?:it|this|that|everything|the (?:design|case|box|model|fit|print)))?(?: again)?|(?:what|whats|what's|is there anything|is something|is anything|anything) (?:is |s )?(?:wrong|failing|broken)(?: (?:with (?:it|this|the \w+)|here))?|does it pass|is it (?:ok(?:ay)?|right|correct|valid))$/.test(t)) return { say: 'Check lists what passes and what does not, with what to do about it.', choices: [{ act: 'check', label: 'Check' }] };
   return null;
 }
 /** "how do I remove the vents?", "can it be smaller?": the request the question is about, or null. */

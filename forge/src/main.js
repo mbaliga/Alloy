@@ -77,6 +77,7 @@ import { createSnapshots } from './snapshots.js';
 import { createKeep, createStartGuard } from '../../packages/pwa/src/keep.js';
 import { saveFile } from '../../packages/pwa/src/save-file.js';
 import { openFilePickers } from '../../packages/pwa/src/platform.js';
+import { readProject, readJson } from './project-file.js';
 import { sketchFeatures, isDraftSketch } from './draft-sketch.js';
 import { createBack } from '../../packages/pwa/src/back.js';
 import { NEEDS_FILE, friendly, isFetchFailure, kernelNote } from '../../packages/core/src/offline-msg.js';
@@ -636,7 +637,7 @@ function drawInspector() {
   const scope = makeScope(S.project.params);
   const T = typeOf(f);
   const lk = featureLocked(S.project, f);
-  const refit = (k, v, np) => { const c = setCaseField(np, f.id, k, v); if (!c) return false; for (const key of Object.keys(np)) delete np[key]; Object.assign(np, c.project); if (c.notes.length) say(c.notes.join('. ') + '.'); return true; }; // the wall of a case moves its outside too
+  const refit = (k, v, np, i) => { const c = setCaseField(np, f.id, k, v, i); if (!c) return false; for (const key of Object.keys(np)) delete np[key]; Object.assign(np, c.project); if (c.notes.length) say(c.notes.join('. ') + '.'); return true; }; // the wall of a case moves its outside too
   const set = (k, v) => { if (k === 'name') return renameFeature(f.id, v); if (f.type === 'enclosure') { const np = clone(S.project); try { if (refit(k, v, np)) return void commitHeld(np); } catch (e) { say(String(e.message || e)); renderInspector(); return; } } const np = clone(S.project); np.features.find((x) => x.id === f.id)[k] = v; if (k === 'locked') commit(np); else commitHeld(np); };
   const resolved = (e, u) => { try { return isPlain(e) || e === '' ? '' : showResult(scope.ev(e), u); } catch (_) { return '= ?'; } };
   const [ib, it] = tipToggle(typeAbout(f.type, T));
@@ -665,8 +666,8 @@ function drawInspector() {
     else if (fd.kind === 'vec3') {
       ctl = h('div', { class: 'vec' }, [0, 1, 2].map((i) => h('input', { value: showValue(f[fd.k][i], un), spellcheck: 'false', title: resolved(f[fd.k][i], un), disabled: lk, 'data-f': fd.k + i,
         onchange: (e) => fieldInput(e.target, { kind: 'vec3', field: fd.k, label: fieldLabel(fd, f.type), unit: un, prev: showValue(f[fd.k][i], un),
-          apply: (_, np, text) => { np.features.find((x) => x.id === f.id)[fd.k][i] = text; },
-          applyVec: (ex, np) => { np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) })));
+          apply: (_, np, text) => { if (!refit(fd.k, text, np, i)) np.features.find((x) => x.id === f.id)[fd.k][i] = text; },
+          applyVec: (ex, np) => ex.forEach((e, k) => { if (!refit(fd.k, e, np, k)) np.features.find((x) => x.id === f.id)[fd.k][k] = e; }) }) })));
     } else if (fd.kind === 'num') {
       ctl = h('input', { value: showValue(f[fd.k], un), spellcheck: 'false', disabled: lk, 'data-f': fd.k,
         oninput: (e) => { if (!isPlain(e.target.value) || un === 'mm' && getUnits().len !== 'mm') return; const np = clone(S.project), typed = e.target.value.trim(); try { const c = setCaseField(np, f.id, fd.k, typed); if (c) return void preview(c.project); } catch (_) { return; /* half a number, or a wall no case can have: wait for the rest */ } np.features.find((x) => x.id === f.id)[fd.k] = typed; preview(np); }, // typing is live: the part rebuilds as you type, Enter / leaving the field is the one undo step
@@ -1130,7 +1131,7 @@ async function offerUnread() {
 const putAway = (P) => keep.shelf.put({ name: P.name || 'Untitled', info: projectSummaryLine(P).replace(/^Project ".*": /s, '') }, JSON.stringify(P));
 /** Opens a project from the shelf; the one open now goes there in its place, so nothing is asked. */
 async function openShelved(text) {
-  let p; try { p = JSON.parse(text); if (!p || !p.features) throw new Error('it is damaged'); p = migrate(p); } catch (e) { say('Could not open: ' + e.message); return false; }
+  let p; try { p = readProject(text); } catch (e) { say(e.message); return false; }
   if (hasWork(S.project) && !await putAway(S.project) && !await confirmDialog({ title: 'No room to keep it', kind: 'lose', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' })) return false;
   forget(S, askFocus); S.start = false; commit(openUnits(p)); await rebuildDone(); await work.flush(); return work.whole;
 }
@@ -1428,9 +1429,9 @@ async function doImport(file) {
   if (!file) return;
   if (S.startPick) { S.startPick = false; return uploadFiles([file]); }
   if (S.asmPending) { S.asmPending = false; return doImportAssembly(file); }
-  if (/\.alloy-sketch$/i.test(file.name)) { try { addDraftSketches(JSON.parse(await file.text()), file.name); } catch (e) { say('Could not open: ' + e.message); } return; }
+  if (/\.alloy-sketch$/i.test(file.name)) { let d; try { d = readJson(await file.text()); } catch (_) { say('This sketch file is damaged. Save it again from Alloy Draft.'); return; } try { addDraftSketches(d, file.name); } catch (e) { sayNo(e); } return; }
   if (uploadKind(file.name) === 'project') {
-    try { const p = JSON.parse(await file.text()); if (isDraftSketch(p)) { addDraftSketches(p, file.name); return; } if (!p.features) throw new Error('not an Alloy Forge project'); if (!isEmptyProject(S.project) && !await confirmReplace('Open project', [`It is replaced by "${p.name || 'Untitled'}" from ${file.name}`])) return; const np = openUnits(migrate(p)); forget(S, askFocus); commit(np); } catch (e) { say('Could not open: ' + e.message); }
+    try { const text = await file.text(), d = readJson(text, null); if (d && isDraftSketch(d)) { addDraftSketches(d, file.name); return; } const p = readProject(text); if (!isEmptyProject(S.project) && !await confirmReplace('Open project', [`It is replaced by "${p.name || 'Untitled'}" from ${file.name}`])) return; const np = openUnits(p); forget(S, askFocus); commit(np); } catch (e) { sayNo(e); }
     return;
   }
   say('Reading ' + file.name + '…');
@@ -1575,7 +1576,7 @@ function dropAssumed(w) {
 function startPick() { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }
 // Sending a request, by the box or by a chip: src/ask.js.
 const commitSaid = (np, how) => commit(np, { ...how, told: true }); // the reply of a request says itself what it took away
-const asker = createAsk({ S, $, h, UNDO, commit: commitSaid, keepUnits, undo, rebuildDone, designGuard, openAnalysis, nextStrip, startPick, usedBodies, modelAsAssembly, agentTools, containmentVerdict, showSheet, pageOf, setIcon, setTip, selFeature, realRefs, axisOf, addNote, blip,
+const asker = createAsk({ S, $, h, UNDO, commit: commitSaid, keepUnits, undo, redo, rebuildDone, designGuard, openAnalysis, nextStrip, startPick, usedBodies, modelAsAssembly, agentTools, containmentVerdict, showSheet, pageOf, setIcon, setTip, selFeature, realRefs, axisOf, addNote, blip,
   say: (...a) => say(...a), card: () => replyCard, focus: () => askFocus, sync: () => { chromeEnv.syncPrompt && chromeEnv.syncPrompt(); }, noModel: () => noModel(S.cfg), forget: () => forget(S, askFocus), buildNow: (P) => build(P, wasm),
   ways: { pizero: () => loadExample(), upload: () => chromeEnv.pickFile('start'), box: () => openWizard(), newpi: async () => { await newProject(); if (isEmptyProject(S.project)) asker.send('design a pi zero enclosure'); }, draw: () => setTimeout(() => tools.openMenu('draw'), 0), export: () => setTimeout(() => $('#exp').click(), 0), check: () => showSheet('check') } }); // later: the press that asks for a menu would close it
 const { runLocalPlan, rulesTurn } = asker, sendPrompt = (text = null) => asker.send(text);

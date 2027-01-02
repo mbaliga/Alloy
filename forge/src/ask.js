@@ -9,13 +9,14 @@ import { localPlan, takeMade } from './local-prompt.js';
 import { nothingYet, namesStarter } from './start-words.js';
 import { starterProject } from './starter.js';
 import { readSentence } from './direct-words.js';
-import { isUndoText, plainLabel } from './local-focus.js';
+import { isUndoText, isRedoText, aboutStep, componentFor, plainLabel } from './local-focus.js';
 import { runFocusPrompt, pointedWould, failingRows, landed, stepState, afterEdit, reshapes } from './focus-run.js';
 import { gateText } from './change-gate.js';
-import { stepMark, undoLink } from './undo-link.js';
+import { stepMark, isLast, undoLink } from './undo-link.js';
 import { focusForAI, focusFromSelection, selectionKey } from './ask-focus.js';
 import { asksEnclosure, stepModelImport, assemblyId } from './import-review.js';
 import { applyOps, usesOcct, bodyLocked } from '../../packages/core/src/model.js';
+import { plainReply } from './plain-reply.js';
 import { kernelNote } from '../../packages/core/src/offline-msg.js';
 import { depthText } from '../../packages/core/src/connector-depth.js';
 import { shutNote } from '../../packages/core/src/clamshell-design.js';
@@ -31,23 +32,47 @@ export function outcomeOf(lp, text = '') {
   return /^(?:Nothing to change\b|Nothing changed, as you asked)/.test(lp.say || '') || text && readSentence(text).question ? 'answer' : 'refused';
 }
 
+const PLACED = /^(?:hole|rect_hole|slot_hole|slot|standoff|text|box)$/; // things that sit on a body. A mirror or a turn is done to the whole body, which stays "it"
+const SHUT_OR_OPEN = /^\s*(?:please |now |then |and |no,? )*(?:(close|seal|cover|shut|block|fill)|re-?open|open|uncover|unblock|restore|bring back)(?: (?:it|this|that|the (?:opening|hole)))?(?: (?:up|again|back|off|in))*(?: please)?\s*[.!]*$/i; // said right after a change to one opening
+/** What a change made or changed, when that is one thing: a step, or the opening of one part. "It" in the next request is that thing. null for the whole design. */
+export function madeBy(was, now, ops) {
+  const had = new Map(((was || {}).features || []).map((f) => [f.id, JSON.stringify(f)])), step = (f) => ({ kind: 'feature', id: f.id, name: f.name || f.type, body: f.body }), list = ops || [];
+  if (!list.length || list.some((o) => !/^(?:add_feature|add_text|update_feature|retype_feature|set_port)$/.test(o.op))) return null;
+  const ports = [...new Set(list.filter((o) => o.op === 'set_port').map((o) => o.part))]; if (ports.length) {
+    const c = ports.length === 1 && list.every((o) => o.op === 'set_port') && ((now.pcb || {}).components || []).find((x) => x.name === ports[0]); return c && c.source && typeof c.part === 'number' ? { kind: 'part', asset: c.source, i: c.part, name: now.assets[c.source].parts[c.part].name, opening: true } : null;
+  }
+  const touched = now.features.filter((f) => PLACED.test(f.type) && had.get(f.id) !== JSON.stringify(f) && (!had.has(f.id) || list.some((o) => o.id === f.id))); return touched.length === 1 && !(touched[0].auto || touched[0].row) ? step(touched[0]) : null;
+}
 export function createAsk(E) {
   const { S, $, h, say, UNDO } = E, frame = E.frame || (() => new Promise((go) => { const t = setTimeout(go, 120); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); go(); }, 0)); })); // the timer: a page in the background draws no frames
   const tagAway = (away) => (away ? h('span', { class: 'tag', title: awayNote(away) }, AWAY_TAG) : null);
   /** The box is emptied when it still holds what was sent. */
   const emptied = (sent) => () => { const inp = $('#ask'); if (sent == null || inp.value.trim() !== sent) return; inp.value = ''; E.sync(); };
+  /** Why a request failed, and whether it left anything behind. */
+  const failed = (e, was) => { const t = plainReply(String(e.message || e)); return `✕ ${/^That did not work\.?$/.test(t) ? `That did not work. ${S.project === was ? 'Nothing was changed.' : 'Undo takes it back.'}` : t}`; };
   /** The ways to begin, as chips: each one does it. */
   const wayChips = (ways) => h('div', { class: 'chips' }, ways.map((w) => h('button', { class: 'chip', type: 'button', 'data-act': `start-${w.act}`, onclick: () => (w.text ? send(w.text) : E.ways[w.act]()) }, w.label)));
 
+  /** Remembers what the last change made, while nothing else was changed or pointed at since. */
+  const made = (was, ops) => { const it = madeBy(was, S.project, ops); S.it = it ? { ...it, mark: stepMark(S), at: S.focus } : null; };
+  /** The thing "it" means in a request that is about one thing and names nothing else ("make it 15 mm wide", "remove it"), as a focus and the words to read against it; or null. */
+  function meant(prompt) {
+    const it = S.it; if (!it || !isLast(S, it.mark) || S.focus !== it.at) return null; const { mark, at, opening, ...f } = it, hole = opening && SHUT_OR_OPEN.exec(prompt);
+    if (hole) return componentFor(S.project, f) ? { f, text: hole[1] ? 'close the opening' : 'restore the opening' } : null; if (!aboutStep(prompt)) return null;
+    if (f.kind === 'feature') return S.project.features.some((x) => x.id === f.id) ? { f, text: prompt } : null;
+    return componentFor(S.project, f) ? { f, text: /\b(?:it|this|that)\b/i.test(prompt) ? prompt.replace(/\b(?:it|this|that)\b/i, 'the opening') : `${prompt} the opening` } : null;
+  }
+
   /** Apply a plan the rules made (or a chip made) as typed ops, say what was done, check the design on the exact scorecard, then run the analysis it asked for. */
   async function runLocalPlan(lp, { before, away = '', text = '', done = () => {} } = {}) { // away: why the model did not answer, when the rules stood in for it
-    const held = S.busy; S.busy = true; // from the reading to the change nothing else is sent
+    const was = S.project, held = S.busy; S.busy = true; // from the reading to the change nothing else is sent
     try {
       const base = lp.start ? E.keepUnits(lp.start) : S.project, outcome = outcomeOf(lp, text);
-      const env = { S, rebuildDone: E.rebuildDone }, check = reshapes(base, lp.ops), rows = check && !lp.start ? await failingRows(env) : null, steps = stepState(S); // a case made taller or wider, or given a hole: no design guard follows, so the fit is compared with what it was
+      const env = { S, rebuildDone: E.rebuildDone }, check = reshapes(base, lp.ops), rows = lp.start ? (lp.ops.some((o) => o.op === 'design_enclosure') || !(base.features || []).length ? null : []) : check ? await failingRows(env) : null, steps = stepState(S); // a case made taller or wider, or given a hole: no design guard follows, so the fit is compared with what it was
       const r = lp.ops.length ? takeMade(base, lp.ops) || applyOps(base, lp.ops, { actor: 'user' }) : lp.start ? { project: base, log: [] } : null;
       if (lp.start) { E.forget(); S.start = false; }
       if (r) { S.fitted = false; S.solo = null; E.commit(r.project); E.blip(980); } S.busy = held; const step = stepMark(S); // the step the Undo of these replies is for
+      if (r) made(base, lp.ops);
       if (outcome !== 'refused') done();
       const designed = lp.ops.some((o) => o.op === 'design_enclosure');
       const log = r ? r.log.filter((l) => !(designed && /^! the enclosure was designed with the old roles/.test(l))) : []; // a role changed and the design ran again in the same step: it is not out of date
@@ -63,7 +88,7 @@ export function createAsk(E) {
       const kf = designed ? kernelNote(S) : null; // designGuard has waited for the build: if the kernel failed, say so (the ops stay undoable)
       if (kf) { say('✕ ' + kf, h('div', { class: 'log' }, undoLink(UNDO, step))); return; }
       if (lp.run) { await E.rebuildDone(); await E.openAnalysis(lp.run, { run: true }); }
-    } catch (e) { S.busy = held; say('✕ ' + String(e.message || e)); }
+    } catch (e) { S.busy = held; say(failed(e, was)); }
   }
 
   /** After a design: what it took away that nobody asked to lose, and what went along with it, on the reply that stands, unless another change came since. */
@@ -83,13 +108,14 @@ export function createAsk(E) {
    * (src/local-prompt.js). The words become the same typed ops a model would give. True when it was answered. `chip`: only what is pointed at is tried, the rest is the model's.
    */
   async function rulesTurn(prompt, { convNote = '', chip = false, away = '', done = () => {} } = {}) {
-    const pointed = S.focus ? plainLabel(S.project, S.focus) : '';
+    const it = meant(prompt), before = S.focus, back = () => { if (it && S.focus === it.f) S.focus = before; }; if (it) S.focus = it.f; // "it" is what the last change made
+    let pointed = S.focus ? plainLabel(S.project, S.focus) : '';
     if (S.focus) { // typed ops, never a silent redesign
-      S.focusChip = false; const told = (text, ...rest) => { say(text, ...rest); if (away) E.addNote(awayNote(away)); };
-      const fr = await runFocusPrompt({ S, commit: E.commit, rebuildDone: E.rebuildDone, say: told, undo: E.undo, blip: E.blip, h, setFocus: (f) => E.focus().set(f), pick: E.startPick, send: (t) => { S.focusChip = true; send(t); }, collapse: () => { const c = $('#pclose'); if (c) c.click(); }, runAnalysis: async (k) => { await E.rebuildDone(); await E.openAnalysis(k, { run: true }); } }, prompt);
-      if (fr) { if (fr === 'applied') done(); return true; }
+      S.focusChip = false; const was = S.project, told = (text, ...rest) => { say(text, ...rest); if (away) E.addNote(awayNote(away)); };
+      const fr = await runFocusPrompt({ S, commit: E.commit, rebuildDone: E.rebuildDone, say: told, undo: E.undo, blip: E.blip, h, setFocus: (f) => E.focus().set(f), pick: E.startPick, send: (t) => { S.focusChip = true; send(t); }, collapse: () => { const c = $('#pclose'); if (c) c.click(); }, runAnalysis: async (k) => { await E.rebuildDone(); await E.openAnalysis(k, { run: true }); }, landed: (ops) => { back(); made(was, ops); } }, it ? it.text : prompt);
+      back(); if (fr) { if (fr === 'applied') done(); return true; }
     }
-    if (chip) return false;
+    if (chip) return false; pointed = S.focus ? plainLabel(S.project, S.focus) : '';
     const lp = await readByRules(prompt, away);
     if (convNote) { lp.say = convNote + ' ' + lp.say; lp.lead = convNote; }
     if (!lp.understood) {
@@ -114,6 +140,7 @@ export function createAsk(E) {
     if (!prompt) return;
     if (matchMedia('(max-width:899px)').matches && $('#left').classList.contains('show') && E.pageOf(S.pane) === 'design') E.showSheet('none'); // a phone: sending steps the sheet aside
     if (S.busy) { const kept = typed ? ' Your text is kept:' : ''; say(`Still working on your last request.${S.asking ? `${kept} press Stop to end that one, or wait.`.replace(/^ press/, ' Press') : `${kept} ${typed ? 'send it again' : 'Try again'} in a moment.`}`); return; } // never a silent nothing
+    if (isRedoText(prompt)) { done(); if (!S.redo.length) say('Nothing to redo. To design the case again, say "redesign".'); else { E.redo(); say('Redid the change.'); } return; }
     if (isUndoText(prompt)) { done(); if (!S.undo.length) say('Nothing to undo yet: no change has been made in this session.'); else { E.undo(); say('Undid the last change.'); } return; }
     if (asksEnclosure(prompt) && stepModelImport(S.project) && !assemblyId(S.project)) { // a STEP model imported as a model: read it as an assembly first, then design around it
       S.busy = true; // set before the read starts: a second Send while the file is being read gets "Still working", not a second read

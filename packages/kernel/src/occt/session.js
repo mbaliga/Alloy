@@ -501,7 +501,12 @@ export function createSession(k, { log = () => {} } = {}) {
       if (e7.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, ...e7); scorecard.pass = scorecard.checks.every((c) => c.pass); }
       const away = displaced(enc);
       if (away.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, { check: 'the case stands round the board', pass: false, detail: away.map((m) => `${m.body} was ${m.turned ? 'turned' : 'moved'} after it was made round the board: up to ${Math.round(m.mm * 10) / 10} mm away from where it fits`).join('; ') }); scorecard.pass = false; }
-      const sunk = partsInBoard(P);
+      const into = (id, i, board) => { // the solids as they stand, and as they stood before they were moved
+        const a = P.assets[id], comp = (rec.extra.src || {})[id], [s, b] = [i, board].map((q) => boundSolid(a, comp, q)); if (!s || !b) return null;
+        const shared = (moved) => { const [x, y] = [[s, i], [b, board]].map(([sol, q]) => placedSolid(sol, a, moved ? a.parts[q] : { ...a.parts[q], offset: undefined })); try { const r = x.intersect(y); try { return r.solids.length ? k.volume(r) : 0; } finally { k.dispose(r); } } finally { k.dispose(x, y); } };
+        try { return shared(true) - shared(false) > 0.05; } catch (_) { return null; }
+      };
+      const sunk = partsInBoard(P, into);
       if (sunk.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, { check: 'no part stands in the board', pass: false, detail: sunk.map((q) => `${q.name} was moved ${q.mm} mm into the board`).join('; ') }); scorecard.pass = false; }
       // CR-1 (11a): a body printed as one part must be one solid. A thick wall or a later cut can leave a loose piece inside or beside it that
       // every other row passes; checked on the bodies as built (after every feature), before "solid bodies are valid" so that row keeps its place.

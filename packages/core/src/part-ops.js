@@ -149,12 +149,15 @@ export function onBoard(a, i) {
   while (todo.length) { const b = box[todo.pop()]; box.forEach((q, k) => { if (q && !on.has(k) && touches(q, b)) { on.add(k); todo.push(k); } }); } on.delete(i); return [...on];
 }
 const deepIn = (b, q) => Math.min(...[0, 1, 2].map((k) => Math.min(b.max[k], q.max[k]) - Math.max(b.min[k], q.min[k])));
-/** The parts that were moved or turned into the board, and how far beyond what the file has: [{ name, mm }]. A pin that goes through the board in the file is no fault. */
-export function partsInBoard(P) {
+/**
+ * The parts a person moved into the board, and how far beyond where they stood: [{ name, mm }]. A pin that goes through the board in the file is no fault, and a part that is only turned stays where it was: its
+ * box reaches further than it does. meets(asset id, part, board) -> true | false where the exact solids can say whether the move took the part into the board, null where there is none (the box then counts).
+ */
+export function partsInBoard(P, meets = () => null) {
   const out = [];
   for (const id of assemblyIds(P)) {
-    const a = P.assets[id], i = a.parts.findIndex((p) => live(p) && p.tag === 'board'); if (i < 0) continue; const M = orientOf(a), b = partBox(a, i), b0 = orientBox(a.parts[i].bbox, M);
-    a.parts.forEach((p, k) => { if (k === i || !live(p) || p.tag === 'case' || !p.tag || isZero(offOf(p)) && isZero(rotOf(p)) && isZero(offOf(a.parts[i]))) return; const mm = deepIn(b, partBox(a, k)) - Math.max(0, deepIn(b0, orientBox(p.bbox, M))); if (mm > 0.05) out.push({ name: p.name, mm: Math.round(mm * 100) / 100 }); });
+    const a = P.assets[id], i = a.parts.findIndex((p) => live(p) && p.tag === 'board'); if (i < 0) continue; const still = { ...a, parts: a.parts.map((p) => ({ ...p, offset: undefined })) }, b = partBox(a, i), b0 = partBox(still, i);
+    a.parts.forEach((p, k) => { if (k === i || !live(p) || p.tag === 'case' || !p.tag || isZero(offOf(p)) && isZero(offOf(a.parts[i]))) return; const mm = deepIn(b, partBox(a, k)) - Math.max(0, deepIn(b0, partBox(still, k))); if (mm > 0.05 && meets(id, k, i) !== false) out.push({ name: p.name, mm: Math.round(mm * 100) / 100 }); });
   }
   return out;
 }

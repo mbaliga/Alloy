@@ -3,7 +3,7 @@
 //   "5 watts in a 40 degree room" -> "5 watts, ambient 40 c"
 import { compactState } from '../../packages/core/src/compact.js';
 import { madeBodies } from '../../packages/core/src/bodies.js';
-import { isBoxLid } from './box-words.js';
+import { isBox } from './box-words.js';
 
 const M = '(\\d+(?:\\.\\d+)?)\\s*mm', CASE = '(?:enclosure|case|casing|housing|box|shell)', HOT = /\b(?:overheat\w*|hot|heat\w*|thermal\w*|temperature|warm|cool|watts?|\d\s*m?w)\b/;
 const LIGHTER = new RegExp(`\\b(?:(?:make|get)\\s+(?:it|this|the ${CASE})\\s+(?:a (?:bit|little) |much |even )?(?:lighter|less heavy)(?:\\s+(?:in )?weight)?(?!\\s*(?:colou?r|red|green|blue|gr[ae]y|shade|tone))|(?:(?:use|with|make it with|print it with|save|cut|need|take)\\s+)*(?:(?:a (?:bit|little)|much|some)\\s+)?(?:less|reduce|cut|save|save some)\\s+(?:the\\s+)?(?:plastic|material|filament|weight)(?:\\s+used)?)\\b`);
@@ -26,11 +26,13 @@ export function everydayAsk(text, project) {
   t = t.replace(new RegExp(`(^|,|\\band\\b|\\bwith\\b|\\bbut\\b)\\s*(?:(?:make|set|change|give it|i want)\\s+)?(?:(?:the|its|all|all the)\\s+)?(?:((?:top|bottom) )?corners?\\s+(?:(?:to|to be|of|at|by|=|are|is)\\s+)?${M}|${M}\\s+((?:top |bottom )?)corners?)(?=\\s*(?:$|[,.;!?]|\\b(?:and|but|with|then|round|radius|please)\\b))(?:\\s+(?:round|radius)\\b)?`, 'g'), (m, lead, a, n, n2, b) => `${lead} ${a || b || ''}corner radius ${n ?? n2} mm`)
     .replace(/\b(?:(?:bigger|larger) ((?:top |bottom )?)corners?|((?:top |bottom )?)corners? (?:a (?:bit|little) |much |even )?(?:bigger|larger))\b(?!\s+(?:holes?|screws?|posts?|radius))/g, (m, a, b) => `rounder ${a || b || ''}corners`).replace(/\b(?:(?:smaller|tighter) ((?:top |bottom )?)corners?|((?:top |bottom )?)corners? (?:a (?:bit|little) |much |even )?(?:smaller|tighter))\b(?!\s+(?:holes?|screws?|posts?|radius))/g, (m, a, b) => `sharper ${a || b || ''}corners`);
   t = t.replace(new RegExp(`\\b(?:split|cut|divide|separate|break)\\s+(?:it|this|the ${CASE})?\\s*(?:up\\s+)?(?:in|into)\\s+(?:two|2)\\s+(?:equal\\s+)?(?:halves|parts|pieces|shells)\\b`), 'two halves');
+  if (hasCase) t = t.replace(/^\s*(?:(?:a (?:bit|little)|slightly|much)\s+)?(?:(less|smaller|tighter|reduce(?: the)?|decrease(?: the)?)|(?:more|larger|bigger|increase(?: the)?))\s+clearance(?: (?:around|round) the (?:board|parts))?[\s.!]*$/, (m, less) => `${less ? 'less' : 'more'} room around the parts`);
+  if ((hasCase || isBox(project)) && !/\d/.test(t)) t = t.replace(/\b(?:(?:make|get|have|want)\s+)?(?:(?:the|its|all the|my)\s+)*walls?\s+(?:should be\s+|to be\s+|must be\s+)?((?:a (?:bit|little)|much|even|slightly)\s+)?(thicker|thinner|stronger|sturdier)\b(?!\s+(?:by|than|at|on|in|near|here|there|round|around)\b)/g, (m, much, w) => `${much || ''}${w === 'thinner' ? 'thinner' : 'thicker'} walls`); // "make the walls thinner"
   t = t.replace(/\b(no|without)((?: any| more)?(?: [a-z]+){1,2}?) (?:at all|whatsoever|anywhere)\b/g, '$1$2');
   t = t.replace(/\b(remove|delete|get rid of|take (?:off|away)|no) (?:the |all |any )*(top|bottom|front|back|rear|left|right|side) (vents?|vent slots?|air holes?)\b/g, (m, v, side, w) => (v === 'no' ? m : `${v} the ${w} from the ${side}`));
   if (HOT.test(t)) t = t.replace(new RegExp(`\\s*\\b(?:in|inside)\\s+(?:an?\\s+|the\\s+)?(\\d+(?:\\.\\d+)?)\\s*-?\\s*${DEG}\\s*(?:hot\\s+|warm\\s+)?(?:room|office|garage|attic|cabinet|car|weather|heat|environment|ambient)\\b|\\s*\\bat\\s+(\\d+(?:\\.\\d+)?)\\s*(?:°|º|deg(?:rees?)?)?\\s*(c|f)(?:elsius|ahrenheit)?\\b(?!\\s*(?:or|max|at most|limit))`, 'g'), (m, a, ua, b, ub) => `, ambient ${a ?? b} ${(ua ?? ub) === 'f' ? 'f' : 'c'}`);
   const light = LIGHTER.exec(t); if (light) {
-    if (!hasCase && isBoxLid(project)) t = t.replace(light[0], 'thinner walls');
+    if (!hasCase && isBox(project)) t = t.replace(light[0], 'thinner walls');
     else if (!hasCase && madeBodies(project).size) return { say: project.features.some((f) => f.type === 'import' && !f.suppressed) ? 'An imported model keeps its shape. Less infill in your slicer makes the print lighter.' : 'To make it lighter, hollow it: say "hollow it with 2 mm walls".' };
     if (!hasCase && alone === t.trim().replace(/[\s.!?]*$/, '') && light[0].length > alone.length - 4) return { say: hasBoard ? 'There is no case yet to make lighter. Say "make a case with 1.2 mm walls": thinner walls save the most.' : 'There is nothing here yet to make lighter. Import a board first (Import, PCB assembly).' }; if (hasCase) t = t.replace(light[0], 'thinner walls'); }
   return { text: t === low ? src : t.replace(/\s{2,}/g, ' ').trim() };

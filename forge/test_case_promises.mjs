@@ -2,7 +2,7 @@
 //   node --test test_case_promises.mjs
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { applyOps } from '../packages/core/src/model.js'; import { partsInBoard, onBoard } from '../packages/core/src/part-ops.js'; import { wrapHeadline } from '../packages/core/src/device.js'; import { inCapitals } from '../packages/core/src/labels.js';
-import { caseScrews, CLAM } from '../packages/core/src/clamshell-design.js'; import { wizardProblems } from '../packages/core/src/box-lid.js'; import { starterProject } from './src/starter.js';
+import { caseSize } from '../packages/core/src/enclosure-stations.js'; import { caseScrews, CLAM } from '../packages/core/src/clamshell-design.js'; import { wizardProblems } from '../packages/core/src/box-lid.js'; import { starterProject } from './src/starter.js';
 import { wordPage, wasm } from './tools/word-page.mjs'; import { idfProject, IDF_BOARDS } from './tools/varied-boards.mjs'; import { boardProject } from './tools/synth-boards.mjs';
 
 const apply = (P, ...ops) => applyOps(P, ops, { actor: 'user' }), design = (P = starterProject(), o = {}) => apply(P, { op: 'design_enclosure', asset: Object.keys(P.assets)[0], ...o }).project, caseOf = (P) => P.features.find((f) => f.type === 'enclosure');
@@ -16,6 +16,21 @@ test('the board takes the parts on it along, so the real board still goes in', (
 test('a part that is pushed into the board is a failing row, with its name', async () => {
   const P = design(), c = partNamed(P, /MINI_HDMI/), Q = apply(P, { op: 'move_part', ...c, dy: -1.2 }).project; assert.match(partsInBoard(Q).map((x) => x.name || x).join(), /MINI_HDMI/);
   const p = await wordPage(Q); assert.ok(p.fails().some((l) => /stands in the board/.test(l)), p.fails().join('; '));
+});
+test('a part that is only turned is not pushed into the board, whatever its box says; the solids have the last word on one that moved', () => {
+  const P = design(), c = partNamed(P, /MINI_HDMI/); for (const axis of ['x', 'y', 'z']) { const Q = apply(P, { op: 'rotate_part', ...c, axis, deg: 30 }).project; assert.deepEqual(partsInBoard(Q), [], `turned about ${axis}`); }
+  const turned = apply(P, { op: 'rotate_part', ...c, axis: 'y', deg: 30 }, { op: 'move_part', ...c, dy: -1.2 }).project, asked = []; assert.match(partsInBoard(turned).map((x) => x.name).join(), /MINI_HDMI/, 'turned and then pushed down');
+  assert.deepEqual(partsInBoard(turned, (id, part, board) => { asked.push([id, part]); return false; }), [], 'the solids do not meet'); assert.deepEqual(asked, [[c.asset, c.part]]); assert.equal(partsInBoard(turned, () => true).length, 1); assert.equal(partsInBoard(turned, () => null).length, 1);
+});
+test('a closed opening: the wall goes round the connector behind it, and the headline says which port is closed', async () => {
+  const P = design(), shutAll = P.pcb.components.filter((c) => c.opening).map((c) => c.name); assert.ok(shutAll.length >= 5); const wide = (Q) => Q.pcb.components.find((c) => c.name === 'BOARD') && caseOf(Q).spec.stations.monolith.map((s) => s[1] + s[2]).reduce((a, b) => Math.max(a, b));
+  for (const name of shutAll) {
+    const Q = apply(P, { op: 'set_port', part: name, remove: true }, { op: 'design_enclosure', asset: Object.keys(P.assets)[0] }).project, p = await wordPage(Q); assert.deepEqual(p.fails(), [], name); assert.ok(Q.pcb.portOverrides[name].remove); assert.ok(wide(Q) >= wide(P) - 1e-6, name); assert.equal(Q.pcb.components.length, P.pcb.components.length, `${name} stays on the board`);
+    const say = wrapHeadline(Q); assert.match(say, / is closed\. Every other port opens\.$/, say); assert.doesNotMatch(say, /_/, say);
+  }
+  const all = apply(P, ...shutAll.map((part) => ({ op: 'set_port', part, remove: true })), { op: 'design_enclosure', asset: Object.keys(P.assets)[0] }).project; assert.match(wrapHeadline(all), /5 ports are closed\.$/);
+  const over = design(boardProject('connectors hanging over the edges')), size = (Q) => { const c = caseSize(Q); return { length: c.length, width: c.width }; }, was = size(over); // these reach past the board: open, the wall stands round them; closed, it stands in front of them
+  for (const [name, k] of [['USB_OVER_FRONT', 'length'], ['SD_OVER_REAR', 'length'], ['JACK_OVER_SIDE', 'width']]) { const Q = apply(over, { op: 'set_port', part: name, remove: true }, { op: 'design_enclosure', asset: Object.keys(over.assets)[0] }).project; assert.ok(size(Q)[k] > was[k] + 1, `${name}: ${k} ${was[k]} > ${size(Q)[k]}`); assert.deepEqual((await wordPage(Q)).fails(), [], name); }
 });
 test('a roomy case still holds the board by its corners, in every two-part kind', async () => {
   assert.ok(CLAM.grip > 0 && CLAM.grip < 1); const boards = [starterProject(), await idfProject(wasm, Object.keys(IDF_BOARDS)[0]), boardProject('thin board, no tall parts (30 x 18)')];

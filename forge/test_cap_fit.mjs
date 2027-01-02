@@ -86,7 +86,7 @@ test('a connector that overhangs the board edge: the face is where the board edg
   const P = designed({ clearance: 1 }), usb = P.pcb.components.find((c) => /USB/.test(c.name)), board = P.pcb.components.find((c) => c.name === 'BOARD');
   assert.equal(usb.opening, '+x'); assert.ok(usb.box[1] > board.box[1] + 0.5, 'the connector overhangs the board edge');
   assert.equal(usb.tipRecess, 1.9); assert.equal(usb.recessGap, 2.6); assert.equal(usb.recessBy, 'the board');
-  assert.equal(recessText(P), 'Inside the outer face: the usb c receptacle with a very long manufacturer part name 1.9 mm in (the board ends 2.6 mm short of the face: its space and the wall); the opening stays open.');
+  assert.equal(recessText(P), 'Inside the outer face: the USB C receptacle with a very long manufacturer part name 1.9 mm in (the board ends 2.6 mm short of the face: its space and the wall); the opening stays open.');
   assert.doesNotMatch(wrapSentence(P, [1, 1, 1]), /Inside the outer face|reaches as far/);
   // round 19 Q9: a tip 1.9 mm in does not stick out; the card says it is reachable, how deep and why. A receptacle the board holds: no Make them flush
   assert.match(wrapSentence(P, [1, 1, 1]), /^Wrapped 4 parts, the usb c receptacle with a very long manufacturer part name reachable through an opening, 1\.9 mm below the surface \(the board ends 2\.6 mm short of the face\); /);

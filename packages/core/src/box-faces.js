@@ -6,20 +6,20 @@ import { headDepth, headCone } from './hole-types.js';
 const r2 = (v) => Math.round(v * 100) / 100 || 0, TOUCH = 0.6, REACH = 1.2, HOLE = /^(?:hole|rect_hole|slot_hole)$/, isNum = (e) => Number.isFinite(Number(e)) && String(e).trim() !== '';
 export const placeKey = (f) => (f.type === 'text' ? 'at' : 'pos');
 
-/** The box as it is: { base, lid, L, W, H, zl, walls: { [body]: [{ a, out, in, n, t }] }, ev } or null. a: the axis, n: the way out (-1 | 1), t: how thick. Read once, so it stays true after the design has changed. */
+/** The box as it is: { base, lid, L, W, H, zl, walls: { [body]: [{ a, out, in, n, t }] }, ev } or null. a: the axis, n: the way out (-1 | 1), t: how thick. Read once, so it stays true after the design has changed. lid: null for a tray. */
 export function boxFaces(P) {
   const F = (P && P.features) || []; if (F.some((f) => f.type === 'enclosure' && !f.suppressed)) return null;
-  const made = (type, last) => F.find((f) => f.type === type && f.op === 'add' && !f.suppressed && Array.isArray(f.size) && f.size[0] === 'outL' && f.size[1] === 'outW' && f.size[2] === last), b = made('shell_box', 'baseH'), l = made('box', 'lidT'); if (!b || !l) return null;
+  const made = (type, last) => F.find((f) => f.type === type && f.op === 'add' && !f.suppressed && Array.isArray(f.size) && f.size[0] === 'outL' && f.size[1] === 'outW' && f.size[2] === last), b = made('shell_box', 'baseH'), l = made('box', 'lidT') || null; if (!b) return null;
   try {
-    const sc = makeScope((P.params || []).map((p) => ({ ...p }))), ev = (e) => sc.ev(String(e)), [L, W, H, t, ft, lt, r] = ['outL', 'outW', 'baseH', 'wall', 'floorT', 'lidT', 'cornerR'].map(ev), zl = ev(l.pos[2]);
+    const sc = makeScope((P.params || []).map((p) => ({ ...p }))), ev = (e) => sc.ev(String(e)), [L, W, H, t, ft, lt, r] = ['outL', 'outW', 'baseH', 'wall', 'floorT', 'lidT', 'cornerR'].map(ev), zl = l ? ev(l.pos[2]) : H;
     const side = (a, half, n, thick) => ({ a, n, out: n * half, in: n * (half - thick), t: thick }), round = (thick) => [side(0, L / 2, -1, thick), side(0, L / 2, 1, thick), side(1, W / 2, -1, thick), side(1, W / 2, 1, thick)];
-    return { base: b.body, lid: l.body, bodies: [b.body, l.body], L, W, H, zl, wall: t, r, ev, walls: { [b.body]: [...round(t), { a: 2, n: -1, out: 0, in: ft, t: ft }], [l.body]: [...round(Math.min(L, W) / 2), { a: 2, n: 1, out: zl + lt, in: zl, t: lt }] } };
+    return { base: b.body, lid: l && l.body, bodies: l ? [b.body, l.body] : [b.body], L, W, H, zl, wall: t, r, ev, walls: { [b.body]: [...round(t), { a: 2, n: -1, out: 0, in: ft, t: ft }], ...(l ? { [l.body]: [...round(Math.min(L, W) / 2), { a: 2, n: 1, out: zl + lt, in: zl, t: lt }] } : {}) } };
   } catch (_) { return null; }
 }
 /** True when a face of the box is somewhere else than it was, or a wall is thicker. */
 export const boxMoved = (was, now) => !!was && !!now && was.bodies.some((b, i) => was.walls[b].some((w, k) => { const q = now.walls[now.bodies[i]][k]; return Math.abs(w.out - q.out) > 0.005 || Math.abs(w.in - q.in) > 0.005; }));
 /** The body a step on '*' is cut from, by its height; else its own. */
-const bodyOf = (B, f, p) => (B.bodies.includes(f.body) ? f.body : f.body === '*' && f.op === 'cut' ? (p[2] < (B.H + B.zl) / 2 ? B.base : B.lid) : null);
+const bodyOf = (B, f, p) => (B.bodies.includes(f.body) ? f.body : f.body === '*' && f.op === 'cut' ? (!B.lid || p[2] < (B.H + B.zl) / 2 ? B.base : B.lid) : null);
 
 /** The wall a step that goes along one axis is in: { w, k, from: 'out' | 'in' } with the face it starts at, or null. A hole that is drilled in starts at the face its tool meets; a boss at the one it stands on. */
 function wallOf(list, f, p) {
@@ -49,7 +49,7 @@ export function followBox(P, was, locked = () => false) {
     const say = (why) => { if (!f.suppressed) lost.push({ name: f.name, why }); };
     if (!Array.isArray(pos) || pos.length !== 3) { if (['extrude', 'revolve', 'sweep', 'loft'].includes(f.type) || f.type === 'fillet' && f.edges === 'point') say('it is not on one face, so it stayed where it was'); continue; }
     let p; try { p = pos.map(was.ev); } catch (_) { continue; } const own = pos.map((v) => !isNum(v)), body = p.every(Number.isFinite) ? bodyOf(was, f, p) : null; if (!body || own.every(Boolean)) continue;
-    const list = was.walls[body], next = now.walls[now.bodies[was.bodies.indexOf(body)]], d = [0, 0, body === was.lid ? now.zl - was.zl : 0], set = {}; let on = null, free = own.some(Boolean) || (f.size || []).some((v) => !isNum(v));
+    const list = was.walls[body], next = now.walls[now.bodies[was.bodies.indexOf(body)]], d = [0, 0, body === was.lid ? now.zl - was.zl : 0], set = {}; let on = null, free = own.some(Boolean) || (Array.isArray(f.size) ? f.size : []).some((v) => !isNum(v));
     const num = (k) => { try { return was.ev(f[k]); } catch (_) { return NaN; } }, size = f.type === 'box' && Array.isArray(f.size) ? f.size.map((v) => { try { return was.ev(v); } catch (_) { return NaN; } }) : null;
     if (size && size.every(Number.isFinite)) { // a box stands on a wall, or reaches from one to the other
       if ((f.rot || []).some((v) => was.ev(v) % 360)) say('it is turned, so it stayed where it was');

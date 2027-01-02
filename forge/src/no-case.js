@@ -3,7 +3,7 @@
 import { an } from '../../packages/core/src/article.js';
 import { madeBodies } from '../../packages/core/src/bodies.js';
 import { sizesIn, quotesIn, clauseAt, N, REMOVE } from './read-words.js';
-import { isBoxLid, boxSizes } from './box-words.js';
+import { isBox, isBoxLid, boxSizes } from './box-words.js';
 import { plainBox } from './direct-words.js';
 import { sizeOwner } from './size-subject.js';
 import { namesStarter } from './start-words.js';
@@ -39,7 +39,7 @@ const HERE = /\b(?:here|this (?:spot|point|place|face))\b/, FACTOR = [[/\b(?:twi
  */
 export function planNoCase(text, P, sizes = null, bodies = []) {
   const made = [...madeBodies(P)]; if (!made.length || quotesIn(text).length || /\b(?:sketch\w*|draw|extrude\w*|revolve\w*|lathe|loft\w*|sweep|subtract|combine|union|merge|intersect|array|align|stack|mirror|hollow|fillet|chamfer|bevel)\b/i.test(text)) return null; // the modelling tools read their own words
-  const t = String(text).trim().replace(/[.!?]+$/, ''), box = isBoxLid(P), one = plainBox(P, ''), name = made.length === 1 ? made[0] : box ? 'the box' : made.slice(-1)[0], say = (why, point = false) => ({ ops: [], run: null, say: why, understood: true, refused: true, ...(point ? { point: true } : {}) });
+  const t = String(text).trim().replace(/[.!?]+$/, ''), box = isBox(P), lidded = isBoxLid(P), one = plainBox(P, ''), name = made.length === 1 ? made[0] : box ? 'the box' : made.slice(-1)[0], say = (why, point = false) => ({ ops: [], run: null, say: why, understood: true, refused: true, ...(point ? { point: true } : {}) });
   const imported = P.features.find((f) => f.type === 'import' && f.op !== 'ref' && !f.suppressed), tool = (what, how) => say(`${what}, select it and choose ${how} in the Modify menu.`);
   if (namesStarter(t)) return { ...say('This design has no board. The Pi Zero 2 W is built in, and it starts a project of its own.'), choices: [{ act: 'newpi', label: 'New project with the Pi Zero' }] };
   // taking away: "delete it" means the one body there is
@@ -59,7 +59,7 @@ export function planNoCase(text, P, sizes = null, bodies = []) {
   }
   // in two, turned, moved
   if (!box && /^(?:(?:split|cut|slice|divide|halve)\b.*\b(?:half|halves|two|pieces|parts)|(?:two|2) halves)\b/.test(t) && !/\bmm\b/.test(t)) return tool(`To cut ${name} in two`, 'Split');
-  if (box && /^(?:split|cut|divide)?\b.*\b(?:two|2) (?:halves|parts|pieces)\b/.test(t) && !/\bmm\b/.test(t)) return say('It is in two parts already: the box and its lid.');
+  if (lidded && /^(?:split|cut|divide)?\b.*\b(?:two|2) (?:halves|parts|pieces)\b/.test(t) && !/\bmm\b/.test(t)) return say('It is in two parts already: the box and its lid.');
   if (/^(?:rotate|turn|tilt|spin|flip)\b(?!\s+(?:on|off)\b)/.test(t)) return tool(`To turn ${name}`, 'Rotate');
   if (/^(?:move|shift|nudge|slide|raise|lower)\b/.test(t) && !sizesIn(t).length && !/\b(?:height|length|width|depth|radius)\b/.test(t)) return tool(`To move ${/\b(lid|base)\b/.test(t) && box ? `the ${/\b(lid|base)\b/.exec(t)[1]}` : name}`, 'Move');
   const copies = /^(?:make|give me|i (?:want|need)|create)\s+(\d+|two|three|four|five|six)\s+(?:copies|of (?:them|it|these|this))\b/.exec(t); if (copies) return { rewrite: `array it ${{ two: 2, three: 3, four: 4, five: 5, six: 6 }[copies[1]] || copies[1]} times` };
@@ -76,8 +76,9 @@ export function planNoCase(text, P, sizes = null, bodies = []) {
     const b = (bodies || []).filter((x) => x && x.bbox), d = b.length ? [0, 1, 2].map((k) => Math.max(...b.map((x) => x.bbox.max[k])) - Math.min(...b.map((x) => x.bbox.min[k]))) : null, holds = d && `box ${d.map((v) => Math.ceil(v) + 2).join(' x ')} mm inside`;
     return say(`Forge designs a case round a board, not round a model.${holds ? ` For a plain box that holds ${name}, choose New project and say "${holds}".` : ''}`);
   }
-  if (/\b(?:design|make|build|create|generate|fit|put)\b.*\b(?:enclosure|case|housing)\b/.test(t) && !/\b(?:the|my|this) (?:enclosure|case|housing)\b/.test(t) && !sizesIn(t).length) return say(box ? 'This is a case already: a plain box and lid. Say what to change, like "make it 80 mm long" or "3 mm walls". For a case round a board file, use New project.' : 'Forge designs a case round a board. Import the board first (Import, PCB assembly), then say "design an enclosure".');
+  if (/\b(?:design|make|build|create|generate|fit|put)\b.*\b(?:enclosure|case|housing)\b/.test(t) && !/\b(?:the|my|this) (?:enclosure|case|housing)\b/.test(t) && !sizesIn(t).length) return say(box ? `This is a case already: a plain box${lidded ? ' and lid' : ' without a lid'}. Say what to change, like "make it 80 mm long" or "3 mm walls". For a case round a board file, use New project.` : 'Forge designs a case round a board. Import the board first (Import, PCB assembly), then say "design an enclosure".');
   // bigger, by how much
+  const way = /^(?:(?:(?:make|get)\s+(?:it|this|that|the (?:box|case|tray|enclosure|block|plate))|(?:it|this|the (?:box|case|tray|enclosure|block|plate)) (?:should|must|has to|needs to) be)\s+)?(?:a (?:bit|little)\s+|much\s+|slightly\s+)?(longer|shorter|wider|narrower|taller|higher|lower|flatter|deeper)$/.exec(t); if (way && !imported && (box || one)) return say(`How much ${way[1]}? Say it with a number, like "2 mm ${way[1]}".`);
   const grow = /^(?:(?:make|get)\s+(?:it|this|that|the \S+|everything)\s+)?(?:a (?:bit|little)\s+|much\s+)?(bigger|larger|smaller)$/.exec(t); if (grow) return imported ? tool(`To make ${name} ${grow[1]}`, 'Scale') : say(`How much ${grow[1]}? Say a size, like "${grow[1] === 'smaller' ? '5 mm narrower' : '5 mm wider'}" or "make it 80 x 50 x 30 mm".`);
   // another body
   const shape = SHAPES.exec(t); if (shape && /^(?:please\s+)?(?:add|put|make|create|build|insert|attach|place)\b/.test(t) && !(box && /^(?:make|build|create)\b/.test(t) && shape[1] === 'box' && !/\b(?:another|second|new|extra)\b/.test(t)) && !/\b(?:make|turn) (?:it|this|the \w+) (?!an?\b)/.test(t) && !(sizesIn(t).length && /\b(?:it|this|the (?:box|block|plate))\b/.test(t.slice(0, shape.index + shape[0].length)) && !/^(?:add|put|insert|attach|place)\b/.test(t))) return say(`${/^(?:make|turn)\s+(?:it|this)\b/.test(t) ? `${name[0].toUpperCase() + name.slice(1)} keeps its shape` : `${an(shape[1], true)} is not made in words here`}. Choose a shape in the Draw menu, then tap where it goes.`);

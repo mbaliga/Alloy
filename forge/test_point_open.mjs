@@ -22,8 +22,8 @@ test('a spot next to an opening resolves "make this opening bigger" to that open
   const P = mk(), usb = openingsOf(P).find((o) => o.name === 'USB_DATA'); assert.ok(usb);
   const r = planFocus('make this opening bigger', pointAt(usb), P, ctxOf());
   assert.ok(r.handled && r.ops.length === 1 && r.ops[0].op === 'set_port' && r.ops[0].part === 'USB_DATA', JSON.stringify(r));
-  assert.match(r.say, /Nearest opening to where you pointed: USB data connector/); assert.match(r.say, /Opening size: [\d.]+ x [\d.]+ -> [\d.]+ x [\d.]+ mm/);
-  const [a, b] = r.say.match(/Opening size: ([\d.]+ x [\d.]+) -> ([\d.]+ x [\d.]+)/).slice(1); assert.notEqual(a, b);
+  assert.match(r.say, /Nearest opening to where you pointed: USB data connector/); assert.match(r.say, /The opening is [\d.]+ mm wide, [\d.]+ mm high \(was [\d.]+ by [\d.]+ mm\)/);
+  const [w, h, w0, h0] = r.say.match(/The opening is ([\d.]+) mm wide, ([\d.]+) mm high \(was ([\d.]+) by ([\d.]+) mm\)/).slice(1).map(Number); assert.ok(w > w0 && h > h0, r.say);
   const P2 = apply(P, r.ops).project; assert.ok(P2.pcb.portOverrides.USB_DATA.pad > 0.3);
 });
 

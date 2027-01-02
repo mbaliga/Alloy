@@ -19,10 +19,12 @@ const NAMES = Object.keys(STEP_WORDS).sort((a, b) => b.length - a.length).join('
 const ASIDE = new RegExp(`\\s*\\((?:run |use )?(?:${NAMES})\\b[^()]*\\)`, 'g'), LEAD = new RegExp(`(^|[:.!✕] ?)(${NAMES}): `, 'g'), ANY = new RegExp(`(?<![\\w"“])(${NAMES})(?![\\w"”])`, 'g');
 const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
+// what the program says to itself when a step of its own fails ("x is not a function"): never on a card
+const PROGRAM = /(^|✕ |[:;,.] )(?:(?:[\w$.()|[\]]+|\(.{0,80}?\)[\w$.]*) is not (?:a function|iterable|defined|a constructor)(?: \([^)]*\))?|Cannot (?:read|set) propert(?:y|ies) (?:of|'[^']*' of) (?:undefined|null)(?: \([^)]*\))?|[\w$.]+ (?:is undefined|is null)(?=\.|$)|Maximum call stack size exceeded|Invalid array length|null is not an object(?: \([^)]*\))?|undefined is not an object(?: \([^)]*\))?)/g;
 /** The same message in words for a person. */
 export function plainReply(text) {
   if (typeof text !== 'string') return text;
-  return text
+  return text.replace(PROGRAM, (m, lead) => `${lead}${/[.!✕]\s*$|^$/.test(lead) ? 'T' : 't'}hat did not work`)
     .replace(/\blocked by the user(?: \([^)]* lock\))?(?:(?: —|:|,) (?:cannot|and this)\b[^.\n]*)?(?:\. ?Tell the user it needs unlocking)?(?=\.|$)/g, 'locked: unlock it first')
     .replace(/\blocked by the user\b/g, 'locked')
     .replace(ASIDE, '')

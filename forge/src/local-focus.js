@@ -16,6 +16,7 @@ import { sentenceNumbers } from '../../packages/core/src/numbers.js';
 import { plainWords } from './plain-words.js'; // limits, sizes and spoken numbers in one form
 import { splitRequests, asksAt, flat, N, inMm, dimsIn, sizesIn, changeIn, applyChange, amountIn, maskNames, quotesIn, labelWords } from './read-words.js';
 import { unreadWords, readSentence, asksToKeep } from './direct-words.js';
+import { turned, unheard } from './turned-words.js';
 import { applyOps, WIZARD_DEFAULTS } from '../../packages/core/src/model.js';
 import { depthText } from '../../packages/core/src/connector-depth.js';
 import { coveredText, beforeCuts } from '../../packages/core/src/vents.js';
@@ -144,7 +145,7 @@ export function helpFor(project, f, label, opt = {}) {
     if (noEnclosure(project)) return `${who2}Design an enclosure first. Tap "Design one", or tap a spot and say "add a hole here".`;
     return `${lead} Try "thicker walls", "thinner walls", "more room inside", "less room inside" or "make the vents bigger". For vents, holes or a boss, tap a spot first. For the whole case, say "make the enclosure looser".`;
   }
-  return `${lead} Editing one step by words needs an AI model (Settings). Or change its fields in the inspector.`;
+  return `${lead} Try "make it 2 mm wider", "move it 2 mm left" or "remove it". Its other sizes are in the Inspector.`;
 }
 
 /** The one-tap chips for a focus. Each text goes through planFocus, the same as typed words. */
@@ -753,6 +754,45 @@ function planPointOwn(t0, f, project, ctx, raw) {
   return help(project, f, ctx, label);
 }
 
+// ───────────────────────── one step: the one chosen in Layers, or the one the last request made ("it")
+const STEP_ONLY = /^(?:please|now|then|and|but|just|it|its|this|that|them|these|those|the|a|an|bit|little|much|more|less|by|to|of|on|each|both|every|sides?|ends?|all|round|circular|square|rect\w*|mm|make|get|set|change|resize|be|should|must|needs?|is|was|too|so|even|slightly|at|most|least|again|max|min|maximum|minimum|holes?|slots?|windows?|boss|post|step|one|vents?|ribs?|text|letters?|label|size|sized|bigger|larger|smaller|grow|shrink|enlarge|reduce|increase|decrease|wide|wider|widen|width|narrow|narrower|long|longer|length|short|shorter|tall|taller|high|higher|height|low|lower|deep|deeper|depth|shallower|thick|thicker|thin|thinner|diameter|dia|radius|twice|double|half|as|big|large|small|times|x|remove|delete|erase|scrap|discard|get|rid|take|out|away|off|fewer|extra|another|move|shift|nudge|slide|push|raise|drop|up|down|left|right|front|back|rear|forward|backward|upwards?|downwards?|towards?|over|m\d(?:\.5)?|countersunk|counterbored|through)$/;
+/** Is a request only about a step that was made or chosen ("make it 15 mm wide", "2 mm narrower", "remove it", "move it 3 mm left")? Any word for something else makes it a request about the design. */
+export function aboutStep(text) {
+  const t = inMm(turned(String(text || ''), { hole: true }).text.toLowerCase()).replace(/[’']/g, '').trim(), words = t.replace(/(?<![a-z])\d+(?:\.\d+)?/g, ' ').split(/[^a-z\d.]+/).filter((w) => /[a-z]/.test(w)); if (/^(?:no|without)\b/.test(t) && GONE_ASK.test(t) || MORE_OF.test(t)) return true; if (!words.length || !words.every((w) => STEP_ONLY.test(w))) return false;
+  return /\b(?:remove|delete|erase|scrap|discard|get rid|take|move|shift|nudge|slide|push|raise|drop|fewer|more|extra|another|twice|double|half)\b/.test(t) || GROW.test(t) || SHRINK.test(t) || DIM.some(([, re]) => re.test(t)) || /\d/.test(t);
+}
+const MORE_OF = /^(?:please |now |then |and )*(?:add|make|put|give (?:me|it)|i want)\s+(?:(\d+|an?|one|two|three|four|a few|some)\s+)?(?:more|another|extra)(?: one)?[\s.!]*$|^(?:please |now |then |and )*(?:another|one more)(?: one)?[\s.!]*$/; // "add 2 more": of what was just made
+const GONE_ASK = /^(?:please |now |then |just )*(?:(?:remove|delete|erase|scrap|discard|get rid of|take (?:(?:it|this|that|them|these|the \w+) )?(?:out|away|off))\b|(?:no|without)\s+(?:any |the )?(?:it|this|that|these|them|vents?|holes?|slots?|boss|text|letters?)(?: here)?[\s.!]*$)/, KINDS_OF = { text: 'text', standoff: 'boss', slot: 'vents', hole: 'hole', rect_hole: 'hole', slot_hole: 'slot' };
+/** "make it 15 mm wide", "remove it", "move it 3 mm left" of one step. null when the words are not only about it. */
+function planStep(t, f, project, ctx) {
+  const x = project.features.find((y) => y.id === f.id); if (!x || !aboutStep(t)) return null; const who = KINDS_OF[x.type] || `step "${x.name}"`, key = x.type === 'text' ? 'at' : 'pos', at = (x[key] || []).map((v) => num(v)), placed = at.length === 3 && at.every((v) => v != null), b = ((ctx && ctx.bodies) || []).find((y) => y.name === x.body);
+  const again = MORE_OF.exec(t); if (again && x.type !== 'slot') return nothing(`tap the place for the next one, then say what goes there, like "add a ${x.type === 'standoff' ? 'boss' : 'hole'} here".`);
+  if (GONE_ASK.test(t)) return plan([{ op: 'remove_feature', id: x.id }], `Removed "${x.name}".`);
+  const face = x.type === 'text' ? x.face : FAMILY.includes(x.type) && x.dir ? flip(x.dir) : x.dir || '', on = face ? AXI[face[1]] : x.type === 'box' && Array.isArray(x.size) ? x.size.map((v) => num(v) ?? 99).reduce((m, v, i, l) => (v < l[m] ? i : m), 0) : -1;
+  const roomFor = (y, c) => { if (!FAMILY.includes(y.type) || !face || !b || !b.bbox) return null; const r = roomForCut(b, c, face, cutBox(y.type, { d: Math.max(num(y.d) || 0, num(y.cskD) || 0, num(y.cboreD) || 0), w: num(y.w), h: num(y.h), length: num(y.length), width: num(y.width) }, on), `${an(y.type === 'hole' ? `${S2(num(y.d))} mm` : `${S2(num(y.w ?? y.length))} by ${S2(num(y.h ?? y.width))} mm`)} ${who}`, `${faceWord(face, project)} of ${x.body}`); return r.no || (r.moved > 0.05 ? 'it would run over the edge of that face.' : null); };
+  const dir = moveIn(t, frameOfProject(project)), c0 = changeIn(t); // "3 mm to the left", "move it up"
+  if (/\b(?:move|shift|nudge|slide|push|raise|drop)\b/.test(t) || dir && !DIM.some(([, re]) => re.test(t)) && !GROW.test(t) && !SHRINK.test(t)) {
+    if (!dir) return plan([], `Which way should it move? Say it like "move it 2 mm left".`, { nochange: true }); const k = 'xyz'.indexOf(dir.key[1]), mm = mmIn(t) ?? 1; if (!placed) return nothing('its place follows the sizes of the design, so it is not moved on its own.');
+    if (k === on) return nothing(`it is on the ${face ? faceWord(face, project) : 'face'}, so it cannot move ${dir.word} there.`); const to = at.map((v, i) => r2(i === k ? v + dir.sign * mm : v)), no = roomFor(x, to); if (no) return nothing(no);
+    if (b && b.bbox && (to[k] < b.bbox.min[k] || to[k] > b.bbox.max[k])) return nothing('it would be past the edge of that face.');
+    return plan([{ op: 'update_feature', id: x.id, set: { [key]: to.map(S2) } }], `Moved the ${who} ${S2(mm)} mm ${dir.word}.`);
+  }
+  if (FAMILY.includes(x.type) || x.type === 'standoff') {
+    const r = resizeNear(t, readSpot(t), x), set = Object.assign({}, ...(r.ops || []).filter((o) => o.op === 'update_feature').map((o) => o.set)), y = { ...x, ...Object.assign({}, ...(r.ops || []).filter((o) => o.op === 'retype_feature').map((o) => ({ type: o.type }))), ...set };
+    const no = (r.ops || []).length && placed ? roomFor(y, at) : null; return no ? nothing(no) : r;
+  }
+  if (x.type === 'slot') {
+    const W = num(x.width) ?? 2.4, L = num(x.length) ?? 10, long = /\blong|length\b/.test(t); let u = again ? `${{ a: 1, an: 1, one: 1, two: 2, three: 3, four: 4 }[again[1]] || (/^\d+$/.test(again[1] || '') ? again[1] : /another|one more/.test(t) ? 1 : '')} more`.trim() : t;
+    if (c0 && c0.how === 'set' && /\b(?:wide|width|long|length)\b/.test(t)) { const by = r2(applyChange(c0, long ? L : W, 0) - (long ? L : W)); if (!by) return nothing(`the vents are ${S2(long ? L : W)} mm ${long ? 'long' : 'wide'} already.`); u = `${S2(Math.abs(by))} mm ${long ? (by > 0 ? 'longer' : 'shorter') : by > 0 ? 'wider' : 'narrower'}`; }
+    const v = `${u} vents`, kind = /\b(?:more|fewer|extra|another)\b/.test(u) && !DIM.some(([, re]) => re.test(u)) ? 'count' : ventIntent(v); return kind ? ventChange(kind, kind === 'count' ? u.replace(/\b(more|fewer|extra)\b(?! vents)/, '$1 vents') : v, [x], project, ctx, f.name, f.name) : null;
+  }
+  if (x.type === 'text') {
+    const h0 = num(x.size) ?? 5; if (!c0 || DIM.some(([k, re]) => k !== 'tall' && re.test(t))) return nothing('letters are changed by their height, like "make it 6 mm high".'); const h = r2(Math.min(50, Math.max(2, applyChange(c0, h0, 1)))); if (h === h0) return nothing(`the letters are ${S2(h0)} mm high already.`);
+    return plan([{ op: 'update_feature', id: x.id, set: { size: S2(h) } }], `The letters are ${S2(h)} mm high (were ${S2(h0)} mm).`);
+  }
+  return nothing(`the sizes of "${x.name}" are in the Inspector: choose it in Layers.`);
+}
+
 function planBody(t, f, project, ctx) {
   const label = plainLabel(project, f), e = enc(project), asm = asmOf(project);
   const isCase = e && (f.name === (e.body || 'Shell') || f.name === (e.capBody || 'Cap'));
@@ -794,6 +834,9 @@ function aboutFocus(t, f) {
   return FOCUS_NOUN.test(t);
 }
 
+const REDO_RE = /^(?:please )?(?:redo(?: (?:it|that|this|the last (?:change|step|one)|what i undid))?|undo (?:the|that|my) undo|un-?undo)(?: please)?\s*[.!]*$/;
+/** "redo" alone: forward again after an undo. "redo the case" asks for a design. */
+export const isRedoText = (text) => REDO_RE.test(String(text || '').toLowerCase().trim());
 const UNDO_RE = /^(?:please )?(?:undo|revert|take (?:that|it|this) back|go back)(?: (?:that|this|it|the last (?:change|one|thing)|last (?:change|one)))?(?: please)?\s*[.!]*$/;
 /** "undo that": the words of a plain undo, with or without a focus. */
 export const isUndoText = (text) => UNDO_RE.test(String(text || '').toLowerCase().replace(/[’']/g, '').trim());
@@ -830,7 +873,8 @@ function coolPlan(f, project, ctx, label) {
  */
 export function planFocus(text, focus, project, ctx = {}) {
   if (ctx.nested) return planWords(text, focus, project, ctx);
-  const r = plainPlan(planWords(inPickedUnit(text, unitOfProject(project)), focus, project, ctx)); return r && r.say ? { ...r, say: sayInUnit(r.say, ((project || {}).settings || {}).units) } : r;
+  const told = focus ? turned(inPickedUnit(text, unitOfProject(project)), { hole: focus.kind === 'part' || focus.kind === 'feature' }) : { text: inPickedUnit(text, unitOfProject(project)), no: '' }; if (told.no) return plan([], `Nothing changed. ${told.no}`, { nochange: true });
+  const read = (x) => planWords(x, focus, project, ctx), first = read(told.text), deaf = first && first.ops && first.ops.length ? unheard(told.text, read) : [], r = plainPlan(deaf.length ? plan([], `Nothing changed. ${deaf.map((c) => `"${c.t}"`).join(' and ')} was not done: say what you want in its place.`, { nochange: true }) : first); return r && r.say ? { ...r, say: sayInUnit(r.say, ((project || {}).settings || {}).units) } : r;
 } // src/plain-reply.js
 function planWords(text, focus, project, ctx) {
   const num = sentenceNumbers(text); if (num.ask) return plan([], `${num.ask} Nothing changed.`, { nochange: true }); text = ctx.nested ? num.text : plainWords(num.text); // 2,5 mm is 2.5 mm
@@ -859,6 +903,7 @@ function planOne(text, focus, project, ctx = {}) {
   if (!focus || !t) return { handled: false };
   if (isUndoText(t)) return { handled: true, ops: [], say: '', undo: true };
   if (!ctx.nested && buttonFor(text)) return { handled: false }; // done with a button, whatever is pointed at
+  if (focus.kind === 'feature') { const r = planStep(t, focus, project, ctx); if (r) return r; }
   if (!aboutFocus(t, focus)) {
     if (localPlan(t, project, ctx.nested ? { nested: true } : { bodies: ctx.bodies }).understood) return { handled: false };
   }

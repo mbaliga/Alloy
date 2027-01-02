@@ -6,7 +6,7 @@ import { toolGap, heldTo } from '../../packages/core/src/kernel-tools.js';
 import { FACE_UV, dot3 } from '../../packages/kernel/src/profile.js';
 import { inMm, SIDE_AXES, frameOfProject, findNamed, sideOf, sideWord } from './read-words.js';
 import { bodyCalled, caseBodies } from './direct-words.js';
-import { isBoxLid } from './box-words.js';
+import { isBox, isBoxLid, boxBodies } from './box-words.js';
 
 const encOf = (P) => ((P && P.features) || []).find((f) => f.type === 'enclosure' && !f.suppressed);
 const NUM = '(\\d+(?:\\.\\d+)?)';
@@ -64,8 +64,8 @@ export function planTools(text, project, { bodies: built = [] } = {}) {
     for (const re of [/\b(?:of|on|from) (?:the |my |this )?([a-z][\w-]*)/g, /\b(?:hollow|shell|mirror|pattern|array|repeat|fillet|chamfer|bevel|round)(?: out)? (?:the |my |this )?(?:(?:top|bottom|vertical|outer|sharp) )?([a-z][\w-]*)/g]) for (const m of t.matchAll(re)) if (!ANY.test(m[1])) return { missing: m[1] };
     if (encOf(P) && !ops.length && caseBodies(P).length > 1 && /\b(?:mirror|array|pattern|repeat)\b/.test(t) && all.every((n) => caseBodies(P).includes(n))) return { names: caseBodies(P) };
     if (isBoxLid(P) && !ops.length) { // a box and its lid are one thing in two bodies: neither is changed alone unless it is named
-      if (/\b(?:mirror|array|pattern|repeat)\b/.test(t)) return { names: ['Base', 'Lid'] };
-      const one = /\b(?:fillet|round|rounded|chamfer|bevel)\b/.test(t) && /\b(top|bottom)\b/.exec(t); return one ? { names: [one[1] === 'top' ? 'Lid' : 'Base'] } : { ask: true };
+      if (/\b(?:mirror|array|pattern|repeat)\b/.test(t)) return { names: boxBodies(P) };
+      const one = /\b(?:fillet|round|rounded|chamfer|bevel)\b/.test(t) && /\b(top|bottom)\b/.exec(t); return one ? { names: [boxBodies(P)[one[1] === 'top' ? 1 : 0]] } : { ask: true };
     }
     return { names: [all.slice(-1)[0] || 'Body'] };
   };
@@ -116,7 +116,7 @@ export function planTools(text, project, { bodies: built = [] } = {}) {
     const size = `${r2(f.w)}${f.h ? ` x ${r2(f.h)}` : ''} mm`, shape = f.shape.replace('_', ' ');
     if (at.dir) lie(f, at);
     said.push(`sketched ${shape === 'ellipse' ? 'an' : 'a'} ${shape} (${size}) on ${at.dir ? `the ${sideWord(at.dir, frameOfProject(P))} of ${at.body}` : plane}`);
-    if (!at.dir && !at.said && bodies().length) hints.push(`The sketch lies on ${plane} through the origin${enc || isBoxLid(P) ? ', inside the case. For a face of the case, say "on the lid"' : '. For a face of a body, say "on top"'} or "on the left side".`);
+    if (!at.dir && !at.said && bodies().length) hints.push(`The sketch lies on ${plane} through the origin${enc || isBox(P) ? ', inside the case. For a face of the case, say "on the lid"' : '. For a face of a body, say "on top"'} or "on the left side".`);
   }
 
   // extrude

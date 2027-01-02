@@ -353,6 +353,7 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
   }
   const dirs0 = openingDirs(P.pcb);
   if (style === 'bullet') for (const n of Object.keys(dirs0)) if (dirs0[n] === '-x') delete dirs0[n]; // the snout is in front of the straight body, so what reaches out in front is wrapped whole: a tip inside the taper has too little wall round it
+  for (const n of Object.keys(dirs0)) if ((portOverride(P.pcb, n) || {}).remove) delete dirs0[n]; // an opening somebody closed: the wall goes round the whole part, with its room
   // a contact (a pogo or spring pin) works only at the surface, and so does any part the person set to Sticks out by hand that is not a receptacle or
   // an LED: its tip must be flush or proud (the scorecard row "Sticks-out tips flush or proud", the chip Make them flush). A receptacle (USB, jack,
   // connector) or an LED is reached or seen through its opening, and a switch or button found by its name may sit behind its hole (pressed through it):

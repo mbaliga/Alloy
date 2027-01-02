@@ -8,8 +8,9 @@
 //   looser:              "less compact", "roomier", "looser", "bigger", "a bit larger": one level back
 import { compactState, levelLabel, TIGHT_FIT } from '../../packages/core/src/compact.js';
 
-const ADJ = '(?:compact|small|tiny|tight|slim|thin|mini|miniature|minimal|low[- ]profile)';
-const BASE = '(?:compact|small(?:er|est)?|tiny|tinier|tiniest|mini|miniature|tight(?:er|est|ly)?|slim(?:mer|mest)?|thin(?:ner|nest)?|minimal|minimum|minimi[sz]\\w*|low[- ]profile|shrunk|shrink\\w*|squeez\\w+|most compact|more compact|more tightly)';
+const MINI = 'mini(?![ -]?(?:hdmi|usb|displayport|dp|pcie?|din|sd|jack))'; // "mini HDMI" is a connector
+const ADJ = `(?:compact|small|tiny|tight|slim|thin|${MINI}|miniature|minimal|low[- ]profile)`;
+const BASE = `(?:compact|small(?:er|est)?|tiny|tinier|tiniest|${MINI}|miniature|tight(?:er|est|ly)?|slim(?:mer|mest)?|thin(?:ner|nest)?|minimal|minimum|minimi[sz]\\w*|low[- ]profile|shrunk|shrink\\w*|squeez\\w+|most compact|more compact|more tightly)`;
 /** Every word that means "make it small". The planner's design test and compaction rules both use it. */
 export const COMPACT_ANY = new RegExp(`\\b${BASE}\\b|\\bas small as\\b|\\bas (?:tight|compact|slim|thin|tiny) as\\b`);
 const SUPER = [

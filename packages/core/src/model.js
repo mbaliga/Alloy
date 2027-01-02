@@ -4,7 +4,7 @@ import { allMaterials, validateMaterial, isBuiltin } from './analysis/materials.
 import { defaultConditions, validateConditions } from './analysis/conditions.js';
 import { giveWay } from './analysis/defaults.js';
 import { validateDuty, validateJoint, jointBodies } from './analysis/durability.js';
-import { wizardProblems, needsNotch, notchFields, notchOps } from './box-lid.js';
+import { wizardProblems, needsNotch, notchFields, notchOps, boxSizeOps } from './box-lid.js';
 // How deep a wizard port is cut, centred on the outer face: past the thickest place of the wall, which is where a rounded corner starts.
 const PORT_CUT = 'max(wall*3, 2*cornerR + 2)';
 import { markUnits, unitFromTip } from './field-units.js';
@@ -476,6 +476,8 @@ export function applyOps(project, ops, opts = {}) {
   let P = clone(project);
   const log = [], box = boxFollower(featureLocked);
   for (const op of ops) {
+    const inner = op.op === 'set_param' && !(P.params.find((p) => p.name === op.name) || {}).locked ? boxSizeOps(P, op.name, op.expr) : null; // the outside of the plain box is its room inside and its walls: the lid and its lip follow that
+    if (inner) { box.before(P, {}); const r = applyOps(P, inner, opts); P = r.project; log.push(...r.log); continue; }
     box.before(P, op);
     const held = op.op === 'rename_body' ? null : lockedShapes(P); // what the locks hold, checked again after the op
     const facesBefore = /^(?:update_feature|set_part_clearance|apply_style|remove_style|apply_template|remove_template|set_param|set_port)$/.test(op.op) ? caseFaces(P) : null; // these can move a face of the case too (a design and the section table see to it themselves)

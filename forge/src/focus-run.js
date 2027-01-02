@@ -129,7 +129,7 @@ export async function runFocusPrompt(env, prompt) {
     let r;
     try { r = applyOps(S.project, plan.ops, { actor: 'user' }); } catch (e) { say('✕ ' + String(e.message || e)); blip(150, 0.15); return 'said'; }
     if (!r.log.length) { say('Nothing changed: ' + 'what you asked for is already how it is.'); return 'said'; }
-    commit(r.project); blip(980); const step = stepMark(S);
+    commit(r.project); blip(980); const step = stepMark(S); if (env.landed) env.landed(plan.ops);
     const note = (extra, wrong = '') => say(used(plan.say) + (plan.warn ? ' ' + plan.warn : '') + (extra ? ' ' + extra : ''), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink({ h, S, undo, say }, step)), ...(wrong ? [{ outcome: 'done', wrong }] : []));
     note('Checking the fit…');
     const after = await failingRows(env, true), un = kernelNote(S) || notBuilt(was, S, plan.ops), g = un ? null : gateText(was.stock, S, { ops: plan.ops, log: r.log, said: plan.say }), more = un ? '' : [...ownNotes(was, S), g.lost, g.stale].filter(Boolean).join(' '), all = (t) => [g.moved, more, t].filter(Boolean).join(' ');

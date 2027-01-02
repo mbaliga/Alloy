@@ -229,7 +229,7 @@ await pickForAction(spotAt);
 await page.waitForFunction(() => window.__af.S.focus && window.__af.S.focus.kind === 'point', null, { timeout: 5000 });
 const padBefore = (await proj()).pcb.portOverrides?.MINI_HDMI?.pad;
 await send('make this opening bigger'); await waitReply(/Nearest opening to where you pointed: Mini HDMI connector/); await settled();
-assert.match(await reply(), /Opening size: [\d.]+ x [\d.]+ -> [\d.]+ x [\d.]+ mm/);
+assert.match(await reply(), /The opening is [\d.]+ mm wide, [\d.]+ mm high \(was [\d.]+ by [\d.]+ mm\)/);
 assert.ok((await proj()).pcb.portOverrides.MINI_HDMI.pad > (padBefore ?? 0.3), 'the Mini HDMI opening grew');
 // the whole Shell as the focus: never a global redesign
 const wallNow = (await proj()).wall, undo0 = await page.evaluate(() => window.__af.S.undo.length);

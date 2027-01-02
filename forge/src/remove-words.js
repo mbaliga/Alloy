@@ -45,7 +45,7 @@ export function planRemove(text, P, { inCase = [], focus = null } = {}) {
   const comps = ((P.pcb || {}).components || []), byName = (phrase) => findNamed(comps.filter((c) => c.role !== 'board'), phrase);
   // a step, body or part whose whole name was said
   const quoted = /^["“'](.+?)["”']$/.exec(obj); if (quoted) obj = quoted[1];
-  const step = findNamed(P.features.filter((f) => f.type !== 'enclosure'), obj); if (step.one && step.how === 'exact' && !/^vents?$/.test(obj)) return drop([step.one], `removed "${step.one.name}"`);
+  const steps = P.features.filter((f) => f.type !== 'enclosure'), asStep = findNamed(steps, obj), step = asStep.one || e ? asStep : findNamed(steps.filter((f) => f.op === 'cut'), obj.replace(/\s+(?:openings?|holes?|cut-?outs?|ports?|slots?|windows?)$/, '')), whole = made.some((n) => flat(n) === flat(obj)); if (step.one && step.how === 'exact' && !whole && !/^vents?$/.test(obj)) return drop([step.one], `removed "${step.one.name}"`);
   // the case, one body, the lid
   const body = made.find((n) => flat(n) === flat(obj)) || (/^(?:lid|cap|cover)$/.test(obj) && inCase[1]) || (new RegExp(`^${CASE}$`).test(obj) && inCase[0]) || null, exactPart = findPartIn(P, obj);
   const kill = (names, label) => { const fs = P.features.filter((f) => names.includes(f.body) || names.includes(f.wall) || f.type === 'split' && names.includes(f.other)); return fs.length ? drop(fs, `deleted ${label} (${fs.length} step${fs.length === 1 ? '' : 's'})`) : no(`There is no ${obj} to delete.`); };

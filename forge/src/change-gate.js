@@ -59,6 +59,7 @@ export function lostBetween(was, now, { ops = [], hand = false, told = null } = 
 /** A part of the board moved, turned or went, and the case was not made again: one sentence, or ''. */
 export function staleText(now, ops) {
   const s = now.P.pcb && now.P.pcb.stale, did = (re) => ops.some((o) => re.test(o.op)); if (!s || !now.arch || ops.some((o) => o.op === 'design_enclosure') || !did(/^(?:move|rotate|delete|split)_part$/)) return '';
+  const board = ops.some((o) => o.op === 'move_part' && (((now.P.assets || {})[o.asset] || { parts: [] }).parts[o.part] || {}).tag === 'board'); if (board) return 'The case was made round the old place. "Redesign" makes the same case round the new one, so this wins no room under or over the board. For room, say "3 mm clearance" or "add 5 mm space above the board".';
   return `${did(/^(?:move|rotate)_part$/) ? 'The case was made round the old place' : 'The case still has the room for it'}: say "redesign" to fit it again.`;
 }
 /** The lines of a log that say what went with the case or the box, and what could not: { moved, left } as sentences, or ''. */

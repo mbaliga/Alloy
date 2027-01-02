@@ -8,6 +8,7 @@ import { sizesIn, CASE, inMm } from './read-words.js';
 import { readWall, COLOUR_SAID } from './case-words.js';
 import { readSizes } from './size-subject.js';
 import { insideSizes } from './wish-words.js';
+import { findPartIn } from './part-words.js';
 
 export const nothingYet = (P) => !!P && !(P.features || []).length && !Object.keys(P.assets || {}).length;
 const PI = '(?:raspberry\\s*)?(?:r?pi|raspberry)[\\s-]*(?:zero|0)(?:[\\s-]*(?:version|v)?\\s*2)?(?:[\\s-]*wh?\\b)?(?:\\s+(?:board|computer|pcb))?', PI_RE = new RegExp(`\\b${PI}(?![\\w])`, 'i');
@@ -33,7 +34,7 @@ const LOOKS = new RegExp(`^(?:${COLOUR_SAID.source}|petg|pla|abs|asa|nylon|polyc
 
 /** The plain box and lid of a stated size, outside or inside: { project, rest, said } | { no } | { ask: the sizes, when they may be of what goes in it } | null when no size of a box is said. What else the sentence holds comes back in `rest`. */
 function boxOf(text) {
-  let t = ` ${inMm(String(text).toLowerCase(), { metres: true })} `; const M = '(\\d+(?:\\.\\d+)?)(?: ?mm)?';
+  let t = ` ${inMm(String(text).toLowerCase(), { metres: true })} `.replace(/,?\s*\bclose the [\w -]+? opening\b|,?\s*\b(?:with no|without|no)\s+(?:any\s+)?(?:holes?|openings?|ports?|cut-?outs?|vents?|screws?|usb(?:[- ]?c)?)\b(?:\s+(?:and|or)\s+(?:holes?|openings?|ports?|cut-?outs?|vents?|screws?)\b)?/g, ' '); const M = '(\\d+(?:\\.\\d+)?)(?: ?mm)?';
   t = t.replace(new RegExp(`\\bl\\s*=?\\s*${M}[\\s,x]*w\\s*=?\\s*${M}[\\s,x]*h\\s*=?\\s*${M}(?![\\w.])`), '$1 x $2 x $3 mm').replace(new RegExp(`\\b(${BOX})\\s+${M}\\s+${M}\\s+${M}(?![\\w.]|\\s*(?:x|by|×|walls?))`), '$1 $2 x $3 x $4 mm'); // "box L100 W60 H30", "box 100 60 30"
   if (!new RegExp(`\\b${BOX}\\b`).test(t) && !/^\s*[\d.]+\s*(?:mm\s*)?(?:x|by|×)/.test(t) && !insideSizes(t)) return null;
   if (/\b(?:sketch|draw|extrude|cylinder|sphere|cone|tube|solid)\b/.test(t)) return null;
@@ -82,6 +83,24 @@ export function planStart(text, project, read) {
   if (box) { const r = box.rest ? read(box.rest, box.project) : null, more = r && r.ops.length ? ` ${r.say}` : r && /[a-z]{3}/.test(box.rest) ? ` Not used: "${[box.kinds, box.rest].filter(Boolean).join(' ')}".` : '', kind = box.kinds && !(r && !r.ops.length && /[a-z]{3}/.test(box.rest)) ? ` Not used: "${box.kinds}".` : ''; return { start: box.project, ops: r ? r.ops : [], run: null, say: `${file ? box.said.replace('. ', `. ${file}, so the box has no openings or posts for it. `) : box.said}.${more}${kind}`, understood: true }; }
   if (other) return say(`${file}. Only the Pi Zero 2 W is built in. Upload the board (STEP, or an IDF pair) and Forge designs round it.`);
   return null;
+}
+// ───────── a case for another board or thing than the one in the project
+const split = (s) => String(s || '').toLowerCase().replace(/([a-z])(\d)/g, '$1 $2').replace(/(\d)([a-z])/g, '$1 $2').split(/[^a-z0-9]+/).filter(Boolean), SPELT = { esp: 'ESP', stm: 'STM', rp: 'RP', nodemcu: 'NodeMCU', xiao: 'XIAO' };
+const spelt = (s) => s.replace(/[a-z]+/gi, (w) => SPELT[w.toLowerCase()] || w[0].toUpperCase() + w.slice(1).toLowerCase());
+const HELD = 'batter(?:y|ies)|power ?banks?|(?:smart)?phones?|iphones?|tablets?|ipads?|laptops?|kindles?|watch(?:es)?|gopros?|ssds?|hard ?(?:drives?|disks?)|psus?|power suppl(?:y|ies)|chargers?|routers?|speakers?|amplifiers?|radios?|clocks?|keyboards?|controllers?|joysticks?|motors?|servos?|glasses|sunglasses|earbuds|headphones|keys|coins|pills|cards?';
+const FOR_HELD = new RegExp(`\\b(?:${CASE})\\s+(?:for|around|round|that (?:holds|fits)|to (?:hold|fit))\\s+((?:(?:an?|my|the|this|our|two|three|four|some|\\d+)\\s+)+(?:[\\w.-]+\\s+){0,3}?(?:${HELD}))\\b`, 'i');
+/** A request that names another board, or another thing to hold, than the project has: { say, choices } | null. Without it the case would be made round the board that is there, and called done. */
+export function anotherBoard(text, P) {
+  const id = Object.keys((P && P.assets) || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'), a = id && P.assets[id]; if (!a || /["“”]/.test(text) || /^\s*(?:what|how|why|which|who|where|when|is|are|does|did|do|rename|label|engrave|write|call)\b/i.test(text)) return null;
+  const holds = `This project holds ${a.starter ? 'the Pi Zero 2 W' : `"${a.name}"`}.`, parts = new Set(a.parts.flatMap((p) => `${p.name} ${p.what || ''}`.toLowerCase().split(/[^a-z0-9]+/)));
+  if (namesStarter(text) && !a.starter && !/\bpi\b.*\bzero\b/i.test(`${a.name} ${P.name}`)) return { say: `${holds} The Pi Zero 2 W is built in, and it starts a project of its own.`, choices: [{ act: 'newpi', label: 'New project with the Pi Zero' }] };
+  const t = String(text).replace(new RegExp(PI_RE.source, 'gi'), ' '), m = OTHER_BOARD.exec(t);
+  if (m) {
+    const own = new Set(split(a.starter ? a.name : `${a.name} ${P.name}`)), words = split(m[1].replace(/\b(?:plus|model \w\+?|r\d)\b/gi, ' ')), said = words.filter((w) => !/^(?:raspberry|arduino)$/.test(w) && !(w === 'pi' && words.includes('pico'))); if ((said.length ? said : words).every((w) => own.has(w)) || parts.has(m[1].toLowerCase().replace(/[^a-z0-9]/g, ''))) return null;
+    const known = a.starter || OTHER_BOARD.test(`${a.name} ${P.name}`); return { say: `${holds} Forge has no file for the ${spelt(m[1])}: start a new project and upload it (STEP, or an IDF pair).${known ? '' : ' If that is the board in this project, say "design a case".'}`, choices: [] };
+  }
+  const h = FOR_HELD.exec(t); if (!h || !findPartIn(P, h[1]).none) return null; const what = h[1].replace(/^(?:my|the|this|our)\s+/i, '');
+  return { say: `${holds} Forge makes the case round it, not round ${/^(?:an?|two|three|four|some|\d)/i.test(what) ? what : `the ${what}`}. For a plain box, start a new project and say its size, like "box 100 x 60 x 30 mm inside".`, choices: [] };
 }
 export const START_SAY = 'There is nothing to change yet. Start with a board, or say a size, like "box 100 x 60 x 30 mm".';
 const DRAWN = /\b(cylinder|sphere|ball|cone|tube|pipe|ring|torus|cube|block|slab|plate|disc|disk|wedge|pyramid|prism|rod|hexagon|bracket|handle|hook|knob|gear|stand|vase)s?\b/, LOST = /^\s*(?:help|hello|hi|hey|what (?:can|do) (?:you|i|it)\b.*|how (?:do|can|should) i (?:start|begin|use)\b.*|where do i start|get started|start)\s*[?.!]*\s*$/;

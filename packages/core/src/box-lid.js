@@ -107,6 +107,32 @@ export function roomOps(P, room) {
   return ops;
 }
 
+const DERIVED = { outL: /^inL\+2\*wall$/, outW: /^inW\+2\*wall$/, inL: /^\(?pcbL\+2\*clr\)?$|\broomL\b/, inW: /^\(?pcbW\+2\*clr\)?$|\broomW\b/, baseH: /^(?:floorT\+innerH|innerH\+floorT)$/ };
+/**
+ * A size of the plain box that follows from others (outside and inside length and width, base height), given a value: the ops that set the room inside instead, so the walls, the lid and its lip
+ * all follow. null when the name is no such size, or the expression is the one it follows from. Throws, with the reason, when the box cannot be that size.
+ */
+export function boxSizeOps(P, name, expr) {
+  const own = DERIVED[name], par = (n) => ((P && P.params) || []).find((p) => p.name === n), t = (v) => String(Math.round(v * 1000) / 1000 || 0); if (!own || own.test(String(expr).replace(/\s+/g, ''))) return null;
+  if (!['pcbL', 'pcbW', 'clr', 'wall', 'inL', 'inW', 'outL', 'outW', 'baseH', 'floorT', 'innerH'].every(par) || !P.features.some((f) => f.type === 'shell_box' && f.op === 'add' && !f.suppressed && Array.isArray(f.size) && f.size[0] === 'outL' && f.size[1] === 'outW')) return null;
+  const sc = makeScope(P.params.map((p) => ({ ...p }))), now = (n) => sc.ev(n), v = sc.ev(String(expr)), link = (n, to) => (DERIVED[n].test(par(n).expr.replace(/\s+/g, '')) ? [] : [{ op: 'set_param', name: n, expr: to }]); if (!Number.isFinite(v)) return null;
+  const none = (least, how) => new Error(`That leaves no room inside. Make the box more than ${r2(least)} mm ${how}.`);
+  if (name === 'baseH') { const h = v - now('floorT'); if (!(h > 0)) throw none(now('floorT'), 'high'); return [{ op: 'set_param', name: 'innerH', expr: t(h) }, ...link('baseH', 'floorT + innerH')]; }
+  const X = name.slice(-1), pcb = `pcb${X}`, room = `room${X}`, inside = name[0] === 'o' ? v - 2 * now('wall') : v, left = inside - 2 * now('clr'), had = par(room) ? now(room) : 0, how = X === 'L' ? 'long' : 'wide';
+  const board = P.features.find((f) => f.op === 'ref' && Array.isArray(f.size) && f.size[0] === 'pcbL'), given = board && !board.suppressed && !par(pcb).follows, ops = [], size = now(pcb);
+  if (given) { if (left < size - 1e-6) throw new Error(`The board is ${r2(size)} mm ${how}, so the box has to be ${r2(size + 2 * now('clr') + 2 * now('wall'))} mm ${how} or more outside.`); ops.push(...roomOps(P, { [room]: left - size })); }
+  else {
+    const to = left - had; if (!(to > 0)) throw none(had + 2 * now('clr') + 2 * now('wall'), how); ops.push({ op: 'set_param', name: pcb, expr: t(to), ...(par(pcb).follows ? { follows: par(pcb).follows } : {}) });
+    const inset = Math.round((Math.min(to, now(X === 'L' ? 'pcbW' : 'pcbL')) / 2 - 0.5) * 100) / 100; if (par('holeInset') && inset > 0 && now('holeInset') > inset) ops.push({ op: 'set_param', name: 'holeInset', expr: t(inset) }); // the posts stay on the board
+  }
+  if (!ops.some((o) => o.name === `in${X}`)) ops.push(...link(`in${X}`, `pcb${X} + 2*clr${par(room) ? ` + ${room}` : ''}`));
+  return [...ops, ...link(`out${X}`, `in${X} + 2*wall`)];
+}
+/** The ops that tie the sizes of a box back together where one was once set to a plain number: the outside it has stays. */
+export function boxLinkOps(P) {
+  return ['outL', 'outW', 'inL', 'inW', 'baseH'].flatMap((n) => { const p = ((P && P.params) || []).find((q) => q.name === n); if (!p || p.locked || DERIVED[n].test(String(p.expr).replace(/\s+/g, '')) || n[0] === 'i' && P.params.some((q) => q.name === n.replace('in', 'out') && !DERIVED[q.name].test(q.expr.replace(/\s+/g, '')))) return []; try { return boxSizeOps(P, n, p.expr) || []; } catch (_) { return []; } });
+}
+
 /** How far each body moves to be where it is used: Map body -> [dx, dy, dz]. Only for a lid drawn above its box (lidGap, or the 8 mm of older projects) that nothing moved since. */
 export function closedMoves(P) {
   const out = new Map(), sc = makeScope((P && P.params) || []), GAP = /\blidGap\b/, OLD = /^\s*baseH \+ 8\b/;
@@ -167,6 +193,18 @@ function portBoxes(P, bb, body) {
   return out;
 }
 /**
+ * Why the lid does not hold on its box, or '': the lip that goes into it has more play than it was made with, or the plate is smaller than the opening. The lid is pushed along each way by its
+ * tolerance and 0.15 mm more: a lip that fits meets the wall there.
+ */
+function looseLid(P, h, lid, box, mv, tol) {
+  const val = (n, d) => { try { const v = makeScope(P.params || []).ev(n); return Number.isFinite(v) ? v : d; } catch (_) { return d; } }, low = lid.bbox && lid.bbox.min[2] + mv[2], rim = box.bbox && box.bbox.max[2], words = ['lengthwise', 'sideways'];
+  const plate = P.features.find((f) => f.body === lid.name && f.op === 'add' && !f.suppressed && f.type === 'box' && Array.isArray(f.size)), shell = P.features.find((f) => f.body === box.name && f.op === 'add' && !f.suppressed && f.type === 'shell_box' && Array.isArray(f.size));
+  if (plate && shell) for (const k of [0, 1]) { const a = val(plate.size[k], NaN), b = val(shell.size[k], NaN) - 2 * val(shell.wall, NaN); if (a < b + 0.5) return `${lid.name} is ${r2(a)} mm ${k ? 'wide' : 'long'} and the opening of ${box.name} ${r2(b)} mm, so it falls in`; }
+  if (!(low < rim - 0.3)) return ''; // a flat lid has no lip to hold it
+  const push = val('lipTol', 0.25) + 0.15, free = [0, 1].filter((k) => [1, -1].every((n) => h.overlap(lid.shape, box.shape, mv.map((v, i) => (i === k ? v + n * push : v))) <= tol));
+  return free.length ? `${lid.name} slides about ${free.map((k) => words[k]).join(' and ')}: its lip does not reach the walls of ${box.name}` : '';
+}
+/**
  * The check row for the closed position, or null when the design has no lid drawn open. h: { bodies: [{ name, shape, bbox }], refs: [{ name, shape }],
  * overlap(a, b, move) -> mm3 of a moved by `move` inside b, inBox(a, box, move) -> mm3 of it inside a box }.
  */
@@ -175,7 +213,7 @@ export function closedRow(P, h, tol = 0.05) {
   for (const lid of h.bodies) {
     const mv = moves.get(lid.name); if (!mv) continue; lids++;
     for (const o of [...h.bodies.filter((b) => !moves.has(b.name)), ...h.refs]) { const v = h.overlap(lid.shape, o.shape, mv); if (v > tol) hits.push({ a: lid.name, b: o.name, volume_mm3: r2(v), text: `${lid.name} runs into ${o.name} by ${r2(v)} mm³` }); }
-    const box = h.bodies.find((b) => !moves.has(b.name));
+    const box = h.bodies.find((b) => !moves.has(b.name)), slack = box && !hits.some((x) => x.a === lid.name && x.b === box.name) ? looseLid(P, h, lid, box, mv, tol) : ''; if (slack) hits.push({ a: lid.name, b: box.name, text: slack });
     for (const p of box ? portBoxes(P, box.bbox, box.name) : []) { if (hits.some((x) => x.a === lid.name && x.b === p.name)) continue; const v = h.inBox(lid.shape, p.box, mv); if (v > tol) hits.push({ a: lid.name, b: p.name, volume_mm3: r2(v), text: `${lid.name} covers part of ${p.name}` }); }
   }
   return lids ? { id: 'closed', label: 'The lid closes', pass: !hits.length, detail: hits.length ? `with the lid on: ${hits.map((x) => x.text).join('; ')}` : 'with the lid on, it clears the box, the board and every opening', items: hits } : null;
