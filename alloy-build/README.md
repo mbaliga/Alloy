@@ -41,7 +41,7 @@ npm run serve      # then open http://localhost:8766
 | Draw a curve | **Wall**, choose Curved: two ends, then where its middle goes |
 | Trace a drawing | File, **Trace a drawing**: a DXF, PNG or JPEG. Tap both ends of a length you know and type it |
 | Repeat or copy | Alt-drag, `Ctrl+D`, or the menu's **Arrange**: repeat, mirror, group. A repeat follows its original |
-| Work without a pointer | `L`, or **More**, **List of parts**, lists every part, level by level. Choose one, then push a face, place a stair, column or free shape, or add a door, a window or a wall from it by typing. A typed room goes beside the others. With a stair, column or dormer in hand **Enter** places it at a free spot and opens its panel. With a wall or railing Enter starts it, the arrow keys turn it, a typed length draws each stretch and Enter again ends it. On a drawing, plus and minus zoom, the arrow keys move it and 0 fits it |
+| Work without a pointer | `L`, or **More**, **List of parts**, lists every part, level by level. Choose one, then push a face, place a stair, column or free shape, or add a door, a window or a wall from it by typing. A typed room goes beside the others. With a stair, column or dormer in hand **Enter** places it at a free spot and opens its panel. A stair turns, or takes another shape, until it fits the largest room. With a wall or railing Enter starts it, the arrow keys turn it, a typed length draws each stretch and Enter again ends it. On a drawing, plus and minus zoom, the arrow keys move it and 0 fits it |
 | Move the view | Drag empty space, or right-drag while drawing. Scroll to zoom. On touch, two fingers. With a pen, fingers move the view |
 | Change it in words | Settings, pick a provider and add your own key, then use the prompt bar |
 | Say where the building is | **Sky**, press the name under the heading. A large city brings its latitude, longitude and clock, any other town needs its latitude and longitude typed; until you say so, IFC leaves the place out |
@@ -51,7 +51,7 @@ npm run serve      # then open http://localhost:8766
 | Bring two branches together | History, **Bring in**. Walls that met still meet, doors and windows stay where they stand in the building, and a room that opened is named |
 | Get drawings out | Export: PDF set (each sheet at the largest usual scale that fits), IFC4, DXF, SVG, CSV, OBJ with its materials, STL. Parts that cannot be built are named first, and in the file |
 
-A named size (Settings, Parameters: `bay = 3600` in mm, or `bay = 3.6m`) works in any size box and while drawing, also in a formula. A bare number in a formula is in the building's unit where it is a length: in metres `bay-0.5` is half a metre less, and `bay*2` is twice. The box shows what it comes to. A parameter under 10 counts as a plain number. In the file, formulas are in mm.
+A named size (Settings, Parameters: `bay = 3600` in mm, or `bay = 3.6m`) works in any size box and while drawing, also in a formula. A bare number in a formula is in the building's unit where it is a length: in metres `bay-0.5` is half a metre less, and `bay*2` is twice. The box shows what it comes to. A door or window takes `0.9x2.4`, width and height, for that one opening; `0.45*2` is a sum. A parameter under 10 counts as a plain number. In the file, formulas are in mm.
 
 Open in two tabs, Build saves from one of them: the other asks which building stays, and sets the other one aside. **Not now** keeps what the second tab does apart, until you choose.
 
@@ -110,7 +110,7 @@ What has and has not been checked:
 | IFC of both samples, a building with every kind of part, and a real 200 m² house | `ifcopenshell` validation with the express rules, by hand: no issues |
 | DXF of the same | `ezdxf` audit, by hand: no errors |
 | The ten faults an architects' review found | One test each in `test/practice.test.mjs` |
-| Plot, setbacks, contours, digging, survey files | Areas, wedges and planes worked by hand in `test/land.test.mjs`. Survey files are made up, not from a surveyor |
+| Plot, setbacks, contours, digging, survey files | Areas, wedges and planes worked by hand in `test/land.test.mjs`, and the plot table for each kind of roof, for upper floors, balconies, porches, stairs and posts, against sizes worked by hand. Survey files are made up, not from a surveyor |
 | DXF in | One file written by `ezdxf`, compared with its own extents |
 | A real house from its printed plan | The Honor, 1921, 198 m²: see the product plan |
 | Sun | A published worked example, within 0.05°. Days with a sunset after midnight, with no sunset and with no sunrise |
@@ -122,6 +122,7 @@ What has and has not been checked:
 | Shapes beside a part, menu, offers, sizes, shortcuts, habits, press and hold, two-finger undo | Headless Chromium, in plan and 3D, light and dark, at desktop, tablet and phone size |
 | Buildings at an angle, leaning walls, dormer windows, low wings, mirrored and layered walls | `npm test`: `test/shape.test.mjs` and `test/sheets.test.mjs` |
 | Voids, courtyards, floors over a part of a level, flat roofs on uneven walls | `npm test`: `test/open.test.mjs` |
+| What is typed, placed and copied: stairs that fit, rooms that keep their names and sizes, units typed back as shown | `npm test`: `test/handling.test.mjs` |
 | A first project: sizes in millimetres, surveys with decimal commas, levels below and between, the stair from above, the place, feet and inches, large drawings to trace | `npm test`: `test/project.test.mjs` |
 | Numbers as they are typed in a building in feet, surveys with named columns on any grid, heights of the survey on the drawings, openings under the ground, towns off the list | `npm test`: `test/feet.test.mjs`, `test/survey.test.mjs` |
 | What the page says, asks and keeps: messages, dialogs, a failed request, two windows, no WebGL | `npm test`: `test/page.test.mjs` runs the whole page on a small document of its own, `test/page.mjs` |

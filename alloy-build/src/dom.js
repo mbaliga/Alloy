@@ -11,5 +11,8 @@ export function h(tag, props = {}, ...kids) {
 }
 /** A kid that is not there, written as `test && element`, is left out and not put in as the word "false". */
 const real = (kids) => kids.flat().filter((x) => x != null && x !== false);
-/** What is in e gives way to kids. */
-export const fill = (e, ...kids) => { e.replaceChildren(...real(kids)); return e; };
+/** What is in e gives way to kids. One of them that is in e already and holds the keyboard stays where it is, since moving it would take the keyboard away. */
+export const fill = (e, ...kids) => {
+  const K = real(kids), i = K.findIndex((k) => k.parentNode === e && k.contains(document.activeElement)); if (i < 0) { e.replaceChildren(...K); return e; }
+  for (const c of [...e.childNodes]) if (c !== K[i]) c.remove(); K[i].before(...K.slice(0, i)); K[i].after(...K.slice(i + 1)); return e;
+};

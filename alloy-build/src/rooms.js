@@ -1,6 +1,6 @@
 // A room is found from the walls round it. This reads it back: which wall makes each side, its clear width and depth, the outline of the
 // centre lines, and the steps that join it with the next room, divide it or copy it. Pure.
-import { sub, dot, cross, dist, unit, left, along, mid, meet, area, bounds, inside, offset, onSegment } from './geom.js';
+import { sub, add, mul, dot, cross, dist, unit, left, along, mid, meet, area, bounds, inside, offset, onSegment } from './geom.js';
 
 /** The sides of a room, in order: [{ a, b (inner corners), u, n (outwards), wall (or null), face, s0, s1 (along the wall), len }]. */
 export function sidesOf(room, walls) {
@@ -48,6 +48,19 @@ export const wallsOf = (room, lv) => [...new Set(stretchesOf(room, lv.walls).map
 export function besideStep(room, lv) {
   const loop = centreLoop(room, lv.walls), span = spanOf(room, lv.walls), b = bounds(loop), size = [b.max[0] - b.min[0], b.max[1] - b.min[1]], steps = span && Math.abs(span.u[1]) < 1e-6 ? [[size[0], 0], [-size[0], 0], [0, size[1]], [0, -size[1]]] : [[size[0] + 300, 0]], c = room.at;
   return steps.find((d) => !lv.rooms.some((r) => inside([c[0] + d[0], c[1] + d[1]], r.poly))) || steps[0];
+}
+/**
+ * For a copy of a room moved by `by`: what the copies of walls `out`, which come to stand outdoors, have to be to be `t` thick with the room keeping its
+ * size: each goes outwards by half of what it gains, and what ends at it goes along. { wall or opening id: { t, a, b, at } }, for the op copy.
+ */
+export function thickened(room, lv, W, out, t, by) {
+  const as = {}, N = new Map(out.map((w) => [w, { n: mul(w.n, dot(sub(w.mid, room.at), w.n) < 0 ? -1 : 1), d: (t - w.t) / 2 }])), put = (id, o) => { as[id] = { ...as[id], ...o }; }, same = (p, q) => dist(p, q) < 2, shift = (p) => {
+    const S = [...N].filter(([w]) => same(w.a, p) || same(w.b, p)), u = (w) => w.path.near(p).u; if (!S.length || S.some(([w]) => w.path.arc)) return null; const [w, { n, d }] = S[0], two = S.find(([x]) => Math.abs(cross(u(x), u(w))) > 0.09); if (two) { const m = two[1], k = cross(n, m.n); return [(d * m.n[1] - m.d * n[1]) / k, (m.d * n[0] - d * m.n[0]) / k]; }
+    const on = lv.walls.find((x) => x !== w && x.path.near(p).d < 2 && Math.abs(cross(u(x), u(w))) > 0.09); return on ? mul(u(on), d / dot(u(on), n)) : mul(n, d); }; // along the wall it ends at
+  for (const w of W) {
+    if (N.has(w)) put(w.src.id, { t }); if (w.path.arc || lv.walls.some((x) => x !== w && (same(x.a, add(w.a, by)) && same(x.b, add(w.b, by)) || same(x.b, add(w.a, by)) && same(x.a, add(w.b, by))))) continue; const a = shift(w.a), b = shift(w.b);
+    if (a) { put(w.src.id, { a: add(add(w.a, a), by) }); for (const o of w.openings) put(o.src.id, { at: o.at - dot(a, w.u) }); } if (b) put(w.src.id, { b: add(add(w.b, b), by) });
+  } return as;
 }
 /** The part of an outline inside a convex one: its area in mm². */
 export function overlapOf(poly, box) {

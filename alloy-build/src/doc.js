@@ -242,6 +242,7 @@ function normal(d, e, lenient = false) {
       const x = typeof v === 'number' ? v : sc.ev(v);
       if (!Number.isFinite(x)) fail(`${T.label} ${k} is not a number`);
       if (!f.any && (f.zero ? x < 0 : x <= 0) && k !== 'at') fail(`${T.label} ${k} must be ${f.zero ? '0 or more' : 'more than 0'}`);
+      if (!lenient && (e.type === 'door' || e.type === 'window') && (k === 'w' || k === 'h') && x < 100) fail(`A ${T.label.toLowerCase()} is at least 100 mm ${k === 'w' ? 'wide' : 'high'}`);
       if (Math.abs(x) > 1e6) fail(`${T.label} ${k} is over a kilometre`);
       if (e.type === 'roof' && k === 'pitch' && x > 75) fail('Roof pitch must be 75° or less');
       if (k === 'lean' && Math.abs(x) > 40) fail('A wall can lean 40° at most');
@@ -503,14 +504,15 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
       case 'ungroup': { const list = pick(op); for (const e of list) { touch(e); delete e.group; } say('Ungrouped'); break; }
       case 'copy': { // plain copies, moved, turned or mirrored. For copies that follow the original, add a repeat. as: { id: fields } that differ in the copy of that part
         const list = pick(op), sc = scopeOf(d), by = op.by ? P(op.by, 'by') : [0, 0], times = op.times == null ? 1 : mm(op.times, 'times'), deg = op.turn == null ? 0 : mm(op.turn, 'turn'), about = op.about ? P(op.about, 'about') : middleOf(d, list), flip = op.mirror; if (!(times >= 1 && times <= 200)) fail('times is 1 to 200'); if (flip != null && flip !== 'x' && flip !== 'y') fail('mirror is x or y'); const lv = op.level != null ? level(op.level).id : null;
-        if (!flip && !deg && !by[0] && !by[1] && !lv) fail('A copy needs by, turn, mirror or level'); const at0 = ids.length;
-        for (let i = 1; i <= times; i++) { const made = cloneAll(d, list, spin({ by: mul(by, i), deg: deg * i, about, flip: flip && i % 2 ? flip : null }), sc), map = new Map(); let g = null; for (const [src, spec] of made) { if (spec.wallOf) { const h = map.get(spec.wallOf); if (!h) continue; spec.wall = h; delete spec.wallOf; } if (lv && 'level' in spec) spec.level = lv; if (op.as && Object.hasOwn(op.as, src.id)) Object.assign(spec, op.as[src.id]); if (src.group) { if (!g) g = nextGroup(d, src.group); spec.group = g; } if (spec.type === 'wall' && d.elements.some((x) => sameWall(x, spec))) continue; map.set(src.id, put(spec).id); } }
+        if (!flip && !deg && !by[0] && !by[1] && !lv) fail('A copy needs by, turn, mirror or level'); const at0 = ids.length, named = [...d.rooms];
+        for (let i = 1; i <= times; i++) { const T = spin({ by: mul(by, i), deg: deg * i, about, flip: flip && i % 2 ? flip : null }), made = cloneAll(d, list, T, sc), map = new Map(), there = new Map(); let g = null; for (const [src, spec] of made) { if (spec.wallOf) { const h = map.get(spec.wallOf); if (!h) continue; spec.wall = h; delete spec.wallOf; } if (lv && 'level' in spec) spec.level = lv; if (op.as && Object.hasOwn(op.as, src.id)) Object.assign(spec, op.as[src.id]); if (src.group) { if (!g) g = nextGroup(d, src.group); spec.group = g; } if (spec.type === 'wall') { const x = d.elements.find((x) => sameWall(x, spec)); if (x) { there.set(src.id, x.id); continue; } } map.set(src.id, put(spec).id); } nameCopies(d, named, map, there, T.map, lv); }
         if (ids.length === at0) fail('There is nothing to copy there'); say(`Copied ${list.length} ${list.length > 1 ? 'parts' : 'part'}${times > 1 ? ` ${times} times` : ''}`); break;
       }
       case 'paste': { // parts that were copied or cut, from here or from another building
-        const list = Array.isArray(op.parts) ? op.parts : fail('There is nothing to paste'), by = op.by ? P(op.by, 'by') : [0, 0], lv = op.level != null ? level(op.level).id : null, map = new Map(), at0 = ids.length, host = (x) => (TYPES[x?.type]?.host ? 1 : 0);
+        const list = Array.isArray(op.parts) ? op.parts : fail('There is nothing to paste'), by = op.by ? P(op.by, 'by') : [0, 0], lv = op.level != null ? level(op.level).id : null, map = new Map(), there = new Map(), at0 = ids.length, host = (x) => (TYPES[x?.type]?.host ? 1 : 0);
         for (const b of op.builds || []) if (!d.builds.some((x) => x.id === b.id)) d.builds.push(clone(b));
-        for (const x of [...list].sort((a, b) => host(a) - host(b))) { const { id, locked, group, mark, ...c } = clone(x || {}); if (c.type === 'repeat' || c.type === 'dormer' || c.around || ('pts' in c && !c.pts)) continue; for (const k of ['a', 'b', 'at']) if (Array.isArray(c[k])) c[k] = add(c[k], by); if (Array.isArray(c.pts)) c.pts = c.pts.map((p) => add(p, by)); if (c.level != null) c.level = lv ?? (d.levels.some((l) => l.id === c.level) ? c.level : sortedLevels(d)[0].id); if (host(c)) { if (map.has(c.wall)) c.wall = map.get(c.wall); else if (op.wall) { c.wall = op.wall; c.at = mm(op.at, 'at'); } } if (c.type === 'wall' && d.elements.some((y) => sameWall(y, c))) continue; map.set(id, put(c).id); }
+        for (const x of [...list].sort((a, b) => host(a) - host(b))) { const { id, locked, group, mark, ...c } = clone(x || {}); if (c.type === 'repeat' || c.type === 'dormer' || c.around || ('pts' in c && !c.pts)) continue; for (const k of ['a', 'b', 'at']) if (Array.isArray(c[k])) c[k] = add(c[k], by); if (Array.isArray(c.pts)) c.pts = c.pts.map((p) => add(p, by)); if (c.level != null) c.level = lv ?? (d.levels.some((l) => l.id === c.level) ? c.level : sortedLevels(d)[0].id); if (host(c)) { if (map.has(c.wall)) c.wall = map.get(c.wall); else if (op.wall) { c.wall = op.wall; c.at = mm(op.at, 'at'); } } if (c.type === 'wall') { const y = d.elements.find((y) => sameWall(y, c)); if (y) { there.set(id, y.id); continue; } } map.set(id, put(c).id); }
+        nameCopies(d, (Array.isArray(op.rooms) ? op.rooms : []).filter((t) => t && Array.isArray(t.walls) && USES.includes(t.use)).map((t) => ({ name: String(t.name || '').slice(0, 60), use: t.use, walls: t.walls, at: P(t.at, 'at'), level: d.levels.some((l) => l.id === t.level) ? t.level : sortedLevels(d)[0].id })), map, there, (p) => add(p, by), lv);
         if (ids.length === at0) fail('There is nothing to paste here'); say(`Pasted ${ids.length - at0} ${ids.length - at0 > 1 ? 'parts' : 'part'}`); break;
       }
       case 'turn': { // the parts themselves turned or mirrored where they stand; they keep their names, ids and openings
@@ -598,6 +600,10 @@ function nextGroup(d, name, taken = []) { const b = name.replace(/ \d+$/, ''); l
 function faceOut(d) {
   const W = d.elements.filter((e) => e.type === 'wall' && e.build && e.kind !== 'curtain'); if (!W.length) return; const sc = scopeOf(d), seen = new Map();
   for (const e of W) { if (e.locked && e.out) continue; const open = openSides(d, e, sc, seen); if (open.length === 1) e.out = open[0] > 0 ? 'left' : 'right'; }
+}
+/** Rooms whose walls were all copied keep their names and uses in the copy. map: each wall's copy, there: the wall that stood there already in place of one. */
+function nameCopies(d, rooms, map, there, at, lv) {
+  for (const t of rooms) { const walls = t.walls?.length && t.walls.every((i) => map.has(i) || there.has(i)) && t.walls.some((i) => map.has(i)) && t.walls.map((i) => map.get(i) ?? there.get(i)).sort(), level = lv ?? t.level; if (walls && !d.rooms.some((r) => r.level === level && r.walls?.join() === walls.join())) d.rooms.push({ ...t, id: nextRoom(d), level, at: at(t.at), walls }); }
 }
 const sameWall = (x, y) => x.type === 'wall' && x.level === y.level && (x.bow || 0) === (y.bow || 0) && (dist(x.a, y.a) < 3 && dist(x.b, y.b) < 3 || !x.bow && dist(x.a, y.b) < 3 && dist(x.b, y.a) < 3);
 /** Specs of the clones of `list` under a spin, walls first: [[source, spec]]. An opening whose wall is cloned too names it in wallOf; one whose wall stays slides along it. */

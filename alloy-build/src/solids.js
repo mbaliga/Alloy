@@ -30,7 +30,7 @@ export function createSolids(wasm) {
       }
     }
     for (const [k, c] of cache) if (!live.has(k)) { c.res.dispose(); cache.delete(k); }
-    model.unbuilt = unbuilt(model, bodies, errors); return { bodies, errors, built, kept };
+    model.unbuilt = unbuilt(model, bodies, errors); model.solid = { bodies, wasm }; return { bodies, errors, built, kept };
   }
   return { update, dispose() { for (const c of cache.values()) c.res.dispose(); cache.clear(); } };
 }

@@ -3,9 +3,9 @@
 // group, on (kinds of target it fits), when(c), run(c), row (shown beside the part), hover (offered over a wall), danger }.
 // c is what it works on: { kind: 'part' | 'parts' | 'room' | 'empty', o, list, ids, room, lv, p (plan point under the pointer), at (mm along o) }.
 import { TYPES } from './doc.js';
-import { neighbours, joinOps, divideOp, wallsOf, besideStep, sidesOf } from './rooms.js';
+import { neighbours, joinOps, divideOp, wallsOf, besideStep, sidesOf, thickened } from './rooms.js';
+import { inside, add, along, dot, unit, dist } from './geom.js';
 import { clearOf } from './grips.js';
-import { openAir } from './resolve.js';
 import { LOOKS, looksOf } from './looks.js';
 import { icon } from './icons.js';
 
@@ -18,6 +18,13 @@ export function createActions(app) {
   const nextLook = (c) => { const l = looksOf(c.o.src)[0]; if (!l) return; const i = l.opts.findIndex((x) => x[0] === c.o.src[l.field]), n = l.opts[(i + 1) % l.opts.length]; if (set(c, { [l.field]: n[0] })) app.say(n[1]); };
   const turn = (deg) => (c) => { if (c.kind === 'part' && ['stair', 'column'].includes(c.o.type)) return set(c, { dir: ((c.o.dir || 0) + deg) % 360 }); return app.commit([{ op: 'turn', ids: c.ids, turn: deg, about: app.middle(c.ids).map(Math.round) }]); };
   const flip = (axis) => (c) => app.commit([{ op: 'turn', ids: c.ids, mirror: axis, about: app.middle(c.ids).map(Math.round) }]), swap = { left: 'right', right: 'left', start: 'end', end: 'start' };
+  /** A copy of a room that shares a wall with it and keeps its size: a wall between rooms whose copy stands outdoors is as thick as one there, and where the wall it comes to share is thicker than its own, it stands that much further off. */
+  const copyBeside = (c) => {
+    const W = wallsOf(c.room, c.lv), t = app.outerWall(), step = besideStep(c.room, c.lv).map(Math.round), u = unit(step), back = sidesOf(c.room, c.lv.walls).find((s) => s.wall && !s.wall.path.arc && dot(s.n, u) < -0.99)?.wall, on = back && c.lv.walls.find((w) => !w.path.arc && Math.abs(dot(w.u, u)) < 0.01 && w.path.near(add(back.mid, step)).d < 2), more = on ? (on.t - back.t) / 2 : 0, at = (by) => add(c.room.at, by), op = (by, as) => ({ op: 'copy', ids: W.map((w) => w.src.id), by, ...(as && Object.keys(as).length ? { as } : {}) });
+    const look = (o) => { const ok = app.preview([o], true), lv = ok && app.model().level(c.lv.id), room = lv && lv.rooms.find((q) => inside(at(o.by), q.poly)), got = room && { kept: Math.abs(room.area - c.room.area) < 0.005, out: W.filter((w) => !w.outer.length && !w.src.build && w.kind !== 'curtain' && w.t < t && lv.walls.some((x) => x.outer.length && dist(x.mid, add(w.mid, o.by)) < 2)) }; app.preview(null); return got; };
+    let pick = null; for (const by of more > 0 ? [step, along(step, u, more)] : [step]) { const plain = look(op(by)), as = plain?.out.length ? thickened(c.room, c.lv, W, plain.out, t, by) : null, o = op(by, as); pick ||= plain?.out.length ? op(by, Object.fromEntries(plain.out.map((w) => [w.src.id, { t }]))) : o; if (as ? look(o)?.kept : plain?.kept) { pick = o; break; } }
+    if (app.commit([pick])) app.selectRoomAt(at(pick.by));
+  };
   const beside = (c) => neighbours(c.room, c.lv)[0], cutRoom = (c) => divideOp(c.room, c.lv, c.p || c.room.at, app.innerWall());
   const A = [
     // what fits a wall
@@ -33,7 +40,7 @@ export function createActions(app) {
     { id: 'joinroom', label: (c) => `Join with ${beside(c).room.name}`, icon: 'join', key: 'j', group: 'Cut and join', on: (c) => c.kind === 'room' && !!beside(c), row: 1, run: (c) => { const at = c.room.at; if (app.commit(joinOps(beside(c)))) app.selectRoomAt(at); } },
     { id: 'roomdoor', label: 'Add a door', icon: 'door', group: 'Add', on: (c) => c.kind === 'room', row: 1, run: opening('door') }, { id: 'roomwindow', label: 'Add a window', icon: 'window', group: 'Add', on: (c) => c.kind === 'room', row: 1, run: opening('window') },
     { id: 'rename', label: 'Name this room', icon: 'name', key: 'f2', group: 'Change', on: (c) => c.kind === 'room', run: (c) => app.nameRoom(c.room) }, { id: 'floor', label: 'Its floor', icon: 'slab', group: 'Change', on: (c) => c.kind === 'room' && app.model().items.some((o) => o.type === 'slab' && o.level === c.lv.id), run: (c) => app.select([app.model().items.find((o) => o.type === 'slab' && o.level === c.lv.id).id]) },
-    { id: 'roomcopy', label: 'Copy beside it', icon: 'copy', key: 'mod+d', group: 'Edit', on: (c) => c.kind === 'room', row: 1, run: (c) => { const by = besideStep(c.room, c.lv).map(Math.round), at = [c.room.at[0] + by[0], c.room.at[1] + by[1]]; const W = wallsOf(c.room, c.lv), t = app.outerWall(), out = W.filter((w) => !w.outer.length && !w.src.build && w.kind !== 'curtain' && w.t < t && openAir(c.lv, [w.mid[0] + by[0], w.mid[1] + by[1]])); /* a wall between rooms whose copy stands outdoors is as thick as one there */ if (app.commit([{ op: 'copy', ids: W.map((w) => w.src.id), by, ...(out.length ? { as: Object.fromEntries(out.map((w) => [w.src.id, { t }])) } : {}) }])) app.selectRoomAt(at); } },
+    { id: 'roomcopy', label: 'Copy beside it', icon: 'copy', key: 'mod+d', group: 'Edit', on: (c) => c.kind === 'room', row: 1, run: copyBeside },
     // any part
     { id: 'look', label: (c) => `Next ${looksOf(c.o.src)[0].label.toLowerCase()}`, icon: 'look', key: 'e', group: 'Change', on: (c) => c.kind === 'part' && free(c) && !!looksOf(c.o.src)[0], run: nextLook }, { id: 'turn', label: 'Turn 90°', icon: 'turn', key: 'space', group: 'Change', on: (c) => some(c) && free(c) && whole(c) && !c.list.some((o) => TYPES[o.type].host || o.type === 'roof') && (c.kind === 'parts' || c.o.type !== 'wall'), row: (c) => c.o?.type === 'stair', run: turn(90) },
     { id: 'curve', label: (c) => (c.o.path.arc ? 'Make it straight' : 'Bend it'), icon: 'curve', group: 'Change', on: (c) => is('wall')(c) && !c.o.lean && c.o.h2 == null, run: (c) => { if (set(c, { bow: c.o.path.arc ? 0 : Math.round(c.o.len / 6 / 50) * 50 }) && !c.o.path.arc) app.say('Drag the handle to bend it more'); } },

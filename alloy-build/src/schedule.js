@@ -4,7 +4,8 @@ import { compass, missing, lights, OPEN } from './resolve.js';
 import { mul } from './geom.js';
 import { dormerPane } from './parts.js';
 import { isBulk, volumes, sharedNote } from './volumes.js';
-import { plotRows } from './land.js';
+import { plotRows, plotNote, plotUnsure, plotRule } from './land.js';
+import { fmtLen } from './drawings.js';
 
 export function rooms(model) {
   const T = model.doc.targets, out = [];
@@ -41,6 +42,9 @@ export function csv(model, bodies) {
     ['Windows'], ['Mark', 'Count', `Width ${U.size}`, `Height ${U.size}`, `Sill ${U.size}`, 'Faces', 'Ids'], ...openings(model, 'window').map((d) => [d.mark, d.count, Z(d.w), Z(d.h), d.sill == null ? 'in a dormer' : Z(d.sill), d.faces.join(' '), d.ids.join(' ')]), [],
     ['Materials'], ['Element', 'Material', `Volume ${U.vol}`], ...materials(bodies).map((m) => [m.role, m.label, V(m.volume, 3)]),
     ...[sharedNote(bodies), missing(model)].filter(Boolean).flatMap((n) => [[], [n]])];
-  const P = plotRows(model); if (P) L.unshift(['Plot'], ['What', 'Used', 'Limit', 'Inside the limit'], [`Area ${U.area}`, A(P.area), '', ''], ...P.rows.map((x) => [{ coverage: 'Ground covered', far: 'Floor space ratio', height: `Height ${U.run}`, setbacks: 'Corners in the setback' }[x.what], x.what === 'height' ? Number(R(x.value)) : Number(x.value.toFixed(3)), x.limit == null ? '' : x.what === 'height' ? Number(R(x.limit)) : x.limit, x.ok == null ? '' : x.ok ? 'yes' : 'no']), ...(P.dig && !P.dig.why ? [[`Dug out ${U.vol}`, V(P.dig.cut, 1), '', ''], [`Filled ${U.vol}`, V(P.dig.fill, 1), '', '']] : []), []);
+  const P = plotRows(model); if (P) {
+    const far = (x) => x.what === 'height' || x.what === 'side', num = (x, v) => (v == null ? '' : far(x) ? Number(R(v)) : Number(v.toFixed(3)));
+    L.unshift(['Plot'], ['What', 'Used', 'Limit', 'Inside the limit', 'Note'], [`Area ${U.area}`, A(P.area), '', '', ''], ...P.rows.map((x) => [x.what === 'side' ? `From side ${x.side} (${x.faces}) ${U.run}` : { coverage: 'Ground covered', far: 'Floor space ratio', height: `Height to the highest point ${U.run}` }[x.what], num(x, x.value), num(x, x.limit), x.ok == null ? '' : x.ok ? 'yes' : 'no', plotNote(x, (v) => fmtLen(v, model.doc.units))]), ...(P.dig && !P.dig.why ? [[`Dug out ${U.vol}`, V(P.dig.cut, 1), '', '', ''], [`Filled ${U.vol}`, V(P.dig.fill, 1), '', '', '']] : []), ...[plotUnsure(P), ...plotRule(model.doc.units)].filter(Boolean).map((t) => [t]), []);
+  }
   return L.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n';
 }

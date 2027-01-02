@@ -4,8 +4,8 @@
 import { MATERIALS } from './doc.js';
 import { compass, missing, OPEN } from './resolve.js';
 import { frameOf, project, toView } from './project.js';
-import { profile, along as groundOn } from './land.js';
-import { add, sub, mul, along, dist, dot, cross, unit, left, mid, bounds, hatch, rot, tidy, inside } from './geom.js';
+import { profile, along as groundOn, standing } from './land.js';
+import { add, sub, mul, along, dist, dot, cross, unit, left, mid, bounds, hatch, rot, tidy, inside, offset } from './geom.js';
 
 export const PEN = { cut: 0.5, edge: 0.18, fine: 0.13, sym: 0.25 };
 export const SCALES = [20, 50, 100, 200, 500, 1000]; // the ones on a scale rule
@@ -138,11 +138,11 @@ function openingMarks(l, scale, z) {
   } return out;
 }
 /** Where the sections are cut: a heavy stroke at both ends of each line, its letter, and an arrow the way it looks. */
-function sectionMarks(model, B, past, scale) {
+function sectionMarks(model, B, scale) {
   const out = [], T = (d) => ({ layer: 'SECTION', ...d }); if (!model.levels.some((l) => l.outline)) return out;
   for (const [which, k, look, s] of [['long', 0, [0, 1], 'A'], ['cross', 1, [-1, 0], 'B']]) {
     const pos = sectionAt(model, which), P = (x) => (k ? [pos, x] : [x, pos]); if (pos < B.min[1 - k] || pos > B.max[1 - k]) continue;
-    for (const e of [-1, 1]) { const at = (d) => P((e < 0 ? B.min[k] : B.max[k]) + e * (d + past) * scale), m = at(24), tip = along(m, look, 3 * scale), v = sub(at(25.2), m);
+    for (const e of [-1, 1]) { const at = (d) => P((e < 0 ? B.min[k] : B.max[k]) + e * d * scale), m = at(24), tip = along(m, look, 3 * scale), v = sub(at(25.2), m);
       out.push(T({ k: 'line', pts: [at(19.5), m], w: 0.7 }), T({ k: 'line', pts: [m, tip], w: PEN.sym }), T({ k: 'line', pts: [tip, add(along(tip, look, -1.8 * scale), mul(v, 0.7)), add(along(tip, look, -1.8 * scale), mul(v, -0.7))], closed: true, w: PEN.sym }), T({ k: 'text', at: k ? [m[0] + 2.2 * scale, m[1] - 0.9 * scale] : [m[0], m[1] - 3.6 * scale], s, size: 2.8, bold: true, align: 'middle', rot: 0 })); }
   }
   return out;
@@ -177,15 +177,18 @@ export function plan(model, bodies, wasm, levelId, { scale = 100, cut = 1200, no
   }
   if (notes) items.push(...openingMarks(l, scale, z));
   if (l.outline) { // two strings on each side: openings and corners, then the whole
-    const B = bounds(l.blocks.flat().map(F)), past = l.roof && !l.roof.empty ? l.roof.overhang / scale : 0, clear = (past + 16) * scale; if (notes) { const E = bounds([[B.min[0] - clear, B.min[1] - clear], [B.max[0] + clear, B.min[1] - clear], [B.max[0] + clear, B.max[1] + clear], [B.min[0] - clear, B.max[1] + clear]].map(back)); items.push(...sectionMarks(model, { min: E.min.map((v) => v + clear), max: E.max.map((v) => v - clear) }, past, scale)); } // clear of the strings
+    const B = bounds(l.blocks.flat().map(F)), bits = items.filter((i) => i.k !== 'text' && ['ROOF', 'FLOOR', 'WALL', 'VOLUME', 'STAIR', 'COLUMN'].includes(i.layer)).flatMap((i) => (i.k === 'fill' ? i.loops.flatMap((o) => o.map((p, n) => [p, o[(n + 1) % o.length]])) : i.pts.slice(i.closed ? 0 : 1).map((p, n) => (i.closed ? [p, i.pts[(n + 1) % i.pts.length]] : [i.pts[n], p])))).map((e) => bounds(e.map(F))), own = bounds(l.blocks.flat().map(F)), clear = 16 * scale;
+    for (const k of [0, 1]) for (const e of ['min', 'max']) { // past the eaves, and past a lower roof, a stair or anything else drawn where the strings would stand
+      const g = e === 'min' ? -1 : 1, edge = own[e][k], wide = (l.roof && !l.roof.empty ? l.roof.overhang : 0) + 10 * scale, near = bits.filter((b) => b.min[1 - k] < own.max[1 - k] + wide && b.max[1 - k] > own.min[1 - k] - wide).map((b) => (g > 0 ? [b.min[k] - edge, b.max[k] - edge] : [edge - b.max[k], edge - b.min[k]])).sort((a, b) => a[0] - b[0]); let past = l.roof && !l.roof.empty ? l.roof.overhang : 0; for (const [from, to] of near) if (to > past && from < past + 18 * scale) past = to; B[e][k] = edge + g * past; }
+    if (notes) { const E = bounds([[B.min[0] - clear, B.min[1] - clear], [B.max[0] + clear, B.min[1] - clear], [B.max[0] + clear, B.max[1] + clear], [B.min[0] - clear, B.max[1] + clear]].map(back)); items.push(...sectionMarks(model, { min: E.min.map((v) => v + clear), max: E.max.map((v) => v - clear) }, scale)); } // clear of the strings
     const walls = l.walls.map((w) => ({ w, u: F(w.u), a: F(w.a), b: F(w.b) })), rings = l.blocks.map((O) => O.map(F));
     /** Whether a corner can be seen from outside the building on one side: nothing of the outline stands before it, just to one side of it or just to the other. */
     const seenFrom = (p, ax, s) => [-2, 2].some((e) => { const x = p[ax] + e, k = 1 - ax; let far = -Infinity, any = false; for (const O of rings) O.forEach((a, i) => { const b = O[(i + 1) % O.length]; if ((a[ax] > x) === (b[ax] > x)) return; any = true; far = Math.max(far, s * (a[k] + (x - a[ax]) * (b[k] - a[k]) / (b[ax] - a[ax]))); }); return any && far < s * p[k] + 5; });
     for (const [u, ax, lo, flip] of [[X, 0, true, 1], [X, 0, false, -1], [Y, 1, true, -1], [Y, 1, false, 1]]) {
-      const k = 1 - ax, edge = lo ? B.min[k] : B.max[k], s = lo ? -1 : 1, ps = l.blocks.flatMap((O) => O.map(F).filter((p, i, a) => { const q = a[(i + a.length - 1) % a.length], r = a[(i + 1) % a.length]; return Math.abs(cross(unit(sub(p, q)), unit(sub(r, p)))) > 0.2 || p[ax] === B.min[ax] || p[ax] === B.max[ax]; })).filter((p) => p[ax] === B.min[ax] || p[ax] === B.max[ax] || seenFrom(p, ax, s)).map((p) => p[ax]), near = []; // corners, not the chords of a curve
+      const k = 1 - ax, edge = lo ? B.min[k] : B.max[k], s = lo ? -1 : 1, ps = l.blocks.flatMap((O) => O.map(F).filter((p, i, a) => { const q = a[(i + a.length - 1) % a.length], r = a[(i + 1) % a.length]; return Math.abs(cross(unit(sub(p, q)), unit(sub(r, p)))) > 0.2 || p[ax] === own.min[ax] || p[ax] === own.max[ax]; })).filter((p) => p[ax] === own.min[ax] || p[ax] === own.max[ax] || seenFrom(p, ax, s)).map((p) => p[ax]), near = []; // corners, not the chords of a curve
       for (const w of walls) if (w.w.outer.length && !w.w.path.arc && Math.abs(w.u[k]) < 0.01) { const f0 = w.a[k], hid = walls.some((x) => x !== w && Math.abs(x.u[k]) < 0.01 && s * (x.a[k] - f0) > 1 && Math.min(x.a[ax], x.b[ax]) < Math.max(w.a[ax], w.b[ax]) - 300 && Math.max(x.a[ax], x.b[ax]) > Math.min(w.a[ax], w.b[ax]) + 300); if (!hid) for (const o of w.w.openings) { const c = F(o.c)[ax]; near.push(c - o.w / 2, c + o.w / 2); } }
-      const at = (d) => (d += past, back(ax === 0 ? [0, edge + s * d * scale] : [edge + s * d * scale, 0])); const inner = [...ps, ...near];
-      if (new Set(inner.map(Math.round)).size > 2) items.push(...dimension(at(9), u, inner, units, scale, flip)); items.push(...dimension(at(16), u, [B.min[ax], B.max[ax]], units, scale, flip, 1.5));
+      const at = (d) => back(ax === 0 ? [0, edge + s * d * scale] : [edge + s * d * scale, 0]); const inner = [...ps, ...near];
+      if (new Set(inner.map(Math.round)).size > 2) items.push(...dimension(at(9), u, inner, units, scale, flip)); items.push(...dimension(at(16), u, [own.min[ax], own.max[ax]], units, scale, flip, 1.5));
     }
   }
   return { id: 'plan-' + l.id, kind: 'plan', level: l.id, title: planTitle(l.name), items, box: boxOf(items), scale, north: model.doc.site.north };
@@ -252,11 +255,15 @@ export function sitePlan(model, bodies, wasm, { scale = 200 } = {}) {
     contours.push([c.closed ? [...pts, pts[0]] : pts, five ? 0.25 : PEN.fine]); if ((five || hi - lo < 6 * step) && pts.length > 1) tags.push([pts, surveyHeight(c.z + sea, units, step)]); } }
   for (const n of L.neighbours) { S(n.outline, PEN.edge, 'NEIGHBOUR', { closed: true }); const b = bounds(n.outline); T(mid(b.min, b.max), n.name || 'Neighbour', 1.7, 'NEIGHBOUR'); T(along(mid(b.min, b.max), [0, 1], -2.4 * scale), `${fmtLen(n.z1 - n.z0, units)} high`, 1.5, 'NEIGHBOUR'); }
   if (low) { const fp = low.outlines; items.push({ k: 'fill', loops: fp, tone: 'cut', mat: 'plaster', layer: 'WALL' }); for (const o of fp) { for (const h of hatch([o], 45, 2.4 * scale)) S(h, PEN.fine, 'HATCH', { tone: 'hatch' }); S(o, PEN.cut, 'WALL', { closed: true }); } }
+  { const at = (low?.outlines || []).map((o) => offset(o, 2)); for (const o of standing(model).loops) for (const q of outsideOf([...o, o[0]], at)) S(q, PEN.edge, 'FLOOR'); } // what stands out of the lowest floor: upper floors, balconies, porches, stairs outside
   const roofs = bodies.filter((b) => b.role === 'roof'); if (roofs.length) { const cs = roofs.map((b) => b.manifold.project()), one = wasm.CrossSection.union(cs); for (const q of one.toPolygons()) S(tidy(q.map((v) => [v[0], v[1]]), 1), PEN.sym, 'ROOF', { closed: true, dash: [4, 2] }); one.delete(); cs.forEach((c) => c.delete()); }
   const under = items.length;
   if (L.plot) {
     const P = L.plot.outline, sb = L.plot.limits.setbacks; if (L.plot.may) S(L.plot.may, PEN.sym, 'SETBACK', { closed: true, dash: [2, 1.5] }); S(P, 0.7, 'PLOT', { closed: true, dash: [8, 1.5, 1.5, 1.5] });
-    P.forEach((p, i) => { const q = P[(i + 1) % P.length], u = unit(sub(q, p)), out = mul(left(u), -1), l = dist(p, q); let a = Math.atan2(u[1], u[0]) * 180 / Math.PI; if (a > 90.1) a -= 180; if (a <= -89.9) a += 180; const n = rot([0, 1], a), side = dot(n, out) > 0 ? 1.2 : -3.4; if (l / scale > 9) T(along(mid(p, q), n, side * scale), fmtLen(l, units), 2, 'DIM', { rot: a }); if (sb?.[i] && L.plot.may) { const m = mid(p, q), e = along(m, out, -sb[i] * 1000); S([m, e], PEN.fine, 'DIM'); T(along(mid(m, e), u, 2.6 * scale), fmtLen(sb[i] * 1000, units), 1.5, 'DIM'); } });
+    const words = items.filter((t) => t.k === 'text').map((t) => lies(t, scale)), barred = [...items.filter((i) => i.k === 'line' && ['ROOF', 'FLOOR', 'WALL', 'PLOT', 'SETBACK', 'NEIGHBOUR'].includes(i.layer)).flatMap((i) => i.pts.slice(i.closed ? 0 : 1).map((p, k) => (i.closed ? [p, i.pts[(k + 1) % i.pts.length]] : [i.pts[k], p])))];
+    P.forEach((p, i) => { const q = P[(i + 1) % P.length], u = unit(sub(q, p)), out = mul(left(u), -1), l = dist(p, q); let a = Math.atan2(u[1], u[0]) * 180 / Math.PI; if (a > 90.1) a -= 180; if (a <= -89.9) a += 180; const n = rot([0, 1], a), side = dot(n, out) > 0 ? 1.2 : -3.4; if (l / scale > 9) T(along(mid(p, q), n, side * scale), fmtLen(l, units), 2, 'DIM', { rot: a }); if (sb?.[i] && L.plot.may) { // the size of a setback slides along its side, and in or out of its middle, until no line runs through it
+        const s = fmtLen(sb[i] * 1000, units), deep = sb[i] * 1000, spot = (t, k) => { const m = along(p, u, l * t); return { m, t: { at: along(along(m, out, -deep * k), u, 2.6 * scale), s, size: 1.5, align: 'middle' } }; }, struck = (x) => { const b = bounds(lies(x.t, scale)), z = [...b.min, ...b.max]; return barred.some((a) => touches(z, a)) || words.some((w) => touches(z, w)); }, tries = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.12, 0.88, 0.06, 0.94].flatMap((t) => [0.5, 0.3, 0.7].map((k) => spot(t, k))), { m, t } = tries.find((x) => !struck(x)) || tries[0];
+        S([m, along(m, out, -deep)], PEN.fine, 'DIM'); T(t.at, s, t.size, 'DIM'); words.push(lies(t, scale)); } });
   }
   { // the height of a contour stands on its longest straight piece that is clear of the building, the plot and other words
     const solid = [...(low?.outlines || []), ...L.neighbours.map((n) => n.outline)], lines = [...(low?.outlines || []), ...L.neighbours.map((n) => n.outline), ...[L.plot?.outline, L.plot?.may].filter(Boolean)], words = items.filter((t) => t.k === 'text').map((t) => lies(t, scale)), hit = (q) => { const b = bounds(q), x = [...b.min, ...b.max]; return lines.some((o) => o.some((p, i) => touches(x, [p, o[(i + 1) % o.length]]))) || solid.some((o) => inside(mid(b.min, b.max), o)) || words.some((w) => touches(x, w)); };
@@ -265,7 +272,7 @@ export function sitePlan(model, bodies, wasm, { scale = 200 } = {}) {
     }
   }
   if (low?.outline) { // the name stands in the building where it fits there with room to spare, else in the nearest place beside it that is free of outlines and of other words
-    const said = model.doc.name, name = said.length > 28 ? said.slice(0, 27).trimEnd() + '…' : said, b = bounds(low.outline), B = bounds([...low.outline, ...items.filter((i) => i.layer === 'ROOF').flatMap((i) => i.pts)]), c0 = mid(b.min, b.max), w = (Math.max(name.length, 11) * 2 * 0.6 / 2 + 1) * scale, h = 6.4 * scale, box = ([x, y]) => [x - w, y - h / 2, x + w, y + h / 2], run = (o, x) => o.some((p, i) => touches(x, [p, o[(i + 1) % o.length]])), plot = [L.plot?.outline, L.plot?.may].filter(Boolean), fits = inside(c0, low.outline) && !low.outlines.some((o) => run(o, [box(c0)[0] - 2 * scale, box(c0)[1] - 2 * scale, box(c0)[2] + 2 * scale, box(c0)[3] + 2 * scale])), g = 2 * scale;
+    const said = model.doc.name, name = said.length > 28 ? said.slice(0, 27).trimEnd() + '…' : said, b = bounds(low.outline), B = bounds([...low.outline, ...items.filter((i) => i.layer === 'ROOF' || i.layer === 'FLOOR').flatMap((i) => i.pts)]), c0 = mid(b.min, b.max), w = (Math.max(name.length, 11) * 2 * 0.6 / 2 + 1) * scale, h = 6.4 * scale, box = ([x, y]) => [x - w, y - h / 2, x + w, y + h / 2], run = (o, x) => o.some((p, i) => touches(x, [p, o[(i + 1) % o.length]])), plot = [L.plot?.outline, L.plot?.may].filter(Boolean), fits = inside(c0, low.outline) && !low.outlines.some((o) => run(o, [box(c0)[0] - 2 * scale, box(c0)[1] - 2 * scale, box(c0)[2] + 2 * scale, box(c0)[3] + 2 * scale])), g = 2 * scale;
     const M = mid(B.min, B.max), spots = [0, 6, 12, 18, 24, 32, 40, 50, 60].flatMap((k) => [[M[0], B.min[1] - g - h / 2 - k * scale], [M[0], B.max[1] + g + h / 2 + k * scale], [B.max[0] + g + w + k * scale, M[1]], [B.min[0] - g - w - k * scale, M[1]]]), words = items.filter((t) => t.k === 'text').map((t) => [t, lies(t, scale)]), clear = (p, some) => !words.some(([t, q]) => (!some || t.layer !== 'CONTOUR') && touches(box(p), q)), open = (p) => !L.neighbours.some((n) => touches(box(p), n.outline)) && !plot.some((o) => run(o, box(p))), c = fits ? c0 : spots.find((p) => open(p) && clear(p)) || spots.find((p) => open(p) && clear(p, true)) || spots.find((p) => clear(p, true)) || spots[0];
     { const x = box(c); items.splice(under, 0, { k: 'fill', color: '#ffffff', loops: [[[x[0], x[1]], [x[2], x[1]], [x[2], x[3]], [x[0], x[3]]]], layer: 'TEXT' }); } T([c[0], c[1] + 0.5 * scale], name, 2, 'TEXT', { bold: true }); T([c[0], c[1] - 2.3 * scale], `Floor ${low.elev >= 0 ? '+' : ''}${fmtLen(low.elev, units)}`, 1.8, 'TEXT'); }
   { // contours stop at the building and the neighbours, and leave room for every word; what says a height stands on its own line

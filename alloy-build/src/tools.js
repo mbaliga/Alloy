@@ -2,7 +2,7 @@
 import { snap, faceOf } from './snap.js';
 import { slideTo, fromCorners, openingOp as openAt, freeCorner } from './place.js';
 import { fmtLen } from './drawings.js';
-import { sub, add, mul, dot, unit, left, along, dist, onSegment, bounds, meet } from './geom.js';
+import { sub, add, mul, dot, unit, left, along, dist, onSegment, bounds, meet, mid, inside } from './geom.js';
 import { TYPES, partName, defOf, usualOf } from './doc.js';
 import { roomPts, roomSize, roomTo } from './room.js';
 import { pathOf, bowThrough } from './path.js';
@@ -10,7 +10,7 @@ import { dormerFit } from './parts.js';
 import { createPicker } from './picker.js';
 import { mostOf, RUN, PLOT } from './size.js';
 import { sizeWords } from './words.js';
-import { openAir } from './resolve.js';
+import { openAir, stairWay, stairHits } from './resolve.js';
 
 export const TOOLS = [
   ['select', 'Select', 'V', 'Tap a part, pull its handles, tap a size to type'], ['slice', 'Slice', 'S', 'Draw a line across what you want to cut'], ['push', 'Push / pull', 'P', 'Point at a face, drag it, or type a size'],
@@ -55,7 +55,7 @@ export function createTools(app) {
   const own = (t, fields) => Object.fromEntries(fields.map((f) => [f, app.usual(t, f)]).filter(([, v]) => v !== undefined));
   function set(t, keep = false) { M.keep = keep;
     if (t === 'slab' || t === 'roof') { reset(); tool = 'select'; V.nav(false); const l = app.level(), have = app.model().items.find((o) => o.type === t && o.level === l.id); if (have) { app.select([have.id]); app.say(`This level has a ${t === 'slab' ? 'floor' : 'roof'} already. It is selected`); } else { const ids = app.commit([{ op: 'add', type: t, level: l.id, ...own(t, t === 'roof' ? ['kind', 'pitch', 'overhang'] : ['t']) }]); if (ids) app.made(ids, { tool: t }); } return app.toolChanged(tool); }
-    reset(); PK.abandon(); tool = t; lastPush = null; if (t !== 'select' && t !== 'push') app.select([]); usual(t); V.el.style.cursor = t === 'select' ? '' : 'crosshair'; V.nav(t !== 'select'); app.toolChanged(t);
+    ownHeight(); reset(); PK.abandon(); tool = t; lastPush = null; if (t !== 'select' && t !== 'push') app.select([]); usual(t); V.el.style.cursor = t === 'select' ? '' : 'crosshair'; V.nav(t !== 'select'); app.toolChanged(t);
   }
   /** The thickness of every new wall where it was chosen, by hand or with a wall type; else null. */
   const chosen = () => { const b = M.build && app.model().doc.builds.find((x) => x.id === M.build); return M.build === 'curtain' ? usualOf(app.units()).glass : M.build ? (b ? b.layers : app.builds[M.build].layers.map(([mat, t]) => ({ t }))).reduce((s, l) => s + l.t, 0) : M.t || null; };
@@ -116,7 +116,7 @@ export function createTools(app) {
   function pushEnd() { const { t, by } = st; app.preview(null); V.showFace(null); if (by) { const op = { op: 'push', id: t.o.id, face: t.face, by, stack: app.stack() }; if (app.commit([op])) { lastPush = { op, t, doc: app.doc() }; app.select([t.o.id]); hud('Size', 'Type to correct it'); } } st = {}; typed = ''; if (!by) app.hud(null); V.controls.enabled = true; }
 
   // ── pointer
-  function move(e) {
+  function move(e, quiet = false) { // quiet: what does not fit there is not said while a size is typed, only when it is placed
     if (e.pointerType === 'mouse' || down || tool !== 'select') hover = e;
     app.pointer(e); if (tool === 'select') return PK.move(e); if (st.pushing) return pushMove(e);
     if (down && down.pan) return;
@@ -137,7 +137,7 @@ export function createTools(app) {
         if (!st.a && tool === 'volume') { const h = V.pick(e.clientX, e.clientY); st.z = h && h.normal[2] > 0.95 ? h.point[2] : undefined; }
         const s = pt(e); if (!s) return; st.s = s; if (!st.a) { V.overlay(marks(s)); hud('Corner', KIND[s.kind], null); break; }
         const r = rect(st.a, s.p); V.overlay([...marks(s), { k: 'line', pts: r.map((p) => at3(p, st.z ?? z())), closed: true }, { k: 'area', pts: r.map((p) => at3(p, st.z ?? z())) }]); const [w, h] = tool === 'room' ? roomSize(st.a, s.p, roomCtx(st.a, s.p)) : [0, 1].map((k) => Math.abs(s.p[k] - st.a[k])); hud(tool === 'room' && M.room === 'left' ? 'Inside' : 'Size', `${L(w)} × ${L(h)}`, s); break; }
-      case 'door': case 'window': { const o = openingOp(e, tool); if (!o) { app.preview(null); app.hud({ label: TYPES[tool].label, text: 'Point at a wall', kind: '', typed }); st.op = null; return; } const k = o.w.id + o.at; if (st.k !== k) { st.k = k; st.op = app.preview([o.op]) ? o.op : null; } hud('From the corner', fromCorners(o.w, o.at, o.W, o.side).map(L).join('  /  ')); break; }
+      case 'door': case 'window': { const o = openingOp(e, tool); if (!o) { app.preview(null); app.hud({ label: TYPES[tool].label, text: 'Point at a wall', kind: '', typed }); st.op = null; return; } const k = o.w.id + o.at; if (st.k !== k) { st.k = k; st.op = app.preview([o.op], !!typed || quiet) ? o.op : null; } hud('From the corner', fromCorners(o.w, o.at, o.W, o.side).map(L).join('  /  ')); break; }
       case 'column': { const s = pt(e); if (!s) return; st.op = { op: 'add', type: 'column', level: app.level().id, at: s.p, ...own('column', ['w', 'd', 'shape']) }; V.overlay(marks(s)); app.preview([st.op]); hud('Column', KIND[s.kind], null); break; }
       case 'stair': { const s = pt(e); if (!s) return; st.op = { op: 'add', type: 'stair', level: app.level().id, at: s.p, dir: st.dir || 0, kind: M.stair, turn: M.hand, ...own('stair', ['w', 'tread']) }; V.overlay(marks(s)); app.preview([st.op]); hud('Stair', 'Space turns it', s); break; }
       case 'slice': { const s = pt(e, { from: st.a, grid: 10 }); if (!s) return; st.s = s; V.overlay([...marks(s), ...(st.a ? [{ k: 'line', pts: [at3(st.a), at3(s.p)] }] : [])]); hud(st.a ? 'Cuts' : 'From', st.a ? app.crossed(st.a, s.p) : 'One side of what you cut', s); break; }
@@ -197,7 +197,7 @@ export function createTools(app) {
     switch (tool) {
       case 'wall': if (st.s) wallTo(st.s.p); break;
       case 'room': case 'volume': if (st.high) { finishVolume(); break; } if (st.s && st.a) corner(st.s.p); break;
-      case 'door': case 'window': if (st.op) { const ids = app.commit([st.op]); if (ids) { st = {}; done(ids); } } break;
+      case 'door': case 'window': if (st.op) { const ids = app.commit([st.op]); if (ids) { st = {}; ownHeight(); done(ids); app.opts(); } } else { const o = openingOp(e, tool); if (o) app.preview([o.op]); } break; // it says why not
       case 'column': if (st.op) { const ids = app.commit([st.op]); st = {}; if (ids) done(ids); } break;
       case 'railing': if (st.stair) { const m = app.model(), t = m.byId.get(st.stair), have = m.items.some((o) => o.type === 'railing' && o.around === t.id); if (app.commit([{ op: 'set', id: t.id, set: { rail: 'both' } }, ...((t.to || t.toRoof) && !have ? [{ op: 'add', type: 'railing', around: t.id, kind: M.rail }] : [])])) { set('select'); app.select([t.id]); } break; } if (!st.s || !st.pts) break; if (dist(st.pts.at(-1), st.s.p) < 60) { if (st.pts.length > 1) finish(); break; } st.pts = [...st.pts, st.s.p]; app.blip(700); typed = ''; app.opts(); break;
       case 'plot': if (!st.s || !st.pts) break; if (dist(st.pts[0], st.s.p) < 60 || dist(st.pts.at(-1), st.s.p) < 60) { if (st.pts.length > 2) finish(); break; } st.pts = [...st.pts, st.s.p]; app.blip(700); typed = ''; app.opts(); break;
@@ -238,12 +238,12 @@ export function createTools(app) {
   const most = () => { const t = st.pushing ? st.t : tool === 'push' || lately() ? lately()?.t : null, M1 = { wall: { top: 'h' }, door: { top: 'h', start: 'w', end: 'w' }, window: { top: 'h', bottom: 'h', start: 'w', end: 'w' }, column: { top: 'h', x: 'w', y: 'd' }, slab: { top: 't', bottom: 't' }, roof: { top: 't', eave: 'overhang' }, stair: { left: 'w', right: 'w' }, railing: { top: 'h' } }; if (t) { const k = M1[t.o.type]?.[t.face]; return k ? mostOf(t.o.type, k) : RUN; } return tool === 'plot' ? PLOT : tool === 'door' || tool === 'window' ? mostOf(tool, 'w') : st.high ? mostOf('volume', 'h') : RUN; };
   /** Why an opening this wide cannot be placed anywhere on this level, or ''. */
   const tooWide = (type, w) => { const L1 = Math.max(0, ...kept().walls.map((x) => x.len)); return L1 && w > L1 - 20 ? `No wall on this level is long enough for a ${type} ${sizeWords(w, app.units())} wide` : ''; };
-  /** Whether two sizes are wanted, so that 6*4 is two of them and not a sum. */
-  const twoWanted = () => tool === 'room' || (tool === 'volume' && !st.high) || (tool === 'plot' && !(st.pts?.length > 1)) || tool === 'door' || tool === 'window';
+  /** Whether two sizes are wanted, so that 6*4 is two of them and not a sum. A door or a window takes two as well, 0.9x2.1, but its width can be a sum: 0.45*2. */
+  const twoWanted = () => tool === 'room' || (tool === 'volume' && !st.high) || (tool === 'plot' && !(st.pts?.length > 1));
   /** Takes what was typed, once. False when it was refused and can be put right: then it stays. What can be read in two ways says how it was read. */
   function take() {
     const had = typed, was = app.doc(), cap = most(), two = !st.pushing && !lately() && twoWanted(); typed = ''; if (!had.trim()) return true; const ok = size(had, cap, two); if (ok === false) { typed = refused = had; return false; } refused = '';
-    if (ok !== null && (app.doc() !== was || ['door', 'window', 'railing', 'volume'].includes(tool))) { const how = app.readAs?.(had, cap, two); if (how) app.say(how); } return true;
+    if (ok !== null && (app.doc() !== was || ['door', 'window', 'railing', 'volume'].includes(tool))) { const how = app.readAs?.(had, cap, two) || (['door', 'window'].includes(tool) && /\*/.test(had) && !st.pushing && `Read as ${sizeWords(M.size[tool].w, app.units())} wide`); if (how) app.say(how); } return true;
   }
   /** What a tool places with nobody pointing: where its preview is, else at a spot that is free. Then its panel opens, where it goes to a typed place. False when the tool places nothing. */
   function place() {
@@ -252,7 +252,12 @@ export function createTools(app) {
     if (hover && st.op && ['column', 'stair', 'dormer', 'door', 'window'].includes(tool)) { tap(hover); return true; }
     const taken = app.kept().items.filter((o) => o.type === tool && o.lv === l).map((o) => o.at), free = (p) => { let q = p; for (let i = 0; taken.some((t) => dist(t, q) < 600) && i < 50; i++) q = [q[0] + 1000, q[1]]; return q; }, go = 'It is in the middle of the largest room. Type its place under Place it by number';
     if (tool === 'column') return put({ op: 'add', type: 'column', level: l.id, at: free(spot), ...own('column', ['w', 'd', 'shape']) }, go);
-    if (tool === 'stair') { const d = st.dir || 0, u = [Math.cos(d * Math.PI / 180), Math.sin(d * Math.PI / 180)]; return put({ op: 'add', type: 'stair', level: l.id, at: free(S(along(spot, u, -1500))), dir: d, kind: M.stair, turn: M.hand, ...own('stair', ['w', 'tread']) }, go); }
+    if (tool === 'stair') { // the way it points and the kind that were chosen where they fit, else the first that does
+      const d0 = st.dir || 0, more = own('stair', ['w', 'tread']), up = app.kept().levels[l.index + 1], units = app.units(), W = more.w ?? defOf('stair', 'w', units), T = more.tread ?? defOf('stair', 'tread', units), H = up ? up.elev - l.elev : l.height, n = Math.max(2, Math.ceil(H / defOf('stair', 'riser', units) - 1e-9)), b = room && bounds(room.poly), old = app.kept().items.filter((o) => o.type === 'stair' && o.foot && (o.lv === l || o.to === l.id)).map((o) => o.foot);
+      const lay = (kind, dir, at) => { const o = { kind, dir, at, w: W, tread: T, turn: M.hand, r: H / n, n, H, z0: l.elev }; return Object.assign(o, stairWay(o, n)); }, fits = (o) => { const h = stairHits(o, l.walls, up?.walls || []), c = bounds(o.foot); return !h.through.length && !h.over.length && o.foot.every((p) => inside(p, room.poly) && !room.holes.some((q) => inside(p, q))) && !old.some((f) => { const q = bounds(f); return c.min[0] < q.max[0] && c.max[0] > q.min[0] && c.min[1] < q.max[1] && c.max[1] > q.min[1]; }); };
+      const find = () => { for (const kind of new Set([M.stair, 'straight', 'dogleg', 'corner', 'well'])) for (const turn of [0, 90, 180, 270]) { const dir = (d0 + turn) % 360, f = bounds(lay(kind, dir, [0, 0]).foot), size = [f.max[0] - f.min[0], f.max[1] - f.min[1]], m = mid(b.min, b.max), put1 = (lo) => S([lo[0] - f.min[0], lo[1] - f.min[1]]), far = [b.max[0] - size[0] - 50, b.max[1] - size[1] - 50], near = [b.min[0] + 50, b.min[1] + 50]; for (const lo of [sub(m, mul(size, 0.5)), near, [far[0], near[1]], [near[0], far[1]], far]) { const at = put1(lo); if (fits(lay(kind, dir, at))) return { kind, dir, at }; } } return null; };
+      const got = room && find(), u = [Math.cos(d0 * Math.PI / 180), Math.sin(d0 * Math.PI / 180)], k = got || { kind: M.stair, dir: d0, at: free(S(along(spot, u, -1500))) }, by = 'Type its place under Place it by number', NAME = { straight: 'straight', dogleg: 'dog-leg', corner: 'L-shaped', well: 'U-shaped' };
+      return put({ op: 'add', type: 'stair', level: l.id, turn: M.hand, ...k, ...more }, got ? `${got.kind !== M.stair ? `${M.stair === 'corner' ? 'An' : 'A'} ${NAME[M.stair]} stair does not fit, so this is ${got.kind === 'corner' ? 'an' : 'a'} ${NAME[got.kind]} one` : 'It is in the largest room'}. ${by}` : room ? `No stair fits in the largest room, so this one runs through a wall. ${by}` : go); }
     if (tool === 'dormer') { const roofs = app.kept().items.filter((o) => o.type === 'roof' && o.kind !== 'flat' && !o.empty), near = [...roofs.filter((o) => o.lv === l), ...roofs.filter((o) => o.lv !== l)];
       for (const r of near) { const b = bounds(r.pts), m = [0, 1].map((k) => (b.min[k] + b.max[k]) / 2), at = []; for (let x = b.min[0]; x <= b.max[0]; x += 500) for (let y = b.min[1]; y <= b.max[1]; y += 500) at.push(S([x, y])); at.sort((p, q) => Math.min(Math.abs(p[0] - m[0]), Math.abs(p[1] - m[1])) - Math.min(Math.abs(q[0] - m[0]), Math.abs(q[1] - m[1])) || dist(p, m) - dist(q, m)); for (const h of [1500, 1200, 900, 700]) for (const p of at) { const o = { ...TYPES.dormer.fields, h }, op = { op: 'add', type: 'dormer', roof: r.id, at: p, kind: M.dormer, h }; if (fitsRoof(r, op, o) && app.preview([op], true)) return put(op); } }
       app.say(near.length ? 'There is no room for a dormer on this roof' : 'A dormer needs a sloping roof', true); return true; }
@@ -266,9 +271,11 @@ export function createTools(app) {
     if (!typed.trim()) { typed = ''; if ((tool === 'wall' && st.from) || (['railing', 'plot'].includes(tool) && st.pts)) finish(); else if (st.high) finishVolume(); else if (st.pushing) pushEnd(); else return place(); return true; }
     take(); typed = ''; return true;
   }
+  /** A height typed with a width is that of the one opening that comes next. Then the height of the box counts again. */
+  function ownHeight() { const o = M.once; if (!o) return; M.once = null; if (o.h === undefined) delete M.size[o.t].h; else M.size[o.t].h = o.h; M.byHand[o.t + 'h'] = o.hand; }
   function size(had, cap, two) {
     let v = NaN, why = '', pair = null; try { pair = app.pair(had, cap, two); if (!pair) v = app.size(had, cap); } catch (e) { why = e.message; }
-    const bad = () => { const no = why || `"${had}" is not a size here`; app.say(two && / is not a size\b/.test(no) ? `${no}. Type it like ${sizeLike(tool, app.units())}` : no, true); return false; }, signed = /^\s*[+−–-]/.test(had);
+    const bad = () => { const no = why || `"${had}" is not a size here`; app.say((two || (['door', 'window'].includes(tool) && !st.pushing && !last)) && / is not a size\b/.test(no) ? `${no}. Type it like ${sizeLike(tool, app.units())}` : no, true); return false; }, signed = /^\s*[+−–-]/.test(had);
     const last = st.pushing ? null : lately();
     if (st.pushing || last) { if (!Number.isFinite(v)) return bad(); const t = st.pushing ? st.t : last.t, { o, face } = t, m = measureOf(t, 0), k = factor(t), dir = Math.sign((st.pushing ? st.by : last.op.by) || 1), by = m != null && !signed ? (v - m) / k : signed ? v : v * dir, op = { op: 'push', id: o.id, face, by, stack: app.stack() }; app.preview(null); const back = last && !last.none; if (back) app.undo(); st = {}; V.controls.enabled = true; // the size replaces the push; one that is refused leaves it as it was
       let ok = true; if (by === 0) lastPush = { op, t, none: true, doc: app.doc() }; else if (app.commit([op])) lastPush = { op, t, doc: app.doc() }; else { ok = back ? false : null; if (back) { app.redo(); lastPush = { ...last, doc: app.doc() }; } } V.showFace(null); if (ok !== false) app.hud(null); return ok; }
@@ -280,7 +287,7 @@ export function createTools(app) {
     if (tool === 'wall' && st.from) { if (!(v > 0) || !st.s) return bad(); const d = sub(st.s.p, st.from); wallTo(along(st.from, unit(Math.hypot(...d) > 1 ? d : [1, 0]), v)); return; }
     if (st.high) { if (!Number.isFinite(v) || !v) return bad(); st.h = v * (signed ? 1 : Math.sign(st.h) || 1); finishVolume(); return; }
     if ((tool === 'room' || tool === 'volume') && pair) { if (Math.min(...pair) < 100) { app.say(`That is too small. The least is ${L(100)} each way`, true); return false; } const unseen = !st.a, a = st.a || freeCorner(kept().walls, belowWalls()), s = st.a && st.s ? [Math.sign(st.s.p[0] - a[0]) || 1, Math.sign(st.s.p[1] - a[1]) || 1] : [1, 1]; st.a = a; corner(tool === 'room' ? roomTo(a, s, pair, roomCtx(a, [a[0] + s[0] * pair[0], a[1] + s[1] * pair[1]])) : [a[0] + s[0] * pair[0], a[1] + s[1] * pair[1]], unseen); return; }
-    if ((tool === 'door' || tool === 'window') && (pair || v > 0)) { const [w, tall] = pair || [v]; why = tooWide(tool, w); if (why) return bad(); M.size[tool].w = w; M.byHand[tool + 'w'] = true; if (tall) { M.size[tool].h = tall; M.byHand[tool + 'h'] = true; } st.k = null; app.opts(); if (hover) move(hover); return; }
+    if ((tool === 'door' || tool === 'window') && (pair || v > 0)) { const [w, tall] = pair || [v]; why = tooWide(tool, w); if (why) return bad(); M.size[tool].w = w; M.byHand[tool + 'w'] = true; ownHeight(); if (tall) { M.once = { t: tool, h: M.size[tool].h, hand: M.byHand[tool + 'h'] }; M.size[tool].h = tall; M.byHand[tool + 'h'] = true; } st.k = null; app.opts(); if (hover) move(hover, true); return; }
     return bad();
   }
   function key(e) {
