@@ -14,11 +14,11 @@
 // The AI never edits geometry directly: apply_ops goes through applyOps (typed, validated, locks enforced), and every export is of a build.
 import { fileName } from '../../../packages/core/src/file-name.js';
 import { applyOps, projectForAI } from '../../../packages/core/src/model.js';
-import { export3MF } from '../export-3mf.js';
+import { export3MF, stlBodies } from '../export-3mf.js';
 import { buildReportHtml } from '../report-html.js';
 import { sizeFacts, heatFacts } from '../report-facts.js';
 import { toSTL } from '../../../packages/core/src/io.js';
-import { exportFrame, inFrame, frameText } from '../../../packages/core/src/export-frame.js';
+import { exportFrame, filedMoves, frameText } from '../../../packages/core/src/export-frame.js';
 import { renderSvg, svgDataUrl, VIEW_LABELS } from './render-svg.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -105,9 +105,9 @@ export function createToolRegistry(env) {
       const left = [], frame = exportFrame(P);
       for (const [id, v] of Object.entries(last.build.status || {})) if (v && v.ok === false) left.push(`${(P.features.find((f) => f.id === id) || {}).name || id} failed and is not in this file: ${v.error}`);
       for (const b of bodies) if (b.valid === false) left.push(`${b.name} is not a valid solid and may not be usable in this file`);
-      if (format === 'step') { const blob = await last.build.stepBlob(undefined, frame && frame.m); return { name: slug + '.step', mime: 'application/step', bytes: new Uint8Array(await blob.arrayBuffer()), notes: left }; }
+      if (format === 'step') { const blob = await last.build.stepBlob(undefined, frame && frame.m, filedMoves(P)); return { name: slug + '.step', mime: 'application/step', bytes: new Uint8Array(await blob.arrayBuffer()), notes: left }; }
       if (format === '3mf') { const { plan, bytes } = export3MF(bodies, P); return { name: slug + '.3mf', mime: 'model/3mf', bytes, notes: [...(plan.warnings || []), ...left] }; }
-      if (format === 'stl') return { name: slug + '.stl', mime: 'model/stl', bytes: new Uint8Array(await toSTL(inFrame(bodies, frame)).arrayBuffer()), notes: left };
+      if (format === 'stl') return { name: slug + '.stl', mime: 'model/stl', bytes: new Uint8Array(await toSTL(stlBodies(P, last.build)).arrayBuffer()), notes: left };
       if (!last.card) await impl.check();
       if (format === 'scorecard') return { name: slug + '_scorecard.json', mime: 'application/json', text: JSON.stringify({ project: P.name || 'Untitled', passed: !!last.card.passed, failed: last.card.failed || [], checks: last.card.checks.map((x) => ({ id: x.id, label: x.label, pass: !!x.pass, detail: x.detail, ...(x.severity === 'advisory' ? { severity: x.severity } : {}) })), metrics: last.card.metrics || {} }, null, 2) };
       const warnings = [];

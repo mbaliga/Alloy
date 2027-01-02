@@ -125,8 +125,8 @@ export function findSpot(P, face, w, h, want, { turn = 0, half = null } = {}) {
   return best ? { at: best, turn } : null;
 }
 
-/** Where a port's label goes: beside its opening on the same face, else on the top along that edge. Returns { face, at, turn, body } or null. */
-export function portLabelSpot(P, comp, w, h) {
+/** Where a port's label goes: beside its opening on the same face, else on the top along that edge; `face`: only there. Returns { face, at, turn, body } or null. */
+export function portLabelSpot(P, comp, w, h, face = '') {
   const f = enclosureOf(P), F = caseFrame(P, f); if (!F) return null;
   const pt = partTypeOf(P.pcb, comp.name), dir = plugDir(P.pcb, comp, pt), b = comp.box, c = [(b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2];
   const board = boardOf(P.pcb), splitY = board ? board.box[3] : null;
@@ -141,6 +141,7 @@ export function portLabelSpot(P, comp, w, h) {
   const topTurn = { '+z': 0, '-z': 180, '+x': 90, '-x': 270, '+y': 0 }[dir];
   tries.push({ face: '+y', turn: topTurn, half: null, body: topBody(f), top: true });
   for (const t of tries) {
+    if (face && t.face !== face) continue;
     let want = c.slice();
     if (t.top) { // as near the edge as the top's flat part allows
       const ax = dir === '+z' || dir === '-z' ? 2 : 0, s = dir[0] === '+' ? 1 : -1;
@@ -207,7 +208,7 @@ const numIn = (v, lo, hi, name, d) => { if (v == null || v === '') return d; con
  * The E7 ops. h = { defaultFeature, normalizeFeatureFields, featureLocked, guardBody, actor }.
  *   add_button     { part, type?, d?, proud?, gap?, clearance?, flange?, flangeT? }   a floating cap over a tactile switch (tags the switch first if needed)
  *   add_light_pipe { part, type?, d?, fit?, gap?, collar?, collarW? }                 a light pipe over an LED
- *   add_text       { text, port? | part? | face?, at?, mode?, size?, depth?, stroke?, turn?, body? }   a label; port = beside a connector's opening
+ *   add_text       { text, port? (+ face?) | part? | face?, at?, mode?, size?, depth?, stroke?, turn?, body? }   a label; port = beside a connector's opening
  *   set_part_type  { part, type }                                  what a part is (src/part-types.js)
  */
 export function meaningOp(P, op, h) {
@@ -242,8 +243,8 @@ export function meaningOp(P, op, h) {
     let place = null, sz = size, what = '';
     if (op.port || op.part) {
       needEnclosure(P, h); const comp = partOf(P, op.port || op.part);
-      for (const s of size ? [size] : [4, 3.5, 3]) { const e = textExtent(t, s, stroke); place = portLabelSpot(P, comp, e.w, e.h); if (place) { sz = s; break; } }
-      if (!place) throw new Error(`no flat room for a ${size || 3} mm label beside ${comp.name}'s opening or on the top along that edge: try a shorter label or a smaller size`);
+      for (const s of size ? [size] : [4, 3.5, 3]) { const e = textExtent(t, s, stroke); place = portLabelSpot(P, comp, e.w, e.h, op.port ? op.face : ''); if (place) { sz = s; break; } }
+      if (!place) throw new Error(op.port && op.face ? `the label of ${comp.name} does not fit on that side: leave the side out, and it goes beside the opening or on the top` : `no flat room for a ${size || 3} mm label beside ${comp.name}'s opening or on the top along that edge: try a shorter label or a smaller size`);
       what = ` beside ${comp.name}`;
     } else {
       const face = op.face || '+y'; if (!FACES.includes(face)) throw new Error(`face must be one of ${FACES.join(', ')}`);

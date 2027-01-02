@@ -4,6 +4,7 @@
 import { zipStore } from './zip-store.js';
 import { bedSize, plateSize } from '../../packages/core/src/tokens.js';
 import { sharedMesh } from '../../packages/core/src/shells.js';
+import { filedBodies, filedMoves } from '../../packages/core/src/export-frame.js';
 
 export { ORIENT_LABEL, largestFlatFace, resolveOrient, caseOrient } from '../../packages/core/src/print-orient.js';
 import { resolveOrient, raisedText } from '../../packages/core/src/print-orient.js';
@@ -123,4 +124,9 @@ export function export3MF(bodies, project, opts = {}) {
   const plate = (project && project.settings && project.settings.printVolume) || bedSize();
   const plan = planPlate(bodies, project, { plate });
   return { plan, bytes: build3MF(plan, { title: (project && project.name) || 'Alloy Forge plate', ...opts }) };
+}
+/** The bodies of an STL file. A lid that is drawn above its box would print in the air: with both in one file they lie side by side as on the print plate. */
+export function stlBodies(project, build, only = '') {
+  const plate = (project && project.settings && project.settings.printVolume) || bedSize(); if (only || !filedMoves(project)) return filedBodies(project, build, only);
+  return planPlate(build.bodies, project, { plate }).objects.map((o) => ({ name: o.name, mesh: { pos: Float32Array.from(o.pos), idx: o.idx } }));
 }

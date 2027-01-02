@@ -195,7 +195,7 @@ export function roleLabel(role, fallback) { const r = String(role || '').toLower
 export const PARAM_WORDS = {
   pcbL: ['Board length', 'mm'], pcbW: ['Board width', 'mm'], pcbT: ['Board thickness', 'mm'], boardH: ['Board height with its parts', 'mm'], clr: ['Clearance', 'mm'], wall: ['Wall thickness', 'mm'],
   floor: ['Floor thickness', 'mm'], floorT: ['Floor thickness', 'mm'], lidT: ['Lid thickness', 'mm'], cornerR: ['Corner radius', 'mm'], innerH: ['Height above floor', 'mm'],
-  standoffH: ['Standoff height', 'mm'], standoffD: ['Standoff diameter', 'mm'], screwD: ['Screw pilot diameter', 'mm'], holeInset: ['Mount hole inset', 'mm'],
+  standoffH: ['Standoff height', 'mm'], standoffD: ['Standoff diameter', 'mm'], screwD: ['Screw pilot diameter', 'mm'], holeInset: ['Mount hole inset', 'mm'], holeInsetW: ['Mount hole inset across', 'mm'],
   lipH: ['Lid lip height', 'mm'], lipTol: ['Lip tolerance', 'mm'], lipW: ['Lip width', 'mm'],
   roomL: ['Extra room along the length', 'mm'], roomW: ['Extra room along the width', 'mm'],
   inL: ['Inside length', 'mm'], inW: ['Inside width', 'mm'], outL: ['Outside length', 'mm'], outW: ['Outside width', 'mm'], baseH: ['Base height', 'mm'], lidH: ['Lid height', 'mm'], lidGap: ['Gap the lid is drawn at', 'mm'],

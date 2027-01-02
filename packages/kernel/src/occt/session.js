@@ -4,7 +4,7 @@
 //   const S = createSession(k);
 //   const r = S.build(project)        -> { id, bodies, refs, status, params, warnings, fatal? }   (meshes are plain arrays)
 //   S.check(r.id, opts)               -> { passed, failed, checks, metrics, scorecard? }
-//   S.stepBytes(r.id, names?, turn?)         -> Uint8Array  (true B-rep STEP)
+//   S.stepBytes(r.id, names?, turn?, moves?)         -> Uint8Array  (true B-rep STEP)
 //   S.dispose(r.id)
 import { copiesOf, cutNote, radiusNote, cutsRow } from '../../../core/src/step-notes.js';
 import { makeScope } from '../../../core/src/expr.js';
@@ -536,12 +536,13 @@ export function createSession(k, { log = () => {} } = {}) {
     return { passed: failed.length === 0, checks, failed, metrics, scorecard };
   }
 
-  /** `turn`: 9 integers, the turn the file is written with (packages/core/src/export-frame.js). */
-  function stepBytes(id, names, turn = null) {
+  /** `turn`: 9 integers, the turn the file is written with; `moves`: { body: [dx, dy, dz] }, a lid put on its box (packages/core/src/export-frame.js). */
+  function stepBytes(id, names, turn = null, moves = null) {
+    const placed = (s, name) => { const m = moves && moves[name], on = m ? s.clone().translate(m[0], m[1], m[2]) : s; return turn ? turnShape(on, turn) : on; };
     const rec = builds.get(id); if (!rec) throw new Error('build was disposed');
-    const list = [...rec.bodies].filter(([n]) => !names || names.includes(n)).map(([name, shape]) => ({ shape: turn ? turnShape(shape, turn) : shape, name }));
+    const list = [...rec.bodies].filter(([n]) => !names || names.includes(n)).map(([name, shape]) => ({ shape: placed(shape, name), name, own: !!(turn || moves && moves[name]) }));
     if (!list.length) throw new Error('nothing to export');
-    return k.stepBlob(list).arrayBuffer().then((b) => new Uint8Array(b)).finally(() => { if (turn) k.dispose(...list.map((x) => x.shape)); });
+    return k.stepBlob(list).arrayBuffer().then((b) => new Uint8Array(b)).finally(() => k.dispose(...list.filter((x) => x.own).map((x) => x.shape)));
   }
   function dispose(id) {
     const rec = builds.get(id); if (!rec) return;

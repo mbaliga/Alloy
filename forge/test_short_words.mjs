@@ -2,7 +2,7 @@
 //   node --test test_short_words.mjs
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
 import { applyOps, emptyProject, defaultFeature } from '../packages/core/src/model.js'; import { build } from '../packages/kernel/src/kernel.js'; import { importFile, toSTL } from '../packages/core/src/io.js'; import { caseScrews } from '../packages/core/src/clamshell-design.js';
-import { stationsForAI } from '../packages/core/src/enclosure-stations.js'; import { starterProject } from './src/starter.js'; import { inPickedUnit, sayInUnit } from './src/wish-words.js'; import { letterSize } from './src/meaning-words.js'; import { splitReply } from './src/reply-card.js'; import { wordPage, wasm } from './tools/word-page.mjs';
+import { localPlan } from './src/local-prompt.js'; import { plainRow } from './src/focus-run.js'; import { stationsForAI } from '../packages/core/src/enclosure-stations.js'; import { starterProject } from './src/starter.js'; import { inPickedUnit, sayInUnit } from './src/wish-words.js'; import { letterSize } from './src/meaning-words.js'; import { splitReply } from './src/reply-card.js'; import { wordPage, wasm } from './tools/word-page.mjs';
 
 const CASE = applyOps(starterProject(), [{ op: 'design_enclosure' }], { actor: 'user' }).project, box = async (t = 'box 100 x 60 x 30 mm') => { const p = await wordPage(); p.made = await p.say(t); return p; };
 const param = (p, n) => +p.S.project.params.find((x) => x.name === n).expr, radius = (p) => Math.max(...stationsForAI(p.S.project).stations.map((s) => s.radius_top_mm)), last = (p) => p.S.project.features.at(-1);
@@ -50,3 +50,21 @@ test('the first sentence of a box may say what it is for, and a size of the thin
 test('what a change replaced stands on the card, not only in the details', () => {
   assert.match(splitReply('Designed a fitted enclosure (compact). Replaced: the wall goes from your 2 mm to 1.2 mm. More words here. (Read by rules: no AI model was used.)', 260, 'done').unused, /^Replaced: the wall goes/); assert.match(splitReply('Added a 5 mm hole. It replaces the earlier "Hole here" at this spot, so nothing is stacked.', 260, 'done').unused, /replaces the earlier/);
 });
+test('a question is answered with what it asks, and help gives sentences that work', async () => {
+  for (const p of [await box('box 120 x 80 x 40 mm'), await wordPage(CASE)]) {
+    const before = JSON.stringify(p.S.project.params), plain = p.S.project.params.some((x) => x.name === 'lidT');
+    for (const t of ['what layer height', 'what layer height should I use']) { const r = localPlan(t, p.S.project, { bodies: [] }); assert.deepEqual(r.ops, []); assert.match(r.say, /slicer sets that.*0\.2 mm/); }
+    const high = localPlan('how high can the parts be', p.S.project, { bodies: [] }).say; assert.match(high, plain ? /33\.5 mm high at the walls.*36 mm in the middle/ : /made round the parts/);
+    for (const t of ['help', 'what can you do', 'hello', 'help me', 'hi']) { const r = localPlan(t, p.S.project, { bodies: [] }); assert.deepEqual(r.ops, [], t); assert.match(r.say, /These work now/, t); assert.ok(r.choices.length >= 3 && r.choices.length <= 4, t); for (const c of r.choices) { const q = localPlan(c.text, p.S.project, { bodies: [] }); assert.doesNotMatch(q.say, /Nothing changed|nothing to do with|Not used/, `${c.text}: ${q.say}`); } }
+    assert.equal(JSON.stringify(p.S.project.params), before);
+  }
+  const deep = localPlan('why is the sd card so deep', CASE, { bodies: [] }).say; assert.match(deep, /Micro SD socket sits [\d.]+ mm behind the outside/);
+});
+test('a box: its way back to a lid, letters at a tapped place, the whole thing, and a colour next to a material', async () => {
+  const p = await box('box 120 x 80 x 40 mm'); assert.match(localPlan('put GARAGE on the lid, 10 mm tall', p.S.project, { bodies: [] }).say, /tap the face, then say engrave "GARAGE" here, 10 mm high/);
+  { const r = localPlan('make the whole thing black', p.S.project, { bodies: [] }); assert.match(r.say, /Base and Lid black/); assert.ok(r.ops.length); }
+  const gone = applyOps(p.S.project, localPlan('delete the lid', p.S.project, { bodies: [] }).ops, { actor: 'user' }).project; for (const t of ['add a lid', 'make a new lid', 'put the lid back']) { const r = localPlan(t, gone, { bodies: [] }); assert.deepEqual(r.ops, [], t); assert.match(r.say, /Undo brings back/, t); }
+  for (const t of ['box 80 x 50 x 25 mm, blue, petg', 'box 80 x 50 x 25 mm, blue PETG', 'box 80 x 50 x 25 mm in blue petg']) assert.match(localPlan(t, emptyProject(), { bodies: [] }).say, /Base and Lid blue, Base and Lid in PETG/, t);
+  const raised = applyOps(p.S.project, [{ op: 'add_feature', feature: { type: 'text', body: 'Lid', face: '+z', mode: 'emboss', text: 'A', size: 8, depth: 0.5, center: [0, 0, 0] } }], { actor: 'user' }).project; for (const t of ['make it 50 mm high', '5 mm longer']) assert.match(localPlan(t, raised, { bodies: [] }).say, /The raised letters stand 0\.5 mm above that/, t);
+});
+test('letters that hang off a face are told in plain words', () => assert.equal(plainRow({ label: 'text "UNO": flat on the Cap +y face with 0.6 mm of wall behind it', detail: '10 of 16 points under the label are off the face' }), 'the letters "UNO" do not lie flat there: move them, or make them smaller'));

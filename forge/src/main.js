@@ -52,7 +52,7 @@ import { runChecks } from '../../packages/core/src/checks.js';
 import { addDefaults, pickList, pointTable } from './modelling-ui.js'; // F8 modelling tools
 import { setCaseField, refitNotes } from './case-fields.js';
 import { isHoleType, HOLE_FAMILY, HOLE_LABEL } from '../../packages/core/src/hole-types.js'; // HOLES
-import { exportFrame, inFrame, frameText } from '../../packages/core/src/export-frame.js';
+import { exportFrame, filedBodies, filedMoves, frameText } from '../../packages/core/src/export-frame.js';
 import { fieldLabel, fieldTip, groupOf, optionLabel, repeats, typeAbout } from './field-labels.js';
 import { nameFields } from './field-names.js'; // what a screen reader calls each field of the Inspector
 import { addTurn, turnFrom } from './turns.js';
@@ -68,6 +68,7 @@ import { mountApp, askTapWith, sheet } from './app-ui.js';
 import { createWork, partWords } from './work.js';
 import { noGraphicsCard } from './no-graphics.js';
 import { builtOr, exportList } from './export-list.js';
+import { stlBodies } from './export-3mf.js';
 import { createTabs } from '../../packages/pwa/src/tabs.js';
 import { createOwnKeys } from './own-keys.js';
 import { notBuilt } from './not-built.js';
@@ -1358,14 +1359,13 @@ async function saveProjectFile() {
 async function doExport(kind, body) {
   if (kind === 'json') return saveProjectFile(); // the project itself, with or without a solid
   if (!await built()) return;
-  const bodies = builtOr(S.result).bodies.filter((b) => !body || b.name === body);
-  if (!bodies.length) return say('Nothing to export yet.');
-  const frame = exportFrame(S.project), placed = inFrame(bodies, frame); // next to the board, as its own file has it
-  if (kind === 'stl') download(toSTL(placed), `${slug()}${body ? '_' + fileName(body) : ''}.stl`);
+  const placed = filedBodies(S.project, S.result, body); // next to the board, as its own file has it, and the lid of a plain box on it
+  if (!placed.length) return say('Nothing to export yet.');
+  if (kind === 'stl') download(toSTL(stlBodies(S.project, S.result, body)), `${slug()}${body ? '_' + fileName(body) : ''}.stl`);
   if (kind === 'obj') download(toOBJ(placed), `${slug()}.obj`);
   if (kind === 'step') {
     if (S.result.kernel === 'occt') { // true B-rep STEP from the OCCT kernel (not the faceted writer)
-      ux2 && ux2.toast(`Preparing ${slug()}.stp…`, 9000); S.result.stepBlob(body ? [body] : undefined, frame && frame.m).then((b) => download(b, `${slug()}.stp`)).catch((e) => say('✕ STEP export: ' + e.message));
+      ux2 && ux2.toast(`Preparing ${slug()}.stp…`, 9000); S.result.stepBlob(body ? [body] : undefined, (exportFrame(S.project) || {}).m, filedMoves(S.project)).then((b) => download(b, `${slug()}.stp`)).catch((e) => say('✕ STEP export: ' + e.message));
       return;
     }
     download(toSTEP(placed, slug()), `${slug()}.stp`);

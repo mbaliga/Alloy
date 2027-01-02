@@ -7,6 +7,7 @@
 //   several things at once   splitRequests
 // Pure text functions; nothing here knows the design.
 import { N, LEN, TO_MM, inMm } from './word-lengths.js';
+import { namedSizes } from './size-grammar.js';
 export { N, LEN, TO_MM, inMm };
 
 export const CASE = '(?:enclosure|case|casing|housing|box|shell)';
@@ -92,25 +93,22 @@ export const applyChange = (c, now, step) => (c.how === 'set' ? (c.bound === 'le
 // ───────── outer sizes
 export const AXES = [['length', /^(?:long|longer|length|short|shorter|lengthen|shorten)$/], ['width', /^(?:wide|wider|width|narrow|narrower|widen)$/], ['height', /^(?:tall|taller|high|higher|height|low|lower|deep|deeper|depth|flatter)$/]];
 const axisOf = (w) => AXES.find(([, re]) => re.test(w))[0];
-const COMP = 'longer|shorter|wider|narrower|taller|higher|lower|deeper|flatter', PLAIN = 'long|wide|tall|high|deep', NOUN = 'length|width|height|depth', LIM = '(?:(at least|no less than|minimum|min|at most|no more than|not more than|up to|maximum|max|under|below)\\s+(?:of\\s+)?)?';
+const COMP = 'longer|shorter|wider|narrower|taller|higher|lower|deeper|flatter', NOUN = 'length|width|height|depth';
 const M = NUM + MMO, bnd = (w) => (!w ? null : /least|less|min/.test(w) ? 'least' : 'most');
 const DOWN = /^(?:shorter|narrower|lower|flatter)$/;
-/** Every outer size a request asks for: [{ axis, how: 'set' | 'by', mm, bound, text }], in the order they are said. "100 x 50 x 30 mm" is length, width, height. */
+/** Every outer size a request asks for: [{ axis, how: 'set' | 'by', mm, bound, text }], in the order they are said. The sizes it sets are read in size-grammar.js; here are the ones it changes by. */
 export function sizesIn(text) {
-  let t = text; const out = [], take = (m, list) => { t = t.slice(0, m.index) + ' '.repeat(m[0].length) + t.slice(m.index + m[0].length); for (const s of list) out.push({ ...s, text: m[0], index: m.index }); };
-  const times = '\\s*(?:x|by|×)\\s*'; let m;
-  if ((m = new RegExp(`${LIM}${M}${times}${M}(?:${times}${M})?`).exec(t))) take(m, [m[2], m[3], m[4]].map((v, i) => v && { axis: ['length', 'width', 'height'][i], how: 'set', mm: +v, bound: bnd(m[1]), row: true }).filter(Boolean));
+  let t = text; const out = []; let m;
   const rules = [
     [`\\b(add|take|cut|trim|remove)\\s+(?:another\\s+|an extra\\s+)?${M}\\s+(?:more\\s+)?(?:to|from|off|on)\\s+(?:the\\s+|its\\s+)?(?:overall\\s+|total\\s+)?(${NOUN})\\b`, (q) => ({ axis: axisOf(q[3]), how: 'by', mm: (q[1] === 'add' ? 1 : -1) * q[2] })],
     [`\\b(increase|raise|grow|extend|stretch|decrease|reduce|lower|shrink|cut|shorten|lengthen|widen)\\s+(?:the\\s+|its\\s+)?(?:overall\\s+|total\\s+)?(${NOUN})(?:\\s+of\\s+(?:it|the\\s+\\w+))?\\s*(by|to)?\\s*${M}`, (q) => ({ axis: axisOf(q[2]), how: q[3] === 'to' ? 'set' : 'by', mm: q[3] === 'to' ? +q[4] : (/^(?:de|re|lo|sh|cu)/.test(q[1]) ? -1 : 1) * q[4] })],
     [`\\b(lengthen|widen|shorten|narrow|extend|stretch)\\s+(?:it|this|the\\s+${CASE})\\s*(by|to)?\\s*${M}`, (q) => ({ axis: /widen|narrow/.test(q[1]) ? 'width' : 'length', how: q[2] === 'to' ? 'set' : 'by', mm: q[2] === 'to' ? +q[3] : (/shorten|narrow/.test(q[1]) ? -1 : 1) * q[3] })],
+    [`(?<![\\w)])\\+\\s*${M}\\s*(?:in\\s+)?(${NOUN})\\b`, (q) => ({ axis: axisOf(q[2]), how: 'by', mm: +q[1] })],
     [`(?:by\\s+)?${M}\\s*(${COMP})\\b`, (q) => ({ axis: axisOf(q[2]), how: 'by', mm: (DOWN.test(q[2]) ? -1 : 1) * q[1] })],
     [`\\b(${COMP})\\s+by\\s+${M}`, (q) => ({ axis: axisOf(q[1]), how: 'by', mm: (DOWN.test(q[1]) ? -1 : 1) * q[2] })],
-    [`${LIM}${M}\\s*(${PLAIN})\\b`, (q) => ({ axis: axisOf(q[3]), how: 'set', mm: +q[2], bound: bnd(q[1]) })],
-    [`(?:\\b(maximum|max|minimum|min)\\s+)?\\b(${NOUN})\\s*(?:is|to|of|=|:|at|should be|must be)?\\s*${LIM}${M}`, (q) => ({ axis: axisOf(q[2]), how: 'set', mm: +q[4], bound: bnd(q[1] || q[3]) })],
   ];
-  for (const [src, make] of rules) for (let k = 0; k < 4 && (m = new RegExp(src).exec(t)); k++) take(m, [{ bound: null, ...make(m) }]);
-  out.sort((a, b) => a.index - b.index);
+  for (const [src, make] of rules) for (let k = 0; k < 4 && (m = new RegExp(src).exec(t)); k++) { out.push({ bound: null, ...make(m), text: m[0], index: m.index }); t = `${t.slice(0, m.index)}${';'.padEnd(m[0].length)}${t.slice(m.index + m[0].length)}`; }
+  out.push(...namedSizes(t)); out.sort((a, b) => a.index - b.index);
   // "at most 100 mm long, 60 mm wide and 30 mm high": a limit holds for every size of the list it opens
   for (let i = 1; i < out.length; i++) { const a = out[i - 1], b = out[i]; if (a.bound && !b.bound && b.how === 'set' && !b.row && !a.row && /^\s*(?:,|and|by|x|×|&|\+)*\s*(?:and\s*)?$/.test(text.slice(a.index + a.text.length, b.index))) b.bound = a.bound; }
   return out;
@@ -123,14 +121,15 @@ export function fitRow(list, size) {
   return list.map((q) => (row.includes(q) ? { ...q, mm: mm[axes.indexOf(q.axis)] } : q));
 }
 /** "at most 90 mm" with no side named: { bound, mm, text } | null. It holds for the longest side. */
-export function limitAlone(t) { const m = new RegExp(`^\\s*(?:(?:it|this|the ${CASE}|all|everything|the whole thing)\\s+)?(at most|at least)\\s+${M}\\s*(?:in (?:any direction|total)|overall|across|big|large)?\\s*$`).exec(t); return m ? { bound: bnd(m[1]), mm: +m[2], text: m[0] } : null; }
+export function limitAlone(t) { const m = new RegExp(`^\\s*(?:(?:(?:make|keep|get)\\s+)?(?:it|this|the ${CASE}|all|everything|the whole thing)\\s+)?(at most|at least)\\s+${M}\\s*(?:in (?:any direction|total)|overall|across|big|large)?\\s*$`).exec(t); return m ? { bound: bnd(m[1]), mm: +m[2], text: m[0] } : null; }
 
 /** The sizes said of one feature (a hole, a slot, a boss, a recess), each with what it is: { pair: [a, b], wide, long, tall, thick, deep, dia, any }. `any` is a size with no word. */
 export function dimsIn(text) {
   let t = text; const out = {}, cut = (m) => { t = t.replace(m[0], ' '); }; let m;
   if ((m = new RegExp(`${M}\\s*(?:x|by|×)\\s*${M}(?:\\s*(?:x|by|×)\\s*${M})?`).exec(t))) { out.pair = [+m[1], +m[2]]; if (m[3]) out.deep = +m[3]; cut(m); }
+  const KIND = 'deep|depth|tall|high|height|thick|thickness|long|length|wide|width|across|diameter|dia|bore', count = (re) => (t.match(new RegExp(re, 'g')) || []).length, nameFirst = count(`\\b(?:${KIND})\\s*(?:of|is|to|=|:)?\\s*${M}`) > count(`${M}\\s*(?:in\\s+)?(?:${KIND})(?![a-z])`); // "length 20 width 10 depth 5" as well as "20 long 10 wide 5 deep"
   for (const [k, w] of [['deep', 'deep|depth'], ['tall', 'tall|high|height'], ['thick', 'thick|thickness'], ['long', 'long|length'], ['wide', 'wide|width|across'], ['dia', 'diameter|dia|round|ø|bore']]) {
-    m = new RegExp(`${M}\\s*(?:in\\s+)?(?:${w})(?![a-z])`).exec(t) || new RegExp(`\\b(?:${w})\\s*(?:of|is|to|=|:)?\\s*${M}`).exec(t); if (m) { out[k] = +m[1]; cut(m); }
+    const ways = [`${M}\\s*(?:in\\s+)?(?:${w})(?![a-z])`, `\\b(?:${w})\\s*(?:of|is|to|=|:)?\\s*${M}`], [a, b] = nameFirst ? ways.reverse() : ways; m = new RegExp(a).exec(t) || new RegExp(b).exec(t); if (m) { out[k] = +m[1]; cut(m); }
   }
   if ((m = new RegExp(`\\bradius\\s*(?:of|=|:)?\\s*${M}|${M}\\s*radius\\b`).exec(t))) { out.dia = 2 * (m[1] || m[2]); cut(m); }
   const a = amountIn(t); if (a) out.any = a.mm;
@@ -160,6 +159,7 @@ const MINE = new RegExp(`^(?:the|a|an|my|our|your|his|her|their)\\s+(?:(?:compan
 export function labelWords(phrase) {
   const t = String(phrase || '').trim(), qs = quotesIn(t), q = qs.find((x) => x.double) || qs.find((x) => x.at + x.whole.length === t.length || !t.slice(0, x.at).trim() || /(?:^|\s)(?:as|with|says?|saying|reads?|reading|called|is)$|[:,=]$/i.test(t.slice(0, x.at).trim()) || !t.slice(0, x.at).replace(MINE, '').replace(BARE, '').trim());
   if (q) return q.text.trim();
+  if (/^(?:the |today'?s |a |my )?(?:current )?(?:date|time|day|year|date of today)$/i.test(t)) return ''; // spoken of, and not given
   return t.replace(MINE, '').replace(BARE, '').replace(/^\((.*)\)$/, '$1').replace(/[,;:]+$/, '').trim();
 }
 

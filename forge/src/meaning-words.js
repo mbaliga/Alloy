@@ -13,6 +13,7 @@ import { libraryEntries, partTypeOf, roomBox, requirementText } from '../../pack
 import { plainPartName } from '../../packages/core/src/labels.js';
 import { edgeConnectors } from '../../packages/core/src/port-edges.js';
 import { findNamed, sideOf, N, LEN, TO_MM, quotesIn, mapQuotes, labelWords } from './read-words.js';
+import { COLOUR_SAID } from './case-words.js';
 import { CHARSET } from '../../packages/core/src/stroke-font.js';
 
 const RULES = ' (Read by rules: no AI model was used.)';
@@ -78,6 +79,27 @@ export function planLetters(text, project) {
   if (to && !sized && !words) return say(`The font has ${CHARSET}.`);
   const v = Math.round(mm * 10) / 10; return tryOps(project, [{ op: 'update_feature', id: f.id, set: mm ? { size: String(v) } : { text: words } }], () => (mm ? `The text "${f.text}" is ${v} mm high now (was ${now} mm).` : `The text says "${words}" now (was "${f.text}").`));
 }
+// ───────── labels beside ports: "label J1 IN and the J2 port OUT", with what is said of the letters taken out of their words first
+const KIND = '(?:port|connector|socket|jack|opening|plug|slot|terminal|header)', ID = '[A-Za-z]+\\d+[\\w-]*', FACE = '(top|lid|bottom|base|front|rear|back|left|right)(?:\\s+(?:side|face|wall|end))?';
+/** What is said of the letters and not in them: { rest, size, depth, side, colour }. A text in quotes is never looked into. */
+function letterWishes(raw, sides = true) {
+  const kept = [], L = letterSize(raw); let t = mapQuotes(L.rest, (q) => `\u0001${kept.push(q) - 1}\u0001`), m; const out = { ...(L.size ? { size: L.size } : {}), ...(L.depth ? { depth: L.depth } : {}) }; let side = '', colour = '';
+  for (let k = 0; k < 2; k++) {
+    if ((m = new RegExp(`\\s+(?:in|with|painted)\\s+(?:${COLOUR_SAID.source})(?:\\s+(?:letters?|text|paint|ink|colou?r))?(?=\\s*(?:$|[,;]|on\\b|at\\b|in\\b))`, 'i').exec(t))) { colour = m[0].trim().replace(/^\w+\s+/, ''); t = t.replace(m[0], ''); }
+    if ((m = new RegExp(`\\s+(?:on|onto|at|in)\\s+(?:the\\s+)?${FACE}\\s*$`, 'i').exec(t)) && sides && !side) { side = m[1].toLowerCase(); t = t.slice(0, m.index); }
+  }
+  return { letters: out, side, colour, rest: t.replace(/\u0001(\d+)\u0001/g, (x, i) => kept[+i]).trim() };
+}
+const COLOUR_NOTE = (c) => (c ? ` Letters have the colour of their body, so "${c}" was not used.` : '');
+/** The ports a label sentence names, each with its words: [{ c, words }] | null when the first thing named is no port with an id or a name. `part`: looks a word up. */
+function portsSaid(body, look) {
+  const kept = [], t = mapQuotes(body, (q) => `\u0001${kept.push(q) - 1}\u0001`), list = []; const bits = t.split(/(\s*(?:[,;&]|\s(?:and|then)(?=\s))+\s*(?:(?:and|then)\s+)*)/i);
+  for (let i = 0; i < bits.length; i += 2) {
+    const b = bits[i].trim(), m = new RegExp(`^(?:the\\s+|my\\s+)?(?:${KIND}\\s+)?(${ID})(?![\\w-])(?:\\s+${KIND}(?![\\w-]))?(?:\\s*[:=]\\s*|\\s+(?:as|with|to|is)\\s+|\\s+|$)(.*)$`, 'i').exec(b) || new RegExp(`^(?:the\\s+|my\\s+)?([\\w .-]+?)\\s+${KIND}(?![\\w-])(?:\\s*[:=]\\s*|\\s+(?:as|with|to|is)\\s+|\\s+|$)(.*)$`, 'i').exec(b), c = m && look(m[1]);
+    if (c) list.push({ c, said: m[1], words: m[2].trim() }); else if (list.length && b) list.at(-1).words += bits[i - 1] + b; else if (!list.length) return null;
+  }
+  for (const x of list) { const q = /\u0001(\d+)\u0001/.exec(x.words); x.words = q ? quotesIn(kept[+q[1]])[0].text.trim() : x.words.trim(); } return list;
+}
 /**
  * planMeaning(text, project, { part }) -> { ops, run, say, understood } | null. `part` is the name of the part pointed at (a focus), so
  * "label this port USB" and "add a button here" work on it. null when the words are not about part types, buttons, light pipes or labels.
@@ -129,14 +151,24 @@ export function planMeaning(text, project, { part = null } = {}) {
 
   // "write the port names on the case", "label the usb ports": what each should say is not said, and no label is made up
   if (enclosureHere(project) && (/^\s*(?:please\s+)?(?:engrave|emboss|write|print|put|add|label)\b(?:(?!["“]).)*\b(?:(?:port|connector|opening|socket)s?(?:'s|s')?\s+(?:names?|labels?)|(?:names?|labels?)\s+(?:of|for|to|on|at|by|next to|beside)\s+(?:the |each |every |all )*(?:\w+ )?(?:ports?|connectors?|openings?|sockets?))\b/i.test(raw) || /^\s*(?:please\s+)?label\s+(?:all |each |every |the |my )*(?:[\w-]+ )?(?:ports|connectors|openings|sockets|port|connector)\s*[.!]?$/i.test(raw) && !pointed)) {
-    const like = edgeConnectors(project.pcb || {}).map((x) => plainPartName(x.comp.name).replace(/^(\w+) connector$/i, '$1')).slice(0, 3); return { ops: [], run: null, say: `Nothing changed. Labels are made one at a time. Say which port and its words, like ${like.length ? like.slice(0, 2).map((n) => `"label the ${n} port ${(n.split(' ').find((w) => /^[A-Z]{2,}$/.test(w)) || n.split(' ')[0]).toUpperCase()}"`).join(' or ') : '"label the USB port USB"'}.${RULES}`, understood: true };
+    const like = edgeConnectors(project.pcb || {}).slice(0, 2).map((x, i) => { const n = plainPartName(x.comp.name).replace(/^(\w+) connector$/i, '$1'); return new RegExp(`^${ID}$`).test(n) ? `label ${n} ${i ? 'OUT' : 'IN'}` : `label the ${n} port ${(n.split(' ').find((w) => /^[A-Z]{2,}$/.test(w)) || n.split(' ')[0]).toUpperCase()}`; }); return { ops: [], run: null, say: `Nothing changed. Say which port and its words, like ${like.length ? like.map((x) => `"${x}"`).join(' or ') : '"label the USB port USB"'}.${RULES}`, understood: true };
   }
 
   // "label the top HELLO"
   const top = /^\s*(?:please\s+)?label\s+the\s+(top|lid|bottom|base|front|rear|back|left|right)(?:\s+(?:side|face|wall|end))?\s+(?:as\s+|with\s+)?(\S.*?)\s*[.!]?$/i.exec(raw);
   if (top) return planMeaning(`engrave ${labelWords(top[2]) ? `"${labelWords(top[2])}"` : top[2]} on the ${top[1]}`, project, { part });
-  // a label beside a port
-  m = raw.match(/^\s*(?:please\s+)?label\s+(?:(this|that|the|it)\s+)?(?:(port|connector|socket|jack|opening|plug)\s+)?(?:([A-Za-z]+\d+[\w-]*)\s+)?(?:as\s+|with\s+)?(.+?)\s*[.!]?$/i);
+  // a label beside a port, or beside several: "label J1 IN and J2 OUT"
+  const W = /^\s*(?:please\s+)?label\b/i.test(raw) ? letterWishes(raw) : null, face = W && W.side ? { face: W.side === 'lid' && (enclosureHere(project) || {}).architecture !== 'clamshell' ? '+y' : sideOf(W.side, 'case') } : {};
+  if (W) {
+    const ext = edgeConnectors(project.pcb || {}).map((x) => x.comp), named = portsSaid(W.rest.replace(/^\s*(?:please\s+)?label\s+/i, '').replace(/[.!]+$/, ''), (w) => (new RegExp(`^${ID}$`).test(w) ? partNamed(project, w) : findNamed(ext, w).one) || null);
+    if (named && named.length) {
+      const bare = named.filter((x) => !x.words); if (bare.length && bare.length < named.length) return { ops: [], run: null, say: `Nothing changed. What should ${bare.map((x) => plainPartName(x.c.name)).join(' and ')} say? Give each port its words, like "label ${named[0].said} IN and ${named[1].said} OUT".${RULES}`, understood: true };
+      const ops = named.map((x) => ({ op: 'add_text', text: x.words || x.said, port: x.c.name, ...W.letters, ...face }));
+      return tryOps(project, ops, (Q) => { const made = Q.features.filter((x) => x.type === 'text').slice(-ops.length); const the = (n) => (new RegExp(`^${ID}$`).test(n) ? n : `the ${n}`); return `Engraved ${made.map((f, i) => { const n = the(plainPartName(named[i].c.name)); return `"${f.text}" ${f.size} mm tall ${f.face === '+y' ? `on the top along the edge of ${n}` : `beside the ${plainPartName(named[i].c.name)} opening`}`; }).join(', ').replace(/, (?=[^,]*$)/, ' and ')}${made.length === 1 ? ` (${made[0].body}, ${made[0].face} face)` : ''}.${COLOUR_NOTE(W.colour)}`; });
+    }
+    const it = !pointed && W.side && /^\s*(?:please\s+)?label\s+(?:it|this|the (?:case|box|enclosure))\s+(?:as\s+|with\s+)?(\S.*)$/i.exec(W.rest); if (it) return planMeaning(`engrave "${labelText(it[1])}" on the ${W.side}`, project, { part }); // "label it UNO R3 on the lid"
+  }
+  m = W && W.rest.match(/^\s*(?:please\s+)?label\s+(?:(this|that|the|it)\s+)?(?:(port|connector|socket|jack|opening|plug)\s+)?(?:([A-Za-z]+\d+[\w-]*)(?:\s+(?:port|connector|socket|jack|opening|plug|slot)\b)?\s+)?(?:as\s+|with\s+)?(.+?)\s*[.!]?$/i);
   if (m) {
     const words = labelText(m[4]);
     let c = m[3] ? partNamed(project, m[3]) : null;
@@ -145,7 +177,7 @@ export function planMeaning(text, project, { part = null } = {}) {
     if (!c) {
       const ext = edgeConnectors(project.pcb || {}).map((x) => x.comp);
       // "label the usb port POWER": the port is named first, then the words that go on the case
-      const ws = m[4].split(/\s+/), kind = ws.findIndex((w) => /^(?:port|connector|socket|jack|opening|plug)$/i.test(w));
+      const ws = m[4].split(/\s+/), kind = ws.findIndex((w) => new RegExp(`^${KIND}$`, 'i').test(w));
       for (let k = kind > 0 ? kind : ws.length - 1; k > 0 && !m[2]; k--) {
         const said = ws.slice(0, k).join(' '), f = findNamed(ext, said), text = labelText(ws.slice(k + (k === kind ? 1 : 0)).join(' ').replace(/^(?:as|with)\s+/i, '')); if (!text || k !== kind && f.how !== 'exact') continue;
         if (f.one) return planMeaning(`label ${JSON.stringify(text)}`, project, { part: f.one.name });
@@ -157,13 +189,13 @@ export function planMeaning(text, project, { part = null } = {}) {
       if (!c) return { ops: [], run: null, say: `Nothing changed: which port? ${ext.length ? `Say "label the ${plainPartName(ext[0].name)} port ${words}" (ports: ${ext.map((x) => plainPartName(x.name)).join(', ')})` : 'No connector reaches the board edge'}, or point at it.${RULES}`, understood: true };
     }
     if (!words || /^(this|it|that|here|there)$/i.test(words)) return null;
-    return tryOps(project, [{ op: 'add_text', text: words, port: c.name }], (Q) => { const f = Q.features.filter((x) => x.type === 'text').pop(); return `Engraved "${f.text}" ${f.size} mm tall ${f.face === '+y' ? `on the top along the edge of the ${plainPartName(c.name)}` : `beside the ${plainPartName(c.name)} opening`} (${f.body}, ${f.face} face).`; });
+    return tryOps(project, [{ op: 'add_text', text: words, port: c.name, ...W.letters, ...face }], (Q) => { const f = Q.features.filter((x) => x.type === 'text').pop(); return `Engraved "${f.text}" ${f.size} mm tall ${f.face === '+y' ? `on the top along the edge of the ${plainPartName(c.name)}` : `beside the ${plainPartName(c.name)} opening`} (${f.body}, ${f.face} face).${COLOUR_NOTE(W.colour)}`; });
   }
 
   // engrave or emboss a label on a face
   const says = /^\s*(?:please\s+)?(?:add|put|make)\s+(?:a |the )?(?:label|text|sign)\s+(?:that\s+)?(?:says?|saying|reads?|reading)\s+(.+?)(?:\s+(?:on|in|onto)\s+(?:the\s+)?(top|lid|bottom|base|front|rear|back|left|right)(?:\s+(?:side|face|wall|end))?)?\s*[.!]?$/i.exec(raw);
   if (says) return planMeaning(`engrave ${QUOTED.test(says[1]) ? says[1] : `"${says[1]}"`} on the ${says[2] || 'top'}`, project, { part });
-  const L = /^\s*(?:please\s+)?(?:engrave|emboss|write|print|put|add)\b/i.test(raw) ? letterSize(raw) : { rest: raw }, letters = { ...(L.size ? { size: L.size } : {}), ...(L.depth ? { depth: L.depth } : {}) }; // their size is not the case's
+  const L = /^\s*(?:please\s+)?(?:engrave|emboss|write|print|put|add)\b/i.test(raw) ? letterWishes(raw, false) : { rest: raw, letters: {}, colour: '' }, { letters } = L; // their size and colour are not the case's
   const which = /^\s*(?:please\s+)?(engrave|emboss|write|print|put|add)\s+(.+?)\s+(?:on|into|onto|in)\s+(?:the|a|one|its|each|both)\s+(?:long\s+|short\s+)?(?:sides?|walls?|ends?)\s*[.!]?$/i.exec(L.rest);
   if (which && enclosureHere(project) && (/^(?:engrave|emboss|write)$/i.test(which[1]) || QUOTED.test(which[2])) && labelWords(which[2])) { // which side: the ones with room for these letters
     const words = labelWords(which[2]), mode = /^emboss$/i.test(which[1]) ? 'emboss' : 'engrave', room = ['left', 'right', 'front', 'rear', 'top'].filter((s) => tryOps(project, [{ op: 'add_text', text: words, face: sideOf(s, 'case'), mode, ...letters }], () => '').ops.length);
@@ -175,9 +207,9 @@ export function planMeaning(text, project, { part = null } = {}) {
     const enc = enclosureHere(project), face = side === 'lid' && enc && (enc.architecture || 'sleeve') === 'sleeve' && enc.cap !== 'none' ? '+x' : sideOf(side, 'case'); // the lid of a sleeve is its rear cap
     const mode = /^emboss$/i.test(m[1]) ? 'emboss' : 'engrave';
     if (!words) return { ops: [], run: null, say: `Nothing changed: say the words to put there, like engrave "ACME" on the ${side}.${RULES}`, understood: true };
-    const make = (more) => tryOps(project, [{ op: 'add_text', text: words, face, mode, ...letters, ...more }], (Q) => { const f = Q.features.filter((x) => x.type === 'text').pop(); return `${mode === 'emboss' ? 'Embossed' : 'Engraved'} "${f.text}" ${f.size} mm tall on the ${side} (${f.body}, ${f.face} face), clear of the vents and openings.${quotesIn(m[2]).length > 1 ? ' One label at a time: say the other words next.' : ''}`; });
-    const r = make({}); if (r.ops.length || !(L.size > 1)) return r;
-    for (let z = Math.min(12, Math.ceil(L.size * 2) / 2 - 0.5); z >= 3; z -= 0.5) if (make({ size: z }).ops.length) return { ...r, say: r.say.replace(RULES, ` ${L.size} mm letters do not fit there. The tallest that fit are ${z} mm.${RULES}`) };
+    const make = (more) => tryOps(project, [{ op: 'add_text', text: words, face, mode, ...letters, ...more }], (Q) => { const f = Q.features.filter((x) => x.type === 'text').pop(); return `${mode === 'emboss' ? 'Embossed' : 'Engraved'} "${f.text}" ${f.size} mm tall on the ${side} (${f.body}, ${f.face} face), clear of the vents and openings.${quotesIn(m[2]).length > 1 ? ' One label at a time: say the other words next.' : ''}${COLOUR_NOTE(L.colour)}`; });
+    const r = make({}); if (r.ops.length || !(letters.size > 1)) return r;
+    for (let z = Math.min(12, Math.ceil(letters.size * 2) / 2 - 0.5); z >= 3; z -= 0.5) if (make({ size: z }).ops.length) return { ...r, say: r.say.replace(RULES, ` ${letters.size} mm letters do not fit there. The tallest that fit are ${z} mm.${RULES}`) };
     return r;
   }
   if (/^\s*(?:engrave|emboss)\b/.test(t)) return { ops: [], run: null, say: `Nothing changed: say what and where, like "engrave ACME on the top" (the font has ${CHARSET}).${RULES}`, understood: true };

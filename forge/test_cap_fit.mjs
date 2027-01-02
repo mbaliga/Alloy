@@ -8,6 +8,7 @@ import occtimportjs from 'occt-import-js';
 import { makeOps } from '../packages/kernel/src/occt/ops.js';
 import { createSession } from '../packages/kernel/src/occt/session.js';
 import { emptyProject, applyOps } from '../packages/core/src/model.js';
+import { fieldValue } from '../packages/core/src/expr.js';
 import { readAssembly } from '../packages/core/src/assembly.js';
 import { syntheticCaseWithHookStep } from './tools/synth-case.mjs';
 import { seamOf, intervals } from './tools/seam-probe.mjs';
@@ -44,7 +45,7 @@ function assertSeam(shell, cap, label, P) {
   }
 }
 
-for (const style of ['monolith', 'bullet', 'cell', 'organic']) for (const o of [{}, { wall: 2.4, clearance: 0.5 }, { level: 'compact' }]) {
+for (const style of ['monolith', 'bullet', 'cell', 'organic']) for (const o of [{}, { wall: 2.4, clearance: 0.5 }, { compact: 'compact' }]) {
   test(`${style} ${JSON.stringify(o)}: the cap is one solid, flush at the rear, does not overlap the shell and fits with an even 0.2 mm seam`, async () => {
     const P = designed({ style, ...o }), r = await S.build(P), rec = S.builds.get(r.id);
     try {
@@ -54,10 +55,12 @@ for (const style of ['monolith', 'bullet', 'cell', 'organic']) for (const o of [
       assert.ok(k.isValid(cap), 'valid');
       const x = shell.intersect(cap), overlap = x.solids.length ? k.volume(x) : 0;
       assert.ok(overlap < 0.01, `no overlap between Cap and Shell (${overlap.toFixed(3)} mm3)`);
+      const f = P.features.find((z) => z.type === 'enclosure'), wall = fieldValue(P, f.wall), ring = Math.min(1.4, wall + 0.15); // the plate starts one fit gap, 0.2 mm, inside the wall: 1.4 mm in with the 1.2 mm walls of a compact case, which has the same seam
+      if (o.compact) assert.equal(wall, 1.2, 'the compact level brings its own walls');
       const bs = k.bounds(shell), bc = k.bounds(cap);
       assert.ok(Math.abs(bc.max[0] - bs.max[0]) < 0.05, 'the cap face is flush with the rear of the shell, the envelope does not grow');
-      assert.ok(bc.min[1] >= bs.min[1] + 1.4 && bc.max[1] <= bs.max[1] - 1.4 && bc.min[2] >= bs.min[2] + 1.4 && bc.max[2] <= bs.max[2] - 1.4, 'the cap lies inside the wall ring');
-      const f = P.features.find((z) => z.type === 'enclosure'); assert.equal(r.status[f.id].ok, true);
+      assert.ok(bc.min[1] >= bs.min[1] + ring && bc.max[1] <= bs.max[1] - ring && bc.min[2] >= bs.min[2] + ring && bc.max[2] <= bs.max[2] - ring, 'the cap lies inside the wall ring');
+      assert.equal(r.status[f.id].ok, true);
       assert.ok(!(r.warnings || []).some((w) => /cap: the shell reaches/.test(w)), 'no overlap warning');
       assertSeam(shell, cap, `${style} ${JSON.stringify(o)}`, P);
     } finally { S.dispose(r.id); }
