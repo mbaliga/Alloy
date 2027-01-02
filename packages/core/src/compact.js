@@ -15,7 +15,7 @@ export { LEVEL_NAMES };
 export const LEVEL_DEFAULTS = [{ wall: 1.6, clearance: 0.3 }, { wall: 1.2, clearance: 0.2 }, { wall: 1.2, clearance: 0.2 }];
 /** The ways of closing a case that need walls of their own: no level of compaction fits them, so all that makes one smaller is a tighter fit round the parts (and a wall that was made thicker). */
 export const TWO_PART_WALL = { clamshell: CLAM.minWall, snap: CLAM.minWall, slide: SLIDE.minWall }, TIGHT_FIT = LEVEL_DEFAULTS[1].clearance;
-const NAMES = { 0: 'normal', 1: 'compact', 2: 'super compact (tightest)' };
+const NAMES = { 0: 'normal', 1: 'compact', 2: 'super compact' };
 export const levelLabel = (l) => NAMES[l] || String(l);
 
 /** A level from a number or a word: 0 | 1 | 2, or null when it is not one. */
@@ -141,7 +141,7 @@ export function floorText(P) {
   if (!m) return '';
   const env = m.predicted_mm || m.floor_mm;
   const why = st.limit ? ` Super compact did not pass the exact check on this board (${st.limit.why}).` : '';
-  return `Already at the smallest under Forge's rules: ${cm3Of(env).toFixed(1)} cm3, ${env.join(' x ')} mm. Level ${st.level} (${levelLabel(st.level)}) with ${Math.min(st.wall || m.wall, 1.2)} mm walls and ${Number.isFinite(st.clearance) ? st.clearance : m.clearance} mm clearance.${why} ${limitsText(m, P.pcb || {})} ${leversText(P)}`.trim();
+  return `Already at the smallest under Forge's rules: ${cm3Of(env).toFixed(1)} cm3, ${env.join(' x ')} mm. It is ${levelLabel(st.level)}, with ${Math.min(st.wall || m.wall, 1.2)} mm walls and ${Number.isFinite(st.clearance) ? st.clearance : m.clearance} mm clearance.${why} ${limitsText(m, P.pcb || {})} ${leversText(P)}`.trim();
 }
 
 /** What the model is told about how tight the enclosure is: the level, the envelope it should give, the smallest this board allows, and any limit found. */

@@ -44,3 +44,8 @@ test('both ways a prompt is run ask for the verdict before they report', () => {
   const m = readFileSync(new URL('./src/ask.js', import.meta.url), 'utf8'), local = m.slice(m.indexOf('async function runLocalPlan'), m.indexOf('async function readByRules')), model = m.slice(m.indexOf('async function modelTurn'));
   assert.match(local, /else if \(r\) \{[\s\S]{0,200}await afterEdit\(env, \{ was: steps, rows, ops: lp\.ops, log: r\.log, said: lp\.say \}\)/); assert.ok(model.indexOf('await afterEdit(env') < model.indexOf("|| 'Done.')") && model.includes('await afterEdit(env'));
 });
+
+test('a check that failed before an edit and still fails is said after every edit that is checked, once, and not as its doing', async () => {
+  const row = { label: 'no interference: BOARD', pass: false, detail: '0.4 mm³ overlaps' }, built = () => ({ kernel: 'occt', bodies: [], status: {}, check: async () => ({ passed: false, checks: [row] }) });
+  const e = await app(block(), built), v = await edit(e, [add('hollow', { name: 'Hollow', body: 'Block', t: '2' })]); assert.equal(v.text, ''); assert.match(v.still, /^Fit check: still failing from before this change: .*board.*\.$/); assert.doesNotMatch(v.still, /Undo/);
+});

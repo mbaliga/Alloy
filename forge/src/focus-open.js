@@ -9,6 +9,7 @@
 import { fieldValue } from '../../packages/core/src/expr.js';
 import { portCutouts } from '../../packages/core/src/assembly-design.js';
 import { portPads, portOverride, portWide } from '../../packages/core/src/part-overrides.js';
+import { plainPartName } from '../../packages/core/src/labels.js';
 import { applyOps } from '../../packages/core/src/model.js';
 
 const AXI = { x: 0, y: 1, z: 2 };
@@ -94,6 +95,11 @@ export function sizeNote(project, ops, name) {
   } catch (_) { return ''; }
 }
 
+/** Each opening with the size it has after some set_port ops: 'Mini HDMI (13.8 × 3.8 mm)'; the name alone when it is closed or cannot be measured. */
+export function openingsNow(project, ops, names) {
+  let all = []; try { all = openingsOf(applyOps(project, ops, { actor: 'user' }).project); } catch (_) { /* the op itself says why */ }
+  return names.map((n) => { const o = all.find((x) => x.name === n); return `${plainPartName(n)}${o && !o.removed ? ` (${wideHigh(o).join(' × ')} mm)` : ''}`; });
+}
 /** Numbers about an opening for the model: where it is and how big, never a mesh. */
 export function openingFacts(o) {
   return { part: o.name, dir: o.dir, box: o.box.map(r2), size_mm: o.size, pad_mm: r2(o.pad), ...(o.pads.w !== o.pads.h ? { pad_w_mm: r2(o.pads.w), pad_h_mm: r2(o.pads.h) } : {}), shift_mm: o.shift.map(r2), removed: o.removed };

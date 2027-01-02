@@ -134,7 +134,7 @@ function boltLevels(b, st, cs, yp, board) {
 export function clamshellPlan(pcb, enc, st, ref) {
   const cs = enc.clamshell || {}, w = enc.wall, notes = [];
   const board = boardOf(pcb);
-  if (!board) throw new Error('clamshell: the pcb has no board (a component with role "board"); tag the board first');
+  if (!board) throw new Error('the two halves are made round the board, and there is none among the parts. Undo to bring it back, or say "one-piece case"');
   const bb = board.box, yp = bb[3];
   const lip = { h: Number.isFinite(cs.lipH) ? cs.lipH : CLAM.lipH, g: Number.isFinite(cs.lipGap) ? cs.lipGap : CLAM.lipGap };
   const holes = Array.isArray(cs.holes) ? cs.holes : [];

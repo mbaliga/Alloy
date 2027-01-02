@@ -59,6 +59,8 @@ export function createWork({ store, keep, reduce, tabs = null, onBehind = () => 
       known = null; last = null; return true;
     },
     exported: (project) => (mayWrite() ? keep.exported(JSON.stringify(project)) : Promise.resolve()),
+    /** Resolves true when this very project is on this device whole. A save that was refused, as while another tab is ahead, never counts: what is only open here stays where it was put away. */
+    async holds(project) { const ok = await pending; return ok !== false && project === last && kept === 'whole'; },
     /** Resolves true when the last save is on this device whole. */
     async flush() { return (await pending) !== false; },
   };

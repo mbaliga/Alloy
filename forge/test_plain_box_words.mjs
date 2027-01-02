@@ -63,7 +63,7 @@ test('an opening is found among the other words, and a port by its name before i
   const P = run(starterProject(), [{ op: 'design_enclosure' }]), pads = (Q) => Object.keys((Q.pcb.portOverrides) || {});
   const a = ask('sliding lid and make the HDMI opening bigger', P); assert.equal(a.Q.features.find((f) => f.type === 'enclosure').architecture, 'slide'); assert.deepEqual(pads(a.Q), ['MINI_HDMI']);
   const b = ask('make the usb and hdmi openings bigger, 2 mm walls', P); assert.deepEqual(pads(b.Q).sort(), ['MINI_HDMI', 'USB_DATA', 'USB_POWER']); assert.doesNotMatch(b.r.say, /Not used/); assert.equal(+b.Q.features.find((f) => f.type === 'enclosure').wall, 2);
-  const c = ask('label the usb port POWER', P).r; assert.equal(c.ops.length, 0); assert.match(c.say, /"usb" fits USB_DATA, USB_POWER\. Say "label USB_DATA POWER"/); assert.deepEqual(ask('label the hdmi port VIDEO', P).r.ops, [{ op: 'add_text', text: 'VIDEO', port: 'MINI_HDMI' }]);
+  const c = ask('label the usb port POWER', P).r; assert.equal(c.ops.length, 0); assert.match(c.say, /"usb" fits USB data, USB power\. Say "label the USB data port POWER"/); assert.deepEqual(ask('label the hdmi port VIDEO', P).r.ops, [{ op: 'add_text', text: 'VIDEO', port: 'MINI_HDMI' }]);
 });
 test('a colour said of the vents is refused; beside them it goes on the case; room for one part keeps the words next to it', () => {
   const P = run(starterProject(), [{ op: 'design_enclosure' }]), a = ask('make the vents black', P).r; assert.deepEqual([a.ops, a.run], [[], null]); assert.match(a.say, /nothing was made black for "vents"/);
@@ -73,4 +73,20 @@ test('a colour said of the vents is refused; beside them it goes on the case; ro
 test('what a tapered case cannot be is said with the names on the screen, and the rest is done', () => {
   const P = run(starterProject(), [{ op: 'design_enclosure', style: 'bullet' }]), a = ask('sliding lid', P).r; assert.equal(a.ops.length, 0); assert.match(a.say, /tapered .* cannot take a lid that slides\. Use a plain body or a cell pattern/); assert.doesNotMatch(a.say, /monolith|style /);
   const b = ask('sliding lid and 2 mm walls', P); assert.equal(+b.Q.features.find((f) => f.type === 'enclosure').wall, 2); assert.match(b.r.say, /got no sliding lid/);
+});
+test('a corner size that is said is set, rounder or sharper than it is; a size it has already is no change and no step', () => {
+  for (const [q, r] of [['round the corners 2 mm', 2], ['round the corners 5 mm', 5]]) { const a = ask(q, localPlan('box 100 x 60 x 30 mm', emptyProject(), { bodies: [] }).start); assert.equal(val(a.Q, 'cornerR'), r, `${q}: ${a.r.say}`); }
+  const inch = box(); inch.settings.units = { len: 'in' }; assert.ok(Math.abs(val(ask('round the corners 0.1', inch).Q, 'cornerR') - 2.54) < 0.01, 'a bare number is in the unit picked'); const P = run(starterProject(), [{ op: 'design_enclosure' }]), c = ask('round the corners 2 mm', P).r; assert.equal(c.ops[0].op, 'set_enclosure_stations'); assert.match(c.say, /corners rounded to 2 mm/);
+  for (const q of ['make it 30 mm high', 'make it 100 x 60 x 30 mm', 'round the corners 3 mm']) { const a = ask(q, localPlan('box 100 x 60 x 30 mm', emptyProject(), { bodies: [] }).start).r; assert.deepEqual(a.ops, [], q); assert.match(a.say, /already/, q); }
+});
+test('several openings at once: each with its size, and the one that stays is named', () => {
+  const P = run(starterProject(), [{ op: 'design_enclosure' }]), a = ask('make all openings 4 mm bigger', ask('make the hdmi opening 4 mm bigger', P).Q).r; assert.match(a.say, /changed the openings for USB data \([\d.]+ × [\d.]+ mm\)/); assert.match(a.say, /Mini HDMI stays as it is: no further that way\./); assert.match(a.say, /at the limit of an opening, short of what was asked/);
+});
+test('the names of the ports are not letters to write: the reply says how to label one, in plain names', () => {
+  const P = run(starterProject(), [{ op: 'design_enclosure' }]); for (const q of ['write the port names on the case', 'engrave the names of the ports on the top', 'label the usb ports', 'label the ports']) { const { r } = ask(q, P); assert.deepEqual(r.ops, [], q); assert.match(r.say, /Labels are made one at a time\. Say which port and its words, like "label the Mini HDMI port HDMI"/, q); }
+  assert.equal(ask('label the Mini HDMI port HDMI', P).r.ops[0].port, 'MINI_HDMI', 'the example works'); assert.match(ask('write PORTS on the top', P).r.say, /"PORTS"/); assert.match(ask('the lid is too loose', box()).r.say, /"Lip tolerance" under Parameters/);
+  const gone = run(P, [{ op: 'delete_part', part: 'BOARD' }]), two = ask('two halves with screws', gone).r; assert.match(two.say, /made round the board, and there is none among the parts/); assert.doesNotMatch(two.say, /role "board"|pcb/);
+});
+test('raised letters on the top: the height that is said names them, and letters cut in do not', () => {
+  const on = (mode) => run(box(), [{ op: 'add_feature', feature: { type: 'text', name: 'TOOLS', text: 'TOOLS', body: 'Lid', face: '+z', mode, size: '8', depth: '0.5', pos: ['0', '0', '30'] } }]), a = ask('make it 40 mm high', on('emboss')).r; assert.match(a.say, /The raised letters stand 0\.5 mm above that\./); assert.doesNotMatch(ask('make it 40 mm high', on('engrave')).r.say, /raised letters/);
 });

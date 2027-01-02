@@ -193,7 +193,7 @@ export function roleLabel(role, fallback) { const r = String(role || '').toLower
 // Parameter names are the variables the model's expressions use (pcbL, clr, wall). The panel shows them in plain words with the unit;
 // the raw name stays in the title and in the edit tip. Unknown names are split at camelCase and underscores, never shown as typed.
 export const PARAM_WORDS = {
-  pcbL: ['Board length', 'mm'], pcbW: ['Board width', 'mm'], pcbT: ['Board thickness', 'mm'], clr: ['Clearance', 'mm'], wall: ['Wall thickness', 'mm'],
+  pcbL: ['Board length', 'mm'], pcbW: ['Board width', 'mm'], pcbT: ['Board thickness', 'mm'], boardH: ['Board height with its parts', 'mm'], clr: ['Clearance', 'mm'], wall: ['Wall thickness', 'mm'],
   floor: ['Floor thickness', 'mm'], floorT: ['Floor thickness', 'mm'], lidT: ['Lid thickness', 'mm'], cornerR: ['Corner radius', 'mm'], innerH: ['Height above floor', 'mm'],
   standoffH: ['Standoff height', 'mm'], standoffD: ['Standoff diameter', 'mm'], screwD: ['Screw pilot diameter', 'mm'], holeInset: ['Mount hole inset', 'mm'],
   lipH: ['Lid lip height', 'mm'], lipTol: ['Lip tolerance', 'mm'], lipW: ['Lip width', 'mm'],

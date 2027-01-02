@@ -10,6 +10,7 @@ import { an } from '../../packages/core/src/article.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { madeBodies } from '../../packages/core/src/bodies.js';
 import { libraryEntries, partTypeOf, roomBox, requirementText } from '../../packages/core/src/part-types.js';
+import { plainPartName } from '../../packages/core/src/labels.js';
 import { edgeConnectors } from '../../packages/core/src/port-edges.js';
 import { findNamed, sideOf, N, LEN, TO_MM, quotesIn, mapQuotes, labelWords } from './read-words.js';
 import { CHARSET } from '../../packages/core/src/stroke-font.js';
@@ -126,6 +127,11 @@ export function planMeaning(text, project, { part = null } = {}) {
     return tryOps(project, [{ op: 'add_light_pipe', part: c.name }], (Q, log) => { const f = Q.features.filter((x) => x.type === 'light_pipe' && x.part === c.name).pop(), pt = partTypeOf(Q.pcb, c.name), g = log.some((l) => /guessed/.test(l)); return `Added ${an(f.d)} mm light pipe over ${c.name} (${g ? 'guessed ' : ''}${an(pt.label)}${g ? ' from its name and size' : ''}), from the LED to the outer face of the ${f.wall}. It prints as its own part ("${f.body}"), in clear or white.`; });
   }
 
+  // "write the port names on the case", "label the usb ports": what each should say is not said, and no label is made up
+  if (enclosureHere(project) && (/^\s*(?:please\s+)?(?:engrave|emboss|write|print|put|add|label)\b(?:(?!["“]).)*\b(?:(?:port|connector|opening|socket)s?(?:'s|s')?\s+(?:names?|labels?)|(?:names?|labels?)\s+(?:of|for|to|on|at|by|next to|beside)\s+(?:the |each |every |all )*(?:\w+ )?(?:ports?|connectors?|openings?|sockets?))\b/i.test(raw) || /^\s*(?:please\s+)?label\s+(?:all |each |every |the |my )*(?:[\w-]+ )?(?:ports|connectors|openings|sockets|port|connector)\s*[.!]?$/i.test(raw) && !pointed)) {
+    const like = edgeConnectors(project.pcb || {}).map((x) => plainPartName(x.comp.name).replace(/^(\w+) connector$/i, '$1')).slice(0, 3); return { ops: [], run: null, say: `Nothing changed. Labels are made one at a time. Say which port and its words, like ${like.length ? like.slice(0, 2).map((n) => `"label the ${n} port ${(n.split(' ').find((w) => /^[A-Z]{2,}$/.test(w)) || n.split(' ')[0]).toUpperCase()}"`).join(' or ') : '"label the USB port USB"'}.${RULES}`, understood: true };
+  }
+
   // "label the top HELLO"
   const top = /^\s*(?:please\s+)?label\s+the\s+(top|lid|bottom|base|front|rear|back|left|right)(?:\s+(?:side|face|wall|end))?\s+(?:as\s+|with\s+)?(\S.*?)\s*[.!]?$/i.exec(raw);
   if (top) return planMeaning(`engrave ${labelWords(top[2]) ? `"${labelWords(top[2])}"` : top[2]} on the ${top[1]}`, project, { part });
@@ -143,15 +149,15 @@ export function planMeaning(text, project, { part = null } = {}) {
       for (let k = kind > 0 ? kind : ws.length - 1; k > 0 && !m[2]; k--) {
         const said = ws.slice(0, k).join(' '), f = findNamed(ext, said), text = labelText(ws.slice(k + (k === kind ? 1 : 0)).join(' ').replace(/^(?:as|with)\s+/i, '')); if (!text || k !== kind && f.how !== 'exact') continue;
         if (f.one) return planMeaning(`label ${JSON.stringify(text)}`, project, { part: f.one.name });
-        return { ops: [], run: null, say: `Nothing changed: ${f.many ? `"${said}" fits ${f.many.map((x) => x.name).join(', ')}. Say "label ${f.many[0].name} ${text}"` : `no port is called "${said}": there is ${ext.map((x) => x.name).join(', ') || 'none'}`}, or point at it.${RULES}`, understood: true };
+        return { ops: [], run: null, say: `Nothing changed: ${f.many ? `"${said}" fits ${f.many.map((x) => plainPartName(x.name)).join(', ')}. Say "label the ${plainPartName(f.many[0].name)} port ${text}"` : `no port is called "${said}": there is ${ext.map((x) => plainPartName(x.name)).join(', ') || 'none'}`}, or point at it.${RULES}`, understood: true };
       }
       const typed = ext.filter((x) => (partTypeOf(project.pcb, x.name) || {}).kind === 'connector');
       const named = ext.filter((x) => norm(x.name).includes(norm(words).slice(0, 3)));
       c = ext.length === 1 ? ext[0] : typed.length === 1 ? typed[0] : named.length === 1 ? named[0] : null;
-      if (!c) return { ops: [], run: null, say: `Nothing changed: which port? ${ext.length ? `Say "label ${ext[0].name} ${words}" (ports: ${ext.map((x) => x.name).join(', ')})` : 'No connector reaches the board edge'}, or point at it.${RULES}`, understood: true };
+      if (!c) return { ops: [], run: null, say: `Nothing changed: which port? ${ext.length ? `Say "label the ${plainPartName(ext[0].name)} port ${words}" (ports: ${ext.map((x) => plainPartName(x.name)).join(', ')})` : 'No connector reaches the board edge'}, or point at it.${RULES}`, understood: true };
     }
     if (!words || /^(this|it|that|here|there)$/i.test(words)) return null;
-    return tryOps(project, [{ op: 'add_text', text: words, port: c.name }], (Q) => { const f = Q.features.filter((x) => x.type === 'text').pop(); return `Engraved "${f.text}" ${f.size} mm tall ${f.face === '+y' ? `on the top along ${c.name}'s edge` : `beside ${c.name}'s opening`} (${f.body}, ${f.face} face).`; });
+    return tryOps(project, [{ op: 'add_text', text: words, port: c.name }], (Q) => { const f = Q.features.filter((x) => x.type === 'text').pop(); return `Engraved "${f.text}" ${f.size} mm tall ${f.face === '+y' ? `on the top along the edge of the ${plainPartName(c.name)}` : `beside the ${plainPartName(c.name)} opening`} (${f.body}, ${f.face} face).`; });
   }
 
   // engrave or emboss a label on a face

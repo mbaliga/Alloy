@@ -9,6 +9,8 @@ export const MIN_WALL = 1.2; // mm: the thinnest plastic the scorecard passes (c
 const MIN_POST = MIN_WALL, MIN_BRIDGE = MIN_WALL; // the ring of plastic round a screw pilot; the strip of wall over a port
 const SIDE = { '-y': 'front', '+y': 'back', '-x': 'left', '+x': 'right' };
 
+/** The lowest room over the floor that holds the board on its posts, with the lid's lip over it. `boardH`: the board with its parts on, where somebody said it; else only the plate is known. */
+export const boardNeeds = (w) => w.standoffH + Math.max(w.pcbT, +w.boardH || 0) + w.lipH;
 /** Where a port's top and bottom are, from the floor's underside, with the lip's lower edge and the box's rim: everything in mm. */
 function heights(w) {
   const board = w.floor + w.standoffH + w.pcbT, rim = w.floor + w.innerH;
@@ -39,8 +41,8 @@ export function wizardProblems(w, len = (v) => `${r2(v)} mm`) {
   const roomL = +w.roomL || 0, roomW = +w.roomW || 0; // room beyond the clearance, both ends together: the box is larger than its board needs
   if (roomL < -1e-6 || roomW < -1e-6) bad('room', `The board is ${len(w.pcbL)} × ${len(w.pcbW)}, so the box needs ${len(r2(w.pcbL + 2 * w.clr + 2 * w.wall))} × ${len(r2(w.pcbW + 2 * w.clr + 2 * w.wall))} or more outside. For another board, say its size: "board 50 x 30 mm".`);
   const high = (inner) => len(r1up(inner + w.floor + w.lidT)); // heights are said of the closed box, as everywhere else
-  const loose = w.board === 'none', inL = w.pcbL + 2 * w.clr + Math.max(0, roomL), inW = w.pcbW + 2 * w.clr + Math.max(0, roomW), need = loose ? w.lipH : w.standoffH + w.pcbT + w.lipH, ri = Math.max(w.cornerR - w.wall, 0);
-  if (w.innerH < need - 1e-6) bad('innerH', `The lid cannot close: its lip would press on the ${loose ? 'floor' : 'board'}. Make the box ${high(need)} high or more, or the lip shorter.`);
+  const loose = w.board === 'none', inL = w.pcbL + 2 * w.clr + Math.max(0, roomL), inW = w.pcbW + 2 * w.clr + Math.max(0, roomW), need = loose ? w.lipH : boardNeeds(w), ri = Math.max(w.cornerR - w.wall, 0);
+  if (w.innerH < need - 1e-6) bad('innerH', `The lid cannot close: its lip would press on the ${loose ? 'floor' : +w.boardH > w.pcbT ? 'parts of the board' : 'board'}. Make the box ${high(need)} high or more, or the lip shorter.`);
   if (w.standoffH > 0 && w.screwD > 0 && (w.standoffD - w.screwD) / 2 < MIN_POST - 1e-6) bad('screwD', w.screwD >= w.standoffD ? `The screw pilot is as wide as the standoff, so no standoff is left. Make the standoff ${len(r1up(w.screwD + 2 * MIN_POST))} or more.` : `The standoff wall is too thin round the screw. Make the standoff ${len(r1up(w.screwD + 2 * MIN_POST))} or more.`);
   if (w.cornerR > Math.min(inL, inW) / 2 + w.wall) bad('cornerR', `The corner radius is more than half the box. Use ${len(Math.floor((Math.min(inL, inW) / 2 + w.wall) * 10) / 10)} or less.`);
   else {

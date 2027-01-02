@@ -310,6 +310,8 @@ export const needsOcct = (P) => (P.features || []).some((f) => !f.suppressed && 
 
 // ───────────────────────── Enclosure wizard ─────────────────────────
 
+/** What design_enclosure reads; a model that sends anything else is told. */
+const DESIGN_FIELDS = ['style', 'fit', 'wall', 'clearance', 'textureDensity', 'orient', 'retag', 'fastener', 'cap', 'screws', 'power_W', 'compact', 'step', 'architecture', 'vents', 'vents_on', 'natural', 'limit'];
 export const WIZARD_DEFAULTS = {
   pcbL: 60, pcbW: 40, pcbT: 1.6, clr: 0.6, wall: 2, floor: 2, lidT: 2, cornerR: 3,
   innerH: 14, standoffH: 4, standoffD: 6, screwD: 2.5, holeInset: 3.5, lipH: 2.5, lipTol: 0.25, lipW: 1.6,
@@ -319,6 +321,7 @@ export const WIZARD_DEFAULTS = {
 /**
  * A plain box and lid. Throws, with the reason, on sizes that cannot make one that closes (box-lid.js wizardProblems says all of them).
  * o.board: 'given' (a board of a stated size, the default), 'follows' (its size is only what fits the box) or 'none' (the box holds loose things: no posts, no board drawn).
+ * o.boardH: how high that board is with its parts on, where that was said; the reference is then drawn as high, so the lid is checked against it.
  * Of a board nobody gave, pcbL and pcbW carry `follows`, the size that was stated: 'outside' (the default) or 'inside' (o.follows). The box may then be made smaller than they say.
  */
 export function wizardProject(o = {}) {
@@ -327,7 +330,7 @@ export function wizardProject(o = {}) {
   const P = emptyProject();
   P.name = o.name || 'Enclosure';
   P.params = [
-    { name: 'pcbL', expr: String(w.pcbL), ...free }, { name: 'pcbW', expr: String(w.pcbW), ...free }, { name: 'pcbT', expr: String(w.pcbT) },
+    { name: 'pcbL', expr: String(w.pcbL), ...free }, { name: 'pcbW', expr: String(w.pcbW), ...free }, { name: 'pcbT', expr: String(w.pcbT) }, ...(w.boardH > 0 ? [{ name: 'boardH', expr: String(w.boardH) }] : []),
     { name: 'clr', expr: String(w.clr) }, { name: 'wall', expr: String(w.wall) }, { name: 'floorT', expr: String(w.floor) },
     { name: 'lidT', expr: String(w.lidT) }, { name: 'cornerR', expr: String(w.cornerR) },
     { name: 'innerH', expr: String(w.innerH) }, { name: 'standoffH', expr: String(w.standoffH) },
@@ -355,7 +358,7 @@ export function wizardProject(o = {}) {
     ...offAt0(w.lipH), name: 'Lid lip', body: 'Lid', op: 'add', size: ['inL - 2*lipTol', 'inW - 2*lipTol', 'lipH'], wall: 'min(lipW, inL/4, inW/4)', floor: '0', radius: 'max(cornerR - wall, 0.5)', top: 'open', pos: ['0', '0', 'baseH + lidGap - lipH'],
   }));
   F.push(defaultFeature('box', {
-    ...(loose ? { suppressed: true } : {}), name: 'PCB (reference)', body: 'PCB', op: 'ref', size: ['pcbL', 'pcbW', 'pcbT'], anchor: 'bottom', pos: ['0', '0', 'floorT + standoffH'],
+    ...(loose ? { suppressed: true } : {}), name: 'PCB (reference)', body: 'PCB', op: 'ref', size: ['pcbL', 'pcbW', w.boardH > 0 ? 'boardH' : 'pcbT'], anchor: 'bottom', pos: ['0', '0', 'floorT + standoffH'],
   }));
   for (const port of w.ports || []) {
     const side = port.side || '-y';
@@ -579,7 +582,7 @@ export function applyOps(project, ops, opts = {}) {
       case 'design_enclosure': {
         // one op for "design an enclosure around the imported board": orient, tag, keep-outs, the enclosure feature, optional board heat
         if (P.features.some((f) => f.type === 'enclosure' && featureLocked(P, f))) throw new Error('the enclosure is locked by the user');
-        const { asset, ...opts } = op;
+        const { asset, ...opts } = op, odd = actor === 'ai' ? Object.keys(opts).filter((k) => k !== 'op' && !DESIGN_FIELDS.includes(k)) : []; if (odd.length) throw new Error(`design_enclosure has no field ${odd.map((k) => `"${k}"`).join(', ')}; an outer size is set with set_enclosure_stations`); // never dropped in silence: the answer would claim it
         const d = designEnclosure(P, asset, opts); P = d.project; log.push(...d.log.map((l) => '~ ' + l)); break;
       }
       case 'set_pcb_component': {

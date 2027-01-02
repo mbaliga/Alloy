@@ -6,7 +6,7 @@ import { bedSize, plateSize } from '../../packages/core/src/tokens.js';
 import { sharedMesh } from '../../packages/core/src/shells.js';
 
 export { ORIENT_LABEL, largestFlatFace, resolveOrient, caseOrient } from '../../packages/core/src/print-orient.js';
-import { resolveOrient } from '../../packages/core/src/print-orient.js';
+import { resolveOrient, raisedText } from '../../packages/core/src/print-orient.js';
 
 const norm = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
 
@@ -98,6 +98,7 @@ export function planPlate(bodies, project, { plate = bedSize() } = {}) {
     return { name: it.b.name, pos, idx: m.idx, size: m.size, at, volume: signedVolume(pos, m.idx), orient: it.o.orient, label: it.o.label, source: it.o.source, fits: !lay.over.includes(it.b.name) };
   });
   for (const o of objects) if (!o.fits) warnings.push(`${o.name} (${o.size.map((v) => v.toFixed(1)).join(' × ')} mm) ${lay.alone.includes(o.name) ? `has no room beside the others on the ${plate[0]} × ${plate[1]} mm plate. Print it on its own` : `does not fit the ${plate[0]} × ${plate[1]} mm plate in this orientation`}`);
+  for (const { b } of list) { const t = raisedText(project, b); if (t) warnings.push(t.replace(/\.$/, '')); }
   return { objects, plate, warnings };
 }
 

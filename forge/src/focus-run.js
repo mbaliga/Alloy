@@ -8,6 +8,7 @@ import { planFocus, plainLabel, plainPartName } from './local-focus.js';
 import { frameOfProject } from './read-words.js';
 import { runChecks } from '../../packages/core/src/checks.js';
 import { takeStock, gateText } from './change-gate.js';
+import { raisedText } from '../../packages/core/src/print-orient.js';
 import { kernelNote } from '../../packages/core/src/offline-msg.js';
 
 /** The bodies that are in more than one piece, on fast curves, as rows: an edit that saws a part in two is said. */
@@ -34,7 +35,10 @@ export function landed(now, base, made, ops, actor = 'user') {
   try { return applyOps(now, ops, { actor }); } catch (e) { throw new Error(`The design was changed while this was being checked, and it no longer fits: ${String(e.message || e)}`); }
 }
 /** What did not build before an edit, to hold against what does not build after it (notBuilt), and what was open and held then (change-gate.js). */
-export const stepState = (S) => ({ ...builtState(S), stock: takeStock(S.project, S.result) });
+export const stepState = (S) => ({ ...builtState(S), stock: takeStock(S.project, S.result), raised: liesBadly(S.project, S.result) });
+/** What keeps a body from lying flat on the printer, worked out only when an edit puts something on a face. */
+const liesBadly = (P, R) => () => ((R || {}).bodies || []).filter((b) => !b.ghost).map((b) => raisedText(P, b)).filter(Boolean);
+const lifted = (was, S, ops) => { if (!(ops || []).some((o) => /^(?:add_text|add_feature|update_feature|apply_template)$/.test(o.op))) return ''; const now = liesBadly(S.project, S.result)(); return now.length ? now.filter((t) => !was.raised().includes(t)).join(' ') : ''; };
 const builtState = (S) => ({ steps: new Map(((S.project || {}).features || []).map((f) => [f.id, JSON.stringify(f)])), failed: new Set(Object.entries((S.result || {}).status || {}).filter(([, v]) => v && v.ok === false).map(([id]) => id)) });
 /** The steps an edit made or changed that did not build, or broke, in one sentence, or ''. Read from the build, so it holds on either kernel and without a case. */
 export function notBuilt(was, S, ops = []) {
@@ -53,9 +57,11 @@ function ownNotes(was, S) {
  */
 export async function afterEdit(env, { was, rows = null, ops = [], log = [], said = '', ai = false }) {
   await env.rebuildDone(); const dead = kernelNote(env.S), un = dead || notBuilt(was, env.S, ops); if (un) return { failed: true, text: un };
-  const broke = rows && brokenBy(rows, await failingRows(env)), g = gateText(was.stock, env.S, { ops, log, said, ai });
-  const text = [...ownNotes(was, env.S), g.lost, g.stale, broke].filter(Boolean).join(' '); return text || g.moved ? { text, moved: g.moved } : '';
+  const now = rows && await failingRows(env), broke = rows && brokenBy(rows, now), still = broke || (env.S.result || {}).kernel !== 'occt' ? '' : stillFailing(now), g = gateText(was.stock, env.S, { ops, log, said, ai });
+  const text = [...ownNotes(was, env.S), g.lost, g.stale, lifted(was, env.S, ops), broke].filter(Boolean).join(' '); return text || g.moved || still ? { text, moved: g.moved, still } : '';
 }
+/** The rows that failed before an edit and fail after it, in one sentence, or ''. */
+const stillFailing = (rows) => (rows && rows.length ? `Fit check: still failing from before this change: ${rows.map((x) => x.text).join('; ')}.` : '');
 /** The rows an edit broke, in one sentence, or '' when it broke none (rows that failed before it are not its doing). */
 export function brokenBy(before, after) {
   const was = new Set((before || []).map((x) => x.key)), fresh = (after || []).filter((x) => !was.has(x.key));
@@ -132,14 +138,14 @@ export async function runFocusPrompt(env, prompt) {
     commit(r.project); blip(980); const step = stepMark(S); if (env.landed) env.landed(plan.ops);
     const note = (extra, wrong = '') => say(used(plan.say) + (plan.warn ? ' ' + plan.warn : '') + (extra ? ' ' + extra : ''), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink({ h, S, undo, say }, step)), ...(wrong ? [{ outcome: 'done', wrong }] : []));
     note('Checking the fit…');
-    const after = await failingRows(env, true), un = kernelNote(S) || notBuilt(was, S, plan.ops), g = un ? null : gateText(was.stock, S, { ops: plan.ops, log: r.log, said: plan.say }), more = un ? '' : [...ownNotes(was, S), g.lost, g.stale].filter(Boolean).join(' '), all = (t) => [g.moved, more, t].filter(Boolean).join(' ');
+    const after = await failingRows(env, true), un = kernelNote(S) || notBuilt(was, S, plan.ops), g = un ? null : gateText(was.stock, S, { ops: plan.ops, log: r.log, said: plan.say }), more = un ? '' : [...ownNotes(was, S), g.lost, g.stale, lifted(was, S, plan.ops)].filter(Boolean).join(' '), all = (t) => [g.moved, more, t].filter(Boolean).join(' ');
     if (un) { say('✕ ' + used(un), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink({ h, S, undo, say }, step))); blip(150, 0.15); return 'applied'; }
     const quick = (S.result || {}).kernel !== 'occt';
     if (after == null) note(all(''), more);
     else {
       const broke = brokenBy(before, after);
       if (broke || more) { const bad = [more, broke].filter(Boolean).join(' '); note([g.moved, bad].filter(Boolean).join(' '), bad); }
-      else if (after.length && !quick) note(all(`Fit check: still failing from before this change: ${after.map((x) => x.text).join('; ')}.`));
+      else if (after.length && !quick) note(all(stillFailing(after)));
       else note(all(quick ? (after.length ? '' : 'The checks pass, by estimate.') : 'Fit check passes.'));
     }
     if (plan.run && env.runAnalysis) { S.busy = false; await env.runAnalysis(plan.run); } // "make it cooler": the Heat run that shows the difference

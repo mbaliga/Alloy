@@ -17,6 +17,7 @@ import { keyLabel } from './shortcuts.js';
 import { tagLabel } from '../../packages/core/src/labels.js';
 import { renderFamilies, FAMILIES_FROM, LIST_COLLAPSE } from './families-panel.js';
 import { fold } from './fold.js';
+import { goneText } from './change-gate.js';
 import { pressKeys, keepFocus, inQuotes } from './row-keys.js';
 
 const TAG_LABEL = Object.fromEntries(TAGS);
@@ -57,11 +58,11 @@ const after = (host) => { host.syncAssemblies && host.syncAssemblies(); host.upd
 export function deletePart(host, id, i) {
   const a = host.S.project.assets[id], nm = a.parts[i].name;
   if (host.S.asmSel && host.S.asmSel.id === id && host.S.asmSel.i === i) host.S.asmSel = null;
-  const r = run(host, [{ op: 'delete_part', asset: id, part: i }]);
+  const opens = (P) => ((P.pcb || {}).cutouts || []).filter((c) => /^port: /.test(c.name || '')).length, had = opens(host.S.project), r = run(host, [{ op: 'delete_part', asset: id, part: i }]);
   if (!r) { return null; }
   host.blip && host.blip(200, 0.08);
   const warn = r.log.filter((l) => /^!/.test(l)).map((l) => l.slice(2));
-  host.say(`Deleted "${nm}" from the assembly.${warn.length ? ' ' + warn.join(' ') : ''}${r.project.pcb && r.project.pcb.stale ? ' The enclosure was designed around it: it is out of date until you press redesign.' : ''}`,
+  host.say(`Deleted "${nm}" from the assembly.${warn.length ? ' ' + warn.join(' ') : ''}${r.project.pcb && r.project.pcb.stale ? ` ${goneText(false, opens(r.project) < had)}` : ''}`,
     host.h('div', { class: 'log' }, r.log.map((l) => host.h('code', {}, l)), host.undo ? undoLink(host) : null));
   after(host); return r;
 }
@@ -144,7 +145,7 @@ export function renderParts(box, host, id, a, tools = []) {
   if (stale && S.project.features.some((f) => f.type === 'enclosure')) {
     const enc = S.project.features.find((f) => f.type === 'enclosure');
     box.append(h('div', { class: 'pstale', id: 'parts-stale', role: 'status' }, h('b', {}, 'Out of date'),
-      h('span', {}, `${stale.parts.slice(0, 3).join(', ')}${stale.parts.length > 3 ? ` and ${stale.parts.length - 3} more` : ''} ${stale.why === 'deleted' ? 'was deleted' : stale.why === 'moved' ? 'was moved' : 'changed'}. ${stale.board ? 'It is the board the enclosure was fitted to. ' : 'The enclosure was designed around it. '}The keep-out follows, the shell does not yet.`),
+      h('span', {}, `${stale.parts.slice(0, 3).join(', ')}${stale.parts.length > 3 ? ` and ${stale.parts.length - 3} more` : ''} ${stale.why === 'deleted' ? 'was deleted' : stale.why === 'moved' ? 'was moved' : 'changed'}. ${stale.board ? 'It is the board the enclosure was fitted to. ' : 'The enclosure was designed around it. '}${stale.why === 'deleted' ? 'Its place is no longer kept free.' : 'The keep-out follows, the shell does not yet.'}`),
       h('button', { class: 'chip on', type: 'button', id: 'parts-redesign', title: 'Refit to the parts; openings kept',
         onclick: () => { const r = run(host, [{ op: 'design_enclosure', asset: id, orient: 'keep' }]); if (r) { host.blip && host.blip(980); host.say('Redesigned around the parts as they are now.'); } } }, 'Redesign')));
   }

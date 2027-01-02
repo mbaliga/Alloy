@@ -96,11 +96,11 @@ function readCorner(t, project) {
   const near = m && t.slice(...clauseAt(t, m.index, m.index + m.text.length)); // only the words said with the corners count: "a sliding lid, rounded corners" is not about the edges of the lid
   if (!m || /\b(?:vertical|upright)\b/.test(near) || /\b(?:lid|cap|cover)\b/.test(near)) return null;
   const { rest } = m, st = stationsForAI(project); if (!st) return { rest, say: '' };
-  const a = amountIn(m.text), { at, less, round } = m, keys = /top|upper/.test(at || '') ? ['radius_top_mm'] : /bottom|lower/.test(at || '') ? ['radius_bottom_mm'] : ['radius_bottom_mm', 'radius_top_mm'], now = Math.max(...st.stations.flatMap((q) => keys.map((k) => q[k])));
+  const a = amountIn(m.text), { at, less } = m, keys = /top|upper/.test(at || '') ? ['radius_top_mm'] : /bottom|lower/.test(at || '') ? ['radius_bottom_mm'] : ['radius_bottom_mm', 'radius_top_mm'], now = Math.max(...st.stations.flatMap((q) => keys.map((k) => q[k])));
   const lim = a && changeIn(m.text), held = lim && lim.bound && applyChange(lim, now, 0) === now; if (held) return { rest, no: heldText(`The ${keys.length > 1 ? 'corners' : `${/top/.test(keys[0]) ? 'top' : 'bottom'} corners`} are`, now, lim) };
   const want = a ? a.mm : less ? (/\bsharper\b|\bless\b/.test(m.text) ? Math.max(SHARPEST, now / 2) : SHARPEST) : /\b(?:rounder|softer|more)\b/.test(m.text) ? now + 1.5 : Math.max(4, now), where = keys.length > 1 ? 'corners' : `${/top/.test(keys[0]) ? 'top' : 'bottom'} corners`;
   if (less && !a && now <= SHARPEST + 0.05) return { rest, no: `The ${where} of the case are as sharp as they can be, ${+now.toFixed(2)} mm.` };
-  if (Math.abs(want - now) < 0.05 || round && want < now) return { rest, no: `The ${where} of the case are already rounded, ${+now.toFixed(2)} mm. Say "corner radius ${+want.toFixed(2)} mm" to make them exactly that.` }; // "round the edges 1 mm" never makes them sharper
+  if (Math.abs(want - now) < 0.05) return { rest, no: `The ${where} of the case are rounded ${+now.toFixed(2)} mm already.${a ? '' : ' For more, say "rounder corners".'}` };
   const fit = cornersThatJoin(project, st.stations, keys, want), op = { op: 'set_enclosure_stations', stations: fit.stations }, most = fit.joint ? `the most ${fit.joint === 'screws' ? 'its screws leave' : 'the joint between the halves has'} room for` : 'the most this case has room for';
   try { applyOps(project, [op], { actor: 'user' }); } catch (e) { return { rest, no: `The ${where} stay at ${+now.toFixed(2)} mm: ${String(e.message || e).replace(/ — .*$/, '').replace(/^set_enclosure_stations /, '')}.` }; }
   const got = Math.max(...op.stations.flatMap((q) => keys.map((k) => q[k]))), short = got < want - 0.05; // what the case has room for, read from the change itself
@@ -356,7 +356,7 @@ function readPlan(text, project, sen, ctx) {
   // no case yet, and the sentence asks for one: it is designed first, then the rest of the sentence is read on it ("a red snap-fit case", "a case that is 80 mm long")
   const onto = has(low, /^\s*(?:add|put|attach|install|fit|mount|fix)\b/) && has(low, /\b(?:to|on|onto|in|into|for) (?:the|my|it)\b/) && !has(low, /\b(?:design|build|create|generate|make)\b/); // "put feet on the case" asks for feet, not for a case
   const shaped = has(low, SHAPED) || has(low, /^\s*(?:an?\s+)?(?:bullet|tapered|streamlined|aerodynamic|boxy)\s*$/); // "tapered body", "boxy shape": the case, by the look it should have
-  const design0 = asm && !cs && !onto && !sen.question && (wantsCase || shaped || has(low, COMPACT_ANY)) && !has(low, /^\s*(?:run|analy[sz]e|how hot)/);
+  const design0 = asm && !cs && !onto && !sen.question && (wantsCase || shaped || has(low, COMPACT_ANY) || (readWall(low, null) || {}).wall) && !has(low, /^\s*(?:run|analy[sz]e|how hot)/);
   const base = design0 ? designed(project, { op: 'design_enclosure', asset: asm }) : project, now = compactState(base || {}) || cs;
   if (corner && !cs && !design0) corner.no = 'There is no case yet, so no corners were rounded.';
   if (corner && corner.no && !corner.rest.trim()) return { ops: [], run: null, say: `Nothing changed. ${corner.no}${RULED}`, understood: true };
@@ -413,7 +413,7 @@ function readPlan(text, project, sen, ctx) {
       else if (same && rc.step > 0) floorMsg = floorText(project) + (() => { const w = withoutTallest(project); return w ? ' ' + assumedTallText(w) : ''; })();
       else if (same) { clr = clr ?? Math.round(((cs ? cs.clearance : 0.3) + 0.5) * 100) / 100; notes.push('Say "roomy" for 3 mm of space.'); } // looser than normal: the same step as "it is too tight"
       else {
-        o.compact = rc.target; said.push(rc.step ? rc.label : rc.target >= 2 ? 'super compact' : 'compact');
+        if (rc.step < 0 && cs) o.step = -1; else o.compact = rc.target; said.push(rc.step ? rc.label : rc.target >= 2 ? 'super compact' : 'compact');
         if (rc.target >= 1 && !rc.step) { if (!closes || closes[1] === 'sleeve') wall = wall ?? 1.2; clr = clr ?? 0.2; }
       }
     }
@@ -438,9 +438,9 @@ function readPlan(text, project, sen, ctx) {
     const fz = /\bm(2(?:\.5)?|3)\b/.exec(t); if (fz && o.screws !== false && !/^(?:snap|slide)$/.test(arch)) { use(/\bm(2(?:\.5)?|3)(?: screws?)?\b/); o.fastener = `M${fz[1]}`; said.push(`M${fz[1]} screws`); }
     if (use(/\b(rugged|thick|tough|sturdy|robust|heavy[- ]duty|protective)\b/)) {
       if (o.compact >= 1 && !rc.step) notes.push(`I ignored "rugged": it conflicts with "compact" (${wall ?? 1.2} mm walls). Say "${wall != null && wall > 1.2 ? wall : 2.5} mm walls" for stronger walls, or drop "compact".`);
-      else { wall = wall ?? 3; clr = clr ?? 1; said.push('rugged'); }
+      else { const had = cs && !fresh0 ? cs : { wall: 0, clearance: 0 }; wall = wall ?? Math.max(3, had.wall); clr = clr ?? Math.max(1, had.clearance); said.push('rugged'); }
     }
-    if (use(/\b(roomy|spacious|generous|airy|room to breathe)\b/)) { clr = clr ?? 3; said.push('roomy'); }
+    if (use(/\b(roomy|spacious|generous|airy|room to breathe)\b/)) { clr = clr ?? Math.max(3, cs && !fresh0 ? cs.clearance : 0); said.push('roomy'); }
     if (wall != null) {
       o.wall = Math.min(6, Math.max(1.2, wall)); said.push(`wall ${o.wall} mm`);
       if (wall < 1.2 && arch === 'sleeve') notes.push(`Raised the wall from ${wall} mm to 1.2 mm, the thinnest that prints.`);

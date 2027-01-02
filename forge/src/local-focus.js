@@ -34,6 +34,8 @@ import { headDepth, headCone } from '../../packages/core/src/hole-types.js';
 import { topBody } from '../../packages/core/src/meaning-types.js';
 import { openingsOf, nearestOpening, nearestOpenings, sizeNote, boxSize } from './focus-open.js';
 import { PORT_PAD_MAX, PORT_SHIFT_MAX, PART_CLEARANCE_MAX, portOverride, portPads, portWide } from '../../packages/core/src/part-overrides.js';
+import { isBox, boxBodies } from './box-words.js';
+import { wholeOf } from './it-or-whole.js';
 
 import { askedHow, buttonFor, inPickedUnit, sayInUnit, unitOfProject } from './wish-words.js';
 const WHOLE_ASK = /^(?:please )?(?:(?:rotate|turn|flip|spin|tilt|mirror) (?:it|the (?:case|box|lid|model|design|whole thing))(?: (?:over|round|around|upside down))?|make (?:it|the (?:case|box|whole thing)) (?:a (?:bit|little) |much )?(?:bigger|larger|smaller))[.! ]*$/;
@@ -218,7 +220,7 @@ export function readSpot(t0) {
   out.square = /\bsquare\b/.test(t); out.left = mask.back(t);
   return out;
 }
-const TOLD = /^(?:holes?|slots?|vents?|vented|ventilation|grilles?|grills?|air|airholes?|boss|bosses|standoffs?|posts?|pillars?|ribs?|ridge|pads?|patch|label|recess|text|lettering|pocket|blank|flat|round|circular|rect(?:angular|angle)?|square|oblong|windows?|cut-?outs?|spot|place|point|pointed|tapped|face|side|top|bottom|front|back|left|right|walls?|through|drill|drilled|bore|cut|hollow|size|sized|wide|wider|width|long|longer|length|tall|taller|high|higher|height|deep|deeper|depth|thick|thicker|thicken|thickness|thinner|narrower|shorter|smaller|bigger|larger|enlarge|widen|grow|shrink|increase|decrease|reduce|expand|diameter|dia|radius|across|screws?|bolts?|mount|mounting|clearance|countersinks?|countersunk|counterbores?|counterbored|pilot|led|x|row|line|of|extra|additional|another|reinforced?|reinforcement|stiffer|stronger|sturdier|beef|turn|convert|resize|stick|sticker|apart|shape|shaped|by|to|exactly|centred|centered|(?:for|with|here))$/;
+const TOLD = /^(?:shallower|lower|holes?|slots?|vents?|vented|ventilation|grilles?|grills?|air|airholes?|boss|bosses|standoffs?|posts?|pillars?|ribs?|ridge|pads?|patch|label|recess|text|lettering|pocket|blank|flat|round|circular|rect(?:angular|angle)?|square|oblong|windows?|cut-?outs?|spot|place|point|pointed|tapped|face|side|top|bottom|front|back|left|right|walls?|through|drill|drilled|bore|cut|hollow|size|sized|wide|wider|width|long|longer|length|tall|taller|high|higher|height|deep|deeper|depth|thick|thicker|thicken|thickness|thinner|narrower|shorter|smaller|bigger|larger|enlarge|widen|grow|shrink|increase|decrease|reduce|expand|diameter|dia|radius|across|screws?|bolts?|mount|mounting|clearance|countersinks?|countersunk|counterbores?|counterbored|pilot|led|x|row|line|of|extra|additional|another|reinforced?|reinforcement|stiffer|stronger|sturdier|beef|turn|convert|resize|stick|sticker|apart|shape|shaped|by|to|exactly|centred|centered|(?:for|with|here))$/;
 /** The words and the numbers of a request that the plan did not use, so the reply can say so. `used`: the numbers it did. */
 function spare(left, used, also) {
   const nums = [...left.matchAll(new RegExp(`(?<![\\w.])${N}(?:\\s*mm\\b)?`, 'g'))].filter((q) => !used.some((u) => Math.abs(u - q[1]) < 1e-6)).map((q) => q[0].trim());
@@ -420,6 +422,8 @@ function resizeVents(t, rows, project, ctx, label) {
     const W1 = r2(Math.max(1.2, Math.min(Math.max(W0, Wmax), r2(W0 + dW)))), L1 = r2(Math.max(Math.min(6, L0), Math.min(Math.max(L0, Lmax), r2(L0 + dL))));
     if (r2(W0 + dW) !== W1 && dW > 0) capped.push(`slots ${S2(pitch)} mm apart stop at ${S2(W1)} mm wide, keeping 1.2 mm of wall`);
     if (r2(L0 + dL) !== L1 && dL > 0) capped.push(`${S2(L1)} mm is as long as fits the face with a 3 mm margin`);
+    if (r2(W0 + dW) < W1 - 0.005 && dW < 0) capped.push(`${S2(W1)} mm is the narrowest slot that prints open`);
+    if (r2(L0 + dL) < L1 - 0.005 && dL < 0) capped.push(`${S2(L1)} mm is the shortest`);
     if (r2(W1) === r2(W0) && r2(L1) === r2(L0)) continue;
     ops.push({ op: 'update_feature', id: x.id, set: { length: S2(L1), width: S2(W1) } });
     lines.push(`"${x.name}" (${n} slot${n > 1 ? 's' : ''}): ${S2(L0)} x ${S2(W0)} -> ${S2(L1)} x ${S2(W1)} mm each, about ${ventArea(L0, W0, n)} -> ${ventArea(L1, W1, n)} mm² open`);
@@ -464,7 +468,7 @@ function partVerbs(t, raw, f, project, label, comp, open) {
   if (/\b(unhide|show|reveal)\b/.test(t)) return plan([{ op: 'set_part_visible', ...base, visible: true }], `Showing "${nm}".`);
   if (/\bhide\b/.test(t)) return plan([{ op: 'set_part_visible', ...base, visible: false }], `Hiding "${nm}" (it is still in the assembly; say "show it" to bring it back).`);
   if (/\b(delete|remove|get rid of)\b/.test(t) && (/\bdelete\b/.test(t) || own) && !OPENING.test(t) && !ROOM.test(t) && !VENTY.test(t))
-    return plan([{ op: 'delete_part', ...base }], `Deleting "${nm}" from the assembly (Undo brings it back).${comp ? ' The case is not redesigned by this: say "redesign the enclosure" if it should follow.' : ''}`);
+    return plan([{ op: 'delete_part', ...base }], `Deleting "${nm}" from the assembly (Undo brings it back).`);
   if (/\b(move|nudge|shift|slide|push)\b/.test(t) && own && !OPENING.test(t) && !ROOM.test(t)) {
     const d = moveIn(t, 'case'), amt = amountIn(maskNames(t, []).text), step = amt ? amt.mm : 1, on = onBoard(a, f.i).length;
     if (!d) return plan([], `Which way should ${label} move? Tap a direction.`, { nochange: true, choices: ['up', 'down', 'left', 'right', 'forward', 'back'].map((w) => ({ label: w, text: `move this part ${w} ${S2(step)} mm` })) });
@@ -743,7 +747,7 @@ function planPointOwn(t0, f, project, ctx, raw) {
     if (!fit) return tooClose(pad ? 'a patch' : 'a rib', label);
     const size = [0, 0, 0]; size[ai] = t0 + 0.4; size[fit.li] = fit.L; size[fit.ri] = fit.W;
     const c = [...fit.c]; c[ai] = f.point[ai] + s * (t0 / 2 - 0.2);
-    const under = face === '-y' ? ' On the underside it lifts the case.' : '', where = `where you pointed${fit.moved > 0.05 ? ` (nudged ${S2(fit.moved)} mm inward)` : ''}`;
+    const under = face === (frameOfProject(project) === 'case' ? '-y' : '-z') ? ' On the underside it lifts the case.' : '', where = `where you pointed${fit.moved > 0.05 ? ` (nudged ${S2(fit.moved)} mm inward)` : ''}`;
     const feature = { type: 'box', name: pad ? NAMES.pad : NAMES.rib, body, op: 'add', size: size.map(S2), anchor: 'center', pos: c.map(S2) }, first = pad ? beforeCuts(project, feature) : null; // under the openings it lies over, so they go through it too
     return withSpare(plan([{ op: 'add_feature', feature, ...(first != null ? { index: first } : {}) }],
       pad ? `Thickened the ${side} of ${body} by ${S2(t0)} mm${c0 && c0.how === 'set' ? `, to ${S2(wall + t0)} mm there` : ''}. Patch ${S2(fit.L)} x ${S2(fit.W)} mm ${where}, on the outside.${under}`
@@ -782,12 +786,12 @@ function planStep(t, f, project, ctx) {
     const no = (r.ops || []).length && placed ? roomFor(y, at) : null; return no ? nothing(no) : r;
   }
   if (x.type === 'slot') {
-    const W = num(x.width) ?? 2.4, L = num(x.length) ?? 10, long = /\blong|length\b/.test(t); let u = again ? `${{ a: 1, an: 1, one: 1, two: 2, three: 3, four: 4 }[again[1]] || (/^\d+$/.test(again[1] || '') ? again[1] : /another|one more/.test(t) ? 1 : '')} more`.trim() : t;
-    if (c0 && c0.how === 'set' && /\b(?:wide|width|long|length)\b/.test(t)) { const by = r2(applyChange(c0, long ? L : W, 0) - (long ? L : W)); if (!by) return nothing(`the vents are ${S2(long ? L : W)} mm ${long ? 'long' : 'wide'} already.`); u = `${S2(Math.abs(by))} mm ${long ? (by > 0 ? 'longer' : 'shorter') : by > 0 ? 'wider' : 'narrower'}`; }
+    const W = num(x.width) ?? 2.4, L = num(x.length) ?? 10, long = /\b(?:long|length|tall|high|height)\b/.test(t); let u = again ? `${{ a: 1, an: 1, one: 1, two: 2, three: 3, four: 4 }[again[1]] || (/^\d+$/.test(again[1] || '') ? again[1] : /another|one more/.test(t) ? 1 : '')} more`.trim() : t;
+    if (c0 && c0.how === 'set' && (long || /\b(?:wide|width)\b/.test(t))) { const by = r2(applyChange(c0, long ? L : W, 0) - (long ? L : W)); if (!by) return nothing(`the vents are ${S2(long ? L : W)} mm ${long ? 'long' : 'wide'} already.`); u = `${S2(Math.abs(by))} mm ${long ? (by > 0 ? 'longer' : 'shorter') : by > 0 ? 'wider' : 'narrower'}`; }
     const v = `${u} vents`, kind = /\b(?:more|fewer|extra|another)\b/.test(u) && !DIM.some(([, re]) => re.test(u)) ? 'count' : ventIntent(v); return kind ? ventChange(kind, kind === 'count' ? u.replace(/\b(more|fewer|extra)\b(?! vents)/, '$1 vents') : v, [x], project, ctx, f.name, f.name) : null;
   }
   if (x.type === 'text') {
-    const h0 = num(x.size) ?? 5; if (!c0 || DIM.some(([k, re]) => k !== 'tall' && re.test(t))) return nothing('letters are changed by their height, like "make it 6 mm high".'); const h = r2(Math.min(50, Math.max(2, applyChange(c0, h0, 1)))); if (h === h0) return nothing(`the letters are ${S2(h0)} mm high already.`);
+    const h0 = num(x.size) ?? 5; if (!c0 || dimsIn(t).pair || DIM.some(([k, re]) => k !== 'tall' && re.test(t))) return nothing('letters are changed by their height, like "make it 6 mm high".'); const h = r2(Math.min(50, Math.max(2, applyChange(c0, h0, 1)))); if (h === h0) return nothing(`the letters are ${S2(h0)} mm high already.`);
     return plan([{ op: 'update_feature', id: x.id, set: { size: S2(h) } }], `The letters are ${S2(h)} mm high (were ${S2(h0)} mm).`);
   }
   return nothing(`the sizes of "${x.name}" are in the Inspector: choose it in Layers.`);
@@ -871,10 +875,25 @@ function coolPlan(f, project, ctx, label) {
  * heat analysis" that is not about the thing pointed at, and that the global planner understands). Everything else is handled here,
  * with ops or with an honest message: never a silent redesign.
  */
+/** A size that one step cannot take, said with how to give it to the whole box or case. */
+function forWhole(r, t, f, P, ctx) {
+  if (!f || f.kind !== 'feature' || !r || !r.nochange || r.choices || !/\b(?:it|this|that)\b/i.test(t) || !/\d/.test(t) || !aboutStep(t) || !sizesIn(inMm(plainWords(t).toLowerCase())).length) return r;
+  const w = wholeOf(P, (ctx && ctx.bodies) || []); return w ? { ...r, say: `${r.say} For ${w.name}, say "${t.trim().replace(/[.!\s]+$/, '').replace(/\b(?:it|this|that)\b/i, w.name)}".` } : r;
+}
+const THICKER = /\b(?:thick\w*|thinn?\w*|stronger|sturdier)\b/, SPOT = /\b(?:here|there|this|that|these|those|spot|place|patch|pad|face|side|front|back|rear|left|right|top|under|over|above|around|where|by|near)\b/;
+/**
+ * "Make the lid 3 mm thick", with a spot of the lid pointed at, is about the lid, as it is with nothing pointed at; "thicker here" is the spot. The words to read without the pointer, or null. On a
+ * plain box "make it thicker" is the plate that was tapped.
+ */
+export function plateAsked(text, P, f) {
+  const t = String(text || '').toLowerCase(); if (!f || f.kind !== 'point' || !THICKER.test(t) || SPOT.test(t) || /\b(?:holes?|slots?|boss|ribs?|letters?|text|vents?)\b/.test(t)) return null;
+  const box = isBox(P); if (new RegExp(`\\b(?:lid|cap|cover|floor|walls?${box ? '|base|bottom' : ''})\\b`).test(t)) return text; if (!box || !/\bit\b/.test(t)) return null;
+  const upright = f.face[1] !== 'z', lid = f.body !== boxBodies(P)[0]; return String(text).replace(/\bit\b/i, upright && !lid ? 'the walls' : lid ? 'the lid' : 'the floor');
+}
 export function planFocus(text, focus, project, ctx = {}) {
   if (ctx.nested) return planWords(text, focus, project, ctx);
-  const told = focus ? turned(inPickedUnit(text, unitOfProject(project)), { hole: focus.kind === 'part' || focus.kind === 'feature' }) : { text: inPickedUnit(text, unitOfProject(project)), no: '' }; if (told.no) return plan([], `Nothing changed. ${told.no}`, { nochange: true });
-  const read = (x) => planWords(x, focus, project, ctx), first = read(told.text), deaf = first && first.ops && first.ops.length ? unheard(told.text, read) : [], r = plainPlan(deaf.length ? plan([], `Nothing changed. ${deaf.map((c) => `"${c.t}"`).join(' and ')} was not done: say what you want in its place.`, { nochange: true }) : first); return r && r.say ? { ...r, say: sayInUnit(r.say, ((project || {}).settings || {}).units) } : r;
+  const told = focus ? turned(inPickedUnit(text, unitOfProject(project)), { hole: focus.kind === 'feature' ? 'step' : focus.kind === 'part' }) : { text: inPickedUnit(text, unitOfProject(project)), no: '' }; if (told.no) return plan([], `Nothing changed. ${told.no}`, { nochange: true });
+  const read = (x) => forWhole(planWords(x, focus, project, ctx), x, focus, project, ctx), first = read(told.text), deaf = first && first.ops && first.ops.length ? unheard(told.text, read) : [], r = plainPlan(deaf.length ? plan([], `Nothing changed. ${deaf.map((c) => `"${c.t}"`).join(' and ')} was not done: say what you want in its place.`, { nochange: true }) : first); return r && r.say ? { ...r, say: sayInUnit(r.say, ((project || {}).settings || {}).units) } : r;
 } // src/plain-reply.js
 function planWords(text, focus, project, ctx) {
   const num = sentenceNumbers(text); if (num.ask) return plan([], `${num.ask} Nothing changed.`, { nochange: true }); text = ctx.nested ? num.text : plainWords(num.text); // 2,5 mm is 2.5 mm

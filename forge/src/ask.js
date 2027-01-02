@@ -9,7 +9,8 @@ import { localPlan, takeMade } from './local-prompt.js';
 import { nothingYet, namesStarter } from './start-words.js';
 import { starterProject } from './starter.js';
 import { readSentence } from './direct-words.js';
-import { isUndoText, isRedoText, aboutStep, componentFor, plainLabel } from './local-focus.js';
+import { isUndoText, isRedoText, aboutStep, componentFor, plainLabel, plateAsked } from './local-focus.js';
+import { itOrWhole, whichOne } from './it-or-whole.js';
 import { runFocusPrompt, pointedWould, failingRows, landed, stepState, afterEdit, reshapes } from './focus-run.js';
 import { gateText } from './change-gate.js';
 import { stepMark, isLast, undoLink } from './undo-link.js';
@@ -17,6 +18,7 @@ import { focusForAI, focusFromSelection, selectionKey } from './ask-focus.js';
 import { asksEnclosure, stepModelImport, assemblyId } from './import-review.js';
 import { applyOps, usesOcct, bodyLocked } from '../../packages/core/src/model.js';
 import { plainReply } from './plain-reply.js';
+import { printAnswer } from '../../packages/core/src/print-orient.js';
 import { kernelNote } from '../../packages/core/src/offline-msg.js';
 import { depthText } from '../../packages/core/src/connector-depth.js';
 import { shutNote } from '../../packages/core/src/clamshell-design.js';
@@ -32,6 +34,8 @@ export function outcomeOf(lp, text = '') {
   return /^(?:Nothing to change\b|Nothing changed, as you asked)/.test(lp.say || '') || text && readSentence(text).question ? 'answer' : 'refused';
 }
 
+/** A request that wants words, not a change. */
+const ASKS = /\?\s*$|^\s*(?:hi|hello|hey|thanks?|explain|describe|compare|list|show|suggest|summar\w+|why|review)\b/i;
 const PLACED = /^(?:hole|rect_hole|slot_hole|slot|standoff|text|box)$/; // things that sit on a body. A mirror or a turn is done to the whole body, which stays "it"
 const SHUT_OR_OPEN = /^\s*(?:please |now |then |and |no,? )*(?:(close|seal|cover|shut|block|fill)|re-?open|open|uncover|unblock|restore|bring back)(?: (?:it|this|that|the (?:opening|hole)))?(?: (?:up|again|back|off|in))*(?: please)?\s*[.!]*$/i; // said right after a change to one opening
 /** What a change made or changed, when that is one thing: a step, or the opening of one part. "It" in the next request is that thing. null for the whole design. */
@@ -58,7 +62,7 @@ export function createAsk(E) {
   /** The thing "it" means in a request that is about one thing and names nothing else ("make it 15 mm wide", "remove it"), as a focus and the words to read against it; or null. */
   function meant(prompt) {
     const it = S.it; if (!it || !isLast(S, it.mark) || S.focus !== it.at) return null; const { mark, at, opening, ...f } = it, hole = opening && SHUT_OR_OPEN.exec(prompt);
-    if (hole) return componentFor(S.project, f) ? { f, text: hole[1] ? 'close the opening' : 'restore the opening' } : null; if (!aboutStep(prompt)) return null;
+    if (hole) return componentFor(S.project, f) ? { f, text: hole[1] ? 'close the opening' : 'restore the opening', sure: true } : null; if (!aboutStep(prompt)) return null;
     if (f.kind === 'feature') return S.project.features.some((x) => x.id === f.id) ? { f, text: prompt } : null;
     return componentFor(S.project, f) ? { f, text: /\b(?:it|this|that)\b/i.test(prompt) ? prompt.replace(/\b(?:it|this|that)\b/i, 'the opening') : `${prompt} the opening` } : null;
   }
@@ -83,7 +87,7 @@ export function createAsk(E) {
       if (designed) { await E.designGuard({ before, lead: lp.lead }); missed(steps, lp.ops, r.log, lp.say, step); }
       else if (r) { // with or without a case, on either kernel: a step that did not build is never reported as done
         const v = await afterEdit(env, { was: steps, rows, ops: lp.ops, log: r.log, said: lp.say }), mended = v && /too deep to plug in/.test(v.text) ? lp.say.replace(/(^|[.!?]\s+)(?:(?![.!?]\s).)*, too deep to plug in\b(?:(?![.!?]\s).)*[.!?](?=\s|$)/, '$1') : lp.say;
-        if (v && (!card() || card().id() === mine)) reply(v.failed ? '✕ ' + v.text : [mended, v.moved, v.text].filter(Boolean).join(' '), v.failed ? 'failed' : 'done', v.failed ? '' : v.text); if (v.failed) return;
+        if (v && (!card() || card().id() === mine)) reply(v.failed ? '✕ ' + v.text : [mended, v.moved, v.text, v.still].filter(Boolean).join(' '), v.failed ? 'failed' : 'done', v.failed ? '' : v.text); if (v.failed) return;
       }
       const kf = designed ? kernelNote(S) : null; // designGuard has waited for the build: if the kernel failed, say so (the ops stay undoable)
       if (kf) { say('✕ ' + kf, h('div', { class: 'log' }, undoLink(UNDO, step))); return; }
@@ -107,16 +111,19 @@ export function createAsk(E) {
    * A request read by rules (no model is set up, a chip of the pointer asked, or the model is away): about what is pointed at first (src/local-focus.js), then about the whole case
    * (src/local-prompt.js). The words become the same typed ops a model would give. True when it was answered. `chip`: only what is pointed at is tried, the rest is the model's.
    */
-  async function rulesTurn(prompt, { convNote = '', chip = false, away = '', done = () => {} } = {}) {
-    const it = meant(prompt), before = S.focus, back = () => { if (it && S.focus === it.f) S.focus = before; }; if (it) S.focus = it.f; // "it" is what the last change made
+  async function rulesTurn(prompt, { convNote = '', chip = false, away = '', done = () => {}, as = '' } = {}) { // as: 'it' or 'whole', once the person has said which
+    let it = meant(prompt); const r = it && !it.sure && itOrWhole(prompt, S.project, it.f, E.usedBodies()), means = r ? as || r.means : ''; if (means === 'whole') it = null;
+    if (means === 'ask') { say(whichOne(r), h('div', { class: 'chips' }, [['it', r.thing], ['whole', r.whole]].map(([k, name]) => h('button', { class: 'chip', type: 'button', 'data-act': `size-${k}`, onclick: () => rulesTurn(prompt, { convNote, away, done, as: k }) }, name[0].toUpperCase() + name.slice(1))), tagAway(away)), { outcome: 'refused', own: true }); return true; }
+    const how = printAnswer(prompt, S.project, (S.result || {}).bodies); if (how && !chip) { say(how, tagAway(away) || undefined, { outcome: 'answer' }); done(); return true; }
+    const plate = !it && plateAsked(prompt, S.project, S.focus), before = S.focus, back = () => { if (it && S.focus === it.f) S.focus = before; }; if (it) S.focus = it.f; // "it" is what the last change made
     let pointed = S.focus ? plainLabel(S.project, S.focus) : '';
-    if (S.focus) { // typed ops, never a silent redesign
+    if (S.focus && means !== 'whole' && !plate) { // typed ops, never a silent redesign
       S.focusChip = false; const was = S.project, told = (text, ...rest) => { say(text, ...rest); if (away) E.addNote(awayNote(away)); };
       const fr = await runFocusPrompt({ S, commit: E.commit, rebuildDone: E.rebuildDone, say: told, undo: E.undo, blip: E.blip, h, setFocus: (f) => E.focus().set(f), pick: E.startPick, send: (t) => { S.focusChip = true; send(t); }, collapse: () => { const c = $('#pclose'); if (c) c.click(); }, runAnalysis: async (k) => { await E.rebuildDone(); await E.openAnalysis(k, { run: true }); }, landed: (ops) => { back(); made(was, ops); } }, it ? it.text : prompt);
       back(); if (fr) { if (fr === 'applied') done(); return true; }
     }
     if (chip) return false; pointed = S.focus ? plainLabel(S.project, S.focus) : '';
-    const lp = await readByRules(prompt, away);
+    const lp = await readByRules(plate || prompt, away);
     if (convNote) { lp.say = convNote + ' ' + lp.say; lp.lead = convNote; }
     if (!lp.understood) {
       const point = !S.focus && pointedWould(prompt, S.project, E.usedBodies()); // it would be done at a spot or a part, and nothing is pointed at yet
@@ -198,7 +205,7 @@ export function createAsk(E) {
       const depth = [out.res.log.length ? depthText(base, out.res.project) : '', guarded && !bad ? shutNote(base, out.res.project) : ''].filter(Boolean).join(' '), lead = convNote ? convNote + ' ' : '';
       if (bad) say(lead + bad, h('div', { class: 'log' }, log(), undoBtn));
       else if (v.failed) say(lead + '✕ ' + v.text, h('div', { class: 'log' }, log(), undoBtn));
-      else say(lead + (out.plan.explanation || 'Done.') + (depth ? ' ' + depth : '') + (want ? ` Running ${want === 'thermal' ? 'the heat' : want} analysis…` : ''), h('div', { class: 'log' }, log(), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? E.nextStrip() : null), { outcome: out.res.log.length || want ? 'done' : 'answer' });
+      else say(lead + (out.plan.explanation || 'Done.') + (depth ? ' ' + depth : '') + (!out.res.log.length && !want && !ASKS.test(prompt) && !readSentence(prompt).question ? ' Nothing in the design was changed.' : '') + (want ? ` Running ${want === 'thermal' ? 'the heat' : want} analysis…` : ''), h('div', { class: 'log' }, log(), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? E.nextStrip() : null), { outcome: out.res.log.length || want ? 'done' : 'answer' });
       done();
       if (bad || v.failed) return;
       if (guarded) { await E.designGuard({ lead: convNote }); missed(steps, out.plan.ops, out.res.log, out.plan.explanation || '', step, true); } else if (v) { const c = E.card(); if (v.moved) E.addNote(v.moved, null, c ? c.id() : 0); if (v.text) { if (c && c.miss) c.miss(v.text, c.id()); else E.addNote(v.text, null, 0); } }

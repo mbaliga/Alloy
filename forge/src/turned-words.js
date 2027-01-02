@@ -27,7 +27,7 @@ function opposite(word, clause, hole) {
   const w = word.replace(/^(?:corner|edge)$/, 'rounding'), down = (o) => (o === 'lower' && !/\d|\b(?:make|get|keep|be|want|need)\b/.test(clause) ? 'make it lower' : o); if (NOUNS[w]) return down(NOUNS[w]); if (PLAIN.test(w)) return 'plain';
   const o = Object.hasOwn(OTHER, w) ? OTHER[w] : null; if (!o) return null;
   if (/^(?:sharper|rounder)$/.test(o)) return CORNER.test(clause) ? o : `${o} corners`;
-  if (o === 'lower' && (hole || HOLE.test(clause))) return w === 'deep' ? 'shallower' : 'shorter'; // lower is a place for an opening
+  if (o === 'lower' && (hole || HOLE.test(clause))) return w === 'deep' ? 'shallower' : hole === 'step' ? 'lower' : 'shorter'; // lower is a place for an opening
   if (/^(?:rugged|sturdy|tough|robust|strong|stiff|flimsy|weak|fragile)$/.test(w) && !WALL.test(clause)) return `${o} walls`;
   return down(o); // "lower" alone is a move
 }

@@ -3,6 +3,7 @@
 import { compactState } from '../../packages/core/src/compact.js';
 import { isBox, isBoxLid } from './box-words.js';
 import { N, CASE } from './read-words.js';
+import { paramLabel } from '../../packages/core/src/labels.js';
 
 const VERB = "(?:is|are|was|were|'s|came out|comes out|turned out|ended up|looks?|feels?|seems?|got|gets|has become)", SOME = '(?:a (?:bit|little|touch)|slightly|somewhat|much|way|far|really|just|still|always|rather|quite|very)';
 const TOO = new RegExp(`^(.*?)\\s*\\b(?:${VERB}\\s+)?(?:(?:still|just|also|all|way|much|far|a (?:bit|little)|slightly|really|about|around)\\s+)*(?:${N}\\s*mm\\s+)?too\\s+(?:much\\s+)?([a-z]+)\\b(.*)$`), NOT_ENOUGH = new RegExp(`^(.*?)\\s*\\b(?:(?:is|are|was|were|does|do)\\s*(?:not|n'?t)|not|isnt|arent|ain'?t)\\s+(?:(?:quite|really)\\s+)?([a-z]+)\\s+enough\\b(.*)$`);
@@ -22,7 +23,7 @@ function wishFor(who, adj, mm, P) {
   if (/\bvents?\b|\bair ?holes\b/.test(s)) return tight || adj === 'narrow' || adj === 'thin' ? 'bigger vents' : big || adj === 'wide' ? 'smaller vents' : adj === 'few' ? 'more vents' : adj === 'many' ? 'fewer vents' : null;
   if (/\bwalls?\b|^(?:the )?plastic$/.test(s)) return /^(?:thin|weak|flimsy|flexible)$/.test(adj) ? 'thicker walls' : /^(?:thick|strong|heavy)$/.test(adj) ? 'thinner walls' : null;
   if (/\bcorners?\b|\bedges?\b/.test(s)) return /^(?:sharp|square|hard)$/.test(adj) ? 'rounder corners' : /^(?:round|rounded|soft)$/.test(adj) ? 'sharper corners' : null;
-  if (/\b(?:lid|cap|cover)\b/.test(s)) return tight || loose || adj === 'hard' ? { say: lidded ? `How tight the lid sits is the gap round its lip, "lipTol" under Parameters. Make it ${loose ? 'smaller' : 'larger'} by 0.05 mm and print the lid again.` : 'How tight the lid sits is not set in words. For a lid that closes another way, say "snap-fit", "sliding lid" or "two halves with screws".' } : /^(?:thin|thick)$/.test(adj) && lidded ? `make the lid ${adj === 'thin' ? 'thicker' : 'thinner'}` : null;
+  if (/\b(?:lid|cap|cover)\b/.test(s)) return tight || loose || adj === 'hard' ? { say: lidded ? `How tight the lid sits is the gap round its lip, "${paramLabel('lipTol').name}" under Parameters. Make it ${loose ? 'smaller' : 'larger'} by 0.05 mm and print the lid again.` : 'How tight the lid sits is not set in words. For a lid that closes another way, say "snap-fit", "sliding lid" or "two halves with screws".' } : /^(?:thin|thick)$/.test(adj) && lidded ? `make the lid ${adj === 'thin' ? 'thicker' : 'thinner'}` : null;
   if (!WHOLE.test(s)) return OTHER[adj] && !/\b(?:vents?|corners?|edges?|walls?)\b/.test(s) ? { say: `What should change about "${s.replace(/^(?:the|my|this|that|its) /, '')}"? Say it as a wish, like "more room inside" or "2 mm wider".` } : null; // never the word alone: "the snaps are too tight" asks for no tighter case
   if (mm && SIZE[adj]) return `${mm} mm ${SIZE[adj]}`;
   if (tight || loose || big) return e ? tight ? 'more room inside' : loose ? 'less room inside' : 'smaller' : { say: `How much ${tight ? 'bigger' : 'smaller'}? Say a size, like "${tight ? '5 mm wider' : '5 mm narrower'}" or "make it 80 x 50 x 30 mm".` };
@@ -93,7 +94,7 @@ export function inPickedUnit(text, unit) {
   t = t.replace(new RegExp(`(?<![\\w.])${N}${times}${N}(?:${times}${N})?(?!\\s*(?:mm|cm|m|in|inch(?:es)?|ft|feet|foot|"|'|grid|array|holes?|vents?|slots?)(?![a-z]))(?![\\w.]*\\d)(?!${times}\\d)`, 'gi'), (m, a, b, c) => `${[a, b, c].filter(Boolean).map(mm).join(' x ')} mm`);
   t = t.replace(new RegExp(`(?:(\\ban?\\s+)|(?<![\\w.])(?=\\d*\\.\\d))${N}(?=\\s+(?:round\\s+|square\\s+)?(?:holes?|slots?|openings?|windows?|boss(?:es)?|standoffs?|posts?|ribs?|fillets?|chamfers?|radius|letters?|text)\\b(?!\\s+(?:pattern|row|grid)))`, 'gi'), (m, a, n) => `${a || ''}${mm(n)} mm`); // "a 0.5 hole", "0.25 holes"
   t = t.replace(new RegExp(`${B}(?=\\s*(?:${WORDS})\\b)`, 'gi'), (m, n) => `${mm(n)} mm`);
-  t = t.replace(new RegExp(`\\b(length|width|height|depth|walls?|thickness|radius|diameter|clearance|gap|size)(\\s*(?:to|is|of|at|by|=|:)?\\s*(?:at (?:most|least) )?)${B}`, 'gi'), (m, w, j, n) => `${w}${j || ' '}${mm(n)} mm`);
+  t = t.replace(new RegExp(`\\b(length|width|height|depth|walls?|thickness|radius|diameter|clearance|gap|size|corners?|edges?)(\\s*(?:to|is|of|at|by|=|:)?\\s*(?:at (?:most|least) )?)${B}`, 'gi'), (m, w, j, n) => `${w}${j || ' '}${mm(n)} mm`);
   t = t.replace(new RegExp(`\\b(by|to|at (?:most|least)|than|make it|make this)\\s+${B}(?=\\s*(?:$|[,;.]|and\\b))`, 'gi'), (m, w, n) => `${w} ${mm(n)} mm`);
   return t.replace(/\u0001(\d+)\u0002/g, (m, i) => kept[+i]);
 }

@@ -2,7 +2,7 @@
 // closes. A board somebody gave is a real thing: a size said of the box changes the room round it, never the board, its posts or its thickness; "board 80 x 50 mm" changes the board. A board nobody gave only fills the box, so it follows the box, smaller too (`follows` on pcbL and pcbW, model.js wizardProject). What only a case round a board can have (vents, a snap fit, a pattern) is named as not used. Pure functions; local-prompt.js calls planBox before anything else reads the sentence.
 import { applyOps, WIZARD_DEFAULTS } from '../../packages/core/src/model.js';
 import { makeScope, isLinked } from '../../packages/core/src/expr.js';
-import { wizardProblems, roomOps, boxLinkOps, lipWords } from '../../packages/core/src/box-lid.js';
+import { wizardProblems, roomOps, boxLinkOps, lipWords, boardNeeds } from '../../packages/core/src/box-lid.js';
 import { amountIn, changeIn, applyChange, clauseAt, sizesIn, fitRow, limitAlone } from './read-words.js';
 import { readWall, cornerWords, caseTalk, heldText } from './case-words.js';
 import { sizeOwner } from './size-subject.js';
@@ -25,7 +25,7 @@ const boardStep = (P) => P.features.find((f) => f.op === 'ref' && Array.isArray(
 /** The sizes of the box as the wizard asks for them, with its ports read back from their cuts. */
 function sizesOf(P) {
   const sc = makeScope(P.params), v = (n, d = 0) => { try { return sc.ev(n); } catch (_) { return d; } }, w = { floor: v('floorT') };
-  for (const k of ['pcbL', 'pcbW', 'pcbT', 'clr', 'wall', 'lidT', 'cornerR', 'innerH', 'standoffH', 'standoffD', 'screwD', 'holeInset', 'lipH', 'lipTol', 'lipW']) w[k] = v(k);
+  for (const k of ['pcbL', 'pcbW', 'pcbT', 'clr', 'wall', 'lidT', 'cornerR', 'innerH', 'standoffH', 'standoffD', 'screwD', 'holeInset', 'lipH', 'lipTol', 'lipW', 'boardH']) w[k] = v(k);
   const on = (f) => !!f && !f.suppressed, lip = P.features.find((f) => f.name === 'Lid lip'), { base, lid } = partsOf(P) || {}; if (!lid || lip && !on(lip)) w.lipH = 0; w.base = base; w.top = lid ? w.lidT : 0; w.lidded = !!lid;
   w.follows = (P.params.find((p) => p.name === 'pcbL') || {}).follows || ''; w.board = !on(boardStep(P)) ? 'none' : w.follows ? 'follows' : 'given'; if (w.board === 'none') w.follows ||= 'outside';
   w.slab = lid && on(lip) && lip.type === 'box' ? w.lipH : 0; // the lip of an older project is a plate that fills the box
@@ -48,6 +48,8 @@ export const boxRoom = (P) => roomIn(P, boxSizes(P));
 /** "Inside it is 96 × 56 × 26 mm.", and what the lid's lip takes of it. */
 export const insideSay = (P) => { const o = boxRoom(P), { w } = sizesOf(P); return [`Inside it is ${S(o.length)} × ${S(o.width)} × ${S(o.height)} mm.`, w.slab ? '' : lipWords(w)].filter(Boolean).join(' '); };
 const PARAM = { length: 'roomL', width: 'roomW', height: 'innerH' }, BOARD = { length: 'pcbL', width: 'pcbW', height: 'pcbT' };
+/** The most a board itself is thick, in mm: a height above it is the board with its parts on. */
+export const PLATE_MOST = 5;
 const AROUND = { '-y': ['roomW', 'front'], '+y': ['roomW', 'back'], '-x': ['roomL', 'left'], '+x': ['roomL', 'right'] };
 
 const ANOTHER = /^\s*(?:please\s+)?(?:(?:add|place|insert|attach|stack|glue)\s+(?=.*\d)(?!\d[\d.]*\s*mm\s+(?:to|of|on)\b)(?!.*\b(?:room|space|clearance|vents?|to the (?:length|width|height))\b)|(?:make|create|draw|sketch|model|build|extrude|put)\s+.*\b(?:cylinder|sphere|ball|cone|torus|tube|pipe|ring|disc|disk|cube|block|slab|plate|bracket|wedge|pyramid|prism|rod|peg|pillar|knob|hook|handle|rib|boss|gear|spring|star|hexagon|triangle|circle|rectangle|polygon)s?\b)/;
@@ -94,30 +96,35 @@ export function planBox(text, P, said0 = null) {
     const a = amountIn(c.text), r = now.w.cornerR, to = a ? a.mm : c.less ? (r > 1 && /\bsharper\b|\bless\b/.test(c.text) ? r / 2 : 0) : r + 1; t = c.rest; hit = true;
     const lim = a && changeIn(c.text); if (lim && lim.bound && applyChange(lim, r, 0) === r) notes.push(heldText('The corners are', r, lim));
     else if (!to && !r) said.push('the corners are sharp already');
-    else if (Math.abs(to - r) < 0.05 || c.round && to < r) notes.push(`The corners of the box are already rounded, ${S(r)} mm. Say "corner radius ${S(to)} mm" to make them exactly that.`);
+    else if (Math.abs(to - r) < 0.05) notes.push(`The corners of the box are rounded ${S(r)} mm already.`);
     else put({ cornerR: to }, `corners of the box${now.w.lidded ? ' and the lid' : ''} ${to ? `rounded to ${S(to)} mm` : 'sharp'} (was ${S(r)} mm)`, `The corners stay ${S(r)} mm`);
   }
   const inner = insideSizes(t); if (inner) t = ` ${inner.rest} `; // "100 x 60 x 30 mm inside": the walls, the floor and the lid come on top
   // each size belongs to what its own part of the sentence names: "the box 100 mm long and the board 80 mm long", "80 x 60 x 30 mm, black with a white lid"
-  const OTHER = /\b(?:lid|cap|cover|standoffs?|posts?|holes?|port|opening|usb[\w-]*|lip|floor)\b/, about = (q) => { if (new RegExp(`\\b(?:for|around|round|fits?|holds?|takes?)\\s+(?:an?|my|the|this|our)\\s+(?:circuit\\s+)?(?:pcb|board)\\s*(?:that is|which is|that's|of|with|measuring|,)?\\s*$`).test(t.slice(0, q.index)) && !(q.axis === 'height' && q.mm > 5)) return 'board'; if (!/\b(?:pcb|board)\b/.test(t) && sizeOwner(t, q, P, said0)) return ''; const [i, j] = clauseAt(t, q.index, q.index + q.text.length), x = t.slice(i, j); return OTHER.test(x) ? '' : /\b(?:fits?|for|round|around|holds?|takes?)\s+(?:(?:a|an|my|the)\s+)?\d[\d.\s×xbym]*(?:circuit )?(?:pcb|board)\b/.test(x) || /\b(?:pcb|board)\b/.test(x) && !/\b(?:box|case|enclosure|housing)\b/.test(x) ? 'board' : /\b(?:pcb|board)\b/.test(x) ? '' : 'box'; };
+  const OTHER = /\b(?:lid|cap|cover|standoffs?|posts?|holes?|port|opening|usb[\w-]*|lip|floor)\b/, about = (q) => { if (new RegExp(`\\b(?:for|around|round|fits?|holds?|takes?)\\s+(?:an?|my|the|this|our)\\s+(?:circuit\\s+)?(?:pcb|board)\\s*(?:that is|which is|that's|of|with|measuring|,)?\\s*$`).test(t.slice(0, q.index))) return 'board'; if (!/\b(?:pcb|board)\b/.test(t) && sizeOwner(t, q, P, said0)) return ''; const [i, j] = clauseAt(t, q.index, q.index + q.text.length), x = t.slice(i, j); return OTHER.test(x) ? '' : /\b(?:fits?|for|round|around|holds?|takes?)\s+(?:(?:a|an|my|the)\s+)?\d[\d.\s×xbym]*(?:circuit )?(?:pcb|board)\b/.test(x) || /\b(?:pcb|board)\b/.test(x) && !/\b(?:box|case|enclosure|housing)\b/.test(x) ? 'board' : /\b(?:pcb|board)\b/.test(x) ? '' : 'box'; };
   const alone = limitAlone(t); if (alone) { const o = now.out, long = Math.max(o.length, o.width, o.height); hit = true; t = ' '; notes.push(alone.bound === 'most' && long <= alone.mm + 0.005 ? `The box is ${S(long)} mm at its longest, within the ${S(alone.mm)} mm asked, so it stays.` : `Which size should be at ${alone.bound} ${S(alone.mm)} mm? The box is ${S(o.length)} mm long, ${S(o.width)} mm wide and ${S(o.height)} mm high. Say it like "at ${alone.bound} ${S(alone.mm)} mm long".`); }
-  const read = sizesIn(t).map((q) => ({ ...q, about: about(q) })).map((q) => (inner && q.about === 'box' && q.how === 'set' ? { ...q, mm: q.mm + (q.axis === 'height' ? sizesOf(Q).w.floor + sizesOf(Q).w.top + now.w.slab : 2 * sizesOf(Q).w.wall) } : q)); for (let i = 1; i < read.length; i++) { const a = read[i - 1], b = read[i]; if (a.about === 'board' && !(b.axis === 'height' && b.mm > 5) && /^\s*(?:,|and|by|x|×|&)*\s*(?:and\s*)?$/.test(t.slice(a.index + a.text.length, b.index))) b.about = 'board'; } // "for this board that is 90 mm long, 50 mm wide"
+  const read = sizesIn(t).map((q) => ({ ...q, about: about(q) })).map((q) => (inner && q.about === 'box' && q.how === 'set' ? { ...q, mm: q.mm + (q.axis === 'height' ? sizesOf(Q).w.floor + sizesOf(Q).w.top + now.w.slab : 2 * sizesOf(Q).w.wall) } : q)); for (let i = 1; i < read.length; i++) { const a = read[i - 1], b = read[i]; if (a.about === 'board' && /^\s*(?:,|and|by|x|×|&)*\s*(?:and\s*)?$/.test(t.slice(a.index + a.text.length, b.index))) b.about = 'board'; } // "for this board that is 90 mm long, 50 mm wide"
   const sizes = read.every((q) => q.about === 'box') ? fitRow(read, now.out) : read, ofBoard = sizes.filter((q) => q.about === 'board'), list = sizes.filter((q) => q.about === 'box');
   if (ofBoard.length) {
-    const b = sizesOf(Q).w, first = b.board !== 'given', fit = /\bfits?\b/.test(t), o = sizesOf(Q).out, set = {}; for (const q of ofBoard) { t = t.replace(q.text, ' '); const k = BOARD[q.axis]; set[k] = applyChange(q, set[k] ?? b[k], 0); }
-    t = t.replace(/\b(?:room|fits?|round|around|holds?|takes?)\s+(?=(?:for\s+)?(?:(?:a|an|my|the)\s+)?(?:circuit\s+)?(?:pcb|board)\b)|\broom(?=\s+for\b)|\b(?:circuit )?(?:pcb|board)\b/g, ' '); const say = (x) => `${S(x.pcbL)} × ${S(x.pcbW)} × ${S(x.pcbT)} mm`;
+    const b = sizesOf(Q).w, first = b.board !== 'given', fit = /\bfits?\b/.test(t), o = sizesOf(Q).out, set = {}; for (const q of ofBoard) { t = t.replace(q.text, ' '); const k = q.axis === 'height' && q.mm > PLATE_MOST ? 'boardH' : BOARD[q.axis]; set[k] = applyChange(q, set[k] ?? (b[k] || b.pcbT), 0); }
+    t = t.replace(/\b(?:room|fits?|round|around|holds?|takes?)\s+(?=(?:for\s+)?(?:(?:a|an|my|the)\s+)?(?:circuit\s+)?(?:pcb|board)\b)|\broom(?=\s+for\b)|\b(?:circuit )?(?:pcb|board)\b/g, ' '); const say = (x) => `${S(x.pcbL)} × ${S(x.pcbW)} × ${S(Math.max(x.pcbT, x.boardH))} mm`;
     const room = {}, on = first ? [boardStep(Q), ...Q.features.filter((f) => f.type === 'standoff' && f.body === now.w.base)].filter((f) => f && f.suppressed).map((f) => ({ op: 'update_feature', id: f.id, set: { suppressed: false } })) : [];
     if (first) { // the first word of a board: it stands on posts, and the box that was stated stays where the board fits in it
-      for (const k of ['pcbL', 'pcbW']) set[k] ??= b[k]; if (!(b.standoffH > 0)) set.standoffH = WIZARD_DEFAULTS.standoffH; const l = b.pcbL + b.roomL - set.pcbL, r = b.pcbW + b.roomW - set.pcbW; if (!fit && l >= -1e-6 && r >= -1e-6) Object.assign(room, { roomL: l, roomW: r });
+      for (const k of ['pcbL', 'pcbW']) set[k] ??= b[k]; if (!(b.standoffH > 0)) set.standoffH = WIZARD_DEFAULTS.standoffH; if (b.boardH) set.boardH ??= set.pcbT ?? b.pcbT; const l = b.pcbL + b.roomL - set.pcbL, r = b.pcbW + b.roomW - set.pcbW; if (!fit && l >= -1e-6 && r >= -1e-6) Object.assign(room, { roomL: l, roomW: r });
       set.holeInset = Math.min(WIZARD_DEFAULTS.holeInset, Math.round((Math.min(set.pcbL, set.pcbW) / 2 - 0.5) * 100) / 100);
     }
-    if (put({ ...set, ...room }, `the board is ${say({ ...b, ...set })}${first ? '' : ` (was ${say(b)})`}`, first ? 'No board was put in' : `The board stays ${say(b)}`, { ops: on })) { const n = sizesOf(Q).out; said.push(size3(n) === size3(o) ? `the box stays ${size3(o)} outside` : `the box follows: ${size3(n)} outside`); }
+    const ref = boardStep(Q); if (set.boardH && ref && ref.size[2] !== 'boardH') on.push({ op: 'update_feature', id: ref.id, set: { size: [ref.size[0], ref.size[1], 'boardH'] } });
+    const need = boardNeeds({ ...b, ...set }); if (b.innerH < need - 1e-6) set.innerH = Math.round(need * 100) / 100; // a board too high for the box makes the box follow, as a longer one does
+    if (!first && Object.keys(set).every((k) => Math.abs(set[k] - b[k]) < 0.005)) { hit = true; said.push(`the board is ${say(b)} already`); }
+    else if (put({ ...set, ...room }, `the board is ${say({ ...b, ...set })}${first ? '' : ` (was ${say(b)})`}`, first ? 'No board was put in' : `The board stays ${say(b)}`, { ops: on })) { const n = sizesOf(Q).out; said.push(size3(n) === size3(o) ? `the box stays ${size3(o)} outside` : `the box follows: ${size3(n)} outside`); }
   }
   if (list.length) {
     const o = sizesOf(Q).out, free = sizesOf(Q).w.board !== 'given', set = {}, to = {}, held = []; for (const q of list) { t = t.replace(q.text, ' ').replace(/\b(?:outside|overall|in total)\b/, ' '); const cur = to[q.axis] ?? o[q.axis], v = applyChange(q, cur, 0); if (q.bound && v === cur) { held.push(`${S(cur)} mm ${{ length: 'long', width: 'wide', height: 'high' }[q.axis]}, ${q.bound === 'most' ? 'within' : 'at least'} the ${S(q.mm)} mm asked`); continue; } to[q.axis] = v; const k = free && q.axis !== 'height' ? BOARD[q.axis] : PARAM[q.axis]; set[k] = Math.round((+sizesOf(Q).w[k] + v - o[q.axis]) * 1000) / 1000; }
     const say = size3, was = sizesOf(Q).w, roomy = set.roomL !== undefined || set.roomW !== undefined;
+    const proud = to.height != null && Q.features.find((f) => f.type === 'text' && f.mode === 'emboss' && !f.suppressed && f.body === boxBodies(Q)[1] && f.face === '+z'); if (proud) notes.push(`The raised letters stand ${S(makeScope(Q.params).ev(proud.depth))} mm above that.`);
     if (held.length) { hit = true; notes.push(`The box is ${held.join('; ')}, so ${held.length > 1 ? 'those stay' : 'that stays'}.`); }
-    if (Object.keys(set).length && put(set, `the box is ${inner ? `${say(roomIn(Q, { ...o, ...to }))} inside, ` : ''}${say({ ...o, ...to })} ${outsideWords(Q)} (was ${say(o)})${roomy ? `; the board stays ${S(was.pcbL)} × ${S(was.pcbW)} mm` : ''}`, `The box stays ${say(o)}`, free ? { follows: inner ? 'inside' : 'outside' } : {}) && roomy) {
+    const same = !inner && Object.keys(to).length && Object.keys(to).every((k) => Math.abs(to[k] - o[k]) < 0.005); if (same) { hit = true; if (!held.length) said.push(`the box is ${say(o)} already`); }
+    else if (Object.keys(set).length && put(set, `the box is ${inner ? `${say(roomIn(Q, { ...o, ...to }))} inside, ` : ''}${say({ ...o, ...to })} ${outsideWords(Q)} (was ${say(o)})${roomy ? `; the board stays ${S(was.pcbL)} × ${S(was.pcbW)} mm` : ''}`, `The box stays ${say(o)}`, free ? { follows: inner ? 'inside' : 'outside' } : {}) && roomy) {
       const n = sizesOf(Q).w, far = n.ports.filter((q) => n[AROUND[q.side][0]] > was[AROUND[q.side][0]] + 0.005).map((q) => `${q.name} at the ${AROUND[q.side][1]}: the board is now ${S(n.clr + n[AROUND[q.side][0]] / 2)} mm from that wall`);
       if (far.length) notes.push(`${far.join('; ')}.`);
     }

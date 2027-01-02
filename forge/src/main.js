@@ -1099,7 +1099,7 @@ async function offerAside() {
   const file = `${fileName(p.name)}.alloy.json`;
   const pick = await sheet({ h, title: 'Project set aside', body: [h('p', { class: 'note' }, `Forge closed twice while opening "${p.name}". It is still on this device.`)], acts: [{ label: 'Later', ghost: true }, { label: 'Save file', ghost: true, act: 'aside-file', value: 'file' }, { label: 'Try again', act: 'aside-open', value: 'open' }] });
   if (pick === 'file' && await download(new Blob([text], { type: 'application/json' }), file)) await keep.dropAside();
-  if (pick === 'open' && (!hasWork(S.project) || await confirmReplace('Open the project set aside'))) { startGuard.begin(); const np = openUnits(migrate(p)); forget(S, askFocus); commit(np); await rebuildDone(); await keep.dropAside(); }
+  if (pick === 'open' && (!hasWork(S.project) || await confirmReplace('Open the project set aside'))) { startGuard.begin(); const np = openUnits(migrate(p)); forget(S, askFocus); commit(np); await rebuildDone(); await saveChanged(); if (await work.holds(S.project)) await keep.dropAside(); }
 }
 
 // ───────────────────────── dialogs ─────────────────────────
@@ -1129,11 +1129,11 @@ async function offerUnread() {
   if (pick === 'retry') location.reload();
 }
 const putAway = (P) => keep.shelf.put({ name: P.name || 'Untitled', info: projectSummaryLine(P).replace(/^Project ".*": /s, '') }, JSON.stringify(P));
-/** Opens a project from the shelf; the one open now goes there in its place, so nothing is asked. */
+/** Opens a project from the shelf; the one open now goes there in its place, so nothing is asked. True when it may leave the shelf: it is saved as the open project. */
 async function openShelved(text) {
   let p; try { p = readProject(text); } catch (e) { say(e.message); return false; }
   if (hasWork(S.project) && !await putAway(S.project) && !await confirmDialog({ title: 'No room to keep it', kind: 'lose', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' })) return false;
-  forget(S, askFocus); S.start = false; commit(openUnits(p)); await rebuildDone(); await work.flush(); return work.whole;
+  forget(S, askFocus); S.start = false; commit(openUnits(p)); await rebuildDone(); await saveChanged(); return work.holds(S.project);
 }
 const projects = mountProjects({ h, shelf: keep.shelf, ask: confirmDialog, open: openShelved, say: (t) => say(t), blip: (f) => blip(f) });
 // New project: the empty start (the card). A project with content asks first (Undo brings it back); an empty one just shows the card.
@@ -1544,7 +1544,8 @@ async function designGuard({ before, lead = '' } = {}) {
       if (ws && asm && replyCard) { // one-tap levers on the reply: tighter, smooth, roomier (each is a design_enclosure op: undoable, checked again)
         const org = st.style === 'organic';
         const go = (ops, say2) => () => runLocalPlan({ ops, run: null, understood: true, say: say2 }, { before: S.lastCm3 });
-        replyCard.addChip('Roomier', st.step > 0 ? 'One step looser' : '3 mm around the parts', go(st.step > 0 ? [{ op: 'design_enclosure', asset: asm, step: -1 }] : [{ op: 'design_enclosure', asset: asm, clearance: 3 }], st.step > 0 ? 'Roomier: one step looser.' : 'Roomier: 3 mm around the parts.'), { 'data-act': 'roomier' }, rid, true);
+        const wide = st.clearance < 3 ? 3 : Math.min(10, +(st.clearance + 1).toFixed(2)), around = `${wide} mm around the parts`; // never less than there is
+        replyCard.addChip('Roomier', st.step > 0 ? 'One step looser' : around, go([{ op: 'design_enclosure', asset: asm, ...(st.step > 0 ? { step: -1 } : { clearance: wide }) }], st.step > 0 ? 'Roomier: one step looser.' : `Roomier: ${around}.`), { 'data-act': 'roomier' }, rid, true);
         replyCard.addChip(org ? 'Boxy' : 'Organic', org ? 'A straight body again' : 'A smooth body that follows the parts', go([{ op: 'design_enclosure', asset: asm, style: org ? 'monolith' : 'organic' }], org ? 'A straight body.' : 'An organic body: smooth outside, following the parts.'), { 'data-act': 'organic' }, rid, true);
         if (!st.two || st.step < st.top || st.sized) replyCard.addChip('Slimmer', st.two ? 'A tighter fit: 0.2 mm around the parts' : 'One step tighter: 1.2 mm walls, 0.2 mm around the parts, margins from the parts', go([{ op: 'design_enclosure', asset: asm, step: 1 }], 'Slimmer: one step tighter.'), { 'data-act': 'slimmer' }, rid, true);
         // Sticks-out tips an Inside part keeps below the surface (round 19 Q9): one tap sets the parts that hold the face out to Sticks out and designs again

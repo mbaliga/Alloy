@@ -148,6 +148,7 @@ export function explainModelError(cfg, e, timedOut = false, seconds = (e && e.se
   if (e && e.cut) return `${Who} ran out of room before it finished its answer. Ask for less at once.`;
   if (/did not return valid JSON/.test(m)) return `${Who} gave an answer that could not be read. Send it again, or say it in fewer words.`;
   if (/invalid x-api-key|authentication|unauthor|incorrect api key|invalid api key|invalid.*key|access code|\b401\b|\b403\b/i.test(m) || (e && (e.status === 401 || e.status === 403))) return `${Who} refused the ${cfg.provider === 'alloy' ? 'access code' : 'key'}: check it and try again. (${m})`;
+  if (e && (e.status === 404 || e.status === 400) && /\bmodel\b/i.test(m) && /^model:|not[ _]found|does not exist|no such|unknown|invalid model|not a valid model/i.test(m)) return `${Who} has no model called "${cfg.model}". Choose another in Settings.`;
   if (e && e.status === 429) return `${Who} is busy, or your plan's limit is reached. Try again in a minute. (${m})`;
   if (e && e.status >= 500) return `${Who} is having trouble. Try again in a minute. (${m})`;
   return `${Who} said: ${m || 'an error'}`;

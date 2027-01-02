@@ -8,7 +8,7 @@ export function shelfLine(e, now = Date.now(), locale) {
   return [e.info, size, today ? d.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })].filter(Boolean).join(', ');
 }
 
-/** env: { h, shelf, ask (src/confirm.js), open(project text) -> true when it is open now, say, blip }. Returns { show(), count() }. */
+/** env: { h, shelf, ask (src/confirm.js), open(project text) -> true when it is open and saved as the open project, so that the shelf can let go of it, say, blip }. Returns { show(), count() }. */
 export function mountProjects({ h, shelf, ask, open, say, blip = () => {} }) {
   async function show() {
     document.querySelector('#projdlg')?.remove();

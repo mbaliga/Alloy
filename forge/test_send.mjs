@@ -107,3 +107,11 @@ test('the page gives every part that sending needs, and no chip writes over the 
   for (const k of new Set([...a.matchAll(/\bE\.(\w+)/g)].map((x) => x[1]))) if (!['frame', 'askModel'].includes(k)) assert.match(given, new RegExp(`\\b${k}\\b`), k);
   assert.equal(m.match(/\$\('#ask'\)\.value = /g).length, 1, 'only the test hook fills the box');
 });
+
+test('a model that says a thing is done and changes nothing: the reply says the design is as it was; a size the case does not take is refused, not dropped', async () => {
+  const model = (...plans) => () => ({ ok: true, status: 200, json: async () => ({ stop_reason: 'end_turn', content: [{ text: JSON.stringify(plans.length > 1 ? plans.shift() : plans[0]) }] }) });
+  const P = applyOps(starterProject(), [{ op: 'design_enclosure' }], { actor: 'user' }).project, made = await (async () => { const p = page(P, { cfg: KEY, net: model({ explanation: 'I made the walls 3 mm.', ops: [] }) }); await p.E.rebuildDone(); await p.type('sort out the walls for me, would you'); return p; })();
+  assert.match(made.last().t, /I made the walls 3 mm\. Nothing in the design was changed\./); assert.equal(made.S.undo.length, 0);
+  const asked = page(P, { cfg: KEY, net: model({ explanation: 'The walls are 1.6 mm.', ops: [] }) }); await asked.E.rebuildDone(); await asked.type('what do the walls measure, and is that usual?'); assert.doesNotMatch(asked.last().t, /Nothing in the design/, 'an answer to a question stays as it is');
+  assert.throws(() => applyOps(P, [{ op: 'design_enclosure', length: 5000 }], { actor: 'ai' }), /design_enclosure has no field "length"/); assert.doesNotThrow(() => applyOps(P, [{ op: 'design_enclosure', wall: 2 }], { actor: 'ai' }));
+});

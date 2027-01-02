@@ -58,7 +58,7 @@ function ceilingAt(s, v, inset) { for (let y = s.yt; y > s.yb; y -= 0.02) if (in
 export function snapPlan(pcb, enc, st, ref) {
   const sp = enc.snap || {}, w = enc.wall, notes = [];
   const board = boardOf(pcb);
-  if (!board) throw new Error('snap-fit: the pcb has no board (a component with role "board"); tag the board first');
+  if (!board) throw new Error('the two halves are made round the board, and there is none among the parts. Undo to bring it back, or say "one-piece case"');
   const bb = board.box, yp = bb[3];
   const limit = Number.isFinite(sp.limit) && sp.limit > 0 ? sp.limit : null;
   const t = Number.isFinite(sp.t) ? sp.t : SNAP.t, y = Number.isFinite(sp.undercut) ? sp.undercut : SNAP.undercut, u = y + SNAP.c;
