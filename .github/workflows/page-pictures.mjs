@@ -128,6 +128,7 @@ const BUILD = {
   home: 'light', page: '', keep: (theme) => ({ 'ab.cfg': JSON.stringify({ theme, sound: false }) }), walks: [
     { open: buildReady, scenes: [{ name: 'start', both: true, tablet: true, go: (t) => t.shown('#start') }] },
     { open: buildReady, scenes: [{ name: 'draw-room', go: (t) => t.press('#start button:has-text("Draw a room")') }] },
+    { open: buildWith('house'), scenes: [{ name: 'lists-plot', both: true, go: async (t) => { await t.look(() => window.__build.commit([{ op: 'set_plot', pts: [[-3000, -3000], [13000, -3000], [13000, 11000], [-3000, 11000]], setbacks: [3000, 2000, 1500, 2000], height: 7000, coverage: 0.5, far: 1.5 }])); await t.press('[data-p=list]'); await t.shown('#p-list .i[aria-label="About the plot"]'); await t.look(() => document.querySelector('#p-list .i[aria-label="About the plot"]').scrollIntoView({ block: 'start' })); } }] },
     { open: buildWith('slope'), scenes: [{ name: 'ground', both: true, go: async (t) => { await t.until(() => window.__build.relief.state.ready); await t.press('[data-g=shade]'); await t.until(() => window.__build.relief.state.shade); } }, { name: 'ground-card', on: 'phone', go: async (t) => { await t.press('#gmore'); await t.shown('#gcard'); } }] },
     ...[
       { name: 'house', both: true, tablet: true, go: () => {} }, { name: 'plan', both: true, go: buildPlan },
@@ -178,6 +179,13 @@ const planStreet = async (t) => {
   const at = await t.look(() => { const P = window.__plan, r = P.D.view.source.find((q) => q.name === 'Station Road'), i = Math.floor(r.pts.length / 2) - 1, a = r.pts[i], b = r.pts[i + 1], q = P.map.toScreen([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); return document.elementFromPoint(...q)?.closest('#map') ? q : null; });
   if (at) await t.tapAt(at); else await t.look(() => { const P = window.__plan, r = P.D.view.source.find((q) => q.name === 'Station Road'); P.map.on.select({ kind: 'street', ids: [r.id], name: r.name }); }); await t.until(() => window.__plan.S.sel?.kind === 'street', null, 5000); await t.shown('#side');
 };
+/** A small town on a divided road, dropped on the page as a file; then the card of that road, both its sides. */
+const planDivided = async (t) => {
+  let id = 0; const el = [], N = (x, y) => { el.push({ type: 'node', id: ++id, lat: 12.935 + y / 110600, lon: 77.62 + x / 108500 }); return id; }, W = (nodes, tags) => el.push({ type: 'way', id: ++id, nodes, tags }), X = [-600, -200, 200, 600], A = X.map((x) => N(x, 8)), B = X.map((x) => N(x, -8)), T = { highway: 'primary', name: 'Ring Road', oneway: 'yes', lanes: '3' };
+  W(A, T); W([...B].reverse(), T); for (const i of [1, 2]) W([N(X[i], 400), A[i], B[i], N(X[i], -400)], { highway: 'residential', name: `Cross ${i}` }); for (let x = -580; x < 580; x += 30) for (const y of [18, -30]) { if (Math.abs(Math.abs(x + 10) - 200) < 30) continue; const q = [[x, y], [x + 20, y], [x + 20, y + 12], [x, y + 12]].map((p) => N(...p)); W([...q, q[0]], { building: 'yes' }); }
+  await t.look((text) => { const d = new window.DataTransfer(); d.items.add(new window.File([text], 'ring.json')); document.dispatchEvent(new window.DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); }, JSON.stringify({ elements: el })); await t.until(() => window.__plan.S.project.name === 'ring', null, 15000);
+  await t.look(() => { const P = window.__plan, r = P.D.view.source.find((q) => q.name === 'Ring Road'); P.S.scope = 'all'; P.map.on.select({ kind: 'street', ids: [r.id], name: r.name }); }); await t.shown('#side [data-act=scope]');
+};
 const planTab = (id) => async (t) => { await t.look((k) => { const P = window.__plan; P.S.sideOpen = true; P.S.tab = k; P.go('map'); }, id); await t.shown(`#st [data-id=${id}]`); };
 const planCompared = async (t, name) => { await planClosed(t, name); await t.look(() => { const P = window.__plan; P.S.runs = 3; P.S.minutes = 5; P.go('compare'); }); await t.press('[data-act=runcmp]'); await t.until(() => Object.keys(window.__plan.S.table || {}).length > 1, null, 150000); await t.shown('#cmp .moved'); };
 const planGround = async (t) => { await t.press('[data-act=contours]'); await t.press('[data-act=heights]'); await t.until(() => window.__plan.ground.state.sets.length > 0 && window.__plan.ground.state.shade); };
@@ -196,6 +204,7 @@ const PLAN = {
     ...[
       { name: 'drivers', both: true, tablet: true, go: (t) => t.until(() => window.__plan.sim.n > 30, null, 60000) },
       { name: 'street', both: true, go: planStreet },
+      { name: 'divided', go: planDivided },
       { name: 'junction', both: true, go: async (t) => { await planJunction(t); await t.shown('#side'); } },
       { name: 'count', go: async (t) => { await planJunction(t); await t.press('[data-act=count]'); await t.shown('#count'); } },
       { name: 'draw-plot', go: async (t) => { await t.press('[data-act=tool][data-id=plot]'); const w = t.p.viewportSize(); for (const [x, y] of [[0.32, 0.36], [0.56, 0.36], [0.57, 0.45], [0.31, 0.46]]) { await t.tapAt([w.width * x, w.height * y]); await t.rest(400); } } },
