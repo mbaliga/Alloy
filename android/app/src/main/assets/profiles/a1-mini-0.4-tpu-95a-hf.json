@@ -221,6 +221,16 @@
     "full_fan_speed_layer": "0",
     "bridge_fan_speed": "100",
     "slowdown_below_layer_time": "8",
-    "min_print_speed": "10"
+    "min_print_speed": "10",
+    "cool_plate_temp": "30",
+    "cool_plate_temp_initial_layer": "30",
+    "eng_plate_temp": "30",
+    "eng_plate_temp_initial_layer": "30",
+    "hot_plate_temp": "30",
+    "hot_plate_temp_initial_layer": "30",
+    "textured_plate_temp": "30",
+    "textured_plate_temp_initial_layer": "30",
+    "supertack_plate_temp": "0",
+    "supertack_plate_temp_initial_layer": "0"
   }
 }

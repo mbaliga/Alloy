@@ -140,7 +140,15 @@ public final class AppHelpersCheck {
         history.resetDocument(0, starter, "Opened");
         history.append(0, new PlateStore.Plate(0, "Plate 1", starter.uris, starter.names, 2f, 0f, 0f, 0f, -1, new ArrayList<>(), false), "Scaled");
         require(PreviousProject.isWork(starter, history), "a changed starter model is");
-        require(!PreviousProject.isWork(PlateStore.Plate.empty(0), history), "an empty plate is not");
+        require(!PreviousProject.isWork(PlateStore.Plate.empty(1), history), "an empty plate is not");
+        history.append(0, PlateStore.Plate.empty(0), "Cleared");
+        require(PreviousProject.isWork(PlateStore.Plate.empty(0), history), "a plate that was cleared has its steps to lose");
+        history.resetDocument(0, starter, "Opened");
+        history.append(0, PlateStore.Plate.empty(0), "Cleared");
+        require(!PreviousProject.isWork(PlateStore.Plate.empty(0), history), "but not where it only held the starter model");
+        // The same plate in another place of the project.
+        PlateStore.Plate moved = new PlateStore.Plate(0, "Plate 1  ·  box.stl", plate.uris, plate.names, 2f, 0f, 0f, 0f, -1, new ArrayList<>(), false).at(2);
+        require(moved.index == 2 && moved.name.equals("Plate 3  ·  box.stl") && moved.scale == 2f, moved.name);
     }
 
     static void batchReviewNamesThePlates() throws Exception {

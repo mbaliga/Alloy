@@ -371,6 +371,13 @@ public final class PlateStore {
                     geometryRepairEnabled, width);
         }
 
+        /** This plate in another place of the project. */
+        Plate at(int place) {
+            String own = "Plate " + (index + 1), there = "Plate " + (place + 1);
+            return new Plate(place, name.equals(own) || name.startsWith(own + " ") ? there + name.substring(own.length()) : name, uris, names, scale, rotationDegrees,
+                    tiltXDegrees, tiltYDegrees, selectedPart, partTransforms, geometryRepairEnabled, packingWidth);
+        }
+
         /** This plate, with the new addresses of files that were moved. */
         Plate readdressed(java.util.Map<String, Uri> moved) {
             ArrayList<Uri> now = new ArrayList<>();

@@ -2204,14 +2204,22 @@ public final class MeshModel {
                     || weldedVertices > 0 || flippedTriangles > 0 || filledPlanarHoles > 0;
         }
 
+        /** Whether something was wrong. Most files, every STL among them, store a corner once for each triangle that meets there: joining those alone repairs nothing. */
+        boolean repaired(GeometryReport before, GeometryReport after) {
+            return removedDegenerateTriangles > 0 || removedDuplicateTriangles > 0 || flippedTriangles > 0 || filledPlanarHoles > 0
+                    || before.hasFaults() && (after.boundaryEdges != before.boundaryEdges || after.nonManifoldEdges != before.nonManifoldEdges);
+        }
+
+        static final String NOTHING = "Nothing to repair";
+
         public String summary() {
-            if (!changed()) return "Nothing to repair";
+            if (!changed()) return NOTHING;
             ArrayList<String> changes = new ArrayList<>();
             if (removedDegenerateTriangles > 0) changes.add(counted(removedDegenerateTriangles, "empty triangle") + " removed");
             if (removedDuplicateTriangles > 0) changes.add(counted(removedDuplicateTriangles, "double triangle") + " removed");
-            if (weldedVertices > 0) changes.add(counted(weldedVertices, "loose corner") + " joined");
             if (flippedTriangles > 0) changes.add(counted(flippedTriangles, "triangle") + " turned the right way");
             if (filledPlanarHoles > 0) changes.add(counted(filledPlanarHoles, "hole") + " closed");
+            if (changes.isEmpty()) changes.add(counted(weldedVertices, "loose corner") + " joined");
             return "Repaired: " + join(changes, ", ");
         }
 

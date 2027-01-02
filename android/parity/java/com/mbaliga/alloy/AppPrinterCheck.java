@@ -643,6 +643,10 @@ public final class AppPrinterCheck {
     /** Run with the pilot's build flag on. */
     static void thePilotBuildSendsItsOwnPackageAndNoOther() throws Exception {
         require(A1MiniNoSupportPilot.enabled(), "this is not a pilot build");
+        Slicer.Config start = new Slicer.Config();
+        ProfileCatalog.Profile pla = AppRecipeCheck.bundled("a1-mini-0.4-pla-basic.json");
+        pla.startIn(start);
+        require(start.nativeSettings.equals(pla.nativeSettings) && start.bedTemperature == pla.bedTemperature, "a pilot prints its recipe to the letter");
         String own = uploaded(packed(false, config -> { }));
         require(own.equals("UPLOADED"), "the pilot's own package: " + own);
         java.util.LinkedHashMap<String, PrinterTransport.Artifact> others = new java.util.LinkedHashMap<>();

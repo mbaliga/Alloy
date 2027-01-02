@@ -23,10 +23,10 @@ final class PlateHeat {
         edit.apply();
     }
 
-    /** Adds what was entered earlier, where the settings have nothing of their own. */
-    void addTo(String profileId, Map<String, String> settings) {
+    /** Adds what the profile has for its plates and what was entered earlier, where the settings have nothing of their own. */
+    void addTo(ProfileCatalog.Profile profile, Map<String, String> settings) {
         for (String plate : PLATES) for (String key : new String[]{plate, plate + "_initial_layer"}) {
-            String value = kept.getString(profileId + " " + key, null);
+            String value = profile.nativeSettings.getOrDefault(key, kept.getString(profile.id + " " + key, null));
             if (value != null) settings.putIfAbsent(key, value);
         }
     }

@@ -22,11 +22,13 @@ final class RecipeChange {
     RecipeChange(ProfileCatalog.Profile before, Slicer.Config now, ProfileCatalog.Profile after, PlateHeat heat) {
         profile = after;
         after.applyTo(config);
-        LinkedHashSet<String> gone = new LinkedHashSet<>();
         left = new ArrayList<>();
-        if (before == null) return;
-        Slicer.Config was = new Slicer.Config();
-        before.applyTo(was);
+        if (before == null) {
+            BuildPlate.use(config, BuildPlate.startsOn(after));
+            return;
+        }
+        String on = now.nativeSettings.get("curr_bed_type");
+        Slicer.Config was = start(before, on);
         float least = LayerHeights.least(config), most = LayerHeights.most(config);
         if (other(now.layerHeight, was.layerHeight)) config.layerHeight = Math.max(least, Math.min(most, now.layerHeight));
         if (other(now.firstLayerHeight, was.firstLayerHeight)) config.firstLayerHeight = Math.max(least, Math.min(most, now.firstLayerHeight));
@@ -36,35 +38,62 @@ final class RecipeChange {
         if (now.bottomLayers != was.bottomLayers) config.bottomLayers = now.bottomLayers;
         if (now.supports != was.supports) config.supports = now.supports;
         if (other(now.supportAngle(), was.supportAngle())) config.supportThresholdDegrees = now.supportThresholdDegrees;
-        if (other(now.nozzleTemperature, was.nozzleTemperature) || other(now.firstLayerNozzleTemperature, was.firstLayerNozzleTemperature)) gone.add("nozzle temperature");
-        boolean sameBed = !other(now.bedTemperature, was.bedTemperature) && !other(now.firstLayerBedTemperature, was.firstLayerBedTemperature);
+        for (Map.Entry<String, String> setting : now.nativeSettings.entrySet())
+            if (BUILD.contains(setting.getKey()) && !setting.getValue().equals(was.nativeSettings.get(setting.getKey()))) config.nativeSettings.put(setting.getKey(), setting.getValue());
+        if (heat != null) heat.addTo(after, config.nativeSettings);
+        // Nobody chose a plate so far, and another printer comes with another one.
+        BuildPlate.use(config, on == null && !after.printerId.equals(before.printerId) ? BuildPlate.startsOn(after) : on);
         // What was entered for a plate the old recipe knew nothing about is kept for that material.
-        String on = now.nativeSettings.get("curr_bed_type");
-        boolean kept = heat != null && on != null && !BuildPlate.key(on, false).startsWith("hot") && Float.isNaN(BuildPlate.own(was.nativeSettings, on, false));
-        if (!sameBed && !kept) gone.add("plate temperature");
-        if (other(now.travelSpeed, was.travelSpeed) || other(now.outerWallSpeed, was.outerWallSpeed) || other(now.innerWallSpeed, was.innerWallSpeed)
-                || other(now.infillSpeed, was.infillSpeed) || other(now.initialLayerSpeed, was.initialLayerSpeed)) gone.add("speeds");
-        if (other(now.extrusionMultiplier, was.extrusionMultiplier) || other(now.maxVolumetricSpeed, was.maxVolumetricSpeed)) gone.add("flow");
-        if (other(now.fanMinPercent, was.fanMinPercent) || other(now.fanMaxPercent, was.fanMaxPercent)) gone.add("fan");
-        for (Map.Entry<String, String> setting : now.nativeSettings.entrySet()) {
-            String key = setting.getKey();
-            if (setting.getValue().equals(was.nativeSettings.get(key)) || key.contains("_plate_temp")) continue;
-            if (key.equals("curr_bed_type")) continue;
-            if (BUILD.contains(key)) config.nativeSettings.put(key, setting.getValue());
-            else gone.add(key.contains("speed") || key.contains("acceleration") ? "speeds" : "other settings");
-        }
-        if (heat != null) heat.addTo(after.id, config.nativeSettings);
-        String plate = config.nativeSettings.get("curr_bed_type");
-        if (on != null && !on.equals(plate)) {
-            BuildPlate.change(config.nativeSettings, plate == null ? BuildPlate.DEFAULT : plate, config.bedTemperature, config.firstLayerBedTemperature, on);
-            config.nativeSettings.put("curr_bed_type", plate = on);
-        }
-        if (plate != null) {
-            config.bedTemperature = BuildPlate.temperature(config.nativeSettings, plate, false, config.bedTemperature);
-            config.firstLayerBedTemperature = BuildPlate.temperature(config.nativeSettings, plate, true, config.firstLayerBedTemperature);
-        }
-        left.addAll(gone);
+        boolean kept = heat != null && on != null && !BuildPlate.key(on, false).startsWith("hot") && Float.isNaN(BuildPlate.own(before.nativeSettings, on, false));
+        left.addAll(gone(was, now, config));
+        if (kept) left.remove(PLATE_HEAT);
     }
+
+    private static final String PLATE_HEAT = "plate temperature";
+
+    /** The recipe a profile gives on a plate before anybody changes it. */
+    private static Slicer.Config start(ProfileCatalog.Profile profile, String plate) {
+        Slicer.Config config = new Slicer.Config();
+        profile.applyTo(config);
+        BuildPlate.use(config, plate);
+        return config;
+    }
+
+    /** What somebody had set in a recipe that the next one does not have, in words.
+     *  @param before the profile the recipe was made from, or null where nobody knows it */
+    static List<String> gone(ProfileCatalog.Profile before, Slicer.Config now, Slicer.Config next) {
+        if (before == null) return new ArrayList<>();
+        List<String> gone = gone(start(before, now.nativeSettings.get("curr_bed_type")), now, next);
+        String on = BuildPlate.key(now.nativeSettings.get("curr_bed_type"), false), first = BuildPlate.startsOn(before);
+        if (!on.equals(BuildPlate.key(first == null ? before.nativeSettings.get("curr_bed_type") : first, false))
+                && !on.equals(BuildPlate.key(next.nativeSettings.get("curr_bed_type"), false))) gone.add("build plate");
+        return gone;
+    }
+
+    private static List<String> gone(Slicer.Config was, Slicer.Config now, Slicer.Config next) {
+        LinkedHashSet<String> gone = new LinkedHashSet<>();
+        if (lost(was.layerHeight, now.layerHeight, next.layerHeight) || lost(was.firstLayerHeight, now.firstLayerHeight, next.firstLayerHeight)) gone.add("layer height");
+        if (lost(was.infill, now.infill, next.infill)) gone.add("infill");
+        if (lost(was.perimeters, now.perimeters, next.perimeters)) gone.add("walls");
+        if (lost(was.topLayers, now.topLayers, next.topLayers) || lost(was.bottomLayers, now.bottomLayers, next.bottomLayers)) gone.add("solid layers");
+        if (now.supports != was.supports && now.supports != next.supports || lost(was.supportAngle(), now.supportAngle(), next.supportAngle())) gone.add("supports");
+        if (lost(was.nozzleTemperature, now.nozzleTemperature, next.nozzleTemperature)
+                || lost(was.firstLayerNozzleTemperature, now.firstLayerNozzleTemperature, next.firstLayerNozzleTemperature)) gone.add("nozzle temperature");
+        if (lost(was.bedTemperature, now.bedTemperature, next.bedTemperature) || lost(was.firstLayerBedTemperature, now.firstLayerBedTemperature, next.firstLayerBedTemperature)) gone.add(PLATE_HEAT);
+        if (lost(was.travelSpeed, now.travelSpeed, next.travelSpeed) || lost(was.outerWallSpeed, now.outerWallSpeed, next.outerWallSpeed)
+                || lost(was.innerWallSpeed, now.innerWallSpeed, next.innerWallSpeed) || lost(was.infillSpeed, now.infillSpeed, next.infillSpeed)
+                || lost(was.initialLayerSpeed, now.initialLayerSpeed, next.initialLayerSpeed)) gone.add("speeds");
+        if (lost(was.extrusionMultiplier, now.extrusionMultiplier, next.extrusionMultiplier) || lost(was.maxVolumetricSpeed, now.maxVolumetricSpeed, next.maxVolumetricSpeed)) gone.add("flow");
+        if (lost(was.fanMinPercent, now.fanMinPercent, next.fanMinPercent) || lost(was.fanMaxPercent, now.fanMaxPercent, next.fanMaxPercent)) gone.add("fan");
+        for (Map.Entry<String, String> setting : now.nativeSettings.entrySet()) {
+            String key = setting.getKey(), value = setting.getValue();
+            if (key.contains("_plate_temp") || key.equals("curr_bed_type") || value.equals(was.nativeSettings.get(key)) || value.equals(next.nativeSettings.get(key))) continue;
+            gone.add(key.contains("speed") || key.contains("acceleration") ? "speeds" : key.startsWith("support") ? "supports" : BUILD.contains(key) ? "surfaces" : "other settings");
+        }
+        return new ArrayList<>(gone);
+    }
+
+    private static boolean lost(float was, float now, float next) { return other(now, was) && other(now, next); }
 
     /** Settings that shape the part, whatever it is printed in. */
     private static final java.util.Set<String> BUILD = new java.util.HashSet<>(java.util.Arrays.asList("top_fill_pattern", "bottom_fill_pattern", "seam_position", "ironing",
@@ -80,9 +109,6 @@ final class RecipeChange {
         return left.isEmpty() ? null : "The recipe for " + MaterialWords.name(profile.filamentName) + " brings its own " + MeshModel.leftOutText(left)
                 + ", in place of what you set. Layers, infill, walls, supports and plate stay.";
     }
-
-    /** True when the plate that stays chosen has no temperature in the new recipe. */
-    boolean asksForThePlate() { return BuildPlate.borrowed(config.nativeSettings); }
 
     /** The same material among those of another printer: by its name, else of its kind; null where there is none. */
     static ProfileCatalog.Profile material(List<ProfileCatalog.Profile> choices, ProfileCatalog.Profile now) {

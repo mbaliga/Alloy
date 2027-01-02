@@ -86,6 +86,8 @@ public final class AppPrintCheck {
         for (String name : new String[]{"Würfel groß.stl", "कप.stl", "घर.stl", "Чашка (2) & Co.stl", "杯子 😀.stl", "a, b #1.stl"}) {
             MeshModel array = ModelWorkbench.createArray(name, box, 2);
             require(array.displayName.equals(name) && array.parts[0].name.equals(name + " copy 1") && array.parts[1].name.equals(name + " copy 2"), array.displayName + ", " + array.parts[1].name);
+            MeshModel again = ModelWorkbench.createArray(name, array, 2);
+            require(again.parts.length == 4 && again.parts[0].name.equals(name + " copy 1") && again.parts[3].name.equals(name + " copy 4"), "copies of copies: " + again.parts[3].name);
             require(ModelWorkbench.mirror(name, box, true).displayName.equals(name), name);
         }
         require(FileNames.forPart(" a/b\\c\nd\u0007 ", "x").equals("a b c d") && FileNames.forPart(" / ", "x").equals("x") && FileNames.forPart(null, "x").equals("x"), "what no name may hold");

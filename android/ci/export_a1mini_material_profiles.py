@@ -113,7 +113,7 @@ def build(repo: Path, profile_id: str) -> dict:
     for target, (kind, source_key) in snapshot.NATIVE_PROJECTIONS.items():
         if kind != "filament":
             continue
-        if source_key not in resolved["filament"]:
+        if source_key not in resolved["filament"] or target in snapshot.PLATE_KEYS and profile_id in snapshot.PLATES_NOT_READ:
             native.pop(target, None)
             continue
         expected = snapshot.native_string(resolved["filament"], source_key)

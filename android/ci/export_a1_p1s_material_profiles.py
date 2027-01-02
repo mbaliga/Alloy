@@ -132,6 +132,8 @@ def build(repo: Path, profile_id: str) -> dict:
     for target, (kind, source_key) in snapshot.NATIVE_PROJECTIONS.items():
         if source_key not in resolved[kind]:
             continue
+        if target in snapshot.PLATE_KEYS and profile_id in snapshot.PLATES_NOT_READ:
+            continue
         if target in snapshot.LEFT_OUT_WHEN_EMPTY and not resolved[kind][source_key]:
             continue
         expected = snapshot.native_string(resolved[kind], source_key)

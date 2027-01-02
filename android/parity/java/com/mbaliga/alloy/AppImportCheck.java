@@ -101,7 +101,7 @@ public final class AppImportCheck {
         require(got.bedX == 256f && got.bedY == 256f && got.buildZ == 250f && got.printerId.endsWith("bambu-lab-p1s"), got.bedX + " " + got.printerId);
         require(got.travelSpeed == p1s.travelSpeed && got.travelSpeed != mini.travelSpeed, "the print settings are still those of the A1 mini");
         for (Map.Entry<String, String> setting : got.nativeSettings.entrySet())
-            require(setting.getKey().equals("retract_length") ? setting.getValue().equals("0.6") : setting.getValue().equals(p1s.nativeSettings.get(setting.getKey())), "" + setting);
+            require(setting.getKey().equals("retract_length") ? setting.getValue().equals("0.6") : setting.getValue().equals((BundledPresets.FILAMENT.equals(BundledPresets.section(setting.getKey())) ? mini : p1s).nativeSettings.get(setting.getKey())), "" + setting);
         String said = String.join("\n", garage.notes);
         require(said.contains("Bambu Lab P1S 0.4 nozzle") && said.contains("print settings are those") && said.contains("filament stays"), said);
         // The maker's own file builds on parts that only its program has. The catalogue holds the whole of it.
@@ -166,7 +166,7 @@ public final class AppImportCheck {
     static void whatAFileLeavesOpenIsSaid() throws Exception {
         ProfileCatalog.Profile mini = AppRecipeCheck.bundled("a1-mini-0.4-pla-basic.json");
         String said = String.join("\n", read(mini, preset("filament", "Loose", null, "nozzle_temperature", "250")).notes);
-        for (String word : new String[]{"bed temperature", "nozzle temperature", "flow", "fan speeds", "material", mini.name}) require(said.contains(word), word + " in " + said);
+        for (String word : new String[]{"bed temperature", "nozzle temperature", "flow", "fan speeds", "material", "the recipe in use"}) require(said.contains(word), word + " in " + said);
         require(!said.contains("layer height"), "nobody expects a layer height in a filament: " + said);
         said = String.join("\n", read(mini, preset("filament", "Loose", null, "nozzle_temperature", "250", "nozzle_temperature_initial_layer", "250")).notes);
         require(!said.contains("nozzle temperature"), said);

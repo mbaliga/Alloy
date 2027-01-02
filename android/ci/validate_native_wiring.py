@@ -314,24 +314,14 @@ def main() -> None:
         "travel_slope",
     }
     # These source-backed compatibility fields are accepted for imported
-    # Bambu projects, while the compact shipped profile represents them via
-    # typed bed/filament fields instead of duplicating every plate variant.
+    # Bambu projects. The shipped profile names no plate of its own, and no
+    # pinned preset has a temperature for the textured cool plate.
     # Keep this list explicit: a newly approved native key must still be
     # added to the shipped profile or consciously documented here.
     import_only_compatibility_keys = {
-        "cool_plate_temp",
-        "cool_plate_temp_initial_layer",
         "curr_bed_type",
-        "eng_plate_temp",
-        "eng_plate_temp_initial_layer",
-        "hot_plate_temp",
-        "hot_plate_temp_initial_layer",
-        "supertack_plate_temp",
-        "supertack_plate_temp_initial_layer",
         "textured_cool_plate_temp",
         "textured_cool_plate_temp_initial_layer",
-        "textured_plate_temp",
-        "textured_plate_temp_initial_layer",
         "wipe_distance",
         "support_object_first_layer_gap",
         "support_interface_not_for_body",

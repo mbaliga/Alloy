@@ -152,6 +152,14 @@ public final class ModelHistoryStore {
         return result;
     }
 
+    /** The plate as it was after each step, the first step first. */
+    synchronized ArrayList<PlateStore.Plate> steps(int plateIndex) {
+        ArrayList<PlateStore.Plate> result = new ArrayList<>();
+        Document document = documentFor(readDocuments(), plateIndex, false);
+        if (document != null) for (Entry entry : document.entries) result.add(copy(entry.plate));
+        return result;
+    }
+
     /** Keep every historical file-backed model alive while it can still be undone. */
     public synchronized ArrayList<PlateStore.Plate> referencedPlates() {
         ArrayList<PlateStore.Plate> result = new ArrayList<>();
@@ -401,6 +409,13 @@ public final class ModelHistoryStore {
             this.plateIndex = plateIndex;
             this.cursor = cursor;
             this.entries = entries == null ? new ArrayList<>() : new ArrayList<>(entries);
+        }
+
+        /** The same steps for the plate in another place of the project. */
+        Timeline at(int index) {
+            ArrayList<HistoryEntry> there = new ArrayList<>();
+            for (HistoryEntry entry : entries) there.add(new HistoryEntry(entry.plate.at(index), entry.label, entry.at));
+            return new Timeline(index, cursor, there);
         }
     }
 

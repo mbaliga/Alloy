@@ -6,6 +6,7 @@ import java.util.Map;
 /** Which of a recipe's bed temperatures belongs to the plate it is for. */
 final class BuildPlate {
     static final String DEFAULT = "Hot Plate";
+    private static final String TEXTURED_PEI = "Textured PEI Plate";
 
     /** The engine's name for the plate whose temperatures stand under a key. */
     static String engineName(String key) {
@@ -68,6 +69,42 @@ final class BuildPlate {
         float own = own(settings, plate, firstLayer);
         if (Float.isNaN(own) && key(plate, firstLayer).equals(key(openedWith, firstLayer))) own = general;
         return Float.isNaN(own) ? "" : FieldValues.text(own, 3);
+    }
+
+    /** Presets give a plate 0 °C where the filament is not made for it. */
+    static boolean unfit(Map<String, String> settings) {
+        return own(settings, settings.get("curr_bed_type"), false) == 0f;
+    }
+
+    static String notFor(String plate) {
+        return "Not for this plate. The recipe has 0 °C for the " + engineName(key(plate, false)) + ", which means that the filament is not made for it: on a cold bed nothing holds. Choose another plate.";
+    }
+
+    /** What to say of the plate a recipe is for: it has no temperature, or none that holds a print. Null where all is well. */
+    static String trouble(Map<String, String> settings) {
+        String plate = settings.get("curr_bed_type");
+        return borrowed(settings) ? ask(plate) : unfit(settings) ? notFor(plate) : null;
+    }
+
+    /** Puts a recipe on a plate, with the temperatures it has for that one. */
+    static void use(Slicer.Config config, String plate) {
+        if (plate == null) return;
+        Map<String, String> settings = config.nativeSettings;
+        String from = settings.get("curr_bed_type");
+        change(settings, from == null ? DEFAULT : from, config.bedTemperature, config.firstLayerBedTemperature, plate);
+        settings.put("curr_bed_type", plate);
+        config.bedTemperature = temperature(settings, plate, false, config.bedTemperature);
+        config.firstLayerBedTemperature = temperature(settings, plate, true, config.firstLayerBedTemperature);
+    }
+
+    /**
+     * The plate a recipe of the app starts on: the textured PEI plate for the A1 and A1 mini, which come with it, where the recipe has a
+     * temperature for it. Null for the plate the profile itself is for. A pilot build prints its recipe to the letter.
+     */
+    static String startsOn(ProfileCatalog.Profile profile) {
+        boolean theirs = "bambu.a1-mini".equals(profile.printerId) || "bambu.a1".equals(profile.printerId);
+        return theirs && !A1MiniNoSupportPilot.enabled() && !ProfileCatalog.isImported(profile) && !profile.nativeSettings.containsKey("curr_bed_type")
+                && own(profile.nativeSettings, TEXTURED_PEI, false) > 0f ? TEXTURED_PEI : null;
     }
 
     static String ask(String plate) {

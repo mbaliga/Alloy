@@ -54,7 +54,7 @@ The model has to stand inside the plate that is drawn below it, on a side that i
 1. Tap Prepare to turn, tilt or resize the model. Best side down finds the side that needs the least support.
 2. With several parts, tap Arrange parts to spread them over the plate.
 3. On a P1S, leave the front left corner of the plate free: the printer cannot print there.
-4. Undo takes back any step, and History goes back further.
+4. Undo takes back any change to the model, and History goes back further. The recipe is not in it: change that back in the recipe.
 
 The drawing shows the size your printer has in Alloy. Clips, tools or an old print on the real plate are not in it.
 
@@ -106,8 +106,9 @@ Some things are never a matter of settings: smoke, a burnt smell, grinding, a pa
 
 1. Stop the print at the printer, or switch it off at the wall, if you can do that safely.
 2. Keep your hands away from hot and moving parts.
-3. Stay with the printer until it has cooled down.
-4. Ask the printer maker's support before you use it again.
+3. If something burns, leave the room, close the door and call the fire service.
+4. If nothing burns, stay with the printer until it has cooled down.
+5. Ask the printer maker's support before you use it again.
 
 Alloy has no instructions for repairing electrics or hot parts, on purpose.
 
@@ -362,7 +363,7 @@ Do not force a spool into a feeder that it is not listed for.
 Not yet. Sending is locked until the slicing engine, the recipe and the printer have been tested together. That also goes for handing a file to Bambu Handy.
 
 1. Use Save to look at to keep a sliced file.
-2. To print today, open your model in the program of your printer's maker.
+2. To print today, tap More, then Save the model, and open that file in the program of your printer's maker.
 3. Printer check, under More, lists what is still missing.
 
 Do not look for a way around the lock. A file that was never tested can damage a printer.
@@ -376,8 +377,9 @@ Stop it first, and find out why later. Smoke, a strange smell, knocking, a damag
 
 1. Stop the print at the printer, or switch it off at the wall, if you can do that safely.
 2. Keep away from hot and moving parts.
-3. Stay with it until it is cold.
-4. Ask the maker's support before the next print.
+3. If something burns, leave the room, close the door and call the fire service.
+4. If nothing burns, stay with it until it is cold.
+5. Ask the maker's support before the next print.
 
 These pages do not replace somebody who looks at the printer, and they are no repair guide.
 
@@ -396,6 +398,19 @@ The first lines come off, curl up or are dragged along. Most often the plate is 
 5. Lay the part on a wider side, or use several small parts that stand well.
 
 If it still does not hold on a clean plate, ask the printer maker's support. Do not touch the nozzle or the plate while they are hot or moving.
+
+### The print does not come off the plate
+
+`symptom-stuck-to-plate`
+
+The print is finished and holds on to the plate. Most often the plate is still warm. PETG and TPU can hold too well on a smooth plate.
+
+1. Wait until the plate is at room temperature. Many prints let go by themselves then.
+2. Take the plate off the printer, hold it by its edges and bend it a little, one way and then the other.
+3. If an edge stays down, push a plastic scraper under it, away from your hands. A knife slips and scratches the plate.
+4. Before the next print on a smooth plate, put on a thin layer of glue stick: with PETG and TPU it keeps the two apart.
+
+This is for a plate that you can take off the printer and bend. Ask the printer's maker about any other.
 
 ### Strings, hairs or blobs
 
@@ -420,7 +435,7 @@ Smoke, a burnt smell, grinding, parts hitting each other, a loose wire, a damage
 
 1. Stop the print at the printer, or switch it off at the wall, only if you can reach it safely. If something burns, leave the room, close the door and call the fire service.
 2. Do not go on reading or trying things while anything is hot, moving or under power in a way it should not be.
-3. Stay with the printer until it is cold.
+3. If nothing burns, stay with the printer until it is cold.
 4. Write down what the screen says and take a picture, then ask the maker's support or a repair service.
 
 Do not take hot parts apart, open anything that carries mains power, push the axes by force, bypass a safety switch or update the firmware because of this.
@@ -520,9 +535,10 @@ If the feeder keeps failing, follow its maker's guide. Do not open it while it h
 The printer reports a temperature error, or something is hot that should not be. A number on the screen does not mean that a part is safe to touch.
 
 1. Stop the print and switch the printer off at the wall, if you can do that safely.
-2. Stay nearby until it is cold.
-3. Do not open the hotend or anything electrical.
-4. Look up the error on the maker's support pages, and do not print again before it is explained.
+2. If something burns, leave the room, close the door and call the fire service.
+3. If nothing burns, stay nearby until it is cold.
+4. Do not open the hotend or anything electrical.
+5. Look up the error on the maker's support pages, and do not print again before it is explained.
 
 A burnt smell, smoke, a damaged wire or a leak is a case for the maker's support or a repair service.
 
@@ -534,9 +550,10 @@ A burnt smell, smoke, a damaged wire or a leak is a case for the maker's support
 A wire that is loose, pinched or has lost its skin can cause a fire. No setting helps here.
 
 1. Switch the printer off at the wall, if you can do that safely.
-2. Do not use it again, not even for a short print.
-3. Do not tape it up or bypass a switch.
-4. Ask the maker's support or a repair service.
+2. If something burns, leave the room, close the door and call the fire service.
+3. Do not use it again, not even for a short print.
+4. Do not tape it up or bypass a switch.
+5. Ask the maker's support or a repair service.
 
 Alloy gives no instructions for repairing electrical parts.
 
@@ -715,7 +732,7 @@ Use only what the plate's maker allows. Acetone and steel scrapers ruin many coa
 You saved a sliced file, and the printer's app or another program refuses it. Files of this version are made to be looked at, and their name says that they are not for printing.
 
 1. Do not rename or change the file to make it fit.
-2. To print, save the model itself and slice it in the program of your printer's maker.
+2. To print, tap More, then Save the model. That writes the model as it stands on the plate, and the program of your printer's maker can slice it.
 3. To keep working on another phone, save the project from the menu and open it there.
 4. If a file that is only meant to be looked at does not open, save it once more: it may not have been whole.
 

@@ -101,7 +101,18 @@ public final class LookCheck {
         pressed("showTroubleshooting", new Class<?>[]{LearningCatalog.class}, theme, "learn-trouble", guide);
         pressed("showInventoryItem", new Class<?>[]{InventoryStore.Item.class}, theme, "inventory-item", ((InventoryStore) field("inventoryStore")).items().get(9));
         pressed("forgetPrinter", new Class<?>[]{AlertDialog.class}, theme, "forget-printer", (Object) null);
-        opened += 4;
+        pressed("showFirstRunOnboarding", new Class<?>[]{int.class}, theme, "welcome-printer", 1);
+        ProfileCatalog.Profile pla = ProfileCatalog.loadDefault(activity.getAssets()), petg = ProfileCatalog.loadMaterialProfiles(activity.getAssets(), "bambu.a1-mini").get(1);
+        Slicer.Config mine = (Slicer.Config) field("config");
+        pla.startIn(mine);
+        mine.infill = 0.4f;
+        mine.supports = true;
+        String strong = "{\"type\":\"process\",\"name\":\"0.20mm Strong\",\"inherits\":\"0.20mm Standard @BBL A1M\",\"wall_loops\":\"4\"}";
+        pressed("offerImportedRecipe", new Class<?>[]{ProfileCatalog.Imported.class}, theme, "import-asks",
+                ProfileCatalog.importPresets(pla.with(mine), new byte[][]{strong.getBytes(java.nio.charset.StandardCharsets.UTF_8)}, BundledPresets.load(activity.getAssets())));
+        BuildPlate.use(mine, "Cool Plate");
+        pressed("recipeForm", new Class<?>[]{RecipeSection.class, RecipeChange.class}, theme, "recipe-wrong-plate", RecipeSection.MATERIAL, new RecipeChange(pla, mine, petg, null));
+        opened += 7;
         for (String id : new String[]{"materials", "supports", "layers", "orientation", "hard-stop", "connection", "model"}) {
             View diagram = new LearningIllustrationView(activity, new Look(activity), id, id);
             lay(diagram, dp(320), dp(144));

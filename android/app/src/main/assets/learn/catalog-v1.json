@@ -41,7 +41,7 @@
         "Tap Prepare to turn, tilt or resize the model. Best side down finds the side that needs the least support.",
         "With several parts, tap Arrange parts to spread them over the plate.",
         "On a P1S, leave the front left corner of the plate free: the printer cannot print there.",
-        "Undo takes back any step, and History goes back further."
+        "Undo takes back any change to the model, and History goes back further. The recipe is not in it: change that back in the recipe."
       ]
     },
     {
@@ -50,7 +50,7 @@
       "safety": "Review",
       "scope": "The recipes that come with Alloy are for planning and are not approved for printing yet.",
       "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/material-feed-route-v1.webp",
-      "keywords": ["recipe", "profile", "settings", "material", "nozzle", "plate", "temperature"],
+      "keywords": ["bed temperature", "plate temperature", "recipe", "profile", "settings", "material", "nozzle", "plate", "temperature"],
       "steps": [
         "Open the recipe with Layers, Material or Supports beside the model.",
         "Compare the material with the label on your spool, and the build plate with the one on the printer.",
@@ -96,7 +96,8 @@
       "steps": [
         "Stop the print at the printer, or switch it off at the wall, if you can do that safely.",
         "Keep your hands away from hot and moving parts.",
-        "Stay with the printer until it has cooled down.",
+        "If something burns, leave the room, close the door and call the fire service.",
+        "If nothing burns, stay with the printer until it has cooled down.",
         "Ask the printer maker's support before you use it again."
       ]
     },
@@ -242,7 +243,7 @@
       "safety": "Review",
       "scope": "Supports made by Alloy are not approved for printing yet. They are there to look at and to plan with.",
       "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/support-styles-v1.webp",
-      "keywords": ["supports", "overhang", "scaffold", "hang", "air", "tree"],
+      "keywords": ["remove supports", "take off supports", "supports", "overhang", "scaffold", "hang", "air", "tree"],
       "steps": [
         "Turn the model first. The best support is the one you do not need.",
         "Slopes steeper than about 45° usually print without support.",
@@ -269,13 +270,30 @@
       "safety": "Stop if collision",
       "scope": "If it still does not hold on a clean plate, ask the printer maker's support. Do not touch the nozzle or the plate while they are hot or moving.",
       "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/first-layer-adhesion-v1.webp",
-      "keywords": ["not sticking", "does not stick", "adhesion", "loose", "comes off", "lifting", "first layer", "dragging", "won't hold"],
+      "keywords": ["bed", "not sticking", "does not stick", "adhesion", "loose", "comes off", "lifting", "first layer", "dragging", "won't hold"],
       "steps": [
         "If the nozzle hits the print, or the part is loose, stop the print first, when you can reach the controls safely.",
         "Let the plate cool. Wash it with warm water and dish soap, dry it, and hold it by its edges.",
         "Check that the build plate in the recipe is the one on the printer, and its temperature the one on the filament's label.",
         "Run the printer's own levelling before the next print.",
         "Lay the part on a wider side, or use several small parts that stand well."
+      ]
+    },
+    {
+      "id": "symptom-stuck-to-plate",
+      "kind": "troubleshoot",
+      "title": "The print does not come off the plate",
+      "summary": "The print is finished and holds on to the plate. Most often the plate is still warm. PETG and TPU can hold too well on a smooth plate.",
+      "safety": "Inspect",
+      "scope": "This is for a plate that you can take off the printer and bend. Ask the printer's maker about any other.",
+      "source": "Alloy, rewritten 1 January 2027",
+      "artwork": "",
+      "keywords": ["stuck", "stuck to the plate", "remove the print", "can't remove", "won't come off", "release", "get it off", "scraper", "holds too well"],
+      "steps": [
+        "Wait until the plate is at room temperature. Many prints let go by themselves then.",
+        "Take the plate off the printer, hold it by its edges and bend it a little, one way and then the other.",
+        "If an edge stays down, push a plastic scraper under it, away from your hands. A knife slips and scratches the plate.",
+        "Before the next print on a smooth plate, put on a thin layer of glue stick: with PETG and TPU it keeps the two apart."
       ]
     },
     {
@@ -303,7 +321,7 @@
       "steps": [
         "Stop the print at the printer, or switch it off at the wall, only if you can reach it safely. If something burns, leave the room, close the door and call the fire service.",
         "Do not go on reading or trying things while anything is hot, moving or under power in a way it should not be.",
-        "Stay with the printer until it is cold.",
+        "If nothing burns, stay with the printer until it is cold.",
         "Write down what the screen says and take a picture, then ask the maker's support or a repair service."
       ]
     },
@@ -404,7 +422,8 @@
       "keywords": ["temperature", "hot", "heat", "overheating", "error", "smell", "smoke", "leak", "thermal"],
       "steps": [
         "Stop the print and switch the printer off at the wall, if you can do that safely.",
-        "Stay nearby until it is cold.",
+        "If something burns, leave the room, close the door and call the fire service.",
+        "If nothing burns, stay nearby until it is cold.",
         "Do not open the hotend or anything electrical.",
         "Look up the error on the maker's support pages, and do not print again before it is explained."
       ]
@@ -418,6 +437,7 @@
       "keywords": ["wire", "cable", "electric", "loose wire", "spark", "plug"],
       "steps": [
         "Switch the printer off at the wall, if you can do that safely.",
+        "If something burns, leave the room, close the door and call the fire service.",
         "Do not use it again, not even for a short print.",
         "Do not tape it up or bypass a switch.",
         "Ask the maker's support or a repair service."
@@ -604,7 +624,7 @@
       "keywords": ["export rejected", "rejected", "export", "share", "gcode", "3mf", "bambu handy", "bambu studio", "cannot open"],
       "steps": [
         "Do not rename or change the file to make it fit.",
-        "To print, save the model itself and slice it in the program of your printer's maker.",
+        "To print, tap More, then Save the model. That writes the model as it stands on the plate, and the program of your printer's maker can slice it.",
         "To keep working on another phone, save the project from the menu and open it there.",
         "If a file that is only meant to be looked at does not open, save it once more: it may not have been whole."
       ]
@@ -741,7 +761,7 @@
       "keywords": ["send", "print", "share", "bambu handy", "locked", "why locked", "question"],
       "steps": [
         "Use Save to look at to keep a sliced file.",
-        "To print today, open your model in the program of your printer's maker.",
+        "To print today, tap More, then Save the model, and open that file in the program of your printer's maker.",
         "Printer check, under More, lists what is still missing."
       ]
     },
@@ -755,7 +775,8 @@
       "steps": [
         "Stop the print at the printer, or switch it off at the wall, if you can do that safely.",
         "Keep away from hot and moving parts.",
-        "Stay with it until it is cold.",
+        "If something burns, leave the room, close the door and call the fire service.",
+        "If nothing burns, stay with it until it is cold.",
         "Ask the maker's support before the next print."
       ]
     }

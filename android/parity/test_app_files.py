@@ -435,7 +435,7 @@ class SourceRulesTest(unittest.TestCase):
         start = methods["onCreate"]
         for store in ("plateStore", "modelHistoryStore"):
             at = start.index(f"{store}.fillPackingWidth(PlateStore.packingWidthBefore(config))")
-            self.assertLess(start.index("profile.applyTo(config)"), at)
+            self.assertLess(start.index("profile.startIn(config)"), at)
             self.assertLess(at, start.index("restoreSavedPlate()"))
 
     def test_nothing_on_a_plate_changes_while_all_plates_are_sliced(self):

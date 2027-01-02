@@ -33,6 +33,15 @@ public final class KeepCheck {
             aPrinterKeepsTheMaterial(new File(all, "printer"));
             theFormTakesAnotherMaterialAlong(new File(all, "form"));
             aPlateIsAskedAboutOnce(new File(all, "plate"));
+            everyPlateHasItsTemperature(new File(all, "plates"));
+            aPresetLeavesTheRestAlone(new File(all, "preset"));
+            aSavedProfileIsTheRecipeInUse(new File(all, "profile"));
+            aClearedPlateComesBack(new File(all, "cleared"));
+            aDeletedPlateComesBackAnywhere(new File(all, "deleted"));
+            undoSaysWhatItUndid(new File(all, "undo"));
+            theModelCanBeSaved(new File(all, "model"));
+            aSoundModelIsNotRepaired(new File(all, "sound"));
+            theWelcomeLeadsToThePrinter(new File(all, "welcome"));
             applyWithoutAChangeKeepsTheSlice(new File(all, "apply"));
             aProjectOpensFromAnywhere(new File(all, "project"));
             backWhileThePlateOpensLosesNothing(new File(all, "back"));
@@ -96,16 +105,16 @@ public final class KeepCheck {
         UseCheck.same(before, recipe(), "the printer that is in use already");
         UseCheck.same(true, sliced(), "and the slice");
         UseCheck.call("showMaterialRecipePicker");
-        UseCheck.press("PETG HF");
-        UseCheck.same("PETG 0.12 mm 40 % 5 walls supports null 240/70", recipe(), "PETG with the recipe of this person");
-        UseCheck.same("Ready to slice  ·  A1 mini, PETG HF", status(), "the line above names the material");
+        UseCheck.press("PETG Basic");
+        UseCheck.same("PETG 0.12 mm 40 % 5 walls supports Textured PEI Plate 245/70", recipe(), "PETG with the recipe of this person");
+        UseCheck.same("Ready to slice  ·  A1 mini, PETG Basic", status(), "the line above names the material");
         // Temperatures go with the plastic, so the person hears that theirs go.
         config().nozzleTemperature = 251f;
         UseCheck.call("showMaterialRecipePicker");
         UseCheck.press("TPU 95A HF");
         said("the nozzle temperature", "nozzle temperature", "stay");
         UseCheck.press("Keep mine");
-        UseCheck.same("PETG 0.12 mm 40 % 5 walls supports null 251/70", recipe(), "a no leaves it all");
+        UseCheck.same("PETG 0.12 mm 40 % 5 walls supports Textured PEI Plate 251/70", recipe(), "a no leaves it all");
     }
 
     private static void aPrinterKeepsTheMaterial(File place) throws Exception {
@@ -130,20 +139,20 @@ public final class KeepCheck {
         UseCheck.call("showRecipe", (Object) null);
         box("Layer height (mm)").setText("0.12");
         UseCheck.press("PLA Basic");
-        UseCheck.press("PETG HF");
+        UseCheck.press("PETG Basic");
         UseCheck.same("0.12", box("Layer height (mm)").getText().toString(), "what was typed is still there");
-        UseCheck.same("240", box("Nozzle (°C)").getText().toString(), "the temperature of the other material");
+        UseCheck.same("245", box("Nozzle (°C)").getText().toString(), "the temperature of the other material");
         UseCheck.same(true, sliced() && recipe().startsWith("PLA 0.2 mm"), "nothing counts yet: " + recipe());
         open().back();
         said("leaving it is asked about", "not kept");
         UseCheck.press("Keep editing");
         UseCheck.press("Apply");
-        UseCheck.same("PETG 0.12 mm 15 % 2 walls null 240/70", recipe(), "applied as a whole");
-        UseCheck.same("PETG HF", UseCheck.call("profileMaterialLabel"), "the material too");
+        UseCheck.same("PETG 0.12 mm 15 % 2 walls Textured PEI Plate 245/70", recipe(), "applied as a whole");
+        UseCheck.same("PETG Basic", UseCheck.call("profileMaterialLabel"), "the material too");
         close();
         UseCheck.call("showRecipe", (Object) null);
         box("Walls").setText("many");
-        UseCheck.press("PETG HF");
+        UseCheck.press("PETG Basic");
         UseCheck.same(null, StartCheck.find("PVA"), "a box that is wrong is put right first");
         close();
     }
@@ -151,18 +160,17 @@ public final class KeepCheck {
     private static void aPlateIsAskedAboutOnce(File place) throws Exception {
         start(place);
         UseCheck.call("showRecipe", (Object) null);
-        said("the one plate the recipe knows", "a temperature for this plate only");
-        plate("High Temp Plate");
+        plate("Textured PEI Plate", "Textured Cool Plate");
         UseCheck.same("", box("Plate (°C)").getText().toString(), "no number that belongs to another plate");
-        said("a plate without a temperature", "no bed temperature for the Textured PEI Plate");
+        said("a plate without a temperature", "no bed temperature for the Textured Cool Plate");
         UseCheck.press("Apply");
         UseCheck.same(true, open() != null, "a plate that was chosen needs its temperature");
-        box("Plate (°C)").setText("63");
+        box("Plate (°C)").setText("43");
         UseCheck.press("Apply");
-        UseCheck.same("PLA 0.2 mm 15 % 2 walls Textured PEI Plate 220/63", recipe(), "one answer");
-        UseCheck.same(63f, config().firstLayerBedTemperature, "does for the first layer too");
+        UseCheck.same("PLA 0.2 mm 15 % 2 walls Textured Cool Plate 220/43", recipe(), "one answer");
+        UseCheck.same(43f, config().firstLayerBedTemperature, "does for the first layer too");
         UseCheck.call("showMaterialRecipePicker");
-        UseCheck.press("PETG HF");
+        UseCheck.press("PETG Basic");
         said("another material wants another one", "How warm is the plate?");
         UseCheck.press("Later");
         UseCheck.same(true, BuildPlate.borrowed(config().nativeSettings), "the check before slicing knows that it is missing");
@@ -172,19 +180,238 @@ public final class KeepCheck {
         UseCheck.same(true, BuildPlate.borrowed(config().nativeSettings) && config().infill == 0.2f, "another change is no answer");
         UseCheck.call("showMaterialRecipePicker");
         UseCheck.press("PLA Basic");
-        UseCheck.same("PLA 0.2 mm 20 % 2 walls Textured PEI Plate 220/63", recipe(), "what was typed for PLA is known again");
+        UseCheck.same("PLA 0.2 mm 20 % 2 walls Textured Cool Plate 220/43", recipe(), "what was typed for PLA is known again");
         UseCheck.same(null, open(), "and nobody is asked");
+        // A temperature that only a project brought along is known again too.
+        config().nativeSettings.put("textured_cool_plate_temp", "47");
+        config().nativeSettings.put("textured_cool_plate_temp_initial_layer", "47");
+        config().bedTemperature = config().firstLayerBedTemperature = 47f;
+        for (String material : new String[]{"PVA", "PLA Basic"}) {
+            UseCheck.call("showMaterialRecipePicker");
+            UseCheck.press(material);
+            close();
+        }
+        UseCheck.same("PLA 0.2 mm 20 % 2 walls Textured Cool Plate 220/47", recipe(), "what came with the project");
         // The plate the recipe came with still has its own.
         UseCheck.call("showRecipe", (Object) null);
-        UseCheck.press("Textured PEI Plate");
-        UseCheck.press("High Temp Plate");
-        UseCheck.same("60", box("Plate (°C)").getText().toString(), "the first plate keeps its own");
+        plate("Textured Cool Plate", "Textured PEI Plate");
+        UseCheck.same("65", box("Plate (°C)").getText().toString(), "the first plate keeps its own");
         close();
     }
 
-    private static void plate(String from) throws Exception {
+    private static void plate(String from, String to) throws Exception {
         UseCheck.press(from);
-        UseCheck.press("Textured PEI Plate");
+        UseCheck.press(to);
+    }
+
+    private static void everyPlateHasItsTemperature(File place) throws Exception {
+        start(place);
+        UseCheck.same("PLA 0.2 mm 15 % 2 walls Textured PEI Plate 220/65", recipe(), "an A1 mini starts on the plate it comes with");
+        UseCheck.call("showRecipe", (Object) null);
+        String on = "Textured PEI Plate";
+        for (String[] each : new String[][]{{"High Temp Plate", "60"}, {"Cool Plate", "35"}, {"SuperTack Plate", "45"}, {"Engineering Plate", "0"}}) {
+            plate(on, on = each[0]);
+            UseCheck.same(each[1], box("Plate (°C)").getText().toString(), each[0]);
+            UseCheck.same(each[1].equals("0"), shown().contains("Not for this plate. The recipe has 0 °C for the Engineering Plate"), "what is said of the " + each[0]);
+        }
+        close();
+        // The plate stays with another material, also where that is not made for it.
+        config().nativeSettings.put("curr_bed_type", "Cool Plate");
+        config().bedTemperature = config().firstLayerBedTemperature = 35f;
+        UseCheck.call("showMaterialRecipePicker");
+        UseCheck.press("PETG Basic");
+        said("PETG on a cool plate", "Another plate is needed", "Not for this plate", "Cool Plate");
+        close();
+        UseCheck.call("showBundledProfilePicker");
+        UseCheck.press("P1S");
+        close();
+        start(new File(place, "P1S"));
+        UseCheck.call("showBundledProfilePicker");
+        UseCheck.press("P1S");
+        UseCheck.same("PLA 0.2 mm 15 % 2 walls Textured PEI Plate 220/55", recipe(), "the temperature of the P1S for the same plate");
+    }
+
+    private static void importFile(File place, String name, String json) throws Exception {
+        File file = new File(place, name);
+        Files.write(file.toPath(), json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        UseCheck.call("importBambuProfiles", new ArrayList<>(Arrays.asList(Uri.fromFile(file))));
+        for (int wait = 0; wait < 200 && (Boolean) UseCheck.get("profileImporting"); wait++) UseCheck.settle();
+        UseCheck.settle();
+    }
+
+    private static final String PETG = "{\"type\":\"filament\",\"name\":\"My PETG\",\"inherits\":\"Bambu PETG Basic @BBL A1M 0.4 nozzle\",\"nozzle_temperature\":[\"245\"]}",
+            STRONG = "{\"type\":\"process\",\"name\":\"Strong\",\"inherits\":\"0.20mm Standard @BBL A1M\",\"wall_loops\":\"6\"}";
+
+    private static void aPresetLeavesTheRestAlone(File place) throws Exception {
+        start(place);
+        mine();
+        importFile(place, "filament.json", PETG);
+        said("a filament", "Recipe imported", "Your printer and print settings stay as they were.");
+        UseCheck.same("PETG 0.12 mm 40 % 5 walls supports Textured PEI Plate 245/70", recipe(), "and they did");
+        close();
+        // The other way: a print preset over somebody's temperatures.
+        start(new File(place, "process"));
+        mine();
+        config().nozzleTemperature = config().firstLayerNozzleTemperature = 228f;
+        config().extrusionMultiplier = 0.93f;
+        String before = recipe();
+        importFile(place, "process.json", STRONG);
+        said("it asks first", "Use this recipe?", "filament stay", "It replaces what you set yourself: layer height, infill, walls and supports.");
+        UseCheck.same(before, recipe(), "nothing counts before the answer");
+        UseCheck.same(true, sliced(), "not even for the slice");
+        UseCheck.press("Keep mine");
+        UseCheck.same(before, recipe(), "a no leaves it all");
+        importFile(place, "process.json", STRONG);
+        UseCheck.press("Use it");
+        UseCheck.same("PLA 0.2 mm 15 % 6 walls Textured PEI Plate 228/65", recipe(), "a yes brings the print settings only");
+        UseCheck.same(0.93f, config().extrusionMultiplier, "with the flow of this person");
+    }
+
+    private static void aSavedProfileIsTheRecipeInUse(File place) throws Exception {
+        start(place);
+        mine();
+        File file = new File(place, "mine.json");
+        UseCheck.call("writeProfileExport", Uri.fromFile(file));
+        for (int wait = 0; wait < 200 && !"Profile saved".equals(Toast.last); wait++) UseCheck.settle();
+        String before = recipe();
+        start(new File(place, "other phone"));
+        importFile(place, "mine.json", new String(Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+        UseCheck.same(before, recipe(), "what somebody else gets");
+        close();
+    }
+
+    private static List<String> steps() throws Exception { return ((ModelHistoryStore) UseCheck.get("modelHistoryStore")).labels((Integer) UseCheck.get("activePlateIndex")); }
+
+    private static void undo() throws Exception {
+        UseCheck.call("undoModel");
+        UseCheck.settle();
+    }
+
+    private static void aClearedPlateComesBack(File place) throws Exception {
+        start(place);
+        UseCheck.call("mirror", UseCheck.get("model"), true);
+        UseCheck.settle();
+        UseCheck.call("clearPlate");
+        UseCheck.settle();
+        close();
+        UseCheck.call("resetProject");
+        said("its steps are work", "Start a new project?");
+        UseCheck.press("Cancel");
+        UseCheck.call("importUris", new ArrayList<>(Arrays.asList(UseCheck.file("other.stl", 15))), null, null);
+        UseCheck.settle();
+        UseCheck.same(null, open(), "an empty plate takes a model without a question");
+        UseCheck.same(15f, width(), "the new model");
+        undo();
+        undo();
+        UseCheck.same(20f, width(), "and the cleared one is back after " + steps());
+        // The model of a first start is nobody's work, and comes back all the same.
+        app = UseCheck.start(new File(place, "first"));
+        UseCheck.call("clearPlate");
+        UseCheck.settle();
+        UseCheck.same(false, UseCheck.call("projectHasWork"), "nothing of anyone's");
+        UseCheck.put("other.stl", 15);
+        undo();
+        undo();
+        UseCheck.same(PreviousProject.STARTER, ((MeshModel) UseCheck.get("model")).displayName, "as Clear promised");
+        close();
+    }
+
+    private static void aDeletedPlateComesBackAnywhere(File place) throws Exception {
+        start(place);
+        UseCheck.call("mirror", UseCheck.get("model"), true);
+        UseCheck.settle();
+        UseCheck.call("createPlate");
+        UseCheck.settle();
+        UseCheck.put("second.stl", 15);
+        UseCheck.call("switchPlate", 0);
+        UseCheck.settle();
+        UseCheck.call("deletePlate");
+        UseCheck.settle();
+        UseCheck.call("createPlate");
+        UseCheck.settle();
+        UseCheck.same(0, UseCheck.get("activePlateIndex"), "the new plate has its place");
+        UseCheck.put("third.stl", 12);
+        UseCheck.call("deletePlate");
+        UseCheck.settle();
+        UseCheck.call("createPlate");
+        UseCheck.settle();
+        UseCheck.put("fourth.stl", 11);
+        UseCheck.call("showPlates");
+        said("both are offered", "block.stl", "third.stl", "Bring back plate 1");
+        UseCheck.press("Bring back plate 1");
+        UseCheck.settle();
+        UseCheck.same(20f, width(), "the first one that was deleted");
+        UseCheck.same(2, UseCheck.get("activePlateIndex"), "in a free place");
+        UseCheck.same("Mirrored left to right", steps().get(steps().size() - 1), "with its steps");
+        UseCheck.call("showPlates");
+        said("under its new number", "Plate 1  ·  fourth.stl", "Plate 2  ·  second.stl", "Plate 3  ·  block.stl", "third.stl");
+        close();
+        undo();
+        UseCheck.same("block.stl", ((MeshModel) UseCheck.get("model")).displayName, "that can be undone");
+        UseCheck.same(2, UseCheck.get("activePlateIndex"), "where it is now");
+    }
+
+    private static void undoSaysWhatItUndid(File place) throws Exception {
+        start(place);
+        UseCheck.call("mirror", UseCheck.get("model"), true);
+        UseCheck.settle();
+        undo();
+        UseCheck.same("Undone: Mirrored left to right", Toast.last, "in passing");
+        UseCheck.call("redoModel");
+        UseCheck.settle();
+        UseCheck.same("Done again: Mirrored left to right", Toast.last, "and back");
+        UseCheck.call("showRecipe", (Object) null);
+        box("Infill (%)").setText("40");
+        UseCheck.press("Apply");
+        undo();
+        said("after a change of the recipe", "Undone", "Mirrored left to right", "The recipe stays");
+        UseCheck.same(0.4f, config().infill, "and it does");
+        close();
+    }
+
+    private static void theModelCanBeSaved(File place) throws Exception {
+        start(place);
+        UseCheck.call("showMoreActions");
+        said("it is offered", "Save the model");
+        close();
+        UseCheck.call("showModelArray");
+        box("How many, 2 to 32").setText("3");
+        UseCheck.press("Make copies");
+        UseCheck.settle();
+        float wide = width();
+        File file = new File(place, "saved.stl");
+        UseCheck.call("writeModelExport", Uri.fromFile(file));
+        for (int wait = 0; wait < 200 && !"Model saved as STL".equals(Toast.last); wait++) UseCheck.settle();
+        UseCheck.same("Model saved as STL", Toast.last, "said in passing");
+        start(new File(place, "another program"));
+        UseCheck.call("importUris", new ArrayList<>(Arrays.asList(Uri.fromFile(file))), null, null);
+        UseCheck.settle();
+        if (StartCheck.find("Replace what is there") != null) UseCheck.press("Replace what is there");
+        UseCheck.same(wide, width(), "the plate as it stood");
+        close();
+    }
+
+    private static void aSoundModelIsNotRepaired(File place) throws Exception {
+        start(place);
+        slice();
+        int steps = steps().size();
+        UseCheck.call("repairGeometry");
+        for (int wait = 0; wait < 200 && (Boolean) UseCheck.get("repairingGeometry"); wait++) UseCheck.settle();
+        UseCheck.settle();
+        UseCheck.same("Nothing to repair", Toast.last, "an STL holds each corner many times, which is no fault");
+        UseCheck.same(steps, steps().size(), "so it is no step");
+        UseCheck.same(true, sliced(), "and the slice stays");
+    }
+
+    private static void theWelcomeLeadsToThePrinter(File place) throws Exception {
+        start(place);
+        UseCheck.call("showFirstRunOnboarding", 1);
+        said("the second page", "Alloy slices for the A1 mini");
+        UseCheck.press("Choose your printer");
+        UseCheck.press("P1S");
+        said("says so", "Alloy slices for the P1S");
+        UseCheck.same(250f, config().bedZ, "and it is");
+        close();
     }
 
     // ---- slices, files and steps
@@ -331,6 +558,10 @@ public final class KeepCheck {
         UseCheck.same(JobFailure.LARGE, JobFailure.reason(new java.io.IOException("3MF exceeds the supported triangle count")), "a large model");
         for (String technical : new String[]{"OBJ vertex is invalid at line 1", "3MF references missing object 7", "Project archive has duplicate manifest", "Model cache contains a corrupted content-addressed file"})
             UseCheck.same(false, JobFailure.reason(new java.io.IOException(technical)).matches("(?i).*(vertex|object 7|manifest|cache|line 1).*"), technical);
+        UseCheck.set("activeSliceJobId", "job");
+        UseCheck.call("sliceCouldNotStart", "job", new java.io.IOException("write failed: ENOSPC (No space left on device)"));
+        said("a full phone when a slice starts", "no room left on this phone");
+        close();
         UseCheck.same("There is no model in this ZIP.", JobFailure.reason(new java.io.IOException("There is no model in this ZIP.")), "plain words stay");
     }
 
@@ -476,12 +707,19 @@ public final class KeepCheck {
         close();
         String[][] asked = {{"strings", "symptom-stringing"}, {"does not stick", "symptom-not-sticking"}, {"it won't stick", "symptom-not-sticking"}, {"nozzle clogged", "symptom-under-extrusion"},
                 {"clicking", "symptom-under-extrusion"}, {"filament runs out", "symptom-runout"}, {"corners are lifting", "symptom-warping"}, {"noisy", "symptom-noisy-motion"},
-                {"wet filament", "symptom-moisture"}, {"too big for the plate", "symptom-out-of-bounds"}, {"smoke", "universal-hard-stop"}, {"hot nozzle", "symptom-first-layer-bunched"}, {"stri", "symptom-stringing"}};
+                {"wet filament", "symptom-moisture"}, {"too big for the plate", "symptom-out-of-bounds"}, {"smoke", "universal-hard-stop"}, {"hot nozzle", "symptom-first-layer-bunched"}, {"stri", "symptom-stringing"},
+                {"can't remove print", "symptom-stuck-to-plate"}, {"stuck to plate", "symptom-stuck-to-plate"}, {"remove supports", "concept-supports"}, {"holes in model", "faq-import-printable"},
+                {"print too slow", "faq-estimates"}, {"bed temperature", "start-recipe"}};
         for (String[] each : asked) {
             StringBuilder found = new StringBuilder();
             for (LearningCatalog.Article article : help.searchTroubleshooting(each[0])) found.append(article.id).append(' ');
             UseCheck.same(true, (found + "").contains(each[1] + " "), "“" + each[0] + "” finds " + each[1] + " among: " + found);
         }
+        // An alarm comes first only where it is what was asked about.
+        UseCheck.same("start-import", help.searchTroubleshooting("too small").get(0).id, "no page about tangled filament");
+        UseCheck.same("universal-hard-stop", help.searchTroubleshooting("it is on fire").get(0).id, "but that one is");
+        for (LearningCatalog.Article article : help.articles) if ((article.summary + article.keywords).matches("(?is).*(smoke|burnt|cause a fire).*"))
+            UseCheck.same(true, article.steps.toString().contains("leave the room, close the door and call the fire service"), article.id + " says what to do when it burns");
     }
 
     // ---- what is on screen

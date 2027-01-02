@@ -602,10 +602,12 @@ public final class NativeSlicerEngine implements SlicerEngine {
         // The engine heats for the plate it is told of, by its own names, so that plate's temperatures have to be there.
         String bedType = config.nativeSettings.get("curr_bed_type");
         String plateKey = BuildPlate.knownKey(bedType, false), firstPlateKey = BuildPlate.knownKey(bedType, true);
-        if (plateKey == null) { plateKey = "hot_plate_temp"; firstPlateKey = "hot_plate_temp_initial_layer"; }
+        // A recipe that names no plate is heated to its general temperature, whatever its preset has for the hot plate.
+        boolean named = plateKey != null;
+        if (!named) { plateKey = "hot_plate_temp"; firstPlateKey = "hot_plate_temp_initial_layer"; }
         setting(settings, "curr_bed_type", BuildPlate.engineName(plateKey));
-        if (!settings.containsKey(plateKey)) setting(settings, plateKey, selectedBedTemperature(config, false));
-        if (!settings.containsKey(firstPlateKey)) setting(settings, firstPlateKey, selectedBedTemperature(config, true));
+        if (!named || !settings.containsKey(plateKey)) setting(settings, plateKey, selectedBedTemperature(config, false));
+        if (!named || !settings.containsKey(firstPlateKey)) setting(settings, firstPlateKey, selectedBedTemperature(config, true));
         setting(settings, "fan_min_speed", number(config.fanMinPercent));
         setting(settings, "fan_max_speed", number(config.fanMaxPercent));
         String fanCoolingTime = config.nativeSettings.getOrDefault("fan_below_layer_time", "60");

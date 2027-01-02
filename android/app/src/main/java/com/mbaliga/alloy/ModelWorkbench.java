@@ -153,10 +153,21 @@ public final class ModelWorkbench {
             labels[index] = FileNames.forPart(name, "Array") + " copy " + (index + 1);
         }
         MeshModel result = MeshModel.combine(FileNames.forPart(name, "Array"), sources, labels, bedX);
+        numberCopies(source, result);
         if (result.minX < -0.001f || result.minY < -0.001f || result.minZ < -0.001f
                 || result.maxX > bedX + 0.001f || result.maxY > bedY + 0.001f || result.maxZ > bedZ + 0.001f)
             throw new IOException("Array copies do not fit the selected build volume");
         return result;
+    }
+
+    /** Counts the copies of each part through, also when what is copied are copies already. */
+    private static void numberCopies(MeshModel source, MeshModel result) {
+        java.util.HashMap<String, Integer> counted = new java.util.HashMap<>();
+        for (int index = 0; index < result.parts.length; index++) {
+            MeshModel.Part part = result.parts[index];
+            String own = (source.parts.length == 1 ? result.displayName : source.parts[index % source.parts.length].name).replaceFirst("( copy \\d+)+$", "");
+            result.parts[index] = new MeshModel.Part(own + " copy " + counted.merge(own, 1, Integer::sum), part.triangleStart, part.triangleCount);
+        }
     }
 
     /**

@@ -182,6 +182,7 @@ public final class ProfileCatalog {
      * the documents or in the catalogue of this app; without it the import
      * stops and says which one is missing. What a preset leaves open without
      * naming another comes from the recipe in use, and the notes say what.
+     * @param baseline the profile in use {@linkplain Profile#with with the recipe} a person made of it, because that recipe is what stays
      */
     static Imported importPresets(Profile baseline, byte[][] documents, BundledPresets catalogue) throws IOException {
         return importPresets(baseline, documents, catalogue, documents != null && documents.length == 1 ? "This file" : "One of the files");
@@ -345,13 +346,20 @@ public final class ProfileCatalog {
         if (fanMin > fanMax && ofFilament.has(FAN_MAX) && !ofFilament.has(FAN_MIN)) fanMin = fanMax;
 
         LinkedHashMap<String, String> nativeSettings = new LinkedHashMap<>();
+        boolean otherHeat = false;
+        if (ofFilament.asked) for (String key : BED_KEYS) otherHeat |= ofFilament.has(key);
         // The chosen printer's values are the ones a process, a filament or another
         // preset of that printer builds on, but must not silently become the
         // machine limits of a different printer.
         for (Map.Entry<String, String> setting : baseline.nativeSettings.entrySet()) {
             String section = BundledPresets.section(setting.getKey());
             BundledPresets.Preset base = bases.get(section);
-            if (samePrinter && (base == null || "curr_bed_type".equals(setting.getKey()))) nativeSettings.put(setting.getKey(), setting.getValue());
+            // What the files say nothing about stays, also on another printer. Only its limits are its own.
+            boolean stays = !project && (BundledPresets.FILAMENT.equals(section) || "curr_bed_type".equals(setting.getKey()) ? filament.isEmpty()
+                    : BundledPresets.PROCESS.equals(section) && process.isEmpty() && processFrom == baseline);
+            // A filament with a temperature for one plate says nothing about the others, and those in use are for another filament.
+            if (otherHeat && setting.getKey().contains("_plate_temp")) continue;
+            if (stays || samePrinter && (base == null || "curr_bed_type".equals(setting.getKey()))) nativeSettings.put(setting.getKey(), setting.getValue());
         }
         Map<String, Profile> sections = new LinkedHashMap<>();
         sections.put(BundledPresets.MACHINE, printerFrom);
@@ -394,7 +402,7 @@ public final class ProfileCatalog {
         java.util.LinkedHashSet<String> filled = new java.util.LinkedHashSet<>(ofPrinter.filled);
         filled.addAll(ofProcess.filled);
         filled.addAll(ofFilament.filled);
-        if (!filled.isEmpty()) notes.add("Not in the " + (project || documents.length == 1 ? "file" : "files") + ", so taken from " + baseline.name + ": "
+        if (!filled.isEmpty()) notes.add("Not in the " + (project || documents.length == 1 ? "file" : "files") + ", so taken from the recipe in use: "
                 + String.join(", ", filled).replaceFirst(", ([^,]*)$", " and $1") + ".");
         if (!project) {
             ArrayList<String> kept = new ArrayList<>();
@@ -414,6 +422,7 @@ public final class ProfileCatalog {
                 fanMin, fanMax, nativeSettings), notes);
     }
 
+    private static final String[] BED_KEYS = {"bed_temperature", "bed_temperature_c", "hot_plate_temp", "textured_plate_temp", "cool_plate_temp", "eng_plate_temp", "supertack_plate_temp", "textured_cool_plate_temp"};
     private static final String[] FAN_MIN = {"fan_min_speed", "fan_min_percent"}, FAN_MAX = {"fan_max_speed", "fan_max_percent"};
 
     /** The values of one preset with all it builds on, and a list of those it does not have. */
@@ -533,7 +542,7 @@ public final class ProfileCatalog {
             Profile saved = decodeForeign(root);
             ArrayList<String> notes = new ArrayList<>();
             Profile known = catalogue.whole(saved.id);
-            if (known != null && same(known, saved)) return new Imported(known, notes);
+            if (known != null && (same(known, saved) || same(known.onItsPlate(), saved))) return new Imported(known, notes);
             if (isImported(saved)) return new Imported(saved, notes);
             // It has the name of a profile of the app and other values, from another version of the app or by hand. Under its own name those would be lost.
             String revision = hex(MessageDigest.getInstance("SHA-1").digest(document));
@@ -1249,6 +1258,32 @@ public final class ProfileCatalog {
             config.filament = material;
             config.nativeSettings.clear();
             config.nativeSettings.putAll(nativeSettings);
+        }
+
+        /** This profile with the values of a recipe that was made from it; itself where nobody changed any. */
+        Profile with(Slicer.Config recipe) {
+            Slicer.Config own = new Slicer.Config();
+            applyTo(own);
+            if (SliceRestore.sameConfig(own, recipe)) return this;
+            return new Profile(id, name, false, provenanceSource, provenanceRevision, printerId, bedX, bedY, buildZ, nozzle,
+                    recipe.layerHeight, recipe.firstLayerHeight, recipe.infill * 100d, recipe.perimeters, recipe.topLayers, recipe.bottomLayers,
+                    recipe.supports, recipe.supportThresholdDegrees, recipe.travelSpeed, recipe.outerWallSpeed, recipe.innerWallSpeed,
+                    recipe.infillSpeed, recipe.initialLayerSpeed, filamentId, filamentName, material, recipe.filamentDiameter,
+                    recipe.nozzleTemperature, recipe.firstLayerNozzleTemperature, recipe.bedTemperature, recipe.firstLayerBedTemperature,
+                    recipe.extrusionMultiplier, recipe.maxVolumetricSpeed, recipe.fanMinPercent, recipe.fanMaxPercent, recipe.nativeSettings);
+        }
+
+        /** As the app starts it: on the plate the printer comes with. */
+        Profile onItsPlate() {
+            Slicer.Config start = new Slicer.Config();
+            startIn(start);
+            return with(start);
+        }
+
+        /** Gives a recipe these values, on the plate the printer comes with. */
+        void startIn(Slicer.Config config) {
+            applyTo(config);
+            BuildPlate.use(config, BuildPlate.startsOn(this));
         }
 
         public String buildVolumeLabel() {

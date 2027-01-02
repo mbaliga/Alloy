@@ -74,7 +74,13 @@ public final class LearningCatalog {
         /** Also while the word is still being typed. */
         private boolean has(String word) {
             String stem = stem(word);
-            for (String own : words) if (own.startsWith(word) || own.startsWith(stem)) return true;
+            for (String own : words) if (own.startsWith(word) || (stem.length() > 3 ? own.startsWith(stem) : own.equals(stem))) return true;
+            return false;
+        }
+
+        /** Whether the page is about this, and does not only mention it on the way. */
+        private boolean about(List<String> asked) {
+            for (String own : split(title + " " + summary + " " + keywords)) for (String word : asked) if (stem(own).equals(stem(word)) || own.startsWith(word)) return true;
             return false;
         }
 
@@ -92,7 +98,7 @@ public final class LearningCatalog {
     }
 
     /** Words that say nothing about what is wrong. */
-    private static final Set<String> SMALL = new HashSet<>(java.util.Arrays.asList(("a an and any are at be been but by can cannot did do does don for from get gets had has have how "
+    private static final Set<String> SMALL = new HashSet<>(java.util.Arrays.asList(("a an and any are as at be been but by can cannot did do does don for from get gets had has have how "
             + "i in into is it its keep keeps like me my no not of off on or so t s the there they this to too very was what when why will with won doesn isn up print prints printing printer").split(" ")));
 
     private static List<String> split(String text) {
@@ -124,9 +130,8 @@ public final class LearningCatalog {
         List<String> asked = asked(query);
         ArrayList<Article> near = new ArrayList<>(), usual = new ArrayList<>();
         for (Article article : articles) {
-            if (!"troubleshoot".equals(article.kind)) continue;
             if (article.hits(asked) > 0) near.add(article);
-            if (!"Hard stop".equals(article.safety)) usual.add(article);
+            if ("troubleshoot".equals(article.kind) && !"Hard stop".equals(article.safety)) usual.add(article);
         }
         near.sort((one, other) -> other.hits(asked) - one.hits(asked));
         ArrayList<Article> chosen = near.isEmpty() ? usual : near;
@@ -195,7 +200,7 @@ public final class LearningCatalog {
     }
 
     /**
-     * Search the symptom guide with stop-now advice ahead of routine recovery.
+     * Search all of Learn, with stop-now advice ahead of routine recovery.
      * An empty query intentionally returns only hard-stop cards, not the entire
      * troubleshooting library; this keeps urgent safety guidance visible while
      * the reader decides what to search for.
@@ -209,14 +214,12 @@ public final class LearningCatalog {
             if ((empty || article.matches(needle)) && !results.contains(article)) results.add(article);
         }
         if (!empty) {
-            for (Article article : articles) {
-                if (!"troubleshoot".equals(article.kind) || "Hard stop".equals(article.safety)) continue;
-                if (article.matches(needle)) results.add(article);
-            }
-            // What the page is about comes before a page that only mentions it; when to stop still comes first.
+            for (Article article : articles)
+                if (!results.contains(article) && article.matches(needle)) results.add(article);
+            // When to stop comes first, where that is what was asked about; then what the page is about before a page that only mentions it.
             List<String> asked = asked(needle);
-            results.sort((one, other) -> !one.safety.equals(other.safety) && ("Hard stop".equals(one.safety) || "Hard stop".equals(other.safety))
-                    ? "Hard stop".equals(one.safety) ? -1 : 1 : other.hits(asked) - one.hits(asked));
+            results.sort(java.util.Comparator.comparing((Article article) -> !("Hard stop".equals(article.safety) && article.about(asked)))
+                    .thenComparing(article -> -article.hits(asked)).thenComparing(article -> !"troubleshoot".equals(article.kind)));
         }
         return Collections.unmodifiableList(results);
     }

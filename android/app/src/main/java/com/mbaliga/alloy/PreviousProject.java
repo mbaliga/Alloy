@@ -31,9 +31,21 @@ public final class PreviousProject {
 
     /** Whether replacing this plate would take something away. */
     static boolean isWork(PlateStore.Plate plate, ModelHistoryStore history) {
-        if (plate == null || plate.uris.isEmpty()) return false;
-        boolean starter = plate.names.size() == 1 && (STARTER.equals(plate.names.get(0)) || EARLIER_STARTER.equals(plate.names.get(0)));
-        return !starter || history != null && history.canUndo(plate.index);
+        if (plate == null) return false;
+        boolean steps = history != null && history.canUndo(plate.index);
+        if (!plate.uris.isEmpty()) return steps || !isStarter(plate);
+        // A plate that was cleared has its models in its steps.
+        if (!steps) return false;
+        int filled = 0;
+        for (PlateStore.Plate step : history.steps(plate.index)) if (!step.uris.isEmpty()) {
+            if (!isStarter(step)) return true;
+            filled++;
+        }
+        return filled > 1;
+    }
+
+    private static boolean isStarter(PlateStore.Plate plate) {
+        return plate.names.size() == 1 && (STARTER.equals(plate.names.get(0)) || EARLIER_STARTER.equals(plate.names.get(0)));
     }
 
     /** Keeps what is open now, in place of what was kept before. */

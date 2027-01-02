@@ -222,6 +222,16 @@
     "ironing_flowrate": "10%",
     "spiral_vase": "0",
     "brim_separation": "0.1",
-    "complete_objects": "0"
+    "complete_objects": "0",
+    "cool_plate_temp": "0",
+    "cool_plate_temp_initial_layer": "0",
+    "eng_plate_temp": "70",
+    "eng_plate_temp_initial_layer": "70",
+    "hot_plate_temp": "70",
+    "hot_plate_temp_initial_layer": "70",
+    "textured_plate_temp": "70",
+    "textured_plate_temp_initial_layer": "70",
+    "supertack_plate_temp": "70",
+    "supertack_plate_temp_initial_layer": "70"
   }
 }

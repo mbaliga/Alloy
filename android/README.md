@@ -34,6 +34,7 @@ The repository now contains a runnable Android application. It can:
   including 14-day service-soon and overdue states;
 - keep up to eight bounded plate snapshots, each with its own model sources, selection and transforms, so a box, lid and parts can be prepared as one phone project;
 - save and reopen a portable `.alloy.zip` project archive containing source models, plate transforms, the printer profile and recipe, workshop inventory state and bounded modeling history, so a project is not tied to one cloud-document URI; an archive over its size limit leaves out the oldest undo steps and says how many;
+- save the model of a plate as STL, turned, sized and arranged as it stands there, for any other program;
 - bring back the previous project after starting or opening another one; the workshop inventory on the phone is replaced only when asked for;
 - stage complete gcode.3mf artifacts in durable app-private storage with bounded retention, size/SHA-256 verification, and checkpoint recovery for controlled phone-to-printer upload;
 - run upload, start, telemetry monitoring and cancellation in an Android foreground printer-job service so ordinary Activity recreation does not tear down a live LAN session;
@@ -78,6 +79,16 @@ nozzle cannot lift off its top. It warns about temperatures that are unusual for
 The limits follow the printer a profile was made for, whatever the profile is called. A filament
 or process preset on its own changes nothing about the printer.
 
+Every build plate is heated to what the maker's preset has for it; the pinned source is compared with
+the profiles by `ci/verify_profile_snapshot.py`. 0 °C there means that the filament is not made for the
+plate, and the app says so. Two A1 mini recipes, PETG HF and TPU 95A HF, still have the temperature of the
+High Temp plate only, and the app asks for the others. The A1 and A1 mini start on the textured PEI plate
+they come with.
+
+A preset goes over the recipe in use. One for a filament leaves layers, infill, walls, supports and plate
+as they are, one for the print settings leaves temperatures and flow, and the app asks before it replaces
+anything a person set. An exported profile holds the recipe in use with these changes.
+
 A preset that builds on one of the maker's gets the rest from the presets that come with the
 app. When the one it builds on is in neither place, the import stops and names it. Whatever
 had to be taken from the recipe in use is said after the import.
@@ -103,7 +114,9 @@ model**, **Slice**, **Export**, or what is running. **Find** opens the Library, 
 missing before a file can be sent, and the five places are Home, Library, Prepare, History and More.
 
 **More** has **Add to this plate**, **Parts** (move, turn or remove one), and the plates can be
-deleted and brought back. A step of the **History** can be tapped to go straight to it.
+deleted and brought back. A step of the **History** can be tapped to go straight to it. Undo says which step it took back; a change
+of the recipe is no step. A deleted plate comes back in any free place, and a plate that was cleared keeps
+its steps when another model is put on it.
 
 The **Recipe** opens at what was tapped, with the settings most prints need; the rest is under
 **All settings**. Settings the offline engine does not follow are not offered there, and the recipe

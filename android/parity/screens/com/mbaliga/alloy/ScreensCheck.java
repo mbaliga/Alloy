@@ -132,13 +132,19 @@ public final class ScreensCheck {
         questions.put("open a project", () -> call("offerImportedProject", new Class<?>[]{ProjectArchive.ImportedProject.class, String.class, android.net.Uri.class}, other, "Lamp for the long hallway, second try.alloy.zip", null));
         // A recipe of one's own, on a plate that no other material has a temperature for.
         Slicer.Config mine = (Slicer.Config) field("config");
-        BuildPlate.change(mine.nativeSettings, BuildPlate.DEFAULT, 60f, 60f, "Textured PEI Plate");
+        BuildPlate.change(mine.nativeSettings, BuildPlate.DEFAULT, 60f, 60f, "Textured Cool Plate");
         mine.nozzleTemperature = 231f;
         ProfileCatalog.Profile petg = ProfileCatalog.loadMaterialProfiles(activity.getAssets(), "bambu.a1-mini").get(2);
         RecipeChange change = new RecipeChange((ProfileCatalog.Profile) field("profile"), mine, petg, null);
         questions.put("recipe after another material", () -> call("recipeForm", new Class<?>[]{RecipeSection.class, RecipeChange.class}, RecipeSection.MATERIAL, change));
         questions.put("another material", () -> { call("showMaterialRecipePicker", new Class<?>[0]); StartCheck.find("PETG HF").performClick(); });
         questions.put("how warm is the plate", () -> call("applyBundledProfile", new Class<?>[]{RecipeChange.class}, change));
+        questions.put("a preset over a recipe of one's own", () -> call("offerImportedRecipe", new Class<?>[]{ProfileCatalog.Imported.class}, preset()));
+        questions.put("a plate the filament is not made for", () -> {
+            Slicer.Config cold = mine.copy();
+            BuildPlate.use(cold, "Cool Plate");
+            call("applyBundledProfile", new Class<?>[]{RecipeChange.class}, new RecipeChange((ProfileCatalog.Profile) field("profile"), cold, pick("PETG Basic"), null));
+        });
         for (Map.Entry<String, Runnable> each : questions.entrySet()) {
             page = each.getKey();
             Dialog.OPENED.clear();
@@ -149,6 +155,20 @@ public final class ScreensCheck {
         }
         Dialog.OPENED.clear();
         return questions.size();
+    }
+
+    /** A print preset and a filament, over whatever is in use. */
+    static ProfileCatalog.Imported preset() {
+        String process = "{\"type\":\"process\",\"name\":\"0.20mm Strong for brackets\",\"inherits\":\"0.20mm Standard @BBL A1M\",\"wall_loops\":\"4\"}";
+        try { return ProfileCatalog.importPresets(pick("PLA Basic"), new byte[][]{process.getBytes(java.nio.charset.StandardCharsets.UTF_8)}, BundledPresets.load(activity.getAssets())); }
+        catch (java.io.IOException error) { throw new AssertionError(error); }
+    }
+
+    private static ProfileCatalog.Profile pick(String material) {
+        try {
+            for (ProfileCatalog.Profile profile : ProfileCatalog.loadMaterialProfiles(activity.getAssets(), "bambu.a1-mini")) if (MaterialWords.name(profile.filamentName).equals(material)) return profile;
+        } catch (java.io.IOException error) { throw new AssertionError(error); }
+        throw new AssertionError("there is no " + material);
     }
 
     /** What Bambu Lab says about each material, feeder and spool opens from the row that says it in short. */

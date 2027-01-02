@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Printers, recipes and the plates they are for. test_app_files.py runs these one by one. */
@@ -189,9 +190,9 @@ public final class AppRecipeCheck {
         require(!settings.containsKey("textured_plate_temp") && "40,40".equals(settings.get("cool_plate_temp")), "" + settings);
     }
 
-    /** The profiles that come with the app hold one bed temperature, for the hot plate. No other plate may be heated to it without a word. */
+    /** A plate that a recipe has no temperature for may not be heated to that of another one without a word. */
     static void aPlateWithoutATemperatureIsAskedAbout() throws Exception {
-        int asked = 0;
+        int asked = 0, unfit = 0;
         for (File file : new File("app/src/main/assets/profiles").listFiles()) {
             ProfileCatalog.Profile profile = bundled(file.getName());
             for (String[] plate : PLATES) {
@@ -204,6 +205,15 @@ public final class AppRecipeCheck {
                 BuildPlate.change(config.nativeSettings, BuildPlate.DEFAULT, hot, config.firstLayerBedTemperature, plate[0]);
                 String warnings = "" + PreparationValidator.validate(AppFilesCheck.box20(), config, profile).warnings;
                 require(warnings.contains("no bed temperature for the " + plate[0]) != known, file.getName() + " on the " + plate[0] + ": " + warnings);
+                boolean cold = known && BuildPlate.own(config.nativeSettings, plate[0], false) == 0f;
+                BuildPlate.use(config, plate[0]);
+                String trouble = BuildPlate.trouble(config.nativeSettings);
+                require(cold ? trouble.startsWith("Not for this plate.") && trouble.contains(plate[0]) : known == (trouble == null), file.getName() + ": " + trouble);
+                if (cold) {
+                    unfit++;
+                    warnings = "" + PreparationValidator.validate(AppFilesCheck.box20(), config, profile).warnings;
+                    require(warnings.contains("is not made for it"), warnings);
+                }
                 if (known) continue;
                 asked++;
                 require(BuildPlate.ask(plate[0]).contains(plate[0]), BuildPlate.ask(plate[0]));
@@ -216,7 +226,66 @@ public final class AppRecipeCheck {
                 require(BuildPlate.shown(config.nativeSettings, BuildPlate.DEFAULT, false, plate[0], 37f).equals(FieldValues.text(hot, 3)), "and the hot plate keeps its own");
             }
         }
-        require(asked > 40, "plates asked about: " + asked);
+        require(asked >= 12 && unfit >= 10, "plates asked about: " + asked + ", plates that are not for a filament: " + unfit);
+    }
+
+    /** Every plate is heated to what the maker's preset has for it, and the A1 printers start on the one they come with. */
+    static void everyPlateHasItsOwnTemperature() throws Exception {
+        ProfileCatalog.Profile pla = bundled("a1-mini-0.4-pla-basic.json");
+        Object[][] wanted = {{"Cool Plate", 35f}, {"Engineering Plate", 0f}, {"High Temp Plate", 60f}, {"Textured PEI Plate", 65f}, {"Supertack Plate", 45f}};
+        for (Object[] plate : wanted) {
+            Slicer.Config config = new Slicer.Config();
+            pla.applyTo(config);
+            BuildPlate.use(config, (String) plate[0]);
+            require(config.bedTemperature == (Float) plate[1] && config.firstLayerBedTemperature == (Float) plate[1], plate[0] + ": " + config.bedTemperature);
+        }
+        for (Object[] start : new Object[][]{{"a1-mini-0.4-pla-basic.json", "Textured PEI Plate", 65f}, {"a1-0.4-tpu-95a.json", "Textured PEI Plate", 45f}, {"p1s-0.4-pla-basic.json", null, 55f}}) {
+            Slicer.Config config = new Slicer.Config();
+            bundled((String) start[0]).startIn(config);
+            require(java.util.Objects.equals(config.nativeSettings.get("curr_bed_type"), start[1]) && config.bedTemperature == (Float) start[2], start[0] + " starts at " + config.bedTemperature);
+        }
+        // The profile as it was saved on that plate is still the one of the app, and no stranger.
+        ProfileCatalog.Imported back = ProfileCatalog.importPresets(pla, new byte[][]{ProfileCatalog.serialize(pla.onItsPlate())}, BundledPresets.load(ASSETS));
+        require(!ProfileCatalog.isImported(back.profile), "the profile of the app came back as " + back.profile.id);
+    }
+
+    /** A preset for one thing leaves the rest as the person set it, and what it does replace is named. */
+    static void aPresetIsPutOverTheRecipeInUse() throws Exception {
+        BundledPresets catalogue = BundledPresets.load(ASSETS);
+        ProfileCatalog.Profile pla = bundled("a1-mini-0.4-pla-basic.json");
+        Slicer.Config mine = new Slicer.Config(), next = new Slicer.Config();
+        pla.startIn(mine);
+        require(RecipeChange.gone(pla, mine, mine).isEmpty(), "nobody set anything");
+        mine.layerHeight = 0.12f; mine.infill = 0.4f; mine.perimeters = 5; mine.supports = true; mine.nativeSettings.put("support_material_contact_distance", "0.25");
+        ProfileCatalog.Imported filament = ProfileCatalog.importPresets(pla.with(mine), new byte[][]{preset("filament", "My PETG", "inherits", "Bambu PETG HF @BBL A1M", "nozzle_temperature", "245")}, catalogue);
+        filament.profile.applyTo(next);
+        require(next.layerHeight == 0.12f && Math.abs(next.infill - 0.4f) < 0.0001f && next.perimeters == 5 && next.supports && "0.25".equals(next.nativeSettings.get("support_material_contact_distance")), "the print settings went");
+        require("Textured PEI Plate".equals(next.nativeSettings.get("curr_bed_type")) && next.nozzleTemperature == 245f, "the plate " + next.nativeSettings.get("curr_bed_type"));
+        require(RecipeChange.gone(pla, mine, next).isEmpty(), "" + RecipeChange.gone(pla, mine, next));
+        // The other way round.
+        pla.startIn(mine);
+        mine.nozzleTemperature = mine.firstLayerNozzleTemperature = 250f; mine.extrusionMultiplier = 0.93f; mine.supports = true; mine.infill = 0.4f;
+        mine.bedTemperature = mine.firstLayerBedTemperature = 72f;
+        BuildPlate.keep(mine.nativeSettings, "Textured PEI Plate", false, 72f); BuildPlate.keep(mine.nativeSettings, "Textured PEI Plate", true, 72f);
+        ProfileCatalog.importPresets(pla.with(mine), new byte[][]{preset("process", "Strong", "inherits", "0.20mm Standard @BBL A1M", "wall_loops", "4")}, catalogue).profile.applyTo(next);
+        require(next.nozzleTemperature == 250f && next.bedTemperature == 72f && next.extrusionMultiplier == 0.93f && next.perimeters == 4, "the filament went: " + next.nozzleTemperature + "/" + next.bedTemperature);
+        List<String> gone = RecipeChange.gone(pla, mine, next);
+        require(gone.equals(Arrays.asList("infill", "supports")), "what goes is named: " + gone);
+        // A filament that has a temperature for one plate takes none of another filament's for the rest.
+        pla.startIn(mine);
+        ProfileCatalog.importPresets(pla.with(mine), new byte[][]{preset("filament", "My ABS", "filament_type", "ABS", "hot_plate_temp", "90")}, catalogue).profile.applyTo(next);
+        require(BuildPlate.borrowed(next.nativeSettings) && !next.nativeSettings.containsKey("textured_plate_temp"), "ABS at the temperature of PLA: " + next.bedTemperature);
+    }
+
+    static void aSavedProfileHoldsTheRecipeInUse() throws Exception {
+        ProfileCatalog.Profile pla = bundled("a1-mini-0.4-pla-basic.json");
+        Slicer.Config mine = new Slicer.Config(), back = new Slicer.Config();
+        pla.startIn(mine);
+        mine.infill = 0.4f; mine.supports = true; mine.nozzleTemperature = 228f;
+        ProfileCatalog.load(new ByteArrayInputStream(ProfileCatalog.serialize(pla.with(mine)))).applyTo(back);
+        require(SliceRestore.sameConfig(mine, back), "infill " + back.infill + ", nozzle " + back.nozzleTemperature);
+        pla.applyTo(mine);
+        require(pla.with(mine) == pla, "an untouched profile stays itself");
     }
 
     static void theFilamentIsTheOneTheProjectUsed() throws Exception {
@@ -269,7 +338,10 @@ public final class AppRecipeCheck {
                 String where = name + ": " + imported.name;
                 require(imported.name.startsWith(called[0] + " · "), where);
                 require(imported.printerId.equals(printer.printerId) && imported.buildZ == printer.buildZ, where + " is for " + imported.printerId);
-                require(imported.nativeSettings.keySet().containsAll(printer.nativeSettings.keySet()), where + " has " + imported.nativeSettings.size() + " settings");
+                java.util.Set<String> kept = new java.util.HashSet<>(printer.nativeSettings.keySet());
+                // The temperatures of the filament before are not those of this one.
+                if (files == choices[0]) kept.removeIf(key -> key.contains("_plate_temp") && !key.equals("hot_plate_temp"));
+                require(imported.nativeSettings.keySet().containsAll(kept), where + " has " + imported.nativeSettings.size() + " settings");
                 require(imported.nativeSettings.get("printer_model").equals(printer.nativeSettings.get("printer_model")), where);
                 require(Arrays.equals(limits(imported), own), where + " allows " + Arrays.toString(limits(imported)) + ", not " + Arrays.toString(own));
             }
@@ -288,7 +360,8 @@ public final class AppRecipeCheck {
         require(garage.name.startsWith("Garage · ") && limits(garage)[0] == 100d && garage.printerId.endsWith("bambu-lab-p1s"), garage.name + " " + garage.printerId);
         Map<String, String> p1s = bundled("p1s-0.4-petg-hf.json").nativeSettings;
         for (Map.Entry<String, String> setting : garage.nativeSettings.entrySet())
-            require(setting.getValue().equals(p1s.get(setting.getKey())), "not a setting of the P1S: " + setting);
+            require(setting.getValue().equals((BundledPresets.FILAMENT.equals(BundledPresets.section(setting.getKey())) ? mini.nativeSettings : p1s).get(setting.getKey())),
+                    "neither a setting of the P1S nor of the filament that stays: " + setting);
         ProfileCatalog.Profile desk = ProfileCatalog.importPresets(mini, new byte[][]{preset("machine", "Desk", "inherits", "Bambu Lab A1 mini 0.4 nozzle")}, catalogue).profile;
         require(limits(desk)[0] == 80d && desk.nativeSettings.size() >= mini.nativeSettings.size(), desk.name);
         // Some files leave the maker out of the model. It is the same printer.
