@@ -131,7 +131,7 @@ export function buildNetwork(roads, opt = {}) {
     const ja = jOf(s.a), jb = jOf(s.b); let ta = Math.min(trimAt(s, ja), s.len * 0.38), tb = Math.min(trimAt(s, jb), s.len * 0.38);
     const pts = slice(s.pts, ta, s.len - tb), C = CLASSES[s.road.cls], W = width(s), one = tight.has(s) && f(s) + b(s) > 1 && !(f(s) && b(s)), n1 = one ? +!!f(s) : f(s), n2 = one ? +!!b(s) : b(s), laneW = one ? W : s.road.laneW;
     const mk = (p, from, to, lanes, back) => {
-      const c = cumLength(p), l = { i: links.length, id: `${s.road.id}${s.a === s.ids[0] ? '' : ''}@${s.a}${back ? '<' : '>'}${s.b}`, road: s.road.id, alias: s.alias || null, name: s.road.name, cls: s.road.cls, rank: C.rank + (s.road.round ? 100 : 0) + (s.road.slip ? -0.5 : 0), from, to, n0: back ? s.b : s.a, n1: back ? s.a : s.b, pts: p, cum: c, len: c[c.length - 1], lanes, laneW, W: lanes * laneW, edge: W / 2, speed: s.road.speed / 3.6, conns: [], twin: -1, round: !!s.road.round, bus: s.road.bus || 0 };
+      const c = cumLength(p), l = { i: links.length, id: `${s.road.id}${s.a === s.ids[0] ? '' : ''}@${s.a}${back ? '<' : '>'}${s.b}`, road: s.road.id, alias: s.alias || null, name: s.road.name, cls: s.road.cls, rank: C.rank + (s.road.round ? 100 : 0) + (s.road.slip ? -0.5 : 0), from, to, n0: back ? s.b : s.a, n1: back ? s.a : s.b, pts: p, cum: c, len: c[c.length - 1], lanes, laneW, W: lanes * laneW, edge: W / 2, speed: s.road.speed / 3.6, conns: [], twin: -1, round: !!s.road.round, slip: !!s.road.slip, bus: s.road.bus || 0 };
       links.push(l); from.outs.push(l); to.ins.push(l); return l;
     };
     const F = n1 > 0 ? mk(pts, ja, jb, n1, false) : null, R = n2 > 0 ? mk([...pts].reverse(), jb, ja, n2, true) : null;

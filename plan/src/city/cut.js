@@ -3,6 +3,7 @@
 // chopped into a dozen false entrances. So the streets are cut a little outside the outline, a short dip is kept whole, and a stub
 // between a junction and its cut is long enough to queue on.
 import { cumLength, along, slice, nearest, inRing, bounds, centroid, area, cross, hyp, Grid } from '../geo.js';
+import { besideTold } from '../osm.js';
 
 export const EDGE = { over: 25, dip: 150, stub: 45, margin: 90 }; // metres: kept beyond the outline, a dip that stays whole, the least length to a cut, how much more map to ask for
 
@@ -46,8 +47,8 @@ export function cutTo(base, outline) {
   const walks = lines(base.walks, (w, a, b) => { const c = cumLength(w.pts), ids = [], pts = slice(w.pts, a, b); ids.push(`${w.nodes[0]}~${a.toFixed(0)}`); w.nodes.forEach((n, i) => { if (i && i < w.nodes.length - 1 && c[i] > a + 0.01 && c[i] < b - 0.01) ids.push(n); }); ids.push(`${w.nodes[w.nodes.length - 1]}~~${b.toFixed(0)}`); if (a < 0.5) ids[0] = w.nodes[0]; if (b > c[c.length - 1] - 0.5) ids[ids.length - 1] = w.nodes[w.nodes.length - 1]; return ids.length === pts.length ? { ...w, nodes: ids, pts } : w; });
   const rails = lines(base.rails, (w, a, b) => ({ ...w, pts: slice(w.pts, a, b) })), buildings = base.buildings.filter((b) => inRing(centroid(b.ring), ring)), places = base.places.filter((p) => (p.ring ? touches(p.ring, ring) : within([p.x, p.y], ring, edge, EDGE.over)));
   const areas = base.areas.flatMap((a) => { const q = a.ring || a.line; if (!meet(bounds(q), R, 0)) return []; if (a.ring) return touches(a.ring, ring) ? [a] : []; return stays(a.line, ring).map(([s, e]) => ({ ...a, line: slice(a.line, s, e) })); });
-  const km = keep.reduce((s, r) => s + cumLength(r.pts).at(-1), 0) / 1000, share = (k) => { let a = 0, b = 0; for (const r of keep) { const l = cumLength(r.pts).at(-1); b += l; if (!r[k]) a += l; } return b ? a / b : 0; };
-  return { ...base, roads: keep, walks, rails, buildings, places, areas, outline: ring.map((p) => p.map((v) => Math.round(v * 10) / 10)), box: [R[0] - 40, R[1] - 40, R[2] + 40, R[3] + 40].map((v) => Math.round(v * 10) / 10), quality: { ...base.quality, roadKm: km, buildings: buildings.length, lanes: share('gl'), speed: share('gs'), height: buildings.length ? buildings.filter((b) => !b.gh).length / buildings.length : 0 } };
+  const km = keep.reduce((s, r) => s + cumLength(r.pts).at(-1), 0) / 1000, share = (k) => { let a = 0, b = 0; for (const r of keep) { const l = cumLength(r.pts).at(-1); b += l; if (k(r)) a += l; } return b ? a / b : 0; };
+  return { ...base, roads: keep, walks, rails, buildings, places, areas, outline: ring.map((p) => p.map((v) => Math.round(v * 10) / 10)), box: [R[0] - 40, R[1] - 40, R[2] + 40, R[3] + 40].map((v) => Math.round(v * 10) / 10), quality: { ...base.quality, roadKm: km, buildings: buildings.length, lanes: share((r) => !r.gl), speed: share((r) => !r.gs), beside: share(besideTold), height: buildings.length ? buildings.filter((b) => !b.gh).length / buildings.length : 0 } };
 }
 /** Scraps cut off from the rest at a corner of the outline are left out: a street with nothing to join tells nobody anything. */
 function joined(roads) {

@@ -3,6 +3,7 @@
 import { NotMap } from './said.js';
 import { projector, area, centroid, bounds, dedupe, hyp, inRing } from './geo.js';
 import { keepsLeft } from './where.js';
+import { twins } from './street.js';
 
 /** The turn signs Plan reads, by their OpenStreetMap name. */
 export const TURNS = { no_left_turn: 'No left turn', no_right_turn: 'No right turn', no_straight_on: 'No way straight on', no_u_turn: 'No U-turn', only_left_turn: 'Left turn only', only_right_turn: 'Right turn only', only_straight_on: 'Straight on only' };
@@ -20,6 +21,8 @@ export const CLASSES = {
   service: { rank: 0, lanes: 1, speed: 15, laneW: 2.75, flow: 0, label: 'Service road' },
 };
 const LINKS = { motorway_link: 'motorway', trunk_link: 'trunk', primary_link: 'primary', secondary_link: 'secondary', tertiary_link: 'tertiary', road: 'unclassified', busway: null };
+/** What kind of street a piece is, in words. A slip road or a ramp is no motorway to whoever reads it. */
+export const kindOf = (r) => (r.slip ? (CLASSES[r.cls].rank > 6 ? 'Ramp' : 'Slip road') : CLASSES[r.cls].label);
 export const WALKS = new Set(['footway', 'path', 'pedestrian', 'steps', 'cycleway', 'track', 'corridor']);
 export { keepsLeft };
 
@@ -67,6 +70,18 @@ export function parseOsmText(text) {
 
 const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
 function speedOf(v) { if (!v) return null; const n = num(v); if (n == null) return /walk/.test(v) ? 7 : null; return /mph/.test(v) ? Math.round(n * 1.609) : n; }
+const inMetres = (v) => { const m = /^\s*(\d+(?:[.,]\d+)?)\s*(ft\b|feet|')?\s*(?:(\d+(?:\.\d+)?)\s*(?:"|in\b))?/.exec(v ?? ''); return m ? Math.round((m[2] ? +m[1].replace(',', '.') * 0.3048 + (m[3] || 0) * 0.0254 : +m[1].replace(',', '.')) * 100) / 100 || null : null; };
+const TRACK = { lane: 1.5, yes: 1.5, opposite_lane: 1.5, track: 2, opposite_track: 2, separate: 2 }, PARKED = { diagonal: 4.5, perpendicular: 5 }, MOST = { foot: 12, cycle: 5, park: 6 }; // metres where the map gives no width; the most that set_street takes
+/** What runs beside the lanes of a street, both sides of it together: { foot, cycle, park } in metres. What the tags do not speak of is left out; nought is what they say is not there. one: a one-way street, where a plain cycleway=lane is one lane. */
+function besides(t, one) {
+  const out = {}, of = (k, s, q = '') => t[`${k}:${s}${q}`] ?? t[`${k}:both${q}`], put = (k, v) => { if (v != null) out[k] = (out[k] || 0) + v; }, none = (v) => /^(no|none|no_parking|no_stopping|fire_lane)$/.test(v);
+  for (const s of ['left', 'right']) {
+    const wide = (k) => inMetres(of(k, s, ':width') ?? t[`${k}:width`]), walk = of('sidewalk', s) ?? (t.sidewalk === 'left' || t.sidewalk === 'right' ? (t.sidewalk === s ? 'yes' : 'no') : t.sidewalk === 'both' ? 'yes' : t.sidewalk), cycle = of('cycleway', s) ?? (one && s === 'right' && t.cycleway ? 'no' : t.cycleway), park = of('parking', s) ?? of('parking:lane', s), lies = of('parking', s, ':orientation') ?? park;
+    put('foot', walk == null ? null : none(walk) ? 0 : /^(yes|separate)$/.test(walk) ? wide('sidewalk') || 1.5 : null); put('cycle', cycle == null ? null : TRACK[cycle] ? wide('cycleway') || TRACK[cycle] : 0); put('park', park == null ? null : none(park) ? 0 : wide('parking') || PARKED[lies] || 2);
+  } return out;
+}
+/** Whether the map says anything of what runs beside the lanes here. */
+export const besideTold = (r) => r.foot != null || r.cycle != null || r.park != null;
 /** What cars may do: the tag closest to them decides, so motorcar goes before motor_vehicle, that before vehicle, and vehicle before access. */
 const carTag = (t) => t.motorcar ?? t.motor_vehicle ?? t.vehicle ?? t.access;
 /** Green or water, from the tags of an area. */
@@ -129,7 +144,7 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
   const P = projector(la0, lo0), [x0, y0] = P.to(bb[1], bb[0]), [x1, y1] = P.to(bb[3], bb[2]), B = [x0, y0, x1, y1];
   const inside = (p, m = 0) => p[0] >= B[0] - m && p[0] <= B[2] + m && p[1] >= B[1] - m && p[1] <= B[3] + m;
   const pos = new Map(), at = (id) => { let p = pos.get(id); if (!p) { const n = nodes.get(id); if (!n) return null; const q = P.to(n.lat, n.lon); pos.set(id, p = [Math.round(q[0] * 100) / 100, Math.round(q[1] * 100) / 100]); } return p; };
-  const said = { lanes: 0, speed: 0, height: 0 }, tot = { road: 0, buildings: 0 };
+  const said = { lanes: 0, speed: 0, height: 0, beside: 0, limits: 0, miles: 0 }, tot = { road: 0, buildings: 0 };
   const roads = [], walks = [], buildings = [], areas = [], places = [], rails = [], grounds = [];
 
   // the runs of a way that are inside the box (one point past the edge is kept, so a road ends at the edge and not before it)
@@ -157,7 +172,7 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
     return (t1 - t0) * Math.hypot(dx, dy) < 2 ? null : [['a', t0], ['b', t1]].map(([s, t]) => ['e' + i + ':' + k + ':' + s, [a[0] + dx * t, a[1] + dy * t], true]);
   };
 
-  const turned = new Set(); // points of streets that are drawn against their one way, and turned round here
+  const turned = new Set(), aside = new Map(); // points of streets that are drawn against their one way, and turned round here
   for (const w of ways.values()) {
     const t = w.tags || {}; let h = t.highway;
     if (h && t.area !== 'yes') {
@@ -165,15 +180,16 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
       if (h && CLASSES[h] && !NO.has(carTag(t)) && !(h === 'service' && /parking_aisle|driveway|emergency_access/.test(t.service || ''))) {
         const C = CLASSES[h], round = t.junction === 'roundabout' || t.junction === 'circular';
         const one = t.oneway === 'yes' || t.oneway === '1' || t.oneway === 'true' || round || (h === 'motorway' && t.oneway !== 'no'), back = t.oneway === '-1';
-        const whole = (v) => { const n = num(v); return n == null || n <= 0 ? null : Math.max(1, Math.round(n)); }, L1 = whole(t.lanes), F = whole(t['lanes:forward']), K = whole(t['lanes:backward']), L = L1 ?? (F && K ? F + K : null); let f, b, shared = false; // one side given: the other is what is left
+        const whole = (v) => { const n = num(v); return n == null || n <= 0 ? null : Math.max(1, Math.round(n)); }, all = whole(t.lanes), mid = one || back ? 0 : whole(t['lanes:both_ways']) || 0, L1 = all - mid >= 2 ? all - mid : all, F = whole(t['lanes:forward']), K = whole(t['lanes:backward']), L = L1 ?? (F && K ? F + K : null); let f, b, shared = false; // one side given: the other is what is left
         if (one || back) { f = L || F || K || (isLink ? 1 : C.lanes); b = 0; } else if (L === 1 && !F && !K) { f = b = 1; shared = true; } else if (L) { f = F ?? Math.max(1, K ? L - K : Math.ceil(L / 2)); b = K ?? Math.max(1, F ? L - F : Math.floor(L / 2)); } else { f = b = C.lanes; }
         if (back) for (const id of w.nodes) turned.add(id);
-        const sp = speedOf(t.maxspeed); let ids = back ? [...w.nodes].reverse() : w.nodes;
+        const ref = C.rank > 3 && !isLink ? (t.ref || '').split(';')[0].trim().replace(/^([AM]) (?=\d)/, '$1') : ''; // “A 2” would be read as part of “a 2 m footpath”
+        const sp = speedOf(t.maxspeed), by = besides(t, one || back); if (sp) { said.limits++; if (/mph/.test(t.maxspeed)) said.miles++; } let ids = back ? [...w.nodes].reverse() : w.nodes;
         for (const r of runs(ids)) {
           const pts = r.map((q) => q[1]); let len = 0; for (let i = 1; i < pts.length; i++) len += hyp(pts[i - 1], pts[i]);
           if (len < 0.5) continue;
           tot.road += len; if (L && !shared) said.lanes += len; if (sp) said.speed += len;
-          roads.push({ id: 'w' + w.id + (roads.some((q) => q.id === 'w' + w.id) ? '.' + roads.length : ''), cls: h, name: t.name || '', f: Math.min(6, Math.max(1, f)), b: Math.max(0, Math.min(6, b)), speed: Math.min(200, Math.max(5, sp || C.speed)), laneW: shared ? 2.2 : C.laneW, nodes: r.map((q) => String(q[0])), pts, ...(round ? { round: true } : {}), ...(isLink ? { slip: true } : {}), ...(t.bridge && t.bridge !== 'no' ? { bridge: true } : {}), ...(t.tunnel && t.tunnel !== 'no' ? { tunnel: true } : {}), ...(r[0][2] ? { edge0: true } : {}), ...(r[r.length - 1][2] ? { edge1: true } : {}), ...(L && !shared ? {} : { gl: 1 }), ...(shared ? { shared: 1 } : {}), ...(t.foot === 'no' || t.motorroad === 'yes' ? { nowalk: 1 } : {}), ...(sp ? {} : { gs: 1 }) });
+          roads.push({ id: 'w' + w.id + (roads.some((q) => q.id === 'w' + w.id) ? '.' + roads.length : ''), cls: h, name: t.name || ref, f: Math.min(6, Math.max(1, f)), b: Math.max(0, Math.min(6, b)), speed: Math.min(200, Math.max(5, sp || C.speed)), laneW: shared ? 2.2 : C.laneW, nodes: r.map((q) => String(q[0])), pts, ...(round ? { round: true } : {}), ...(isLink ? { slip: true } : {}), ...(t.bridge && t.bridge !== 'no' ? { bridge: true } : {}), ...(t.tunnel && t.tunnel !== 'no' ? { tunnel: true } : {}), ...(r[0][2] ? { edge0: true } : {}), ...(r[r.length - 1][2] ? { edge1: true } : {}), ...(L && !shared ? {} : { gl: 1 }), ...(shared ? { shared: 1 } : {}), ...(mid ? { mid: 1 } : {}), ...(t.foot === 'no' || t.motorroad === 'yes' ? { nowalk: 1 } : {}), ...(sp ? {} : { gs: 1 }) }); if (Object.keys(by).length) { aside.set(roads.at(-1), by); said.beside += len; }
         }
       } else if (t.highway && (WALKS.has(t.highway) || CLASSES[h]) && t.foot !== 'no' && !(NO.has(t.access) && !/yes|designated|permissive/.test(t.foot || ''))) for (const r of runs(w.nodes)) walks.push({ nodes: r.map((q) => String(q[0])), pts: r.map((q) => q[1]), kind: t.highway, ...((t.bridge && t.bridge !== 'no') || (t.tunnel && t.tunnel !== 'no') ? { over: 1 } : {}) });
     }
@@ -184,6 +200,7 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
     else if (/^(river|canal|stream)$/.test(t.waterway || '')) for (const r of runs(w.nodes)) areas.push({ id: 'a' + w.id, kind: 'stream', line: r.map((q) => q[1]), name: t.name || '' });
     if (/^(rail|subway|light_rail|tram)$/.test(t.railway || '') && t.tunnel !== 'yes') for (const r of runs(w.nodes)) rails.push({ pts: r.map((q) => q[1]), kind: t.railway });
   }
+  const halves = twins(roads); for (const [r, by] of aside) for (const k in by) r[k] = Math.min(MOST[k], Math.round((by[k] / (halves.has(r.id) ? 1 : 2)) * 100) / 100); // a street has the same on both sides here, and one side of a divided road has it at its outer edge only
   function addBuilding(id, ring, t) {
     const c = centroid(ring); if (!inside(c)) return;
     if (area(ring) < 0) ring.reverse();
@@ -228,9 +245,9 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
   for (const a of areas) if (a.park) { const p = centroid(a.ring); if (inside(p)) places.push({ id: 'pk' + a.id, kind: 'park', name: a.name, x: p[0], y: p[1], ring: a.ring }); }
   if (!roads.length) throw new Error('This area has no streets that cars can use.');
   return {
-    name, sample, origin: [la0, lo0], earth: 'wgs84', box: B, roads, walks, buildings, areas, places, rails, signals, signs, turns, left: keepsLeft(la0, lo0),
+    name, sample, origin: [la0, lo0], earth: 'wgs84', box: B, roads, walks, buildings, areas, places, rails, signals, signs, turns, left: keepsLeft(la0, lo0), ...(said.miles > said.limits / 2 ? { mph: true } : {}),
     source: { from: sample ? 'invented' : 'OpenStreetMap', credit: sample ? '' : ATTRIBUTION, licence: sample ? '' : 'ODbL 1.0', date: json.osm3s?.timestamp_osm_base || '' },
-    quality: { lanes: tot.road ? said.lanes / tot.road : 0, speed: tot.road ? said.speed / tot.road : 0, height: tot.buildings ? said.height / tot.buildings : 0, roadKm: tot.road / 1000, buildings: tot.buildings, turnsUnread: unread, signs: signs.length, signsUnread, ...(frame ? { framed: 1 } : {}) },
+    quality: { lanes: tot.road ? said.lanes / tot.road : 0, speed: tot.road ? said.speed / tot.road : 0, beside: tot.road ? said.beside / tot.road : 0, height: tot.buildings ? said.height / tot.buildings : 0, roadKm: tot.road / 1000, buildings: tot.buildings, turnsUnread: unread, signs: signs.length, signsUnread, ...(frame ? { framed: 1 } : {}) },
   };
 }
 /** Joins the member ways of a multipolygon into closed rings. */

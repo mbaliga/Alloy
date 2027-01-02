@@ -1,6 +1,6 @@
 // Who drives where. Traffic through the area enters and leaves at its edges; traffic from homes and work comes from plots and buildings.
 // Every number here is an assumption until the user puts in a count, and is reported as one.
-import { CLASSES } from './osm.js';
+import { CLASSES, kindOf } from './osm.js';
 import { nearest, centroid, bounds, apart } from './geo.js';
 import { placeable } from './network.js';
 
@@ -20,7 +20,7 @@ export function gateFlows(net, traffic = {}) {
   for (const j of net.gates) {
     const i = j.outs.find((l) => l.canStart), o = j.ins.find((l) => l.canEnd); if (!i && !o) continue;
     const l = i || o, C = CLASSES[l.cls], base = C.flow * Math.min(1.6, l.lanes / C.lanes), key = j.key, set = traffic.gates?.[key];
-    out.push({ key, name: l.name || C.label, x: j.x, y: j.y, inLink: i ? i.i : -1, outLink: o ? o.i : -1, in: i ? (set?.in ?? base) : 0, out: o ? (set?.out ?? base) : 0, guessIn: i ? base : 0, guessOut: o ? base : 0, counted: !!set && (!i || set.in != null) && (!o || set.out != null), part: !!set, countedIn: !!i && set?.in != null, countedOut: !!o && set?.out != null, road: l.road, cls: l.cls });
+    out.push({ key, name: l.name || kindOf(l), x: j.x, y: j.y, inLink: i ? i.i : -1, outLink: o ? o.i : -1, in: i ? (set?.in ?? base) : 0, out: o ? (set?.out ?? base) : 0, guessIn: i ? base : 0, guessOut: o ? base : 0, counted: !!set && (!i || set.in != null) && (!o || set.out != null), part: !!set, countedIn: !!i && set?.in != null, countedOut: !!o && set?.out != null, road: l.road, cls: l.cls });
   }
   return out;
 }
