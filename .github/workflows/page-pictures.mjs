@@ -249,7 +249,7 @@ const DRAFT = {
     { workers: 'allow', open: draftReady, scenes: [{ name: 'empty', both: true, tablet: true, go: () => {} }] }, { workers: 'allow', open: draftReady, scenes: [{ name: 'drawn', both: true, go: draftDrawn }] },
     ...[
       { name: 'drawing', both: true, tablet: true, go: () => {} },
-      { name: 'picked', go: (t) => draftPick(t, 60, 35, 'Plate') }, { name: 'inspector', both: true, go: draftCard(60, 35, 'Plate') }, { name: 'inspector-text', go: draftCard(30, 101, 'Note') },
+      { name: 'picked', go: (t) => draftPick(t, 60, 35, 'Plate') }, { name: 'inspector', both: true, go: draftCard(60, 35, 'Plate') }, { name: 'inspector-text', go: draftCard(30, 101, 'Note') }, { name: 'inspector-hole', go: draftCard(33, 50, 'Left hole') },
       { name: 'menu', go: async (t) => { await draftPick(t, 137, 32, 'Marker'); await t.menuAt(await draftAt(t, 137, 32)); await t.shown('#cmenu'); } },
       { name: 'several', go: async (t) => { await draftPick(t, 60, 35, 'Plate'); await t.look(() => { window.__draft.runAction('several'); }); await t.tapAt(await draftAt(t, 137, 32)); await t.until(() => window.__draft.S.sel.size === 2, null, 5000); await t.shown('#scope'); } }, { name: 'inspector-several', both: true, go: async (t) => { await t.look(() => { window.__draft.runAction('select-all'); }); await draftDo('style', '#boxcard')(t); } },
       { name: 'dimension', go: async (t) => { await draftPick(t, 60, 92, 'Base line'); await draftDo('dimension', '#dpop')(t); } },
