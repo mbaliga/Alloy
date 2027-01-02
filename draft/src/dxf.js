@@ -39,7 +39,10 @@ const dxfText = (s) => String(s).replace(/%%/g, '%%37%%37').replace(/[\r\n\t]/g,
 /** Draft layers as DXF R12 text; y is flipped (DXF y points up). What a DXF cannot hold is said in words, pushed onto `notes`. */
 export function toDXF(nodes, { name = 'Alloy Draft', notes = [] } = {}) {
   let e = '', past = 0, fills = 0; const layers = new Map([['0', new Map()]]), types = new Map();
-  const on = (raw) => { const l = String(raw).replace(/[<>/\\":;?*|=,\s]+/g, '_').replace(/[^\x21-\x7e]/g, '_').slice(0, 31) || '0'; if (!layers.has(l)) layers.set(l, new Map()); return l; };
+  const names = new Map([['0', '0']]), other = [], on = (raw) => { // R12 takes 31 plain letters for a layer: two names that would come out the same are told apart
+    const was = String(raw); if (names.has(was)) return names.get(was); const plain = was.replace(/[<>/\\":;?*|=,\s]+/g, '_'), base = plain.replace(/[^\x21-\x7e]/g, '_'), word = /[a-z0-9]/i.test(base) ? base : 'LAYER', taken = new Set([...layers.keys()].map((k) => k.toUpperCase())); let l = word.slice(0, 31), n = 2;
+    while (taken.has(l.toUpperCase())) { const end = `-${n++}`; l = word.slice(0, 31 - end.length) + end; } if (l !== plain) other.push(`${was} is ${l}`); names.set(was, l); layers.set(l, new Map()); return l;
+  };
   const ink = (layer, hex) => { const c = colourIndex(hex), m = layers.get(layer); m.set(c, (m.get(c) || 0) + 1); return pair(62, c); };
   /** The line type of a stroke, named once for each pattern. */
   const typed = (st) => { const kind = lineKind(st); if (kind === 'solid') return ''; const key = st.dash.map(f6).join(); if (!types.has(key)) { const base = { dashed: 'DASHED', centre: 'CENTER' }[kind] || 'DASH', used = [...types.values()].map((t) => t.name); let n = 1; while (used.includes(n > 1 ? `${base}${n}` : base)) n++; types.set(key, { name: n > 1 ? `${base}${n}` : base, dash: st.dash.length % 2 ? [...st.dash, ...st.dash] : st.dash }); } return pair(6, types.get(key).name); };
@@ -61,7 +64,7 @@ export function toDXF(nodes, { name = 'Alloy Draft', notes = [] } = {}) {
       String(n.text).split('\n').forEach((line, i) => { if (!line.trim()) return; const y = f6(-(n.y + (i * 1.25 + BASE) * n.size)); e += pair(0, 'TEXT') + pair(8, layer) + ink(layer, n.fill ? n.fill.color : INK) + pair(10, f6(x)) + pair(20, y) + pair(30, 0) + pair(40, f6(n.size * CAP)) + pair(1, dxfText(line)) + (how ? pair(72, how) + pair(11, f6(x)) + pair(21, y) + pair(31, 0) : ''); });
     }
   };
-  go(nodes, '0', null, true); if (past) notes.push(`${past} × words that reach past their frame, written whole`); if (fills) notes.push('A DXF holds lines: fills and line widths are left out');
+  go(nodes, '0', null, true); if (other.length) notes.push(`layer names that DXF cannot hold: ${other.slice(0, 4).join(', ')}${other.length > 4 ? ` and ${other.length - 4} more` : ''}`); if (past) notes.push(`${past} × words that reach past their frame, written whole`); if (fills) notes.push('A DXF holds lines: fills and line widths are left out');
   const most = (m) => [...m].reduce((a, c) => (c[1] > a[1] ? c : a), [7, 0])[0], head = pair(0, 'SECTION') + pair(2, 'HEADER') + pair(9, '$ACADVER') + pair(1, 'AC1009') + pair(9, '$INSUNITS') + pair(70, 4) + pair(9, '$MEASUREMENT') + pair(70, 1) + pair(0, 'ENDSEC');
   const ltype = ({ name: t, dash }) => pair(0, 'LTYPE') + pair(2, t) + pair(70, 0) + pair(3, t[0] + t.slice(1).toLowerCase()) + pair(72, 65) + pair(73, dash.length) + pair(40, f6(dash.reduce((a, b) => a + b, 0))) + dash.map((v, i) => pair(49, f6(i % 2 ? -v : v))).join('');
   const tables = pair(0, 'SECTION') + pair(2, 'TABLES') + pair(0, 'TABLE') + pair(2, 'LTYPE') + pair(70, 1 + types.size) + pair(0, 'LTYPE') + pair(2, 'CONTINUOUS') + pair(70, 0) + pair(3, 'Solid line') + pair(72, 65) + pair(73, 0) + pair(40, 0) + [...types.values()].map(ltype).join('') + pair(0, 'ENDTAB')
@@ -123,10 +126,15 @@ export function splinePieces(degree, knots, control, weights = null) {
   }
   return out.length ? out : null;
 }
+/** One number over another in a line of words: 1/4, or + 0.1 / - 0.2 for a tolerance. Right after a digit it stands apart, so that 2 and 1/4 are not read as 21/4. */
+function stacked(s, close) {
+  const [a, b] = s.split('^').map((v) => v.trim()); if (b === undefined) return (close ? ' ' : '') + s.replace(/#/g, '/').trim();
+  return a && b ? `${close ? ' ' : ''}${a} / ${b}` : (close ? (a ? '^' : ' ') : '') + (a || b);
+}
 /** What a TEXT or MTEXT says, without its codes. */
 function wordsOf(raw, rich) {
   let t = String(raw).replace(/\\U\+([0-9a-f]{4})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
-  if (rich) t = t.replace(/\\\\/g, '\u0001').replace(/\\([{}])/g, (_, b) => (b === '{' ? '\u0002' : '\u0003')).replace(/\\[PX]/g, '\n').replace(/\\~/g, ' ').replace(/\\S([^;]*);/g, (_, s) => s.replace(/[#^]/g, '/')).replace(/\\[LlOoKk]/g, '').replace(/\\[A-Za-z][^;\\]*;/g, '').replace(/[{}]/g, '').replace(/\u0001/g, '\\').replace(/\u0002/g, '{').replace(/\u0003/g, '}');
+  if (rich) t = t.replace(/\\\\/g, '\u0001').replace(/\\([{}])/g, (_, b) => (b === '{' ? '\u0002' : '\u0003')).replace(/\\[PX]/g, '\n').replace(/\\~/g, ' ').replace(/\\S([^;]*);/g, (_, s) => `\u0004${s.replace(/[\u0001-\u0003]/g, '')}\u0005`).replace(/\\[LlOoKk]/g, '').replace(/\\[A-Za-z][^;\\]*;/g, '').replace(/[{}]/g, '').replace(/(\d?)([ \n]?)\u0004([^\u0005]*)\u0005/g, (_, d, gap, s) => d + gap + stacked(s, d && !gap)).replace(/\u0001/g, '\\').replace(/\u0002/g, '{').replace(/\u0003/g, '}');
   return t.replace(/%%37/g, '\u0001').replace(/%%([dcpuok])/gi, (_, c) => ({ d: '°', c: '⌀', p: '±' }[c.toLowerCase()] || '')).replace(/%%(\d{3})/g, (_, n) => String.fromCharCode(Number(n))).replace(/%%%/g, '%').replace(/\u0001/g, '%').trim();
 }
 
@@ -160,7 +168,12 @@ export function fromDXF(text) {
     const back = flat && nz < 0, sx = back && ['CIRCLE', 'ARC', 'LWPOLYLINE', 'POLYLINE', 'TEXT', 'ATTRIB', 'INSERT', 'SOLID', 'TRACE'].includes(t) ? -1 : 1, X = (v) => sx * v * scale + 0, Y = (v) => 0 - v * scale + 0;
     const ci = parseInt(get(e, 62, 256), 10), rgb = get(e, 420), colour = rgb !== undefined ? '#' + (parseInt(rgb, 10) & 0xffffff).toString(16).padStart(6, '0') : ci === 0 ? by.colour || INK : indexColour(ci === 256 ? own.colour : Math.abs(ci)) || INK;
     const lt = get(e, 6, 'BYLAYER'), kind = /^bylayer$/i.test(lt) ? own.line : /^byblock$/i.test(lt) ? by.line || 'solid' : lineOf(lt), lw = parseInt(get(e, 370, -1), 10), width = lw > 0 ? lw / 100 : lw === -2 && by.width ? by.width : own.width > 0 ? own.width : 0.25, dash = dashOf(kind, width);
-    const put = (n) => { if (found.length >= MOST) throw new Error(`That file draws more than ${MOST.toLocaleString('en')} shapes once its blocks are opened, which is more than one drawing should carry.`); found.push({ layer, paper, n: placed(n.kind === 'text' || n.fill ? n : { ...n, stroke: { color: colour, width, opacity: 1, cap: 'round', join: 'round', ...(dash ? { dash } : {}) } }, M, note) }); };
+    const put = (n, wide = 0) => { if (found.length >= MOST) throw new Error(`That file draws more than ${MOST.toLocaleString('en')} shapes once its blocks are opened, which is more than one drawing should carry.`); found.push({ layer, paper, n: placed(n.kind === 'text' || n.fill ? n : { ...n, stroke: wide > 0 ? { color: colour, width: Math.min(1000, wide * (M ? Math.sqrt(Math.abs(M[0] * M[3] - M[1] * M[2])) : 1)), opacity: 1, cap: 'butt', join: 'miter' } : { color: colour, width, opacity: 1, cap: 'round', join: 'round', ...(dash ? { dash } : {}) } }, M, note) }); };
+    /** A line through vertices; one that ends where it starts is a closed outline, whether or not the file says so. */
+    const outline = (v, closed, widths) => {
+      const a = v[0], z = v.at(-1); if (v.length > 2 && Math.hypot(a.x - z.x, a.y - z.y) < 1e-3) { closed = true; v.pop(); } if (v.length < 2) return;
+      const wide = widths.every((w) => Math.abs(w - widths[0]) < 1e-9) ? (widths[0] || 0) * scale : 0; if (!wide && widths.some((w) => w > 0)) note('lines whose width changes, drawn thin'); put({ kind: 'path', anchors: bulgePath(v, closed), closed }, wide);
+    };
     if (!flat && ['CIRCLE', 'ARC', 'LWPOLYLINE', 'POLYLINE', 'TEXT', 'ELLIPSE', 'INSERT', 'SOLID', 'TRACE'].includes(t)) { note('shapes that do not lie flat, left out'); return; }
     if (t === 'INSERT' || t === 'DIMENSION') {
       const b = blocks.get(get(e, 2, '')); if (!b) { note(t === 'INSERT' ? 'blocks that are kept in another file' : 'dimensions without a picture in the file'); return; } if (depth > 16) { note('blocks nested too deep'); return; }
@@ -171,10 +184,10 @@ export function fromDXF(text) {
     } else if (t === 'LINE') put({ kind: 'path', anchors: [{ x: X(num(e, 10)), y: Y(num(e, 20)) }, { x: X(num(e, 11)), y: Y(num(e, 21)) }], closed: false });
     else if (t === 'LWPOLYLINE') {
       const v = []; for (const [c, val] of e.g) { if (c === 10) v.push({ x: X(parseFloat(val)), y: 0, b: 0 }); else if (c === 20 && v.length) v.at(-1).y = Y(parseFloat(val)); else if (c === 42 && v.length) v.at(-1).b = -sx * parseFloat(val); }
-      if (v.length >= 2) put({ kind: 'path', anchors: bulgePath(v, flag(e, 1)), closed: flag(e, 1) });
+      const w = e.g.filter((q) => q[0] === 40 || q[0] === 41).map((q) => parseFloat(q[1])); outline(v, flag(e, 1), w.length ? w : [num(e, 43)]);
     } else if (t === 'POLYLINE') {
       const v = e.own.filter((q) => !flag(q, 16)).map((q) => ({ x: X(num(q, 10)), y: Y(num(q, 20)), b: -sx * num(q, 42) }));
-      if (flag(e, 16) || flag(e, 64)) note('3D meshes'); else if (v.length >= 2) put({ kind: 'path', anchors: bulgePath(v, flag(e, 1)), closed: flag(e, 1) });
+      if (flag(e, 16) || flag(e, 64)) note('3D meshes'); else { const w = e.own.flatMap((q) => [num(q, 40, num(e, 40)), num(q, 41, num(e, 41))]); outline(v, flag(e, 1), w); }
     } else if (t === 'SOLID' || t === 'TRACE') { const v = [[10, 20], [11, 21], [13, 23], [12, 22]].filter(([c]) => get(e, c) !== undefined).map(([c, d]) => ({ x: X(num(e, c)), y: Y(num(e, d)) })).filter((p, i, l) => !l.slice(0, i).some((q) => q.x === p.x && q.y === p.y)); if (v.length > 2) put({ kind: 'path', anchors: v, closed: true, fill: { color: colour, opacity: 1 }, stroke: null }); }
     else if (t === 'CIRCLE') { const r = num(e, 40) * scale, cx = X(num(e, 10)), cy = Y(num(e, 20)); if (r > 0) put({ kind: 'ellipse', x: cx - r, y: cy - r, w: 2 * r, h: 2 * r }); }
     else if (t === 'ARC') {
@@ -212,5 +225,5 @@ function placed(n, M, note) {
   const path = (p) => ({ ...p, anchors: p.anchors.map((q) => { const o = {}; [o.x, o.y] = f(q.x, q.y); if (q.ix !== undefined) [o.ix, o.iy] = f(q.ix, q.iy); if (q.ox !== undefined) [o.ox, o.oy] = f(q.ox, q.oy); return o; }) });
   if (n.kind === 'path') return path(n);
   if (n.kind === 'ellipse') { const [cx, cy] = f(n.x + n.w / 2, n.y + n.h / 2), round = Math.abs(n.w - n.h) < 1e-9 && Math.abs(lx - ly) < 1e-9 * lx && Math.abs(a * c + b * d) < 1e-9 * lx * ly; if (round || level) return { ...n, x: cx - (n.w * lx) / 2, y: cy - (n.h * ly) / 2, w: n.w * lx, h: n.h * (round ? lx : ly) }; const { x, y, w, h, ...rest } = n; return path({ ...rest, kind: 'path', ...asPath({ type: 'ellipse', x, y, w, h }) }); }
-  if (!level || a < 0 || d < 0) note('turned text, set straight'); const side = n.align === 'center' ? n.w / 2 : n.align === 'right' ? n.w : 0, [x, y] = f(n.x + side, n.y + BASE * n.size); return { ...n, x: x - side * ly, y: y - BASE * n.size * ly, w: n.w * ly, h: n.h * ly, size: n.size * ly };
+  if (!level || a < 0 || d < 0) note('turned text, set straight'); const side = n.align === 'center' ? n.w / 2 : n.align === 'right' ? n.w : 0, [x, y] = f(n.x + side, n.y + BASE * n.size), swap = level && a < 0, up = level && d < 0; return { ...n, ...(swap && n.align !== 'center' ? { align: n.align === 'right' ? 'left' : 'right' } : {}), x: x - (swap ? n.w - side : side) * ly, y: up ? f(0, n.y + n.h)[1] : y - BASE * n.size * ly, w: n.w * ly, h: n.h * ly, size: n.size * ly };
 }

@@ -81,6 +81,7 @@ export function makeActions() {
     { id: 'subtract', label: 'Subtract', key: 'Ctrl+Alt+S', group: 'Combine', when: (c) => shapes(c), run: (c) => c.combine('subtract') },
     { id: 'intersect', label: 'Intersect', key: 'Ctrl+Alt+I', group: 'Combine', when: (c) => shapes(c), run: (c) => c.combine('intersect') },
     { id: 'exclude', label: 'Exclude', key: 'Ctrl+Alt+X', group: 'Combine', when: (c) => shapes(c), run: (c) => c.combine('exclude') },
+    { id: 'join', label: 'Join into one outline', key: 'Ctrl+J', group: 'Combine', when: (c) => unlocked(c) && c.nodes.every((n) => n.type === 'path' && !n.closed) && (c.sel.length > 1 || c.nodes[0].anchors.length > 2), run: (c) => c.join() },
     { id: 'align-left', label: 'Align left', key: 'Alt+A', group: 'Align', when: (c) => alignable(c), run: (c) => c.align('left') },
     { id: 'align-hcenter', label: 'Align centres across', key: 'Alt+H', group: 'Align', when: (c) => alignable(c), run: (c) => c.align('hcenter') },
     { id: 'align-right', label: 'Align right', key: 'Alt+D', group: 'Align', when: (c) => alignable(c), run: (c) => c.align('right') },

@@ -52,7 +52,7 @@ const TESTS = {
   },
   async 'desktop: units, grid size, zoom and theme; the rulers follow; the drawing survives a reload'() {
     const t = await open(), { p, shot, c } = t;
-    await p.selectOption('#units', 'in'); assert.equal(await p.textContent('#corner'), 'in'); assert.equal(await p.inputValue('#gsize'), '0.3937');
+    await p.selectOption('#units', 'in'); assert.equal(await p.textContent('#corner'), 'in'); assert.equal(await p.inputValue('#gsize'), '0.25', 'the grid goes to a round step of the new unit');
     await p.fill('#gsize', '5mm'); await p.press('#gsize', 'Enter'); assert.equal(await st(p, () => window.__draft.S.doc.grid.size), 5);
     await p.fill('#gsize', 'abc'); await p.press('#gsize', 'Enter'); assert.equal(await p.getAttribute('#gsize', 'class'), 'bad'); assert.equal(await st(p, () => window.__draft.S.doc.grid.size), 5);
     await p.click('#gridb'); assert.equal(await st(p, () => window.__draft.S.doc.grid.show), false); await p.click('#gridb');

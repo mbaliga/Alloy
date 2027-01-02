@@ -3,7 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newDoc, act, tryAct, toFile, fromFile } from '../src/doc.js';
 import { boxOf } from '../src/scene.js';
-import { offsetClosed, offsetOpen, trimAt, filletAt } from '../src/edit.js';
+import { offsetClosed, offsetOpen, trimAt, filletAt, joinEnds } from '../src/edit.js';
+import { edgesOf, pointsOf, away, arc, line, anchorsOf, ringsOf } from '../src/curves.js';
+import { combineShapes, grow } from '../src/regions.js';
 import { pathBox, flatten, flattenTo } from '../src/shapes.js';
 import { clipReady } from '../src/clip.js';
 
@@ -22,8 +24,8 @@ test('a closed shape grows with rounded corners, shrinks with sharp ones, and va
 });
 
 test('an open line moves sideways by the distance', () => {
-  assert.deepEqual(offsetOpen([{ x: 0, y: 0 }, { x: 10, y: 0 }], 2), [{ x: 0, y: -2 }, { x: 10, y: -2 }]);
-  const l = offsetOpen([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }], -1); assert.deepEqual(l[1], { x: 9, y: 1 }, 'the corner moves in square-on');
+  assert.deepEqual(offsetOpen([{ x: 0, y: 0 }, { x: 10, y: 0 }], 2), [[{ x: 0, y: -2 }, { x: 10, y: -2 }]]);
+  const [l] = offsetOpen([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }], -1); assert.deepEqual(l[1], { x: 9, y: 1 }, 'the corner moves in square-on');
 });
 
 test('trim cuts back to the nearest crossings on either side of the tap', () => {
@@ -55,4 +57,31 @@ test('offset, trim and fillet are ops: undoable steps with words, kept in the fi
   d = act(d, [{ op: 'add_shape', page: pg, kind: 'path', anchors: [{ x: 0, y: 20 }, { x: 10, y: 20 }, { x: 10, y: 30 }], stroke: ink }]).doc; const el = d.pages[0].nodes[2].id;
   r = act(d, [{ op: 'fillet', page: pg, id: el, index: 1, radius: 3 }]); assert.equal(r.log[0], 'A corner of Path 1 rounded, 3 mm'); assert.equal(r.doc.pages[0].nodes[2].anchors.length, 4);
   assert.deepEqual(fromFile(toFile(r.doc)), r.doc);
+});
+const at = (...l) => l.map(([x, y]) => ({ x, y })), xy = (r) => r.map((run) => run.map((p) => [p.x, p.y]));
+test('an offset line has no spurs or crossings where a step or a notch is smaller than the distance', () => {
+  assert.deepEqual(xy(offsetOpen(at([0, 0], [30, 0], [30, 1], [60, 1]), 2)), [[[0, -2], [32, -2], [32, -1], [60, -1]]]); assert.deepEqual(xy(offsetOpen(at([0, 0], [30, 0], [30, 1], [60, 1]), -2)), [[[0, 2], [28, 2], [28, 3], [60, 3]]]);
+  const notch = at([0, 0], [20, 0], [20, 10], [23, 10], [23, 0], [40, 0]); assert.deepEqual(xy(offsetOpen(notch, 2)), [[[0, -2], [40, -2]]], 'a notch too narrow for the copy is passed by'); assert.deepEqual(xy(offsetOpen(notch, -2)), [[[0, 2], [18, 2], [18, 12], [25, 12], [25, 2], [40, 2]]]);
+  assert.deepEqual(xy(offsetOpen(at([0, 0], [29, 0], [30, 1], [30, 30]), -3)), [[[0, 3], [27, 3], [27, 30]]]); assert.deepEqual(offsetOpen(at([0, 0], [30, 0], [30, 5], [0, 5]), -8), [], 'nothing inside a narrow U is 8 mm from it');
+});
+test('no part of an offset line is nearer than the distance, on curves too, and a long line is quick', () => {
+  const s = [{ x: 0, y: 0, ox: 30, oy: 0 }, { x: 10, y: 20, ix: -20, iy: 20 }], E = edgesOf(s, false); for (const d of [0.1, 2, -2, 8, -8]) { const runs = offsetOpen(s, d); assert.ok(runs.length); for (const r of runs) for (const p of pointsOf(edgesOf(r, false), 0.005)) near(Math.max(Math.abs(d), Math.min(...E.map((e) => away(e, p)))), Math.abs(d), 0.004); for (const r of runs) for (const p of pointsOf(edgesOf(r, false), 0.005)) assert.ok(Math.min(...E.map((e) => away(e, p))) > Math.abs(d) - 0.004); }
+  const t = performance.now(), wave = Array.from({ length: 1500 }, (_, i) => ({ x: i * 0.5, y: 10 * Math.sin(i / 30) })); assert.equal(offsetOpen(wave, 4).length, 1); assert.ok(performance.now() - t < 3000, `${Math.round(performance.now() - t)} ms`);
+});
+test('a path that comes apart when it is offset gives a line for each part, and words when nothing is left', () => {
+  let d = newDoc(); const pg = d.pages[0].id, bow = at([0, 0], [30, 30], [30, 0], [0, 30]); d = act(d, [{ op: 'add_shape', page: pg, kind: 'path', anchors: bow, stroke: ink, name: 'Bow' }]).doc; const id = d.pages[0].nodes[0].id, r = act(d, [{ op: 'offset', page: pg, id, by: 2 }]); assert.deepEqual(r.doc.pages[0].nodes.map((n) => n.name), ['Bow', 'Offset 1', 'Offset 2', 'Offset 3']); assert.match(r.log[0], /as Offset 1 and 2 more, as it comes apart there/); assert.deepEqual(fromFile(toFile(r.doc)), r.doc);
+  d = act(d, [{ op: 'add_shape', page: pg, kind: 'path', anchors: at([0, 100], [30, 100], [30, 105], [0, 105]), stroke: ink, name: 'Clip' }]).doc; assert.match(tryAct(d, [{ op: 'offset', page: pg, id: d.pages[0].nodes[1].id, by: -8 }]).error, /Nothing of Clip is left that far to this side/);
+});
+test('holes that close in an offset are gone at once, however many there are, and other round ends stay right', () => {
+  const C = (x, y, r) => ({ type: 'ellipse', x: x - r, y: y - r, w: 2 * r, h: 2 * r }), holes = []; for (let i = 0; i < 8; i++) for (let j = 0; j < 5; j++) holes.push(C(20 + i * 22, 20 + j * 20, 2.5)); const plate = (cut) => { const r = combineShapes([{ type: 'rect', x: 0, y: 0, w: 200, h: 120 }, ...cut], 'subtract'); return { type: 'path', closed: true, anchors: r[0], rings: r.slice(1) }; };
+  const t = performance.now(); for (const by of [2.5, 3, 5]) { const r = offsetClosed(plate(holes), by); assert.equal(r.length, 1); near(area(r[0]), 200 * 120 + 2 * 320 * by + Math.PI * by * by, 0.05); } assert.equal(offsetClosed(plate(holes), 2).length, 41); assert.ok(performance.now() - t < 4000, `${Math.round(performance.now() - t)} ms`);
+  const slot = (x, y, r, l, a) => { const c = Math.cos(a), s = Math.sin(a), one = arc([x + c * l, y + s * l], r, a - Math.PI / 2, Math.PI), two = arc([x - c * l, y - s * l], r, a + Math.PI / 2, Math.PI); return { type: 'path', closed: true, anchors: anchorsOf([one, line(one.q, two.p), two, line(two.q, one.p)], true) }; }, cut = [slot(-2, 40, 4, 9, 0.5), slot(202, 60, 5, 8, 2.8), slot(100, 60, 3, 10, 1)], n = plate(cut), E = ringsOf(n).flat();
+  for (const by of [2, 4.2, 5.5, -3]) for (const e of grow(n, by)) for (const p of pointsOf(e, 0.01)) near(Math.min(...E.map((q) => away(q, p))), Math.abs(by), 0.004);
+});
+test('lines that meet end to end become one outline, which can then be combined; dimensions on them stay', () => {
+  let d = newDoc(); const pg = d.pages[0].id, L = (...p) => ({ op: 'add_shape', page: pg, kind: 'path', anchors: at(...p), stroke: ink }); d = act(d, [L([0, 0], [40, 0]), L([40, 30], [40, 0]), L([40, 30], [0, 30]), L([0, 0], [0, 30]), { op: 'add_shape', page: pg, kind: 'rect', x: 10, y: 10, w: 5, h: 5, fill: grey }]).doc; const ids = d.pages[0].nodes.map((n) => n.id), four = ids.slice(0, 4);
+  assert.match(tryAct(d, [{ op: 'combine', page: pg, ids, how: 'subtract' }]).error, /Line 1 is open, so it has no area to combine/); assert.match(tryAct(d, [{ op: 'combine', page: pg, ids: [ids[4], ids[0]], how: 'union' }]).error, /is open/); assert.match(tryAct(d, [{ op: 'join_paths', page: pg, ids: [ids[0], ids[2]] }]).error, /Line 3 does not meet the others: its nearest end is 30 mm away/); assert.match(tryAct(d, [{ op: 'join_paths', page: pg, ids: [ids[0], ids[4]] }]).error, /no open ends/);
+  d = act(d, [{ op: 'add_constraint', page: pg, type: 'coincident', refs: [`${ids[0]}:1`, `${ids[1]}:1`] }, { op: 'add_constraint', page: pg, type: 'distance', refs: [`${ids[2]}:0`, `${ids[2]}:1`], axis: 'x' }, { op: 'add_constraint', page: pg, type: 'vertical', refs: [`${ids[3]}~0`] }]).doc; const r = act(d, [{ op: 'join_paths', page: pg, ids: four }]), n = r.doc.pages[0].nodes[0]; assert.equal(r.log[0], '4 lines joined into Line 1, a closed outline');
+  assert.deepEqual([n.closed, n.anchors], [true, at([0, 0], [40, 0], [40, 30], [0, 30])]); assert.deepEqual(r.doc.pages[0].constraints.map((c) => [c.type, c.refs]), [['distance', [`${n.id}:2`, `${n.id}:3`]], ['vertical', [`${n.id}~3`]]]);
+  near(area(act(r.doc, [{ op: 'combine', page: pg, ids: [n.id, ids[4]], how: 'subtract' }]).doc.pages[0].nodes[0].anchors), 1200); const round = joinEnds([anchorsOf([arc([0, 0], 5, 0, Math.PI)], false), anchorsOf([arc([0, 0], 5, 0, -Math.PI)], false)]); assert.equal(round.closed, true); near(area(round.anchors), Math.PI * 25, 0.05);
 });

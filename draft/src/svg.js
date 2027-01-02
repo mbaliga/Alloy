@@ -184,6 +184,16 @@ export function arcToCubics(x1, y1, rx, ry, rotDeg, large, sweep, x2, y2) {
 }
 
 // ───────── in: elements to shapes
+/** A view box fitted into a width and a height, as a map: whole and in the middle unless preserveAspectRatio says otherwise. */
+function viewOf([x, y, w, h], W, H, how) {
+  const [, px = 'Mid', py = 'Mid'] = /x(Min|Mid|Max)Y(Min|Mid|Max)/.exec(how || '') || [], part = { Min: 0, Mid: 0.5, Max: 1 }; let kx = W / w, ky = H / h; if (!/none/.test(how || '')) kx = ky = /slice/.test(how || '') ? Math.max(kx, ky) : Math.min(kx, ky);
+  return [kx, 0, 0, ky, (W - w * kx) * part[px] - x * kx, (H - h * ky) * part[py] - y * ky];
+}
+/** An open outline whose last point lies on its first, as a closed one. */
+function shut(p, near) {
+  const a = p.anchors[0], z = p.anchors.at(-1); if (p.closed || p.anchors.length < 4 && !p.anchors.some((q) => q.ix !== undefined) || p.anchors.length < 3 || Math.hypot(a.x - z.x, a.y - z.y) > near) return p;
+  return { ...p, closed: true, anchors: p.anchors.slice(0, -1).map((q, i) => (i || z.ix === undefined ? q : { ...q, ix: z.ix, iy: z.iy })) };
+}
 const SKIP = new Set(['defs', 'title', 'desc', 'metadata', 'style', 'script', 'clipPath', 'mask', 'linearGradient', 'radialGradient', 'pattern', 'filter', 'symbol', 'marker']);
 const mapAnchor = (m, a) => { const o = {}; [o.x, o.y] = ap(m, a.x, a.y); if (a.ix !== undefined) [o.ix, o.iy] = ap(m, a.ix, a.iy); if (a.ox !== undefined) [o.ox, o.oy] = ap(m, a.ox, a.oy); return o; };
 const spaces = (t) => String(t).replace(/\s+/g, ' ');
@@ -205,16 +215,16 @@ function textLines(el, mixed) {
 
 /**
  * Shapes from SVG text: { nodes, notes }. Nodes are add_shape inputs ({ kind, x, y, w, h | anchors, closed, rings, fill, stroke,
- * text... }) in millimetres. Notes say, in words, what could not be brought in or was changed.
+ * text... }) in millimetres. Notes say, in words, what could not be brought in or was changed. A file that gives no size is read at `ppi` user
+ * units to the inch, and `sizeless` says so.
  */
-export function fromSVG(text) {
+export function fromSVG(text, { ppi = 96 } = {}) {
   const root = readXML(text), svg = root.kids.find((k) => k.name === 'svg'), notes = new Map(), note = (s) => notes.set(s, (notes.get(s) || 0) + 1), out = [];
   if (!svg) throw new Error('This is not an SVG file: it has no <svg> element.');
   const rules = readStyles(root, note), vb = nums(svg.attrs.viewBox), wAttr = svg.attrs.width, hAttr = svg.attrs.height;
-  // millimetres per user unit: from the width and the viewBox when both are there, else 96 user units to the inch
-  const mmW = wAttr && !String(wAttr).endsWith('%') ? userLen(wAttr) * UNITS.px : null, VW = vb.length === 4 ? vb[2] : mmW ? mmW / UNITS.px : 300, VH = vb.length === 4 ? vb[3] : hAttr && !String(hAttr).endsWith('%') ? userLen(hAttr) : 150, VD = Math.hypot(VW, VH) / Math.SQRT2;
-  const k = vb.length === 4 && mmW ? mmW / vb[2] : UNITS.px;
-  const base = [k, 0, 0, k, vb.length === 4 && mmW ? -vb[0] * k : 0, vb.length === 4 && mmW ? -vb[1] * k : 0];
+  const sizeOf = (v) => (v && !String(v).endsWith('%') && parseFloat(v) > 0 ? userLen(v) : null), W = sizeOf(wAttr), H = sizeOf(hAttr), box = vb.length === 4 && vb[2] > 0 && vb[3] > 0, sizeless = W === null && H === null;
+  let VW = box ? vb[2] : W ?? 300, VH = box ? vb[3] : H ?? 150, VD = Math.hypot(VW, VH) / Math.SQRT2;
+  const base = sizeless ? [25.4 / ppi, 0, 0, 25.4 / ppi, 0, 0] : mul([UNITS.px, 0, 0, UNITS.px, 0, 0], box ? viewOf(vb, W ?? (H * vb[2]) / vb[3], H ?? (W * vb[3]) / vb[2], svg.attrs.preserveAspectRatio) : [1, 0, 0, 1, 0, 0]);
   const lost = () => note('colours Draft does not know, drawn black');
   const walkEl = (el, m, st) => {
     if (SKIP.has(el.name)) return; const own = ownStyle(el, rules), { 'clip-path': clip, mask, filter, 'marker-start': ms, 'marker-mid': mm, 'marker-end': me, marker, opacity, ...rest } = own, s = { ...st, ...rest };
@@ -222,6 +232,10 @@ export function fromSVG(text) {
     if (set(clip)) note('clipped areas, shown whole'); if (set(mask)) note('masks, left off'); if (set(filter)) note('filters such as shadows and blurs'); if ([ms, mm, me, marker].some(set)) note('arrowheads and other markers');
     const op = alphaOf(opacity) * (st.op ?? 1); s.op = op;
     const mt = el.attrs.transform ? mul(m, parseTransform(el.attrs.transform)) : m, A = el.attrs, len = (v, def, whole) => userLen(v, def, whole);
+    if (el.name === 'svg' && el !== svg) { // a drawing inside the drawing, with a place, a size and units of its own
+      const v = nums(A.viewBox), x = len(A.x, 0, VW), y = len(A.y, 0, VH), w = len(A.width, VW, VW), h = len(A.height, VH, VH), own = v.length === 4 && v[2] > 0 && v[3] > 0, was = [VW, VH, VD]; if (!(w > 0 && h > 0)) return;
+      [VW, VH] = own ? [v[2], v[3]] : [w, h]; VD = Math.hypot(VW, VH) / Math.SQRT2; const inner = mul(mt, mul([1, 0, 0, 1, x, y], own ? viewOf(v, w, h, A.preserveAspectRatio) : [1, 0, 0, 1, 0, 0])); for (const c of el.kids) walkEl(c, inner, s); [VW, VH, VD] = was; return;
+    }
     if (el.name === 'g' || el.name === 'svg' || el.name === 'a' || el.name === 'switch') { for (const c of el.kids) walkEl(c, mt, s); return; }
     if (['image', 'use', 'foreignObject'].includes(el.name)) { note(el.name === 'image' ? 'pictures' : el.name === 'use' ? 'reused symbols' : 'embedded HTML'); return; }
     const inked = (v, what) => { const c = paint(v, s.color, lost); if (c && c.url) { note(`gradient or pattern ${what}, drawn as flat grey`); return { color: '#9aa3ad', opacity: 1 }; } return c && c !== 'none' ? c : null; }, r3 = (v) => Math.round(v * 1000) / 1000;
@@ -231,7 +245,7 @@ export function fromSVG(text) {
     const stroke = sc && sw > 0 ? { color: sc.color, width: Math.max(sw, 0.001), opacity: r3(op * sc.opacity * alphaOf(s['stroke-opacity'])), cap: ['butt', 'round', 'square'].includes(s['stroke-linecap']) ? s['stroke-linecap'] : 'butt', join: ['miter', 'round', 'bevel'].includes(s['stroke-linejoin']) ? s['stroke-linejoin'] : 'miter', ...(dash && dash.some((v) => v > 0) ? { dash: dash.slice(0, 8) } : {}) } : null;
     const style = { fill, stroke }, axis = Math.abs(mt[1]) < 1e-12 && Math.abs(mt[2]) < 1e-12 && mt[0] > 0 && mt[3] > 0;
     const pushPath = (subs, name) => {
-      const keep = subs.filter((p) => p.anchors.length >= 2); if (!keep.length) return; const mapped = (p) => p.anchors.map((a) => mapAnchor(mt, a)), put = (rings, o) => { if (rings.length) out.push({ kind: 'path', anchors: rings[0], closed: true, rings: rings.slice(1), ...o, name }); };
+      const keep = subs.filter((p) => p.anchors.length >= 2).map((p) => shut(p, 1e-3 / scale)); if (!keep.length) return; const mapped = (p) => p.anchors.map((a) => mapAnchor(mt, a)), put = (rings, o) => { if (rings.length) out.push({ kind: 'path', anchors: rings[0], closed: true, rings: rings.slice(1), ...o, name }); };
       // Draft fills even-odd; SVG fills everything an outline goes round unless it says otherwise, so an outline over itself is redrawn to fill the same
       const many = (list, o) => {
         if (!list.length) return; const rings = list.map(mapped), same = !o.fill || s['fill-rule'] === 'evenodd' ? null : evenOdd(rings); if (same === undefined) note('outlines over each other, left empty where they overlap');
@@ -270,5 +284,5 @@ export function fromSVG(text) {
     if (el.kids.length) for (const c of el.kids) walkEl(c, mt, s); else note('items of other kinds');
   };
   walkEl(svg, base, {});
-  return { nodes: out, notes: [...notes].map(([what, n]) => `${n} × ${what}`) };
+  return { nodes: out, notes: [...notes].map(([what, n]) => `${n} × ${what}`), ...(sizeless ? { sizeless: true } : {}) };
 }

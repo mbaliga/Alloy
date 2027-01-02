@@ -9,7 +9,7 @@
 // only move the view, and a hand resting on the screen does nothing.
 import { newDoc, act, tryAct, fromFile, toFile, exprUnits, scopeOf, styled, LIMIT, TAGS } from '../doc.js';
 import { costOf, pageChanged } from '../sharing.js';
-import { UNITS, UNIT_NAMES, parseLength, parseNumber, readAs, formatLength } from '../units.js';
+import { isUnit, UNITS, UNIT_NAMES, parseLength, parseNumber, readAs, formatLength } from '../units.js';
 import { toScreen, toWorld, pan, zoomAt, zoomTo, fit, visible, rulerTicks, gridLines, showPixelGrid, snapTo, guideAt, zoomPercent, Z_100 } from '../view.js';
 import { find, walk, indexOf, boxOf, boxesOf, isEmpty, hitTest, marquee, scopeList, frameAt, settleInto } from '../scene.js';
 import { smartSnap, measure, resizeTo, snapPoint, HANDLES, handlePoint, shift, alignMoves, distributeMoves } from '../geom.js';
@@ -122,7 +122,7 @@ function change(ops, { merge = null, quiet = false, help = null } = {}) {
   try {
     const r = act(S.doc, ops, 'person');
     H.record(S.doc, r.log.join('. '), { merge, size: costOf(S.doc, r.doc) }); S.doc = r.doc; noPreview(); tidy(); work.changed();
-    if (!quiet) note(r.log.join('. ') + '.', true); else if ($('#note').classList.contains('bad')) hideNote();
+    if (!quiet) note(r.log.join('. ') + '.', true); else if (r.said.length) note(r.said.join('. ') + '.', true); else if ($('#note').classList.contains('bad')) hideNote();
     paintChrome(); draw(); return r;
   } catch (e) { noPreview(); const way = help && help(e); fault(e, way ? { act: way } : {}); draw(); return null; }
 }
@@ -454,6 +454,7 @@ function ctx() {
     zoomFit, zoom100: () => { S.cam = zoomTo(S.cam, S.view); viewChanged(); },
     edit: () => startEdit(ids()[0]), pickSeveral: () => pickSeveral(), toPath: () => toPath(),
     anchor: () => (S.edit && S.anchor !== null && S.anchor !== undefined ? S.anchor : null),
+    join: () => one(change([{ op: 'join_paths', page: S.page, ids: ids() }])),
     combine: (how) => one(change([{ op: 'combine', page: S.page, ids: ids(), how }])),
     inFrame: () => S.sel.size === 1 && at(ids()[0])?.parent?.type === 'frame',
     align: (how) => { const nodes = selNodes(), bs = nodes.map(boxOf), ref = nodes.length > 1 ? selBox() : boxOf(at(nodes[0].id).parent); moveEach(nodes, alignMoves(bs, how, ref)); },
@@ -1105,7 +1106,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'f-update') offline.applyUpdate();
 });
 $('#page').addEventListener('change', (e) => { goPage(e.target.value); e.target.blur(); viewChanged(); paintChrome(); });
-for (const id of ['#units', '#units2']) $(id).addEventListener('change', (e) => { change([{ op: 'set_units', units: e.target.value }]); if (id === '#units') e.target.blur(); });
+for (const id of ['#units', '#units2']) $(id).addEventListener('change', (e) => { if (change([{ op: 'set_units', units: e.target.value }])) store.set('unit', e.target.value); if (id === '#units') e.target.blur(); });
 for (const id of ['#gsize', '#gsize2']) field(id, () => { const r = parseLength($(id).value, unit()); if (r.error || !(r.mm > 0)) return refuse(id, r.error || 'The grid size has to be more than zero.'); const ok = change([{ op: 'set_grid', size: r.mm }]); fill($(id), formatLength(S.doc.grid.size, unit())); return !!ok; }, { leave: () => { if (id === '#gsize') $(id).blur(); } });
 field('#gevery', () => { const n = parseNumber($('#gevery').value); if (!Number.isInteger(n)) return refuse('#gevery', 'Type a whole number of cells.'); const ok = change([{ op: 'set_grid', every: n }]); fill($('#gevery'), String(S.doc.grid.every)); return !!ok; }, { leave: () => {} });
 field('#gp-pos', () => setGuideFromField(), { leave: closeGuide, always: true });
@@ -1240,10 +1241,10 @@ function dimTap(w, tol, e) {
   if (A.kind === 'point' && B.kind === 'point') op = pp(A.ref, B.ref);
   else if (A.kind === 'point' && B.kind === 'line' || A.kind === 'line' && B && B.kind === 'point') op = { type: 'distance', refs: [A.ref, B.ref] };
   else if (A.kind === 'line' && !B) { const [i, j] = geo.lines[A.ref]; op = pp(i, j); }
-  else if (A.kind === 'line' && B.kind === 'line') { const [a, b] = geo.lines[A.ref].map(P), [p, q] = geo.lines[B.ref].map(P), cr = (b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0]); op = Math.abs(cr) < 1e-9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(q[0] - p[0], q[1] - p[1]) ? { type: 'distance', refs: [geo.lines[B.ref][0], A.ref] } : { type: 'angle', refs: [A.ref, B.ref] }; }
+  else if (A.kind === 'line' && B.kind === 'line') { const [a, b] = geo.lines[A.ref].map(P), [p, q] = geo.lines[B.ref].map(P), cr = (b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0]); op = Math.abs(cr) < 1e-9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(q[0] - p[0], q[1] - p[1]) ? { type: 'distance', refs: [A.ref, geo.lines[B.ref][0]] } : { type: 'angle', refs: [A.ref, B.ref] }; }
   else if (A.kind === 'circle' && !B) op = { type: 'radius', refs: [A.ref], diameter: !e.altKey };
   else if (A.kind === 'circle' && B.kind === 'circle') op = pp(centre(A.ref), centre(B.ref));
-  else if (A.kind === 'circle' || B.kind === 'circle') { const ci = A.kind === 'circle' ? A : B, o = A.kind === 'circle' ? B : A; op = o.kind === 'point' ? pp(centre(ci.ref), o.ref) : { type: 'distance', refs: [centre(ci.ref), o.ref] }; }
+  else if (A.kind === 'circle' || B.kind === 'circle') { const [a, b] = [A, B].map((t) => (t.kind === 'circle' ? centre(t.ref) : t.ref)); op = A.kind === 'line' || B.kind === 'line' ? { type: 'distance', refs: [a, b] } : pp(a, b); }
   S.dimPick = null; if (!op) return draw();
   const r = change([{ op: 'add_constraint', page: S.page, ...op, dim: { off: op.type === 'radius' ? -45 : op.type === 'angle' ? off * 1.5 : off } }], { quiet: true });
   if (r) { blip(900); toolDone(); const cr = cv.getBoundingClientRect(), sp = toScreen(S.cam, w); openDim(r.steps[0].op.id, [sp[0] + cr.left, sp[1] + cr.top]); } else draw();
@@ -1299,7 +1300,7 @@ function conOps(type) {
       if (C[0]) return [add({ type: 'radius', refs: [C[0]], diameter: true, dim: { off: -45 } })];
     }
     if (two && L.every(Boolean)) { const g0 = geometryOf(ns[0]), g1 = geometryOf(ns[1]), [a, b] = g0.lines[L[0]].map((q) => g0.points[q]), [p, q] = g1.lines[L[1]].map((x) => g1.points[x]), cr = (b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0]);
-      return [add(Math.abs(cr) < 1e-9 ? { type: 'distance', refs: [g1.lines[L[1]][0], L[0]], dim: { off } } : { type: 'angle', refs: L, dim: { off: off * 1.5 } })]; }
+      return [add(Math.abs(cr) < 1e-9 ? { type: 'distance', refs: [L[0], g1.lines[L[1]][0]], dim: { off } } : { type: 'angle', refs: L, dim: { off: off * 1.5 } })]; }
     return null;
   }
   return null;
@@ -1404,7 +1405,9 @@ async function park(next) {
   if (put) { const was = lastOf(S.doc.id); if (was && was !== put.id) await keep.shelf.drop(was); lastOf(S.doc.id, put.id); return { ok: true, kept: true }; } // the version this one was made from gives way to it
   return new Promise((done) => { let ok = false; question({ title: 'There is no room to keep this drawing', text: `${next} takes its place, and this device has no room to put "${S.doc.name}" away. Save it as a file first.`, buttons: [{ label: 'Cancel', quiet: true }, { label: 'Replace it', danger: true, run: () => { ok = true; } }, { label: 'Save a copy', main: true, run: async () => ((ok = await saveCopy()) ? undefined : 'It was not saved, so this drawing stays.') }], done: () => done({ ok, kept: false }) }); });
 }
-async function newDrawing() { const p = await park('A new drawing'); if (!p.ok) return; toggleFiles(false); replaceDoc(newDoc(), 'New drawing', p.kept); }
+/** The unit chosen last, which a new drawing starts in. */
+const lastUnit = () => { const u = store.get('unit', 'mm'); return isUnit(u) ? u : 'mm'; };
+async function newDrawing() { const p = await park('A new drawing'); if (!p.ok) return; toggleFiles(false); replaceDoc(newDoc({ units: lastUnit() }), 'New drawing', p.kept); }
 async function openExample() { const p = await park('The example'); if (!p.ok) return; toggleFiles(false); replaceDoc(exampleDrawing(newDoc()), 'Opened the example', p.kept); }
 /** The drawings that made room for another one, newest first. */
 async function paintRecent() {
@@ -1432,15 +1435,16 @@ async function openFiles(files) {
 /** A drawing takes this one's place; the shapes of an SVG or DXF come in as one group in the middle of the view, picked. */
 async function bringIn(name, text) {
   let r; try { r = readAny(name, text); } catch (e) { fault(e); return; }
-  if (r.kind !== 'drawing') { placeShapes(name, r); return; }
+  if (r.kind !== 'drawing') { placeShapes(name, r, r.sizeless && ((ppi) => readAny(name, text, { ppi }))); return; }
   const p = await park(`"${name}"`); if (p.ok) { toggleFiles(false); replaceDoc(r.doc, `Opened ${name}`, p.kept); lastOf(r.doc.id, null); }
 }
-function placeShapes(name, r) {
+/** `again(ppi)` reads a file that gives no size once more at another number of units to the inch; `old` is the group it then takes the place of. */
+function placeShapes(name, r, again = null, { ppi = 96, old = null } = {}) {
   const scope = S.scope && at(S.scope), parent = scope && scope.node.type === 'frame' ? scope.node.id : undefined;
-  const res = change([{ op: 'import_nodes', page: S.page, parent, ...(r.layer ? { layer: r.layer } : {}), nodes: placeAt(fitWords(r.nodes, measureMm), toWorld(S.cam, [S.view.w / 2, S.view.h / 2])), name }], { quiet: true });
-  if (!res) return;
-  S.sel = new Set([res.steps[0].op.id]); toggleFiles(false); paintChrome(); draw(); blip(880);
-  note(`${res.log[0]}.${r.notes.length ? ` Left out or changed: ${r.notes.join(', ')}.` : ''}`, { undo: true, stay: r.notes.length > 0 });
+  const res = change([...(old ? [{ op: 'remove_nodes', page: S.page, ids: [old] }] : []), { op: 'import_nodes', page: S.page, parent, ...(r.layer ? { layer: r.layer } : {}), nodes: placeAt(fitWords(r.nodes, measureMm), toWorld(S.cam, [S.view.w / 2, S.view.h / 2])), name }], { quiet: true });
+  if (!res) return; const id = res.steps.at(-1).op.id, b = again && boxOf(find(page(), id).node), other = ppi === 96 ? 72 : 96;
+  S.sel = new Set([id]); toggleFiles(false); paintChrome(); draw(); blip(880);
+  note(`${res.log.at(-1)}.${r.notes.length ? ` Left out or changed: ${r.notes.join(', ')}.` : ''}${b ? ` The file gives no size. At ${ppi} units to the inch it is ${fmt(b.x1 - b.x0)} wide.` : ''}`, { undo: true, stay: r.notes.length > 0 || !!b, ...(b ? { act: [`Use ${other} to the inch`, () => placeShapes(name, again(other), again, { ppi: other, old: id })] } : {}) });
 }
 $('#fpick').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) openFiles(fs); });
 addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); $('#drop').hidden = false; } });

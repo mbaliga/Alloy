@@ -7,6 +7,8 @@ import { isEmpty } from './scene.js';
 import { inkBoxes, pdfFont } from './words.js';
 import { strokePad } from './svg.js';
 
+/** The longest side a page may have, in its own units. A longer one is written in larger units (UserUnit, PDF 1.6). */
+const LONGEST = 14400;
 const PT = 72 / 25.4, f3 = (v) => (Math.round(v * 1000) / 1000).toString();
 const rgb = (hex) => [1, 3, 5].map((i) => f3(parseInt(hex.slice(i, i + 2), 16) / 255)).join(' ');
 /** Text in a PDF string, in the WinAnsi encoding the fonts are set to; a letter they do not have becomes "?". */
@@ -25,13 +27,13 @@ export function toPDFPages(sheets, { title = 'Alloy Draft' } = {}) {
   const streams = leaves.map((l) => add(`<< /Length ${latin1(l.content).length} >>\nstream\n${l.content}endstream`));
   const fontRefs = [...fonts].map(([name, key]) => `/${key} ${add(`<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`)} 0 R`).join(' ');
   const gsRefs = [...alphas].map(([a, key]) => `/${key} ${add(`<< /Type /ExtGState /ca ${a} /CA ${a} >>`)} 0 R`).join(' ');
-  const kids = leaves.map((l, i) => add(`<< /Type /Page /Parent ${pages} 0 R /MediaBox [0 0 ${f3(l.W)} ${f3(l.H)}] /Contents ${streams[i]} 0 R /Resources << /Font << ${fontRefs} >> /ExtGState << ${gsRefs} >> >> >>`));
+  const kids = leaves.map((l, i) => add(`<< /Type /Page /Parent ${pages} 0 R /MediaBox [0 0 ${f3(l.W / l.unit)} ${f3(l.H / l.unit)}]${l.unit > 1 ? ` /UserUnit ${l.unit}` : ''} /Contents ${streams[i]} 0 R /Resources << /Font << ${fontRefs} >> /ExtGState << ${gsRefs} >> >> >>`));
   const info = add(`<< /Title ${pdfUnicode(title)} /Producer (Alloy Draft) >>`);
   objs[catalog - 1] = `<< /Type /Catalog /Pages ${pages} 0 R >>`; objs[pages - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`;
-  const parts = ['%PDF-1.4\n%\xe2\xe3\xcf\xd3\n'], offs = []; let at = parts[0].length; // every character here is one byte
+  const large = leaves.some((l) => l.unit > 1), parts = [`%PDF-${large ? '1.6' : '1.4'}\n%\xe2\xe3\xcf\xd3\n`], offs = []; let at = parts[0].length; // every character here is one byte
   objs.forEach((o, k) => { const t = `${k + 1} 0 obj\n${o}\nendobj\n`; offs.push(at); parts.push(t); at += t.length; });
   parts.push(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R /Info ${info} 0 R >>\nstartxref\n${at}\n%%EOF\n`);
-  return { bytes: latin1(parts.join('')), notes: miss.n ? [`${miss.n} × letters the PDF's built-in fonts do not have, printed as "?"`] : [] };
+  return { bytes: latin1(parts.join('')), notes: [...(miss.n ? [`${miss.n} × letters the PDF's built-in fonts do not have, printed as "?"`] : []), ...(large ? ['a page over 5 m long is true size in Acrobat, but some PDF readers show it smaller'] : [])] };
 }
 /** One sheet as { content, W, H } in points, or null when there is nothing on it. */
 function leaf({ nodes, box = null }, { alphas, fonts, miss }) {
@@ -66,5 +68,5 @@ function leaf({ nodes, box = null }, { alphas, fonts, miss }) {
     if (st) o += `q\n${gs(st.opacity)}${rgb(st.color)} RG\n${f3(st.width * PT)} w\n${{ butt: 0, round: 1, square: 2 }[st.cap]} J\n${{ miter: 0, round: 1, bevel: 2 }[st.join]} j\n[${(st.dash || []).map((v) => f3(v * PT)).join(' ')}] 0 d\n${path}S\nQ\n`;
     return o;
   };
-  return { content: shown.map(draw).join(''), W, H };
+  const unit = Math.ceil(Math.max(W, H) / LONGEST), drawn = shown.map(draw).join(''); return { content: unit > 1 ? `${(1 / unit).toFixed(9)} 0 0 ${(1 / unit).toFixed(9)} 0 0 cm\n${drawn}` : drawn, W, H, unit };
 }

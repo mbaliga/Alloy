@@ -55,7 +55,7 @@ test('bad values are refused in words: positions, units, grid sizes and pages', 
 test('units and the grid change by ops; the sentences use the drawing unit', () => {
   let { d } = fresh();
   let r = act(d, [{ op: 'set_units', units: 'in' }, { op: 'set_grid', size: 25.4 / 4, every: 4, snap: false }]);
-  assert.deepEqual(r.log, ['Units set to inches', 'Grid: size 0.25 in, a major line every 4, snapping off']); d = r.doc;
+  assert.deepEqual(r.log, ['Units set to inches, the grid to 0.25 in', 'Grid: size 0.25 in, a major line every 4, snapping off']); d = r.doc;
   assert.equal(d.units, 'in'); assert.equal(d.grid.size, 6.35); assert.equal(d.grid.every, 4); assert.equal(d.grid.snap, false); assert.equal(d.grid.show, true);
 });
 

@@ -22,7 +22,7 @@ Layers:
  {"op":"set_style","page":P,"ids":[layers or groups],"fill"?,"stroke"?,"radius"?,"part"?:true} (with "part":true a fill or stroke may hold only what changes, and layers without one are left alone)   {"op":"set_path","page":P,"id","anchors","closed"}
  {"op":"set_text","page":P,"id","text"?,"size"?,"font"?,"weight"?,"align"?,"w","h"}   {"op":"rename_node","page":P,"id","name"}
  {"op":"duplicate_nodes","page":P,"ids","dx","dy"}   {"op":"remove_nodes","page":P,"ids"}   {"op":"group_nodes","page":P,"ids","name"?}   {"op":"ungroup","page":P,"id"}
- {"op":"combine","page":P,"ids":[two or more shapes],"how":"union|subtract|intersect|exclude"}   {"op":"offset","page":P,"id","by":mm (out +, in -)}
+ {"op":"combine","page":P,"ids":[two or more shapes],"how":"union|subtract|intersect|exclude"}   {"op":"offset","page":P,"id","by":mm (out +, in -)}   {"op":"join_paths","page":P,"ids"} (lines and open paths that meet end to end, as one outline; combine takes closed shapes only)
  {"op":"turn_nodes","page":P,"ids","by":degrees counterclockwise,"about"?:[x,y]}   {"op":"mirror_nodes","page":P,"ids","axis":"x (left and right swap)|y (top and bottom swap)","about"?:[x,y]}
  {"op":"to_path","page":P,"ids"} (a rectangle or an ellipse as a path, to edit its points or trim it)
  {"op":"trim","page":P,"id":path,"at":[x,y]}   {"op":"fillet","page":P,"id":path,"index":point,"radius":mm}

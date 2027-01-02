@@ -81,3 +81,22 @@ test('a card opened with nothing picked leaves the drawing in sight, and gives t
 test('the colour tags are one row, and the menu keeps rare things behind a name', async () => {
   const p = await at(PHONE), id = rect(p); pick(p, id); p.fire(p.$('#cv'), 'contextmenu', p.spot([30, 40])); const m = p.$('#cmenu'), open = m.querySelectorAll('button').filter((b) => b.getAttribute('role') && !b.closest('.mbox')); assert.equal(m.querySelectorAll('.mtags button').length, 8); assert.ok(open.length <= 12, `${open.length} stand open: ${open.map((b) => b.textContent).join()}`); assert.ok(m.querySelector('.mbox [data-action=to-path]')); assert.ok(m.querySelector('.mbox [data-action=lock]')); clean(p);
 });
+test('the Dimension tool places a window in a wall without changing either, and says so when a size has to give way', async () => {
+  for (const taps of [[[20, 40], [40, 45]], [[40, 45], [20, 40]], [[20, 20], [40, 35]]]) {
+    const p = await at(), wall = rect(p, 20, 20, 100, 60, { name: 'Wall' }), win = rect(p, 40, 35, 30, 20, { name: 'Window' }), is = (id) => { const n = p.nodes().find((q) => q.id === id); return [n.x, n.w, n.h]; }; p.app.setTool('dim'); p.tap(taps[0]); p.tap(taps[1]); assert.equal(p.$('#dpop').hidden, false);
+    for (const v of ['30', '60']) { type(p, '#dp-val', v); assert.deepEqual(is(wall), [20, 100, 60], `${taps} ${v}`); assert.deepEqual(is(win).slice(1), [30, 20]); } assert.ok(is(win)[0] > 60); p.click('[data-act=dp-close]');
+    p.S.sel = new Set([win]); p.app.setTool('select'); const x = is(win)[0]; p.drag([x + 9, 45], [x + 21, 45]); assert.ok(is(win)[0] > x + 5, 'it is dragged'); assert.deepEqual([is(wall).slice(1), is(win).slice(1)], [[100, 60], [30, 20]]); clean(p);
+  }
+  const p = await at(), wall = rect(p, 20, 20, 100, 60, { name: 'Wall' }), win = rect(p, 40, 35, 30, 20, { name: 'Window' }), con = (a, b) => p.app.change([{ op: 'add_constraint', page: p.S.page, type: 'distance', refs: [a, b], axis: 'x', dim: { off: 5 } }], { quiet: true }); con(`${wall}:nw`, `${wall}:ne`); con(`${win}:ne`, `${wall}:ne`); p.app.setTool('dim'); p.tap([20, 30]); p.tap([40, 45]); type(p, '#dp-val', '24'); assert.match(p.text('#note'), /^Window is now 26 mm wide\./); clean(p);
+});
+test('a file that gives no size says how wide it came in, and takes the other reading in one step', async () => {
+  const p = await at(), text = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 283.465 141.732"><rect width="283.465" height="141.732"/></svg>', f = { name: 'plate.svg', size: text.length, arrayBuffer: async () => new TextEncoder().encode(text).buffer }; p.fire(p.$('#cv'), 'drop', { dataTransfer: { files: [f], types: ['Files'] } }); await p.sleep(60);
+  const wide = () => p.nodes()[0].children[0].w; near(wide(), 75, 0.01); assert.match(p.text('#note'), /gives no size\. At 96 units to the inch it is 75 mm wide/); p.click(p.button('Use 72 to the inch', '#note')); near(wide(), 100, 0.01); assert.equal(p.nodes().length, 1); p.app.undo(); near(wide(), 75, 0.01); p.app.undo(); assert.equal(p.nodes().length, 0); clean(p);
+});
+test('a new drawing starts in the unit chosen last, on a grid that suits it', async () => {
+  const p = await at({ snap: true }), u = p.$('#units'); u.value = 'in'; p.fire(u, 'change'); assert.equal(p.$('#gsize').value, '0.25'); p.app.setTool('rect'); p.drag([3, 3], [102, 52]); near(p.nodes()[0].w, 4 * 25.4); p.app.runAction('new'); await p.sleep(100); assert.equal(p.S.doc.units, 'in'); near(p.S.doc.grid.size, 6.35); clean(p);
+});
+test('lines drawn end to end are joined with a key, and keypads have a minus where a number may need one', async () => {
+  const p = await at(); p.app.setTool('line', true); for (const [a, b] of [[[20, 20], [60, 20]], [[60, 20], [60, 50]], [[60, 50], [20, 50]], [[20, 50], [20, 20]]]) p.drag(a, b); p.app.setTool('select'); p.app.runAction('select-all'); p.key('j', { code: 'KeyJ', ctrlKey: true }); assert.equal(p.nodes().length, 1); assert.equal(p.nodes()[0].closed, true); assert.deepEqual([...p.S.sel], [p.nodes()[0].id]); assert.match(p.text('#note'), /a closed outline/);
+  for (const id of ['bx-x', 'bx-y', 'bx-ang', 'bx-turnby', 'bx-offby', 'gp-pos']) assert.equal(p.$('#' + id).getAttribute('inputmode'), 'text', `${id}: the iPhone's decimal keys have no minus`); clean(p);
+});

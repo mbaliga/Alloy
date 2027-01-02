@@ -1,8 +1,8 @@
 // Drafting edits on shapes: offset (a copy grown or shrunk by a distance), trim (cut a line back to what crosses it) and fillet
 // (round a sharp corner of a path with an arc). They work on the curves themselves (curves.js), so a round part stays round and true to a
 // few thousandths of a millimetre. Pure functions in millimetres, no DOM.
-import { edgesOf, anchorsOf, beside, bendable, joined, cut, at, dir, dist, sub, cross, dot, line, arc, crossings, boxOfEdge, near, part, breaks } from './curves.js';
-import { grow } from './regions.js';
+import { edgesOf, anchorsOf, beside, bendable, joined, cut, at, dir, dist, sub, cross, dot, line, arc, crossings, boxOfEdge, near, part, breaks, away } from './curves.js';
+import { grow, pairs, onEdge } from './regions.js';
 import { segmentDistance } from './shapes.js';
 
 const r6 = (v) => Math.round(v * 1e6) / 1e6, len = (a) => Math.hypot(a[0], a[1]), unit = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l]; };
@@ -18,23 +18,41 @@ export function offsetClosed(n, d) {
 
 /**
  * An open path moved sideways by d (left of its direction when d > 0, with y down): a side as a side, an arc as an arc. Corners meet square-on;
- * the outside of a corner sharper than about 29 degrees is rounded instead of running out to a long spike, so no part is nearer than d.
+ * the outside of a corner sharper than about 29 degrees is rounded instead of running out to a long spike. The copies of all sides are cut where
+ * they cross, and what would be nearer to the path than |d| is left out, so a step or a notch too small for the distance goes as a whole.
+ * Returns the runs that are left, in the order of the path, each a list of path points: most often one, [] when nothing is that far away.
  */
 export function offsetOpen(anchors, d) {
-  const was = bendable(edgesOf(anchors, false), d), side = was.map((e) => beside(e, d)), out = []; let started = false;
-  side.forEach((list, i) => {
-    const e = was[i], prev = was[i - 1]; list = [...list]; if (started && prev) {
-      const u = dir(prev, 1), v = dir(e, 0), turn = Math.atan2(cross(u, v), dot(u, v)), half = Math.cos(turn / 2), m = unit([u[1] + v[1], -u[0] - v[0]]), square = [e.p[0] + (m[0] * d) / half, e.p[1] + (m[1] * d) / half], a = out.at(-1), b = list[0];
-      if (b && dist(a.q, b.p) < 1e-3) list[0] = { ...b, p: a.q };
-      else if (turn * d > 0 && half < 0.25) out.push(arc(e.p, Math.abs(d), Math.atan2(a.q[1] - e.p[1], a.q[0] - e.p[0]), turn)); // the outside of a sharp corner
-      else if (turn * d > 0) out.push(line(a.q, square), line(square, b ? b.p : square));
-      else { const x = b ? crossings(a, b).sort((p, q) => q[0] - p[0])[0] : null; if (x) { out[out.length - 1] = cut(a, 0, x[0]); list[0] = cut(b, x[1], 1); } else if (half > 1e-3 && a.k === 'l' && b && b.k === 'l') { out[out.length - 1] = line(a.p, square); list[0] = line(square, b.q); } else if (b) out.push(line(a.q, b.p)); }
+  const was = edgesOf(anchors, false), far = Math.abs(d), ready = bendable(was, d), raw = [], kites = [];
+  ready.forEach((e, i) => {
+    const list = [...beside(e, d)], prev = ready[i - 1]; if (prev) {
+      const u = dir(prev, 1), v = dir(e, 0), turn = Math.atan2(cross(u, v), dot(u, v)), half = Math.cos(turn / 2), a = [e.p[0] + u[1] * d, e.p[1] - u[0] * d], b = [e.p[0] + v[1] * d, e.p[1] - v[0] * d];
+      if (turn * d > 0 && dist(a, b) > 1e-3) { const m = unit([u[1] + v[1], -u[0] - v[0]]), square = [e.p[0] + (m[0] * d) / half, e.p[1] + (m[1] * d) / half]; if (half < 0.25) raw.push(arc(e.p, far, Math.atan2(a[1] - e.p[1], a[0] - e.p[0]), turn)); else { raw.push(line(a, square), line(square, b)); kites.push([e.p, a, square, b]); } }
+      else if (turn * d < 0 && list.length && raw.length) { const x = crossings(raw.at(-1), list[0]).sort((p, q) => q[0] - p[0])[0]; if (x) { raw.push(cut(raw.pop(), 0, x[0])); list[0] = cut(list[0], x[1], 1); } } // two sides that meet on the inside end where they cross
     }
-    if (list.length) { out.push(...list); started = true; }
+    raw.push(...list);
   });
-  return anchorsOf(joined(out.filter((e) => dist(e.p, e.q) > 1e-9)), false);
+  const side = Math.sign(d), boxes = raw.map(boxOfEdge), cuts = raw.map(() => [0, 1]), span = was.map(boxOfEdge), by = (b, c) => c.x0 - b.x1 < far && b.x0 - c.x1 < far && c.y0 - b.y1 < far && b.y0 - c.y1 < far;
+  const corners = kites.map((k) => boxOfEdge({ k: 'c', p: k[0], c1: k[1], c2: k[2], q: k[3] })), inCorner = (k, p) => k.every((q, i) => { const v = sub(k[(i + 1) % 4], q); return (cross(v, sub(p, q)) / len(v)) * side > 0.002; });
+  /** Whether a place on the copy `i` is clear of the path and of its square corners. */
+  const clearOf = (i) => { const es = was.filter((_, k) => by(boxes[i], span[k])), ks = kites.filter((_, k) => by(boxes[i], corners[k])), slack = raw[i].k === 'c' ? 0.002 : 0.0006; return (p) => !ks.some((k) => inCorner(k, p)) && es.every((e) => away(e, p) >= far - slack); };
+  const split = (i, p) => { const t = onEdge(raw[i], p); if (t !== null) cuts[i].push(t); };
+  pairs(boxes, (i, j) => { for (const [t, u] of crossings(raw[i], raw[j], 0.002)) { cuts[i].push(t); cuts[j].push(u); } const a = raw[i], b = raw[j]; split(i, b.p); split(i, b.q); split(j, a.p); split(j, a.q); });
+  const turnAt = (e, clear, a, b) => { const was = clear(at(e, a)); for (let i = 0; i < 40; i++) { const m = (a + b) / 2; if (clear(at(e, m)) === was) a = m; else b = m; } return (a + b) / 2; }; // where a copy comes too near to some other part of the path
+  const seen = new Map(), left = [], keep = (e, f, t) => {
+    if (!(t - f > 1e-9) || dist(at(e, f), at(e, t)) < 1e-5) return; const o = part(e, f, t), m = at(e, (f + t) / 2), key = `${Math.round(m[0] * 1e3)},${Math.round(m[1] * 1e3)}`, twin = (seen.get(key) || []).find((q) => Math.min(dist(q.p, o.p) + dist(q.q, o.q), dist(q.p, o.q) + dist(q.q, o.p)) < 1e-3);
+    if (twin) { if (dist(twin.p, o.p) > dist(twin.p, o.q)) twin.gone = true; return; } seen.set(key, [...(seen.get(key) || []), o]); left.push(o); // two copies on one line are one; in and out along the same line is nothing
+  };
+  raw.forEach((e, i) => { const ts = cuts[i].sort((a, b) => a - b), clear = clearOf(i); for (let k = 1; k < ts.length; k++) {
+    const f = ts[k - 1], g = ts[k] - f, size = g * boxReach(boxes[i]); if (!(g > 1e-9)) continue; const n = size < 0.1 ? 1 : Math.max(4, Math.min(200, Math.ceil((8 * size) / far))), at0 = (q) => f + g * (n === 1 ? 0.5 : Math.max(1e-3, Math.min(1 - 1e-3, q / (n - 1)))); let from = f, on = clear(at(e, at0(0)));
+    for (let q = 1; q < n; q++) { const now = clear(at(e, at0(q))); if (now === on) continue; let t = turnAt(e, clear, at0(q - 1), at0(q)); if ((ts[k] - t) * size < 0.03 * g) break; if ((t - f) * size < 0.03 * g) t = f; else if (on) keep(e, from, t); from = t; on = now; } if (on) keep(e, from, ts[k]);
+  } });
+  const runs = [], used = new Set(left.flatMap((e, i) => (e.gone ? [i] : []))), next = (p, from) => { let best = -1, near = 0.01; for (let i = from; i < left.length; i++) { const m = dist(p, left[i].p); if (used.has(i)) continue; if (m < 1e-6) return i; if (m < near - 1e-7) { near = m; best = i; } } return best; }, after = (p, from) => { const k = next(p, from); return k < 0 ? next(p, 0) : k; }; // after a loop that was left out, the way goes on where the two copies cross
+  left.forEach((e, i) => { if (used.has(i)) return; const run = []; for (let k = i; k >= 0; k = after(run.at(-1).q, k + 1)) { used.add(k); run.push(run.length ? { ...left[k], p: run.at(-1).q } : left[k]); } runs.push(run); });
+  return runs.filter((r) => r.some((e) => dist(e.p, e.q) > 0.05) || dist(r[0].p, r.at(-1).q) > 0.05).map((r) => anchorsOf(joined(r), false)).filter((r) => r.length > 1);
 }
 
+const boxReach = (b) => Math.hypot(b.x1 - b.x0, b.y1 - b.y0);
 const edgesFrom = (c) => (Array.isArray(c[0]) ? c.slice(1).map((q, i) => line(c[i], q)) : c);
 /** How near a point comes to a run of edges: { d, u } with u the edge's number plus how far along it. */
 export function nearestOn(edges, pt) {
@@ -76,4 +94,21 @@ export function filletAt(anchors, closed, i, r) {
   const k = (4 / 3) * Math.tan((Math.PI - th) / 4) * r, p1 = [P.x + u[0] * t, P.y + u[1] * t], p2 = [P.x + v[0] * t, P.y + v[1] * t];
   const a1 = { x: r6(p1[0]), y: r6(p1[1]), ox: r6(p1[0] - u[0] * k), oy: r6(p1[1] - u[1] * k) }, a2 = { x: r6(p2[0]), y: r6(p2[1]), ix: r6(p2[0] - v[0] * k), iy: r6(p2[1] - v[1] * k) };
   return [...anchors.slice(0, i), a1, a2, ...anchors.slice(i + 1)];
+}
+/** How near two ends have to be to count as meeting, in mm. */
+export const MEETS = 0.01;
+/**
+ * Open paths put end to end, whichever way round each was drawn: { anchors, closed, at }, where at[k][i] is the new number of the i-th point of the
+ * k-th path. lists: [anchors, ...]. When they do not make one run, { alone, gap }: the first one that is left over and how far its nearest end is.
+ */
+export function joinEnds(lists) {
+  const end = (k, z) => (z ? lists[k].at(-1) : lists[k][0]), far = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), rest = new Set(lists.keys()), flips = (k) => ({ k, back: false }); rest.delete(0); let run = [flips(0)];
+  const ends = () => [[run[0], run[0].back], [run.at(-1), !run.at(-1).back]].map(([r, z]) => end(r.k, z)), nearest = (p) => { let best = null; for (const k of rest) for (const z of [false, true]) { const d = far(p, end(k, z)); if (!best || d < best.d) best = { k, z, d }; } return best; };
+  while (rest.size) { const [a, b] = ends(), m = nearest(a), n = nearest(b); if (Math.min(m.d, n.d) > MEETS) { const g = n.d <= m.d ? n : m; return { alone: g.k, gap: g.d }; } if (n.d <= m.d) { run.push({ k: n.k, back: n.z }); rest.delete(n.k); } else { run = [{ k: m.k, back: !m.z }, ...run]; rest.delete(m.k); } }
+  const anchors = [], at = lists.map(() => []); for (const { k, back } of run) {
+    const own = lists[k].map((p, i) => ({ i, p: back ? { x: p.x, y: p.y, ...(p.ox !== undefined ? { ix: p.ox, iy: p.oy } : {}), ...(p.ix !== undefined ? { ox: p.ix, oy: p.iy } : {}) } : { ...p } })); if (back) own.reverse();
+    own.forEach(({ i, p }, n) => { const z = anchors.at(-1); if (!n && z) { delete z.ox; delete z.oy; if (p.ox !== undefined) Object.assign(z, { ox: p.ox, oy: p.oy }); } else anchors.push(p); at[k][i] = anchors.length - 1; });
+  }
+  const a = anchors[0], z = anchors.at(-1), closed = far(a, z) <= MEETS && anchors.length > (anchors.some((p) => p.ix !== undefined) ? 2 : 3); if (closed) { anchors.pop(); delete a.ix; delete a.iy; if (z.ix !== undefined) Object.assign(a, { ix: z.ix, iy: z.iy }); for (const l of at) l.forEach((v, i) => { if (v === anchors.length) l[i] = 0; }); }
+  return { anchors, closed, at };
 }

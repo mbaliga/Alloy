@@ -2,16 +2,16 @@
 // has the arcs and curves that went in. It is what combining shapes, offsetting closed ones and reading SVG fills rest on. The outlines are cut
 // where they cross, each piece is kept when one side of it is inside and the other is not, and the kept pieces are joined into rings.
 // Only which side is which is asked of straight sides; where curves cross is worked out on the curves. No DOM, no library.
-import { at, breaks, meet, settleOn, boxOfEdge, cut, dist, sub, cross, part, joined, anchorsOf, ringsOf, pointsOf, beside, bendable, arc, line, dir, dot } from './curves.js';
+import { at, breaks, meet, settleOn, boxOfEdge, cut, dist, sub, cross, part, joined, anchorsOf, ringsOf, pointsOf, beside, bendable, arc, line, dir, dot, narrowest } from './curves.js';
 
 const NEAR = 1e-5, SIDE = 5e-5, MOST = 60000;
 /** Calls hit(i, j) for every two boxes that touch. */
-function pairs(boxes, hit) {
+export function pairs(boxes, hit) {
   const order = boxes.map((_, i) => i).sort((a, b) => boxes[a].x0 - boxes[b].x0); let live = [];
   for (const i of order) { const b = boxes[i], left = b.x0 - NEAR; let n = 0; for (const j of live) { const c = boxes[j]; if (c.x1 < left) continue; live[n++] = j; if (c.y0 <= b.y1 + NEAR && c.y1 >= b.y0 - NEAR) hit(i, j); } live.length = n; live.push(i); }
 }
 /** Where a point lies on a side or an arc, strictly between its ends, or null. */
-function onEdge(e, p) {
+export function onEdge(e, p) {
   const [a, b] = [dist(p, e.p), dist(p, e.q)]; if (a < 2 * NEAR || b < 2 * NEAR || e.k === 'c') return null;
   if (e.k === 'l') { const v = sub(e.q, e.p), l = Math.hypot(...v), t = dot(sub(p, e.p), v) / (l * l); return t > 0 && t < 1 && Math.abs(cross(v, sub(p, e.p))) / l < NEAR ? t : null; }
   if (Math.abs(dist(p, e.c) - e.r) > NEAR) return null; let d = (Math.atan2(p[1] - e.c[1], p[0] - e.c[0]) - e.a) * Math.sign(e.s); d -= Math.PI * 2 * Math.floor(d / (Math.PI * 2)); const t = d / Math.abs(e.s); return t > 0 && t < 1 ? t : null;
@@ -77,7 +77,9 @@ export const clipShape = (n, b) => combineShapes([n, { type: 'rect', x: b.x0, y:
 /** The outline of a closed shape moved out (d > 0) or in by |d|, as rings of edges; corners that open up are rounded. [] when nothing is left, undefined when it is too tangled. */
 export function grow(n, d) {
   const was = region([areaOf(n)]); if (!was || !was.length) return was; const rings = [];
+  const turn = (r) => { const p = pointsOf(r, 0.05); let a = 0; for (let i = 1; i < p.length; i++) a += cross(p[i - 1], p[i]); return Math.sign(a); }, first = turn(was[0]);
   for (const r of was) {
+    if ((turn(r) === first ? d < 0 : d > 0) && narrowest(r) / 2 <= Math.abs(d) + 1e-7) continue; // a hole that closes, or an outline that shrinks to nothing: every place in it is nearer than d
     const ring = bendable(r, d), side = ring.map((e) => beside(e, d)), out = [];
     side.forEach((s, i) => { const next = side[(i + 1) % side.length]; if (s.length && next.length && dist(s.at(-1).q, next[0].p) < 1e-3) next[0] = { ...next[0], p: s.at(-1).q }; }); // smooth joins are made to meet
     ring.forEach((e, i) => {

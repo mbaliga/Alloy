@@ -50,7 +50,7 @@ export function createDraftTools({ root = process.cwd() } = {}) {
       const abs = inRoot(path), r = await readAnyFile(abs, read(abs)); if (r.kind === 'drawing') throw new Error('that is a drawing: open it with open_drawing');
       const pg = pageOf(page), nodes = Array.isArray(at) ? placeAt(r.nodes, at) : r.nodes, name = abs.split(/[\\/]/).pop();
       const res = applyPlan(doc, [{ op: 'import_nodes', page: pg.id, nodes, name, ...(r.layer ? { layer: r.layer } : {}) }], { page: pg.id, actor: { kind: 'model', name: 'MCP client', request: `import ${name}` } });
-      doc = res.doc; const b = inputsBox(nodes); return { group: res.steps[0].op.id, log: res.log, box: b, notes: [...r.notes, ...(r.moved ? ['the file lay far from its origin, so it was brought to the middle'] : [])] };
+      doc = res.doc; const b = inputsBox(nodes); return { group: res.steps[0].op.id, log: res.log, box: b, notes: [...r.notes, ...(r.sizeless ? ['the file gives no size, so it was read at 96 units to the inch'] : []), ...(r.moved ? ['the file lay far from its origin, so it was brought to the middle'] : [])] };
     },
     read_drawing: ({ page }) => JSON.parse(summary(doc, pageOf(page).id, [], { limit: 2e6 })),
     apply_ops: ({ ops, page, why }) => { const pg = pageOf(page), res = applyPlan(doc, ops, { page: pg.id, actor: { kind: 'model', name: 'MCP client', request: String(why || 'apply_ops from an MCP client').slice(0, 4000) } }); doc = res.doc; return { log: res.log, made: res.steps.map((s) => s.op.id).filter(Boolean) }; },

@@ -36,18 +36,18 @@ export function bringNear(nodes) {
 /** Leaves out the layers Draft could not hold, and says how many: one letter too small to draw does not refuse a whole file. */
 function sift(r) {
   const near = bringNear(r.nodes), { nodes, left } = usable(near), notes = left ? [...r.notes, `${left} × layers with no size, or too small or too far out to draw`] : r.notes;
-  return { nodes, notes, ...(r.layer ? { layer: r.layer } : {}), ...(near !== r.nodes ? { moved: true } : {}) };
+  return { nodes, notes, ...(r.layer ? { layer: r.layer } : {}), ...(r.sizeless ? { sizeless: true } : {}), ...(near !== r.nodes ? { moved: true } : {}) };
 }
 
 /**
- * Read a file: { kind: 'drawing', doc } or { kind: 'shapes', nodes, notes, layer?, moved? }. `layer` is the DXF layer everything in it was on, `moved`
- * says that it lay far out and was brought to the middle. Errors are in words.
+ * Read a file: { kind: 'drawing', doc } or { kind: 'shapes', nodes, notes, layer?, moved?, sizeless? }. `layer` is the DXF layer everything in it was on, `moved`
+ * says that it lay far out and was brought to the middle, `sizeless` that an SVG gives no size and was read at `ppi` to the inch. Errors are in words.
  */
-export function readAny(name, text) {
+export function readAny(name, text, { ppi } = {}) {
   if (text.length > MAX_FILE) throw new Error(`"${name}" is larger than 30 MB, which is more than Draft can open on a phone.`);
   const k = kindOf(name, text); if (k instanceof Error) throw k;
   if (k === 'drawing') return { kind: 'drawing', doc: fromFile(text) };
-  const r = sift(k === 'svg' ? fromSVG(text) : fromDXF(text));
+  const r = sift(k === 'svg' ? fromSVG(text, { ppi }) : fromDXF(text));
   if (!r.nodes.length) throw new Error(`"${name}" has nothing in it that Draft can draw.${r.notes.length ? ` It holds ${r.notes.join(', ')}.` : ''}`);
   return { kind: 'shapes', ...r };
 }

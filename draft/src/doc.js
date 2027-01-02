@@ -8,11 +8,11 @@ import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
 import { TYPES as CON_TYPES, DIM_TYPES, pageGeometry, geometryOf, kindOfRef, refsProblem, measure, signOf, solvePage, constraintWords, nodeOfRef, followRefs, afterTurn } from './constraints.js';
 import { isUnit, formatLength, UNIT_NAMES, UNITS, parseLength, parseNumber } from './units.js';
 import { inUnits, markLengths } from './exprs.js';
-import { find, walk, indexOf, isLocked, isHidden, boxOf, boxesOf, isEmpty } from './scene.js';
+import { find, walk, indexOf, isLocked, boxOf, boxesOf, isEmpty, inside, overlaps } from './scene.js';
 import { PRESET } from './presets.js';
 import { KINDS, FONTS, isColour, translate, scaleShape, dashOf, lineKind, LINES } from './shapes.js';
 import { combine, HOW } from './booleans.js';
-import { offsetClosed, offsetOpen, trimAt, filletAt, nearestOn } from './edit.js';
+import { offsetClosed, offsetOpen, trimAt, filletAt, nearestOn, joinEnds } from './edit.js';
 import { edgesOf, ringsOf, anchorsOf } from './curves.js';
 import { turnShape, turnGuide, turnMap, mirrorMap, quartersOf } from './turn.js';
 import { lightCopy, reshare } from './sharing.js';
@@ -22,10 +22,14 @@ const FILE = { format: FORMAT, version: VERSION, name: 'Alloy Draft', thing: 'dr
 /** The largest coordinate a guide or grid may have: a kilometre either way. Beyond it a typo is likelier than a drawing. */
 export const LIMIT = 1e6;
 export const GRID_DEFAULT = Object.freeze({ size: 10, every: 5, show: true, snap: true });
+/** The grid a drawing starts with in each unit, so that what is drawn on it has round sizes: a quarter inch, a centimetre, 12 points, 10 pixels. */
+const GRID_FOR = { mm: { size: 10, every: 5 }, cm: { size: 10, every: 5 }, in: { size: 6.35, every: 4 }, pt: { size: (12 * 25.4) / 72, every: 6 }, px: { size: (10 * 25.4) / 96, every: 10 } };
+/** The grid that goes with a new unit, or null when the grid was set by hand and stays. */
+const gridFor = (doc, units) => { const is = (g) => Math.abs(doc.grid.size - g.size) < 1e-9 && doc.grid.every === g.every, to = GRID_FOR[units]; return (is(GRID_FOR[doc.units]) || is(GRID_DEFAULT)) && !is(to) ? to : null; };
 
 export function newDoc({ name = 'Untitled', units = 'mm' } = {}) {
   const page = { id: newId('pg'), name: 'Page 1', guides: [], nodes: [] };
-  return { format: FORMAT, version: VERSION, id: newId('d'), name, units, grid: { ...GRID_DEFAULT }, pages: [page] };
+  return { format: FORMAT, version: VERSION, id: newId('d'), name, units, grid: { ...GRID_DEFAULT, ...GRID_FOR[units] }, pages: [page] };
 }
 
 const pageOf = (doc, id) => { const p = doc.pages.find((q) => q.id === id); if (!p) throw new Error('That page is not in this drawing.'); return p; };
@@ -252,8 +256,8 @@ export const OPS = defineOps({
   },
   set_units: {
     clean(op) { if (!isUnit(op.units)) throw new Error(`"${op.units}" is not a unit Draft knows. Use mm, cm, in, pt or px.`); return { op: 'set_units', units: op.units }; },
-    apply(doc, op) { const was = exprUnits(doc); doc.units = op.units; if (hasExpr(doc) && was !== op.units) doc.exprUnits = was; else delete doc.exprUnits; },
-    say: (op, doc) => `Units set to ${UNIT_NAMES[op.units].toLowerCase()}${hasExpr(doc) && exprUnits(doc) !== op.units ? `. Parameters stay in ${exprUnits(doc)}` : ''}`,
+    apply(doc, op) { const was = exprUnits(doc), grid = gridFor(doc, op.units); if (grid) doc.grid = { ...doc.grid, ...grid }; doc.units = op.units; if (hasExpr(doc) && was !== op.units) doc.exprUnits = was; else delete doc.exprUnits; },
+    say: (op, doc) => `Units set to ${UNIT_NAMES[op.units].toLowerCase()}${gridFor(doc, op.units) ? `, the grid to ${formatLength(GRID_FOR[op.units].size, op.units, { withUnit: true })}` : ''}${hasExpr(doc) && exprUnits(doc) !== op.units ? `. Parameters stay in ${exprUnits(doc)}` : ''}`,
   },
   set_grid: {
     clean(op, doc) {
@@ -570,6 +574,7 @@ export const OPS = defineOps({
       const p = pageOf(doc, op.page); if (!HOW.includes(op.how)) throw new Error('Shapes combine by union, subtract, intersect or exclude.');
       const ids = topOnly(p, idsOk(p, op.ids)); if (ids.length < 2) throw new Error('Pick two or more shapes to combine.');
       const found = ids.map((id) => find(p, id)); if (found.some((f) => !['rect', 'ellipse', 'path'].includes(f.node.type))) throw new Error('Only rectangles, ellipses and paths can be combined.');
+      const open = found.find((f) => f.node.type === 'path' && !f.node.closed); if (open) throw new Error(`${open.node.name} is open, so it has no area to combine. Lines that meet can be joined into one outline first.`);
       if (new Set(found.map((f) => (f.parent || { id: null }).id)).size !== 1) throw new Error('Only shapes side by side in one list can be combined.');
       const list = found[0].list, order = found.sort((a, b) => a.index - b.index), rings = combine(order.map((f) => f.node), op.how);
       if (!rings.length) throw new Error(op.how === 'intersect' ? 'These shapes do not overlap, so nothing is left.' : 'Nothing is left of these shapes.');
@@ -586,28 +591,45 @@ export const OPS = defineOps({
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} combined (${op.how}) into ${op.name}`,
     targets: (op) => op.ids,
   },
+  join_paths: { // lines and arcs that meet end to end as one path, closed when it comes round to where it began
+    clean(op, doc) {
+      const p = pageOf(doc, op.page), ids = topOnly(p, idsOk(p, op.ids)), found = ids.map((id) => find(p, id)), no = found.find((f) => f.node.type !== 'path' || f.node.closed); if (no) throw new Error(`${no.node.name} has no open ends to join. Pick lines and open paths.`);
+      if (new Set(found.map((f) => (f.parent || { id: null }).id)).size !== 1) throw new Error('Only lines side by side in one list can be joined.');
+      const r = joinEnds(found.map((f) => f.node.anchors)); if (r.alone !== undefined) throw new Error(`${found[r.alone].node.name} does not meet the others: its nearest end is ${formatLength(r.gap, doc.units, { withUnit: true })} away.`);
+      if (ids.length === 1 && !r.closed) throw new Error(`The two ends of ${found[0].node.name} do not meet, so it cannot be closed.`); return { op: 'join_paths', page: op.page, id: ids[0], ids, ...r };
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), n = find(p, op.ids[0]).node, all = op.anchors.length, no = new Map(op.ids.map((id, k) => [id, k])); // the first one picked becomes the outline, with its name and its look
+      const to = (r) => { const k = no.get(nodeOfRef(r)); if (k === undefined) return r; const [, sep, i] = r.match(/([:~])(\d+)$/) || []; if (sep === undefined) return r; const a = op.at[k][+i]; if (sep === ':') return `${n.id}:${a}`; const b = op.at[k][+i + 1]; return `${n.id}~${(a + 1) % all === b ? a : b}`; };
+      n.anchors = op.anchors; n.closed = op.closed; for (const id of op.ids.slice(1)) { const f = find(p, id); f.list.splice(f.index, 1); }
+      if (!p.constraints) return; const mine = (c) => c.refs.some((r) => no.has(nodeOfRef(r))); p.constraints = p.constraints.map((c) => (mine(c) ? { ...c, refs: c.refs.map(to) } : c)).filter((c) => c.refs.length !== 2 || c.refs[0] !== c.refs[1]); // ends that were held together are one point now
+      const geo = pageGeometry(p); for (const c of p.constraints) if (c.refs.some((r) => nodeOfRef(r) === n.id) && c.refs.every((r) => kindOfRef(geo, r))) { if (c.type === 'angle') c.value = measure(geo, c); delete c.sign; const sign = signOf(p, c); if (sign !== undefined) c.sign = sign; }
+    },
+    say: (op, doc) => { const p = pageOf(doc, op.page), name = find(p, op.ids[0]).node.name; return op.ids.length === 1 ? `${name} closed` : `${op.ids.length} lines joined into ${name}${op.closed ? ', a closed outline' : ', still open at its ends'}`; },
+    targets: (op) => op.ids,
+  },
   offset: {
     clean(op, doc, ctx) {
       const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || !['rect', 'ellipse', 'path'].includes(f.node.type)) throw new Error('Offset works on rectangles, ellipses and paths.');
       const d = finite(op.by, 'An offset'); if (!d) throw new Error('An offset needs a distance.'); const n = f.node, o = { op: 'offset', page: op.page, id: op.id, by: d, new: ctx.newId('s'), name: freeName(p, 'Offset') };
       if (n.type === 'rect') { const w = n.w + 2 * d, h = n.h + 2 * d; if (!(w > 0 && h > 0)) throw new Error('That shrinks the rectangle to nothing.'); o.rect = { x: n.x - d, y: n.y - d, w, h, radius: Math.max(0, (n.radius || 0) + d) }; return o; } // exact: a rectangle's offset is a rectangle with its corners rounded by the distance
       if (n.type === 'ellipse' && Math.abs(n.w - n.h) < 1e-9) { const w = n.w + 2 * d; if (!(w > 1e-9)) throw new Error('That shrinks the circle to nothing.'); o.ellipse = { x: n.x - d, y: n.y - d, w, h: w }; return o; } // and a circle's is a circle
-      if (n.type === 'path' && !n.closed) { o.anchors = offsetOpen(n.anchors, d); if (o.anchors.length < 2) throw new Error('That path is too short to offset.'); return o; }
+      if (n.type === 'path' && !n.closed) { const runs = offsetOpen(n.anchors, d); if (!runs.length) throw new Error(`Nothing of ${n.name} is left that far to this side. Try a shorter distance or the other side.`); const call = namer(p); call('Offset'); o.anchors = runs[0]; if (runs.length > 1) o.more = runs.slice(1).map((anchors) => ({ id: ctx.newId('s'), name: call('Offset'), anchors })); return o; }
       const rings = offsetClosed(n, d); if (!rings.length) throw new Error('That shrinks the shape to nothing.'); o.anchors = rings[0]; o.rings = rings.slice(1); return o;
     },
     apply(doc, op) {
       const p = pageOf(doc, op.page), f = find(p, op.id), n = f.node, base = { id: op.new, name: op.name, fill: n.fill, stroke: n.stroke };
       const c = op.rect ? { ...base, type: 'rect', ...op.rect } : op.ellipse ? { ...base, type: 'ellipse', ...op.ellipse } : { ...base, type: 'path', anchors: op.anchors, closed: n.closed || !!op.rings }; if (op.rect && !c.radius) delete c.radius; if (op.rings && op.rings.length) c.rings = op.rings;
-      f.list.splice(f.index + 1, 0, JSON.parse(JSON.stringify(c)));
+      f.list.splice(f.index + 1, 0, ...JSON.parse(JSON.stringify([c, ...(op.more || []).map((q) => ({ ...c, ...q }))])));
     },
-    say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} offset ${formatLength(Math.abs(op.by), doc.units, { withUnit: true })} ${op.by > 0 ? 'out' : 'in'} as ${op.name}`,
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} offset ${formatLength(Math.abs(op.by), doc.units, { withUnit: true })} ${op.by > 0 ? 'out' : 'in'} as ${op.name}${op.more ? ` and ${op.more.length} more, as it comes apart there` : ''}`,
   },
   trim: {
     clean(op, doc, ctx) {
       const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'path') throw new Error('Trim works on lines and paths.');
-      const at = [finite(op.at?.[0], 'A point'), finite(op.at?.[1], 'A point')], cutters = [];
-      for (const { node } of walk(p.nodes)) {
-        if (node.id === op.id || node.hidden || isHidden(p, node.id) || !['rect', 'ellipse', 'path'].includes(node.type)) continue;
+      const at = [finite(op.at?.[0], 'A point'), finite(op.at?.[1], 'A point')], cutters = [], own = boxOf(f.node);
+      for (const { node, hidden } of indexOf(p).values()) {
+        if (node.id === op.id || hidden || !['rect', 'ellipse', 'path'].includes(node.type) || !overlaps(boxOf(node), own)) continue;
         if (node.type === 'path' && !node.closed) cutters.push(edgesOf(node.anchors, false)); else cutters.push(...ringsOf(node));
       }
       // the outline that was tapped is the one that is cut: the outside of a shape, or the edge of one of its holes
@@ -668,7 +690,7 @@ export const OPS = defineOps({
       return { op: 'import_nodes', page: op.page, parent: op.parent, id: ctx.newId('gr'), name, shapes, count, ...(layerOk(op.layer) ? { layer: op.layer } : {}) };
     },
     apply(doc, op) { const p = pageOf(doc, op.page); (op.parent ? find(p, op.parent).node.children : p.nodes).push({ id: op.id, type: 'group', name: op.name, ...(op.layer !== undefined ? { layer: op.layer } : {}), children: JSON.parse(JSON.stringify(op.shapes)) }); },
-    say: (op) => { const n = op.count ?? op.shapes.length; return `${op.name} brought in: ${n} ${n === 1 ? 'shape' : 'layers'}`.replace(/(\d+) layers$/, (m, k) => (op.shapes.every((x) => x.type !== 'frame' && x.type !== 'group') ? `${k} shapes` : m)); },
+    say: (op) => { const all = [...walk(op.shapes)].map(({ node }) => node), of = (t) => all.filter((n) => n.type === t).length, frames = of('frame'), groups = op.shapes.filter((n) => n.layer).length, shapes = all.length - frames - of('group'), some = (n, one) => `${n.toLocaleString('en')} ${one}${n === 1 ? '' : 's'}`; return `${op.name} brought in: ${frames ? `${some(frames, 'frame')}${shapes ? ` and ${some(shapes, 'shape')}` : ''}` : some(shapes, 'shape')}${groups && groups === op.shapes.length ? ` on ${some(groups, 'layer')}` : ''}`; },
   },
   set_layout_grids: {
     clean(op, doc) {
@@ -693,26 +715,25 @@ const SIZES = { add_constraint: (op) => (op.value !== undefined ? op.id : null),
 /**
  * After the steps: every page with constraints is solved again. Expressions are read with the current parameters, what the steps moved
  * holds still, and a page that cannot be solved refuses the whole change in words. Constraints on points that are gone are dropped.
- * A dimension that gets a new size grows away from the first point it was taken from, so a plate keeps its corner; only when the rest of
- * the drawing does not allow that may everything move a little.
+ * A dimension that gets a new size grows away from what it was taken from first, so a plate keeps its corner; between a shape and one that
+ * lies in it, it is the outer one that stays. Only when the rest of the drawing does not allow that may everything move a little.
  */
 function settle(r) {
   const doc = r.doc, holds = new Map(), touched = new Set(), sized = new Set();
   for (const st of r.steps) { const p = st.op.page; if (p) touched.add(p); if (st.op.op === 'set_param' || st.op.op === 'remove_param') for (const pg of doc.pages) touched.add(pg.id); if (SIZES[st.op.op]) sized.add(SIZES[st.op.op](st.op)); const h = HOLDS[st.op.op]; if (h && p) { const set = holds.get(p) || new Set(); const pg = doc.pages.find((q) => q.id === p); for (const d of deep(pg, h(st.op))) set.add(d); holds.set(p, set); } }
-  let dropped = 0;
+  let dropped = 0; const said = []; // sizes that changed because the dimensions left no other way: never without a word
   for (const pg of doc.pages) {
     if (pg.constraints && !pg.constraints.length) delete pg.constraints; if (!touched.has(pg.id) || !pg.constraints) continue;
     const values = {};
     for (const c of pg.constraints) if (c.expr) { try { values[c.id] = exprValue(doc, c.type, c.expr, c.value); if (Math.abs(values[c.id] - c.value) > 1e-9) sized.add(c.id); c.value = values[c.id]; } catch (e) { throw new OpError(`${cap(constraintWords(pg, c, fmtOf(doc)))}: ${e.message}`, { index: r.steps.length - 1 }); } }
     const hold = holds.get(pg.id) || new Set(), pin = new Map(), geo = pageGeometry(pg);
-    for (const c of pg.constraints) if (sized.has(c.id) && c.driving !== false && c.type === 'distance') { const q = c.refs.find((x) => kindOfRef(geo, x) === 'point'); if (q && !hold.has(nodeOfRef(q)) && !pin.has(nodeOfRef(q))) pin.set(nodeOfRef(q), q); }
-    let s = solvePage(pg, { hold, pin: new Set(pin.values()), values, fmt: fmtOf(doc) }), gone = s.stale.length;
-    if (!s.ok && pin.size) { s = solvePage(pg, { hold, values, fmt: fmtOf(doc) }); gone += s.stale.length; }
-    dropped += gone;
+    for (const c of pg.constraints) if (sized.has(c.id) && c.driving !== false && c.type === 'distance' && c.refs.every((x) => kindOfRef(geo, x))) { const [a, b] = c.refs.map((x) => boxOf(geo.owner[x])), r = c.refs[inside(a, b) && !inside(b, a) ? 1 : 0], q = geo.lines[r] ? geo.lines[r][0] : r, id = nodeOfRef(q); if (!hold.has(id) && !pin.has(id)) pin.set(id, q); }
+    const s = solvePage(pg, { hold, pin: new Set(pin.values()), values, fmt: fmtOf(doc) }); dropped += s.stale.length; said.push(...s.said);
     if (!s.ok) throw new OpError(`${s.words}${holds.get(pg.id) ? ' Change or delete the constraint first.' : ''}`, { index: r.steps.length - 1 });
     if (!pg.constraints.length) delete pg.constraints;
   }
   if (doc.exprUnits && !hasExpr(doc)) delete doc.exprUnits;
+  r.said = said; r.log.push(...said);
   if (dropped) r.log.push(`${dropped} ${dropped === 1 ? 'constraint' : 'constraints'} on points that are gone ${dropped === 1 ? 'was' : 'were'} taken off`);
   return r;
 }
@@ -723,8 +744,9 @@ export function tryAct(doc, ops, actor = 'person') {
   catch (e) { if (!(e instanceof OpError)) throw e; return { ok: false, doc, error: e.message, index: e.index, op: e.op }; }
 }
 
-/** The drawing as a file: stable key order, one guide per line. */
-export const toFile = (doc) => stringify(doc, { lines: ['guides', 'nodes'] }) + '\n';
+/** The drawing as a file: stable key order, one guide per line. Layers are written once and remembered, as no step writes into one: saving a large drawing costs what changed. */
+const written = new WeakMap();
+export const toFile = (doc) => stringify(doc, { lines: ['guides', 'nodes'], memo: written }) + '\n';
 
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const nameOk = (v, base) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 80) || base;
