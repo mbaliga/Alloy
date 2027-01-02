@@ -32,6 +32,13 @@ final class ShownSlice {
         return true;
     }
 
+    /** The same result is kept under another name now. */
+    synchronized void renamed(String from, String to) {
+        if (from.equals(shown)) shown = to;
+        if (from.equals(reading)) reading = to;
+        if (from.equals(putAway)) putAway = to;
+    }
+
     /** The person wants the model back on screen; the result stays within reach. */
     synchronized void putAway() {
         if (shown.length() > 0) putAway = shown;

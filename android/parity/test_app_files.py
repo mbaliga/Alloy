@@ -182,6 +182,7 @@ class SourceRulesTest(unittest.TestCase):
         for name in shown:
             self.assertIn("scene.setBuildVolume(config.bedX, config.bedY, config.bedZ)", methods[name], name)
         self.assertIn("viewport.setBuildVolume(config.bedX, config.bedY, config.bedZ)", methods["updateRecipeMarkers"])
+        self.assertIn("viewport.setNoPrintArea(Slicer.noPrintArea(config))", methods["updateRecipeMarkers"])
         # The plate is drawn anew when only its size has changed.
         self.assertIn("machineBedX != bedX || machineBedY != bedY", (JAVA / "GlesViewportSurface.java").read_text(encoding="utf-8"))
 
@@ -338,7 +339,9 @@ class SourceRulesTest(unittest.TestCase):
             self.assertIn(what, dropped)
         # What a batch has of a plate is used only while it is the slice of that plate as it is now, and nothing reads the batch past that.
         self.assertIn("BatchSliceRequestStore.identity(plate, recipeNow(plate.index).config).equals(result.identity)", dict(methods)["slicedInBatch"])
-        self.assertEqual({name for name, body in methods if "lastBatch.plates" in body}, {"slicedInBatch", "forgetInBatch", "withPackage"})
+        self.assertEqual({name for name, body in methods if "lastBatch.plates" in body}, {"slicedInBatch", "forgetInBatch", "withPackage", "joinPlates"})
+        # A plate that is sliced by itself joins with the identity it has then, and the others go along with theirs.
+        self.assertRegex(dict(methods)["joinPlates"], r"if \(other\.plate\.index != plate\.index\) all\.add\(other\);")
 
     def test_forms_read_their_boxes_through_showForm(self):
         # The button of a window closes it whatever its listener finds, and everything typed is gone.

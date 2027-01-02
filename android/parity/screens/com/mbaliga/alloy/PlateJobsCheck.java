@@ -48,23 +48,23 @@ public final class PlateJobsCheck {
         System.exit(0);
     }
 
-    private static void start(File place) throws Exception {
+    static void start(File place) throws Exception {
         UseCheck.start(place);
         UseCheck.put("case.stl", 20);
         KeepCheck.close();
         Toast.last = null;
     }
 
-    private static ArrayList<Uri> uris(Uri... files) { return new ArrayList<>(Arrays.asList(files)); }
+    static ArrayList<Uri> uris(Uri... files) { return new ArrayList<>(Arrays.asList(files)); }
 
-    private static void newPlate(String file, float side) throws Exception {
+    static void newPlate(String file, float side) throws Exception {
         UseCheck.call("createPlate");
         UseCheck.settle();
         UseCheck.put(file, side);
         KeepCheck.close();
     }
 
-    private static void open(int plate) throws Exception {
+    static void open(int plate) throws Exception {
         UseCheck.call("switchPlate", plate);
         KeepCheck.arrive();
     }
@@ -75,14 +75,14 @@ public final class PlateJobsCheck {
         KeepCheck.close();
     }
 
-    private static void infill(String percent) throws Exception {
+    static void infill(String percent) throws Exception {
         UseCheck.call("showRecipe", (Object) null);
         KeepCheck.box("Infill (%)").setText(percent);
         UseCheck.press("Apply");
         KeepCheck.close();
     }
 
-    private static String status() throws Exception { return ((android.widget.TextView) UseCheck.get("status")).getText().toString(); }
+    static String status() throws Exception { return ((android.widget.TextView) UseCheck.get("status")).getText().toString(); }
 
     private static String recipeOf(int plate) throws Exception {
         PlateRecipes.Recipe recipe = (PlateRecipes.Recipe) UseCheck.call("recipeNow", plate);
@@ -123,7 +123,7 @@ public final class PlateJobsCheck {
         if (StartCheck.find("Replace what is there") != null) UseCheck.press("Replace what is there");
         KeepCheck.arrive();
         open(0);
-        KeepCheck.said("over the first plate", "Whose recipe?", "Plate 2 uses:");
+        KeepCheck.said("over the first plate", "Whose recipe?", "the printer and material of plate 2, with another recipe", "Walls: 6 instead of 4");
         UseCheck.press("Keep mine");
         UseCheck.same(CASE + FRIEND, recipeOf(0) + recipeOf(1), "a no");
     }
@@ -262,7 +262,7 @@ public final class PlateJobsCheck {
 
     // ---- slices
 
-    private static void until(java.util.concurrent.Callable<Boolean> done, String what) throws Exception {
+    static void until(java.util.concurrent.Callable<Boolean> done, String what) throws Exception {
         for (int wait = 0; wait < 2_000 && !done.call(); wait++) UseCheck.settle();
         UseCheck.same(true, done.call(), what);
     }
@@ -276,7 +276,7 @@ public final class PlateJobsCheck {
     }
 
     /** One plate, through the service that slices it on a phone. */
-    private static void slice() throws Exception {
+    static void slice() throws Exception {
         UseCheck.call("startSlice");
         UseCheck.settle();
         for (String button : new String[]{"Slice", "Slice anyway"}) if (UseCheck.button(button) != null) UseCheck.press(button);
@@ -290,7 +290,7 @@ public final class PlateJobsCheck {
     }
 
     /** All plates, through the service, and the plates that it had to slice. */
-    private static String sliceAll() throws Exception {
+    static String sliceAll() throws Exception {
         UseCheck.call("beginBatchSliceAfterPermission");
         BatchSliceJobStore jobs = (BatchSliceJobStore) UseCheck.get("batchSliceJobStore");
         String before = jobs.load() == null ? "" : jobs.load().jobId;
@@ -335,7 +335,7 @@ public final class PlateJobsCheck {
         UseCheck.same("Ready to slice", status(), "is no longer what matters");
     }
 
-    private static void again() throws Exception {
+    static void again() throws Exception {
         KeepCheck.again();
         UseCheck.settle();
         until(() -> !(Boolean) UseCheck.get("batchRestoring"), "what was sliced is read");
@@ -343,14 +343,14 @@ public final class PlateJobsCheck {
         KeepCheck.close();
     }
 
-    private static String plates() throws Exception {
+    static String plates() throws Exception {
         UseCheck.call("showPlates");
         String shown = KeepCheck.shown();
         KeepCheck.close();
         return shown;
     }
 
-    private static boolean sliced(int plate) throws Exception {
+    static boolean sliced(int plate) throws Exception {
         open(plate);
         return UseCheck.get("slice") != null;
     }
@@ -367,7 +367,7 @@ public final class PlateJobsCheck {
         infill("55");
         UseCheck.same("false true true", sliced(0) + " " + sliced(1) + " " + sliced(2), "the others keep theirs");
         String now = plates();
-        UseCheck.same(true, now.contains("Plate 1 is missing, the rest stays sliced") && !now.contains("Export all plates"), now);
+        UseCheck.same(true, now.contains("Only plate 1 has to be sliced") && !now.contains("Export all plates"), now);
         // From the menu of a plate that is sliced, it says what is missing and does it.
         UseCheck.call("exportBatchArchive");
         KeepCheck.said("a batch with a hole", "Not all plates are sliced", "Plate 1 is not sliced the way it is now");

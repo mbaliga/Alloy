@@ -53,7 +53,7 @@ public:
     bool gcodeChecked() const { return gcodeChecked_; }
     bool gcodeValid() const { return gcodeValid_; }
     QString gcodeName() const { return gcodeName_; }
-    /// Why the picked file could not be read; empty once one was. Shown on the G-code tab, where it was picked.
+    /// Why the picked file got no verdict: it could not be read, or it is not G-code. Empty once one did. Shown on the G-code tab, where it was picked.
     QString gcodeReadError() const { return gcodeReadError_; }
     QStringList gcodeErrors() const { return gcodeErrors_; }
     QString notice() const;

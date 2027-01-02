@@ -410,6 +410,20 @@ public final class AppPlacementCheck {
         for (float[] fits : new float[][]{{219f, 250f, 2f}, {250f, 199f, 2f}}) require(refusal(boxes(fits), p1s).isEmpty(), fits[0] + " × " + fits[1] + ": " + refusal(boxes(fits), p1s));
         MeshModel round = ModelWorkbench.create(ModelWorkbench.Primitive.CYLINDER, "round", 240f, 240f, 2f);
         require(refusal(round, p1s).isEmpty(), "a round tile: " + refusal(round, p1s));
+        // One that only has to stand further to the side does, and no further than that; so it does in the view.
+        for (float[] moved : new float[][]{{235f, 250f, 5f, 18f, 3f}, {250f, 220f, 5f, 3f, 28f}}) {
+            MeshModel wide = boxes(new float[]{moved[0], moved[1], moved[2]});
+            require(refusal(wide, p1s).isEmpty(), moved[0] + " × " + moved[1] + ": " + refusal(wide, p1s));
+            float[] shift = Slicer.shift(wide, p1s);
+            AppFilesCheck.near(moved[3], wide.minX + shift[0], 0.01f, "its left side");
+            AppFilesCheck.near(moved[4], wide.minY + shift[1], 0.01f, "its front side");
+            Slicer.Result made = AppFilesCheck.slice(wide, p1s);
+            require(GcodeSafetyValidator.inspect(made.gcode, p1s).isValid(), GcodeSafetyValidator.inspect(made.gcode, p1s).summary());
+            AppFilesCheck.near(moved[3] + p1s.nozzle / 2f, made.pathBounds()[0], 0.05f, "its first line");
+            AppFilesCheck.near(wide.minX, made.pathBounds()[0] - p1s.nozzle / 2f + ViewCamera.fileToModel(wide, shift)[0], 0.05f, "the line in the view");
+        }
+        float[] middle = Slicer.shift(round, p1s);
+        AppFilesCheck.near(128f, (round.minX + round.maxX) / 2f + middle[0], 0.01f, "what fits in the middle stays there");
         try {
             Slicer.validate(tile, p1s);
             throw new AssertionError("a batch would slice it");

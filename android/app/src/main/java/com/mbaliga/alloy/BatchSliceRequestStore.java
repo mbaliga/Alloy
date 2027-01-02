@@ -101,6 +101,32 @@ public final class BatchSliceRequestStore {
         return fingerprint(plates, recipes);
     }
 
+    /** Adds the plates that an earlier request has and this one has not, as they stand there. */
+    static void addFrom(File filesDir, String from, String to) throws IOException {
+        // Both are checked as a whole, and then only their lists are joined.
+        read(filesDir, from);
+        read(filesDir, to);
+        File there = new File(jobDirectory(filesDir, from), REQUEST), here = new File(jobDirectory(filesDir, to), REQUEST);
+        try {
+            JSONObject earlier = new JSONObject(new String(Files.readAllBytes(there.toPath()), StandardCharsets.UTF_8));
+            JSONObject request = new JSONObject(new String(Files.readAllBytes(here.toPath()), StandardCharsets.UTF_8));
+            JSONArray plates = request.getJSONArray("plates"), others = earlier.getJSONArray("plates");
+            HashSet<Integer> own = new HashSet<>();
+            for (int index = 0; index < plates.length(); index++) own.add(plates.getJSONObject(index).getInt("index"));
+            for (int index = 0; index < others.length(); index++) {
+                JSONObject plate = others.getJSONObject(index);
+                if (own.contains(plate.getInt("index"))) continue;
+                if (!plate.has("recipe")) plate.put("recipe", earlier.getJSONObject("recipe"));
+                plates.put(plate);
+            }
+            byte[] bytes = request.toString().getBytes(StandardCharsets.UTF_8);
+            if (bytes.length > MAX_REQUEST_BYTES) throw new IOException("Batch request exceeds its size limit");
+            writeAtomic(here, bytes);
+        } catch (JSONException error) {
+            throw new IOException("Batch request is invalid", error);
+        }
+    }
+
     public static Request read(File filesDir, String jobId) throws IOException {
         File directory = jobDirectory(filesDir, jobId);
         File file = new File(directory, REQUEST);

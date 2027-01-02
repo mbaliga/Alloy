@@ -13,12 +13,20 @@ public final class PreparationValidator {
     private static final float COLLISION_CLEARANCE_MM = 0.05f;
     private static final int MAX_COLLISION_WARNINGS = 12;
 
+    /** A part of this size in inches or metres is an ordinary one, and in millimetres there is next to nothing to print. */
+    private static final float TINY_MM = 2f;
+
     private PreparationValidator() { }
+
+    private static String tooSmall(MeshModel mesh) {
+        return "The model is only " + FieldValues.sizes(mesh.maxX - mesh.minX, mesh.maxY - mesh.minY, mesh.maxZ - mesh.minZ)
+                + " mm. Its file may be in metres or inches. “Size by a measure” gives it the right size.";
+    }
 
     public static Report validate(MeshModel mesh, Slicer.Config config, ProfileCatalog.Profile profile) {
         ArrayList<String> errors = new ArrayList<>();
         ArrayList<String> warnings = new ArrayList<>(), notes = new ArrayList<>();
-        boolean together = false;
+        boolean together = false, tiny = mesh != null && Math.max(mesh.maxX - mesh.minX, Math.max(mesh.maxY - mesh.minY, mesh.maxZ - mesh.minZ)) < TINY_MM;
         if (mesh == null) {
             errors.add("Add a model first");
             return new Report(errors, warnings);
@@ -64,8 +72,9 @@ public final class PreparationValidator {
 
         if (errors.isEmpty() && !BuildConfig.NATIVE_ENGINE_ENABLED) {
             String refusal = Slicer.refusal(mesh, config);
-            if (refusal != null) errors.add(refusal);
+            if (refusal != null) errors.add(tiny && Slicer.NOTHING_ON_THE_PLATE.equals(refusal) ? tooSmall(mesh) : refusal);
         }
+        if (tiny && errors.isEmpty()) warnings.add(tooSmall(mesh));
         if (mesh.vertices.length > 0 && mesh.triangles.length > 0) {
             MeshModel.GeometryReport geometry = mesh.geometryReport();
             if (geometry.hasFaults()) warnings.add("The surface of the model has " + geometry.summary() + ".");
@@ -85,7 +94,7 @@ public final class PreparationValidator {
             if (supportWarning.length() > 0) notes.add(supportWarning);
         }
         if (config.layerHeight > config.nozzle) warnings.add("The layers are higher than the nozzle is wide, so they will not hold together.");
-        return new Report(errors, warnings, notes, together);
+        return new Report(errors, warnings, notes, together, tiny);
     }
 
     /**
@@ -153,12 +162,15 @@ public final class PreparationValidator {
         public final ArrayList<String> notes;
         /** Whether several parts go past the plate only the way they stand now. */
         final boolean tooWideTogether;
+        /** Whether the model is so small that its file is probably in another unit. */
+        final boolean tiny;
 
         Report(ArrayList<String> errors, ArrayList<String> warnings) { this(errors, warnings, new ArrayList<>()); }
 
-        Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes) { this(errors, warnings, notes, false); }
+        Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes) { this(errors, warnings, notes, false, false); }
 
-        private Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes, boolean tooWideTogether) {
+        private Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes, boolean tooWideTogether, boolean tiny) {
+            this.tiny = tiny;
             this.tooWideTogether = tooWideTogether;
             this.errors = errors;
             this.warnings = warnings;

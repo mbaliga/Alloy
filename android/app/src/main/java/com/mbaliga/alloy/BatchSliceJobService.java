@@ -206,27 +206,27 @@ public final class BatchSliceJobService extends Service {
             handler.postDelayed(watchdog, 30_000L);
             publish(jobId, BatchSliceJobStore.State.RUNNING, "Slicing plates", 1, "Preparing the plates");
             java.util.Map<Integer, String> there = BatchSliceResultStore.files(batchDir);
-            if (!there.isEmpty()) store.progress(jobId, there.size(), there.size() * 100 / request.plates.size(), "Preparing the plates");
+            if (!there.isEmpty()) store.progress(jobId, there.size(), SliceSteps.plates(there.size() * 100 / request.plates.size()), "Preparing the plates");
+            Slicer.ProgressListener tell = (percent, phase) -> {
+                if (cancelRequested || Thread.currentThread().isInterrupted()) throw new CancellationException("Batch slice cancelled");
+                lastProgressAt = SystemClock.uptimeMillis();
+                BatchSliceJobStore.Job checkpoint = store.load();
+                store.progress(jobId, checkpoint == null ? 0 : checkpoint.completedPlates, percent, phase);
+                publish(jobId, BatchSliceJobStore.State.RUNNING, phase, percent, phase);
+            };
             BatchSliceJobController.BatchResult result = BatchSliceJobController.run(
                     getContentResolver(), filesDir, request.plates, request.recipes, there, engine,
                     (plate, completed, total) -> {
                         if (cancelRequested || Thread.currentThread().isInterrupted()) throw new CancellationException("Batch slice cancelled");
                         lastProgressAt = SystemClock.uptimeMillis();
                         BatchSliceResultStore.record(filesDir, batchDir, plate);
-                        int progress = completed * 100 / Math.max(1, total);
+                        int progress = SliceSteps.plates(completed * 100 / Math.max(1, total));
                         store.progress(jobId, completed, progress, "Ready  ·  " + plate.plate.name);
                         publish(jobId, BatchSliceJobStore.State.RUNNING, "Ready  ·  " + plate.plate.name, progress, "Plate " + completed + " / " + total);
                     },
-                    (percent, phase) -> {
-                        if (cancelRequested || Thread.currentThread().isInterrupted()) throw new CancellationException("Batch slice cancelled");
-                        lastProgressAt = SystemClock.uptimeMillis();
-                        BatchSliceJobStore.Job checkpoint = store.load();
-                        int completed = checkpoint == null ? 0 : checkpoint.completedPlates;
-                        store.progress(jobId, completed, percent, phase);
-                        publish(jobId, BatchSliceJobStore.State.RUNNING, phase, percent, phase);
-                    });
-            if (cancelRequested || Thread.currentThread().isInterrupted()) throw new CancellationException("Batch slice cancelled");
-            BatchSliceJobController.BatchResult verified = BatchSliceResultStore.read(filesDir, getContentResolver(), request, batchDir);
+                    (percent, phase) -> tell.onProgress(SliceSteps.plates(percent), phase));
+            BatchSliceJobController.BatchResult verified = BatchSliceResultStore.read(filesDir, getContentResolver(), request, batchDir,
+                    (done, name) -> tell.onProgress(SliceSteps.readBack(done, request.plates.size()), name + "  ·  Checking the file"));
             if (verified.plates.size() != result.plates.size() + there.size()) throw new IllegalStateException("Batch result count changed during validation");
             store.complete(jobId, "All " + verified.plates.size() + " plates are ready");
             publish(jobId, BatchSliceJobStore.State.COMPLETED, "All " + verified.plates.size() + " plates are ready", 100, "Complete");

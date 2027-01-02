@@ -258,7 +258,8 @@ public final class Slicer {
     }
 
     private static boolean touchesThePlate(MeshModel mesh, Config config) {
-        LayerOutline outline = new Cuts(mesh, new float[]{plane(mesh, 0, config)}).outline(0, config.bedX / 2f - (mesh.minX + mesh.maxX) / 2f, config.bedY / 2f - (mesh.minY + mesh.maxY) / 2f);
+        float[] shift = shift(mesh, config);
+        LayerOutline outline = new Cuts(mesh, new float[]{plane(mesh, 0, config)}).outline(0, shift[0], shift[1]);
         return outline.closed ? !outline.walls(config.perimeters, config.nozzle).lines.isEmpty() : !outline.isEmpty();
     }
 
@@ -310,8 +311,8 @@ public final class Slicer {
             throw new IllegalArgumentException(String.format(Locale.US,
                     "Model is %.1f × %.1f × %.1f mm; %s volume is %.0f × %.0f × %.0f mm",
                     width, depth, height, config.printer, config.bedX, config.bedY, config.bedZ));
-        float shiftX = config.bedX / 2f - (mesh.minX + mesh.maxX) / 2f;
-        float shiftY = config.bedY / 2f - (mesh.minY + mesh.maxY) / 2f;
+        float[] shift = shift(mesh, config);
+        float shiftX = shift[0], shiftY = shift[1];
         SupportPlan support = new SupportPlan(mesh, config, shiftX, shiftY, layerCount);
         float[] planes = new float[layerCount];
         for (int layerIndex = 0; layerIndex < layerCount; layerIndex++) planes[layerIndex] = plane(mesh, layerIndex, config);
@@ -411,24 +412,18 @@ public final class Slicer {
         StringBuilder head = new StringBuilder(String.format(Locale.US,
                 "; estimated printing time (normal mode) = %dm %02ds\n; filament used [mm] = %.2f\n",
                 (int) (timeSeconds / 60f), (int) timeSeconds % 60, path.filament));
-        if (thinLayers > 0) head.append(NOTE).append("Some places are thinner than one line and are left out (").append(count(thinLayers)).append(").\n");
-        if (unevenLayers > 0) head.append(NOTE).append("The lines of some layers do not add up to the shape there, so these come out too full or too thin (").append(count(unevenLayers)).append(").\n");
-        if (openLayers > 0) head.append(NOTE).append("The model has gaps, so walls there are one line wide and slightly too big (").append(count(openLayers)).append(").\n");
-        if (air.count > 0) head.append(NOTE).append(startNote(air, config.supports)).append("\n");
-        ArrayList<String> reaches = air.reachNotes(config.supports);
-        if (ledges.note() != null) reaches.add(ledges.note());
-        for (String reach : reaches) head.append(NOTE).append(reach).append("\n");
+        ArrayList<String> notes = new ArrayList<>();
+        if (thinLayers > 0) notes.add("Some places are thinner than one line and are left out (" + count(thinLayers) + ").");
+        if (unevenLayers > 0) notes.add("The lines of some layers do not add up to the shape there, so these come out too full or too thin (" + count(unevenLayers) + ").");
+        if (openLayers > 0) notes.add("The model has gaps, so walls there are one line wide and slightly too big (" + count(openLayers) + ").");
+        if (air.count > 0) notes.add(startNote(air, config.supports));
+        notes.addAll(air.reachNotes(config.supports));
+        if (ledges.note() != null) notes.add(ledges.note());
+        for (String note : notes) head.append(NOTE).append(note).append("\n");
         // Lift before the park move: at the last layer's height it would drag the hot nozzle across the finished top.
         float parkZ = Math.min(config.bedZ, layers.get(layers.size() - 1).z + 10f);
         out.append(String.format(Locale.US, "G1 E-1.0 F1800\nG1 Z%.3f F600\nG0 X0 Y0 F9000\nM104 S0\nM140 S0\nM107\nM84\n", parkZ));
-        int warnings = layerCount == 1 || layers.get(0).segments.isEmpty() ? 1 : 0;
-        if (config.supports) warnings++;
-        if (thinLayers > 0) warnings++;
-        if (unevenLayers > 0) warnings++;
-        if (openLayers > 0) warnings++;
-        if (air.count > 0) warnings++;
-        warnings += reaches.size();
-        return new Result(text.finish(head.toString()), layers, path.filament, warnings,
+        return new Result(text.finish(head.toString()), layers, path.filament, notes.size(),
                 ENGINE_ID, false, timeSeconds,
                 Result.PRINT_TIME_SOURCE_ESTIMATED, path.travel);
     }
@@ -443,7 +438,11 @@ public final class Slicer {
         ArrayList<String> notes = new ArrayList<>();
         if (result == null || result.gcode == null) return notes;
         String head = result.gcode.substring(0, Math.min(result.gcode.length(), 3_000));
-        for (String line : head.split("\n")) if (line.startsWith(NOTE)) notes.add(line.substring(NOTE.length()).trim());
+        for (String line : head.split("\n")) {
+            if (line.startsWith(NOTE)) notes.add(line.substring(NOTE.length()).trim());
+            // The other engine writes its warnings as plain comments.
+            else if (!ENGINE_ID.equals(result.engineId) && line.matches("(?i);.*\\bwarning\\b.*")) notes.add(line.replaceFirst("(?i)^;\\s*(warning\\s*:)?\\s*", ""));
+        }
         return notes;
     }
 
@@ -660,11 +659,31 @@ public final class Slicer {
             if (index < 0 || index * 3 + 2 >= mesh.vertices.length)
                 throw new IllegalArgumentException("Mesh contains an invalid triangle index");
         }
-        // Both engines put the middle of the model on the middle of the plate.
-        double[] reached = noPrintArea(config).reachedBy(mesh.vertices, mesh.triangles, config.bedX / 2d - ((double) mesh.minX + mesh.maxX) / 2d,
-                config.bedY / 2d - ((double) mesh.minY + mesh.maxY) / 2d);
+        float[] shift = shift(mesh, config);
+        double[] reached = noPrintArea(config).reachedBy(mesh.vertices, mesh.triangles, shift[0], shift[1]);
         if (reached != null) throw new IllegalArgumentException("Part of the model lies in " + NoPrintArea.place(reached, config.bedX, config.bedY)
                 + ", which the printer keeps free. Turn the model or make it smaller" + (mesh.parts != null && mesh.parts.length > 1 ? ", or arrange its parts." : "."));
+    }
+
+    /** How far the model is moved for the print, by both engines and in the 3D view: its middle onto the middle of the plate, and from there
+     *  no further than it takes to clear the part that the printer keeps free. */
+    static float[] shift(MeshModel mesh, Config config) { return shift(mesh, config.bedX, config.bedY, noPrintArea(config)); }
+
+    static float[] shift(MeshModel mesh, float bedX, float bedY, NoPrintArea noPrint) {
+        float x = bedX / 2f - (mesh.minX + mesh.maxX) / 2f, y = bedY / 2f - (mesh.minY + mesh.maxY) / 2f;
+        if (!noPrint.under(mesh.minX + x, mesh.minY + y, mesh.maxX + x, mesh.maxY + y) || noPrint.reachedBy(mesh.vertices, mesh.triangles, x, y) == null) return new float[]{x, y};
+        float[] best = null;
+        for (double[] box : noPrint.rectangles) {
+            double[][] ways = {{box[2] - (mesh.minX + x), 0d}, {box[0] - (mesh.maxX + x), 0d}, {0d, box[3] - (mesh.minY + y)}, {0d, box[1] - (mesh.maxY + y)}};
+            for (double[] way : ways) {
+                float[] moved = {(float) (x + way[0]), (float) (y + way[1])};
+                if (mesh.minX + moved[0] < -EPS || mesh.maxX + moved[0] > bedX + EPS || mesh.minY + moved[1] < -EPS || mesh.maxY + moved[1] > bedY + EPS
+                        || best != null && Math.hypot(moved[0] - x, moved[1] - y) >= Math.hypot(best[0] - x, best[1] - y)
+                        || noPrint.reachedBy(mesh.vertices, mesh.triangles, moved[0], moved[1]) != null) continue;
+                best = moved;
+            }
+        }
+        return best == null ? new float[]{x, y} : best;
     }
 
     static NoPrintArea noPrintArea(Config config) {

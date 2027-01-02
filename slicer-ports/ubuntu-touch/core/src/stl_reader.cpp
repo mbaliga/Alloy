@@ -96,7 +96,7 @@ StlResult readStl(const std::uint8_t* data, std::size_t size) {
                     std::uint32_t bits = le32(data + p);
                     float f;
                     std::memcpy(&f, &bits, 4);
-                    if (!std::isfinite(f)) return fail("STL triangle " + std::to_string(t + 1) + " has a corner that is not a number");
+                    if (!std::isfinite(f)) return fail("Triangle " + std::to_string(t + 1) + " has a corner that is not a number, so the file is damaged.");
                     r.mesh.vertices.push_back(f);
                     p += 4;
                 }
@@ -115,7 +115,7 @@ StlResult readStl(const std::uint8_t* data, std::size_t size) {
         if (index < size && data[index] != '\n' && (data[index] != '\r' || (index + 1 < size && data[index + 1] == '\n'))) continue;
         std::size_t lineEnd = index;
         if (lineEnd > lineStart && data[lineEnd - 1] == '\r') --lineEnd;
-        if (lineEnd - lineStart > kMaxLine) return fail("STL line " + std::to_string(lineNumber + 1) + " exceeds the 1 MB limit");
+        if (lineEnd - lineStart > kMaxLine) return fail("Line " + std::to_string(lineNumber + 1) + " is too long, so this is not an STL model.");
         // Java String.trim(): strip code units <= U+0020.
         std::size_t a = lineStart, b = lineEnd;
         while (a < b && data[a] <= 0x20) ++a;
@@ -142,7 +142,7 @@ StlResult readStl(const std::uint8_t* data, std::size_t size) {
                     auto x = detail::parseDecimal<float>(p[1]), y = detail::parseDecimal<float>(p[2]),
                          z = detail::parseDecimal<float>(p[3]);
                     if (!x || !y || !z || !std::isfinite(*x) || !std::isfinite(*y) || !std::isfinite(*z))
-                        return fail("STL vertex is invalid at line " + std::to_string(lineNumber));
+                        return fail("The corner on line " + std::to_string(lineNumber) + " is not three numbers, so the file is damaged.");
                     vs.push_back(*x); vs.push_back(*y); vs.push_back(*z);
                     if (vs.size() > kMaxStlVertices * 3) return fail("The model has more than " + std::to_string(kMaxTriangles) + " triangles, which is too much for this app. Export it with fewer.");
                 }
@@ -151,7 +151,7 @@ StlResult readStl(const std::uint8_t* data, std::size_t size) {
         lineStart = index + 1;
     }
     std::size_t vertexCount = vs.size() / 3;
-    if (vertexCount < 3 || vertexCount % 3 != 0) return fail("STL contains no complete triangle");
+    if (vertexCount < 3 || vertexCount % 3 != 0) return fail("There is no whole triangle in it, so it is empty, cut off or not an STL model.");
     dropStrayFacets(vs);
     StlResult r;
     r.ok = true;

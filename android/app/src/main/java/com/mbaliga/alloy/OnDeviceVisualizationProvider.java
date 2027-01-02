@@ -45,7 +45,7 @@ public final class OnDeviceVisualizationProvider implements VisualizationProvide
             ByteArrayOutputStream encoded = new ByteArrayOutputStream();
             if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, encoded))
                 throw new IOException("On-device preview could not be encoded");
-            return new Result(encoded.toByteArray(), "On-device studio renderer");
+            return new Result(encoded.toByteArray(), "this phone");
         } finally {
             bitmap.recycle();
         }

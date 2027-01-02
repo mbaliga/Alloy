@@ -30,7 +30,7 @@ final class PreparationSessionTests: XCTestCase {
         var t = PreparationSession()
         for i in 0..<3 { try t.importModel(name: "p\(i).stl", data: cube(100)) }
         XCTAssertNotNil(t.review().error)    // three 100x100 parts cannot share 180x180
-        XCTAssertEqual(PreparationSession().review().error, "No models imported")
+        XCTAssertEqual(PreparationSession().review().error, "No models yet. Add an STL file to see how it fits the plate.")
     }
     func testAModelThatDoesNotFitIsCalledByItsName() throws {
         var s = PreparationSession()

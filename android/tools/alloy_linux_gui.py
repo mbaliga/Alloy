@@ -129,8 +129,8 @@ class ModelCanvas(tk.Canvas):
 
 class AlloyLinuxApp:
     EXAMPLES = (
-        ("Box · 20 mm calibration cube", "box-20mm.stl"),
-        ("Box + lid assembly", "box-and-lid.stl"),
+        ("Box · 20 mm", "box-20mm.stl"),
+        ("Box with a lid", "box-and-lid.stl"),
         ("Mounting block", "mounting-block.stl"),
     )
 

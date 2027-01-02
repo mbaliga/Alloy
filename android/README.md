@@ -61,11 +61,13 @@ package parts and carry other files besides. STEP needs the build with the nativ
 engine; the default build says so and asks for STL or 3MF. How many triangles open
 depends on the memory of the phone (up to two million), and a larger file is
 refused with that number. Files may be up to 100 MB, and a plate or a ZIP may hold up to 64
-models, each with a place of its own, beside any pictures and documents in the ZIP. What opens can be sliced, stored and exported again;
+models, each with a place of its own, beside any pictures and documents in the ZIP; models of another kind in it are named. What opens can be sliced, stored and exported again;
 a slice that needs more memory than the phone has stops with a message that says so.
 
 A model is printed in the middle of the plate, wherever its own file has it, and the
-paths of a slice are drawn on it there. The layer line shows the height each layer is
+paths of a slice are drawn on it there. Where it would reach into the corner that a P1S keeps free, it stands as far
+beside the middle as that takes. One that is under 2 mm in every direction is probably in metres or inches, and the
+review before slicing says so. The line under the 3D view counts the warnings of a slice, and a tap on it opens them. The layer line shows the height each layer is
 printed at. A file with more than a million lines is shown up to the last layer that
 fits, and the line says which one; the file itself is complete. **Back** first leaves the
 view from above, then puts the slice away; **Show the last slice** brings it back. While a slice,
@@ -189,7 +191,7 @@ The **Check** action (**Printer check**) explains every physical-send prerequisi
 Alloy does not interrupt the first 3D study with a notification prompt. Android requests notification access only when the user starts a foreground Slice or Slice all operation; declining still permits the operation, with progress retained inside the app.
 Tap **Undo**, **Redo**, or **History** after a modeling edit to move through the current plate's bounded validated snapshot timeline. Historical model files remain protected in the app-private cache until the branch is pruned; part focus selection itself is treated as view state and does not destroy the edit branch.
 
-From **Plates**, **Slice all plates** processes every populated plate in sequence. A plate keeps its slice for as long as it and its recipe stay as they are, so a change to one of them leaves the others sliced, and slicing all again does only what is missing. **Export all plates** then writes a portable `.alloy-batch.zip` containing one independently validated `.gcode.3mf` per plate, named after its number and model; its `alloy-batch.json` names the printer and material of each. The batch is not a multi-plate printer transaction; select one plate for the normal upload/start confirmation flow. In **Parts**, **Repair the model** applies the conservative cleanup pass to the source mesh and persists the choice with the plate; **Undo the repair** restores the imported source. Open boundaries are intentionally retained and shown as a review warning.
+From **Plates**, **Slice all plates** processes every populated plate in sequence. A plate keeps its slice for as long as it and its recipe stay as they are, so a change to one of them leaves the others sliced, and slicing all again does only what is missing. A plate that is sliced by itself counts as well. A batch that is stopped leaves the slices that were there. **Export all plates** then writes a portable `.alloy-batch.zip` containing one independently validated `.gcode.3mf` per plate, named after its number and model; its `alloy-batch.json` names the printer and material of each. The batch is not a multi-plate printer transaction; select one plate for the normal upload/start confirmation flow. In **Parts**, **Repair the model** applies the conservative cleanup pass to the source mesh and persists the choice with the plate; **Undo the repair** restores the imported source. Open boundaries are intentionally retained and shown as a review warning.
 
 The app links to no other model sites. A model found elsewhere is downloaded in the browser and
 opened or shared into Alloy; see [`docs/MODEL_LIBRARY.md`](docs/MODEL_LIBRARY.md).

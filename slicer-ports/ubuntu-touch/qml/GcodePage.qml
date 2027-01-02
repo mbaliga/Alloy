@@ -13,6 +13,7 @@ Page {
         FilePicker {
             Layout.fillWidth: true
             pickerId: "gcode"
+            several: false
             buttonText: qsTr("Open G-code")
             pathHint: "/home/phablet/Documents/part.gcode"
             onPicked: if (urls.length > 0) backend.inspectGcode(urls[0])
@@ -40,7 +41,7 @@ Page {
             wrapMode: Text.WordWrap
             font.pixelSize: look.body
             // Colour never carries meaning alone: the text itself says it is an error.
-            text: qsTr("The file could not be read: ") + backend.gcodeReadError
+            text: qsTr("The file was not checked: ") + backend.gcodeReadError
             Accessible.role: Accessible.AlertMessage
         }
         ColumnLayout {

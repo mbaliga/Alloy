@@ -101,6 +101,11 @@ GcodeSafetyReport inspectGcode(const std::optional<std::string>& utf8);
 /// A `nullopt` volume falls back to the non-strict inspection, as Java does for a null config.
 GcodeSafetyReport inspectGcode(const std::optional<std::string>& utf8, const std::optional<BuildVolume>& volume);
 
+/// Whether a file that begins like this is a ZIP, as a .gcode.3mf is.
+bool isPackage(std::string_view firstBytes);
+/// Why a file gets no verdict, because what it holds is not G-code; empty when it is. Errors about missing commands would blame the print.
+std::string notGcode(std::string_view firstBytes, const GcodeSafetyReport& report);
+
 /// Incremental scanner so a large G-code file is never held in memory in full.
 /// Bytes may be split anywhere, including inside a UTF-8 sequence.
 class GcodeStream {

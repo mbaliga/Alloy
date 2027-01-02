@@ -13,6 +13,8 @@ ColumnLayout {
     property string pickerId: "file"
     property string buttonText: qsTr("Choose file")
     property string pathHint: "/home/phablet/Documents/part.stl"
+    /// Whether more than one file can be chosen at once.
+    property bool several: true
     signal picked(var urls)
 
     Loader {
@@ -20,7 +22,10 @@ ColumnLayout {
         objectName: "contentHubLoader"
         source: "ContentHubImporter.qml"
         asynchronous: false
-        onLoaded: item.accepted.connect(function (urls) { root.picked(urls) })
+        onLoaded: {
+            item.several = Qt.binding(function () { return root.several })
+            item.accepted.connect(function (urls) { root.picked(urls) })
+        }
     }
     readonly property bool hubAvailable: hub.status === Loader.Ready
 

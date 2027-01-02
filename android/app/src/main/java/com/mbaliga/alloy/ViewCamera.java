@@ -131,12 +131,12 @@ final class ViewCamera {
     }
 
     /**
-     * What to add to a point of the file to land on the model as it is shown. Both engines put the middle of the model on the middle of the
-     * plate and its underside on the plate, while the view keeps the coordinates of the model's own file.
+     * What to add to a point of the file to land on the model as it is shown. Both engines move the model onto the plate, while the view
+     * keeps the coordinates of the model's own file.
+     * @param shift {@link Slicer#shift} of the model
      */
-    static float[] fileToModel(MeshModel model, float bedX, float bedY) {
-        if (model == null) return new float[3];
-        return new float[]{(model.minX + model.maxX) / 2f - bedX / 2f, (model.minY + model.maxY) / 2f - bedY / 2f, model.minZ};
+    static float[] fileToModel(MeshModel model, float[] shift) {
+        return model == null ? new float[3] : new float[]{-shift[0], -shift[1], model.minZ};
     }
 
     /** Only the size counts: the model is put in the middle of the plate when it is sliced, wherever its file has it. */

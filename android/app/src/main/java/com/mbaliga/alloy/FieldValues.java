@@ -21,6 +21,9 @@ final class FieldValues {
     /** A length in mm: one decimal, or more for a model that is smaller than that, as one saved in metres is. */
     static String size(float value) { return value >= 1f ? String.format(java.util.Locale.US, "%.1f", value) : text(value, 4); }
 
+    /** Width, depth and height. */
+    static String sizes(float width, float depth, float height) { return size(width) + " × " + size(depth) + " × " + size(height); }
+
     /** What the box says, or the exact value it stands for when it still says what it was opened with. */
     static float read(String typed, String shown, float exact) {
         String value = typed.trim();

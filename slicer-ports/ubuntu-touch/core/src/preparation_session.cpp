@@ -100,7 +100,7 @@ std::string PreparationSession::listTitle(int sourceIndex) const {
 
 PlateReview PreparationSession::review() const {
     PlateReview out;
-    if (models_.empty()) { out.error = "No models imported"; return out; }
+    if (models_.empty()) { out.error = "No models yet. Add an STL file to see how it fits the plate."; return out; }
     std::vector<PlanPart> parts;
     for (std::size_t slot = 0; slot < models_.size(); ++slot) {
         const auto& m = models_[slot];

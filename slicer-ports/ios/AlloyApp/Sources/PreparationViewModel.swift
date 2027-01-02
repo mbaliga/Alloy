@@ -6,7 +6,7 @@ import AlloyCore
 @MainActor
 final class PreparationViewModel: ObservableObject {
     @Published private(set) var session = PreparationSession()
-    @Published var review = PlateReview(placements: [], error: "No models imported")
+    @Published var review = PreparationSession().review()
     /// One line for each file that did not open.
     @Published var importErrors: [String] = []
     @Published var gcode: GcodeCheck?
@@ -15,7 +15,8 @@ final class PreparationViewModel: ObservableObject {
     @Published private(set) var checking = false
 
     static let stlType = UTType(filenameExtension: "stl") ?? .data
-    static let gcodeTypes: [UTType] = [UTType(filenameExtension: "gcode") ?? .plainText, .plainText]
+    /// Packages too: a grey name in the picker says nothing, and the check says what to open instead.
+    static let gcodeTypes: [UTType] = [UTType(filenameExtension: "gcode") ?? .plainText, .plainText, UTType(filenameExtension: "3mf") ?? .zip]
 
     /// Reads a user-picked file under security scope. Size-capped before reading.
     private nonisolated static func read(_ url: URL, limit: Int) throws -> Data {

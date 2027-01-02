@@ -7,6 +7,7 @@ import java.util.Locale;
 /** Durable checkpoint for a foreground multi-plate slice transaction. */
 public final class BatchSliceJobStore {
     private static final String STATE = "state";
+    private static final String KEPT = "kept";
     private static final String JOB_ID = "job_id";
     private static final String DISPLAY_NAME = "display_name";
     private static final String PLATE_COUNT = "plate_count";
@@ -67,8 +68,24 @@ public final class BatchSliceJobStore {
             throw new IllegalStateException("batch cannot complete before every plate is staged");
         Job next = copy(current, State.COMPLETED, current.plateCount, 100,
                 detail == null ? "Batch slice complete" : detail, "Complete");
+        keep(jobId);
         write(next);
         return next;
+    }
+
+    /** The slices of the plates that can be used are those of this batch from now on. */
+    synchronized void keep(String jobId) {
+        if (!validJobId(jobId)) throw new IllegalArgumentException("batch slice identity is invalid");
+        if (!preferences.edit().putString(KEPT, jobId).commit()) throw new IllegalStateException("Could not persist batch slice checkpoint");
+    }
+
+    /** The batch whose slices can be used, whatever became of one that was begun after it; null when there is none. */
+    synchronized String kept() {
+        String kept = preferences.getString(KEPT, null);
+        if (validJobId(kept)) return kept;
+        // From before this was on record.
+        Job current = load();
+        return current != null && current.state == State.COMPLETED ? current.jobId : null;
     }
 
     public synchronized Job fail(String jobId, String detail) {
@@ -132,7 +149,16 @@ public final class BatchSliceJobStore {
         }
     }
 
+    /** Forgets the batch that was begun last. What an earlier one came to stays. */
     public synchronized void clear() {
+        String kept = kept();
+        SharedPreferences.Editor editor = preferences.edit().clear();
+        if (kept != null) editor.putString(KEPT, kept);
+        if (!editor.commit()) throw new IllegalStateException("Could not clear batch slice checkpoint");
+    }
+
+    /** Forgets the slices that were kept as well. */
+    synchronized void forget() {
         if (!preferences.edit().clear().commit()) throw new IllegalStateException("Could not clear batch slice checkpoint");
     }
 

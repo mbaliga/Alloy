@@ -41,10 +41,21 @@ public final class ArtifactStore {
     static PrinterTransport.Artifact stage(File storageDir, MeshModel mesh, Slicer.Result result,
                                            Slicer.Config config, String displayName,
                                            byte[] thumbnailPng, Set<String> inUse) throws IOException {
+        return stage(storageDir, mesh, result, config, displayName, thumbnailPng, inUse, step -> { });
+    }
+
+    enum Step { LOOK_OVER, PACK, CHECK }
+
+    /** Hears of each step when it begins. */
+    interface Steps { void begins(Step step); }
+
+    static PrinterTransport.Artifact stage(File storageDir, MeshModel mesh, Slicer.Result result, Slicer.Config config, String displayName,
+                                           byte[] thumbnailPng, Set<String> inUse, Steps steps) throws IOException {
         if (storageDir == null || mesh == null || result == null || config == null)
             throw new IllegalArgumentException("artifact inputs are required");
         if (PrinterTransport.isSymbolicLink(storageDir))
             throw new IOException("Artifact storage root must not be a symbolic link");
+        steps.begins(Step.LOOK_OVER);
         ArtifactValidator.Report report = ArtifactValidator.validate(mesh, result, config);
         if (!report.isValid()) throw new IOException("Artifact preflight failed: " + report.summary());
         if (!storageDir.exists() && !storageDir.mkdirs()) throw new IOException("Could not create artifact storage");
@@ -55,11 +66,13 @@ public final class ArtifactStore {
         if (PrinterTransport.isSymbolicLink(target))
             throw new IOException("Artifact target must not be a symbolic link");
         try {
+            steps.begins(Step.PACK);
             try (FileOutputStream output = new FileOutputStream(temp)) {
                 GcodePackageWriter.write(mesh, result, config, output, thumbnailPng);
                 output.flush();
                 output.getFD().sync();
             }
+            steps.begins(Step.CHECK);
             GcodePackageValidator.validate(temp, config);
             try {
                 Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);

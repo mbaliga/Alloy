@@ -43,7 +43,7 @@ public final class AppViewCheck {
         MeshModel model = farAway();
         Slicer.Config config = new Slicer.Config();
         Slicer.Result result = AppFilesCheck.slice(model, config);
-        float[] move = ViewCamera.fileToModel(model, config.bedX, config.bedY);
+        float[] move = ViewCamera.fileToModel(model, Slicer.shift(model, config));
         // Without the lines laid beside the part before it starts.
         ArrayList<Slicer.Layer> upper = new ArrayList<>(result.layers.subList(3, result.layers.size()));
         float[] box = ViewCamera.bounds(upper);

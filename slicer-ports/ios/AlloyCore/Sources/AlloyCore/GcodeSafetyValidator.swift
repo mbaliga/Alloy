@@ -100,6 +100,10 @@ public struct GcodeSafetyReport: Equatable, Sendable {
     public let hasPrintableMotion: Bool
 
     public var isValid: Bool { errors.isEmpty }
+    /// Whether there was any G-code to check.
+    public var holdsGcode: Bool {
+        hasAbsolutePositioning || hasExtrusionMode || hasStopTemperature || hasStopBed || hasHoming || hasMotion
+    }
     public var summary: String { errors.first ?? "G-code passed safety preflight" }
 
     static func error(_ message: String) -> GcodeSafetyReport {

@@ -110,6 +110,17 @@ public final class LookCheck {
         String strong = "{\"type\":\"process\",\"name\":\"0.20mm Strong\",\"inherits\":\"0.20mm Standard @BBL A1M\",\"wall_loops\":\"4\"}";
         pressed("offerImportedRecipe", new Class<?>[]{int.class, ProfileCatalog.Imported.class}, theme, "import-asks", 0,
                 ProfileCatalog.importPresets(pla.with(mine), new byte[][]{strong.getBytes(java.nio.charset.StandardCharsets.UTF_8)}, BundledPresets.load(activity.getAssets())));
+        ImportReview kit = new ImportReview(pla, null, new ArrayList<>());
+        kit.unopened.add("body.step");
+        pressed("reviewOpenedFile", new Class<?>[]{ImportReview.class, Runnable.class}, theme, "file-asks", kit, (Runnable) () -> { });
+        Object plain = field("slice");
+        MeshModel ledge = MeshModel.read("ledge.stl", new java.io.FileInputStream(new File(Context.assets, "models/overhang-support-fixture.stl")));
+        set("slice", new LegacyOfflineEngine().slice(ledge, new Slicer.Config(), null));
+        pressed("showPrintPlan", new Class<?>[0], theme, "plan-warned");
+        pressed("showInspection", new Class<?>[0], theme, "layer-warned");
+        set("slice", plain);
+        MeshModel tiny = ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "tiny", 1.2f, 0.9f, 0.6f);
+        pressed("reviewBeforeSlicing", new Class<?>[]{PreparationValidator.Report.class}, theme, "slice-tiny", PreparationValidator.validate(tiny, new Slicer.Config(), pla));
         BuildPlate.use(mine, "Cool Plate");
         pressed("recipeForm", new Class<?>[]{RecipeSection.class, RecipeChange.class}, theme, "recipe-wrong-plate", RecipeSection.MATERIAL, new RecipeChange(pla, mine, petg, null));
         PlateStore plates = (PlateStore) field("plateStore");

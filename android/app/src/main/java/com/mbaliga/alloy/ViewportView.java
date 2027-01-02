@@ -49,6 +49,7 @@ public final class ViewportView extends FrameLayout {
         describe();
     }
     public void setBuildVolume(float x, float y, float z) { surface.setBuildVolume(x, y, z); }
+    void setNoPrintArea(NoPrintArea area) { surface.setNoPrintArea(area); }
     public void setResult(Slicer.Result result) { shownResult = result; surface.setResult(result); describe(); }
     public void setToolpathOnly(boolean value) { surface.setToolpathOnly(value); describe(); }
     public void setPresentationMode(boolean value) { surface.setPresentationMode(value); }

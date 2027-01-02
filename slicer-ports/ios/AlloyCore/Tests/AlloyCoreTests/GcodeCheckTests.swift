@@ -15,6 +15,20 @@ final class GcodeCheckTests: XCTestCase {
         XCTAssertEqual(GcodeCheck(name: "bad.gcode", volume: BuildVolume()) { Data("G1 X900".utf8) }.report?.isValid, false)
     }
 
+    func testWhatIsNotGcodeGetsNoVerdict() {
+        let package = GcodeCheck(name: "part.gcode.3mf", volume: BuildVolume()) { Data([0x50, 0x4B, 0x03, 0x04, 0x14, 0x00]) }
+        XCTAssertNil(package.report)
+        XCTAssertEqual(package.error, "It is a package. Open the G-code inside it, or check the package with Alloy for Android.")
+        for other in ["solid c\nvertex 0 0 0\nendsolid c\n", "; only a comment\n", "", "hello"] {
+            let check = GcodeCheck(name: "part.stl", volume: BuildVolume()) { Data(other.utf8) }
+            XCTAssertNil(check.report, other)
+            XCTAssertEqual(check.error?.contains("no G-code"), true, other)
+        }
+        for some in ["G1 X900", "G28\n", "M104 S0\n"] {
+            XCTAssertEqual(GcodeCheck(name: "part.gcode", volume: BuildVolume()) { Data(some.utf8) }.report?.isValid, false, some)
+        }
+    }
+
     func testAFileThatCannotBeReadSaysWhyAndHasNoVerdict() {
         let check = GcodeCheck(name: "huge.gcode", volume: BuildVolume()) { throw Unreadable() }
         XCTAssertNil(check.report)

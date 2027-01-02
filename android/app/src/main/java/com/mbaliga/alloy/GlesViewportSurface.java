@@ -34,6 +34,8 @@ import java.util.ArrayList;
  */
 final class GlesViewportSurface extends GLSurfaceView {
     private volatile float bedX = 180f;
+    private volatile NoPrintArea noPrint = NoPrintArea.NONE;
+    private volatile float[] shift = new float[2];
     private volatile float bedY = 180f;
     private volatile float buildZ = 180f;
     private static final int MAX_TOOLPATH_SEGMENTS = 80_000;
@@ -101,6 +103,7 @@ final class GlesViewportSurface extends GLSurfaceView {
     }
 
     void setModel(MeshModel value) {
+        place(value);
         model = value;
         result = null;
         selectedLayer = -1;
@@ -118,8 +121,19 @@ final class GlesViewportSurface extends GLSurfaceView {
         bedX = Math.min(2_000f, x);
         bedY = Math.min(2_000f, y);
         buildZ = Math.min(2_000f, z);
+        place(model);
         requestRender();
     }
+
+    /** What the printer keeps free, because a model that would reach into it is printed beside the middle. */
+    void setNoPrintArea(NoPrintArea area) {
+        noPrint = area;
+        place(model);
+        requestRender();
+    }
+
+    /** Where the plate lies under the model, which keeps the coordinates of its own file. */
+    private void place(MeshModel value) { shift = value == null ? new float[2] : Slicer.shift(value, bedX, bedY, noPrint); }
 
     void setResult(Slicer.Result value) {
         result = value;
@@ -736,7 +750,7 @@ final class GlesViewportSurface extends GLSurfaceView {
         if (topDown) {
             Slicer.Result paths = result;
             int layer = selectedLayer;
-            float[] move = ViewCamera.fileToModel(current, bedX, bedY), box = paths == null ? null : paths.pathBounds();
+            float[] move = ViewCamera.fileToModel(current, shift), box = paths == null ? null : paths.pathBounds();
             if (box != null) subject.paths = new float[]{box[0] + move[0], box[1] + move[1], box[2] + move[0], box[3] + move[1]};
             if (paths != null && layer >= 0 && layer < paths.layers.size()) subject.pathZ = paths.layers.get(layer).z + move[2];
         } else {
@@ -1024,8 +1038,9 @@ final class GlesViewportSurface extends GLSurfaceView {
             MeshModel current = model;
             MeshModel machineFrame = (machineStudy || (presentationMode && !cleanPresentation)) && referenceMachineModel != null
                     ? referenceMachineModel : current;
-            float anchorX = sceneCenterX(machineFrame);
-            float anchorY = sceneCenterY(machineFrame);
+            float[] on = shift;
+            float anchorX = machineFrame == current ? bedX / 2f - on[0] : sceneCenterX(machineFrame);
+            float anchorY = machineFrame == current ? bedY / 2f - on[1] : sceneCenterY(machineFrame);
             if (!finite(machineAnchorX) || Math.abs(anchorX - machineAnchorX) > 0.01f
                     || Math.abs(anchorY - machineAnchorY) > 0.01f
                     || machineBedX != bedX || machineBedY != bedY
@@ -1329,7 +1344,7 @@ final class GlesViewportSurface extends GLSurfaceView {
         }
 
         private void drawToolpath(Slicer.Layer layer, float[] mvp) {
-            FloatBuffer lines = layerLines.of(layer, ViewCamera.fileToModel(model, bedX, bedY));
+            FloatBuffer lines = layerLines.of(layer, ViewCamera.fileToModel(model, shift));
             drawLines(lines, lines.limit() / LayerLines.STRIDE, mvp);
         }
 

@@ -6,6 +6,7 @@
 #include <QJSValue>
 #include <QVariantMap>
 #include <QtConcurrent>
+#include <algorithm>
 
 using alloy::GcodeStream;
 
@@ -183,15 +184,19 @@ AlloyBackend::GcodeOutcome AlloyBackend::scanFile(const QString& path, alloy::Bu
     if (!f.open(QIODevice::ReadOnly)) { out.readError = out.name + ": " + f.errorString(); return out; }
     GcodeStream stream{std::optional<alloy::BuildVolume>(volume)};
     QByteArray chunk(1 << 20, Qt::Uninitialized);
+    std::string first;
     // Stream in 1 MiB chunks so a large file is never held in memory.
     while (true) {
         qint64 n = f.read(chunk.data(), chunk.size());
         if (n < 0) { out.readError = out.name + ": " + f.errorString(); return out; }
         if (n == 0) break;
+        if (first.empty()) first.assign(chunk.constData(), static_cast<std::size_t>(std::min<qint64>(n, 4)));
+        if (alloy::isPackage(first)) break;
         if (!stream.accept(chunk.constData(), static_cast<std::size_t>(n))) break;
     }
-    // Note: a blank file yields the standard "missing G90 ..." errors rather than the in-memory "empty" message.
     out.report = stream.finish();
+    const std::string other = alloy::notGcode(first, out.report);
+    if (!other.empty()) out.readError = out.name + ": " + QString::fromStdString(other);
     return out;
 }
 

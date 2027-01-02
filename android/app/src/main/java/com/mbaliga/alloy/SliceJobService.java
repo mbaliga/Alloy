@@ -213,20 +213,17 @@ public final class SliceJobService extends Service {
             handler.removeCallbacks(watchdog);
             handler.postDelayed(watchdog, WATCHDOG_INTERVAL_MS);
             publish(jobId, SliceJobStore.State.RUNNING, "Slicing", 1, "Preparing the model");
-            Slicer.Result result = engine.slice(request.model, request.config, (percent, phase) -> {
+            Slicer.ProgressListener tell = (percent, phase) -> {
                 if (cancelRequested || Thread.currentThread().isInterrupted()) throw new CancellationException("Slice cancelled");
                 lastProgressAt = SystemClock.uptimeMillis();
                 store.progress(jobId, percent, phase);
                 publish(jobId, SliceJobStore.State.RUNNING, phase, percent, phase);
-            });
-            if (cancelRequested || Thread.currentThread().isInterrupted()) throw new CancellationException("Slice cancelled");
-            File jobDir = SliceRequestStore.jobDirectory(filesDir, jobId);
-            lastProgressAt = SystemClock.uptimeMillis();
-            publish(jobId, SliceJobStore.State.RUNNING, "Checking and saving the file", 99, "Checking the file");
-            SliceResultStore.write(jobDir, result);
-            lastProgressAt = SystemClock.uptimeMillis();
+            };
+            Slicer.Result result = engine.slice(request.model, request.config, (percent, phase) -> tell.onProgress(SliceSteps.layers(percent), phase));
+            tell.onProgress(SliceSteps.layers(100), "Writing the file");
+            SliceResultStore.write(SliceRequestStore.jobDirectory(filesDir, jobId), result);
             PrinterTransport.Artifact artifact = ArtifactStore.stage(filesDir, request.model, result, request.config,
-                    request.displayName + "-foreground", null);
+                    request.displayName + "-foreground", null, filesOfPlates(filesDir), SliceSteps.file(tell));
             store.complete(jobId, artifact, "Slice complete");
             publish(jobId, SliceJobStore.State.COMPLETED, "Slice complete", 100, "Complete");
         } catch (CancellationException ignored) {
@@ -250,6 +247,16 @@ public final class SliceJobService extends Service {
             if (jobId.equals(activeJobId)) activeJobId = null;
             awake.letGo();
             stopWhenIdle(jobId);
+        }
+    }
+
+    /** The files of the plates that are sliced already, which have to stay beside the new one. */
+    private java.util.Set<String> filesOfPlates(File filesDir) {
+        try {
+            String kept = new BatchSliceJobStore(getSharedPreferences("alloy_batch_slice_job", MODE_PRIVATE)).kept();
+            return kept == null ? java.util.Collections.emptySet() : new java.util.HashSet<>(BatchSliceResultStore.files(BatchSliceRequestStore.jobDirectory(filesDir, kept)).values());
+        } catch (Exception unreadable) {
+            return java.util.Collections.emptySet();
         }
     }
 

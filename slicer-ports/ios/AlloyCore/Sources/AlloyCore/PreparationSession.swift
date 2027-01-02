@@ -145,7 +145,7 @@ public struct PreparationSession: Equatable {
 
     /// Footprint check against the plate. Never changes tilt/upright orientation.
     public func review() -> PlateReview {
-        guard !models.isEmpty else { return PlateReview(placements: [], error: "No models imported") }
+        guard !models.isEmpty else { return PlateReview(placements: [], error: "No models yet. Add an STL file to see how it fits the plate.") }
         var parts: [PlateArrangementPlanner.Part] = []
         for (slot, m) in models.enumerated() {
             if let problem = alone(m) { return PlateReview(placements: [], error: problem) }

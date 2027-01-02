@@ -232,6 +232,15 @@ private slots:
         QVERIFY(!backend_.gcodeChecked() && backend_.gcodeErrors().isEmpty());
         QVERIFY(!find("gcodeVerdict")->isVisible());
 
+        // A package or a model is no print with seven faults.
+        for (const char* other : {"PK\x03\x04 and more", "solid c\nendsolid c\n"}) {
+            backend_.inspectGcode(write("part.gcode.3mf", other));
+            QTRY_VERIFY_WITH_TIMEOUT(done.count() >= 1, 5000);
+            done.clear();
+            QVERIFY2(backend_.gcodeReadError().contains("G-code"), qPrintable(backend_.gcodeReadError()));
+            QVERIFY(!backend_.gcodeChecked() && !find("gcodeVerdict")->isVisible());
+        }
+
         backend_.inspectGcode(write("good.gcode", "G28\nG90\nM83\nG92 E0\nG1 Z0.2\nG1 X10 Y10 E0.4\nM104 S0\nM140 S0\n"));
         QTRY_VERIFY_WITH_TIMEOUT(done.count() >= 1, 5000);
         QVERIFY(backend_.gcodeChecked() && backend_.gcodeReadError().isEmpty());

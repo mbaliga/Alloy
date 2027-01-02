@@ -15,6 +15,7 @@ Nothing below has been run by anyone. Tick only what you saw on a device. Record
 
 ## G-code
 - [ ] A known-good Alloy/A1 Mini G-code passes; one with a move beyond 180.5 mm fails with a line number.
+- [ ] A `.gcode.3mf` can be chosen and is refused with what it is, without a verdict.
 - [ ] A large (50 MB+) G-code and a large STL do not crash or stall the screen (both are read on another thread), and a spinner shows meanwhile.
 - [ ] Choosing another printer takes the verdict away; the same file checked again is judged by the new plate.
 

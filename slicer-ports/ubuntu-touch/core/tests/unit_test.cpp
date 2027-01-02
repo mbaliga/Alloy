@@ -30,6 +30,13 @@ static void gcodeTests() {
     CHECK_EQ(inspectGcode(std::nullopt).summary(), std::string("G-code output is empty"));
     CHECK_EQ(inspectGcode(S("  \n\t")).summary(), std::string("G-code output is empty"));
 
+    // What is not G-code gets no verdict about the print.
+    const std::string package("PK\x03\x04 and more", 13);
+    CHECK(isPackage(package) && !isPackage("PK") && contains(notGcode(package, inspectGcode(S(package), BuildVolume{})), "Open the G-code inside it"));
+    for (const char* other : {"solid c\nvertex 0 0 0\nendsolid c\n", "; only a comment\n", "hello"})
+        CHECK_MSG(contains(notGcode(other, inspectGcode(S(other), BuildVolume{})), "no G-code in it"), other);
+    for (const char* some : {"G1 X900", "G28\n", "M104 S0\n", "N1 G90*11\n"}) CHECK_MSG(notGcode(some, inspectGcode(S(some), BuildVolume{})).empty(), some);
+
     const std::string strictValid = "G28\nG90\nM83\nG92 E0\nG1 Z0.2\nG1 X10 Y10 E0.4\nM104 S0\nM140 S0\n";
     BuildVolume v;
     auto ok = inspectGcode(S(strictValid), v);
@@ -177,11 +184,11 @@ static void stlTests() {
     auto strayBinary = readStl(binaryStl({{0, 0, 0, 0, 0, 0, 0, 0, 0}, {100, 100, 50, 120, 100, 50, 100, 130, 60}, {110, 110, 55, 110, 110, 55, 110, 110, 55}}));
     CHECK(strayBinary.ok && strayBinary.mesh.triangleCount() == 2 && strayBinary.mesh.bounds().minX == 100);
     auto bad = readStl(bytes("solid x\nvertex 0 0 nan\nvertex 1 1 1\nvertex 2 2 2\n"));
-    CHECK(!bad.ok && contains(bad.error, "invalid at line 2"));
+    CHECK(!bad.ok && contains(bad.error, "corner on line 2"));
     CHECK(!readStl(bytes("solid x\nendsolid\n")).ok);
     CHECK(!readStl(bytes("solid x\nvertex 0 0 0\nvertex 1 1 1\n")).ok);
     auto broken = readStl(binaryStl({{0, 0, 0, 20, 0, 0, 0, 10, 5}, {0, 0, 0, 1, std::nanf(""), 0, 0, 1, 1}}));
-    CHECK(!broken.ok && contains(broken.error, "triangle 2"));
+    CHECK(!broken.ok && contains(broken.error, "Triangle 2"));
     auto trunc = binaryStl({{0, 0, 0, 1, 0, 0, 0, 1, 0}});
     trunc.resize(trunc.size() - 10);
     CHECK_EQ(readStl(trunc).error, std::string("The file breaks off after 0 of 1 triangles. Save or download it again."));
@@ -262,7 +269,7 @@ static void sessionTests() {
     PreparationSession flat;
     CHECK(flat.importModel("sheet.stl", bytes("solid c\nvertex 0 0 0\nvertex 0 20 0\nvertex 0 20 20\nendsolid\n")).ok);
     CHECK(contains(flat.review().error, "sheet.stl is flat"));
-    CHECK_EQ(PreparationSession().review().error, std::string("No models imported"));
+    CHECK_EQ(PreparationSession().review().error, std::string("No models yet. Add an STL file to see how it fits the plate."));
 }
 
 static void printerTests() {

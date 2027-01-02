@@ -3,7 +3,7 @@
   "entries": [
     {
       "path": "app/src/main/assets/models/box-20mm.stl",
-      "name": "Box · 20 mm calibration cube",
+      "name": "Box · 20 mm",
       "author": "Alloy project",
       "license": "AGPL-3.0-or-later",
       "source": "Alloy-authored bundled calibration geometry",
@@ -11,7 +11,7 @@
     },
     {
       "path": "app/src/main/assets/models/box-and-lid.stl",
-      "name": "Box + lid assembly",
+      "name": "Box with a lid",
       "author": "Alloy project",
       "license": "AGPL-3.0-or-later",
       "source": "Alloy-authored bundled assembly geometry",
@@ -27,7 +27,7 @@
     },
     {
       "path": "app/src/main/assets/models/overhang-support-fixture.stl",
-      "name": "Calibration · overhang support fixture",
+      "name": "Test · overhangs",
       "author": "Alloy project",
       "license": "AGPL-3.0-or-later",
       "source": "Alloy-authored deterministic G3 parity geometry",
@@ -35,7 +35,7 @@
     },
     {
       "path": "app/src/main/assets/models/thin-wall-frame-fixture.stl",
-      "name": "Calibration · thin-wall frame fixture",
+      "name": "Test · thin walls",
       "author": "Alloy project",
       "license": "AGPL-3.0-or-later",
       "source": "Alloy-authored deterministic G3 parity geometry",
@@ -43,7 +43,7 @@
     },
     {
       "path": "app/src/main/assets/models/travel_obstacle.stl",
-      "name": "Calibration · travel obstacle fixture",
+      "name": "Test · travel around obstacles",
       "author": "Alloy project",
       "license": "AGPL-3.0-or-later",
       "source": "Alloy-authored deterministic G3 motion-parity geometry",

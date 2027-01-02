@@ -90,9 +90,49 @@ final class RecipeChange {
         for (Map.Entry<String, String> setting : now.nativeSettings.entrySet()) {
             String key = setting.getKey(), value = setting.getValue();
             if (key.contains("_plate_temp") || key.equals("curr_bed_type") || value.equals(was.nativeSettings.get(key)) || value.equals(next.nativeSettings.get(key))) continue;
-            gone.add(key.contains("speed") || key.contains("acceleration") ? "speeds" : key.startsWith("support") ? "supports" : BUILD.contains(key) ? "surfaces" : "other settings");
+            gone.add(about(key));
         }
         return new ArrayList<>(gone);
+    }
+
+    /** Which part of a recipe a setting belongs to, in words. */
+    private static String about(String key) {
+        return key.contains("speed") || key.contains("acceleration") ? "speeds" : key.startsWith("support") ? "supports" : BUILD.contains(key) ? "surfaces" : "other settings";
+    }
+
+    /** How another recipe differs from the one in use, a line for each thing that a person can look for.
+     *  @param same whether both are for the same printer and material; else temperatures and speeds are another matter and only how the part is built is listed */
+    static List<String> between(Slicer.Config other, Slicer.Config now, boolean same) {
+        LinkedHashSet<String> lines = new LinkedHashSet<>();
+        number(lines, "Layers of %s mm", other.layerHeight, now.layerHeight, 3);
+        number(lines, "First layer of %s mm", other.firstLayerHeight, now.firstLayerHeight, 3);
+        number(lines, "Infill %s %%", other.infill * 100f, now.infill * 100f, 1);
+        number(lines, "Walls: %s", other.perimeters, now.perimeters, 0);
+        number(lines, "Solid layers on top: %s", other.topLayers, now.topLayers, 0);
+        number(lines, "Solid layers at the bottom: %s", other.bottomLayers, now.bottomLayers, 0);
+        if (other.supports != now.supports) lines.add(other.supports ? "Supports on instead of off" : "Supports off instead of on");
+        else if (other.supports) number(lines, "Supports below %s\u00b0", other.supportAngle(), now.supportAngle(), 0);
+        if (!same) return new ArrayList<>(lines);
+        number(lines, "Nozzle %s \u00b0C", other.nozzleTemperature, now.nozzleTemperature, 0);
+        number(lines, "Nozzle on the first layer %s \u00b0C", other.firstLayerNozzleTemperature, now.firstLayerNozzleTemperature, 0);
+        number(lines, "Plate %s \u00b0C", other.bedTemperature, now.bedTemperature, 0);
+        number(lines, "Plate on the first layer %s \u00b0C", other.firstLayerBedTemperature, now.firstLayerBedTemperature, 0);
+        LinkedHashSet<String> rest = new LinkedHashSet<>();
+        if (other(other.travelSpeed, now.travelSpeed) || other(other.outerWallSpeed, now.outerWallSpeed) || other(other.innerWallSpeed, now.innerWallSpeed)
+                || other(other.infillSpeed, now.infillSpeed) || other(other.initialLayerSpeed, now.initialLayerSpeed)) rest.add("speeds");
+        if (other(other.extrusionMultiplier, now.extrusionMultiplier) || other(other.maxVolumetricSpeed, now.maxVolumetricSpeed)) rest.add("flow");
+        if (other(other.fanMinPercent, now.fanMinPercent) || other(other.fanMaxPercent, now.fanMaxPercent)) rest.add("fan");
+        java.util.TreeSet<String> keys = new java.util.TreeSet<>(other.nativeSettings.keySet());
+        keys.addAll(now.nativeSettings.keySet());
+        for (String key : keys) if (!java.util.Objects.equals(other.nativeSettings.get(key), now.nativeSettings.get(key)))
+            rest.add(key.equals("curr_bed_type") ? "build plate" : key.contains("_plate_temp") ? PLATE_HEAT : about(key));
+        if (lines.isEmpty() && rest.isEmpty()) rest.add("settings");
+        if (!rest.isEmpty()) lines.add("Other " + MeshModel.leftOutText(new ArrayList<>(rest)).replace("other settings", "settings"));
+        return new ArrayList<>(lines);
+    }
+
+    private static void number(LinkedHashSet<String> lines, String words, float other, float now, int decimals) {
+        if (other(other, now)) lines.add(String.format(java.util.Locale.US, words, FieldValues.text(other, decimals)) + " instead of " + FieldValues.text(now, decimals));
     }
 
     private static boolean lost(float was, float now, float next) { return other(now, was) && other(now, next); }

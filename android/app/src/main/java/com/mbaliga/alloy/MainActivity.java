@@ -64,7 +64,7 @@ public final class MainActivity extends Activity {
     private static final String IMPORTED_PROFILE_FILE = "profiles/imported-bambu.json";
     private static final String BUNDLED_PROFILE_PRINTER_ID = "bundled_profile_printer_id";
     private static final String BUNDLED_PROFILE_ID = "bundled_profile_id";
-    private static final String OPENING_SLICE = "Opening the slice…", READY = "Ready to slice";
+    private static final String OPENING_SLICE = "Opening the slice…", READY = "Ready to slice", BY_A_MEASURE = "Size by a measure";
     private static final String STATE_INCOMING_MODELS = "incoming_models";
     private static final String NOTES_READ = "slice_notes_read";
     private static final int HISTORY_RESET = 0;
@@ -111,6 +111,8 @@ public final class MainActivity extends Activity {
     private boolean batchSlicing;
     private BatchSliceJobController.BatchResult lastBatch;
     private String lastBatchJobId;
+    /** While a plate that was sliced by itself is put beside them, what that is going to be called. */
+    private String joiningJobId;
     private final Slicer.Config config = new Slicer.Config();
     private InventoryStore inventoryStore;
     private ImportedModelStore importedModelStore;
@@ -218,7 +220,9 @@ public final class MainActivity extends Activity {
     private Future<?> activeVisualization;
     private final AtomicLong visualizationIds = new AtomicLong();
     private long activeVisualizationId;
-    private byte[] pendingVisualizationPng;
+    /** The picture that was made last, and what it is. */
+    private byte[] picturePng;
+    private String pictureWords;
     /** The rows of the inventory while it is open. */
     private LinearLayout inventoryRows;
     private Look inventoryLook;
@@ -700,10 +704,12 @@ public final class MainActivity extends Activity {
             activeBatchSliceJobId = null;
             batchSlicing = false;
             status.setText(model == null ? "Add a model to begin" : READY + "  ·  stopped");
+            openFinishedSlice(true, false);
         } else if (state == BatchSliceJobStore.State.RECOVERY_REQUIRED) {
             activeBatchSliceJobId = null;
             batchSlicing = false;
             status.setText(model == null ? "Add a model to begin" : READY + "  ·  slice the plates again");
+            openFinishedSlice(true, false);
         } else if (state == BatchSliceJobStore.State.FAILED) {
             activeBatchSliceJobId = null;
             batchSlicing = false;
@@ -714,6 +720,9 @@ public final class MainActivity extends Activity {
 
     private void refreshBatchSliceUi() {
         if (batchSliceJobStore == null || status == null) return;
+        // Also when a later one was stopped, or the phone closed the app under it.
+        String kept = batchSliceJobStore.kept();
+        if (kept != null && !kept.equals(lastBatchJobId)) restoreForegroundBatchAsync(false);
         BatchSliceJobStore.Job job = batchSliceJobStore.load();
         if (job == null) return;
         if ((job.state == BatchSliceJobStore.State.QUEUED || job.state == BatchSliceJobStore.State.RUNNING)
@@ -721,12 +730,9 @@ public final class MainActivity extends Activity {
             activeBatchSliceJobId = job.jobId;
             batchSlicing = true;
             status.setText("All plates  ·  " + (job.progress > 0 ? job.progress + "%  ·  " : "") + job.phase);
-        } else if (job.state == BatchSliceJobStore.State.COMPLETED && model != null
-                && (lastBatch == null || !job.jobId.equals(lastBatchJobId))) {
-            restoreForegroundBatchAsync(false);
         } else if (job.state == BatchSliceJobStore.State.FAILED && !batchSlicing && model != null && slice == null) {
             status.setText(JobNotice.onScreen(job.detail, true));
-        } else if (job.state == BatchSliceJobStore.State.RECOVERY_REQUIRED && !batchSlicing) {
+        } else if (job.state == BatchSliceJobStore.State.RECOVERY_REQUIRED && !batchSlicing && slice == null) {
             status.setText(model == null ? "Add a model to begin" : READY + "  ·  slice the plates again");
         }
         refreshActions();
@@ -735,9 +741,8 @@ public final class MainActivity extends Activity {
     /** Brings back what a finished batch has of the plates that are still as they were then. */
     private void restoreForegroundBatchAsync(boolean showSummary) {
         if (batchRestoring || batchSliceJobStore == null || model == null) return;
-        BatchSliceJobStore.Job job = batchSliceJobStore.load();
-        if (job == null || job.state != BatchSliceJobStore.State.COMPLETED) return;
-        final String jobId = job.jobId;
+        final String jobId = batchSliceJobStore.kept();
+        if (jobId == null) return;
         final ArrayList<PlateStore.Plate> currentPlates = plateStore.plates();
         final PlateRecipes recipes = recipesOfPlates();
         batchRestoring = true;
@@ -758,18 +763,19 @@ public final class MainActivity extends Activity {
                 }
                 if (same.isEmpty())
                     throw new IOException("the plates or the recipe have changed since");
-                BatchSliceJobController.BatchResult restored = BatchSliceResultStore.read(getFilesDir(), getContentResolver(), request,
+                BatchSliceJobController.BatchResult restored = BatchSliceResultStore.readKept(getFilesDir(), getContentResolver(), request,
                         BatchSliceRequestStore.jobDirectory(getFilesDir(), jobId), same);
                 mainHandler.post(() -> {
                     batchRestoring = false;
                     activeBatchSnapshot = null;
                     runAfterRestore();
-                    if (!jobId.equals(activeBatchJobIdOrEmpty()) || isFinishing()) return;
+                    if (!jobId.equals(batchSliceJobStore.kept()) || isFinishing()) return;
                     lastBatch = restored;
                     lastBatchJobId = jobId;
                     openFinishedSlice(true, false);
-                    if (wholeBatch() == null) {
-                        if (showSummary) status.setText(READY);
+                    // One plate says itself what it came to.
+                    if (batchSlicing || restored.plates.size() < 2 && !showSummary || wholeBatch() == null) {
+                        if (showSummary) status.setText(standing());
                         refreshActions();
                         return;
                     }
@@ -786,17 +792,12 @@ public final class MainActivity extends Activity {
                     activeBatchSnapshot = null;
                     runAfterRestore();
                     if (isFinishing()) return;
-                    status.setText(READY + "  ·  slice the plates again");
+                    if (slice == null) status.setText(READY + "  ·  slice the plates again");
                     refreshActions();
                     say.stays("The sliced plates cannot be used: " + JobFailure.reason(error));
                 });
             }
         });
-    }
-
-    private String activeBatchJobIdOrEmpty() {
-        BatchSliceJobStore.Job job = batchSliceJobStore == null ? null : batchSliceJobStore.load();
-        return job == null ? "" : job.jobId;
     }
 
     private void handleSliceEvent(Intent intent) {
@@ -936,6 +937,7 @@ public final class MainActivity extends Activity {
             mainHandler.post(() -> {
                 sliceRead(ticket, result, sayWhenMissing, batchJob == null ? -1 : plate);
                 runAfterRestore();
+                if (batchJob == null && result != null && slice == result.slice) joinPlates(result, job.jobId);
             });
         });
     }
@@ -993,9 +995,47 @@ public final class MainActivity extends Activity {
         viewport.setResult(slice);
         headerView.show(model.displayName);
         status.setText("Sliced  ·  " + slice.layers.size() + " layers");
+        // Only what can be read: a tap on the line opens the print plan, which begins with these.
+        int warnings = Slicer.notes(slice).size();
         details.setText(String.format(Locale.US, resultMark(slice) + "%.1f m of filament  ·  %s%s", slice.filamentMm / 1000f,
-                slice.printTimeSeconds < 0f ? "time not known" : formatDuration(slice.printTimeSeconds), slice.warnings == 0 ? "" : "  ·  " + slice.warnings + (slice.warnings == 1 ? " warning" : " warnings")));
+                slice.printTimeSeconds < 0f ? "time not known" : formatDuration(slice.printTimeSeconds), warnings == 0 ? "" : "  ·  " + warnings + (warnings == 1 ? " warning" : " warnings")));
         refreshActions();
+    }
+
+    /** A plate that was sliced by itself counts for all plates as well, and keeps its slice when the next one is sliced. */
+    private void joinPlates(SliceRestore.Found found, String single) {
+        // While what was sliced before is still being read, nobody knows whether it is there already.
+        if (batchRestoring) { whenRestored(() -> { if (slice == found.slice) joinPlates(found, single); }); return; }
+        if (batchSliceJobStore == null || showingRecoveryModel) return;
+        saveCurrentPlate();
+        final PlateStore.Plate plate = plateStore.plateAt(activePlateIndex);
+        if (plate.uris.isEmpty() || slicedInBatch(plate) != null) return;
+        final Slicer.Config recipe = config.copy();
+        final String earlier = batchSliceJobStore.kept(), jobId = joiningJobId = BatchSliceRequestStore.newJobId();
+        importExecutor.submit(() -> {
+            try {
+                final BatchSliceJobController.PlateResult result = BatchSliceResultStore.join(getFilesDir(), getContentResolver(), earlier, jobId, plate, recipe, found);
+                mainHandler.post(() -> {
+                    if (!jobId.equals(joiningJobId) || isFinishing()) return;
+                    joiningJobId = null;
+                    // All plates were sliced in the meantime.
+                    if (!java.util.Objects.equals(earlier, batchSliceJobStore.kept())) return;
+                    batchSliceJobStore.keep(jobId);
+                    ArrayList<BatchSliceJobController.PlateResult> all = new ArrayList<>();
+                    if (lastBatch != null) for (BatchSliceJobController.PlateResult other : lastBatch.plates) if (other.plate.index != plate.index) all.add(other);
+                    all.add(result);
+                    lastBatch = new BatchSliceJobController.BatchResult(all);
+                    shownSlice.renamed(single, jobId + "/" + plate.index);
+                    for (BatchSliceJobController.PlateResult other : all) shownSlice.renamed(earlier + "/" + other.plate.index, jobId + "/" + other.plate.index);
+                    lastBatchJobId = jobId;
+                    refreshActions();
+                });
+            } catch (Exception | OutOfMemoryError error) {
+                // The slice itself is there. It only has to be made again when all plates are exported.
+                android.util.Log.w("Alloy", "The slice could not be put beside those of the other plates", error);
+                mainHandler.post(() -> { if (jobId.equals(joiningJobId)) joiningJobId = null; });
+            }
+        });
     }
 
     /** Clears the folders of slices that are neither on screen nor running nor the last finished one. */
@@ -1009,6 +1049,8 @@ public final class MainActivity extends Activity {
         needed.add(activeBatchSliceJobId);
         needed.add(SliceJobService.runningJob());
         needed.add(BatchSliceJobService.runningJob());
+        needed.add(batchSliceJobStore == null ? null : batchSliceJobStore.kept());
+        needed.add(joiningJobId);
         if (lastBatch != null) needed.add(lastBatchJobId);
         // In line with the requests, which are written on the same thread: a new one is either named here or not there yet.
         importExecutor.submit(() -> JobFolders.clear(getFilesDir(), needed));
@@ -1220,7 +1262,7 @@ public final class MainActivity extends Activity {
         details = label(emptyPlateDetails(), 12, look.dim);
         details.setGravity(Gravity.CENTER_VERTICAL);
         details.setPadding(dp(2), dp(4), dp(2), dp(4));
-        details.setOnClickListener(v -> showParts());
+        details.setOnClickListener(v -> { if (slice == null) showParts(); else showPrintPlan(); });
 
         arcNavigation = new ArcNavigationBar(this);
         arcNavigation.setListener(new ArcNavigationBar.Listener() {
@@ -1229,7 +1271,7 @@ public final class MainActivity extends Activity {
             @Override public void onAlerts() { showPrinterReadiness(); }
             @Override public void onHome() {
                 if (viewport != null) viewport.resetView();
-                status.setText(model == null ? "Add a model to begin" : READY);
+                if (underWay() == null) status.setText(standing());
             }
             @Override public void onLibrary() { showModelLibrary(); }
             @Override public void onPrepare() { showPrepare(); }
@@ -1362,6 +1404,7 @@ public final class MainActivity extends Activity {
         scene.setCleanPresentation(true);
         // The file counts from a corner of this printer's plate, so paths land on the model only on a plate of the same size.
         scene.setBuildVolume(config.bedX, config.bedY, config.bedZ);
+        scene.setNoPrintArea(Slicer.noPrintArea(config));
         scene.setModel(model);
         scene.setResult(slice);
         scene.setSelectedPart(viewport == null ? -1 : viewport.getSelectedPart());
@@ -1508,6 +1551,7 @@ public final class MainActivity extends Activity {
         qualityMarker.show(FieldValues.text(config.layerHeight, 3) + " mm");
         supportsMarker.show(config.supports ? "On" : "Off");
         viewport.setBuildVolume(config.bedX, config.bedY, config.bedZ);
+        viewport.setNoPrintArea(Slicer.noPrintArea(config));
     }
 
     private void showPrinterStatus() {
@@ -1924,7 +1968,7 @@ public final class MainActivity extends Activity {
         for (int index = 0; index < model.parts.length; index++) {
             final int part = index;
             MeshModel.PartBounds bounds = model.partBounds(index);
-            parts.add(model.parts[index].name, String.format(Locale.US, "%.1f × %.1f × %.1f mm", bounds.width(), bounds.depth(), bounds.height()), look.ink, () -> showPart(part));
+            parts.add(model.parts[index].name, FieldValues.sizes(bounds.width(), bounds.depth(), bounds.height()) + " mm", look.ink, () -> showPart(part));
         }
         String found = model.geometryReport().summary();
         parts.group("The whole model").add(geometryRepairEnabled ? "Undo the repair" : "Repair the model",
@@ -1936,7 +1980,7 @@ public final class MainActivity extends Activity {
         viewport.setSelectedPart(part);
         if (!modelUris.isEmpty()) projectStore.saveSelectedPart(part);
         saveCurrentPlate();
-        status.setText(part < 0 ? READY : "Prepare  ·  " + model.parts[part].name + " is chosen");
+        status.setText(part < 0 ? standing() : "Prepare  ·  " + model.parts[part].name + " is chosen");
     }
 
     private void showPart(int part) {
@@ -2022,7 +2066,7 @@ public final class MainActivity extends Activity {
         changes++;
         closeForms(changed);
         hideResult();
-        status.setText(model == null ? "Add a model to begin" : READY);
+        status.setText(standing());
         // The reason an earlier slice failed belonged to what has just been changed.
         SliceJobStore.Job job = sliceJobStore == null ? null : sliceJobStore.load();
         if (job != null && job.state == SliceJobStore.State.FAILED) sliceJobStore.clear();
@@ -2047,7 +2091,14 @@ public final class MainActivity extends Activity {
         for (int plate = 0; plate < PlateStore.MAX_PLATES; plate++) openForms.changedElsewhere(plate, OpenForms.About.RECIPE, OpenForms.About.FILE);
         cancelProfileImport();
         forgetBatch();
+        if (batchSliceJobStore != null) batchSliceJobStore.forget();
         lastBatch = null;
+        lastBatchJobId = joiningJobId = null;
+    }
+
+    /** What is so on the open plate, for the status line when something ended that left it as it was. */
+    private String standing() {
+        return model == null ? "Add a model to begin" : slice == null ? READY : "Sliced  ·  " + slice.layers.size() + " layers";
     }
 
     /** Takes this plate's result off the screen. The other plates of a batch keep theirs. */
@@ -2141,7 +2192,10 @@ public final class MainActivity extends Activity {
     }
 
     /** Writes something small that is ready, and says how it went. */
-    private void saveTo(Uri document, java.util.concurrent.Callable<byte[]> made, String saved, String failure) {
+    private void saveTo(Uri document, java.util.concurrent.Callable<byte[]> made, String saved, String failure) { saveTo(document, made, saved, failure, () -> { }); }
+
+    /** @param lost what to do when it was not saved, before that is said */
+    private void saveTo(Uri document, java.util.concurrent.Callable<byte[]> made, String saved, String failure, Runnable lost) {
         OtherApps.start(() -> {
             String problem = null;
             try {
@@ -2152,8 +2206,9 @@ public final class MainActivity extends Activity {
             }
             final String why = problem;
             mainHandler.post(() -> {
-                if (why != null) nothingSaved(document, why);
-                else say.briefly(saved);
+                if (why == null) { say.briefly(saved); return; }
+                lost.run();
+                nothingSaved(document, why);
             });
         });
     }
@@ -2186,7 +2241,7 @@ public final class MainActivity extends Activity {
                     activeGeometryRepair = null;
                     if (!stillOpen(onScreen, openPlate)) { refreshActions(); return; }
                     if (sound) {
-                        status.setText(READY);
+                        status.setText(standing());
                         refreshActions();
                         say.briefly(MeshModel.RepairReport.NOTHING);
                         return;
@@ -2215,7 +2270,7 @@ public final class MainActivity extends Activity {
                     if (repairId != activeGeometryRepairId || !repairingGeometry || isFinishing()) return;
                     repairingGeometry = false;
                     activeGeometryRepair = null;
-                    status.setText(model == null ? "Add a model to begin" : READY);
+                    status.setText(standing());
                     refreshActions();
                     say.stays("The model could not be repaired: " + JobFailure.reason(error));
                 });
@@ -2249,7 +2304,7 @@ public final class MainActivity extends Activity {
         }
         if (!repairingGeometry) return;
         repairingGeometry = false;
-        if (status != null) status.setText(model == null ? "Add a model to begin" : READY);
+        if (status != null) status.setText(standing());
         refreshActions();
     }
 
@@ -2260,7 +2315,7 @@ public final class MainActivity extends Activity {
 
     private String modelDetails(MeshModel value) {
         int parts = value.parts == null ? 1 : value.parts.length;
-        return String.format(Locale.US, "%.1f × %.1f × %.1f mm  ·  %d %s  ·  %s", value.maxX - value.minX, value.maxY - value.minY, value.maxZ - value.minZ,
+        return String.format(Locale.US, "%s mm  ·  %d %s  ·  %s", FieldValues.sizes(value.maxX - value.minX, value.maxY - value.minY, value.maxZ - value.minZ),
                 parts, parts == 1 ? "part" : "parts", value.geometryReport().summary());
     }
 
@@ -2328,7 +2383,7 @@ public final class MainActivity extends Activity {
                     refreshActions();
                 });
                 action("File", canPrint(slice) ? "Export .3mf" : "Save to look at", this::exportPackage);
-                if (lastBatch != null) action("File", "Export all plates", this::exportBatchArchive);
+                if (lastBatch != null && populatedPlateCount(plateStore.plates()) > 1) action("File", "Export all plates", this::exportBatchArchive);
                 if (shareBlock() == null) {
                     action("File", "Share", this::sharePackage);
                     action("File", "Try Bambu Handy", this::shareToBambuHandy);
@@ -2411,7 +2466,7 @@ public final class MainActivity extends Activity {
 
     private void stopPackage() {
         cancelPackage();
-        status.setText("Sliced  ·  " + (slice == null ? "" : slice.layers.size() + " layers"));
+        status.setText(standing());
         refreshActions();
     }
 
@@ -2738,6 +2793,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int resultCode, Intent data) {
         super.onActivityResult(request, resultCode, data);
+        if (request == REQUEST_VISUALIZATION_EXPORT && (resultCode != RESULT_OK || data == null || data.getData() == null)) showPictureAgain();
         if (resultCode != RESULT_OK || data == null) return;
         if (request == REQUEST_PROFILE) {
             ArrayList<Uri> sources = new ArrayList<>();
@@ -3118,7 +3174,7 @@ public final class MainActivity extends Activity {
         if (plate == activePlateIndex) {
             rememberProfile(next);
             useProfile(next, set);
-            status.setText((model == null ? "Add a model to begin" : READY) + "  ·  " + said);
+            status.setText(standing() + "  ·  " + said);
         } else {
             Slicer.Config fresh = recipeOf(plate).config.copy();
             set.startIn(fresh);
@@ -3207,7 +3263,7 @@ public final class MainActivity extends Activity {
             return;
         }
         useRecipe(change.profile, change.config);
-        status.setText((model == null ? "Add a model to begin" : READY) + "  ·  " + profilePrinterLabel() + ", " + profileMaterialLabel());
+        status.setText(standing() + "  ·  " + profilePrinterLabel() + ", " + profileMaterialLabel());
         refreshActions();
         String plate = BuildPlate.trouble(config.nativeSettings);
         if (plate != null) follow(new Sheet(this, look).setTitle(BuildPlate.unfit(config.nativeSettings) ? "Another plate is needed" : "How warm is the plate?").setMessage(plate)
@@ -3375,6 +3431,7 @@ public final class MainActivity extends Activity {
             ArrayList<Uri> loadedUris = new ArrayList<>();
             ArrayList<String> names = new ArrayList<>();
             final FileRecipe fileRecipe = new FileRecipe();
+            final ArrayList<String> unopened = new ArrayList<>();
             // What the file says about printer and recipe counts when it is opened, not each time its model is loaded again.
             final boolean readSettings = !restoreTransform;
             for (int index = 0; index < requestedUris.size(); index++) {
@@ -3390,12 +3447,14 @@ public final class MainActivity extends Activity {
                             || ModelBundleExtractor.isDirect3mf(name, OtherApps.askFor(10_000L, "", () -> getContentResolver().getType(uri))) || isPackage3mf(probe, uri);
                     if (ModelBundleExtractor.isZip(probe) && !direct3mf) {
                         if (name.toLowerCase(Locale.US).endsWith(".alloy.zip")) throw new IOException(ProjectArchive.ON_ITS_OWN);
-                        ArrayList<ModelBundleExtractor.Extracted> extracted = ModelBundleExtractor.extract(getFilesDir(), probe);
+                        ArrayList<ModelBundleExtractor.Extracted> extracted = ModelBundleExtractor.extract(getFilesDir(), probe, unopened);
                         if (!BuildConfig.NATIVE_ENGINE_ENABLED) {
                             // Leave the STEP files of a bundle aside when it has something else to open.
                             ArrayList<ModelBundleExtractor.Extracted> readable = new ArrayList<>();
-                            for (ModelBundleExtractor.Extracted item : extracted)
+                            for (ModelBundleExtractor.Extracted item : extracted) {
                                 if (!".step".equals(item.materialized.extension)) readable.add(item);
+                                else unopened.add(item.displayName);
+                            }
                             if (readable.isEmpty()) throw new IOException(ModelFormats.NO_STEP);
                             extracted = readable;
                         }
@@ -3434,12 +3493,13 @@ public final class MainActivity extends Activity {
             final ArrayList<Uri> importedUris = new ArrayList<>(loadedUris);
             final ArrayList<String> importedNames = new ArrayList<>(names);
             final ImportReview review = fileRecipe.review(inUse, importConfig, combined.leftOut, combined.painted);
+            review.unopened.addAll(unopened);
             mainHandler.post(() -> {
                 if (!importEnded(importId)) return;
                 try {
                     if (!restoreTransform) incomingModels = null;
                     if (beside && model != null) {
-                        status.setText(READY);
+                        status.setText(standing());
                         importedModelStore.remember(getFilesDir(), importedUris, importedNames);
                         if (addToPlate(pristineLoaded, projectName, "It was not added", left -> {
                             ArrayList<Uri> theirs = new ArrayList<>();
@@ -3493,7 +3553,7 @@ public final class MainActivity extends Activity {
                     if (!importEnded(importId)) return;
                     if (!restoreTransform) incomingModels = null;
                     boolean back = returnToPlate();
-                    if (!back) status.setText(model == null ? "Add a model to begin" : READY);
+                    if (!back) status.setText(standing());
                     pruneModelCache();
                     refreshActions();
                     if (restoreTransform && model == null && !back) {
@@ -3517,16 +3577,22 @@ public final class MainActivity extends Activity {
 
     /** Says what of a file was left out, and asks whose printer and recipe to use. Nothing changes until that is answered. */
     private boolean reviewOpenedFile(ImportReview review, Runnable then) {
+        String current = profile == null ? "the built-in recipe" : profile.name;
+        List<String> differs = new ArrayList<>(), gone = new ArrayList<>();
         if (review.profile != null) {
             Slicer.Config theirs = config.copy();
             review.set.startIn(theirs);
             if (SliceRestore.sameConfig(theirs, config)) review = review.withoutProfile();
+            else {
+                differs = RecipeChange.between(theirs, config, review.profile.name.equals(current));
+                gone = RecipeChange.gone(profile, config, theirs);
+            }
         }
         if (review.isEmpty()) return false;
         final ProfileCatalog.Profile offered = review.profile, set = review.set;
         final int plate = activePlateIndex;
         AlertDialog.Builder question = new Sheet(this, look).setTitle(review.title())
-                .setMessage(review.message(profile == null ? "the built-in recipe" : profile.name, plate + 1))
+                .setMessage(review.message(current, plate + 1, differs, gone))
                 .setOnDismissListener(dialog -> then.run());
         if (offered == null) question.setNegativeButton("Done", null);
         else question.setNegativeButton("Keep mine", null).setPositiveButton("Use the file's", (dialog, which) -> {
@@ -3576,7 +3642,7 @@ public final class MainActivity extends Activity {
         importing = false;
         if (!returnToPlate()) {
             if (plateChange.isAlone()) sayPlateIsNotOpen();
-            else status.setText(model == null ? "Add a model to begin" : READY);
+            else status.setText(standing());
             refreshActions();
         }
         runAfterRestore();
@@ -4186,7 +4252,7 @@ public final class MainActivity extends Activity {
         if (activeModeling != null) { activeModeling.cancel(true); activeModeling = null; }
         if (!modeling) return;
         modeling = false;
-        status.setText(model == null ? "Add a model to begin" : READY);
+        status.setText(standing());
         refreshActions();
     }
 
@@ -4359,16 +4425,8 @@ public final class MainActivity extends Activity {
         try {
             VisualizationProvider.Result result = new OnDeviceVisualizationProvider(getFilesDir()).generate(
                     new VisualizationProvider.Request(thumbnail, finish.label + " in a " + environment.label + " scene"));
-            Bitmap bitmap = BitmapFactory.decodeByteArray(result.imagePng, 0, result.imagePng.length);
-            if (bitmap == null) throw new IOException("the picture is damaged");
-            ImageView image = new ImageView(this);
-            image.setAdjustViewBounds(true); image.setPadding(dp(Look.EDGE), dp(Look.GAP), dp(Look.EDGE), dp(Look.GAP)); image.setImageBitmap(bitmap);
-            pendingVisualizationPng = result.imagePng.clone();
-            new Sheet(this, look).setTitle("Picture")
-                    .setMessage(result.providerLabel + " · " + finish.label + " · " + environment.label
-                            + "\nDrawn on this phone from the model itself.")
-                    .setView(image).setNegativeButton("Done", null)
-                    .setPositiveButton("Save", (dialog, which) -> openVisualizationExport()).show();
+            if (!showPicture(result.imagePng, finish.label + "  ·  " + environment.label + "\nMade on this phone from the model itself."))
+                throw new IOException("the picture is damaged");
         } catch (Exception error) {
             say.stays("The picture could not be made: " + JobFailure.reason(error));
         }
@@ -4456,13 +4514,13 @@ public final class MainActivity extends Activity {
                 mainHandler.post(() -> {
                     if (id != activeVisualizationId || isFinishing()) return;
                     visualizing = false; activeVisualization = null;
-                    status.setText(READY); refreshActions(); showVisualizationResult(result);
+                    status.setText(standing()); refreshActions(); showVisualizationResult(result);
                 });
             } catch (Exception error) {
                 mainHandler.post(() -> {
                     if (id != activeVisualizationId || isFinishing()) return;
                     visualizing = false; activeVisualization = null;
-                    status.setText(model == null ? "Add a model to begin" : READY);
+                    status.setText(standing());
                     refreshActions(); say.stays("The picture could not be made: " + JobFailure.reason(error));
                 });
             }
@@ -4471,23 +4529,29 @@ public final class MainActivity extends Activity {
 
     private void showVisualizationResult(VisualizationProvider.Result result) {
         if (result == null) return;
-        Bitmap bitmap = BitmapFactory.decodeByteArray(result.imagePng, 0, result.imagePng.length);
-        if (bitmap == null) {
+        if (!showPicture(result.imagePng, "From " + result.providerLabel + ". It can differ from the model."))
             say.stays("The service sent something that is not a picture.");
-            return;
-        }
-        ImageView image = new ImageView(this);
-        image.setAdjustViewBounds(true); image.setPadding(dp(Look.EDGE), dp(Look.GAP), dp(Look.EDGE), dp(Look.GAP)); image.setImageBitmap(bitmap);
-        ScrollView scroll = new ScrollView(this); scroll.addView(image);
-        pendingVisualizationPng = result.imagePng.clone();
-        new Sheet(this, look).setTitle("Picture")
-                .setMessage("From " + result.providerLabel + ". It can differ from the model.")
-                .setView(scroll).setNegativeButton("Done", null)
-                .setPositiveButton("Save", (dialog, which) -> openVisualizationExport()).show();
     }
 
+    /** False when it is none. */
+    private boolean showPicture(byte[] png, String words) {
+        Bitmap bitmap = BitmapFactory.decodeByteArray(png, 0, png.length);
+        if (bitmap == null) return false;
+        ImageView image = new ImageView(this);
+        image.setAdjustViewBounds(true); image.setPadding(dp(Look.EDGE), dp(Look.GAP), dp(Look.EDGE), dp(Look.GAP)); image.setImageBitmap(bitmap);
+        picturePng = png;
+        pictureWords = words;
+        new Sheet(this, look).setTitle("Picture").setMessage(words)
+                .setView(scrolling(image)).setNegativeButton("Done", null)
+                .setPositiveButton("Save", (dialog, which) -> openVisualizationExport()).show();
+        return true;
+    }
+
+    /** It may have been paid for, so a save that came to nothing leads back to it. */
+    private void showPictureAgain() { if (picturePng != null) showPicture(picturePng, pictureWords); }
+
     private void openVisualizationExport() {
-        if (pendingVisualizationPng == null || !VisualizationProvider.isBoundedPng(pendingVisualizationPng)) {
+        if (picturePng == null || !VisualizationProvider.isBoundedPng(picturePng)) {
             say.briefly("The picture is no longer there");
             return;
         }
@@ -4499,13 +4563,12 @@ public final class MainActivity extends Activity {
     }
 
     private void writeVisualizationExport(Uri uri) {
-        byte[] png = pendingVisualizationPng;
-        pendingVisualizationPng = null;
+        final byte[] png = picturePng;
         if (png == null || !VisualizationProvider.isBoundedPng(png)) {
             nothingSaved(uri, "Nothing was saved, because the picture is no longer open. Make it again, then save it.");
             return;
         }
-        saveTo(uri, () -> png, "Picture saved", "The picture was not saved");
+        saveTo(uri, () -> png, "Picture saved", "The picture was not saved", this::showPictureAgain);
     }
 
     private synchronized void cancelVisualization() {
@@ -4513,7 +4576,7 @@ public final class MainActivity extends Activity {
         if (activeVisualization != null) { activeVisualization.cancel(true); activeVisualization = null; }
         if (!visualizing) return;
         visualizing = false;
-        if (status != null) status.setText(model == null ? "Add a model to begin" : READY);
+        if (status != null) status.setText(standing());
         refreshActions();
     }
 
@@ -4806,11 +4869,10 @@ public final class MainActivity extends Activity {
         LinearLayout fields = form();
         addPick(fields, "Which side", axis);
         addField(fields, target);
-        String current = "Now " + FieldValues.size(model.maxX - model.minX) + " × " + FieldValues.size(model.maxY - model.minY)
-                + " × " + FieldValues.size(model.maxZ - model.minZ) + " mm";
+        String current = "Now " + FieldValues.sizes(model.maxX - model.minX, model.maxY - model.minY, model.maxZ - model.minZ) + " mm";
         addNote(fields, current + ". Everything on the plate grows or shrinks together.");
         showForm(new Sheet(this, look)
-                .setTitle("Size by a measure")
+                .setTitle(BY_A_MEASURE)
                 .setView(scrolling(fields))
                 .setNegativeButton("Cancel", null), scaleField == null ? "Apply" : "Use this", "The size could not be changed", () -> {
             float targetMm = typedNumber(target, 0.001f, 10_000f);
@@ -4862,18 +4924,19 @@ public final class MainActivity extends Activity {
     private void reviewBeforeSlicing(PreparationValidator.Report preflight) {
         final int plate = activePlateIndex, asked = changes;
         // The phone may ask about notifications in between, and what was reviewed is this plate as it is now.
-        reviewBefore(preflight, () -> requestNotificationPermissionIfNeeded(() -> { if (plate == activePlateIndex && asked == changes) beginSlice(); else startSlice(); }), preflight.tooWideTogether ? this::autoArrangeParts : null);
+        reviewBefore(preflight, () -> requestNotificationPermissionIfNeeded(() -> { if (plate == activePlateIndex && asked == changes) beginSlice(); else startSlice(); }),
+                preflight.tooWideTogether ? "Arrange parts" : preflight.tiny ? BY_A_MEASURE : null, preflight.tooWideTogether ? this::autoArrangeParts : () -> showScaleToKnownDimension(null));
     }
 
     /** What is wrong stops a slice, a warning is asked about each time, and what is only good to know is said once.
-     *  @param arrange what may put it right, or null */
-    private void reviewBefore(PreparationValidator.Report preflight, Runnable slice, Runnable arrange) {
+     *  @param better what may put it right, or null */
+    private void reviewBefore(PreparationValidator.Report preflight, Runnable slice, String better, Runnable change) {
         if (!preflight.isReady()) {
             AlertDialog.Builder stop = new Sheet(this, look)
                     .setTitle("This cannot be sliced yet")
                     .setMessage(preflight.message())
                     .setNegativeButton("Done", null);
-            if (arrange != null) stop.setPositiveButton("Arrange parts", (dialog, which) -> arrange.run());
+            if (better != null) stop.setPositiveButton(better, (dialog, which) -> change.run());
             follow(stop.show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
             return;
         }
@@ -4883,12 +4946,13 @@ public final class MainActivity extends Activity {
             slice.run();
             return;
         }
-        follow(new Sheet(this, look)
+        AlertDialog.Builder first = new Sheet(this, look)
                 .setTitle(warned ? "Look at this first" : "Good to know")
                 .setMessage(preflight.message())
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton(warned ? "Slice anyway" : "Slice", (dialog, which) -> slice.run())
-                .show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
+                .setPositiveButton(warned ? "Slice anyway" : "Slice", (dialog, which) -> slice.run());
+        if (better != null) first.setNeutralButton(better, (dialog, which) -> change.run());
+        follow(first.show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
     }
 
     /** True when there is something in these notes that has not been read yet. */
@@ -5013,12 +5077,12 @@ public final class MainActivity extends Activity {
         Slicer.Layer layer = slice.layers.get(Math.max(0, Math.min(slice.layers.size() - 1, selected)));
         String[] time = PrintPlanEstimate.formatTime(slice).split("  ·  ", 2);
         String[] where = ViewWords.layer(slice, selected).split("  ·  ", 2);
-        Facts facts = new Facts(this, look).first(where[0], (where.length > 1 ? where[1] + "  ·  " : "") + layer.segments.size() + " lines")
-                .group("Whole print")
+        Facts facts = new Facts(this, look).first(where[0], (where.length > 1 ? where[1] + "  ·  " : "") + layer.segments.size() + " lines");
+        addWarnings(facts);
+        facts.group("Whole print")
                 .add("Time", time.length > 1 ? time[0] + ", " + time[1] : time[0])
                 .add("Filament", String.format(Locale.US, "%.1f m", slice.filamentMm / 1000f))
                 .add("Way without printing", slice.travelMm < 0f ? "Not known" : String.format(Locale.US, "%.1f m", slice.travelMm / 1000f));
-        if (slice.warnings > 0) facts.add("Warnings", Integer.toString(slice.warnings));
         if (!slice.engineVerified) facts.note("The engine that made this is not approved for printing.");
         follow(new Sheet(this, look)
                 .setTitle("About this layer")
@@ -5040,8 +5104,9 @@ public final class MainActivity extends Activity {
         }
         PrintPlanEstimate estimate = PrintPlanEstimate.from(slice, config);
         String[] time = estimate.time.split("  ·  ", 2);
-        Facts facts = new Facts(this, look).first(time[0], time.length > 1 ? Character.toUpperCase(time[1].charAt(0)) + time[1].substring(1) : null)
-                .add(estimate.filamentScope, String.format(Locale.US, "%.1f m, about %.0f g of %s", estimate.reportedFilamentMm / 1000f, estimate.approximateReportedFilamentGrams, config.filament))
+        Facts facts = new Facts(this, look).first(time[0], time.length > 1 ? Character.toUpperCase(time[1].charAt(0)) + time[1].substring(1) : null);
+        if (addWarnings(facts)) facts.group("Whole print");
+        facts.add(estimate.filamentScope, String.format(Locale.US, "%.1f m, about %.0f g of %s", estimate.reportedFilamentMm / 1000f, estimate.approximateReportedFilamentGrams, config.filament))
                 .add("Supports", estimate.supportMaterial)
                 .add("Start and cleaning", estimate.primePurgeCleaning)
                 .group("Recipe")
@@ -5058,11 +5123,17 @@ public final class MainActivity extends Activity {
                 .show(), OpenForms.About.SLICE);
     }
 
-    /** What the file leaves out: places of this model, and recipe settings the engine that made it does not follow. */
-    private void addEngineLimits(Facts facts) {
-        List<String> notes = Slicer.notes(slice), unused = Slicer.unusedSettings(config, slice);
-        if (!notes.isEmpty()) facts.group("In this model");
+    /** The places of this model that do not come out as they are, one line for each warning that is counted under the 3D view. */
+    private boolean addWarnings(Facts facts) {
+        List<String> notes = Slicer.notes(slice);
+        if (!notes.isEmpty()) facts.group(notes.size() == 1 ? "1 warning" : notes.size() + " warnings");
         for (String note : notes) facts.say(note);
+        return !notes.isEmpty();
+    }
+
+    /** The recipe settings that the engine which made the file does not follow. */
+    private void addEngineLimits(Facts facts) {
+        List<String> unused = Slicer.unusedSettings(config, slice);
         if (unused.isEmpty()) return;
         Fold list = new Fold(this, look, unused.size() == 1 ? "1 recipe setting is not followed" : unused.size() + " recipe settings are not followed", "Hide the settings");
         for (String setting : unused) {
@@ -5239,7 +5310,7 @@ public final class MainActivity extends Activity {
                 nothingSaved(uri, "The picture could not be taken. Try again.");
                 return;
             }
-            saveTo(uri, () -> png, "Picture saved", "The picture was not saved");
+            saveTo(uri, () -> png, "Picture saved", "The picture was not saved", this::showPictureAgain);
         });
     }
 
@@ -5578,7 +5649,7 @@ public final class MainActivity extends Activity {
             keepRecipe();
             discardResults(OpenForms.About.RECIPE);
             updateRecipeMarkers();
-            if (otherProfile) status.setText((model == null ? "Add a model to begin" : READY) + "  ·  " + profilePrinterLabel() + ", " + profileMaterialLabel());
+            if (otherProfile) status.setText(standing() + "  ·  " + profilePrinterLabel() + ", " + profileMaterialLabel());
             details.setText(String.format(Locale.US, "%s mm layers  ·  %.0f%% infill  ·  %d walls  ·  supports %s", FieldValues.text(next.layerHeight, 3), next.infill * 100, next.perimeters, next.supports ? "on" : "off"));
             refreshActions();
             openFinishedSlice(false, false);
@@ -5653,11 +5724,11 @@ public final class MainActivity extends Activity {
         final int models = populatedPlateCount(entries);
         boolean full = entries.size() >= PlateStore.MAX_PLATES, filled = models > 0;
         ArrayList<Integer> missing = missingInBatch();
-        String only = missing.isEmpty() || missing.size() == models ? null : BatchReview.plates(missing) + (missing.size() == 1 ? " is" : " are") + " missing, the rest stays sliced";
+        String only = missing.isEmpty() || missing.size() == models ? null : "Only " + BatchReview.plates(missing).toLowerCase(Locale.US) + (missing.size() == 1 ? " has" : " have") + " to be sliced";
         menu.group("Change")
                 .add("New plate", full ? "A project holds up to " + PlateStore.MAX_PLATES : null, look.ink, full ? null : this::createPlate)
                 .add("Slice all plates", filled ? only : "All plates are empty", look.ink, filled ? this::beginBatchSlice : null);
-        if (filled && missing.isEmpty()) menu.add("Export all plates", this::exportBatchArchive);
+        if (models > 1 && missing.isEmpty()) menu.add("Export all plates", this::exportBatchArchive);
         for (DeletedPlate gone : deletedPlates)
             menu.add("Bring back plate " + (gone.plate.index + 1), full ? "A project holds up to " + PlateStore.MAX_PLATES : gone.plate.summary(), look.ink, full ? null : () -> bringBackPlate(gone));
         menu.add(entries.size() > 1 ? "Delete this plate" : "Clear this plate", entries.size() > 1 ? "You can bring it back here for now" : "Undo brings it back",
@@ -5770,8 +5841,8 @@ public final class MainActivity extends Activity {
                         plate -> BatchSliceJobController.loadPlate(getContentResolver(), getFilesDir(), plate, recipes.config(plate.index)));
                 mainHandler.post(() -> {
                     if (!jobId.equals(activeBatchSliceJobId) || isFinishing()) return;
-                    stopBatchPreparation(model == null ? "Add a model to begin" : READY);
-                    reviewBefore(review, () -> saveBatchRequest(plates, recipes), null);
+                    stopBatchPreparation(standing());
+                    reviewBefore(review, () -> saveBatchRequest(plates, recipes), null, null);
                 });
             } catch (CancellationException cancelled) {
                 // Cancel has already put the screen back.
@@ -5869,8 +5940,9 @@ public final class MainActivity extends Activity {
         activeBatchSnapshot = null;
         activeBatchSliceJobId = null;
         batchSlicing = false;
-        status.setText(model == null ? "Add a model to begin" : READY);
+        status.setText(standing());
         refreshActions();
+        openFinishedSlice(true, false);
     }
 
     private void showBatchSummary(BatchSliceJobController.BatchResult result) {
@@ -5962,7 +6034,7 @@ public final class MainActivity extends Activity {
                     batchTransferring = false;
                     activeBatchTransfer = null;
                     transferTo = null;
-                    status.setText(model == null ? "Add a model to begin" : READY);
+                    status.setText(standing());
                     refreshActions();
                     nothingSaved(destination, "The plates were not saved: " + JobFailure.reason(error));
                 });
@@ -6023,7 +6095,7 @@ public final class MainActivity extends Activity {
         PlateStore.Plate kept = plateChange.goBack();
         if (kept == null) return false;
         backTo(kept);
-        status.setText(model == null ? currentPlateLabel() + "  ·  Add a model to begin" : READY);
+        status.setText(model == null ? currentPlateLabel() + "  ·  Add a model to begin" : standing());
         refreshActions();
         openFinishedSlice(false, false);
         return true;
@@ -6370,7 +6442,7 @@ public final class MainActivity extends Activity {
                     projectTransferring = false;
                     activeProjectTransfer = null;
                     transferTo = null;
-                    status.setText(model == null ? "Add a model to begin" : READY);
+                    status.setText(standing());
                     refreshActions();
                     nothingSaved(destination, "The project was not saved: " + JobFailure.reason(error));
                 });
@@ -6392,7 +6464,7 @@ public final class MainActivity extends Activity {
         batchTransferring = false;
         if (transferTo != null) nothingSaved(transferTo);
         transferTo = null;
-        status.setText(model == null ? "Add a model to begin" : READY);
+        status.setText(standing());
         refreshActions();
     }
 
@@ -6425,7 +6497,7 @@ public final class MainActivity extends Activity {
                     projectTransferring = false;
                     activeProjectTransfer = null;
                     transferTo = null;
-                    status.setText(model == null ? "Add a model to begin" : READY);
+                    status.setText(standing());
                     refreshActions();
                     offerImportedProject(imported, historyName, source);
                 });
@@ -6435,7 +6507,7 @@ public final class MainActivity extends Activity {
                     projectTransferring = false;
                     activeProjectTransfer = null;
                     transferTo = null;
-                    status.setText(model == null ? "Add a model to begin" : READY);
+                    status.setText(standing());
                     refreshActions();
                     say.stays("The project could not be opened: " + JobFailure.reason(error));
                 });

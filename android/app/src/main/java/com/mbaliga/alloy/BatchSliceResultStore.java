@@ -57,15 +57,34 @@ public final class BatchSliceResultStore {
     public static BatchSliceJobController.BatchResult read(File filesDir, ContentResolver resolver,
                                                             BatchSliceRequestStore.Request request,
                                                             File batchDir) throws Exception {
-        ArrayList<Integer> all = new ArrayList<>();
-        if (request != null) for (PlateStore.Plate plate : request.plates) if (plate != null) all.add(plate.index);
-        return read(filesDir, resolver, request, batchDir, all);
+        return read(filesDir, resolver, request, batchDir, (done, name) -> { });
     }
 
-    /** As above for those plates of the batch that have not changed since. */
-    static BatchSliceJobController.BatchResult read(File filesDir, ContentResolver resolver,
-                                                    BatchSliceRequestStore.Request request,
-                                                    File batchDir, java.util.Collection<Integer> wanted) throws Exception {
+    /** @param before is told how many plates are done and which one comes next */
+    static BatchSliceJobController.BatchResult read(File filesDir, ContentResolver resolver, BatchSliceRequestStore.Request request,
+                                                    File batchDir, Slicer.ProgressListener before) throws Exception {
+        ArrayList<Integer> all = new ArrayList<>();
+        if (request != null) for (PlateStore.Plate plate : request.plates) if (plate != null) all.add(plate.index);
+        return read(filesDir, resolver, request, batchDir, all, before);
+    }
+
+    /** As above for those plates of the batch that have not changed since. One whose files are gone is left out, and fails the whole only when it was the last. */
+    static BatchSliceJobController.BatchResult readKept(File filesDir, ContentResolver resolver, BatchSliceRequestStore.Request request,
+                                                        File batchDir, java.util.Collection<Integer> wanted) throws Exception {
+        ArrayList<BatchSliceJobController.PlateResult> readable = new ArrayList<>();
+        Exception last = null;
+        for (int plate : wanted) {
+            try { readable.addAll(read(filesDir, resolver, request, batchDir, java.util.Collections.singleton(plate), (done, name) -> { }).plates); }
+            catch (java.util.concurrent.CancellationException stopped) { throw stopped; }
+            catch (Exception unreadable) { last = unreadable; }
+        }
+        if (readable.isEmpty() && last != null) throw last;
+        return new BatchSliceJobController.BatchResult(readable);
+    }
+
+    private static BatchSliceJobController.BatchResult read(File filesDir, ContentResolver resolver,
+                                                            BatchSliceRequestStore.Request request,
+                                                            File batchDir, java.util.Collection<Integer> wanted, Slicer.ProgressListener before) throws Exception {
         if (filesDir == null || resolver == null || request == null || batchDir == null
                 || PrinterTransport.isSymbolicLink(batchDir) || !batchDir.isDirectory())
             throw new IOException("Batch result directory is invalid");
@@ -76,7 +95,9 @@ public final class BatchSliceResultStore {
         for (PlateStore.Plate plate : request.plates) {
             if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Batch check cancelled");
             if (plate == null || !expected.add(plate.index)) throw new IOException("Batch request plates are invalid");
-            if (wanted.contains(plate.index)) results.add(numbers(filesDir, resolver, request, batchDir, entries, plate));
+            if (!wanted.contains(plate.index)) continue;
+            before.onProgress(results.size(), plate.name);
+            results.add(numbers(filesDir, resolver, request, batchDir, entries, plate));
         }
         if (!expected.equals(entries.keySet())) throw new IOException("Batch result contains an unexpected plate");
         return new BatchSliceJobController.BatchResult(results);
@@ -116,6 +137,36 @@ public final class BatchSliceResultStore {
             }
         }
         if (!have.isEmpty()) writeManifest(here, have);
+    }
+
+    /**
+     * Puts a plate that was sliced by itself beside what an earlier batch has of the others, as a batch of its own that is complete.
+     * @param from the earlier batch, or null for none
+     * @param to an id that nothing has yet
+     * @param plate as it was sliced, with its recipe
+     */
+    static synchronized BatchSliceJobController.PlateResult join(File filesDir, ContentResolver resolver, String from, String to, PlateStore.Plate plate,
+                                                                Slicer.Config recipe, SliceRestore.Found found) throws IOException {
+        BatchSliceRequestStore.write(filesDir, resolver, to, new ArrayList<>(java.util.Collections.singletonList(plate)), recipe, plate.name);
+        File here = BatchSliceRequestStore.jobDirectory(filesDir, to);
+        BatchSliceJobController.PlateResult result = new BatchSliceJobController.PlateResult(plate, null, found.slice, found.artifact)
+                .madeFrom(recipe, BatchSliceRequestStore.identity(plate, recipe));
+        record(filesDir, here, result);
+        if (from != null) try {
+            File there = BatchSliceRequestStore.jobDirectory(filesDir, from);
+            HashMap<Integer, JSONObject> had = readEntries(there), have = readEntries(here);
+            for (int other : had.keySet()) {
+                if (have.containsKey(other)) continue;
+                copy(plateDirectory(new File(there, RESULTS), other), plateDirectory(new File(here, RESULTS), other));
+                have.put(other, had.get(other));
+            }
+            BatchSliceRequestStore.addFrom(filesDir, from, to);
+            writeManifest(here, have);
+        } catch (IOException unreadable) {
+            // What is left of the earlier batch is of no use, so this plate starts a new one.
+            BatchSliceRequestStore.write(filesDir, resolver, to, new ArrayList<>(java.util.Collections.singletonList(plate)), recipe, plate.name);
+        }
+        return result.numbers();
     }
 
     private static void copy(File from, File to) throws IOException {

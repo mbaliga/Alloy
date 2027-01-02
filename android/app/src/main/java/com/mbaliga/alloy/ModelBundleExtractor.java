@@ -83,12 +83,22 @@ public final class ModelBundleExtractor {
     }
 
     public static ArrayList<Extracted> extract(java.io.File appFilesDir, InputStream input) throws IOException {
-        return extract(appFilesDir, input, MAX_MODELS, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES);
+        return extract(appFilesDir, input, new ArrayList<>());
+    }
+
+    /** @param others gets the names of models in there that this build does not open */
+    static ArrayList<Extracted> extract(java.io.File appFilesDir, InputStream input, java.util.List<String> others) throws IOException {
+        return extract(appFilesDir, input, others, MAX_MODELS, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES);
     }
 
     /** Limits are injectable only within this package so edge cases can be tested without huge fixtures. */
     static ArrayList<Extracted> extract(java.io.File appFilesDir, InputStream input,
                                         int maxModels, long maxEntryBytes, long maxTotalBytes) throws IOException {
+        return extract(appFilesDir, input, new ArrayList<>(), maxModels, maxEntryBytes, maxTotalBytes);
+    }
+
+    private static ArrayList<Extracted> extract(java.io.File appFilesDir, InputStream input, java.util.List<String> others,
+                                                int maxModels, long maxEntryBytes, long maxTotalBytes) throws IOException {
         if (appFilesDir == null || input == null) throw new IllegalArgumentException("model bundle inputs are required");
         if (maxModels < 1 || maxEntryBytes < 1 || maxTotalBytes < 1)
             throw new IllegalArgumentException("model bundle limits must be positive");
@@ -118,6 +128,7 @@ public final class ModelBundleExtractor {
                             ModelStore.materializeGenerated(appFilesDir, bounded, name);
                     result.add(new Extracted(name, materialized));
                 } else {
+                    if (!entry.isDirectory() && !macCompanion && OTHER_MODEL.matcher(path).find()) others.add(displayName(path));
                     while (bounded.read(buffer, 0, buffer.length) != -1) {
                         if (Thread.currentThread().isInterrupted())
                             throw new java.util.concurrent.CancellationException("Model bundle import cancelled");
@@ -194,6 +205,9 @@ public final class ModelBundleExtractor {
         return path.equals("__MACOSX") || path.startsWith("__MACOSX/") || path.contains("/__MACOSX/")
                 || path.substring(path.lastIndexOf('/') + 1).startsWith("._");
     }
+
+    /** What somebody would miss on the plate; a drawing, a text or a picture beside the models is not. */
+    private static final java.util.regex.Pattern OTHER_MODEL = java.util.regex.Pattern.compile("(?i)\\.(iges|igs|brep|amf|ply|dae|glb|gltf|fbx|blend|scad|f3d|fcstd|sldprt|sldasm|ipt|zip)$");
 
     private static boolean isSupportedMesh(String path) {
         String lower = path.toLowerCase(Locale.US);

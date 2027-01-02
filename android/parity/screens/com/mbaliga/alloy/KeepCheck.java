@@ -653,7 +653,7 @@ public final class KeepCheck {
         search.setText("zzz");
         UseCheck.settle();
         UseCheck.same(false, button(open().content(), "Open").isEnabled(), "nothing was found, so nothing opens");
-        UseCheck.same(false, shown().contains("calibration cube"), "and nothing else is shown instead");
+        UseCheck.same(false, shown().contains("Box · 20 mm"), "and nothing else is shown instead");
         search.setText("travel");
         for (int wait = 0; wait < 100; wait++) UseCheck.settle();
         UseCheck.same(true, button(open().content(), "Open").isEnabled(), "the first that fits is chosen");

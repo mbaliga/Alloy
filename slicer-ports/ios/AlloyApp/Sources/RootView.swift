@@ -106,7 +106,7 @@ struct GcodeView: View {
                             ForEach(r.errors, id: \.self) { Text($0).font(.subheadline) }
                         }
                         // The words say it is an error; the colour only repeats it.
-                        if let e = check.error { Text("The file could not be read: \(e)").foregroundColor(.red) }
+                        if let e = check.error { Text("The file was not checked. \(e)").foregroundColor(.red) }
                     }
                 }
             }
