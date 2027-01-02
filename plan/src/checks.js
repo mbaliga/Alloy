@@ -1,9 +1,9 @@
 // The scorecard: plain-code checks on the open option. Each says what it measured, against what, and whether that is met.
 import { FIT } from './count.js';
-import { nearest, inRing, cumLength, along, bounds, Grid, cross, hyp, apart } from './geo.js';
+import { nearest, inRing, cumLength, along, bounds, Grid, cross, hyp, apart, area } from './geo.js';
 import { walkReport } from './access.js';
 import { CLASSES } from './osm.js';
-import { landUse } from './land.js';
+import { landUse, overlap } from './land.js';
 import { leftOut } from './demand.js';
 
 /** Streets with no way left to the rest of the district or from it, which they had today. A piece that still has an edge of the map to itself is cut off too. */
@@ -21,18 +21,22 @@ export function streetRoom(road, grid) {
   if (!w.length) return null; w.sort((x, y) => x - y); return w[Math.floor(w.length * 0.1)];
 }
 export const needsWidth = (r) => (r.f + r.b) * r.laneW + 2 * (r.foot ?? 1.5) + 2 * (r.cycle || 0) + (r.park || 0) * 2;
-const REACH = 5, FRONT = 3.5;
+const REACH = 5, FRONT = 3.5, served = (r) => !r.closed && !r.bridge && !r.tunnel && r.cls !== 'motorway';
 /** Metres of a plot's side that lie along one open street, the longest there is; 0 when no street is within reach of its edge. A corner that only points at a street has next to none. */
 export function frontage(ring, roads) {
   let best = 0; const B = bounds(ring), out = [...ring, ring[0]];
   for (const r of roads) {
-    if (r.closed || r.bridge || r.tunnel || r.cls === 'motorway') continue; const edge = needsWidth(r) / 2, C = bounds(r.pts); if (C[0] - B[2] > edge + REACH || B[0] - C[2] > edge + REACH || C[1] - B[3] > edge + REACH || B[1] - C[3] > edge + REACH) continue;
+    if (!served(r)) continue; const edge = needsWidth(r) / 2, C = bounds(r.pts); if (C[0] - B[2] > edge + REACH || B[0] - C[2] > edge + REACH || C[1] - B[3] > edge + REACH || B[1] - C[3] > edge + REACH) continue;
     const d = apart(ring, r.pts).d; if (d > edge + REACH) continue; const lim = Math.max(edge, d) + 1.5, at = []; // the side nearest to the street, and what runs within 1.5 m of as near
     for (let i = 1; i < out.length; i++) { const L = hyp(out[i - 1], out[i]), n = Math.max(1, Math.ceil(L / 0.5)); for (let k = 0; k <= n; k++) { const h = nearest(r.pts, out[i - 1][0] + ((out[i][0] - out[i - 1][0]) * k) / n, out[i - 1][1] + ((out[i][1] - out[i - 1][1]) * k) / n); if (h.d <= lim) at.push(h.s); } }
     at.sort((a, b) => a - b); let from = at[0]; at.forEach((s, i) => { if (i && s - at[i - 1] > 2) from = s; best = Math.max(best, s - from); }); if (!best && at.length) best = 0.1;
   }
   return best;
 }
+/** Metres from a plot's or a building's edge to that of the nearest street it could be reached from. */
+const toStreet = (ring, roads) => roads.reduce((m, r) => (served(r) ? Math.min(m, apart(ring, r.pts).d - needsWidth(r) / 2) : m), Infinity);
+/** The building of today that most of a plot takes the place of. The map does not show the land that goes with a building, so its way in is the plot's too. */
+const stoodAt = (ring, buildings) => { const A = Math.abs(area(ring)), B = bounds(ring); return buildings.find((b) => { const C = bounds(b.ring); return C[0] < B[2] && B[0] < C[2] && C[1] < B[3] && B[1] < C[3] && overlap(ring, b.ring) > A / 2; }); };
 export function buildingGrid(view) { const g = new Grid(60); for (const b of view.buildings) g.add(b.ring, bounds(b.ring)); return g; }
 
 export function runChecks(view, net, facts, base = null, walk = walkReport(view, facts), demand = null) {
@@ -57,9 +61,9 @@ export function runChecks(view, net, facts, base = null, walk = walkReport(view,
   if (facts.length > 1) { const t = land.twice; add('twice', 'Plots do not overlap', t.length ? 'fail' : 'ok', t.length ? `${size(t.reduce((s, q) => s + q.m2, 0))} drawn twice` : 'clear', 'Two plots on the same land. The homes and trips on the shared part are counted once, in the plot that was drawn first.', [...new Set(t.flatMap((q) => [q.id, q.of]))]); }
   // 5. plots
   if (facts.length) {
-    const bad = facts.filter(([, f]) => f.notes.length && f.gfa < f.asked * f.area * 0.98 && f.asked), front = facts.map(([p]) => [p.id, frontage(p.ring, view.source)]), far = front.filter(([, w]) => w === 0), slim = front.filter(([, w]) => w > 0 && w < FRONT);
+    const bad = facts.filter(([, f]) => f.notes.length && f.gfa < f.asked * f.area * 0.98 && f.asked), front = facts.map(([p]) => { const w = frontage(p.ring, view.source), was = w < FRONT && base && stoodAt(p.ring, base.view.buildings), had = was ? toStreet(was.ring, base.view.source) : Infinity; return [p.id, had < Infinity && toStreet(p.ring, view.source) <= Math.max(REACH, had) + 0.5 ? FRONT : w]; }), far = front.filter(([, w]) => w === 0), slim = front.filter(([, w]) => w > 0 && w < FRONT);
     add('plots', 'Plots hold what is asked of them', bad.length ? 'warn' : 'ok', bad.length ? `${bad.length} fall short` : `${facts.length} checked`, 'Whether the floor space asked for fits inside the setbacks, coverage and height set on each plot.', bad.map(([p]) => p.id));
-    add('street', 'Every plot has a street', far.length ? 'fail' : slim.length ? 'warn' : 'ok', far.length ? `${far.length} without` : slim.length ? `${slim.length} with ${Math.min(...slim.map(([, w]) => w)).toFixed(1)} m of it, ${FRONT} m needed` : 'all served', `The edge of the plot against the edge of the nearest open street, footpath included: within ${REACH} m, and along ${FRONT} m or more, the width a fire engine needs to turn in. A plot without that cannot be reached by people, bins or fire engines.`, (far.length ? far : slim).map(([id]) => id));
+    add('street', 'Every plot has a street', far.length ? 'fail' : slim.length ? 'warn' : 'ok', far.length ? `${far.length} without` : slim.length ? `${slim.length} with ${Math.min(...slim.map(([, w]) => w)).toFixed(1)} m of it, ${FRONT} m needed` : 'all served', `The edge of the plot against the edge of the nearest open street, footpath included: within ${REACH} m, and along ${FRONT} m or more, the width a fire engine needs to turn in. A plot without that cannot be reached by people, bins or fire engines. One that takes the place of a building is judged by the street that building has, since the map does not show the land that goes with it.`, (far.length ? far : slim).map(([id]) => id));
     const over = facts.filter(([p]) => view.source.some((r) => !r.closed && !r.bridge && r.pts.some((q, i) => i && crosses(r.pts[i - 1], q, p.ring)))); if (over.length) add('over', 'Plots keep off the streets', 'fail', `${over.length} on a street`, 'A plot that lies across a street that is still open. Close or move the street, or redraw the plot.', over.map(([p]) => p.id));
     const ppl = facts.reduce((s, [, f]) => s + f.people, 0), park = facts.reduce((s, [, f]) => s + f.park, 0) - land.parkLost; if (ppl) add('green', 'Park space for new residents', park / ppl >= 10 ? 'ok' : park / ppl >= 3 ? 'warn' : 'fail', park < 0 ? `${size(-park)} less than today` : `${(park / ppl).toFixed(1)} m² each`, 'New park area, less any park that is built on, over new residents. 10 to 12 m² of open space a person is the figure India’s URDPFI guidelines use for a whole town; a single site can lean on parks nearby.', []);
   }

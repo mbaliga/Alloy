@@ -183,7 +183,7 @@ export function buildNetwork(roads, opt = {}) {
     if (j.ins.some((l) => l.round) || j.outs.some((l) => l.round)) j.control = 'roundabout';
     for (const l of j.ins) l.prio = Math.floor(l.rank) * 8 + (l.hasThrough ? 4 : 0); if (j.control === 'priority') mainRoad(j, ov(j), roads);
     for (const c of j.conns) c.rank = (j.control === 'signal' || j.control === 'allway' ? 0 : c.from.prio) + (c.kind === 'far' || c.kind === 'back' ? 0 : 1);
-    findConflicts(j);
+    drawTurns(j);
     if (j.control === 'roundabout') for (const c of j.conns) if (c.kind !== 'back') c.v = Math.max(c.v, Math.min(RING_V, Math.max(c.from.speed, c.to.speed))); // the way in and out is flared, so it is wider than the drawn corner
     for (const c of j.conns) c.yields = (j.control === 'priority' || j.control === 'roundabout' || j.control === 'allway') && c.conf.some((f) => f.c.rank > c.rank || j.control === 'allway');
     if (j.control === 'signal') j.plan = defaultPlan(j, ov(j), opt);
@@ -264,10 +264,18 @@ function makeConn(i, j, a, o, kind, turn, lo, hi, side) {
   const m = o.lanes, map = []; for (let k = lo; k <= hi; k++) map[k] = kind === 'near' ? Math.min(m - 1, k - lo) : kind === 'far' || kind === 'back' ? Math.max(0, m - 1 - (hi - k)) : Math.min(m - 1, k);
   const c = { i, j, from: a, to: o, kind, turn, lo, hi, map, conf: [], rank: 0 };
   const mid = Math.round((lo + hi) / 2), ya = (mid + 0.5) * a.laneW, yb = ((map[mid] ?? 0) + 0.5) * o.laneW;
-  c.line = curve(place(a, a.len, ya, side), place(o, 0, yb, side), 10); c.cum = cumLength(c.line); c.len = Math.max(1, c.cum[c.cum.length - 1]);
-  const t = Math.abs(turn) / deg, R = t > 0.35 ? Math.max(4.5, c.len / t) : Infinity; // turning radius from the arc
-  c.v = Math.min(Math.max(a.speed, o.speed), kind === 'back' ? 2.5 : Math.sqrt(2.6 * R)); // about 0.27 g sideways is what drivers accept in town
-  return c;
+  c.ends = [place(a, a.len, ya, side), place(o, 0, yb, side)]; return c;
+}
+/** The lines of the turns at a junction and where they cross, by what they start and end on. A change touches a few junctions, and the rest keep theirs. */
+const DRAWN = new Map(), KEEP = 8000;
+function drawTurns(j) {
+  const n = (v) => j.outs.indexOf(v), m = (v) => j.ins.indexOf(v), key = j.conns.map((c) => `${m(c.from)}>${n(c.to)}:${c.map}:${c.ends.map((e) => `${e.x},${e.y},${e.ux},${e.uy}`)}`).join('|'); let g = DRAWN.get(key);
+  const fill = () => j.conns.forEach((c, i) => {
+    [c.line, c.cum, c.len] = g.lines[i]; delete c.ends; const t = Math.abs(c.turn) / deg, R = t > 0.35 ? Math.max(4.5, c.len / t) : Infinity; // turning radius from the arc
+    c.v = Math.min(Math.max(c.from.speed, c.to.speed), c.kind === 'back' ? 2.5 : Math.sqrt(2.6 * R)); // about 0.27 g sideways is what drivers accept in town
+  });
+  if (g) { DRAWN.delete(key); fill(); } else { g = { lines: j.conns.map((c) => { const line = curve(...c.ends, 10), cum = cumLength(line); return [line, cum, Math.max(1, cum[cum.length - 1])]; }) }; fill(); g.conf = findConflicts(j); if (DRAWN.size >= KEEP) DRAWN.delete(DRAWN.keys().next().value); }
+  DRAWN.set(key, g); for (const [x, y, me, it, merge] of g.conf) { const c = j.conns[x], d = j.conns[y]; c.conf.push({ c: d, me, it, merge }); d.conf.push({ c, me: it, it: me, merge }); }
 }
 /** A smooth curve leaving p in its direction and arriving at q in its direction. */
 export function bez(p, q, t) {
@@ -276,8 +284,9 @@ export function bez(p, q, t) {
 }
 export const curve = (p, q, n = 10) => Array.from({ length: n + 1 }, (_, i) => bez(p, q, i / n));
 
+/** Where the turns of a junction cross or come together, as [one, the other, metres along the one, along the other, whether they merge]. */
 function findConflicts(j) {
-  const C = j.conns, B = C.map((c) => bounds(c.line)), apart = (a, b) => a[0] > b[2] || b[0] > a[2] || a[1] > b[3] || b[1] > a[3];
+  const out = [], C = j.conns, B = C.map((c) => bounds(c.line)), apart = (a, b) => a[0] > b[2] || b[0] > a[2] || a[1] > b[3] || b[1] > a[3];
   for (let x = 0; x < C.length; x++) for (let y = x + 1; y < C.length; y++) {
     const c = C[x], d = C[y]; if (c.from === d.from) continue;
     let sc = null, sd = null, merge = false;
@@ -290,8 +299,9 @@ function findConflicts(j) {
       if (h) { const p = c.cum[a - 1] + h[0] * (c.cum[a] - c.cum[a - 1]), q = d.cum[b1 - 1] + h[1] * (d.cum[b1] - d.cum[b1 - 1]); if (sc == null || p < sc) { sc = p; sd = q; merge = false; } break outer; }
     }
     if (sc == null) continue;
-    c.conf.push({ c: d, me: sc, it: sd, merge }); d.conf.push({ c, me: sd, it: sc, merge });
+    out.push([x, y, sc, sd, merge]);
   }
+  return out;
 }
 
 /** Two-phase plan by direction of approach, or one phase per approach ("split", usual at busy Indian junctions). */
