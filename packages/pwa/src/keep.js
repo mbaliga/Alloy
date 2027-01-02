@@ -29,7 +29,7 @@ export function createKeep({ name, idb = globalThis.indexedDB, now = () => Date.
     try { return await attempt(); } catch (e) { if (e && e.name === 'QuotaExceededError') throw e; dbp = null; return attempt(); } // iOS drops the connection while the app sleeps: open it again once
   }
   /** Write over the record this window knows, in one transaction, so that no other window can come between the look and the write. */
-  const putMine = (rec) => { let other = false; return tx('readwrite', (s) => { const g = s.get(KEY); g.onsuccess = () => { other = !!g.result && markOf(g.result) !== seen; if (!other) s.put(rec, KEY); }; return g; }).then(() => !other); };
+  const putMine = (rec) => { let other = false, why = null; return tx('readwrite', (s) => { const g = s.get(KEY); g.onsuccess = () => { other = !!g.result && markOf(g.result) !== seen; if (!other) { try { s.put(rec, KEY); } catch (e) { why = e; } } }; return g; }).then(() => { if (why) throw why; return !other; }); }; // why: thrown inside the look, where the transaction would not pass it on
   async function drain() {
     while (next) {
       const job = next; next = null; let ok = false; job.rec.mark = newMark();

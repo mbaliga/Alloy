@@ -18,7 +18,7 @@ import { DEFAULT_STYLE, PT, LINE_HEIGHT, cssFont, segments, smoothStroke, textBo
 import { makeActions, keyOf, keyWords } from './actions.js';
 import { renderLayers } from './layers.js';
 import { icon, el } from './icon.js';
-import { freeArea, lane, moveInto, beside } from './places.js';
+import { freeArea, lane, moveInto, beside, aside } from './places.js';
 import { readColour, readable, contrast, LOST as HARD } from '../colours.js';
 import { createWork, hasWork, shelfLabel } from './keeping.js';
 import { copyLayers, readClip, pasteShift, CLIP_TYPE } from '../clipboard.js';
@@ -34,7 +34,7 @@ import { saveFile } from '../../../packages/pwa/src/save-file.js';
 import { toSVG } from '../svg.js';
 import { toDXF } from '../dxf.js';
 import { toPDFPages } from '../pdf.js';
-import { readAny, readFile, placeAt, kindOfBytes, exportSet, withDimensions, fileName, partName, pngSize, MAX_FILE } from '../files.js';
+import { readAny, readFile, placeAt, inputsBox, kindOfBytes, exportSet, withDimensions, fileName, partName, pngSize, MAX_FILE } from '../files.js';
 import { fitWords } from '../words.js';
 import { readText } from '../decode.js';
 import { pageGeometry, geometryOf, kindOfRef, nodeOfRef, dimLayout, raysOf, freedomOf, constraintWords, DIM_TYPES } from '../constraints.js';
@@ -59,11 +59,12 @@ const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform || navigator.userAgent 
 const S = {
   doc: newDoc(), page: null, cam: { x: -20, y: -20, z: Z_100 }, view: { w: 1, h: 1 }, hover: null, hoverNode: null, cursor: null, guide: null, drag: null,
   sound: store.get('sound', true), tool: 'select', keepTool: false, sel: new Set(), scope: null, solo: null, layers: store.get('layers', matchMedia('(min-width:900px) and (min-height:521px)').matches),
-  snapLines: [], gaps: [], measuring: false, space: false, recent: store.get('recent', []), preview: null, want: null, shift: null, menuAt: 0, loading: true, started: false, penSeen: false,
+  snapLines: [], gaps: [], measuring: false, what: 'page', space: false, recent: store.get('recent', []), preview: null, want: null, shift: null, menuAt: 0, loading: true, started: false, penSeen: false,
   styles: store.get('styles', {}), sizes: store.get('sizes', {}), pen: null, edit: null, anchor: null, dpr: 1, clip: null, dims: store.get('xdims', true), several: false,
 };
 S.page = S.doc.pages[0].id;
 const count = (nodes) => [...walk(nodes)].filter(({ node }) => node.type !== 'group').length;
+const countShown = (nodes) => nodes.reduce((n, q) => n + (q.hidden ? 0 : (q.type === 'group' ? 0 : 1) + countShown(q.children || [])), 0);
 const H = createHistory({ cap: 200, most: 48e6 }), keep = createKeep({ name: 'alloy-draft' }), tabs = createTabs(store), ACTIONS = makeActions();
 const work = createWork({ keep, tabs, read: fromFile, text: () => toFile(S.doc), label: (t) => shelfLabel(t, count), onState: (s) => { paintKept(); if (s === 'behind') askWindows(); else if (s === 'quota' || s === 'blocked') tellLost(s); } });
 // While something is being sized or edited, the canvas shows S.preview: the same ops the drag will make, applied to a copy once a frame, so
@@ -91,9 +92,10 @@ function blip(f = 660, d = 0.05) { if (!S.sound) return; try { audio = audio || 
 
 // ───────── words: a line at the bottom for what happened, a question in the middle when something has to be decided
 let noteTimer = 0;
-/** Says what happened. It goes by itself, except a fault (bad) or a list of what was left out (stay), which wait to be read. act: [words, what to do]. */
+/** Says what happened. It goes by itself, except a fault (bad) or a list of what was left out (stay), which wait to be read. act: [words, what to do]; more: the rest, behind an i; up: at the top, where a hint for work on the page stands. */
 function note(text, o = {}) {
-  const { undo: back = o === true, bad = false, stay = bad, act: next = null } = o === true ? {} : o, n = $('#note'); n.textContent = ''; n.classList.toggle('bad', bad); n.append(el('span', '', text));
+  const { undo: back = o === true, bad = false, stay = bad, act: next = null, more = '', up = false } = o === true ? {} : o, n = $('#note'); n.textContent = ''; n.classList.toggle('bad', bad); n.classList.toggle('up', up); n.append(el('span', '', text));
+  if (more) { const b = el('button', 'tip', 'i', { type: 'button', 'aria-label': 'More about this' }); b.addEventListener('click', () => note(`${text} ${more}`, { ...o, more: '', stay: true })); n.append(b); }
   const link = (words, run) => { const b = el('button', 'link', words, { type: 'button' }); b.addEventListener('click', () => { hideNote(); run(); }); n.append(b); };
   if (back) link('Undo', undo); if (next) link(next[0], next[1]);
   if (stay) { const x = el('button', 'ib', icon('x', 's'), { type: 'button', 'aria-label': 'Close this note', title: 'Close' }); x.addEventListener('click', hideNote); n.append(x); }
@@ -134,7 +136,7 @@ function undo() {
 function redo() { if (S.drag || S.pen) return; const e = H.redo(S.doc); if (e) stepTo(e, 'Redone'); blip(700); }
 /** One step of the history, on the page it changed: nothing is taken back where it cannot be seen. */
 function stepTo(e, what) {
-  const was = S.doc; S.doc = e.doc; const on = pageChanged(was, S.doc, S.page); if (on) goPage(on); tidy(); work.changed(); note(`${what}${on && was.id === S.doc.id ? ` on ${real().name}` : ''}: ${e.label}`); paintChrome(); draw();
+  const was = S.doc; S.doc = e.doc; const on = pageChanged(was, S.doc, S.page); if (on) goPage(on); tidy(); work.changed(); note(`${what}${on && was.id === S.doc.id ? ` on ${real().name}` : ''}: ${e.label}`); paintChrome(); if (on) seePage(); draw();
 }
 /** After any change: drop what no longer exists from the selection, the scope and the guide card. */
 function tidy() {
@@ -381,7 +383,7 @@ function paintChrome() {
   paintScope();
   { const b = $('#lpick'); b.classList.toggle('on', S.several); b.setAttribute('aria-pressed', String(S.several)); b.hidden = real().nodes.length < 2 && !real().nodes.some((n) => n.children); }
   if (S.guide) paintGuide(); if (!$('#boxcard').hidden) paintBox(); if (!$('#dpop').hidden) paintDim(); $('#params').hidden = !S.params; $('#paramsb').classList.toggle('on', !!S.params); $('#paramsb').setAttribute('aria-pressed', String(!!S.params)); if (S.params) paintParams();
-  paintStart(); arrange(); paintRow();
+  if (!$('#files').hidden) paintWhat(); paintStart(); arrange(); paintRow();
 }
 /** The bar that says what goes on and how it ends: a path being drawn, several layers being picked, or a group or frame that was gone into. */
 function paintScope() {
@@ -560,6 +562,8 @@ function showKeys() {
 
 // ───────── pages
 const goPage = (id) => { if (S.pen && id !== S.page) finishAll(); S.page = id; S.several = false; S.back = null; S.sel.clear(); S.scope = null; S.solo = null; S.edit = null; S.anchor = null; closeGuide(); closeBoxCard(); closeDim(); };
+/** After going to another page: when nothing of it would be in sight, all of it is shown. */
+function seePage() { const b = boxesOf(page().nodes.filter((n) => !n.hidden)), v = visible(S.cam, S.view); if (!isEmpty(b) && (b.x0 > v.x1 || b.x1 < v.x0 || b.y0 > v.y1 || b.y1 < v.y0)) zoomFit(); }
 function addPage() { finishAll(); const r = change([{ op: 'add_page', after: S.page }]); if (r) { goPage(r.steps[0].op.id); paintChrome(); zoomFit(); } }
 function renamePage() { question({ title: 'Rename this page', input: { value: real().name, label: 'Page name' }, buttons: [{ label: 'Rename', main: true, run: (v) => (v.trim() ? void (v.trim() !== real().name && change([{ op: 'rename_page', id: S.page, name: v }])) : 'A page needs a name.') }, { label: 'Cancel', quiet: true }] }); }
 function deletePage() {
@@ -569,7 +573,7 @@ function deletePage() {
 }
 function pageMenu() {
   const b = $('#pageb').getBoundingClientRect(), { item, space, show } = openMenu('pmenu', (r) => [b.left + b.width / 2 - r.width / 2, b.top - r.height - 12]), c = ctx();
-  if (S.doc.pages.length > 1) for (const p of S.doc.pages) item(p.name, '', () => { goPage(p.id); viewChanged(); paintChrome(); }, { on: p.id === S.page });
+  if (S.doc.pages.length > 1) for (const p of S.doc.pages) item(p.name, '', () => { goPage(p.id); viewChanged(); paintChrome(); seePage(); }, { on: p.id === S.page });
   space(); for (const a of ACTIONS) if (a.group === 'Page' && a.when(c)) item(a.label, a.key, null, { danger: a.danger, data: { action: a.id } }); show();
 }
 
@@ -592,7 +596,7 @@ function pasteClip(c = lastClip()) {
   if (!c) return; const where = S.doc.id + S.page, times = c.put[where] === undefined ? 0 : c.put[where] + 1, d = pasteShift({ ...c, doc: S.doc.id, page: S.page }, { doc: S.doc.id, page: S.page, view: visible(S.cam, S.view), step: S.doc.grid.size, times }), b = boxesOf(c.nodes), mid = [(b.x0 + b.x1) / 2 + d.dx, (b.y0 + b.y1) / 2 + d.dy];
   const scope = S.scope && at(S.scope), into = scope && scope.node.type === 'frame' && !scope.locked ? S.scope : isEmpty(b) || c.nodes.some((n) => n.type === 'frame') ? undefined : parentAt(mid);
   const r = change([{ op: 'paste_nodes', page: S.page, parent: into, nodes: c.nodes, constraints: c.constraints, ...d }], { quiet: true }); if (!r) return;
-  c.put[where] = times; if (into !== S.scope) S.scope = null; S.sel = new Set(r.steps[0].op.nodes.map((n) => n.id)); note(r.log[0] + '.', true); paintChrome(); draw(); blip(900);
+  c.put[where] = times; if (into !== S.scope) S.scope = null; S.sel = new Set(r.steps[0].op.nodes.map((n) => n.id)); note(r.log[0] + '.', true); paintChrome(); if (c.doc !== S.doc.id || c.page !== S.page) bringToView([...S.sel]); draw(); blip(900);
 }
 
 // ───────── tools
@@ -618,7 +622,7 @@ function setGuideFromField() {
   const g = page().guides.find((q) => q.id === S.guide); if (!g) return;
   if (!touched($('#gp-pos'))) { blip(880); return; } const r = parseLength($('#gp-pos').value, unit());
   if (r.error) { $('#gp-err').textContent = r.error; $('#gp-err').hidden = false; $('#gp-pos').classList.add('bad'); return; }
-  $('#gp-err').hidden = true; $('#gp-pos').classList.remove('bad'); const said = readAs($('#gp-pos').value); if (r.mm !== g.pos && !change([{ op: 'move_guide', id: g.id, pos: r.mm }])) return; fill($('#gp-pos'), fmt(r.mm)); if (said) note(said, { stay: true, undo: true }); blip(880);
+  $('#gp-err').hidden = true; $('#gp-pos').classList.remove('bad'); const said = readAs($('#gp-pos').value, unit()); if (r.mm !== g.pos && !change([{ op: 'move_guide', id: g.id, pos: r.mm }])) return; fill($('#gp-pos'), fmt(r.mm)); if (said) note(said, { stay: true, undo: true }); blip(880);
 }
 
 // ───────── the position and size card, its style, and a frame's preset and layout grid. With several layers picked, or a group, the numbers
@@ -719,6 +723,13 @@ function runFillet() {
 }
 /** Change the style of what is picked, and remember it as how this person likes that kind of shape. */
 function restyle(ops) { const r = change(ops.map((o) => ({ page: S.page, ids: [...S.sel], ...o })), { quiet: true }); paintBox(true); if (!r) return false; const st = boxStyle(); if (st.all.length === 1) learnStyle(st.all[0]); blip(880); return true; }
+/** Take the fill or the stroke off, or put it on. What loses its fill gets a line when it has none; a line alone is not taken off, as nothing would be left to see. */
+function toggleStyle(k) {
+  const st = boxStyle(), n = (k === 'fill' ? st.all : st.inked)[0]; if (!n) return; const like = (q, what) => styleFor(q.type === 'frame' ? 'rect' : q.type)[what] || DEFAULT_STYLE[what === 'fill' ? 'rect' : 'path'][what];
+  if (!st[k + 's'].length) return restyle([{ op: 'set_style', [k]: like(n, k) }]); const only = st[k + 's'].filter((q) => q.type !== 'frame' && q.type !== 'text' && (k === 'fill' ? !q.stroke : !q.fill || (q.type === 'path' && !q.closed)));
+  if (k === 'stroke' && only.length) { note('Its line is all there is to see. Add a fill first, or hide the layer.'); return; }
+  return restyle([...(only.length ? [{ op: 'set_style', ids: only.map((q) => q.id), stroke: like(only[0], 'stroke') }] : []), { op: 'set_style', [k]: null }]);
+}
 function styleField(which) {
   const ns = selNodes(), v = (q) => $(q).value.trim(), part = (o) => restyle([{ op: 'set_style', part: true, ...o }]); if (!ns.length) return;
   if (which === 'fillhex' || which === 'strokehex') { const q = `#bx-${which}`, t = v(q), c = readColour(/^([0-9a-f]{3}|[0-9a-f]{6})$/i.test(t) ? '#' + t : t); return c ? part({ [which.slice(0, -3)]: { color: c.color } }) : refuse(q, 'Type a colour such as #CFE3D9 or teal.'); }
@@ -751,7 +762,7 @@ function gridFields() {
  * could have meant thousands, how it was read is said.
  */
 function field(id, done, { leave = closeBoxCard, stay = false, always = false } = {}) {
-  const f = $(id), go = () => { const text = f.value; if ((!always && !touched(f)) || !done()) return; const said = readAs(text); if (said) note(said, { stay: true, undo: true }); }, pickOne = f.tagName === 'SELECT' || f.getAttribute('type') === 'color';
+  const f = $(id), go = () => { const text = f.value; if ((!always && !touched(f)) || !done()) return; const said = readAs(text, id === '#bx-tsize' ? 'pt' : unit()); if (said) note(said, { stay: true, undo: true }); }, pickOne = f.tagName === 'SELECT' || f.getAttribute('type') === 'color';
   if (!always) f.addEventListener('change', pickOne ? done : go);
   f.addEventListener('keydown', (e) => { if (e.key === 'Enter' && f.tagName !== 'SELECT') { e.preventDefault(); if (always || stay) { go(); f.select?.(); } else f.blur(); } if (e.key === 'Escape') { if (!pickOne) f.value = f.dataset.was ?? f.value; leave(); } });
 }
@@ -904,10 +915,10 @@ cv.addEventListener('pointermove', (e) => {
     d.box = { x0: Math.min(d.w0[0], w[0]), y0: Math.min(d.w0[1], w[1]), x1: Math.max(d.w0[0], w[0]), y1: Math.max(d.w0[1], w[1]) };
     S.sel = new Set([...d.add, ...marquee(page(), d.box, S.scope, boxAt).map((n) => n.id)]); $('#selrow').hidden = true; draw();
   } else if (d.kind === 'draw') {
-    let a = d.start, b = snapPt(w, e); if (e.shiftKey) { const s = Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); b = [a[0] + Math.sign(b[0] - a[0] || 1) * s, a[1] + Math.sign(b[1] - a[1] || 1) * s]; }
-    else b = b.map((v, i) => (Math.abs(v - a[i]) < 1e-9 && Math.abs(p[i] - d.at[i]) >= 2 ? a[i] + (p[i] - d.at[i]) / S.cam.z : v)); // thinner than the grid: as thin as it was drawn
+    const a = d.start; let b = snapPt(w, e).map((v, i) => (Math.abs(v - a[i]) < 1e-9 && Math.abs(p[i] - d.at[i]) >= 2 ? a[i] + (p[i] - d.at[i]) / S.cam.z : v)); // thinner than the grid: as thin as it was drawn
+    if (e.shiftKey) { const s = Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); b = b.map((v, i) => a[i] + Math.sign(v - a[i] || p[i] - d.at[i] || 1) * s); }
     d.box = { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) }; draw();
-  } else if (d.kind === 'line') { if (e.shiftKey) { S.snapLines = []; S.snapMark = null; } d.end = e.shiftKey ? angleSnap(d.start, w) : snapPt(w, e); draw(); }
+  } else if (d.kind === 'line') { if (e.shiftKey) { S.snapLines = []; S.snapMark = null; } d.end = e.shiftKey ? angleSnap(d.start, w) : snapPt(w, e); if (d.end[0] === d.start[0] && d.end[1] === d.start[1] && Math.hypot(p[0] - d.at[0], p[1] - d.at[1]) >= 4) d.end = w; draw(); } // shorter than the grid: as short as it was drawn
   else if (d.kind === 'pencil') { if (Math.hypot(p[0] - d.last[0], p[1] - d.last[1]) >= 1.5) { d.pts.push(w); d.last = p; draw(); } }
   else if (d.kind === 'pen') { const a = S.pen.anchors.at(-1); a.ox = w[0]; a.oy = w[1]; a.ix = 2 * a.x - w[0]; a.iy = 2 * a.y - w[1]; draw(); }
   else if (d.kind === 'anchor' || d.kind === 'handle') preview([{ op: 'set_path', page: S.page, id: S.edit, anchors: editAnchors(d, w, e), closed: find(real(), S.edit).node.closed }]);
@@ -948,6 +959,7 @@ function penDown(e, p, w, tol, start, tap) {
   if (a.length > 2 && near(a[0])) { tap(() => finishPen(true)); return; } if (a.length >= 2 && near(a.at(-1))) { tap(() => finishPen(false)); return; }
   const before = S.pen ? a.map((q) => ({ ...q })) : null; if (!S.pen) { S.pen = { anchors: a }; if (S.sel.size) { S.sel.clear(); closeBoxCard(); paintChrome(); } } // a new line: what was picked before is let go
   let q = snapPt(w, e); if (e.shiftKey && a.length) q = angleSnap([a.at(-1).x, a.at(-1).y], w);
+  const on = (z) => z && Math.abs(z.x - q[0]) < 1e-9 && Math.abs(z.y - q[1]) < 1e-9; if (on(a.at(-1))) { start({ kind: 'none' }); return; } if (a.length > 2 && on(a[0])) { tap(() => finishPen(true)); return; } // a side of no length is none; on the first point it is closed
   a.push({ x: q[0], y: q[1] }); start({ kind: 'pen', before }); $('#undo').disabled = false; paintStart(); paintScope(); draw();
 }
 /** Whatever is still being drawn or typed becomes part of the drawing, before it is saved, exported or left. What was picked stays picked. */
@@ -982,7 +994,7 @@ function removeAnchor() {
 function startEdit(id) {
   const n = find(page(), id)?.node; if (!n || canvasLocked(id)) return;
   if (n.type === 'text') { openText(id); return; }
-  if (n.type === 'path') { S.edit = id; S.anchor = null; S.sides = []; S.sel = new Set([id]); note(`Drag a point or a handle. Tap a side to hold it level or give it a size, two to make them square.${coarse() ? '' : ' Delete removes the picked point; Esc finishes.'}`); paintChrome(); draw(); }
+  if (n.type === 'path') { S.edit = id; S.anchor = null; S.sides = []; S.sel = new Set([id]); note('Tap a side to size it or hold it level.', { up: true, more: `Drag a point or a handle to move it. Tap two sides to make them square or alike.${coarse() ? '' : ' Delete removes the picked point; Esc finishes.'}` }); paintChrome(); draw(); }
 }
 // Text: typed straight onto the canvas in a box laid over it; it becomes a layer, or changes one, when you finish.
 function openText(id, where) {
@@ -1021,7 +1033,7 @@ function endPointer(e) {
   else if (d.kind === 'move') {
     if (d.moved && (d.dx || d.dy)) { const into = settle(d.ids, { dx: d.dx, dy: d.dy, pt: d.pt }); if (change([{ op: 'move_nodes', page: S.page, ids: d.ids, dx: d.dx, dy: d.dy }, ...into], { quiet: true })) { blip(into.length ? 980 : 820); if (into.length && S.scope) { S.scope = into[0].parent; paintChrome(); } } }
     else if (!d.moved) { if (S.several) toggleOne(d.node); else tapNode(d.node, d.at, e); }
-  } else if (d.kind === 'resize') { if (d.moved && d.box) { if (change(boxOps(d.start, d.box), { quiet: true, help: dimHelp(selNodes()[0]) })) blip(820); } else if (S.several && !d.moved) { const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e) / 2, labels, box: boxAt }); if (n) toggleOne(n.id); } }
+  } else if (d.kind === 'resize') { if (d.moved && d.box) { if (change(boxOps(d.start, d.box), { quiet: true, help: dimHelp(selNodes()[0]) })) blip(820); } else if (S.several && !d.moved) { const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e) / 2, labels, box: boxAt }); if (n) toggleOne(n.id); } else if (!d.moved && S.sel.size === 1) tapNode([...S.sel][0], d.at, e); } // a handle that was not dragged: a tap on the layer
   else if (d.kind === 'sizelabel') { if (!d.moved) openBox('w'); }
   else if (d.kind === 'dimlabel') { if (d.moved && d.to) change([{ op: 'set_constraint', page: S.page, id: d.id, ...d.to }], { quiet: true }); else { const r = cv.getBoundingClientRect(); openDim(d.id, [d.at[0] + r.left, d.at[1] + r.top]); } }
   else if (d.kind === 'marquee') { if (!d.moved && !e.shiftKey && !S.several) { if (!S.sel.size && S.scope) S.scope = null; S.sel.clear(); closeBoxCard(); } paintChrome(); }
@@ -1094,9 +1106,9 @@ document.addEventListener('click', (e) => {
   else if (a === 'leave' && S.several) pickSeveral(false);
   else if (a === 'leave') { S.scope = null; S.sel.clear(); paintChrome(); draw(); }
   else if (a === 'bx-close') closeBoxCard();
-  else if (a === 'bx-fill' || a === 'bx-stroke') { const k = a.slice(3), st = boxStyle(), n = (k === 'fill' ? st.all : st.inked)[0]; if (n) restyle([{ op: 'set_style', [k]: st[k + 's'].length ? null : styleFor(n.type === 'frame' ? 'rect' : n.type)[k] || DEFAULT_STYLE[k === 'fill' ? 'rect' : 'path'][k] }]); }
+  else if (a === 'bx-fill' || a === 'bx-stroke') { toggleStyle(a.slice(3)); }
   else if (a === 'bx-bold') styleField('bold');
-  else if (['bx-offset', 'bx-fillet', 'bx-turn'].includes(a)) { const [q, run] = { 'bx-offset': ['#bx-offby', runOffset], 'bx-fillet': ['#bx-filr', runFillet], 'bx-turn': ['#bx-turnby', runTurn] }[a], said = readAs($(q).value); if (run()) { blip(900); if (said) note(said, { stay: true, undo: true }); } }
+  else if (['bx-offset', 'bx-fillet', 'bx-turn'].includes(a)) { const [q, run] = { 'bx-offset': ['#bx-offby', runOffset], 'bx-fillet': ['#bx-filr', runFillet], 'bx-turn': ['#bx-turnby', runTurn] }[a], said = readAs($(q).value, unit()); if (run()) { blip(900); if (said) note(said, { stay: true, undo: true }); } }
   else if (a === 'keys-close') $('#keys').hidden = true;
   else if (a === 'files') toggleFiles();
   else if (a === 'params') toggleParams();
@@ -1121,7 +1133,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'f-install') installNow();
   else if (a === 'f-update') offline.applyUpdate();
 });
-$('#page').addEventListener('change', (e) => { goPage(e.target.value); e.target.blur(); viewChanged(); paintChrome(); });
+$('#page').addEventListener('change', (e) => { goPage(e.target.value); e.target.blur(); viewChanged(); paintChrome(); seePage(); });
 for (const id of ['#units', '#units2']) $(id).addEventListener('change', (e) => { if (change([{ op: 'set_units', units: e.target.value }])) store.set('unit', e.target.value); if (id === '#units') e.target.blur(); });
 for (const id of ['#gsize', '#gsize2']) field(id, () => { const r = parseLength($(id).value, unit()); if (r.error || !(r.mm > 0)) return refuse(id, r.error || 'The grid size has to be more than zero.'); const ok = change([{ op: 'set_grid', size: r.mm }]); fill($(id), formatLength(S.doc.grid.size, unit())); return !!ok; }, { leave: () => { if (id === '#gsize') $(id).blur(); } });
 field('#gevery', () => { const n = parseNumber($('#gevery').value); if (!Number.isInteger(n)) return refuse('#gevery', 'Type a whole number of cells.'); const ok = change([{ op: 'set_grid', every: n }]); fill($('#gevery'), String(S.doc.grid.every)); return !!ok; }, { leave: () => {} });
@@ -1132,10 +1144,10 @@ for (const id of ['#bx-gkind', '#bx-gcount', '#bx-ggutter', '#bx-gmargin', '#bx-
 for (const [id, w] of [['#bx-fill', 'fill'], ['#bx-fillop', 'opacity'], ['#bx-stroke', 'stroke'], ['#bx-sw', 'width'], ['#bx-dash', 'line'], ['#bx-fillhex', 'fillhex'], ['#bx-strokehex', 'strokehex'], ['#bx-rad', 'radius'], ['#bx-tsize', 'tsize'], ['#bx-font', 'font'], ['#bx-align', 'align']]) field(id, () => styleField(w));
 for (const [id, fn] of [['#bx-offby', runOffset], ['#bx-filr', runFillet], ['#bx-turnby', runTurn]]) field(id, () => { const ok = fn(); if (ok) blip(900); return ok; }, { always: true });
 for (const id of ['#bx-len', '#bx-ang']) field(id, () => { const ok = lineField(); if (ok) blip(880); return ok; });
-$('#xwhat').addEventListener('change', paintExports);
+$('#xwhat').addEventListener('change', () => { S.what = $('#xwhat').value; paintExports(); });
 field('#dp-val', () => setDimFromField(), { leave: closeDim, always: true }); $('#dp-val').addEventListener('keydown', (e) => e.stopPropagation());
 $('#pe-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') addParam(); if (e.key !== 'Escape') e.stopPropagation(); }); $('#pn-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#pe-new').focus(); if (e.key !== 'Escape') e.stopPropagation(); });
-$('#plist').addEventListener('change', (e) => { const f = e.target.closest('[data-param]'); if (!f) return; const v = f.value.trim(), q = (S.doc.params || []).find((x) => x.name === f.dataset.param); if (!q || v === q.expr) return; if (!change([{ op: 'set_param', name: q.name, expr: v }], { quiet: true })) { f.classList.add('bad'); } else blip(880); paintParams(); });
+$('#plist').addEventListener('change', (e) => { const f = e.target.closest('[data-param]'); if (!f) return; const v = f.value.trim(), q = (S.doc.params || []).find((x) => x.name === f.dataset.param); if (!q || v === q.expr) return; const said = readAs(v, exprUnits(S.doc)); if (!change([{ op: 'set_param', name: q.name, expr: v }], { quiet: true })) { f.classList.add('bad'); } else { blip(880); if (said) note(said, { stay: true, undo: true }); } paintParams(); });
 $('#plist').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-param]')) e.target.blur(); if (e.key !== 'Escape') e.stopPropagation(); });
 $('#askin').addEventListener('input', paintAsk);
 $('#askin').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); askNow(); } if (e.key === 'Escape') { e.preventDefault(); if (asking) asking.abort(); else toggleAsk(false); } e.stopPropagation(); });
@@ -1156,13 +1168,13 @@ document.addEventListener('keydown', (e) => {
   if (S.several && k === 'Escape' && !$('#cmenu') && $('#boxcard').hidden) { e.preventDefault(); pickSeveral(false); return; }
   if (k === 'Enter' && !mod && !e.altKey && placeByKey()) { e.preventDefault(); return; }
   if (S.edit && k === 'Escape' && !$('#cmenu')) { S.edit = null; S.anchor = null; paintChrome(); draw(); return; }
-  if (S.edit && S.anchor !== null && (k === 'Delete' || k === 'Backspace')) { e.preventDefault(); removeAnchor(); return; }
+  if (S.edit && !mod && !e.shiftKey && (k === 'Delete' || k === 'Backspace')) { e.preventDefault(); if (S.anchor === null) note('Pick a point to delete it. To delete the whole path, press Esc first.'); else removeAnchor(); return; }
   if (k === ' ') { e.preventDefault(); if (!e.repeat) { S.space = true; cv.style.cursor = 'grab'; } return; }
   if (mod && k.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
   if (mod && k.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
   if (k.startsWith('Arrow') && S.sel.size && !mod && !e.altKey) { // nudge: one step of the drawing unit, ten with Shift
     e.preventDefault(); const step = { mm: 1, cm: 1, in: 25.4 / 16, pt: UNITS.pt, px: UNITS.px }[unit()] * (e.shiftKey ? 10 : 1), dx = k === 'ArrowLeft' ? -step : k === 'ArrowRight' ? step : 0, dy = k === 'ArrowUp' ? -step : k === 'ArrowDown' ? step : 0, ids = topIds();
-    change([{ op: 'move_nodes', page: S.page, ids, dx, dy }, ...settle(ids, { dx, dy })], { quiet: true, merge: 'nudge:' + ids.join() }); return;
+    if (change([{ op: 'move_nodes', page: S.page, ids, dx, dy }, ...settle(ids, { dx, dy })], { quiet: true, merge: 'nudge:' + ids.join() })) { const b = selBox(); $('#said').textContent = `X ${fmt(b.x0)}, Y ${fmt(b.y0)}`; } return;
   }
   if ((k === 'Delete' || k === 'Backspace') && S.guide && !S.sel.size) { const g = page().guides.find((q) => q.id === S.guide); if (g && !g.locked) { change([{ op: 'remove_guide', id: g.id }]); closeGuide(); } else if (g) note('That guide is locked. Unlock it first.'); return; }
   if (k === 'Escape') { // the first Esc closes whatever is open on top; the next lets go of the selection, then leaves the group or frame
@@ -1280,8 +1292,13 @@ function dimOffsetAt(d, w) {
   return d.off0 + (w[0] - d.w0[0]) * nrm[0] + (w[1] - d.w0[1]) * nrm[1];
 }
 const dimSelected = () => (page().constraints || []).find((c) => c.id === S.dimSel);
+/** A place for a dimension's card beside the layers it holds and its own line, or null when there is no room there. */
+function cardBeside(id, pop) {
+  const k = (page().constraints || []).find((c) => c.id === id), b = k && boxesOf([...new Set(k.refs.map(nodeOfRef))].map(at).filter(Boolean).map((f) => f.node)); if (!b || isEmpty(b)) return null;
+  const q = sbox(b), r = cv.getBoundingClientRect(), h = dimHits.find((x) => x.id === id), l = h ? h.box : q; return aside({ left: Math.min(q.x0, l.x0) + r.left, top: Math.min(q.y0, l.y0) + r.top, right: Math.max(q.x1, l.x1) + r.left, bottom: Math.max(q.y1 + 30, l.y1) + r.top }, { w: pop.offsetWidth, h: pop.offsetHeight }, freeNow()); // 30: the size written under what is picked
+}
 function openDim(id, where) {
-  S.dimSel = id; const pop = $('#dpop'), p = where || [innerWidth / 2, innerHeight / 2]; openBeside(() => { pop.hidden = false; paintDim(); onlyCard('#dpop'); }); placeCard(pop, p[0] + 12, p[1] + 12);
+  S.dimSel = id; const pop = $('#dpop'), p = where || [innerWidth / 2, innerHeight / 2]; openBeside(() => { pop.hidden = false; paintDim(); onlyCard('#dpop'); }); const by = sheets() ? null : cardBeside(id, pop); placeCard(pop, by ? by.x : p[0] + 12, by ? by.y : p[1] + 12);
   if (keyed && !pop.contains(document.activeElement)) cameFrom['#dpop'] = document.activeElement; if (!$('#dp-vrow').hidden) enter($('#dp-val')); draw();
 }
 function paintDim(all = false) {
@@ -1296,7 +1313,7 @@ const exprLine = () => `Parameters are in ${UNIT_NAMES[exprUnits(S.doc)].toLower
 function closeDim() { depart('#dpop'); $('#dpop').hidden = true; S.dimSel = null; arrange(); draw(); }
 function setDimFromField() {
   const k = dimSelected(), f = $('#dp-val'); if (!k) return; const v = f.value.trim(); if (!v) return;
-  if (!touched(f)) return; if (!change([{ op: 'set_constraint', page: S.page, id: k.id, expr: v }], { quiet: true })) { f.classList.add('bad'); return; } const said = readAs(v); blip(880); paintDim(true); f.select(); if (said) note(said, { stay: true, undo: true });
+  if (!touched(f)) return; if (!change([{ op: 'set_constraint', page: S.page, id: k.id, expr: v }], { quiet: true })) { f.classList.add('bad'); return; } const said = readAs(v, unit()); blip(880); paintDim(true); f.select(); if (said) note(said, { stay: true, undo: true });
 }
 // constraints for the picked layers: what fits, as add_constraint steps (null when nothing fits)
 const lineOf = (n) => { if (n.type !== 'path' || n.anchors.length !== 2) return null; const ks = Object.keys(geometryOf(n).lines); return ks.length === 1 ? ks[0] : null; };
@@ -1358,29 +1375,31 @@ function paintParams() {
 function addParam() {
   const n = $('#pn-new'), e = $('#pe-new'), name = n.value.trim(); if (!name) { n.focus(); return; } n.classList.remove('bad');
   if ((S.doc.params || []).some((q) => q.name === name)) { refuse('#pn-new', `There is a parameter called ${name} already. Change its value in the list, or pick another name.`); enter($(`#plist [data-param="${CSS.escape(name)}"]`)); return; }
-  if (change([{ op: 'set_param', name: n.value.trim(), expr: e.value.trim() }], { quiet: true })) { n.value = ''; e.value = ''; paintParams(); n.focus(); blip(880); }
+  const said = readAs(e.value, exprUnits(S.doc)); if (change([{ op: 'set_param', name: n.value.trim(), expr: e.value.trim() }], { quiet: true })) { n.value = ''; e.value = ''; paintParams(); n.focus(); blip(880); if (said) note(said, { stay: true, undo: true }); }
 }
 
 // ───────── ask: say what to change; the model's steps are checked like a person's and undo in one step
 const aiCfg = () => ({ provider: window.claude ? 'claude' : 'anthropic', key: '', model: '', base: '', ...store.get('ai', {}) });
-let asking = null, aiHistory = [];
+let asking = null, aiHistory = [], aiOf = null; // aiOf: the drawing the earlier requests were about; another drawing starts without them
+const ASK_LIMIT = 300; // seconds: a model on this computer can take minutes
 function toggleAsk(on = $('#ask').hidden) { $('#ask').hidden = !on; document.body.classList.toggle('asking', on); if (on) { paintAsk(); $('#askin').focus(); } else if ($('#ask').contains(document.activeElement)) document.activeElement.blur(); paintChrome(); blip(740); }
 function paintAsk() { const c = aiCfg(), b = $('#asksend'), no = !$('#askin').value.trim(); b.disabled = no; b.classList.toggle('ready', !no); b.title = `Ask ${c.provider === 'claude' ? 'Claude' : (PROVIDERS[c.provider] || {}).label || 'your model'} (Enter)`; b.hidden = !!asking; $('#askstop').hidden = !asking; $('#askin').readOnly = !!asking; }
 async function askNow() {
   const text = $('#askin').value.trim(); if (!text || asking) return; const cfg = aiCfg(); cfg.model = cfg.model || (PROVIDERS[cfg.provider] || {}).model || '';
   if (noModel(cfg)) { toggleFiles(false); settings(true); enter($('#ai-key')); note('Pick a model and add your key in Settings first. The key stays in this browser.'); return; }
-  const ctrl = new AbortController(), on = S.page; asking = ctrl; paintAsk(); $('#askst').textContent = 'Working on it…'; // `on`: the page that was asked about, wherever the person is when the answer comes
+  if (aiOf !== S.doc.id) { aiHistory = []; aiOf = S.doc.id; }
+  const ctrl = new AbortController(), on = S.page; let late = false; const limit = setTimeout(() => { late = true; ctrl.abort(); }, ASK_LIMIT * 1000); asking = ctrl; paintAsk(); $('#askst').textContent = 'Working on it…'; // `on`: the page that was asked about, wherever the person is when the answer comes
   const actor = { kind: 'model', name: cfg.provider, request: text };
   try {
     const out = await askModel({ cfg, prompt: text, doc: S.doc, page: on, sel: [...S.sel], history: aiHistory, call: callModel, signal: ctrl.signal, apply: (ops) => { if (!S.doc.pages.some((p) => p.id === on)) throw Object.assign(new Error('page gone'), { plain: 'The page you asked about is not in this drawing any more.', over: true }); return applyPlan(S.doc, ops, { page: on, actor }); } });
     if (out.result) {
       H.record(S.doc, `Asked: ${text.slice(0, 60)}`, { size: costOf(S.doc, out.result.doc) }); S.doc = out.result.doc; if (S.page !== on) goPage(on); tidy(); work.changed();
-      const made = out.result.steps.map((st) => st.op.id).filter((id) => id && at(id)); if (made.length) S.sel = new Set(made);
+      const made = out.result.steps.map((st) => st.op.id).filter((id) => id && at(id)); if (made.length) { S.sel = new Set(made); bringToView(made); }
     }
-    aiHistory = [...aiHistory, { role: 'user', content: text }, { role: 'assistant', content: out.text }].slice(-8);
+    if (aiOf === S.doc.id) aiHistory = [...aiHistory, { role: 'user', content: text }, { role: 'assistant', content: out.text }].slice(-8);
     note(out.plan.explanation || (out.result ? 'Done.' : 'Nothing was changed.'), !!out.result); $('#askin').value = ''; blip(900);
-  } catch (e) { if (ctrl.signal.aborted) note('Stopped. Nothing was changed.'); else fault(`Nothing was changed. ${(e && e.plain) || explainModelError(cfg, e)}`); }
-  finally { asking = null; $('#askst').textContent = ''; paintAsk(); paintChrome(); draw(); }
+  } catch (e) { if (late) fault(`Nothing was changed. ${explainModelError(cfg, e, true, ASK_LIMIT)}`); else if (ctrl.signal.aborted) note('Stopped. Nothing was changed.'); else fault(`Nothing was changed. ${(e && e.plain) || explainModelError(cfg, e)}`); }
+  finally { clearTimeout(limit); asking = null; $('#askst').textContent = ''; paintAsk(); paintChrome(); draw(); }
 }
 function paintAI() {
   const c = aiCfg(), p = $('#ai-prov');
@@ -1405,15 +1424,19 @@ let tapWaiting = null;
 function toggleFiles(on = $('#files').hidden, exporting = false) {
   if (on && !$('#files').hidden && !exporting) on = false; const open = !$('#files').hidden;
   if (!on) { if (open) depart('#files'); $('#files').hidden = true; $('#fsave').hidden = true; tapWaiting = null; $('#pn').setAttribute('aria-expanded', 'false'); arrange(); if (open) viewBack(); return; }
-  const w = $('#xwhat'), several = S.doc.pages.length > 1, all = [...w.options].find((o) => o.value === 'all'); if (several && !all) w.append(new Option('All pages, as one PDF', 'all')); if (!several && all) all.remove();
-  w.options[0].disabled = !S.sel.size; w.value = S.sel.size ? 'sel' : 'page'; paintExports(); paintRecent(); paintApp();
+  paintWhat(); paintRecent(); paintApp();
   if (open) { onlyCard('#files'); paintChrome(); } else { openBeside(() => { $('#files').hidden = false; onlyCard('#files'); paintChrome(); }); arrive('#files'); } blip(740); if (exporting) enter($('#xwhat'));
+}
+/** What an export holds: the page, unless the person chose otherwise for this drawing. What has just been drawn is picked too, so a selection alone says nothing. */
+function paintWhat() {
+  const w = $('#xwhat'), several = S.doc.pages.length > 1, all = [...w.options].find((o) => o.value === 'all'); if (several && !all) w.append(new Option('All pages, as one PDF', 'all')); if (!several && all) all.remove();
+  [...w.options].find((o) => o.value === 'sel').disabled = !S.sel.size; w.value = (S.what === 'sel' && S.sel.size) || (S.what === 'all' && several) ? S.what : 'page'; paintExports();
 }
 /** All pages at once go into a PDF: the other kinds of file hold one. */
 function paintExports() { const all = $('#xwhat').value === 'all'; for (const b of document.querySelectorAll('#files [data-act^=x-]')) if (b.dataset.act !== 'x-pdf') b.disabled = all; }
 /** Put a whole drawing in place of this one, as one step that Undo takes back. */
 function replaceDoc(doc, label, kept = false) {
-  closeText(); const had = hasWork(S.doc); S.pen = null; H.record(S.doc, label, { size: costOf(S.doc, doc) }); S.doc = doc; goPage(doc.pages[0].id); setTool('select'); S.started = false; tidy(); work.changed(); paintChrome(); zoomFit(); note(`${label}.${kept ? ' Your last drawing is in Recent drawings.' : ''}`, had); blip(880);
+  closeText(); const had = hasWork(S.doc); S.pen = null; H.record(S.doc, label, { size: costOf(S.doc, doc) }); S.doc = doc; goPage(doc.pages[0].id); setTool('select'); S.started = false; S.what = 'page'; tidy(); work.changed(); paintChrome(); zoomFit(); note(`${label}.${kept ? ' Your last drawing is in Recent drawings.' : ''}`, had); blip(880);
 }
 /** The drawing that was kept here is read after all, or another window's newer one is shown: nothing of it is a change to take back. */
 function showDoc(doc) { closeText(); dropDrag(); S.pen = null; H.clear(); S.doc = doc; if (!doc.pages.some((p) => p.id === S.page)) { goPage(doc.pages[0].id); zoomFit(); } tidy(); paintChrome(); draw(); }
@@ -1448,28 +1471,48 @@ async function openRecent(r) {
 let booted = null; const bootDone = new Promise((r) => { booted = r; });
 async function openFiles(files) {
   await bootDone; // a file handed over at launch waits for the saved drawing to load, or the drawing would replace it
+  const got = [], faults = [];
   for (const f of files) {
-    if (f.size > MAX_FILE) { fault(`"${f.name}" is larger than 30 MB, which is more than Draft can open on a phone.`); continue; }
-    let bytes; try { bytes = new Uint8Array(await f.arrayBuffer()); } catch (_) { fault(`"${f.name}" could not be read.`); continue; }
-    if (kindOfBytes(f.name, bytes) === 'fig') { note(`Reading ${f.name}…`); let r; try { r = await readFile(f.name, bytes); } catch (e) { fault(e); continue; } placeShapes(f.name, r); continue; }
-    await bringIn(f.name, readText(bytes));
+    if (f.size > MAX_FILE) { faults.push(`"${f.name}" is larger than 30 MB, which is more than Draft can open on a phone.`); continue; }
+    let bytes; try { bytes = new Uint8Array(await f.arrayBuffer()); } catch (_) { faults.push(`"${f.name}" could not be read.`); continue; }
+    try { if (kindOfBytes(f.name, bytes) === 'fig') { note(`Reading ${f.name}…`); got.push({ name: f.name, r: await readFile(f.name, bytes) }); continue; } const text = readText(bytes), r = readAny(f.name, text); if (r.kind === 'drawing') await openDrawing(f.name, r.doc); else got.push({ name: f.name, r, text }); } catch (e) { faults.push(e.message); }
   }
+  if (got.length) placeShapes(got, faults); else if (faults.length) fault(faults.join(' '));
 }
-/** A drawing takes this one's place; the shapes of an SVG or DXF come in as one group in the middle of the view, picked. */
+/** A drawing takes this one's place; the shapes of an SVG or DXF come in as one group, picked. */
 async function bringIn(name, text) {
-  let r; try { r = readAny(name, text); } catch (e) { fault(e); return; }
-  if (r.kind !== 'drawing') { placeShapes(name, r, text); return; }
-  const p = await park(`"${name}"`); if (p.ok) { toggleFiles(false); replaceDoc(r.doc, `Opened ${name}`, p.kept); lastOf(r.doc.id, null); }
+  let r; try { r = readAny(name, text); } catch (e) { fault(e); return; } if (r.kind === 'drawing') await openDrawing(name, r.doc); else placeShapes([{ name, r, text, pasted: true }]);
 }
-/** A file that does not say how large it is, read the other way: { said(width), label, how }, or null. */
-const otherWay = (r, { ppi = 96 } = {}) => { const o = ppi === 96 ? 72 : 96, inch = r.unitless === 'in'; return r.sizeless ? { said: (w) => `The file gives no size. At ${ppi} units to the inch it is ${w} wide.`, label: `Use ${o} to the inch`, how: { ppi: o } } : r.unitless ? { said: (w) => `It is ${w} wide.`, label: `Read as ${inch ? 'millimetres' : 'inches'}`, how: { unit: inch ? 'mm' : 'in' } } : null; };
-/** `text` is the file, for reading it again another way, `how` the way it was read; `old` is the group it then takes the place of. */
-function placeShapes(name, r, text = null, { how = {}, old = null } = {}) {
-  const scope = S.scope && at(S.scope), parent = scope && scope.node.type === 'frame' ? scope.node.id : undefined;
-  const res = change([...(old ? [{ op: 'remove_nodes', page: S.page, ids: [old] }] : []), { op: 'import_nodes', page: S.page, parent, ...(r.layer ? { layer: r.layer } : {}), nodes: placeAt(fitWords(r.nodes, measureMm), toWorld(S.cam, [S.view.w / 2, S.view.h / 2])), name }], { quiet: true });
-  if (!res) return; const id = res.steps.at(-1).op.id, other = text && otherWay(r, how), b = other && boxOf(find(page(), id).node);
-  S.sel = new Set([id]); toggleFiles(false); paintChrome(); draw(); blip(880);
-  note(`${res.log.at(-1)}.${r.notes.length ? ` Left out or changed: ${r.notes.join(', ')}.` : ''}${b ? ` ${other.said(fmt(b.x1 - b.x0))}` : ''}`, { undo: true, stay: r.notes.length > 0 || !!b, ...(b ? { act: [other.label, () => placeShapes(name, readAny(name, text, other.how), text, { how: other.how, old: id })] } : {}) });
+async function openDrawing(name, doc) { const p = await park(`"${name}"`); if (p.ok) { toggleFiles(false); replaceDoc(doc, `Opened ${name}`, p.kept); lastOf(doc.id, null); } }
+/** A file that does not say how large it is, read the other way: { said(width), label, how, by }, or null. `by`: how much larger it is then. */
+const otherWay = (r, { ppi = 96 } = {}) => { const o = ppi === 96 ? 72 : 96, inch = r.unitless === 'in'; return r.sizeless ? { said: (w) => `The file gives no size. At ${ppi} units to the inch it is ${w} wide.`, label: `Use ${o} to the inch`, how: { ppi: o }, by: ppi / o } : r.unitless ? { said: (w) => `It is ${w} wide.`, label: `Read as ${inch ? 'millimetres' : 'inches'}`, how: { unit: inch ? 'mm' : 'in' }, by: inch ? 1 / 25.4 : 25.4 } : null; };
+const middle = () => { const f = freeNow(), c = cv.getBoundingClientRect(); return toWorld(S.cam, [(f.left + f.right) / 2 - c.left, (f.top + f.bottom) / 2 - c.top]); };
+/** Bring layers that have just come in into sight: all of them, closer or further, when they do not fit or are too small to make out (`small`), or always (`all`). */
+function bringToView(ids, { all = false, small = false } = {}) {
+  const b = boxesOf(ids.map(at).filter(Boolean).map((f) => f.node)); if (isEmpty(b)) return; const q = sbox(b), c = cv.getBoundingClientRect(), f = freeNow(), m = moveInto({ left: q.x0 + c.left, right: q.x1 + c.left, top: q.y0 + c.top, bottom: q.y1 + c.top }, f, 0);
+  if (all || !m || (small && Math.max(q.x1 - q.x0, q.y1 - q.y0) < Math.min(f.right - f.left, f.bottom - f.top) / 8)) S.cam = fitFree(b, 60); else if (m.dx || m.dy) S.cam = pan(S.cam, m.dx, m.dy); else return; viewChanged();
+}
+/** A file's name without its ending: what the group it becomes is called, and a drawing that had none. */
+const plainName = (name) => name.replace(/\.(svg|dxf|fig|txt)$/i, '') || name;
+/** list: [{ name, r, text }], put side by side in the middle of the view, each as a group, in one step. `text` is the file, for reading it again another way; `faults` are words about files that could not be read. */
+function placeShapes(list, faults = []) {
+  const scope = S.scope && at(S.scope), parent = scope && scope.node.type === 'frame' ? scope.node.id : undefined, was = boxesOf(page().nodes.filter((n) => !n.hidden)), first = !hasWork(S.doc) && S.doc.name === 'Untitled' && !list[0].pasted;
+  const parts = list.map(({ r }) => fitWords(r.nodes, measureMm)), wide = parts.map(inputsBox).map((b) => b.x1 - b.x0), gap = Math.max(S.doc.grid.size, Math.max(...wide) / 20), [mx, my] = middle(); let x = mx - (wide.reduce((a, b) => a + b, 0) + gap * (list.length - 1)) / 2;
+  const res = change([...(first ? [{ op: 'rename_drawing', name: plainName(list[0].name) }] : []), ...list.map(({ name, r }, i) => { const at = [x + wide[i] / 2, my]; x += wide[i] + gap; return { op: 'import_nodes', page: S.page, parent, ...(r.layer ? { layer: r.layer } : {}), nodes: placeAt(parts[i], at), name: plainName(name) }; })], { quiet: true });
+  if (!res) return; const ids = res.steps.filter((q) => q.op.op === 'import_nodes').map((q) => q.op.id); S.sel = new Set(ids); toggleFiles(false); paintChrome(); bringToView(ids, { all: isEmpty(was), small: true }); draw(); blip(880);
+  if (list.length === 1) { sayIn(res.log.at(-1), list[0], ids[0], {}, faults); return; }
+  const more = list.flatMap(({ name, r }) => [...(r.notes.length ? [`${name}: left out or changed: ${r.notes.join(', ')}.`] : []), ...(r.sizeless ? [`${name} gives no size, so it was read at 96 units to the inch.`] : r.unitless ? [`${name} names no unit, so it was read in ${r.unitless === 'in' ? 'inches' : 'millimetres'}.`] : [])]);
+  note([`${list.length} files brought in, side by side.`, ...faults, ...more].join(' '), { undo: true, bad: faults.length > 0, stay: faults.length + more.length > 0 });
+}
+/** What came in, and for a file that does not say how large it is, a way to read it the other way. Work done on it since is kept: then the group grows or shrinks as it is. */
+function sayIn(words, { name, r, text }, id, how, faults = []) {
+  const other = text && otherWay(r, how), n = find(page(), id).node, b = other && boxOf(n), as = other && JSON.stringify(n);
+  const again = () => {
+    const f = at(id); if (!f) { note(`${plainName(name)} is not one group on this page any more, so its size stays.`); return; } const box = boxOf(f.node), same = JSON.stringify(f.node) === as && (!f.parent || f.parent.type === 'frame'), next = same ? readAny(name, text, other.how) : null;
+    const done = change(same ? [{ op: 'remove_nodes', page: S.page, ids: [id] }, { op: 'import_nodes', page: S.page, parent: f.parent ? f.parent.id : undefined, ...(next.layer ? { layer: next.layer } : {}), nodes: placeAt(fitWords(next.nodes, measureMm), [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2]), name: f.node.name }] : [{ op: 'scale_nodes', page: S.page, ids: [id], by: other.by, ...(r.unitless ? { lines: false } : {}) }], { quiet: true });
+    if (!done) return; const now = same ? done.steps.at(-1).op.id : id; S.sel = new Set([now]); paintChrome(); bringToView([now], { small: true }); draw(); blip(880); sayIn(`${done.log.at(-1)}`, { name, r: next || { ...r, ...(r.unitless ? { unitless: other.how.unit } : {}) }, text }, now, other.how);
+  };
+  note([`${words}.`, ...(r.notes.length ? [`Left out or changed: ${r.notes.join(', ')}.`] : []), ...(b ? [other.said(fmt(b.x1 - b.x0))] : []), ...faults].join(' '), { undo: true, bad: faults.length > 0, stay: faults.length + r.notes.length > 0 || !!b, ...(b ? { act: [other.label, again] } : {}) });
 }
 $('#fpick').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) openFiles(fs); });
 addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); $('#drop').hidden = false; } });
@@ -1481,17 +1524,17 @@ $('#fname').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#fnam
 const askTap = (name, go) => new Promise((resolve) => { $('#files').hidden = false; $('#fsave-t').textContent = `${name} is ready.`; $('#fsave').hidden = false; tapWaiting = async () => resolve(await go()); });
 // Inside a Claude page preview, files go out through the preview's own save prompt, which takes SVG, PDF, PNG and JSON only.
 const previewSaver = window.claude && typeof window.claude.use === 'function' ? Promise.resolve(window.claude.use('downloads')).catch(() => null) : Promise.resolve(null);
-async function saveInPreview(host, blob, name) {
+async function saveInPreview(host, blob, name, part = '') {
   const as = /\.(svg|pdf|png|json)$/i.test(name) ? name : /\.(alloy-draft|alloy-sketch)$/i.test(name) ? name + '.json' : null;
   if (!as) { note(`${name.split('.').pop().toUpperCase()} files cannot be saved from this preview. Open Draft on its own to save them.`); return false; }
-  try { await host.save({ filename: as, data: blob }); note(`Saved ${as}.`); blip(880); return true; }
+  try { await host.save({ filename: as, data: blob }); note(`Saved ${as}${part}.`); blip(880); return true; }
   catch (e) { if (e && e.code === 'declined') return false; fault(`${as} could not be saved here. ${(e && e.message) || ''}`); return false; }
 }
-async function save(blob, name, notes = []) {
-  const host = await Promise.race([previewSaver, new Promise((r) => setTimeout(() => r(null), 30))]); if (host) return saveInPreview(host, blob, name);
+async function save(blob, name, notes = [], part = '') {
+  const host = await Promise.race([previewSaver, new Promise((r) => setTimeout(() => r(null), 30))]); if (host) return saveInPreview(host, blob, name, part);
   try {
     const r = await saveFile(blob, name, { askTap }); if (r === 'cancelled') return false;
-    note(`${r === 'shared' ? 'Shared' : 'Saved'} ${name}.${notes.length ? ' ' + notes.join('. ') + '.' : ''}${r === 'saved' && inFrame ? ' If nothing downloads, this page sits inside another that blocks downloads: use Copy SVG, or open Draft on its own.' : ''}`, { stay: notes.length > 0 }); blip(880); return true;
+    note(`${r === 'shared' ? 'Shared' : 'Saved'} ${name}${part}.${notes.length ? ' ' + notes.join('. ') + '.' : ''}${r === 'saved' && inFrame ? ' If nothing downloads, this page sits inside another that blocks downloads: use Copy SVG, or open Draft on its own.' : ''}`, { stay: notes.length > 0 }); blip(880); return true;
   } catch (e) { fault(`${name} could not be saved. ${e.message || ''}`); return false; }
 }
 const saveText = (text, name) => save(new Blob([text], { type: 'application/json' }), fileName(name, '', 'alloy-draft'));
@@ -1499,20 +1542,21 @@ async function saveCopy() { finishAll(); const text = toFile(S.doc), ok = await 
 /** Ctrl+S: the drawing is kept as it changes, so this saves what is left and says where it is. */
 async function saveHere() { finishAll(); await work.flush(); if (work.state) tellLost(work.state); else { note('Saved on this device.', { act: ['Save a copy', saveCopy] }); blip(880); } }
 function exportPick() {
-  const set = exportSet(page().nodes, $('#files').hidden ? (S.sel.size ? selNodes() : null) : $('#xwhat').value === 'sel' ? selNodes() : null);
+  const set = exportSet(page().nodes, $('#xwhat').value === 'sel' ? selNodes() : null);
   if (!set) note('There is nothing to export here: draw something first, or show the hidden layers.'); return set;
 }
 async function exportNow(kind) {
-  finishAll(); const whole = !$('#files').hidden && $('#xwhat').value === 'all', dims = (set, p) => (set && S.dims && kind !== 'forge' ? withDimensions(set, p, unit()) : set);
+  finishAll(); const whole = $('#xwhat').value === 'all', sent = [], dims = (set, p) => { if (set) sent.push(set); return set && S.dims && kind !== 'forge' ? withDimensions(set, p, unit()) : set; };
   const set = whole ? null : dims(exportPick(), page()), sheets = whole ? S.doc.pages.map((p) => dims(exportSet(p.nodes, null), p)).filter(Boolean) : set ? [set] : []; if (!set && !whole) return; if (!sheets.length) { note('There is nothing to export here: draw something first, or show the hidden layers.'); return; }
   const name = (ext) => fileName(S.doc.name, whole ? 'page' : partName(S.doc, real(), set.what), ext), words = [], cut = sheets.map((q) => q.cutOff).filter(Boolean);
+  const from = whole ? S.doc.pages.reduce((n, p) => n + count(p.nodes), 0) : count(page().nodes), went = sent.reduce((n, q) => n + countShown(q.nodes), 0), part = went < from ? `: ${went} of ${from} layers` : '';
   try {
-    if (kind === 'svg') await save(new Blob([toSVG(set.nodes, { box: set.box, title: S.doc.name })], { type: 'image/svg+xml' }), name('svg'), cut);
-    else if (kind === 'forge') { const out = toForgeSketch(set.nodes, { box: set.box, name: S.doc.name }), notes = out.notes.map((n) => `Left out or changed: ${n}`); delete out.notes; await save(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }), name('alloy-sketch'), [...notes, 'Open it in Forge to add the sketches to your project']); }
-    else if (kind === 'dxf') { const dxf = toDXF(set.nodes, { name: S.doc.name, notes: words }); await save(new Blob([dxf], { type: 'application/dxf' }), name('dxf'), words); }
-    else if (kind === 'pdf') { const { bytes, notes } = toPDFPages(sheets, { title: S.doc.name }); await save(new Blob([bytes], { type: 'application/pdf' }), name('pdf'), [...cut, ...notes]); }
-    else if (kind === 'png') { const r = await pngOf(set, Number($('#xdpi').value) || 300); await save(r.blob, name('png'), r.dpi < Number($('#xdpi').value) ? [...cut, `It is ${r.dpi} dpi: larger would be more than a browser can draw`] : cut); }
-    else if (kind === 'copy') { const svg = toSVG(set.nodes, { box: set.box, title: S.doc.name }); try { await navigator.clipboard.writeText(svg); note(['SVG copied. Paste it into Figma, Illustrator or a web page', ...cut].join('. ') + '.', { stay: cut.length > 0 }); blip(880); } catch (_) { note('This browser did not allow copying here.'); } }
+    if (kind === 'svg') await save(new Blob([toSVG(set.nodes, { box: set.box, title: S.doc.name })], { type: 'image/svg+xml' }), name('svg'), cut, part);
+    else if (kind === 'forge') { const out = toForgeSketch(set.nodes, { box: set.box, name: S.doc.name }), notes = out.notes.map((n) => `Left out or changed: ${n}`); delete out.notes; await save(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }), name('alloy-sketch'), [...notes, 'Open it in Forge to add the sketches to your project'], part); }
+    else if (kind === 'dxf') { const dxf = toDXF(set.nodes, { name: S.doc.name, notes: words }); await save(new Blob([dxf], { type: 'application/dxf' }), name('dxf'), words, part); }
+    else if (kind === 'pdf') { const { bytes, notes } = toPDFPages(sheets, { title: S.doc.name }); await save(new Blob([bytes], { type: 'application/pdf' }), name('pdf'), [...cut, ...notes], part); }
+    else if (kind === 'png') { const r = await pngOf(set, Number($('#xdpi').value) || 300); await save(r.blob, name('png'), r.dpi < Number($('#xdpi').value) ? [...cut, `It is ${r.dpi} dpi: larger would be more than a browser can draw`] : cut, part); }
+    else if (kind === 'copy') { const svg = toSVG(set.nodes, { box: set.box, title: S.doc.name }); try { await navigator.clipboard.writeText(svg); note([`SVG copied${part}. Paste it into Figma, Illustrator or a web page`, ...cut].join('. ') + '.', { stay: cut.length > 0 }); blip(880); } catch (_) { note('This browser did not allow copying here.'); } }
   } catch (e) { fault(e); }
 }
 /** A PNG drawn from the SVG export, so the picture matches the SVG exactly. Frames give it a ground; anything else is clear. */
@@ -1546,7 +1590,7 @@ addEventListener('load', () => setTimeout(() => offline.start(), 600));
 async function readAgain(asked = false) {
   if (S.reading) return; S.reading = true; if (asked) note('Reading your saved drawing…'); let r;
   try { r = await work.again({ mine: () => { finishAll(); const t = toFile(S.doc); return hasWork(S.doc) && t !== S.copied ? t : null; } }); } finally { S.reading = false; }
-  if (r.doc) { showDoc(r.doc); zoomFit(); note(`Your saved drawing is open.${r.put ? ' What you drew meanwhile is in Recent drawings.' : ''}`, { stay: !!r.put }); }
+  if (r.doc) { showDoc(r.doc); zoomFit(); note(`Your saved drawing is open.${r.put ? ' What you drew meanwhile is in Recent drawings.' : ''}`, { stay: !!r.put }); takeUpOpen(true); }
   else if (r.why === 'room') note('Your saved drawing can be read again, but this device has no room to put away what you drew meanwhile. Save a copy, then try again.', { bad: true, act: ['Save a copy', saveCopy] });
   else if (r.why === 'damaged') note(`Your saved drawing could not be opened. ${r.put ? 'It is in Recent drawings, just as it was.' : r.words}`, { bad: true });
   else if (r.why === 'unread') { if (!$('#dlg').open) question({ title: 'Your saved drawing could not be read', text: 'It may still be on this device. Until it is read, nothing you draw here is saved over it. Closing other windows of Draft, or this browser, often helps.', buttons: [{ label: 'Later', quiet: true }, { label: 'Save a copy', quiet: true, run: async () => ((await saveCopy()) ? undefined : 'It was not saved.') }, { label: 'Try again', main: true, run: () => { setTimeout(() => readAgain(true), 0); } }] }); }
@@ -1568,8 +1612,25 @@ askWindows.ask = () => question({
   ],
 });
 tabs.watch(window, () => { if (!S.loading && work.behind()) askWindows(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) work.flush(); else if (!S.loading && work.behind()) askWindows(); });
-addEventListener('pagehide', () => { finishAll(); work.flush(); });
+// A path or words not finished yet are no layer, so they are kept beside the drawing when the page is hidden: a phone can drop a hidden page without another word.
+let putBy = false; // this window has put something by
+function putOpenBy() {
+  const t = S.textAt && $('#ted').value.trim() ? S.textAt : null, open = S.pen && S.pen.anchors.length > 1 ? { pen: S.pen.anchors } : t ? { text: $('#ted').value, id: t.id, x: t.n.x, y: t.n.y } : null;
+  if (open) { store.set('open', { ...open, doc: S.doc.id, page: S.page }); putBy = true; }
+}
+const dropPutBy = () => { if (putBy) { store.set('open', null); putBy = false; } };
+/** Take up the path or the words that were open when the page went away, unless they made it into the drawing after all. `kept`: whether the drawing itself was read, and so has to be the same one. */
+function takeUpOpen(kept) {
+  const o = store.get('open', null); if (!o) return; store.set('open', null); if (kept && o.doc !== S.doc.id) return; if (S.doc.pages.some((p) => p.id === o.page) && o.page !== S.page) { goPage(o.page); zoomFit(); } const there = [...walk(page().nodes)].map(({ node }) => node), ok = (v) => Number.isFinite(v) && Math.abs(v) <= LIMIT;
+  if (Array.isArray(o.pen) && o.pen.length > 1 && o.pen.every((a) => a && ok(a.x) && ok(a.y) && Object.values(a).every(ok))) {
+    if (there.some((n) => n.type === 'path' && n.anchors.length === o.pen.length && n.anchors.every((a, i) => Math.hypot(a.x - o.pen[i].x, a.y - o.pen[i].y) < 1e-6))) return;
+    setTool('pen'); S.pen = { anchors: o.pen }; paintChrome(); draw(); note('The path you were drawing is still here. Go on with it, or tap Done.'); return;
+  }
+  if (typeof o.text !== 'string' || !ok(o.x) || !ok(o.y) || (o.id ? !at(o.id) || at(o.id).node.text === o.text : there.some((q) => q.type === 'text' && q.text === o.text.replace(/\s+$/, '') && q.x === o.x && q.y === o.y))) return;
+  openText(o.id, [o.x, o.y]); $('#ted').value = o.text; closeText(); note('The words you were typing are kept.', true);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) { putOpenBy(); work.flush(); return; } dropPutBy(); if (!S.loading && work.behind()) askWindows(); });
+addEventListener('pagehide', async () => { putOpenBy(); finishAll(); if (await work.flush()) dropPutBy(); });
 
 // ───────── start
 async function boot() {
@@ -1579,6 +1640,7 @@ async function boot() {
   if (got.doc) S.doc = got.doc; const v = store.get('view', null); S.params = store.get('params', false) && !compact(); if (compact()) S.layers = false; S.loading = false;
   S.page = v && S.doc.pages.some((p) => p.id === v.page) ? v.page : S.doc.pages[0].id;
   paintChrome(); if (got.doc && v && v.cam && [v.cam.x, v.cam.y, v.cam.z].every(Number.isFinite) && v.cam.z > 0) S.cam = v.cam; else zoomFit(); draw();
+  if (got.why !== 'unread') takeUpOpen(!!got.doc);
   if (got.why === 'damaged') { S.oldText = got.text; note(`The drawing kept here could not be opened, so this is a new one. ${got.words} ${got.put ? 'The old one is in Recent drawings, just as it was.' : ''}`, { bad: true, act: ['Save it as a file', () => saveText(got.text, 'Old drawing')] }); }
   if (got.why === 'unread') { tellLost('unread'); readAgain(); }
   window.__draft = { S, H, work, keep, change, undo, redo, zoomFit, runAction, setTool, toFile: () => toFile(S.doc), page, ready: true };

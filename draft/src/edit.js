@@ -13,7 +13,7 @@ const r6 = (v) => Math.round(v * 1e6) / 1e6, len = (a) => Math.hypot(a[0], a[1])
  * nothing. A circle or a rectangle is better offset as itself with its size changed; the offset step does that.
  */
 export function offsetClosed(n, d) {
-  if (!d) return []; const r = grow(n, d); if (!r) throw new Error('This outline crosses itself too often to offset. Take it apart into simpler shapes first.'); return r.map((e) => anchorsOf(e, true));
+  if (!d) return []; const r = grow(n, d); if (!r) throw new Error('This outline could not be offset by that much. Try a slightly larger or smaller distance.'); return r.map((e) => anchorsOf(e, true));
 }
 
 /**

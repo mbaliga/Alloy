@@ -6,7 +6,7 @@
 import { defineOps, applyOps, newId, stringify, readFile, OpError } from '../../packages/doc/src/index.js';
 import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
 import { TYPES as CON_TYPES, DIM_TYPES, pageGeometry, geometryOf, kindOfRef, refsProblem, measure, signOf, solvePage, constraintWords, nodeOfRef, followRefs, afterTurn, raysOf, aimRays, settledBy } from './constraints.js';
-import { isUnit, formatLength, UNIT_NAMES, UNITS, parseLength, parseNumber } from './units.js';
+import { isUnit, formatLength, UNIT_NAMES, UNITS, parseLength, parseNumber, asMeant } from './units.js';
 import { inUnits, markLengths } from './exprs.js';
 import { find, walk, indexOf, isLocked, boxOf, boxesOf, isEmpty, inside, overlaps } from './scene.js';
 import { PRESET } from './presets.js';
@@ -34,7 +34,7 @@ export function newDoc({ name = 'Untitled', units = 'mm' } = {}) {
 
 const pageOf = (doc, id) => { const p = doc.pages.find((q) => q.id === id); if (!p) throw new Error('That page is not in this drawing.'); return p; };
 const guideOf = (doc, id) => { for (const p of doc.pages) { const g = p.guides.find((q) => q.id === id); if (g) return { page: p, guide: g }; } throw new Error('That guide is not in this drawing.'); };
-const finite = (v, what) => { if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`${what} has to be a number.`); if (Math.abs(v) > LIMIT) throw new Error(`${what} is more than a kilometre from the origin.`); return v; };
+const finite = (v, what) => { if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`${what} has to be a number.`); if (Math.abs(v) > LIMIT) throw new Error(`${what} is too large${/angle$/.test(what) ? '' : ': 1 km at most'}.`); return v; };
 const axisOk = (a) => { if (a !== 'x' && a !== 'y') throw new Error('A guide runs down (x) or across (y).'); return a; };
 const where = (doc, g) => `${g.axis === 'x' ? 'x' : 'y'} = ${formatLength(g.pos, doc.units, { withUnit: true })}`;
 export const TAGS = ['red', 'orange', 'yellow', 'green', 'blue', 'violet', 'grey'];
@@ -133,11 +133,12 @@ export function scopeOf(doc, params = doc.params || []) { const u = exprUnits(do
  * A typed value or expression for a dimension: a length with or without a unit ("40", "1.5in", "10 + 2mm"), or an expression with
  * parameters ("width / 2", "width - 5mm"). A plain number is in the drawing's unit for a length and in degrees for an angle. Returns { value, expr? }.
  */
-function valueOf(doc, type, text, now) {
+function valueOf(doc, type, typed, now) {
+  const text = type === 'angle' ? typed : asMeant(typed, doc.units);
   if (type !== 'angle') { const r = parseLength(text, doc.units); if (!r.error) return { value: dimValue(type, r.mm, now), expr: null }; }
   else { const n = parseNumber(text); if (Number.isFinite(n)) return { value: dimValue(type, n, now), expr: null }; }
   const expr = type === 'angle' || exprUnits(doc) === doc.units ? text.trim() : markLengths(text.trim(), doc.units); // a bare length is in the unit the drawing shows, as everywhere else: it is kept with that unit beside it, because the parameters are in another
-  let v; try { v = scopeOf(doc).ev(expr); } catch (e) { throw new Error(stop(`"${text}": ${exprWords(e, text)}`)); }
+  let v; try { v = scopeOf(doc).ev(expr); } catch (e) { throw new Error(stop(`"${typed}": ${exprWords(e, typed)}`)); }
   return { value: dimValue(type, type === 'angle' ? v : v * UNITS[exprUnits(doc)], now), expr };
 }
 export { valueOf as dimensionValue };
@@ -182,7 +183,7 @@ function takes(n, k, op) {
 export const OPS = defineOps({
   set_param: {
     clean(op, doc) {
-      const name = String(op.name ?? '').trim(), expr = String(op.expr ?? '').trim().replace(/^(-?\d+),(\d+)$/, '$1.$2');
+      const name = String(op.name ?? '').trim(), expr = asMeant(op.expr, exprUnits(doc)).trim().replace(/^(-?\d+),(\d+)$/, '$1.$2');
       if (!/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(name)) throw new Error('A parameter name starts with a letter and has only letters, digits and _ (such as width or hole_d).');
       if (RESERVED.has(name.toLowerCase())) throw new Error(`"${name}" is a word the expressions use already. Pick another name.`);
       if (!expr) throw new Error(`Give ${name} a value, such as 40 or width / 2.`);
@@ -381,6 +382,25 @@ export const OPS = defineOps({
     apply(doc, op) { const p = pageOf(doc, op.page), all = indexOf(p); for (const b of op.boxes) fitInto(p, all.get(b.id).node, b); },
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.boxes.map((b) => b.id))} sized`,
     targets: (op, doc) => lockedIn(pageOf(doc, op.page), op.boxes.map((b) => b.id)),
+  },
+  scale_nodes: { // a file read in another unit: everything in the layers grows alike, sizes, letters, line widths (unless lines: false) and the numbers of their own dimensions
+    clean(op, doc) {
+      const p = pageOf(doc, op.page), ids = topOnly(p, idsOk(p, op.ids)), by = finite(op.by, 'A scale'); if (!(by > 0)) throw new Error('A scale has to be above zero.');
+      const about = middleOf(p, ids, op.about), b = boxesOf(ids.map((id) => find(p, id).node)); for (const [v, c] of [[b.x0, about[0]], [b.x1, about[0]], [b.y0, about[1]], [b.y1, about[1]]]) finite(c + (v - c) * by, 'That');
+      for (const n of ids.flatMap((id) => [...walk([find(p, id).node])].map(({ node }) => node))) if (n.type === 'text') sizeOk(n.size * by);
+      return { op: 'scale_nodes', page: op.page, ids, by, about, ...(op.lines === false ? { lines: false } : {}) };
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), { by, about: [cx, cy] } = op, nodes = op.ids.flatMap((id) => [...walk([find(p, id).node])].map(({ node }) => node)), ids = new Set(nodes.map((n) => n.id)), b = { x0: cx - 1, y0: cy - 1, x1: cx + 1, y1: cy + 1 }, nb = { x0: cx - by, y0: cy - by, x1: cx + by, y1: cy + by };
+      for (const n of nodes) {
+        if (isShape(n)) scaleShape(n, b, nb); else if (n.type === 'frame') { n.x = cx + (n.x - cx) * by; n.y = cy + (n.y - cy) * by; n.w *= by; n.h *= by; if (n.grids) n.grids = n.grids.map((g) => Object.fromEntries(Object.entries(g).map(([k, v]) => [k, ['size', 'gutter', 'margin'].includes(k) ? v * by : v]))); }
+        if (n.stroke && op.lines !== false) n.stroke = { ...n.stroke, width: n.stroke.width * by, ...(n.stroke.dash ? { dash: n.stroke.dash.map((v) => v * by) } : {}) };
+      }
+      for (const g of p.guides) if (g.frame && ids.has(g.frame)) { const c = g.axis === 'x' ? cx : cy; g.pos = c + (g.pos - c) * by; }
+      if (p.constraints) { const own = new Set(conWithin(p, ids).whole.map((c) => c.id)); p.constraints = p.constraints.map((c) => (own.has(c.id) ? { ...c, ...(c.value !== undefined && c.type !== 'angle' && !c.expr ? { value: c.value * by } : {}), ...(c.dim && c.dim.off !== undefined && c.type !== 'radius' ? { dim: { ...c.dim, off: c.dim.off * by } } : {}) } : c)); }
+    },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} scaled by ${Math.round(op.by * 1e4) / 1e4}`,
+    targets: (op, doc) => lockedIn(pageOf(doc, op.page), op.ids),
   },
   to_path: { // a rectangle or an ellipse as the path that draws the same line, so that its points can be moved and its outline cut
     clean(op, doc) { const p = pageOf(doc, op.page), ids = idsOk(p, op.ids); for (const id of ids) if (!['rect', 'ellipse'].includes(find(p, id).node.type)) throw new Error('Only a rectangle or an ellipse can be turned into a path.'); return { op: 'to_path', page: op.page, ids }; },
@@ -720,7 +740,7 @@ export const OPS = defineOps({
 
 /** Apply ops as `actor` ('person' from the UI). Returns { doc, steps, log } or throws an OpError with a plain message; `doc` is untouched. */
 // Ops that move layers hold them where the step put them while the rest of the drawing settles round them.
-const HOLDS = { move_nodes: (op) => op.ids, set_box: (op) => [op.id], set_boxes: (op) => op.boxes.map((b) => b.id), set_path: (op) => [op.id], set_text: (op) => [op.id], fillet: (op) => [op.id], turn_nodes: (op) => op.ids, mirror_nodes: (op) => op.ids };
+const HOLDS = { move_nodes: (op) => op.ids, set_box: (op) => [op.id], set_boxes: (op) => op.boxes.map((b) => b.id), set_path: (op) => [op.id], set_text: (op) => [op.id], fillet: (op) => [op.id], turn_nodes: (op) => op.ids, mirror_nodes: (op) => op.ids, scale_nodes: (op) => op.ids };
 const SIZES = { add_constraint: (op) => (op.value !== undefined ? op.id : null), set_constraint: (op) => (op.value !== undefined ? op.id : null) };
 /**
  * After the steps: every page with constraints is solved again. Expressions are read with the current parameters, what the steps moved

@@ -1,6 +1,6 @@
 // Units in expressions. A parameter keeps the unit it was written in, so inside an expression a length may carry its own ("width - 5mm"), and
 // a bare number that stands for a length can be told from one that only counts or scales ("width - 5" against "width / 2"). No DOM.
-import { UNITS, UNIT_WORDS, unitOf, isUnit } from './units.js';
+import { mmIn, UNIT_WORDS, unitOf, isUnit } from './units.js';
 
 const NUM = '\\d+\\.?\\d*(?:e[+-]?\\d+)?|\\.\\d+', WHOLE = `(\\d+)\\s+(\\d+)\\s*/\\s*(\\d+)(?![\\d.])(?:\\s*(${UNIT_WORDS}))?`, PART = `(${NUM})\\s*/\\s*(${NUM})\\s*(${UNIT_WORDS})`, PLAIN = `(${NUM})(?:\\s*(${UNIT_WORDS}))?`;
 const READ = new RegExp(`\\s*(?:${WHOLE}|${PART}|${PLAIN}|([A-Za-z_]\\w*)|([^]))`, 'iy'), AFTER_SLASH = new RegExp(`\\s*(?:${WHOLE}|()()()${PLAIN}|([A-Za-z_]\\w*)|([^]))`, 'iy');
@@ -15,7 +15,7 @@ function pieces(s) {
   } return out;
 }
 /** The expression with every number that carries a unit, and every whole number with a fraction, written as one number in `unit`. */
-export function inUnits(text, unit) { const s = String(text); let out = '', i = 0; for (const t of pieces(s)) if (t.unit || t.mixed) { out += `${s.slice(i, t.start)}(${t.unit ? (t.v * UNITS[t.unit]) / UNITS[unit] : t.v})`; i = t.end; } return out + s.slice(i); }
+export function inUnits(text, unit) { const s = String(text); let out = '', i = 0; for (const t of pieces(s)) if (t.unit || t.mixed) { out += `${s.slice(i, t.start)}(${t.unit ? (t.v * mmIn(t.unit)) / mmIn(unit) : t.v})`; i = t.end; } return out + s.slice(i); }
 
 const LENGTHS = new Set(['min', 'max', 'abs', 'round', 'floor', 'ceil', 'hypot']), NUMBERS = new Set(['pi', 'tau', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'pow', ...LENGTHS]);
 /**

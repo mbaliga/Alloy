@@ -188,15 +188,15 @@ const TESTS = {
     if (await p.isVisible('#layers')) await p.click('#layers [data-act=layers]');
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20"><rect width="40" height="20" rx="2" fill="#3366cc"/><circle cx="10" cy="10" r="5" fill="#fff"/><path d="M20 5h15v10H20z" fill="none" stroke="#000"/><image href="a.png" width="1" height="1"/></svg>';
     await p.setInputFiles('#fpick', { name: 'logo.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg) });
-    await count(p, 1); let n = await nodes(p); assert.deepEqual([n.length, n[0].type, n[0].name, n[0].children.map((q) => q.type)], [1, 'group', 'logo.svg', ['rect', 'ellipse', 'path']]);
-    assert.match(await p.textContent('#note'), /logo\.svg brought in: 3 shapes\. Left out or changed: 1 × pictures/); const r0 = n[0].children[0]; assert.deepEqual([r0.w, r0.h, r0.radius], [40, 20, 2], 'true size, in millimetres');
+    await count(p, 1); let n = await nodes(p); assert.deepEqual([n.length, n[0].type, n[0].name, n[0].children.map((q) => q.type)], [1, 'group', 'logo', ['rect', 'ellipse', 'path']]);
+    assert.equal(await p.textContent('#dname'), 'logo', 'a drawing without a name takes that of its first file'); assert.match(await p.textContent('#note'), /logo brought in: 3 shapes\. Left out or changed: 1 × pictures/); const r0 = n[0].children[0]; assert.deepEqual([r0.w, r0.h, r0.radius], [40, 20, 2], 'true size, in millimetres');
     const dxf = ['0', 'SECTION', '2', 'ENTITIES', '0', 'LINE', '8', '0', '10', '0', '20', '0', '11', '30', '21', '0', '0', 'CIRCLE', '8', '0', '10', '15', '20', '10', '40', '5', '0', 'ENDSEC', '0', 'EOF'].join('\n');
     await p.setInputFiles('#fpick', { name: 'plate.dxf', mimeType: 'application/dxf', buffer: Buffer.from(dxf) }); await count(p, 2); n = await nodes(p);
-    assert.deepEqual([n.length, n[1].name, n[1].children.map((q) => q.type)], [2, 'plate.dxf', ['path', 'ellipse']]);
+    assert.deepEqual([n.length, n[1].name, n[1].children.map((q) => q.type)], [2, 'plate', ['path', 'ellipse']]);
     await st(p, () => { const dt = new DataTransfer(); dt.setData('text/plain', '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>'); document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt })); });
     n = await nodes(p); assert.deepEqual([n.length, n[2].name], [3, 'Pasted SVG']);
     await p.click('#pn'); await p.waitForSelector('#files:not([hidden])'); await p.fill('#fname', 'Bracket'); await p.press('#fname', 'Enter'); assert.equal(await p.textContent('#dname'), 'Bracket');
-    await p.selectOption('#xwhat', 'page'); await shot('files');
+    assert.equal(await p.inputValue('#xwhat'), 'page', 'what has just come in is picked, and the whole page goes out all the same'); await shot('files');
     const got = {};
     for (const k of ['svg', 'dxf', 'pdf', 'png']) { const [d] = await Promise.all([p.waitForEvent('download'), p.click(`[data-act=x-${k}]`)]); got[k] = [d.suggestedFilename(), fs.readFileSync(await d.path())]; }
     assert.deepEqual(Object.values(got).map((g) => g[0]), ['Bracket.svg', 'Bracket.dxf', 'Bracket.pdf', 'Bracket.png']);

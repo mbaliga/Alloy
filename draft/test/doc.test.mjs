@@ -46,7 +46,7 @@ test('ops are all or nothing: one bad step leaves the drawing as it was', () => 
 test('bad values are refused in words: positions, units, grid sizes and pages', () => {
   const { d, pg } = fresh(), no = (ops, re) => { const r = tryAct(d, ops); assert.equal(r.ok, false, JSON.stringify(ops)); assert.match(r.error, re); };
   no([{ op: 'add_guide', page: pg, axis: 'x', pos: NaN }], /number/); no([{ op: 'add_guide', page: pg, axis: 'x', pos: '12' }], /number/);
-  no([{ op: 'add_guide', page: pg, axis: 'x', pos: 2e6 }], /kilometre/); no([{ op: 'add_guide', page: 'pg_nope', axis: 'x', pos: 1 }], /page is not/);
+  no([{ op: 'add_guide', page: pg, axis: 'x', pos: 2e6 }], /too large: 1 km at most/); no([{ op: 'add_guide', page: 'pg_nope', axis: 'x', pos: 1 }], /page is not/);
   no([{ op: 'set_units', units: 'yd' }], /not a unit/); no([{ op: 'set_grid', size: 0 }], /more than zero/); no([{ op: 'set_grid', size: -5 }], /more than zero/);
   no([{ op: 'set_grid', every: 0 }], /1 to 100/); no([{ op: 'set_grid' }], /Nothing to change/); no([{ op: 'set_grid', show: 'yes' }], /on or off/);
   no([{ op: 'remove_page', id: pg }], /at least one page/); no([{ op: 'move_guide', id: 'g_none', pos: 1 }], /not in this drawing/); no([{ op: 'paint', id: pg }], /./);

@@ -30,3 +30,8 @@ export function beside(sel, { w, h }, free, avoid = [], { up = 26, down = 34, ga
   const near = avoid.filter((b) => b.left < x + w && b.right > x), ys = [sel.top - up - h, ...near.map((b) => b.top - gap - h), sel.bottom + down, ...near.map((b) => b.bottom + gap)], far = (y) => (y + h <= sel.top ? sel.top - y - h : y - sel.bottom + 60);
   const good = ys.filter((y) => y >= lo && y <= hi && !meet(at(y), over) && !near.some((b) => meet(at(y), b))).sort((a, b) => far(a) - far(b)); return { x, y: good.length ? good[0] : Math.max(lo, Math.min(sel.top - up - h, hi)) };
 }
+/** The top left corner for a card `w` by `h` at a side of `box`: right of it, left, below or above, whichever first has room inside `free`; null when none has. */
+export function aside(box, { w, h }, free, gap = 12) {
+  const hold = (v, lo, hi) => Math.max(lo, Math.min(v, hi)), x = hold(box.left, free.left + gap, free.right - gap - w), y = hold(box.top, free.top + gap, free.bottom - gap - h);
+  return [{ x: box.right + gap, y }, { x: box.left - gap - w, y }, { x, y: box.bottom + gap }, { x, y: box.top - gap - h }].find((p) => p.x >= free.left + gap && p.y >= free.top + gap && p.x + w <= free.right - gap && p.y + h <= free.bottom - gap) || null;
+}

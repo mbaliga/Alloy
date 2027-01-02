@@ -96,6 +96,10 @@ test('keep: a full or blocked store is said, not swallowed; a lost connection (i
   k = createKeep({ name: 't', idb: null }); assert.equal(await k.load(), null); assert.equal(await k.save('a'), false); assert.equal(k.state.error, 'blocked');
   idb = fakeIdb(); k = createKeep({ name: 't', idb }); await k.save('a'); idb.fail = 'gone'; assert.equal(await k.save('b'), true); assert.equal(idb.opens, 2);
 });
+test('keep: a save marked as mine that is refused on the spot says why, and goes on when there is room', async () => {
+  const idb = fakeIdb(), open = idb.open, full = { on: true }; idb.open = () => { const r = open(); setTimeout(() => { const t = r.result.transaction; r.result.transaction = (...a) => { const x = t(...a), s = x.objectStore; x.objectStore = () => { const o = s(), put = o.put; o.put = (...b) => { if (full.on) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' }); return put(...b); }; return o; }; return x; }; }, 0); return r; };
+  const k = createKeep({ name: 't', idb }); await k.load(); assert.equal(await k.save('a', { mine: true }), false); assert.equal(k.state.error, 'quota'); full.on = false; assert.equal(await k.save('a', { mine: true }), true); assert.equal(k.state.error, null);
+});
 test('keep: a store that never answers does not hold the start', async () => { const k = createKeep({ name: 't', idb: { open: () => ({}) } }); assert.equal(await k.load({ wait: 20 }), null); });
 test('keep: a project put aside is not replaced by later saves', async () => {
   const k = createKeep({ name: 't', idb: fakeIdb() }); await k.save('heavy'); await k.setAside('heavy'); await k.save('new'); assert.equal(await k.aside(), 'heavy'); assert.equal((await k.load()).text, 'new'); await k.dropAside(); assert.equal(await k.aside(), null);

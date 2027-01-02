@@ -2,9 +2,9 @@
 // has the arcs and curves that went in. It is what combining shapes, offsetting closed ones and reading SVG fills rest on. The outlines are cut
 // where they cross, each piece is kept when one side of it is inside and the other is not, and the kept pieces are joined into rings.
 // Only which side is which is asked of straight sides; where curves cross is worked out on the curves. No DOM, no library.
-import { at, breaks, meet, settleOn, boxOfEdge, cut, dist, sub, cross, part, joined, anchorsOf, ringsOf, pointsOf, beside, bendable, arc, line, dir, dot, narrowest } from './curves.js';
+import { at, breaks, meet, settleOn, crossings, boxOfEdge, cut, dist, sub, cross, part, joined, anchorsOf, ringsOf, pointsOf, beside, bendable, arc, line, dir, dot, narrowest } from './curves.js';
 
-const NEAR = 1e-5, SIDE = 5e-5, MOST = 60000;
+const NEAR = 1e-5, SIDE = 5e-5, MOST = 60000, THIN = [2e-3, 0.05, Infinity]; // THIN: a loop has to be a good deal wider than SIDE, or its one side cannot be told from the other
 /** Calls hit(i, j) for every two boxes that touch. */
 export function pairs(boxes, hit) {
   const order = boxes.map((_, i) => i).sort((a, b) => boxes[a].x0 - boxes[b].x0); let live = [];
@@ -76,20 +76,29 @@ export const clipShape = (n, b) => combineShapes([n, { type: 'rect', x: b.x0, y:
 
 /** The outline of a closed shape moved out (d > 0) or in by |d|, as rings of edges; corners that open up are rounded. [] when nothing is left, undefined when it is too tangled. */
 export function grow(n, d) {
-  const was = region([areaOf(n)]); if (!was || !was.length) return was; const rings = [];
+  const was = region([areaOf(n)]); if (!was || !was.length) return was;
+  for (const thin of THIN) { const r = region([{ rings: moved(was, d, thin), rule: 'positive' }]); if (r !== undefined) return r; } return undefined;
+}
+/** Every outline moved sideways, with its corners closed up. Two sides that shut a corner end where they meet when the loop there would be thinner than `thin`. */
+function moved(was, d, thin) {
+  const rings = [];
   const turn = (r) => { const p = pointsOf(r, 0.05); let a = 0; for (let i = 1; i < p.length; i++) a += cross(p[i - 1], p[i]); return Math.sign(a); }, first = turn(was[0]);
   for (const r of was) {
     if ((turn(r) === first ? d < 0 : d > 0) && narrowest(r) / 2 <= Math.abs(d) + 1e-7) continue; // a hole that closes, or an outline that shrinks to nothing: every place in it is nearer than d
-    const ring = bendable(r, d), side = ring.map((e) => beside(e, d)), out = [];
-    side.forEach((s, i) => { const next = side[(i + 1) % side.length]; if (s.length && next.length && dist(s.at(-1).q, next[0].p) < 1e-3) next[0] = { ...next[0], p: s.at(-1).q }; }); // smooth joins are made to meet
+    const ring = bendable(r, d), side = ring.map((e) => beside(e, d)), out = [], after = (i) => (i + 1) % ring.length;
+    const turns = ring.map((e, i) => { const u = dir(e, 1), v = dir(ring[after(i)], 0), turn = Math.atan2(cross(u, v), dot(u, v)); return { turn, shuts: turn * d < 0, a: [e.q[0] + u[1] * d, e.q[1] - u[0] * d], b: [e.q[0] + v[1] * d, e.q[1] - v[0] * d] }; });
+    const ends = turns.map(({ turn, shuts }, i) => { const s = side[i].at(-1), n = side[after(i)][0]; return shuts && ring.length > 1 && s && n && Math.abs(d * Math.tan(turn / 2) * Math.sin(turn)) < thin ? crossings(s, n).sort((x, y) => y[0] - x[0])[0] : undefined; });
+    ring.forEach((_, i) => { const j = after(i); if (ends[i] && ends[j] && side[j].length === 1 && ends[i][1] >= ends[j][0]) ends[i] = ends[j] = undefined; }); // a side too short for both of its ends
+    const corner = ends.map((x, i) => x && at(side[i].at(-1), x[0])), trim = (e, [t, p], [u, q]) => ({ ...cut(e, t, u), ...(p ? { p } : {}), ...(q ? { q } : {}) });
+    side.forEach((s, i) => { const h = (i || ring.length) - 1, x = ends[h] ? [ends[h][1], corner[h]] : [0], y = ends[i] ? [ends[i][0], corner[i]] : [1]; if (s.length === 1) s[0] = trim(s[0], x, y); else if (s.length) { s[0] = trim(s[0], x, [1]); s.push(trim(s.pop(), [0], y)); } });
+    side.forEach((s, i) => { const next = side[after(i)]; if (!ends[i] && s.length && next.length && dist(s.at(-1).q, next[0].p) < 1e-3) next[0] = { ...next[0], p: s.at(-1).q }; }); // smooth joins are made to meet
     ring.forEach((e, i) => {
-      const f = ring[(i + 1) % ring.length], u = dir(e, 1), v = dir(f, 0), turn = Math.atan2(cross(u, v), dot(u, v)), a = [e.q[0] + u[1] * d, e.q[1] - u[0] * d], b = [e.q[0] + v[1] * d, e.q[1] - v[0] * d]; out.push(...side[i]);
-      if (dist(a, b) < 1e-3) return;
-      if (d > 0 ? turn > 0 : turn < 0) out.push(arc(e.q, Math.abs(d), Math.atan2(a[1] - e.q[1], a[0] - e.q[0]), turn)); else out.push(line(a, e.q), line(e.q, b)); // a corner that closes goes by way of the old corner: the loop that makes runs backwards, so it is left out
+      const { turn, shuts, a, b } = turns[i]; out.push(...side[i]); if (ends[i] || dist(a, b) < 1e-3) return;
+      if (shuts) out.push(line(a, e.q), line(e.q, b)); else out.push(arc(e.q, Math.abs(d), Math.atan2(a[1] - e.q[1], a[0] - e.q[0]), turn)); // a corner that closes goes by way of the old corner: the loop that makes runs backwards, so it is left out
     });
     rings.push(out);
   }
-  return region([{ rings, rule: 'positive' }]);
+  return rings;
 }
 /**
  * Closed outlines filled by SVG's own rule (nonzero) as outlines that fill the same even-odd, which is how Draft fills. rings: lists of path points.
