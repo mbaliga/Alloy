@@ -235,13 +235,18 @@ export function plate({ change, page, id: P }) {
 }
 const draftReady = (t) => t.until(() => !!window.__draft?.ready, null, 30000);
 const draftPlate = async (t) => { await draftReady(t); await t.p.evaluate(`(${plate})({ change: window.__draft.change, page: window.__draft.page, id: window.__draft.S.page })`); await t.look(() => { window.__draft.zoomFit(); document.querySelector('#note').hidden = true; }); await t.rest(200); };
+/** A plate and its holes as they come from the tools, in the style a first drawing has. */
+const draftDrawn = async (t) => {
+  for (const [tool, x, y, w, h] of [['rect', 20, 20, 120, 70], ['ellipse', 32, 32, 12, 12], ['ellipse', 116, 32, 12, 12], ['ellipse', 32, 66, 12, 12], ['ellipse', 116, 66, 12, 12], ['ellipse', 65, 40, 30, 30]]) { const n = await t.look((k) => { window.__draft.setTool(k); return window.__draft.page().nodes.length; }, tool); await t.key('Enter'); await t.until((was) => window.__draft.page().nodes.length > was, n, 5000); await t.look((b) => { const d = window.__draft, page = d.S.page; d.change([{ op: 'set_box', page, id: d.page().nodes.at(-1).id, ...b }], { quiet: true }); }, { x, y, w, h }); }
+  await t.look(() => { const d = window.__draft; d.S.sel.clear(); d.zoomFit(); document.querySelector('#note').hidden = true; }); await t.rest(200);
+};
 const draftAt = (t, x, y) => t.look(([a, b]) => { const r = document.querySelector('#cv').getBoundingClientRect(), { cam } = window.__draft.S; return [r.left + (a - cam.x) * cam.z, r.top + (b - cam.y) * cam.z]; }, [x, y]);
 const draftPick = async (t, x, y, name) => { await t.tapAt(await draftAt(t, x, y)); await t.until((n) => { const d = window.__draft; return [...d.S.sel].some((i) => d.page().nodes.find((q) => q.id === i)?.name === n); }, name, 5000); };
 const draftDo = (action, then) => async (t) => { if (!await t.p.locator(then).first().isVisible()) await t.look((a) => { window.__draft.runAction(a); }, action); await t.shown(then); };
 const draftCard = (x, y, name) => async (t) => { await draftPick(t, x, y, name); await draftDo('size', '#boxcard')(t); };
 const DRAFT = {
   home: 'light', page: '', keep: (theme) => ({ 'alloy.draft.theme': JSON.stringify(theme), 'alloy.draft.sound': 'false' }), walks: [
-    { workers: 'allow', open: draftReady, scenes: [{ name: 'empty', both: true, tablet: true, go: () => {} }] },
+    { workers: 'allow', open: draftReady, scenes: [{ name: 'empty', both: true, tablet: true, go: () => {} }] }, { workers: 'allow', open: draftReady, scenes: [{ name: 'drawn', both: true, go: draftDrawn }] },
     ...[
       { name: 'drawing', both: true, tablet: true, go: () => {} },
       { name: 'picked', go: (t) => draftPick(t, 60, 35, 'Plate') }, { name: 'inspector', both: true, go: draftCard(60, 35, 'Plate') }, { name: 'inspector-text', go: draftCard(30, 101, 'Note') },
