@@ -15,7 +15,7 @@ test('the words the readers know', () => {
   for (const same of ['make it a lighter blue', 'Move U1 by 2 mm', 'engrave "less plastic" on the top', 'a 40 mm fan at 12 V', 'sketch a circle and split it']) assert.equal(t(same), same);
 });
 test('a board is never resized, and an empty project says what comes first', () => {
-  assert.match(everydayAsk('make the board bigger', P).say, /comes from your file/); assert.match(everydayAsk('make the board bigger', emptyProject('a')).say, /Import one first/);
+  assert.match(everydayAsk('make the board bigger', P).say, /keeps the size it came with/); assert.match(everydayAsk('make the board bigger', emptyProject('a')).say, /Import one first/);
   for (const w of ['make the board bigger', 'make it lighter', 'less plastic']) { const r = localPlan(w, emptyProject('a')); assert.deepEqual(r.ops, []); assert.match(r.say, /^There is nothing to change yet\. Start with a board/); assert.ok(r.choices.length, 'and the ways to begin'); }
 });
 test('the corners are read back from the change, not from the sentence', () => {

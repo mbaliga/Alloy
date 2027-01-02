@@ -8,7 +8,7 @@ import { portCutouts, designEnclosure } from '../../packages/core/src/assembly-d
 import { planParts, findPartIn, manyParts, partNames, looseName, askLoose } from './part-words.js';
 import { depthText } from '../../packages/core/src/connector-depth.js';
 import { plainPartName } from '../../packages/core/src/labels.js';
-import { applyOps } from '../../packages/core/src/model.js';
+import { applyOps, emptyProject } from '../../packages/core/src/model.js';
 import { stationsForAI, cornersThatJoin } from '../../packages/core/src/enclosure-stations.js';
 import { caseScrews } from '../../packages/core/src/clamshell-design.js';
 import { autoRows } from '../../packages/core/src/vent-rows.js';
@@ -29,6 +29,7 @@ import { planTools } from './local-tools.js'; // F8 modelling tools in plain sen
 import { organicPlan } from '../../packages/core/src/organic-ai.js'; // ORGANIC
 import { ORGANIC_TYPES } from '../../packages/core/src/organic-types.js'; // ORGANIC
 import { withoutTallest, assumedTallText, nice } from './compact-lever.js';
+import { shareWatts, heatSum } from './heat-words.js'; // whose the watts of a sentence are
 import { readUse } from './use-words.js'; // how the device is used over time (heat analyses)
 import { plainPlan } from './plain-reply.js';
 import { planMeaning, planLetters } from './meaning-words.js'; // E7: part types, button caps, light pipes, labels
@@ -40,7 +41,8 @@ import { planFocus } from './local-focus.js';
 import { readMinus } from './minus-words.js';
 import { turned, unheard, leaveOut } from './turned-words.js'; // "no", "without", "less": a wish that is turned round
 import { planNoCase, TRY_BODY } from './no-case.js'; // a body and no board: a plain box, an imported STL
-import { planStart, nothingYet, anotherBoard, namesStarter, withoutStarter, startSay, waysFor } from './start-words.js'; // an empty project
+import { planStart, planNew, leavesExample, saysMine, ASIDE, OWN_BOARD, nothingYet, anotherBoard, namesStarter, withoutStarter, startSay, drawnSay, waysFor } from './start-words.js'; // an empty project, and the untouched example
+import { isExample } from './starter.js';
 import { readSizes } from './size-subject.js'; // whose each size of the sentence is
 import { readWish, buttonFor, askedHow, inPickedUnit, sayInUnit, unitOfProject } from './wish-words.js'; // a complaint as the wish it stands for; the unit picked in the status bar
 import { wishes, joined, doubtOf, askBack, onePlace } from './deciding-words.js'; // a word nobody knows that decides the request: asked about, never passed over
@@ -159,8 +161,10 @@ function noOpeningYet(text, project) {
   const name = (m.length > 2 ? m[2] : m[1] || '').trim(), what = name && /^[\w -]{2,24}$/.test(name) ? name : 'hdmi'; return `There is no case yet, so there are no openings. Say "design a case", or "design a case with no ${what} opening".`;
 }
 function heard(text0, project, ctx) {
-  const { text: told, no } = turned(text0), text = isBox(project) ? told.replace(/^\s*,?\s*(?:please\s+)?(?:close|cover|seal|block|fill)(?:\s+up)?\s+((?:the\s+)?(?:(?!(?:and|or|with)\b)[\w-]+\s+){1,4}?(?:openings?|holes?|cut-?outs?|ports?|slots?))\s*$/i, 'remove $1') : told; if (no && NOTHING.test(text)) return refuse(no);
+  const { text: told, no } = turned(text0); if (!ctx.aside && leavesExample(plainWords(sentenceNumbers(told).text || told), project)) { const r = heard(text0, emptyProject(), { ...ctx, bodies: [], aside: true }); return r.start ? { ...r, say: `${r.say.replace(RULED, '')} ${ASIDE}${RULED}` } : r; } // it is about something else: read as in an empty project, where it says the same
+  const text = isBox(project) ? told.replace(/^\s*,?\s*(?:please\s+)?(?:close|cover|seal|block|fill)(?:\s+up)?\s+((?:the\s+)?(?:(?!(?:and|or|with)\b)[\w-]+\s+){1,4}?(?:openings?|holes?|cut-?outs?|ports?|slots?))\s*$/i, 'remove $1') : told; if (no && NOTHING.test(text)) return refuse(no);
   const more = text.split(/[,;]|\b(?:and|but|then)\b/).slice(1), early = more.length && (/\d/.test(text) || more.some(asksAt) || !/\b(?:openings?|cut-?outs?)\s*[.!]*$|\b(?:openings|cut-?outs) for\b/i.test(text)) ? '' : noOpeningYet(text, project); if (early) return refuse(early);
+  const fresh = planNew(text, project); if (fresh && !ctx.aside) return { ...fresh, say: fresh.say + RULED };
   const other = anotherBoard(text, project); if (other) return { ...refuse(other.say), ...(other.choices.length ? { choices: other.choices } : {}) };
   const seen = new Map(), plan = (x) => { if (!seen.has(x)) seen.set(x, fromStart(x, project, ctx)); return seen.get(x); }, r = plan(text), loose = r.start || !r.ops.some((o) => o.op === 'design_enclosure') ? null : (r.unread || []).find((w) => /^\d+(?:\.\d+)?$/.test(w) && new RegExp(`(?<![\\w.])${w}\\s*(?:mm\\b)?\\s*(?:$|[,;.!]|and\\b|with\\b)`).test(text.toLowerCase())); // "design a case, 60 mm": a size of nothing
   if (loose) return refuse(`What is the ${loose} for? Say it with what it is the size of, like "${loose} mm long" or "2 mm walls".`);
@@ -172,8 +176,12 @@ function heard(text0, project, ctx) {
 function fromStart(text0, project, ctx) {
   const minus = readMinus(text0), text = minus.text; if (minus.no && !text) return { ops: [], run: null, say: `Nothing changed. ${minus.no}${RULED}`, understood: true, refused: true };
   if (minus.no) { const r = fromStart(text, project, ctx); return { ...r, understood: true, say: r.ops.length || r.run ? `${r.say.replace(RULED, '')} Not done: ${minus.no}${RULED}` : `Nothing changed. ${minus.no}${RULED}` }; }
-  if (!nothingYet(project)) return planText(namesStarter(text) && Object.values((project && project.assets) || {}).some((a) => a && a.starter) && !/["“”]|\brename\b|^\s*(?:how|what|is|are|does|why|which)\b/i.test(text) ? withoutStarter(text) : text, project, ctx); // the board that is here, called by its name
-  const st = planStart(plainWords(sentenceNumbers(text).text || text), project, (rest, P) => planText(rest, P, ctx)); if (st) return { ...st, say: st.say.includes(RULED) ? st.say : st.say + RULED };
+  if (!nothingYet(project)) { // the board that is here, called by its name
+    const r = planText(namesStarter(text) && Object.values((project && project.assets) || {}).some((a) => a && a.starter) && !/["“”]|\brename\b|^\s*(?:how|what|is|are|does|why|which)\b/i.test(text) ? withoutStarter(text) : text, project, ctx);
+    const shape = !r.understood && !r.ops.length && isExample(project) && drawnSay(text); if (shape) return { ops: [], run: null, say: shape.say + RULED, understood: false, refused: true, choices: shape.choices };
+    return r.ops.some((o) => o.op === 'design_enclosure') && saysMine(text, project) ? { ...r, say: `${r.say.replace(RULED, '')} ${OWN_BOARD}${RULED}` } : r;
+  }
+  const st = (ctx.aside && namesStarter(text) ? null : planStart(plainWords(sentenceNumbers(text).text || text), project, (rest, P) => planText(rest, P, ctx))) || planNew(text, project, !!ctx.aside); if (st) return { ...st, say: st.say.includes(RULED) ? st.say : st.say + RULED };
   const r = planText(text, project, ctx); if (r.ops.length || r.run && !/\b(?:run|heat|airflow|strength|analy\w+)\b/.test(text) || r.understood && readSentence(text).question || /^I could not tell/.test(r.say)) return r;
   if (TOOL.test(text) && !r.understood && !/found nothing to do/.test(r.say)) return { ...r, refused: true, choices: waysFor(text) }; // "extrude it" with no sketch: the tool says what it needs
   const { say, choices } = startSay(text); return { ops: [], run: null, say: `${say}${RULED}`, understood: false, refused: true, choices };
@@ -191,8 +199,10 @@ function planText(text0, project, ctx) {
   const faced = ctx.nested ? null : planFace(text, project); if (faced) return faced;
   const own = ctx.nested ? { text } : whose(text, project, /\b(?:board|pcb|circuit)\b/i.test(text) ? withCase(project) : project); if (own.ask) return { ops: [], run: null, say: `Nothing changed. ${own.ask}${RULED}`, understood: true };
   if (!ctx.sizes && project) ctx = { ...ctx, sizes: readSizes(inMm(own.text.toLowerCase()), project, { single: !compactState(project) && !isBox(project) && madeBodies(project).size > 0 }) };
-  let r = planAll(own.text, project, ctx); if (!ctx.nested && r.say) r = { ...r, say: typed(r.say, num.text).replace(/^Designed a fitted enclosure \((?:default settings|with what you set)\)\. (?:Kept: [^]*?\. )?(?=Designed a fitted enclosure)/, '') }; // two clauses, one case
+  const heat = ctx.nested ? own : shareWatts(own.text, project); if (heat.ask) return { ops: [], run: null, say: `Nothing changed. ${heat.ask}${RULED}`, understood: true, refused: true };
+  let r = planAll(heat.text, project, ctx); if (!ctx.nested && r.say) r = { ...r, say: typed(r.say, num.text).replace(/^Designed a fitted enclosure \((?:default settings|with what you set)\)\. (?:Kept: [^]*?\. )?(?=Designed a fitted enclosure)/, '') }; // two clauses, one case
   if (!ctx.nested && project) r = { ...r, ops: roundClosed(project, r.ops || []) };
+  if (!ctx.nested && project && (r.ops || []).some((o) => o.op === 'set_condition' && o.list === 'heat')) { const P = designed(project, ...r.ops), sum = P ? heatSum(P) : ''; if (sum) r = { ...r, say: r.say.includes(RULED) ? r.say.replace(RULED, ` ${sum}${RULED}`) : `${r.say} ${sum}` }; }
   if (ctx.nested || !project || !(r.ops || []).some((o) => RESIZES.has(o.op))) return r;
   const P = designed(project, ...r.ops), note = P ? depthText(project, P) : '';
   return note && !r.say.includes(note) ? { ...r, say: r.say.includes(RULED) ? r.say.replace(RULED, ` ${note}${RULED}`) : `${r.say} ${note}` } : r;
@@ -334,7 +344,7 @@ function readPlan(text, project, sen, ctx) {
   if (rb) return { ops: [{ op: 'rename_body', body: rb, to: rn[2] }], run: null, say: `Renamed ${rb} to ${rn[2]}.${RULED}`, understood: true };
   const asm = Object.keys((project && project.assets) || {}).find((k) => project.assets[k] && project.assets[k].kind === 'assembly');
   const low = inCelsius(inMm(String(text || '').toLowerCase()).replace(/\b(?:please|kindly|thanks|thank you)\b/g, ' ').replace(new RegExp(`^\\s*(?:go|switch|swap|change|convert|turn|make)(?: (?:it|this|that|the (?:${CASE_ANY})))?(?: back)? (?:in)?to (?=(?:an? )?(?:${SNAP_WORDS.source}|${SLIDE_WORDS.source}|${CLAMSHELL_WORDS.source}|${SLEEVE_WORDS.source}))`), 'use ').replace(/^\s*(?:go|switch|swap|change|convert)(?: it)?(?: back)? to\b/, 'use').replace(/\bhot (?=pink|magenta)/, '').replace(/^\s*drop (?=(?:the|that|this|its|all) (?:lid|cap|cover|screws?|vents?|slots?|pattern|honeycomb|texture|logo|label|text|feet|foot|mounts?|ribs?|holes?|bosses|buttons?|colou?r)\b)/, 'remove ')
-    .replace(/\b(?:bigger|larger|big|large|coarser) (cells|honeycomb|pattern)\b|\b(cells|honeycomb|pattern) (?:bigger|larger|coarser)\b/, (m, a, b) => `${a || b} coarse`).replace(/\b(?:smaller|finer|denser|small|tighter) (cells|honeycomb|pattern)\b|\b(cells|honeycomb|pattern) (?:smaller|finer|denser|tighter)\b/, (m, a, b) => `${a || b} dense`)), firstWords = sen.question ? low : inMm(readSentence(low).text), focusOf = ctx.nested ? null : (x, f, P) => planFocus(x, f, P, { nested: true });
+    .replace(/\b(?:bigger|larger|big|large|coarser) (cells|honeycomb|pattern)\b|\b(cells|honeycomb|pattern) (?:bigger|larger|coarser)\b/, (m, a, b) => `${a || b} coarse`).replace(/\b(?:smaller|finer|denser|small|tighter) (cells|honeycomb|pattern)\b|\b(cells|honeycomb|pattern) (?:smaller|finer|denser|tighter)\b/, (m, a, b) => `${a || b} dense`)), firstWords = sen.question ? low : inMm(readSentence(low).text), focusOf = ctx.nested ? null : (x, f, P) => planFocus(x, f, P, { bodies: ctx.bodies, nested: true });
   const posts = !sen.question && project && aboutPosts(low, project), nc = !posts && !sen.question && !asm && project && madeBodies(project).size ? planNoCase(firstWords, project, ctx.sizes, ctx.bodies) : null;
   if (nc && nc.rewrite) return readPlan(nc.rewrite, project, { ...sen, text: nc.rewrite }, ctx); if (nc) { // the rest of the sentence is still read
     const rest = nc.clause ? firstWords.replace(nc.clause, ' ').replace(/^(?:\s|,|and\b|with\b|then\b|but\b)+|(?:\s|,|\band|\bwith|\bthen|\bbut)+$/g, '').trim() : '', more = /[a-z]/.test(rest) ? readPlan(rest, project, { ...sen, text: rest }, ctx) : null, body = more && more.say.replace(RULED, '').replace(/^Nothing changed[.:]\s*/, '');

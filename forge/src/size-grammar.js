@@ -74,5 +74,11 @@ export function sizeAsk(list, front = 'width') {
   for (const a of ROW) { const l = set.filter((q) => q.axis === a && !q.bound), mm = [...new Set(l.map((q) => q.mm))]; if (mm.length > 1) return { ask: `Two values were said for the ${SAID[a]}, ${mm.slice(0, 2).map(S).join(' and ')} mm. Say one.`, ways: [] }; }
   return null;
 }
+/** "10 mm deeper" can be the height or front to back, like "60 mm deep": the question, or null. "Deeper at the bottom" is the floor. */
+export function deeperAsk(list, t, front = 'width') {
+  const q = list.length === 1 && list[0].how === 'by' && /\bdeeper\b|\bdepth\b/.test(list[0].text) && !/\b(?:bottom|underside|floor|down|inside|inner)\b/.test(t) ? list[0] : null; if (!q) return null;
+  const mm = S(Math.abs(q.mm)), say = q.mm < 0 ? ['lower', front === 'length' ? 'shorter' : 'narrower'] : ['taller', front === 'length' ? 'longer' : 'wider'];
+  return { ask: `Is that ${mm} mm in height, or front to back?`, ways: [['Height', `${mm} mm ${say[0]}`], ['Front to back', `${mm} mm ${say[1]}`]], text: q.text };
+}
 /** The answers to sizeAsk as chips: each sends the sentence with that size said clearly. */
 export const sizeWays = (doubt, text) => (doubt.text ? doubt.ways.map(([label, say], i) => ({ act: `size-${i + 1}`, label, text: text.replace(doubt.text, say).replace(/\s+/g, ' ').trim() })) : []);

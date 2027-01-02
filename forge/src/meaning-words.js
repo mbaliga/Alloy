@@ -9,11 +9,12 @@
 import { an } from '../../packages/core/src/article.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { madeBodies } from '../../packages/core/src/bodies.js';
-import { libraryEntries, partTypeOf, roomBox, requirementText } from '../../packages/core/src/part-types.js';
+import { libraryEntries, partTypeOf, guessType, roomBox, requirementText } from '../../packages/core/src/part-types.js';
 import { plainPartName } from '../../packages/core/src/labels.js';
 import { edgeConnectors } from '../../packages/core/src/port-edges.js';
 import { findNamed, sideOf, N, LEN, TO_MM, quotesIn, mapQuotes, labelWords } from './read-words.js';
-import { COLOUR_SAID } from './case-words.js';
+import { COLOUR_SAID, coloursIn } from './case-words.js';
+import { kindOfPart } from '../../packages/core/src/device.js';
 import { CHARSET } from '../../packages/core/src/stroke-font.js';
 
 const RULES = ' (Read by rules: no AI model was used.)';
@@ -100,6 +101,34 @@ function portsSaid(body, look) {
   }
   for (const x of list) { const q = /\u0001(\d+)\u0001/.exec(x.words); x.words = q ? quotesIn(kept[+q[1]])[0].text.trim() : x.words.trim(); } return list;
 }
+// ───────── button caps over switches and light pipes over LEDs: over the parts that are named, all of a kind, or the one that is pointed at
+const OVER = [
+  { kind: 'switch', op: 'add_button', type: 'button_cap', body: 'Button', word: /\bbutton(?:s\b|\b)(?:\s*caps?\b)?/, all: /\b(?:buttons|button caps|switches|keys)\b|\b(?:both|all|each|every)\b/, asks: /\b(?:add|put|make|give|place|want|need|fit|create)\b|^\s*buttons?\b/, ask: 'which switch? Say "add a button over SW1", or point at the switch',
+    say: (f, pt, c, g) => `a button cap over ${c.name} (${g ? 'guessed ' : ''}${an(pt.label)}${g ? ' from its name and size' : ''}): ${f.d} mm across, ${f.proud} mm proud for the switch's ${pt.req.travel} mm of travel, through the ${f.wall}. It prints as its own part ("${f.body}"); it goes in from inside before ${f.wall === 'Shell' ? 'the board slides in' : 'the lid goes on'}.` },
+  { kind: 'led', op: 'add_light_pipe', type: 'light_pipe', body: 'Light pipe', word: /\blight[\s-]?pipes?\b/, all: /\b(?:light[\s-]?pipes|leds)\b|\b(?:both|all|each|every)\b/, asks: /./, ask: 'which LED? Say "light pipe for LED1", or point at it',
+    say: (f, pt, c, g) => `${an(f.d)} mm light pipe over ${c.name} (${g ? 'guessed ' : ''}${an(pt.label)}${g ? ' from its name and size' : ''}), from the LED to the outer face of the ${f.wall}. It prints as its own part ("${f.body}"), in clear or white.` },
+];
+const isKind = (P, c, kind) => { const t = partTypeOf(P.pcb, c.name); return t ? t.kind === kind : kindOfPart({ name: c.name, what: c.what, bbox: { min: [c.box[0], c.box[2], c.box[4]], max: [c.box[1], c.box[3], c.box[5]] } }) === kind || !!guessType(c, { kind }); };
+const listed = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : l[0]);
+const partId = (w) => (/^[a-z]+\d+[a-z]?$/.test(w) ? w.toUpperCase() : w);
+const NO_NAME = /^(?:this|it|here|that|the|top|case|lid|an?|some|any|each|every|one|my|both|all|switch(?:es)?|leds?|buttons?|keys?|them|these|board|and)$/;
+function overParts(t, P, pointed) {
+  const K = OVER.find((k) => k.word.test(t)); if (!K || !K.asks.test(t) || /\b(?:remove|delete|drop|no|without|hide|show|move|rename|label|hole|opening)\b/.test(t) || /\b(?:bigger|smaller|larger|taller|shorter|wider|narrower|more|less|thicker|thinner)\b/.test(t)) return null;
+  const nothing = (why) => ({ ops: [], run: null, say: `Nothing changed: ${why}.${RULES}`, understood: true }), colour = coloursIn(t, 'buttons?|caps?|light[ -]?pipes?')[0], has = (c) => (P.features || []).some((f) => f.type === K.type && f.part === c.name);
+  if (colour && !/\b(?:add|put|give|place|want|need|fit|create|over|for)\b/.test(t)) return null; // "make the button red": the one that is there
+  const m = /\b(?:over|on|for|above|onto|to|at)\s+(?:the\s+)?(?:(?:switch(?:es)?|leds?)\s+)?(.+)$/.exec(t), said = (m ? m[1] : '').split(/\s*(?:,|&|\band\b|\bwith\b|\bin\b|\bon\b|\.(?=\s|$))\s*/).map((w) => w.replace(/^(?:the|my|on|over|for)\s+/, '').trim()).filter((w) => w && !w.split(' ').every((x) => NO_NAME.test(x))), named = [], lost = [];
+  for (const w of said) { const c = partNamed(P, w) || partNamed(P, w.split(' ')[0]); if (c) { if (!named.includes(c)) named.push(c); } else if (!COLOUR_SAID.test(w)) lost.push(w); }
+  let list = named; if (!list.length && lost.length && !K.all.test(t)) return nothing(`no part is called "${partId(lost[0])}"`);
+  if (!list.length && pointed && !(K.all.test(t) && !/\b(?:this|it|here|that)\b/.test(t))) list = [pointed];
+  if (!list.length) { const own = comps(P).filter((c) => isKind(P, c, K.kind)), left = own.filter((c) => !has(c)); if (own.length === 1 || K.all.test(t) && own.length) list = left.length ? left : own; else if (left.length === 1 && own.length > 1) list = left; }
+  if (!list.length) return nothing(K.ask);
+  const ops = [], out = []; let Q = P; // each one is tried by itself, so that one that cannot be made is said and the others are
+  for (const c of list) { const own = [{ op: K.op, part: c.name }, ...(colour ? [{ op: 'set_body_color', body: `${K.body} ${c.name}`, color: colour.hex }] : [])]; try { const r = applyOps(Q, own), f = r.project.features.filter((x) => x.type === K.type && x.part === c.name).pop(); ops.push(...own); out.push({ c, f, pt: partTypeOf(r.project.pcb, c.name), g: r.log.some((l) => /guessed/.test(l)) }); Q = r.project; } catch (e) { out.push({ c, no: String(e.message || e).replace(/\.$/, '') }); } }
+  const made = out.filter((x) => x.f), no = [...new Set(out.filter((x) => x.no).map((x) => cap1(x.no))), ...lost.filter(() => named.length).map((w) => `No part is called "${partId(w)}"`)]; const caps = K.kind === 'switch' ? 'button cap' : 'light pipe'; if (!made.length && out.length > 1 && out.every((x) => has(x.c))) return nothing(`${listed(out.map((x) => x.c.name))} have their ${caps}s already. Remove one to make it again`);
+  if (!made.length) return nothing(no.join('. ').replace(/^./, (x) => (out.length && /^"/.test(out[0].no || '') ? x : x.toLowerCase())));
+  const many = made.length > 1, names = listed(made.map((x) => x.c.name)), say = many ? `Added ${caps}s over ${names}${colour ? `, ${colour.word}` : ''}. Each prints as its own part${K.kind === 'switch' ? ` and goes in from inside before ${made[0].f.wall === 'Shell' ? 'the board slides in' : 'the lid goes on'}` : ', in clear or white'}.${made.some((x) => x.g) ? ` What they are was guessed from their names and sizes.` : ''}` : `Added ${K.say(made[0].f, made[0].pt, made[0].c, made[0].g)}${colour ? ` It is ${colour.word}.` : ''}`;
+  return { ops, run: null, say: `${say}${no.length ? ` Not done: ${no.join('. ')}.` : ''}${RULES}`, understood: true };
+}
 /**
  * planMeaning(text, project, { part }) -> { ops, run, say, understood } | null. `part` is the name of the part pointed at (a focus), so
  * "label this port USB" and "add a button here" work on it. null when the words are not about part types, buttons, light pipes or labels.
@@ -128,26 +157,7 @@ export function planMeaning(text, project, { part = null } = {}) {
     return tryOps(project, ops, (Q) => { const cc = Q.pcb.components.find((x) => x.name === c.name); return `Tagged ${c.name} as ${an(e.label)} (${e.quality} values): it needs ${requirementText(cc, partTypeOf(Q.pcb, c.name), Q.pcb)}.${room ? ' Designed the enclosure again to make that room.' : ''} The checks verify it.`; });
   }
 
-  // a button cap over a switch
-  if (/\bbutton(?:\s*cap)?\b/.test(t) && /\b(add|put|make|give|place|want|need|fit|create)\b|^\s*button/.test(t) && !/\b(remove|delete|drop|no|without)\s+(?:the\s+|a\s+)?button/.test(t) && !/\b(bigger|smaller|larger|taller|shorter|wider|narrower|more|less|thicker|thinner)\b/.test(t)) {
-    const mm = t.match(/\b(?:over|on|for|above|onto|to|at)\s+(?:the\s+)?(?:switch\s+)?([a-z][\w.-]*)/);
-    let c = mm && !/^(this|it|here|that|the|top|case|an?|some|any|each|every|one|my|switch)$/.test(mm[1]) ? partNamed(project, mm[1]) : null;
-    if (!c && (/\b(this|here|it|that)\b/.test(t) || !mm)) c = pointed;
-    if (!c && mm && !/^(this|it|here|that|the|top|case|an?|some|any|each|every|one|my|switch)$/.test(mm[1])) return { ops: [], run: null, say: `Nothing changed: no part is called "${mm[1]}".${RULES}`, understood: true };
-    if (!c) { const sw = comps(project).filter((x) => (partTypeOf(project.pcb, x.name) || {}).kind === 'switch'); if (sw.length === 1) c = sw[0]; }
-    if (!c) return { ops: [], run: null, say: `Nothing changed: which switch? Say "add a button over SW1", or point at the switch.${RULES}`, understood: true };
-    return tryOps(project, [{ op: 'add_button', part: c.name }], (Q, log) => { const f = Q.features.filter((x) => x.type === 'button_cap' && x.part === c.name).pop(), pt = partTypeOf(Q.pcb, c.name), g = log.some((l) => /guessed/.test(l)); return `Added a button cap over ${c.name} (${g ? 'guessed ' : ''}${an(pt.label)}${g ? ' from its name and size' : ''}): ${f.d} mm across, ${f.proud} mm proud for the switch's ${pt.req.travel} mm of travel, through the ${f.wall}. It prints as its own part ("${f.body}"); it goes in from inside before ${f.wall === 'Shell' ? 'the board slides in' : 'the lid goes on'}.`; });
-  }
-
-  // a light pipe over an LED
-  if (/\blight[\s-]?pipe\b/.test(t) && !/\b(remove|delete|drop)\b/.test(t)) {
-    const mm = t.match(/\b(?:over|on|for|above|onto|to|at)\s+(?:the\s+)?(?:led\s+)?([a-z][\w.-]*)/);
-    let c = mm && !/^(this|it|here|that|the|an?|some|any|each|every|one|my|led)$/.test(mm[1]) ? partNamed(project, mm[1]) : null;
-    if (!c) c = pointed;
-    if (!c) { const leds = comps(project).filter((x) => (partTypeOf(project.pcb, x.name) || {}).kind === 'led'); if (leds.length === 1) c = leds[0]; }
-    if (!c) return { ops: [], run: null, say: `Nothing changed: which LED? Say "light pipe for LED1", or point at it.${RULES}`, understood: true };
-    return tryOps(project, [{ op: 'add_light_pipe', part: c.name }], (Q, log) => { const f = Q.features.filter((x) => x.type === 'light_pipe' && x.part === c.name).pop(), pt = partTypeOf(Q.pcb, c.name), g = log.some((l) => /guessed/.test(l)); return `Added ${an(f.d)} mm light pipe over ${c.name} (${g ? 'guessed ' : ''}${an(pt.label)}${g ? ' from its name and size' : ''}), from the LED to the outer face of the ${f.wall}. It prints as its own part ("${f.body}"), in clear or white.`; });
-  }
+  const over = overParts(t, project, pointed); if (over) return over;
 
   // "write the port names on the case", "label the usb ports": what each should say is not said, and no label is made up
   if (enclosureHere(project) && (/^\s*(?:please\s+)?(?:engrave|emboss|write|print|put|add|label)\b(?:(?!["“]).)*\b(?:(?:port|connector|opening|socket)s?(?:'s|s')?\s+(?:names?|labels?)|(?:names?|labels?)\s+(?:of|for|to|on|at|by|next to|beside)\s+(?:the |each |every |all )*(?:\w+ )?(?:ports?|connectors?|openings?|sockets?))\b/i.test(raw) || /^\s*(?:please\s+)?label\s+(?:all |each |every |the |my )*(?:[\w-]+ )?(?:ports|connectors|openings|sockets|port|connector)\s*[.!]?$/i.test(raw) && !pointed)) {

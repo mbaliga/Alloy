@@ -12,6 +12,7 @@ import { baseName, orientBox, orientOf } from './assembly.js';
 import { effAsset, live } from './part-ops.js';
 import { portPads, portWide } from './part-overrides.js';
 import { inCapitals, plainPartName } from './labels.js';
+import { lengthWidthHeight as lwh } from './sides.js';
 
 export const ROLES = ['inside', 'sticks', 'case', 'out'];
 export const ROLE_LABEL = { inside: 'Inside', sticks: 'Sticks out', case: 'Old case', out: 'Leave out', board: 'Board' };
@@ -454,7 +455,7 @@ export function wrapSentence(P, env) {
     clauses.push(`${name(f, g.n, k)} reachable through ${g.n === 1 ? 'an opening' : 'openings'}, ${(Math.round(g.r * 10) / 10).toFixed(1)} mm below the surface (${why})`);
   }
   const stick = clauses.length ? ', ' + clauses.join('; ') : '';
-  const kept = ((P.pcb && P.pcb.kept) || []).filter((k) => k.source === id).length || info.wrapped, sz = (v) => v.map((x) => (Math.round(x * 10) / 10).toFixed(1)).join(' x ');
+  const kept = ((P.pcb && P.pcb.kept) || []).filter((k) => k.source === id).length || info.wrapped, sz = (v) => lwh(v).map((x) => (Math.round(x * 10) / 10).toFixed(1)).join(' x ');
   const style = enc && enc.style, tight = !!(enc && enc.spec && enc.spec.compact && enc.spec.compact.level > 0);
   const hint = [style !== 'organic' ? 'organic' : 'boxy', tight ? 'less tight' : 'slimmer'].join(' or ');
   return `Wrapped ${kept} part${kept === 1 ? '' : 's'}${stick}; ${env ? sz(env) + ' mm' : 'size not measured'}${info.old_case_mm ? ` against the old case ${sz(info.old_case_mm)}` : ''}; say ${hint} to change`;

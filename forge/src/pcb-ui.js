@@ -5,6 +5,7 @@ import { formNow, formOp } from './enclosure-form.js';
 import { TAGS, setTag, setTagMany, setOrient, pcbFromTags } from '../../packages/core/src/pcb-tags.js';
 import { renderParts } from './parts-panel.js';
 import { originalCase } from '../../packages/core/src/assembly-design.js';
+import { frameOfProject, lengthWidthHeight } from '../../packages/core/src/sides.js';
 import { clone, applyOps, COMPONENT_STIFFNESS } from '../../packages/core/src/model.js';
 import { renderKeepRegions } from './keep-region-ui.js';
 import { hasLibrary, libraryEntries, partTypeOf, requirementText } from '../../packages/core/src/part-types.js'; // E7
@@ -154,11 +155,11 @@ function designPanel(host, id, a) {
   const oc = originalCase(a), ef = (S.project.features || []).find((f) => f.type === 'enclosure') || {}, shell = S.result && S.result.bodies.find((b) => b.name === (ef.body || 'Shell'));
   let cmp = null;
   if (oc && shell) {
-    const cap = S.result.bodies.find((b) => b.name === (ef.capBody || 'Cap')), env = shell.bbox.max.map((v, i) => v - shell.bbox.min[i]), plastic = shell.volume + (cap ? cap.volume : 0);
+    const cap = S.result.bodies.find((b) => b.name === (ef.capBody || 'Cap')), env = lengthWidthHeight(shell.bbox.max.map((v, i) => v - shell.bbox.min[i])), plastic = shell.volume + (cap ? cap.volume : 0);
     const vo = oc.envelope_mm.reduce((x, y) => x * y, 1), vn = env.reduce((x, y) => x * y, 1), pct = (n, o) => (o ? Math.round((n / o - 1) * 100) : 0);
     const sign = (n) => (n > 0 ? '+' : '') + n + '%';
     cmp = h('div', { class: 'asmcmp', id: 'asm-compare' }, h('div', { class: 'tag' }, 'compared with the original case'),
-      h('div', {}, h('span', {}, 'envelope'), h('b', {}, `${oc.envelope_mm.join(' × ')} → ${env.map((v) => v.toFixed(1)).join(' × ')} mm`), h('em', {}, sign(pct(vn, vo)) + ' volume')),
+      h('div', {}, h('span', { title: 'Length × width × height' }, 'envelope'), h('b', {}, `${lengthWidthHeight(oc.envelope_mm).join(' × ')} → ${env.map((v) => v.toFixed(1)).join(' × ')} mm`), h('em', {}, sign(pct(vn, vo)) + ' volume')),
       oc.plastic_mm3 ? h('div', {}, h('span', {}, 'plastic'), h('b', {}, `${(oc.plastic_mm3 / 1000).toFixed(1)} → ${(plastic / 1000).toFixed(1)} cm³`), h('em', {}, sign(pct(plastic, oc.plastic_mm3)))) : null);
   }
   return h('div', { class: 'asmdesign', id: 'asm-design' }, cmp,
@@ -194,6 +195,6 @@ export function renderCheckPane(box, host) {
   if (m.envelope_mm) rows.push(['envelope_mm', ['envelope', 'mm']]);
   if (rows.length) {
     box.append(h('div', { class: 'sub' }, 'Metrics'));
-    box.append(h('div', { class: 'facts', id: 'card-metrics' }, rows.map(([key, [lb, u]]) => h('div', {}, h('span', {}, lb), Array.isArray(m[key]) ? m[key].join(' × ') + ' ' + u : `${m[key]} ${u}`))));
+    box.append(h('div', { class: 'facts', id: 'card-metrics' }, rows.map(([key, [lb, u]]) => h('div', {}, h('span', {}, lb), Array.isArray(m[key]) ? lengthWidthHeight(m[key], frameOfProject(S.project)).join(' × ') + ' ' + u : `${m[key]} ${u}`))));
   }
 }

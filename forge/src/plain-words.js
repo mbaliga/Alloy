@@ -4,7 +4,7 @@
 //   spoken numbers   "one and a half mm", "two millimetres", "three quarters of an inch" -> 1.5 mm, 2 mm, 0.75 inch
 //   on each side     "5 mm wider on each side" -> "10 mm wider"
 // Words in quotes stay as they are. What is said back to the person is always in their own words: typed(). Pure text functions; nothing here knows the design.
-import { N, LEN, TO_MM } from './word-lengths.js';
+import { N, LEN, TO_MM, rulerInches } from './word-lengths.js';
 
 const WORD = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
 const MM = '(?:mm|millimet(?:er|re)s?|cm|centimet(?:er|re)s?|in(?:ch(?:es)?)?(?=\\s*(?:$|[,;.!?x×*]|by\\b|or\\b|and\\b|max|min|wide|high|tall|long|deep|thick|space|box|walls?|clearance))|inch(?:es)?|"|ft|feet|foot)', SMALL = '(?:mm|millimet(?:er|re)s?|cm|centimet(?:er|re)s?|inch(?:es)?|feet|foot)';
@@ -84,7 +84,7 @@ export function plainWords(text) {
   const kept = [], src = String(text ?? ''); let t = src.replace(/(?<!\d)"[^"]*"|“[^”]*”/g, (q) => { kept.push(q); return `\u0001${kept.length - 1}\u0002`; }); // 4" is a length, "HELLO" is a text
   if (/\b(?:engrave|emboss|write|letter|label|rename|call)\w*\b/i.test(t)) return src; // the words to put on a case, or a new name, are nobody's to rewrite
   if (/\d/.test(t) || new RegExp(`\\b(?:${NAMES}|half|quarters?|hundred)\\b`, 'i').test(t)) {
-    const low = t.toLowerCase(); let u = rows(spoken(low)); if (!QUESTION.test(u)) u = eachSide(limits(lessOf(u)));
+    const low = t.toLowerCase(); let u = rows(spoken(rulerInches(low))); if (!QUESTION.test(u)) u = eachSide(limits(lessOf(u)));
     if (u !== low) t = u; // a sentence that needed none of this keeps its capitals
   }
   return t.replace(/\u0001(\d+)\u0002/g, (m, i) => kept[+i]);

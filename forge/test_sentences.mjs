@@ -140,7 +140,7 @@ test('the wizard\'s box and lid', () => run(BOX, [
 ].map(([q, w, s]) => [q, Object.keys(w).some((k) => k === 'wall') ? w : w, s])));
 
 test('no case yet: the first one is designed with the limits and sizes that were said', () => run(starter, [
-  ['a case with walls no thicker than 2 mm', {}], ['a case with walls at least 2 mm', { wall: 2 }], ['a case no longer than 100 mm', {}, WITHIN], ['a case that fits in 100 x 60 x 30 mm', {}, WITHIN], ['design a 100x60x30 case', { long: 100, wide: 60, high: 30 }], ['design a case for this board that is 90 mm long, 50 mm wide', { long: 90, wide: 50 }], ['design a case 5 mm longer than the board', { long: 70 }], ['case with at most 8 vents', {}], ['case with 5 vents', { vents: on(5, 16.5, 2.4) }],
+  ['a case with walls no thicker than 2 mm', {}], ['a case with walls at least 2 mm', { wall: 2 }], ['a case no longer than 100 mm', {}, WITHIN], ['a case that fits in 100 x 60 x 30 mm', {}, WITHIN], ['design a 100x60x30 case for this board', { long: 100, wide: 60, high: 30 }], ['design a case for this board that is 90 mm long, 50 mm wide', { long: 90, wide: 50 }], ['design a case 5 mm longer than the board', { long: 70 }], ['case with at most 8 vents', {}], ['case with 5 vents', { vents: on(5, 16.5, 2.4) }],
   ['a snap-fit case at most 30 mm high', { how: 'snap' }], ['design a case with one and a half mm walls', { wall: 1.5 }], ['smaller but keep the vents', { level: 1 }], ['a 5 W charger', {}], ['remove the power', {}, /USB_POWER\?/], ['how big is the hdmi opening', {}, /no case yet/],
 ], FIRST));
 

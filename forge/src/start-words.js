@@ -4,7 +4,7 @@ import { an } from '../../packages/core/src/article.js';
 import { applyOps, emptyProject, wizardProject, WIZARD_DEFAULTS } from '../../packages/core/src/model.js';
 import { wizardProblems, lipWords, boardNeeds } from '../../packages/core/src/box-lid.js';
 import { PLATE_MOST } from './box-words.js';
-import { starterProject, STARTER } from './starter.js';
+import { starterProject, isExample, STARTER } from './starter.js';
 import { sizesIn, CASE, inMm } from './read-words.js';
 import { sizeAsk, sizeWays } from './size-grammar.js';
 import { readHoles, placePosts, NO_POSTS } from './post-words.js';
@@ -29,7 +29,7 @@ export const WAYS = [{ act: 'pizero', label: 'Use the Pi Zero board' }, { act: '
 /** The same for a request: the board button carries on with a case that was asked for, and its wishes. */
 export const waysFor = (text) => { const t = String(text || '').trim().replace(/[.!\s]+$/, ''), wants = new RegExp(`\\b(?:${CASE}|vents?|compact|honeycomb|design)\\b`, 'i').test(t); return WAYS.map((w) => (w.act === 'pizero' && wants ? { ...w, text: OTHER_BOARD.test(t) ? 'design an enclosure for the pi zero' : `${t} for the pi zero` } : w)); };
 const NAMES = new RegExp(`\\b(?:(?:a|an|the|my|one|new|plain|simple|small|little|project|electronics?|plastic|rectangular|lidded|i|we|want|need|would like|make|build|create|design|generate|give me|me|please)\\s+)*(?:${CASE})(?:\\s+(?:and|with|plus)\\s+(?:a |an |its )?(?:lid|cover|cap))?\\b|\\b(?:with|and)\\s+(?:a |an )?(?:lid|cover|cap)\\b`, 'g');
-const PLAIN = /^(?:a|an|the|my|one|new|plain|simple|small|little|project|electronics?|plastic|rectangular|lidded|make|build|create|design|generate|give|me|i|we|want|need|for|with|and|of|in|on|to|from|that|this|is|please|x|by|mm|inside|outside|inner|outer)$/;
+const PLAIN = /^(?:a|an|the|my|one|new|plain|simple|small|little|just|only|empty|hollow|project|electronics?|plastic|rectangular|lidded|make|build|create|design|generate|give|me|i|we|want|need|for|with|and|of|in|on|to|from|that|this|is|please|x|by|mm|inside|outside|inner|outer)$/;
 
 /** What a box is for, in the words after it. */
 const USE = /\b(?:for|around|round|to (?:hold|keep|store|carry|fit)|that (?:holds?|keeps?|stores?|fits?)|holding|storing)\s+(?:(?!\b(?:with|and|in|from)\b)[^,;\d])*/;
@@ -45,16 +45,16 @@ function boxOf(text) {
   const holes = readHoles(` ${inMm(String(text).toLowerCase(), { metres: true })} `);
   let t = holes.rest.replace(/,?\s*\bclose the [\w -]+? opening\b|,?\s*\b(?:with no|without|no)\s+(?:any\s+)?(?:holes?|openings?|ports?|cut-?outs?|vents?|screws?|usb(?:[- ]?c)?)\b(?:\s+(?:and|or)\s+(?:holes?|openings?|ports?|cut-?outs?|vents?|screws?)\b)?/g, ' '); const M = '(\\d+(?:\\.\\d+)?)(?: ?mm)?';
   t = t.replace(new RegExp(`\\b(${BOX})\\s+${M}\\s+${M}\\s+${M}(?![\\w.]|\\s*(?:x|by|×|walls?|long|wide|high|tall|deep|length|width|height|depth))`), '$1 $2 x $3 x $4 mm'); // "box 100 60 30"
-  if (!new RegExp(`\\b${BOX}\\b`).test(t) && !/^\s*[\d.]+\s*(?:mm\s*)?(?:x|by|×)/.test(t) && !insideSizes(t)) return null;
+  const boxed = new RegExp(`\\b${BOX}\\b`).test(t) || insideSizes(t); if (!boxed && !/^\s*[\d.]+\s*(?:mm\s*)?(?:x|by|×)/.test(t) && !new RegExp(`\\b${BOARD}\\b`).test(t)) return null;
   if (/\b(?:sketch|draw|extrude|cylinder|sphere|cone|tube|solid)\b/.test(t)) return null;
   const usb = [...t.matchAll(PORT_AT)][0], side = WALL_OF[(usb || [])[1]] || '-y'; if (usb) t = t.replace(PORT_AT, ' ');
   const w = { ...WIZARD_DEFAULTS, ports: usb ? WIZARD_DEFAULTS.ports.map((p) => ({ ...p, side })) : [] }, own = readWall(t, null); if (own && own.wall) { w.wall = own.wall; t = own.rest; }
   // the words in front of "box" say what kind it is ("a sensor box", "big wooden box"): they are no thing of their own, and the box is made without them. "A 90 x 50 x 20 mm battery needs a box" names a thing before it
-  const kinds = [], keep = []; t = t.replace(new RegExp(`((?:(?<![\\w.])[a-z][\\w'-]*\\s+)+)(?=${BOX}\\b)`, 'g'), (run) => { const q = /^.*\b(?:an?|the|my|our|one|in|into|inside|needs?|wants?)\s/.exec(run), lead = q && things(q[0]).length + (new RegExp(`\\b${BOARD}\\b`).test(q[0]) ? 1 : 0) ? q[0] : '', m = run.slice(lead.length); return lead + m.split(/\s+/).filter(Boolean).map((x) => (PLAIN.test(x) ? (/^(?:plain|simple|small|little|project|electronics?|plastic|rectangular|lidded)$/.test(x) ? '' : x) : ((LOOKS.test(x) ? keep : kinds).push(x), ''))).filter(Boolean).join(' ') + ' '; }).replace(new RegExp(`\\b${BOX}\\b`, 'g'), (m) => (new RegExp(`^${CASE}$`).test(m) ? m : (kinds.push(m), 'box')));
+  const kinds = [], keep = []; t = t.replace(new RegExp(`((?:(?<![\\w.])[a-z][\\w'-]*\\s+)+)(?=${BOX}\\b)`, 'g'), (run) => { const q = /^.*\b(?:an?|the|my|our|one|in|into|inside|needs?|wants?)\s/.exec(run), lead = q && things(q[0]).length + (new RegExp(`\\b${BOARD}\\b`).test(q[0]) ? 1 : 0) ? q[0] : '', m = run.slice(lead.length); return lead + m.split(/\s+/).filter(Boolean).map((x) => (PLAIN.test(x) ? (/^(?:plain|simple|small|little|just|only|empty|hollow|project|electronics?|plastic|rectangular|lidded)$/.test(x) ? '' : x) : ((LOOKS.test(x) ? keep : kinds).push(x), ''))).filter(Boolean).join(' ') + ' '; }).replace(new RegExp(`\\b${BOX}\\b`, 'g'), (m) => (new RegExp(`^${CASE}$`).test(m) ? m : (kinds.push(m), 'box')));
   const inner = insideSizes(t); if (inner) t = ` ${inner.rest} `; let parts = 0; if (new RegExp(`\\b${BOARD}\\b`).test(t)) for (const re of PARTS_HIGH) { const m = re.exec(t); if (m) { parts = +m[1]; t = t.replace(m[0], ' '); break; } }
   const list = sizesIn(t).filter((q) => q.how === 'set'), first = list.find((q) => q.axis !== 'height') || list[0], group = first ? oneGo(t, list, first) : [], doubt = sizeAsk(group), at = (k) => group.find((q) => q.axis === k) || list.find((q) => q.axis === k); if (doubt) return { doubt, text: t.trim() };
   const L = at('length'), W = at('width'), H = at('height'); if (!L || !W) return null;
-  const ends = (q) => q.index + q.text.length, whose = sizeOf(t, group[0].index, ends(group.at(-1))), inside = inner && H && group.includes(H) && !new RegExp(`^\\s*(?:mm\\s+)?${BOARD}\\b`).test(t.slice(ends(group.at(-1)))), board = whose === 'board' && !inside;
+  const ends = (q) => q.index + q.text.length, whose = sizeOf(t, group[0].index, ends(group.at(-1))), inside = inner && H && group.includes(H) && !new RegExp(`^\\s*(?:mm\\s+)?${BOARD}\\b`).test(t.slice(ends(group.at(-1)))), board = whose === 'board' && !inside; if (!boxed && !board && !/^\s*[\d.]/.test(t)) return null; // "my board is 90 x 50 mm" is enough
   // whose height it is: in one row with the other two, or joined to them, it is the board's with its parts on; said of the box, or before the board, it is the box's. Anything else is asked about
   const between = board && H && H.index > W.index ? t.slice(ends(W), H.index) : '', tall = !board || !H || inner ? 'box' : H.index === L.index || /^(?:[\s,x]|mm|and|by|is|it)*$/.test(between) && H.index > W.index && !(W.row && /,/.test(between)) || /\b(?:it|that|which) is\s*$/.test(between) || H.index < L.index && group.includes(H) && !OWN_SIZE.test(t.slice(0, H.index)) ? 'board' : H.index < L.index || new RegExp(`\\b${BOX}\\b`).test(between) || SAID_OUT.test(t.slice(ends(H))) ? 'box' : 'ask';
   if (tall === 'ask' && H.mm > PLATE_MOST) return { askHigh: H.mm, size: [L.mm, W.mm], more: [...keep, own && own.wall ? `${own.wall} mm walls` : '', tidy(t.slice(ends(H)))].filter(Boolean).join(', ') };
@@ -77,7 +77,7 @@ function boxOf(text) {
   const inL = w.pcbL + 2 * w.clr, inW = w.pcbW + 2 * w.clr, out = [inL + 2 * w.wall, inW + 2 * w.wall, w.floor + w.innerH + w.lidT], size = (l) => l.map(S).join(' × ');
   const rest = second ? [...keep, t.replace(new RegExp(`^.*?\\b(?:${CASE})\\b`), ' ').replace(/\s+/g, ' ').trim(), holes.words].filter(Boolean).join(', ') : [...keep, t.replace(NAMES, ' ')].join(', ').replace(new RegExp(`\\b(?:for|of|by|a|an|the|my|circuit|pcb|board|mm|with|and|that is|outside|outer|overall|in size|dimensions?|measurements?|size|sized|measuring|add|put|i|we|need|want|me|make|give|needs|it|it is|is${board ? '|have|has|got|wants|in|into|room|fit|fits|fitting|that|which|holds?|to hold|lidded|its' : ''})\\b`, 'g'), ' ').replace(/(?<!\d)\.|\.(?!\d)|[\s,;!()]+/g, ' ').trim();
   const P = wizardProject({ ...w, name: 'Box and lid', follows: inner ? 'inside' : 'outside' }), held = board ? (posts ? ` ${[posts.say, posts.hint].filter(Boolean).join(' ')}` : holes.none || second ? '' : ` ${NO_POSTS}`) : '';
-  return { project: P, ops: posts ? posts.ops(P) : [], kinds: kinds.join(' '), rest, held, said: `Made a box and lid, ${inner && !board ? `${size([inL, inW, w.innerH])} mm inside and ${size(out)} mm outside` : `${size(out)} mm outside${board ? '' : ` and ${size([inL, inW, w.innerH])} mm inside`}`}${H || board ? '' : ' (30 mm high, because no height was said)'}. ${board ? `It holds a board of ${S(w.pcbL)} × ${S(w.pcbW)} mm, ${w.boardH ? `${S(w.boardH)} mm` : `up to ${S(w.innerH - w.standoffH - w.lipH)} mm`} high with its parts` : lipWords(w).slice(0, -1)}${usb ? `. An opening for a USB-C plug is in the ${{ '-y': 'front', '+y': 'back', '-x': 'left', '+x': 'right' }[side]} wall` : ''}` };
+  return { project: P, of: board ? 'board' : second ? 'both' : 'box', ops: posts ? posts.ops(P) : [], kinds: kinds.join(' '), rest, held, said: `Made a box and lid, ${inner && !board ? `${size([inL, inW, w.innerH])} mm inside and ${size(out)} mm outside` : `${size(out)} mm outside${board ? '' : ` and ${size([inL, inW, w.innerH])} mm inside`}`}${H || board ? '' : ' (30 mm high, because no height was said)'}. ${board ? `It holds a board of ${S(w.pcbL)} × ${S(w.pcbW)} mm, ${w.boardH ? `${S(w.boardH)} mm` : `up to ${S(w.innerH - w.standoffH - w.lipH)} mm`} high with its parts` : lipWords(w).slice(0, -1)}${usb ? `. An opening for a USB-C plug is in the ${{ '-y': 'front', '+y': 'back', '-x': 'left', '+x': 'right' }[side]} wall` : ''}` };
 }
 
 /**
@@ -96,19 +96,47 @@ export function planStart(text, project, read) {
   const other = OTHER_BOARD.exec(text), box = boxOf(other ? text.replace(new RegExp(`(?<![\\w.-])${other[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s+(?:board|pcb))?(\\s+(?:project\\s+)?${BOX}\\b)?`, 'i'), (m, box) => (box ? ` ${box} ` : ' board ')) : text), file = other ? `Forge has no file for ${/^(?:arduino|raspberry|teensy|esp|pi)/i.test(other[1]) ? 'that board' : `"${other[1]}"`}` : '';
   if (box && box.ask) { const n = (v) => String(Math.round(v * 100) / 100), list = (add) => box.ask.map((v, i) => n(v + add[i])); return { ...say(`Is ${list([0, 0, 0]).join(' × ')} mm the size of the box, or of what goes in it?`), choices: [['size-box', 'The box', [0, 0, 0], ''], ['size-thing', 'What goes in it', [2, 2, 4], ' inside']].map(([act, label, add, how]) => ({ act, label, text: [`${box.more[0]} ${list(add).join(' x ')} mm${how}`, box.more[1]].filter(Boolean).join(', ') })) }; } // 1 mm round it, and the lid's lip over it
   if (box && box.askHigh) { const [l, w] = box.size, hi = box.askHigh; return { ...say(`Is ${hi} mm the height of the box, or of the board with its parts?`), choices: [['size-box', 'The box', `box ${hi} mm high for a board of ${l} x ${w} mm`], ['size-thing', 'The board', `box for a board of ${l} x ${w} x ${hi} mm`]].map(([act, label, text]) => ({ act, label, text: [text, box.more].filter(Boolean).join(', ') })) }; }
-  if (box && box.doubt) return { ...say(box.doubt.ask), choices: sizeWays(box.doubt, box.text) };
-  if (box && box.no) return say(`Nothing was made. ${box.no}`);
-  if (box) { const at = box.ops.length ? applyOps(box.project, box.ops, { actor: 'user' }).project : box.project, r = box.rest ? read(box.rest, at) : null, more = r && r.ops.length ? ` ${r.say}` : r && /[a-z]{3}/.test(box.rest) ? ` Not used: "${[box.kinds, box.rest].filter(Boolean).join(' ')}".` : '', kind = box.kinds && !(r && !r.ops.length && /[a-z]{3}/.test(box.rest)) ? ` Not used: "${box.kinds}".` : ''; return { start: box.project, ops: [...box.ops, ...(r ? r.ops : [])], run: null, say: `${file ? box.said.replace('. ', `. ${file}, so the box has no openings${/ board of /.test(box.said) ? '' : ' or posts'} for it. `) : box.said}.${box.held}${more}${kind}`, understood: true }; }
+  if (box && box.doubt) return { ...say(box.doubt.ask), of: 'box', choices: sizeWays(box.doubt, box.text) };
+  if (box && box.no) return { ...say(`Nothing was made. ${box.no}`), of: 'box' };
+  if (box) { const at = box.ops.length ? applyOps(box.project, box.ops, { actor: 'user' }).project : box.project, r = box.rest ? read(box.rest, at) : null, more = r && r.ops.length ? ` ${r.say}` : r && /[a-z]{3}/.test(box.rest) ? ` Not used: "${[box.kinds, box.rest].filter(Boolean).join(' ')}".` : '', kind = box.kinds && !(r && !r.ops.length && /[a-z]{3}/.test(box.rest)) ? ` Not used: "${box.kinds}".` : ''; return { start: box.project, of: box.of, ops: [...box.ops, ...(r ? r.ops : [])], run: null, say: `${file ? box.said.replace('. ', `. ${file}, so the box has no openings${/ board of /.test(box.said) ? '' : ' or posts'} for it. `) : box.said}.${box.held}${more}${kind}`, understood: true }; }
   if (other) return say(`${file}. Only the Pi Zero 2 W is built in. Upload the board (STEP, or an IDF pair) and Forge designs round it.`);
   return null;
+}
+// ───────── the example is open and the sentence is about something else
+const NEW = new RegExp(`^(?:(?:please|ok|okay|can you|could you|i (?:want|need|would like)(?: to)?|let'?s|how do i|no|now|and)[,\\s]+)*(?:(?:(?:start|open|create|make|begin|go to|give me)\\s+)?(?:with )?(?:an?\\s+|the\\s+)?(?:(?:brand )?new|empty|blank|fresh|clean)\\s+(?:empty |blank )?(?:project|design|file|document|start|page|sheet|slate)|(?:start|begin)\\s+(?:(?:it|this|all|everything)\\s+)?(?:(?:all )?over|again|afresh|fresh|anew|new|from scratch|from zero)|(?:clear|reset|delete|remove|discard|close)\\s+(?:everything|all|it all|(?:the|this) (?:project|example)))(?:\\s+(?:again|please|now))*$`);
+const MINE = /\b(?:my|our) own (?:[\w-]+ )?(?:board|pcb|circuit)\b|\b(?:another|a different|a custom|the wrong|not my|not the right) (?:board|pcb|circuit)\b|^i (?:don'?t|do not) (?:have|own|use|want) (?:an?|the) (?:raspberry )?pi\b|^(?:i have|i'?ve got|we have|here is|this is) (?:a|my|our) (?:custom )?(?:board|pcb|circuit)$/;
+const bare = (text) => String(text || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[.!?\s]+$/, '').replace(/\s+/g, ' ').trim(), ASKED = /["“”]|^\s*(?:what|how|why|which|who|where|when|is|are|does|did|do|rename|label|engrave|write|call)\b/i;
+/** "New project", "start over": a request for an empty page. */
+export const asksNew = (text) => NEW.test(bare(text));
+const ROUND_BOARD = /\b(?:honeycomb|hex\w*|pattern\w*|textur\w*|voronoi|lattice|organic|tapered|bullet|snap\S*|clam\s?shell|sleeve|sliding|rugged|compact|vents?|ventilat\w*|ports?|connectors?|chip|soc|hdmi|gpio|sd|camera)\b/;
+/** The words of a size that is for the case of the board in view: "make it 90 x 50 x 20 mm", "80 x 50 x 20 mm round this", "a compact case, 80 x 40 x 20 mm". A box is a thing of its own. */
+function ofThisOne(t) {
+  const head = t.slice(0, t.search(/\d/)), m = new RegExp(`\\b(?:it|this|that|(?:the|its) ${CASE})\\b`).exec(head);
+  return m && !new RegExp(`\\b${BOX}\\b`).test(head.slice(0, m.index)) || /\b(?:for|around|round|to (?:hold|fit)) (?:it|this|these)\b|\bthis one\b|\b(?:fits? (?:in|into|inside|within)|at most|no (?:larger|bigger|longer|wider|more) than|max(?:imum)?|up to|within|under)\b/.test(t) || !/\bbox\b/.test(t) && ROUND_BOARD.test(t);
+}
+/** Is the untouched example open, and does the request name something it is not: another board, a box of a size, a new project? Then it is read as in an empty project, and the example makes way. */
+export function leavesExample(text, P) {
+  const t = bare(text); if (!isExample(P)) return false; if (asksNew(t) || MINE.test(t) && !/^(?:is|are|what|how do i know)\b/.test(t)) return true; if (namesStarter(t) || ASKED.test(t)) return false;
+  const st = planStart(text, emptyProject(), () => ({ ops: [], say: '' })); return !!st && !/\bthis (?:circuit )?(?:board|pcb|circuit)\b/.test(t) && !(st.of === 'box' && ofThisOne(t));
+}
+export const ASIDE = 'The Pi Zero 2 W example was put aside: Undo brings it back.', OWN_BOARD = 'This is the case of the Pi Zero 2 W example. For your own board, upload it or say its size, like "box for a 90 x 50 mm board".';
+/** "design a case for my board" with the example in view makes the example's case, and says so. */
+export const saysMine = (text, P) => isExample(P) && /\b(?:my|our) (?:[\w-]+ ){0,2}?(?:board|pcb|circuit)\b/i.test(text);
+/** The answer to "new project": an empty page where there is the example, the way to one where there is work. { start } | { choices } | null. */
+export function planNew(text, P, aside = false) {
+  if (!asksNew(text) && !(aside && MINE.test(bare(text)))) return null; const on = (r) => ({ ops: [], run: null, understood: true, ...r });
+  if (aside) return on({ start: emptyProject(), blank: true, say: 'Started a new project. Upload your board, or say a size, like "box for a 90 x 50 mm board".' });
+  if (nothingYet(P)) return on({ refused: true, say: 'This is a new project. Start with a board, or say a size, like "box 100 x 60 x 30 mm".', choices: waysFor('') });
+  return (P.features || []).some((f) => f.type === 'enclosure') && !/\b(?:project|design|file|document|everything|all)\b/.test(bare(text)) ? null : on({ refused: true, say: 'New project asks first, then puts this one under Recent projects.', choices: [{ act: 'new', label: 'New project' }] });
 }
 // ───────── a case for another board or thing than the one in the project
 const split = (s) => String(s || '').toLowerCase().replace(/([a-z])(\d)/g, '$1 $2').replace(/(\d)([a-z])/g, '$1 $2').split(/[^a-z0-9]+/).filter(Boolean), SPELT = { esp: 'ESP', stm: 'STM', rp: 'RP', nodemcu: 'NodeMCU', xiao: 'XIAO' };
 const spelt = (s) => s.replace(/[a-z]+/gi, (w) => SPELT[w.toLowerCase()] || w[0].toUpperCase() + w.slice(1).toLowerCase());
 const HELD = 'batter(?:y|ies)|power ?banks?|(?:smart)?phones?|iphones?|tablets?|ipads?|laptops?|kindles?|watch(?:es)?|gopros?|ssds?|hard ?(?:drives?|disks?)|psus?|power suppl(?:y|ies)|chargers?|routers?|speakers?|amplifiers?|radios?|clocks?|keyboards?|controllers?|joysticks?|motors?|servos?|glasses|sunglasses|earbuds|headphones|keys|coins|pills|cards?';
-const FOR_HELD = new RegExp(`\\b(?:${CASE})\\s+(?:for|around|round|that (?:holds|fits)|to (?:hold|fit))\\s+((?:(?:an?|my|the|this|our|two|three|four|some|\\d+)\\s+)+(?:[\\w.-]+\\s+){0,3}?(?:${HELD}))\\b`, 'i');
+const FOR_HELD = new RegExp(`\\b(?:${CASE})\\s+(?:for|around|round|that (?:holds|fits)|to (?:hold|fit))\\s+((?:(?:an?|my|the|this|our|two|three|four|some|\\d+)\\s+)+(?:[\\w.-]+\\s+){0,3}?(?:${HELD}))\\b`, 'i'), HELD_CASE = new RegExp(`\\b((?:${HELD}))\\s+(?:${CASE})\\b`, 'i');
 /** A request that names another board, or another thing to hold, than the project has: { say, choices } | null. Without it the case would be made round the board that is there, and called done. */
 export function anotherBoard(text, P) {
+  const none = nothingYet(P) || isExample(P), held = none && !/\d|["“”]/.test(text) && !ASKED.test(text) && (FOR_HELD.exec(text) || HELD_CASE.exec(text)); if (held && findPartIn(P, held[1]).none) return { say: `How large is it? Say it like "box for ${/^(?:an?|my|our|two|three|four|some)\s/i.test(held[1]) ? held[1] : /s$/i.test(held[1]) ? `my ${held[1].replace(/^(?:the|this)\s+/i, '')}` : an(held[1].replace(/^(?:the|this)\s+/i, ''))}, 90 x 50 x 20 mm".`, choices: nothingYet(P) ? waysFor('') : [] };
   const id = Object.keys((P && P.assets) || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'), a = id && P.assets[id]; if (!a || /["“”]/.test(text) || /^\s*(?:what|how|why|which|who|where|when|is|are|does|did|do|rename|label|engrave|write|call)\b/i.test(text)) return null;
   const holds = `This project holds ${a.starter ? 'the Pi Zero 2 W' : `"${a.name}"`}.`, parts = new Set(a.parts.flatMap((p) => `${p.name} ${p.what || ''}`.toLowerCase().split(/[^a-z0-9]+/)));
   if (namesStarter(text) && !a.starter && !/\bpi\b.*\bzero\b/i.test(`${a.name} ${P.name}`)) return { say: `${holds} The Pi Zero 2 W is built in, and it starts a project of its own.`, choices: [{ act: 'newpi', label: 'New project with the Pi Zero' }] };
@@ -117,16 +145,21 @@ export function anotherBoard(text, P) {
     const own = new Set(split(a.starter ? a.name : `${a.name} ${P.name}`)), words = split(m[1].replace(/\b(?:plus|model \w\+?|r\d)\b/gi, ' ')), said = words.filter((w) => !/^(?:raspberry|arduino)$/.test(w) && !(w === 'pi' && words.includes('pico'))); if ((said.length ? said : words).every((w) => own.has(w)) || parts.has(m[1].toLowerCase().replace(/[^a-z0-9]/g, ''))) return null;
     const known = a.starter || OTHER_BOARD.test(`${a.name} ${P.name}`); return { say: `${holds} Forge has no file for the ${spelt(m[1])}: start a new project and upload it (STEP, or an IDF pair).${known ? '' : ' If that is the board in this project, say "design a case".'}`, choices: [] };
   }
-  const h = FOR_HELD.exec(t); if (!h || !findPartIn(P, h[1]).none) return null; const what = h[1].replace(/^(?:my|the|this|our)\s+/i, '');
+  const h = FOR_HELD.exec(t) || HELD_CASE.exec(t); if (!h || !findPartIn(P, h[1]).none) return null; const what = h[1].replace(/^(?:my|the|this|our)\s+/i, '');
   return { say: `${holds} Forge makes the case round it, not round ${/^(?:an?|two|three|four|some|\d)/i.test(what) ? what : `the ${what}`}. For a plain box, start a new project and say its size, like "box 100 x 60 x 30 mm inside".`, choices: [] };
 }
 export const START_SAY = 'There is nothing to change yet. Start with a board, or say a size, like "box 100 x 60 x 30 mm".';
 const DRAWN = /\b(cylinder|sphere|ball|cone|tube|pipe|ring|torus|cube|block|slab|plate|disc|disk|wedge|pyramid|prism|rod|hexagon|bracket|handle|hook|knob|gear|stand|vase)s?\b/;
 const LOST = /^\s*(?:help(?: me)?|hello|hi|hey|what (?:can|do) (?:you|i|it)\b.*|how (?:do|can|should) i (?:start|begin|use)\b.*|where do i start|get started|start)\s*[?.!]*\s*$/;
+/** "A phone stand", "cylinder 20 mm": a shape is drawn. { say, choices } | null. */
+export function drawnSay(text) {
+  const t = String(text || '').toLowerCase(), m = DRAWN.exec(t);
+  return m && !new RegExp(`\\b(?:${CASE})\\b`).test(t) ? { say: `${an(m[1], true)} is drawn, not said: choose a shape in the Draw menu, tap where it goes, then set its size.`, choices: [{ act: 'draw', label: 'Open Draw' }] } : null;
+}
 /** What to say in an empty project to a request that cannot be begun: { say, choices }. */
 export function startSay(text) {
-  const t = String(text || '').toLowerCase(), m = DRAWN.exec(t);
+  const t = String(text || '').toLowerCase(), shape = drawnSay(t);
   if (LOST.test(t)) return { say: 'Say what to make, like "design a pi zero enclosure" or "box 100 x 60 x 30 mm". Or start with one of these.', choices: waysFor('') };
-  if (m && !new RegExp(`\\b(?:${CASE})\\b`).test(t)) return { say: `${an(m[1], true)} is drawn, not said: choose a shape in the Draw menu, tap where it goes, then set its size.`, choices: [{ act: 'draw', label: 'Open Draw' }, ...waysFor('')] };
+  if (shape) return { ...shape, choices: [...shape.choices, ...waysFor('')] };
   return { say: START_SAY, choices: waysFor(text) };
 }

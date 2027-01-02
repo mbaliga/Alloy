@@ -45,7 +45,7 @@ test('the envelope, the volumes and the plate row are those of the finished case
   const P = made(), plain = await judged(P), tall = await judged(apply(P, block())); assert.deepEqual(plain.c.metrics.envelope_mm, [68.8, 16.9, 36.2]);
   for (const r of [plain, tall]) { assert.ok(Math.abs(r.c.metrics.shell_cm3 - r.body('Shell').volume / 1000) < 0.006, `${r.c.metrics.shell_cm3} is the shell that is built`); assert.ok(Math.abs(r.c.metrics.cap_cm3 - r.body('Cap').volume / 1000) < 0.006); }
   assert.ok(Math.abs(tall.c.metrics.envelope_mm[1] - 53.9) < 0.05, String(tall.c.metrics.envelope_mm)); assert.match(tall.row(/build volume/).detail, /53\.9/);
-  const f = sizeFacts({ project: apply(P, block()), result: tall.b }, { res: tall.c }); assert.deepEqual(f.envelope_mm, tall.c.metrics.envelope_mm); assert.ok(Math.abs(f.plastic_mm3 / 1000 - tall.c.metrics.plastic_cm3) < 0.02, 'the vents are out of the volume');
+  const f = sizeFacts({ project: apply(P, block()), result: tall.b }, { res: tall.c }); { const [l, h, w] = tall.c.metrics.envelope_mm; assert.deepEqual(f.envelope_mm, [l, w, h], 'length, width, height'); } assert.ok(Math.abs(f.plastic_mm3 / 1000 - tall.c.metrics.plastic_cm3) < 0.02, 'the vents are out of the volume');
   const wide = apply(P, { op: 'add_feature', feature: { type: 'box', name: 'Wing', body: 'Shell', op: 'add', size: ['400', '3', '10'], anchor: 'center', pos: ['0', '11', '0'] } }); assert.equal((await judged(wide)).row(/build volume/).pass, false, 'too long for the plate now');
 });
 
@@ -78,7 +78,7 @@ test('the ribs: none for a fitted case, down to the floor and out to both sides 
 });
 
 test('the design guard keeps the size that was asked for on a fresh board', async () => {
-  let P = say(starterProject(), 'enclosure 80 x 50 x 20'); const out = await settle({ check: async () => (await judged(P)).c, read: () => { const s = compactState(P); return { level: s ? s.level : 0, style: s ? s.style : '' }; }, redesign: async (o) => { P = apply(P, { op: 'design_enclosure', ...o }); } });
+  let P = say(starterProject(), 'enclosure 80 x 50 x 20 for this board'); const out = await settle({ check: async () => (await judged(P)).c, read: () => { const s = compactState(P); return { level: s ? s.level : 0, style: s ? s.style : '' }; }, redesign: async (o) => { P = apply(P, { op: 'design_enclosure', ...o }); } });
   assert.ok(out.passed, JSON.stringify(out.res.failed)); assert.deepEqual(out.steps, []); assert.deepEqual(out.res.metrics.envelope_mm, [80, 20, 50]);
 });
 

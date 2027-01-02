@@ -90,7 +90,7 @@ test('"redo" goes forward after an undo, and is never read as a new design', asy
 });
 
 test('a case for another board: it is not made round the board that is open, and the answer says how to get one', async () => {
-  for (const t of ['make a case for raspberry pi 4', 'case for raspberry pi 5', 'design an enclosure for arduino nano', 'enclosure for a 9v battery', 'case for esp32', 'a case for pi 3', 'case for my phone']) for (const P of [starterProject(), (await casePage()).S.project]) { const p = page(P), s = await p.type(t); assert.equal(p.S.project, P, `${t}: ${s}`); assert.match(s, /^Nothing changed\./, t); assert.match(s, /board|Import|file|size/i, t); }
+  for (const t of ['make a case for raspberry pi 4', 'case for raspberry pi 5', 'design an enclosure for arduino nano', 'enclosure for a 9v battery', 'case for esp32', 'a case for pi 3', 'case for my phone']) for (const P of [starterProject(), (await casePage()).S.project]) { const p = page(P), s = await p.type(t); assert.equal(p.S.project, P, `${t}: ${s}`); assert.match(s, P.features.length ? /^Nothing changed\./ : /^(?:Nothing changed\.|Forge has no file for that board\.)/, t); assert.match(s, /board|Import|file|size|large/i, t); }
   for (const t of ['case for my pi zero', 'case for my raspberry pi zero 2 w', 'design a case for the board', 'design a case for my workshop', 'case for the camera', 'make a case for it', 'a case for outdoors']) assert.equal(anotherBoard(t, starterProject()), null, t);
   const own = boardProject('large board (100 x 60) with a tall capacitor'); assert.ok(anotherBoard('design a pi zero enclosure', own), 'the built-in board is another one too, when a board of their own is open'); assert.equal(anotherBoard('design an enclosure for it', own), null);
 });

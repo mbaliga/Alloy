@@ -6,7 +6,7 @@
 // E is what the page gives: see main.js createAsk(). Every function of E is called late, so the page can make its parts in any order.
 import { askModel, awayPlan, awayNote, AWAY_TAG } from './model-ask.js';
 import { localPlan, takeMade } from './local-prompt.js';
-import { nothingYet, namesStarter } from './start-words.js';
+import { nothingYet, namesStarter, leavesExample, asksNew, ASIDE } from './start-words.js';
 import { starterProject } from './starter.js';
 import { readSentence } from './direct-words.js';
 import { isUndoText, isRedoText, aboutStep, componentFor, plainLabel, plateAsked } from './local-focus.js';
@@ -16,7 +16,7 @@ import { gateText } from './change-gate.js';
 import { stepMark, isLast, undoLink } from './undo-link.js';
 import { focusForAI, focusFromSelection, selectionKey } from './ask-focus.js';
 import { asksEnclosure, stepModelImport, assemblyId } from './import-review.js';
-import { applyOps, usesOcct, bodyLocked } from '../../packages/core/src/model.js';
+import { applyOps, emptyProject, usesOcct, bodyLocked } from '../../packages/core/src/model.js';
 import { plainReply } from './plain-reply.js';
 import { printAnswer } from '../../packages/core/src/print-orient.js';
 import { kernelNote } from '../../packages/core/src/offline-msg.js';
@@ -41,7 +41,7 @@ const SHUT_OR_OPEN = /^\s*(?:please |now |then |and |no,? )*(?:(close|seal|cover
 /** What a change made or changed, when that is one thing: a step, or the opening of one part. "It" in the next request is that thing. null for the whole design. */
 export function madeBy(was, now, ops) {
   const had = new Map(((was || {}).features || []).map((f) => [f.id, JSON.stringify(f)])), step = (f) => ({ kind: 'feature', id: f.id, name: f.name || f.type, body: f.body }), list = ops || [];
-  if (!list.length || list.some((o) => !/^(?:add_feature|add_text|update_feature|retype_feature|set_port)$/.test(o.op))) return null;
+  if (!list.length || list.some((o) => !/^(?:add_feature|add_text|update_feature|retype_feature|set_port|remove_feature)$/.test(o.op)) || list.every((o) => o.op === 'remove_feature')) return null; // a hole that takes the place of the one before is a hole that was made
   const ports = [...new Set(list.filter((o) => o.op === 'set_port').map((o) => o.part))]; if (ports.length) {
     const c = ports.length === 1 && list.every((o) => o.op === 'set_port') && ((now.pcb || {}).components || []).find((x) => x.name === ports[0]); return c && c.source && typeof c.part === 'number' ? { kind: 'part', asset: c.source, i: c.part, name: now.assets[c.source].parts[c.part].name, opening: true } : null;
   }
@@ -74,7 +74,7 @@ export function createAsk(E) {
       const base = lp.start ? E.keepUnits(lp.start) : S.project, outcome = outcomeOf(lp, text);
       const env = { S, rebuildDone: E.rebuildDone }, check = reshapes(base, lp.ops), rows = lp.start ? (lp.ops.some((o) => o.op === 'design_enclosure') || !(base.features || []).length ? null : []) : check ? await failingRows(env) : null, steps = stepState(S); // a case made taller or wider, or given a hole: no design guard follows, so the fit is compared with what it was
       const r = lp.ops.length ? takeMade(base, lp.ops) || applyOps(base, lp.ops, { actor: 'user' }) : lp.start ? { project: base, log: [] } : null;
-      if (lp.start) { E.forget(); S.start = false; }
+      if (lp.start) { E.forget(); S.start = !!lp.blank; } // blank: a new project, with the start card
       if (r) { S.fitted = false; S.solo = null; E.commit(r.project); E.blip(980); } S.busy = held; const step = stepMark(S); // the step the Undo of these replies is for
       if (r) made(base, lp.ops);
       if (outcome !== 'refused') done();
@@ -161,10 +161,13 @@ export function createAsk(E) {
       const lp = await readByRules(prompt, ''); if (lp.start && !/Not used:|Not done:/.test(lp.say)) { await runLocalPlan({ ...lp, say: lp.say.replace(QUIET, '') }, { text: prompt, done }); return; }
       E.forget(); S.start = false; E.commit(E.keepUnits(starterProject()));
     }
-    await modelTurn(prompt, { convNote, done });
+    if (asksNew(prompt)) { await rulesTurn(prompt, { done }); return; } // an empty page needs no model
+    await modelTurn(prompt, { convNote, done, aside: leavesExample(prompt, S.project) });
   }
 
-  async function modelTurn(prompt, { convNote, done }) {
+  /** aside: the untouched example is open and the request is about something else, so the model starts from an empty project. It is one step with what the model makes, and the example comes back when it makes nothing. */
+  async function modelTurn(prompt, { convNote, done, aside = false }) {
+    if (aside) { S.busy = true; E.forget(); S.start = false; E.commit(E.keepUnits(emptyProject())); await E.rebuildDone(); } const back = () => { if (aside) { aside = false; E.undo(); } };
     const ac = new AbortController(); thinking(ac); say('Thinking…');
     const pre = Object.entries(S.result?.status || {}).filter(([, v]) => v.ok === false).map(([k]) => k), f = E.selFeature();
     const box = (b) => ({ name: b.name, size_mm: b.bbox.max.map((v, i) => r3(v - b.bbox.min[i])), min: b.bbox.min.map(r3), max: b.bbox.max.map(r3) });
@@ -190,14 +193,14 @@ export function createAsk(E) {
         },
       });
       thinking(null);
-      if (ans.stopped) { say('Stopped. Nothing was changed.', null, { outcome: 'answer' }); return; }
-      if (ans.away) { S.busy = true; try { await rulesTurn(prompt, { convNote, away: ans.why, done }); } finally { S.busy = false; } return; }
-      if (!ans.out) { E.blip(150, 0.15); const lp = awayPlan(prompt, S.project, { bodies: E.usedBodies() }); say('✕ ' + ans.why, lp.understood && !lp.refused ? h('div', { class: 'chips' }, h('button', { class: 'chip', type: 'button', 'data-act': 'rules', title: 'Read it without the AI', onclick: () => rulesTurn(prompt, { convNote, away: ans.why, done }) }, 'Use rules instead')) : undefined); return; }
+      if (ans.stopped) { back(); say('Stopped. Nothing was changed.', null, { outcome: 'answer' }); return; }
+      if (ans.away) { back(); S.busy = true; try { await rulesTurn(prompt, { convNote, away: ans.why, done }); } finally { S.busy = false; } return; }
+      if (!ans.out) { back(); E.blip(150, 0.15); const lp = awayPlan(prompt, S.project, { bodies: E.usedBodies() }); say('✕ ' + ans.why, lp.understood && !lp.refused ? h('div', { class: 'chips' }, h('button', { class: 'chip', type: 'button', 'data-act': 'rules', title: 'Read it without the AI', onclick: () => rulesTurn(prompt, { convNote, away: ans.why, done }) }, 'Use rules instead')) : undefined); return; }
       const out = ans.out; S.busy = true;
       S.chat.push({ role: 'user', content: 'REQUEST: ' + prompt }, { role: 'assistant', content: out.assistantText });
       S.chat = S.chat.slice(-8);
       const env = { S, rebuildDone: E.rebuildDone }, check = out.res.log.length > 0 && reshapes(S.project, out.plan.ops), was = check ? await failingRows(env) : null, steps = stepState(S);
-      if (out.res.log.length) { out.res = landed(S.project, base, out.res, out.plan.ops, 'ai'); E.commit(out.res.project); E.blip(980); } const step = stepMark(S);
+      if (out.res.log.length) { out.res = landed(S.project, base, out.res, out.plan.ops, 'ai'); E.commit(out.res.project, aside ? { quiet: true } : undefined); E.blip(980); if (aside) { aside = false; convNote = [convNote, ASIDE].filter(Boolean).join(' '); } } else back(); const step = stepMark(S);
       const undoBtn = out.res.log.length ? undoLink(UNDO, step) : null, log = () => out.res.log.map((l) => h('code', {}, l));
       const want = ['thermal', 'airflow', 'structural'].includes(out.plan.run) ? out.plan.run : null;
       const bad = out.res.log.length ? await E.containmentVerdict() : null; // bodies made around the device must contain it: say so instead of "Designed…"
@@ -212,7 +215,7 @@ export function createAsk(E) {
       const kf = guarded ? kernelNote(S) : null; // the kernel could not build it: say so, the ops stay undoable
       if (kf) say('✕ ' + kf, h('div', { class: 'log' }, undoLink(UNDO, step)));
       else if (want) { await E.rebuildDone(); await E.openAnalysis(want, { run: true }); }
-    } catch (e) { say('✕ ' + String(e.message || e)); E.blip(150, 0.15); }
+    } catch (e) { back(); say('✕ ' + String(e.message || e)); E.blip(150, 0.15); }
     finally { thinking(null); }
   }
   return { send, rulesTurn, runLocalPlan };

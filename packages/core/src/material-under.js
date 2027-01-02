@@ -16,20 +16,31 @@ function stretches({ pos, idx }, a, s, u, v, top) {
   for (const [d, way] of hits) { const was = inside; inside += way; if (was <= 0 && inside > 0) from = d; else if (was > 0 && inside <= 0) out.push([from, d]); }
   return out;
 }
+const ROUND = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [0.7, -0.7], [-0.7, 0.7], [-0.7, -0.7]], FAR = 80; // mm: no opening in a wall is wider than twice this
+/** The plastic nearest to a spot that lies in an opening: the thinnest stretch on the first ring that meets the wall, so that a side wall that runs along the cut is never taken for it. On a curved wall the surface may fall away with the distance. */
+function besideIt(m, a, s, point, off) {
+  const U = (a + 1) % 3, V = (a + 2) % 3;
+  for (const fall of [0, 0.5]) for (let r = 0.5, met = 0, best = null; r <= FAR; r *= 1.2) {
+    for (const [x, y] of ROUND) { const q = stretches(m, a, s, point[U] + r * x + off, point[V] + r * y + 0.7 * off, point[a]).find(([from, to]) => to > 0.02 && Math.abs(from) < NEAR + fall * r); if (q && (!best || q[1] < best[1])) best = q; }
+    if (best && (met++ || r * 1.2 > FAR)) return Object.assign(best, { beside: true }); // one ring more: the first one may have met only a side wall
+  }
+  return null;
+}
 /**
  * materialUnder(body, point, face, { w, h }) -> { thick, through } in mm, or null when there is nothing to measure. `face` is the side the spot is on ('-y': the plastic lies towards +y).
  * thick: the plastic right under the spot. through: how deep a cut of w x h mm round the spot has to go to come out everywhere, which is more on a curved or sloping wall; a wall that runs
- * along the cut beside the spot is not counted.
+ * along the cut beside the spot is not counted. Where the spot lies in an opening or a pocket that is there, the wall beside it says how thick it is (beside: true): a cut that is made again with
+ * another size goes as deep as the one before, and never on to the wall behind.
  */
 export function materialUnder(body, point, face, { w = 0, h = w } = {}) {
   const m = body && (body.mesh || body.view); if (!m || !m.pos || !m.pos.length || !/^[+-][xyz]$/.test(face || '')) return null;
   const a = 'xyz'.indexOf(face[1]), s = face[0] === '+' ? 1 : -1, U = (a + 1) % 3, V = (a + 2) % 3, off = 1.7e-4; // off the edges between triangles
   const at = (du, dv) => stretches(m, a, s, point[U] + du + off, point[V] + dv + 0.7 * off, point[a]).find(([from, to]) => to > 0.02 && from < NEAR);
-  const mid = at(0, 0); if (!mid) return null;
+  const mid = at(0, 0) || besideIt(m, a, s, point, off); if (!mid) return null;
   const thick = mid[1] - Math.max(0, mid[0]), far = Math.max(thick * 1.6, thick + 2); let through = mid[1];
-  for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [0.7, -0.7], [-0.7, 0.7], [-0.7, -0.7]]) for (const k of [1, 0.5]) {
+  for (const [x, y] of ROUND) for (const k of [1, 0.5]) {
     const r = w || h ? stretches(m, a, s, point[U] + x * k * w / 2 + off, point[V] + y * k * h / 2 + 0.7 * off, point[a]).find(([, to]) => to > 0.02) : null;
     if (r && r[1] <= far) through = Math.max(through, r[1]);
   }
-  return { thick, through };
+  return { thick, through, ...(mid.beside ? { beside: true } : {}) };
 }

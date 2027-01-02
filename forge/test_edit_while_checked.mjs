@@ -28,6 +28,6 @@ test('a model\'s ops go onto the design as it is now; the same project is not wo
   const gone = [{ op: 'update_feature', id: base.features[0].id, set: { wall: '2' } }]; assert.throws(() => landed(starterProject(), base, applyOps(base, gone, { actor: 'ai' }), gone, 'ai'), /changed while this was being checked/);
 });
 test('no commit in the app writes a project worked out before a wait', async () => {
-  const src = await readFile('src/ask.js', 'utf8'); assert.match(src, /landed\(S\.project, base, out\.res, out\.plan\.ops, 'ai'\); E\.commit\(out\.res\.project\)/); assert.equal(typeof failingRows, 'function');
+  const src = await readFile('src/ask.js', 'utf8'); assert.match(src, /landed\(S\.project, base, out\.res, out\.plan\.ops, 'ai'\); E\.commit\(out\.res\.project[,)]/); assert.equal(typeof failingRows, 'function');
   const local = src.slice(src.indexOf('async function runLocalPlan')); assert.ok(local.indexOf('await failingRows(env)') < local.indexOf('applyOps(base, lp.ops'), 'the ops are applied after the wait');
 });

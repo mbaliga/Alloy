@@ -106,14 +106,21 @@ export function starterAssembly() {
   return { asset, preview };
 }
 
+/** The board of the example as it comes: tagged and turned flat. */
+function exampleBoard() { const { asset, preview } = starterAssembly(); asset.orient = guessOrient(asset); applyGuess(asset, guessTags(asset)); return { asset, preview }; }
+let asItComes = '';
+/** True when a project is the example and nothing was made or changed in it: no step, no case, the board with its parts as it comes. */
+export function isExample(P) {
+  const a = Object.values((P && P.assets) || {}); if (a.length !== 1 || !a[0] || !a[0].starter || (P.features || []).length || (P.params || []).length) return false;
+  return JSON.stringify(a[0]) === (asItComes = asItComes || JSON.stringify(exampleBoard().asset));
+}
+
 /**
  * The project Forge opens with on a first visit: the board alone (no enclosure yet), tagged and turned flat, with its assumed heat on
  * the analysis conditions so the heat and airflow analyses have something to say as soon as an enclosure exists. Seeds the preview cache.
  */
 export function starterProject(id = 'asm-starter') {
-  const { asset, preview } = starterAssembly();
-  asset.orient = guessOrient(asset);
-  applyGuess(asset, guessTags(asset));
+  const { asset, preview } = exampleBoard();
   previewCache.put(id, asset, preview);
   const P = emptyProject(); P.name = 'Pi Zero enclosure'; P.assets[id] = asset;
   return P;

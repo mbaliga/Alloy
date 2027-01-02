@@ -66,7 +66,7 @@ const stillFailing = (rows) => (rows && rows.length ? `Fit check: still failing 
 export function brokenBy(before, after) {
   const was = new Set((before || []).map((x) => x.key)), fresh = (after || []).filter((x) => !was.has(x.key));
   const more = fresh.length - 2, say = fresh.slice(0, more > 1 ? 2 : 3).map((x) => x.text).join('; '); // the rest is on the Check panel
-  return fresh.length ? `Fit check: ${say}${more > 1 ? `; and ${more} more under Check` : ''}. Undo, or ask for less.` : '';
+  return fresh.length ? `Fit check: ${say}${more > 1 ? `; and ${more} more under Check` : ''}.${wayOut(fresh.map((x) => x.text), ' Undo, or ask for less.')}` : '';
 }
 /** The ops that change the shape of a case, a box or a body without designing it again: no design guard runs after them, so the fit is checked and a broken row is said. */
 const RESHAPES = new Set(['set_enclosure_stations', 'add_feature', 'update_feature', 'retype_feature', 'apply_template', 'keep_from', 'set_port', 'set_part_clearance', 'set_part_type', 'add_button', 'add_light_pipe', 'add_text', 'set_param', 'set_body_material', 'move_part', 'rotate_part', 'delete_part', 'remove_feature', 'move_feature']);
@@ -83,8 +83,14 @@ export function reasonFirst(text, who) {
   const t = String(text || ''), m = /^(?:Pointing at (?:(?!: ).)+: )?(?:[Nn]othing changed(?: yet)?|[Nn]othing was changed)[.:]\s*(?=\S)/.exec(t); if (!m) return t;
   const why = t.slice(m[0].length); return `Nothing changed. ${why[0].toUpperCase()}${why.slice(1)}${who && !why.includes(who) ? ` (About: ${who}.)` : ''}`;
 }
+/** A cap or a light pipe that stands in the way of the board as it slides in: room does not help, another way to close does. */
+const TWO_HALVES = 'A case in two halves closes over it: say "two halves with screws"';
+/** What to do about failing rows, after they were said. */
+export const wayOut = (texts, else0) => (texts.length && texts.every((t) => t.includes(TWO_HALVES)) ? ' Undo takes it back.' : else0);
 /** One failing row in plain words. */
 export function plainRow(c) {
+  const steps = /^No failing features$/.test(c.label || ''), n0 = steps && (c.items || []).length || 1; if (steps) return `${n0 > 1 ? `${n0} steps` : 'one step'} did not build: ${String(c.detail || '').replace(/\.$/, '')}`;
+  const slid = [...String(c.detail || '').matchAll(/(?:^|; )(.+?) meets (.+?) (?:\([\d.]+ mm³\)|as the lid slides in)/g)]; if (/^the (?:board slides in under|lid slides in with) /.test(c.label || '') && slid.length) { const lid = /^the lid/.test(c.label), own = [...new Set(slid.map((q) => q[lid ? 1 : 2]))], met = [...new Set(slid.map((q) => q[lid ? 2 : 1]))].map(plainPartName); return `${own.join(' and ')} ${own.length > 1 ? 'are' : 'is'} in the way of ${met.length > 1 ? `${met.slice(0, -1).join(', ')} and ${met.at(-1)}` : met[0]} when the ${lid ? 'lid' : 'board'} slides in. ${TWO_HALVES}`; }
   const m = /^no interference: (.+)$/.exec(c.label || '');
   if (m) return `this would cut into ${/^(?:board|pcb)$/i.test(m[1]) ? 'the board' : plainPartName(m[1])}${/([\d.]+) mm³/.test(c.detail) ? ` by ${/([\d.]+) mm³/.exec(c.detail)[1]} mm³` : ''}`;
   const w = /^wall around (.+?) >= /.exec(c.label || '');

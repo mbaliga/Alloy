@@ -10,6 +10,7 @@ import { envelopeOf, limitingParts, LEVEL_NAMES, CHECK_WALL, EPS } from '../temp
 import { CLAM } from '../templates/pcb-enclosure/clamshell.js';
 import { SLIDE } from '../templates/pcb-enclosure/slide.js';
 import { fieldValue } from './expr.js';
+import { lengthWidthHeight as lwh } from './sides.js';
 
 export { LEVEL_NAMES };
 export const LEVEL_DEFAULTS = [{ wall: 1.6, clearance: 0.3 }, { wall: 1.2, clearance: 0.2 }, { wall: 1.2, clearance: 0.2 }];
@@ -108,10 +109,10 @@ export function limitsText(meta, pcb) {
 export function reportParts(meta, env, pcb) {
   if (!meta || !env) return { head: '', limits: '', text: '' };
   const cm3 = cm3Of(env), fl = meta.floor_cm3, over = fl ? (cm3 / fl - 1) * 100 : 0;
-  const size = `${env.map((v) => r1(v)).join(' x ')} mm (${(Math.round(cm3 * 10) / 10).toFixed(1)} cm3)`;
+  const size = `${lwh(env).map((v) => r1(v)).join(' x ')} mm (${(Math.round(cm3 * 10) / 10).toFixed(1)} cm3)`;
   const rel = over < 0.5 ? 'this is that size' : `you are ${Math.round(over)}% above it`;
   const hint = over < 0.5 || meta.level >= 2 || meta.two ? '' : meta.level === 0 ? ' Say "compact" or "super compact" to tighten it.' : ' Say "even smaller" to tighten it.';
-  const head = `Envelope ${size}. ${meta.two ? 'A case with an end cap could be' : 'Smallest under Forge\'s rules:'} about ${fl.toFixed(1)} cm3 (${meta.floor_mm.join(' x ')} mm; ${Math.min(meta.wall, 1.2)} mm walls, ${meta.clearance} mm clearance)${meta.two ? '' : `, ${rel}`}.${hint}`;
+  const head = `Envelope ${size}. ${meta.two ? 'A case with an end cap could be' : 'Smallest under Forge\'s rules:'} about ${fl.toFixed(1)} cm3 (${lwh(meta.floor_mm).join(' x ')} mm; ${Math.min(meta.wall, 1.2)} mm walls, ${meta.clearance} mm clearance)${meta.two ? '' : `, ${rel}`}.${hint}`;
   const limits = limitsText(meta, pcb);
   return { head, limits, text: `${head} What limits it: ${limits}` };
 }
@@ -125,7 +126,7 @@ export function leversText(P) {
   const st = compactState(P); if (!st || !st.meta) return '';
   const m = st.meta, w = Math.min(st.wall || m.wall, 1.2), c = Number.isFinite(st.clearance) ? st.clearance : m.clearance, pcb = P.pcb || {};
   const at = (clearance) => { try { return envelopeOf(pcb, { wall: w, clearance, level: 2, screws: !!m.screws, fastener: 'M2', style: 'monolith' }); } catch (_) { return null; } };
-  const sz = (e) => `${e.mm.join(' x ')} mm (${e.cm3.toFixed(1)} cm3)`;
+  const sz = (e) => `${lwh(e.mm).join(' x ')} mm (${e.cm3.toFixed(1)} cm3)`;
   const bits = [`That is the minimum under Forge's rules, not a physical minimum. It uses ${c} mm clearance and ${w} mm walls; the exact check keeps ${CHECK_WALL} mm around every part.`];
   if (c > 1e-9) { const e = at(0); if (e) bits.push(`The one lower figure is "0 mm clearance": about ${sz(e)}. It leaves no room for print tolerance, so parts may not slide in. Undo brings the other back.`); }
   else bits.push('Clearance is already 0 mm, so the parts set the size.');
@@ -141,7 +142,7 @@ export function floorText(P) {
   if (!m) return '';
   const env = m.predicted_mm || m.floor_mm;
   const why = st.limit ? ` Super compact did not pass the exact check on this board (${st.limit.why}).` : '';
-  return `Already at the smallest under Forge's rules: ${cm3Of(env).toFixed(1)} cm3, ${env.join(' x ')} mm. It is ${levelLabel(st.level)}, with ${Math.min(st.wall || m.wall, 1.2)} mm walls and ${Number.isFinite(st.clearance) ? st.clearance : m.clearance} mm clearance.${why} ${limitsText(m, P.pcb || {})} ${leversText(P)}`.trim();
+  return `Already at the smallest under Forge's rules: ${cm3Of(env).toFixed(1)} cm3, ${lwh(env).join(' x ')} mm. It is ${levelLabel(st.level)}, with ${Math.min(st.wall || m.wall, 1.2)} mm walls and ${Number.isFinite(st.clearance) ? st.clearance : m.clearance} mm clearance.${why} ${limitsText(m, P.pcb || {})} ${leversText(P)}`.trim();
 }
 
 /** What the model is told about how tight the enclosure is: the level, the envelope it should give, the smallest this board allows, and any limit found. */

@@ -93,7 +93,7 @@ export function spaceHtml(sp, { subject = '' } = {}) {
     tr([td('Unused space'), td(`${mm3(sp.unused.volume_mm3.value)}${sp.unused.share != null ? ` (${Math.round(sp.unused.share * 100)} % of the void)` : ''}`, 'num'), td(esc(sp.unused.volume_mm3.method) + ': void minus the parts inside it')]),
     tr([td('Plastic volume'), td(mm3(sp.enclosure.plastic_mm3.value), 'num'), td(esc(sp.enclosure.plastic_mm3.method))]),
     tr([td('Centre of mass (plastic only, x y z)'), td(sp.enclosure.com.value ? esc(sp.enclosure.com.value.map((v) => v.toFixed(1)).join(' ')) + ' mm' : '–', 'num'), td(esc(sp.enclosure.com.method) + ', uniform density, parts left out')]),
-    tr([td('Enclosure size'), td(esc(sp.enclosure.size_mm.map((v) => v.toFixed(1)).join(' × ')) + ' mm', 'num'), td(`exact box; print volume ${esc(sp.enclosure.print.volume.join(' × '))} mm`)]),
+    tr([td('Enclosure size (x × y × z)'), td(esc(sp.enclosure.size_mm.map((v) => v.toFixed(1)).join(' × ')) + ' mm', 'num'), td(`exact box; print volume ${esc(sp.enclosure.print.volume.join(' × '))} mm`)]),
   ], ['', 'num', '']));
   if (sp.cavity.exactNote) o.push(`<p class="dim sub">Exact void: ${esc(sp.cavity.exactNote)}.</p>`);
   if (sp.slack) o.push('<h3 class="sub">Free space along each axis</h3>' + table(['Axis', 'Low side', 'High side', 'Total'], ['x', 'y', 'z'].map((a) => tr([td(a), td(mmv(sp.slack[a][0]), 'num'), td(mmv(sp.slack[a][1]), 'num'), td(mmv(sp.slack[a][0] + sp.slack[a][1]), 'num')])), ['', 'num', 'num', 'num']) + `<p class="dim sub">From the parts' box to the void's box, each side; ${esc(sp.slack.method)}.</p>`);
@@ -150,14 +150,14 @@ export function buildReportHtml(d) {
   const o = sizeNow.original;
   if (sizeNow.envelope_mm) {
     const vol = (e) => e.reduce((a, b) => a * b, 1);
-    const rows = [tr([td(`Envelope${sizeNow.shut ? ', lid on' : ''} (${UNIT.len})`), td(esc(o ? o.envelope_mm.map(nl).join(' × ') : 'no original case'), 'num'), td(esc(sizeNow.envelope_mm.map(nl).join(' × ')), 'num'), td(o ? esc(pct(vol(sizeNow.envelope_mm), vol(o.envelope_mm)) + ' volume') : '', 'num')])];
+    const rows = [tr([td(`Length × width × height${sizeNow.shut ? ', lid on' : ''} (${UNIT.len})`), td(esc(o ? o.envelope_mm.map(nl).join(' × ') : 'no original case'), 'num'), td(esc(sizeNow.envelope_mm.map(nl).join(' × ')), 'num'), td(o ? esc(pct(vol(sizeNow.envelope_mm), vol(o.envelope_mm)) + ' volume') : '', 'num')])];
     if (o && o.plastic_mm3) rows.push(tr([td('Plastic (cm³, estimate)'), td(n1(o.plastic_mm3 / 1000), 'num'), td(n1(sizeNow.plastic_mm3 / 1000), 'num'), td(esc(pct(sizeNow.plastic_mm3, o.plastic_mm3)), 'num')]));
     else rows.push(tr([td('Plastic (cm³, estimate)'), td('–', 'num'), td(n1((sizeNow.plastic_mm3 || 0) / 1000), 'num'), td('', 'num')]));
     rows.push(tr([td(`Mass (g, estimate) at ${esc(sizeNow.density)} g/cm³`), td(o && o.plastic_mm3 ? n1(o.plastic_mm3 / 1000 * sizeNow.density) : '–', 'num'), td(n1(sizeNow.mass_g), 'num'), td(o && o.plastic_mm3 ? esc(pct(sizeNow.plastic_mm3, o.plastic_mm3)) : '', 'num')]));
     out.push(table(['', o ? 'Original case' : 'Original', 'This design', 'Change'], rows, ['', 'num', 'num', 'num']));
     out.push(`<p class="dim sub">Mass is the printed plastic only (volume × density: ${esc(sizeNow.density_text || `${sizeNow.density} g/cm³, the project setting`)}). It is an estimate and ignores infill and walls the slicer will choose.${o ? ' Original-case plastic is measured from the imported case solids.' : ''}</p>`);
   }
-  if ((sizeNow.bodies || []).length) out.push(table(['Body', `Size (${UNIT.len})`, 'Volume (cm³)', 'Mass (g)'], sizeNow.bodies.map((b) => tr([td(esc(b.name)), td(esc(b.size_mm.map(nl).join(' × ')), 'num'), td(n1(b.volume_mm3 / 1000), 'num'), td(n1(b.mass_g), 'num')])), ['', 'num', 'num', 'num']));
+  if ((sizeNow.bodies || []).length) out.push(table(['Body', `Length × width × height (${UNIT.len})`, 'Volume (cm³)', 'Mass (g)'], sizeNow.bodies.map((b) => tr([td(esc(b.name)), td(esc(b.size_mm.map(nl).join(' × ')), 'num'), td(n1(b.volume_mm3 / 1000), 'num'), td(n1(b.mass_g), 'num')])), ['', 'num', 'num', 'num']));
   if (d.frame) out.push(`<p class="dim sub" id="r-frame">${esc(d.frame)}</p>`);
   out.push('</section>');
 

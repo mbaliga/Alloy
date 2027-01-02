@@ -2,7 +2,7 @@
 // generate the keep-outs and the enclosure feature. Pure functions over the document (Node-testable). Every guess is a normal
 // edit of the document (orientation on the asset, tags on the parts, a pcb block, an enclosure feature), so it can be undone and
 // corrected by hand; nothing here is hidden state. It is a heuristic and says what it decided.
-import { sideWord } from './sides.js';
+import { sideWord, lengthWidthHeight as lwh } from './sides.js';
 import { clone, emptyAnalysis, defaultFeature, featureLocked, newId } from './model.js';
 import { orientOf, orientBox, turn, IDENTITY } from './assembly.js';
 import { pcbFromTags } from './pcb-tags.js';
@@ -429,10 +429,10 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
     spec.cap = { ...spec.cap, screwPositions: [], plugComponents: [] };
     for (const cp of P.pcb.components) delete cp.cradle;
     if (asksScrews === true) tell('no screws: the cap of an organic body is a push fit'); meta.screws = false; meta.predicted_mm = org.envelope_mm; meta.predicted_cm3 = Math.round(org.envelope_mm[0] * org.envelope_mm[1] * org.envelope_mm[2] / 100) / 10; meta.organic = { stations: org.stations };
-    log.push(`organic body: smooth outside, ${org.stations} stations that follow the parts, ${w} mm walls, ${c} mm around the parts; ${org.envelope_mm.join(' x ')} mm; the cap is a push fit`);
+    log.push(`organic body: smooth outside, ${org.stations} stations that follow the parts, ${w} mm walls, ${c} mm around the parts; ${lwh(org.envelope_mm).join(' x ')} mm; the cap is a push fit`);
   }
   if (level > 0 && style !== 'organic') {
-    log.push(`${levelLabel(level)}: ${w} mm walls${level >= 2 ? ` (${meta.minWall} mm where a wall hugs a part)` : ''}, ${c} mm around the parts; expected ${meta.predicted_mm.join(' x ')} mm (${meta.predicted_cm3} cm3), the smallest under Forge's rules is about ${meta.floor_cm3} cm3`);
+    log.push(`${levelLabel(level)}: ${w} mm walls${level >= 2 ? ` (${meta.minWall} mm where a wall hugs a part)` : ''}, ${c} mm around the parts; expected ${lwh(meta.predicted_mm).join(' x ')} mm (${meta.predicted_cm3} cm3), the smallest under Forge's rules is about ${meta.floor_cm3} cm3`);
     if (!meta.screws) log.push('cap: push fit, no screw bosses at this size (a wall this thin cannot hold a screw); add glue or tape, or ask for "with screws"');
     if (style === 'bullet') log.push(`tapered body: the snout adds ${meta.nose_mm} mm of length in front of the board (shortened from 12 mm at this level); a straight body is the compact one`);
   }
@@ -447,7 +447,7 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
   if (arch === 'clamshell') { clam = sizeClamshell(P, id, spec, P.pcb, { wall: w, clearance: c, fastener, style }); log.push(...clam.log); }
   if (arch === 'snap') { clam = sizeSnap(P, spec, P.pcb, { wall: w, clearance: c, style, body: (f0 && f0.body) || 'Shell' }); log.push(...clam.log); }
   if (arch === 'slide') { clam = sizeSlide(P, spec, P.pcb, { wall: w, clearance: c, style }); log.push(...clam.log); }
-  const oc = originalCase(a); if (oc && oc.plastic_mm3) { spec.referencePlasticMm3 = oc.plastic_mm3; log.push(`original case: ${oc.envelope_mm.join(' × ')} mm, ${(oc.plastic_mm3 / 1000).toFixed(1)} cm³ of plastic, kept as a ghost to compare against`); }
+  const oc = originalCase(a); if (oc && oc.plastic_mm3) { spec.referencePlasticMm3 = oc.plastic_mm3; log.push(`original case: ${lwh(oc.envelope_mm).join(' × ')} mm, ${(oc.plastic_mm3 / 1000).toFixed(1)} cm³ of plastic, kept as a ghost to compare against`); }
   if (sp0.stationsEdited) dropped.push('the cross-section you edited is made again from the parts');
   if (choice != null) spec.screws = choice;
   if (wallHeld) spec.wallHeld = wallHeld; // what the walls go back to when the case is closed another way

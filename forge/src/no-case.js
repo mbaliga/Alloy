@@ -8,9 +8,11 @@ import { plainBox } from './direct-words.js';
 import { sizeOwner } from './size-subject.js';
 import { namesStarter } from './start-words.js';
 import { readSpot } from './local-focus.js';
+import { readSpread, saySpread } from './hole-spread.js';
 
 const S = (v) => String(Math.round(v * 100) / 100);
 const ASKS = /^\s*(?:(?:please|now|then|also|and)\s+)*(?:(?:i|we)\s+(?:want|need|would like)\s+|give (?:it|me|this)\s+|it (?:needs|should have)\s+)?(?:(?:to\s+)?(?:add|drill|cut|put|make|place|punch|bore|have|need|want|open)\s+)?(?:in\s+)?(?:(?:an?|another|some|the|one|two|three|four|five|six|\d+)\s+)?/;
+const SCREW = { 2: 2.4, 2.5: 2.9, 3: 3.4, 4: 4.5, 5: 5.5, 6: 6.6 }; // mm: the free fit of a metric screw
 const deepOf = (d) => (d.deep ? `, ${S(d.deep)} mm deep` : ''), countOf = (d, one) => (d.count > 1 ? `${d.count} ` : one), many = (d, w) => (d.count > 1 ? `${w}s` : w);
 // [the words, what it is called, the sentence to say at the spot, with the sizes that were said]. Checked from the top: "a hole for a button" is a hole
 const PLACED = [
@@ -24,10 +26,11 @@ const PLACED = [
 ];
 /** What is to be put on a face, and the sentence that does it at the spot a person taps: { noun, called, say, at: [from, to) } | null. The sizes are those of its piece of the sentence and of the pieces that follow it and hold nothing else ("make a hole, 5 mm deep"). */
 export function placedIn(t) {
+  const several = readSpread(t); if (several) { const q = readSpot(t), dia = q.d.dia ?? q.d.wide ?? q.d.any ?? (q.screw ? SCREW[q.screw] : /\bvesa\b/.test(t) ? 4.5 : 3.4); return { noun: 'hole', called: 'Holes', m: /\bholes?\b|$/.exec(t), d: q.d, say: several.ask ? 'add 4 holes of 4 mm, 80 x 60 mm apart here' : saySpread(several, dia), at: [0, t.length] }; } // the whole pattern, not one hole of it
   const hit = PLACED.map(([re, called, go]) => ({ m: re.exec(t), called, go })).filter((x) => x.m).sort((a, b) => a.m.index - b.m.index)[0]; if (!hit) return null;
   const M = `(?:about |around |at (?:most|least) )?${N}\\s*mm(?:\\s*(?:x|by)\\s*${N}\\s*mm)?`, alone = new RegExp(`^\\s*(?:(?:and|it is|that is|which is|with|a|an|the|its)\\s+)*(?:${M}(?:\\s+(?:in )?(?:deep|high|tall|long|wide|thick|diameter|depth|across))?|(?:depth|height|length|width|diameter)\\s*(?:of |is |to |= ?|: ?)?${M}|${M}\\s+(?:from|off|away|to the)\\b.*)\\s*$`);
   const at = clauseAt(t, hit.m.index, hit.m.index + hit.m[0].length, (p) => alone.test(p)), noun = hit.m[0].replace(/^feet$/, 'foot').replace(/^bosses$/, 'boss').replace(/^(recess|notch)es$/, '$1').replace(/([^s])s$/, '$1');
-  const q = readSpot(t.slice(...at).replace(new RegExp(`${N}\\s*mm\\s+(?:from|off|away|to the)\\b[^,;]*`, 'g'), ' ')), d = { ...q.d, count: q.count }; if (q.screw && d.dia == null) d.dia = { 2: 2.4, 2.5: 2.9, 3: 3.4, 4: 4.5, 5: 5.5, 6: 6.6 }[q.screw];
+  const q = readSpot(t.slice(...at).replace(new RegExp(`${N}\\s*mm\\s+(?:from|off|away|to the)\\b[^,;]*`, 'g'), ' ')), d = { ...q.d, count: q.count }; if (q.screw && d.dia == null) d.dia = SCREW[q.screw];
   return { noun, called: hit.called, m: hit.m, d, say: hit.go(d), at };
 }
 const SHAPES = /\b(cylinder|sphere|ball|cone|tube|pipe|ring|torus|cube|block|slab|plate|box|wedge|pyramid|prism|rod|hexagon|bracket|handle|hook|clip|tab|flange|dome)s?\b/;

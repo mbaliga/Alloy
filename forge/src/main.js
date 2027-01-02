@@ -17,7 +17,7 @@ import { describeChange } from './describe.js';
 import { tipText, keymap, keyLabel as keyName } from './shortcuts.js';
 import { VIEWS } from './viewnav.js';
 import { createPress } from './taps.js';
-import { frameOfProject, sideWord, sideOf } from '../../packages/core/src/sides.js';
+import { frameOfProject, sideWord, sideOf, lengthWidthHeight } from '../../packages/core/src/sides.js';
 import { rememberFace, refreshFaces } from '../../packages/core/src/on-face.js';
 import { confirmDialog } from './confirm.js';
 import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, packAsset, zipOne } from '../../packages/core/src/io.js';
@@ -37,7 +37,7 @@ import { containCheck, realRefs } from './device-refs.js';
 import { createAsk } from './ask.js'; // sending a request: the rules, the model, what is said
 import { mountAskFocus, focusFromHit, focusFromSelection } from './ask-focus.js';
 import { plainPartName } from './local-focus.js';
-import { landed, plainRow } from './focus-run.js';
+import { landed, plainRow, wayOut } from './focus-run.js';
 import { openingPickBoxes } from './focus-open.js';
 import { describeHit, distanceRows, xyzText } from './measure-hover.js';
 import { mountViewport } from './viewport.js';
@@ -722,7 +722,7 @@ function renderBodyInspector(box) {
   if (!b.ghost) box.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'Colour')), h('input', { type: 'color', value: b.color, onchange: (e) => setBodyMeta(name, { color: e.target.value }) })));
   if (!b.ghost) box.append(exportsFor().printField(name, b));
   box.append(h('div', { class: 'facts' },
-    h('div', {}, h('span', {}, 'size'), fmtLens(sz, { dec: Math.max(2, getUnits().dec) })),
+    h('div', {}, h('span', { title: 'Length × width × height' }, 'size'), fmtLens(lengthWidthHeight(sz, frameOfProject(S.project)), { dec: Math.max(2, getUnits().dec) })),
     h('div', {}, h('span', {}, 'centre'), fmtLens(ctr, { sep: ', ', dec: Math.max(2, getUnits().dec) })),
     b.ghost ? null : h('div', {}, h('span', {}, 'volume'), `${(b.volume / 1000).toFixed(2)} cm³`),
     b.ghost ? null : h('div', {}, h('span', {}, 'weight'), `${massOf(S.project, name, b.volume).toFixed(1)} g (${densityText(S.project, [name])})`),
@@ -771,7 +771,7 @@ function renderStats() {
     const drop = st === 'below' || st === 'off' ? h('button', { class: 'chip', type: 'button', 'data-act': 'drop-to-bed', 'data-body': b.name, title: 'Move it onto the plate', onclick: () => dropToBed(b.name) }, 'Drop to bed') : null;
     if (st !== 'ok') wrong = true;
     rows.append(h('div', { class: 'stat' + (S.selBody === b.name ? ' cur' : '') + (st === 'ok' ? ' fine' : '') }, h('i', { style: `background:${b.color}` }), h('b', { title: b.name }, b.name),
-      h('span', { 'data-size': b.name, title: 'Size: width × depth × height' }, fmtLens(sz)),
+      h('span', { 'data-size': b.name, title: 'Size: length × width × height' }, fmtLens(lengthWidthHeight(sz, frameOfProject(S.project)))),
       h('span', { 'data-weight': b.name }, `${mass[i].toFixed(1)} g`),
       st === 'ok' ? null : h('span', { class: 'warn', 'data-bed': st, title: bedTitle(st, b.bbox, pv) }, bedLabel(st)), drop));
   });
@@ -1530,13 +1530,13 @@ async function designGuard({ before, lead = '' } = {}) {
     const asked = S.project, restore = async () => { if (left || caseNow() !== mine) return false; S.project = keepUnits(asked); mine = caseNow(); scheduleRebuild(); renderTop(); await rebuildDone(); R = S.result; return true; }; // no rung passed: the case that was asked for stands, with its own look
     const out = await settle({ check, read, redesign, restore }); if (left) return true;
     if (out.steps.length) addNote(out.steps.map(stepText).join(' '), null, rid);
-    if (!out.passed) { if (replyCard && replyCard.id() !== rid) return false; /* a newer reply (the person went on to Heat) is not overwritten by a late verdict on the earlier request: the ops stay undoable */ say(L('This design fails the exact check: ' + bad(out.res).join('; ') + (stepsOnly(out.res) ? '. The case itself is fine: change or remove that step, or undo.' : '. Undo, or ask for more room around the board.'))); return false; }
+    if (!out.passed) { if (replyCard && replyCard.id() !== rid) return false; /* a newer reply (the person went on to Heat) is not overwritten by a late verdict on the earlier request: the ops stay undoable */ say(L('This design fails the exact check: ' + bad(out.res).join('; ') + '.' + (stepsOnly(out.res) ? ' The case itself is fine: change or remove that step, or undo.' : wayOut(bad(out.res), ' Undo, or ask for more room around the board.')))); return false; }
     const st = compactState(S.project), env = out.res.metrics && out.res.metrics.envelope_mm;
     if (st && st.meta && env) {
       const rp = reportParts(st.meta, env, S.project.pcb), now = env[0] * env[1] * env[2] / 1000;
       const ports = (S.project.pcb.cutouts || []).some((c) => /^port:/.test(c.name || '')), ws0 = wrapSentence(S.project, env), ws = ws0;
       const deep = depthText({ features: [] }, S.project); // a connector no plug reaches is not "open"
-      if (replyCard) replyCard.headline(L(ws ? wrapHeadline(S.project, { deep: !!deep }) : `Designed a fitted enclosure: ${fmtLens(env, { sep: ' x ' })}${ports && !deep ? ', ports open' : ''}.`), rid);
+      if (replyCard) replyCard.headline(L(ws ? wrapHeadline(S.project, { deep: !!deep }) : `Designed a fitted enclosure: ${fmtLens(lengthWidthHeight(env), { sep: ' x ' })}${ports && !deep ? ', ports open' : ''}.`), rid);
       if (ws && replyCard) replyCard.note(ws + '.', null, rid); // what was wrapped and how each port is reached: the whole of it under DETAILS
       if (deep && replyCard) replyCard.miss(deep, rid);
       if (ws && ports && !deep && replyCard) replyCard.note(`With the ports open: ${(S.project.pcb.cutouts || []).filter((c) => /^port:/.test(c.name || '')).map((c) => c.name.replace(/^port:\s*/, '').replace(/_/g, ' ').toLowerCase()).join(', ')}.`, null, rid); // the wrap sentence names what sticks out; DETAILS says the ports are open (the demo script waits for it) // the card says what was made, in the past tense, once it is measured
@@ -1579,7 +1579,7 @@ function startPick() { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#
 const commitSaid = (np, how) => commit(np, { ...how, told: true }); // the reply of a request says itself what it took away
 const asker = createAsk({ S, $, h, UNDO, commit: commitSaid, keepUnits, undo, redo, rebuildDone, designGuard, openAnalysis, nextStrip, startPick, usedBodies, modelAsAssembly, agentTools, containmentVerdict, showSheet, pageOf, setIcon, setTip, selFeature, realRefs, axisOf, addNote, blip,
   say: (...a) => say(...a), card: () => replyCard, focus: () => askFocus, sync: () => { chromeEnv.syncPrompt && chromeEnv.syncPrompt(); }, noModel: () => noModel(S.cfg), forget: () => forget(S, askFocus), buildNow: (P) => build(P, wasm),
-  ways: { pizero: () => loadExample(), upload: () => chromeEnv.pickFile('start'), box: () => openWizard(), newpi: async () => { await newProject(); if (isEmptyProject(S.project)) asker.send('design a pi zero enclosure'); }, draw: () => setTimeout(() => tools.openMenu('draw'), 0), export: () => setTimeout(() => $('#exp').click(), 0), check: () => showSheet('check') } }); // later: the press that asks for a menu would close it
+  ways: { pizero: () => loadExample(), upload: () => chromeEnv.pickFile('start'), box: () => openWizard(), new: () => newProject(), newpi: async () => { await newProject(); if (isEmptyProject(S.project)) asker.send('design a pi zero enclosure'); }, draw: () => setTimeout(() => tools.openMenu('draw'), 0), export: () => setTimeout(() => $('#exp').click(), 0), check: () => showSheet('check') } }); // later: the press that asks for a menu would close it
 const { runLocalPlan, rulesTurn } = asker, sendPrompt = (text = null) => asker.send(text);
 
 function setTheme(t) { S.theme = t; document.body.classList.toggle('light', t === 'light'); view.setTheme(t); statusBarFor(t); store.set('theme', t); if (panes) setTimeout(() => panes.theme(), 0); }
