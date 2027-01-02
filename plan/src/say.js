@@ -13,3 +13,5 @@ export function modelWords(cfg, e, why = '') {
   if (/valid JSON/i.test(m)) return 'The model answered with something Plan cannot use. Nothing was changed. Try saying it another way.'; if (/\b429\b|rate limit|overloaded|quota|credit balance|billing/i.test(m)) return `The model service is busy or its limit is used up. Nothing was changed. (${m.slice(0, 120)})`;
   const t = explainModelError(cfg, MACHINE.test(m) && !NET.test(m) ? new Error('something Plan cannot read') : e).replace(/\bthe Base URL\b/g, 'the Address in Settings'); return `${t[0].toUpperCase()}${t.slice(1)}${/[.)!?]$/.test(t) ? '' : '.'} Nothing was changed.`;
 }
+/** About how long the runs still take, once enough of them is done to tell. f: the part that is done, ms: the time it took. */
+export function timeLeft(f, ms) { if (ms < 4000 || f < 0.03) return ''; const s = (ms / f - ms) / 1000; return s < 20 ? 'Nearly there' : s < 90 ? 'About a minute left' : `About ${Math.round(s / 60)} minutes left`; }

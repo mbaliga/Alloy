@@ -11,6 +11,9 @@ export function notOurs(name) { const k = IS.find(([re]) => re.test(name)); retu
 /** The same for a file whose name says nothing, once it was looked into. */
 export const notRead = (name) => `Plan found nothing it can use in ${short(name)}. ${OPENS}`;
 
+/** For a table or a note that holds no heights. */
+export const noHeights = (name) => `${short(name)} is not a list of heights. Counts are typed in at a junction: tap it on the map. ${OPENS}`;
+
 /** The part of a file about the middle of its streets that Plan can simulate: { base, km2 }, a square of 5 km² or less. */
 export function middleOf(json, whole, name) {
   const at = ['0', '1'].map((k) => { const l = whole.roads.flatMap((r) => r.pts.map((p) => p[k])).sort((a, b) => a - b); return l[l.length >> 1] ?? 0; }), c = gridOf(whole).from(...at);

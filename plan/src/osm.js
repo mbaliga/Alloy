@@ -7,11 +7,11 @@ import { keepsLeft } from './where.js';
 /** The turn signs Plan reads, by their OpenStreetMap name. */
 export const TURNS = { no_left_turn: 'No left turn', no_right_turn: 'No right turn', no_straight_on: 'No way straight on', no_u_turn: 'No U-turn', only_left_turn: 'Left turn only', only_right_turn: 'Right turn only', only_straight_on: 'Straight on only' };
 
-/** Road classes: rank (who gives way), lanes per direction, speed in km/h, lane width in m, through traffic at the edge (veh/h per direction). */
+/** Road classes: rank (who gives way), lanes per direction, speed in km/h, lane width in m, through traffic at the edge (veh/h per direction on those lanes). The traffic is a guess set by hand, not taken from counts: lane for lane, a larger class always gets more. */
 export const CLASSES = {
   motorway: { rank: 8, lanes: 3, speed: 100, laneW: 3.5, flow: 1800, label: 'Motorway' },
   trunk: { rank: 7, lanes: 2, speed: 80, laneW: 3.5, flow: 900, label: 'Trunk road' },
-  primary: { rank: 6, lanes: 2, speed: 60, laneW: 3.5, flow: 150, label: 'Primary road' },
+  primary: { rank: 6, lanes: 2, speed: 60, laneW: 3.5, flow: 450, label: 'Primary road' },
   secondary: { rank: 5, lanes: 1, speed: 50, laneW: 3.5, flow: 210, label: 'Secondary road' },
   tertiary: { rank: 4, lanes: 1, speed: 40, laneW: 3.25, flow: 110, label: 'Tertiary road' },
   unclassified: { rank: 3, lanes: 1, speed: 40, laneW: 3.0, flow: 30, label: 'Minor road' },

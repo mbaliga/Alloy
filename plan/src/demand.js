@@ -8,6 +8,9 @@ import { placeable } from './network.js';
 export const RATES = { home: 0.45, job: 0.22, shop: 2.2 }; // per home, per job, per 100 m² of shop floor
 export const PEAKS = { am: { label: 'Morning peak', homeOut: 0.8, workIn: 0.86 }, pm: { label: 'Evening peak', homeOut: 0.36, workIn: 0.18 } };
 
+/** "evening": which busy hour a count is of, in words. */
+export const hourOf = (peak) => (peak === 'am' ? 'morning' : 'evening');
+
 /** Vehicle trips an hour made and drawn by some homes, jobs and shop floor. */
 export function tripsOf({ homes = 0, jobs = 0, shop = 0 }, peak = 'pm', drive = 1) { const K = PEAKS[peak] || PEAKS.pm, hv = homes * RATES.home * drive, jv = jobs * RATES.job * drive, sv = (shop / 100) * RATES.shop * drive; return { out: hv * K.homeOut + jv * (1 - K.workIn) + sv / 2, in: hv * (1 - K.homeOut) + jv * K.workIn + sv / 2 }; }
 
@@ -26,17 +29,18 @@ export function gateFlows(net, traffic = {}) {
  * The same traffic for every option. Closing or narrowing a street does not make its drivers disappear, and a wider one does not make new
  * ones: what comes to a way in that an option takes away goes to the ways in that are left, most to the nearest and busiest. A way in that
  * is new draws its share from the others. `ref` is gateFlows() of today. Returns what has no way in, or no way out, to go to any more: [{ g, in, out }].
+ * A gate also gets movedIn and movedOut: what of its traffic comes in, or goes out, by another street today.
  */
 export function carryOver(ref, gates) {
   const R = new Map(ref.map((g) => [g.key, g])), stray = new Map();
   for (const [k, link] of [['in', 'inLink'], ['out', 'outLink']]) {
     const guess = new Map(gates.map((g) => [g, g[k]])), able = gates.filter((g) => g[link] >= 0), total = ref.reduce((a, g) => a + g[k], 0), had = (g) => { const r = R.get(g.key); return r && r[link] >= 0; };
-    let fresh = 0; for (const g of able) if (had(g)) g[k] = R.get(g.key)[k]; else fresh += g[k];
+    let fresh = 0, by = k === 'in' ? 'movedIn' : 'movedOut'; for (const g of able) if (had(g)) g[k] = R.get(g.key)[k]; else { fresh += g[k]; g[by] = g[k]; }
     if (fresh > 0) { const open = able.filter((g) => had(g) && !g[k === 'in' ? 'countedIn' : 'countedOut']), sum = open.reduce((a, g) => a + g[k], 0), f = sum > 0 ? Math.max(0.2, 1 - fresh / sum) : 1; for (const g of open) g[k] *= f; }
     for (const r of ref) {
       if (!(r[k] > 0) || r[link] < 0 || able.some((g) => g.key === r.key)) continue;
       const w = able.map((g) => (guess.get(g) + 1) * Math.exp(-Math.hypot(g.x - r.x, g.y - r.y) / 400)), sw = w.reduce((a, b) => a + b, 0); if (!sw) { if (!stray.has(r.key)) stray.set(r.key, { g: r, in: 0, out: 0 }); stray.get(r.key)[k] = r[k]; continue; }
-      const move = r[k] * (fresh > 0 ? Math.max(0, Math.min(1, (total - able.reduce((a, g) => a + g[k], 0)) / Math.max(1, r[k]))) : 1); able.forEach((g, i) => { const m = (move * w[i]) / sw; g[k] += m; g.moved = (g.moved || 0) + m; });
+      const move = r[k] * (fresh > 0 ? Math.max(0, Math.min(1, (total - able.reduce((a, g) => a + g[k], 0)) / Math.max(1, r[k]))) : 1); able.forEach((g, i) => { const m = (move * w[i]) / sw; g[k] += m; g.moved = (g.moved || 0) + m; g[by] = (g[by] || 0) + m; });
     }
   }
   return [...stray.values()];
@@ -88,7 +92,9 @@ const way = (net, e, f) => { for (const p of e.from) for (const q of f.to) if (p
  * the level and before an option moves traffic about, which is what a count is; and goesIn and goesOut: what the trips come to there.
  * Returns { origins, total, through, gates, lost, joins, fit } for the simulation. lost: trips that no street can take, { out, in, cut, places: [{ key, name, out, in }] }:
  * out and in from and to places that lead nowhere at all, cut those with both ends on the map and no way between them any more. joins: the option
- * links parts of the map that had no way to each other; nobody is added for that. fit: the share of the counted turns that the tuned drivers meet, or null with no tuning.
+ * links parts of the map that had no way to each other; nobody is added for that. moved: trips that come in or go out by another street than today, each
+ * counted once; how they get there is not on this map. fit: the share of the counted turns that the tuned drivers meet, or null with no tuning, and tuned: at
+ * how many junctions. known: the share of the trips that rests on a count. elsewhere: the other peak, when that is the one that was counted.
  */
 export function buildDemand(net, traffic = {}, gen = [], today = null) {
   const gates = gateFlows(net, traffic), ref = today ? gateFlows(today.net, traffic) : null, level = traffic.level ?? 1, { a: ka, b: kb } = evenOut(ref || gates, today?.gen || gen);
@@ -108,10 +114,17 @@ export function buildDemand(net, traffic = {}, gen = [], today = null) {
     for (const [p, to] of by) origins.push({ key: keyOf(e) + '~'.repeat(e.from.indexOf(p)), gate: e.kind === 'gate', counted: !!e.g?.countedIn, link: p.link, s: p.s, rate: to.reduce((s, t) => s + t.w, 0), name: e.name, to });
   });
   if (traffic.fit) { const { more, cut } = fitted(net, traffic.fit, origins, gates, today?.net); total += more; through += more; lost.cut += cut; }
-  const G = new Map(gates.map((g) => [g.key, g])); for (const g of gates) g.goesIn = g.goesOut = 0; for (const o of origins) { if (o.gate) G.get(o.key).goesIn += o.rate; const sw = o.to.reduce((s, t) => s + t.w, 0); for (const t of o.to) if (t.gate && sw > 0) G.get(t.key).goesOut += (o.rate * t.w) / sw; }
+  const G = new Map(gates.map((g) => [g.key, g])), { moved, known } = tally(origins, G); for (const g of gates) g.goesIn = g.goesOut = 0; for (const o of origins) { if (o.gate) G.get(o.key).goesIn += o.rate; const sw = o.to.reduce((s, t) => s + t.w, 0); for (const t of o.to) if (t.gate && sw > 0) G.get(t.key).goesOut += (o.rate * t.w) / sw; }
   const joins = fresh > 0.01 * all; if (level !== 1) { for (const o of origins) o.rate *= level; for (const g of gates) for (const k of ['in', 'out', 'moved', 'now', 'goesIn', 'goesOut']) if (g[k] != null) g[k] *= level; total *= level; through *= level; for (const k of ['out', 'in', 'cut']) lost[k] *= level; for (const q of lost.places) { q.out *= level; q.in *= level; } }
-  return { origins, total, through, gates, lost, joins, fit: traffic.fit ? traffic.fit.report?.share ?? 1 : null };
+  const { fit, other } = traffic; return { origins, total, through, gates, lost, joins, moved: moved * level, fit: fit ? fit.report?.share ?? 1 : null, tuned: fit ? (fit.ats || [fit.at]).length : 0, known, elsewhere: other && (other.fit || Object.keys(other.gates).length) ? other.peak : null };
 }
+/** Trips that changed the street they come in or go out by, and the share that rests on a count: made for a counted turn, or through a way in or out that was counted. */
+function tally(origins, G) {
+  const part = (v, of) => (of > 0 ? Math.min(1, (v || 0) / of) : 0); let moved = 0, sure = 0, all = 0; for (const o of origins) { const g = o.gate ? G.get(o.key) : null, a = g ? part(g.movedIn, g.in) : 0, sw = o.to.reduce((s, t) => s + t.w, 0); if (!(sw > 0)) continue; for (const t of o.to) { const v = (o.rate * t.w) / sw, e = t.gate ? G.get(t.key) : null; all += v; moved += v * (t.turn ? +t.away : 1 - (1 - a) * (1 - (e ? part(e.movedOut, e.out) : 0))); if (t.turn || o.counted || e?.countedOut) sure += v; } }
+  return { moved, known: all > 0 ? sure / all : 0 };
+}
+/** The share of the trips that rests on a count, in words: "17 %". */
+export const knownText = (d) => (d.known < 0.01 ? 'under 1 %' : `${Math.floor(d.known * 100)} %`);
 /** Trips an hour that no street takes, in all. */
 export const leftOut = (d) => d.lost.out + d.lost.in + d.lost.cut;
 /** Where a count cannot be met by the trips there are: { asked, goes } for 'In' or 'Out' of a gate, or null. */
@@ -132,7 +145,7 @@ function fitted(net, fit, origins, gates, today) {
     for (const [ok, dk, share] of t.ways) {
       const o = gate(ok, 'inLink'), d = gate(dk, 'outLink'), rate = t.rate * share; if (!(rate > 0) || o === d) continue; if (today && (!o || !d || ![o.inLink, ...(stops || []), d.outLink].every((l, i, L) => !i || l === L[i - 1] || net.reach(L[i - 1])[l]))) { cut += rate; continue; } if (!o || !d) continue;
       let q = by.get(o.key); if (!q) { q = { key: o.key, gate: true, counted: o.counted, link: o.inLink, s: 0, rate: 0, name: o.name, to: [] }; by.set(o.key, q); origins.push(q); }
-      const sw = q.to.reduce((s, x) => s + x.w, 0); if (q.rate > 0 && sw > 0) for (const x of q.to) x.w *= q.rate / sw; q.to.push({ key: d.key, link: d.outLink, s: Infinity, w: rate, gate: true, stops }); q.rate += rate; more += rate;
+      const sw = q.to.reduce((s, x) => s + x.w, 0); if (q.rate > 0 && sw > 0) for (const x of q.to) x.w *= q.rate / sw; q.to.push({ key: d.key, link: d.outLink, s: Infinity, w: rate, gate: true, stops, turn: true, away: o.key !== ok || d.key !== dk }); q.rate += rate; more += rate;
     }
   }
   for (const g of gates) { const q = by.get(g.key); if (q) g.now = q.rate; } return { more, cut };

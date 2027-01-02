@@ -19,7 +19,10 @@ test('signals put on a divided crossing let the traffic through', () => {
   const p = ok(single(8), [{ op: 'set_traffic', level: 2 }, { op: 'set_junction', at: '2', type: 'signal' }]); for (const seed of [1, 2]) { const r = runOnce(p, p.active, { seed, minutes: 12, warm: 480 }); assert.equal(r.gaveUp, 0); assert.ok(r.arrived > 0.85 * r.asked, `${r.arrived} of ${r.asked}`); }
 });
 test('give way on a divided road does not lock up either: the two sides are one crossing where nobody has room to wait between them', () => {
-  assert.equal(js(single(8)).length, 1); assert.equal(js(single(12)).length, 2); for (const [g, seed] of [[7, 2], [8, 2], [9, 1], [12, 4]]) { const p = ok(single(g), [{ op: 'set_traffic', level: g > 10 ? 3 : 2 }]), r = runOnce(p, 'today', { seed, minutes: 12, warm: 480 }); assert.equal(r.gaveUp, 0, `${2 * g} m apart`); }
+  assert.equal(js(single(8)).length, 1); assert.equal(js(single(12)).length, 2); const run = (p, seed, what) => { const r = runOnce(p, 'today', { seed, minutes: 12, warm: 480 }); assert.equal(r.gaveUp, 0, what); };
+  for (const [g, seed] of [[7, 2], [8, 2], [9, 1], [12, 4]]) { // 300 to 450 vehicles an hour each way on the avenue, which leaves gaps to cross in, and the traffic Plan guesses for it
+    const p = single(g), avenue = setUp(p, 'today').demand.gates.filter((q) => q.cls === 'primary').map((q) => ({ op: 'set_traffic', gate: q.key, ...(q.inLink >= 0 ? { in: 150 } : {}), ...(q.outLink >= 0 ? { out: 150 } : {}) })); assert.equal(avenue.length, 4);
+    run(ok(p, [...avenue, { op: 'set_traffic', level: g > 10 ? 3 : 2 }]), seed, `${2 * g} m apart`); run(p, seed, `${2 * g} m apart, as guessed`); }
 });
 test('what is set, locked, taken back or corrected at one corner holds for all of them', () => {
   const p = single(12), a = ok(p, [{ op: 'set_junction', at: '3', type: 'allway' }]); assert.equal(at(a, '2').control, 'allway'); { const m = setUp(a).net.byKey; assert.ok(m.get('2') === m.get('3')); } no(a, [{ op: 'set_junction', at: '2', type: 'allway' }], /already/); assert.deepEqual(js(ok(a, [{ op: 'set_junction', at: '3', type: null }])).map((j) => j.control), ['priority', 'priority']);

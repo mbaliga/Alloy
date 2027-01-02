@@ -45,11 +45,16 @@ export function vetSteps(p) {
   text(p.name ?? '', 'the plan');
   const seen = new Set(); for (const o of p.options) { id(obj(o, 'an option').id, 'an option'); text(o.name, 'an option'); if (seen.has(o.id)) bad('two options have one id'); seen.add(o.id); list(o.ops, 'an option').forEach(op); if (o.id === 'today' && o.ops.some((q) => q.op !== 'set_street' && q.op !== 'set_junction')) bad('Today has a step in it that belongs to an option'); } if (!seen.has('today')) bad('it has no Today'); if (!seen.has(p.active)) p.active = 'today';
   p.locks = p.locks || []; ids(p.locks, 'the locks'); obj(p.settings, 'the settings'); one(p.settings.phasing, PHASING, 'the settings'); if (p.settings.like != null) one(p.settings.like, PRESETS, 'the settings'); drivers(p.drivers);
-  const t = obj(p.traffic, 'the traffic'); one(t.peak, { am: 1, pm: 1 }, 'the traffic'); num(t.level ?? 1, 'the traffic'); if (t.drive != null) num(t.drive, 'the traffic'); t.gates = t.gates || {}; for (const [k, g] of Object.entries(t.gates)) { id(k, 'a count'); if (obj(g, 'a count').in == null && g.out == null) bad('a count is missing'); for (const q of ['in', 'out']) if (g[q] != null) num(g[q], 'a count'); }
+  const t = obj(p.traffic, 'the traffic'); one(t.peak, { am: 1, pm: 1 }, 'the traffic'); num(t.level ?? 1, 'the traffic'); if (t.drive != null) num(t.drive, 'the traffic'); t.gates = t.gates || {}; counted(t, p.counts || {});
+  if (t.other != null) { const o = obj(t.other, 'the traffic'); one(o.peak, { am: 1, pm: 1 }, 'the traffic'); if (o.peak === t.peak) bad('the counts of the other peak are of this one'); obj(o.gates, 'the counts of the other peak'); counted(o, obj(o.counts, 'the counts of the other peak')); if (o.fit) shares(o.mix, TYPES, 'the tuning'); if (o.pace != null) num(o.pace, 'the tuning'); }
+  return p;
+}
+/** What was counted for one peak, t: its ways in and its tuning, counts: its junctions. */
+function counted(t, counts) {
+  for (const [k, g] of Object.entries(t.gates)) { id(k, 'a count'); if (obj(g, 'a count').in == null && g.out == null) bad('a count is missing'); for (const q of ['in', 'out']) if (g[q] != null) num(g[q], 'a count'); }
   if (t.fit) { const { was, tuned: set, ...rest } = obj(t.fit, 'the tuning'); obj(rest.cut, 'the tuning'); list(rest.turns, 'the tuning'); obj(rest.report, 'the tuning'); tuned(rest); for (const d of [was, set]) if (d) drivers(d); }
-  for (const [k, c] of Object.entries(p.counts || {})) {
+  for (const [k, c] of Object.entries(counts)) {
     id(k, 'a count'); num(obj(c, 'a count').minutes, 'a count'); if (c.when != null) text(c.when, 'a count'); for (const [q, n] of Object.entries(obj(c.turns, 'a count'))) { id(q, 'a count', LINK); shares(n, TYPES, 'a count'); } for (const [q, n] of Object.entries(c.queue || (c.queue = {}))) { id(q, 'a count', LINK); num(n, 'a count'); }
     if (c.green) list(c.green, 'a count').forEach((g) => num(g, 'a count')); if (c.phasing != null) one(c.phasing, PHASING, 'a count'); if (c.flow) { id(obj(c.flow, 'a count').from, 'a count', LINK); num(c.flow.n, 'a count'); num(c.flow.sec, 'a count'); }
   }
-  return p;
 }

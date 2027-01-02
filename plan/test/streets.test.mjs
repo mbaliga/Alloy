@@ -1,7 +1,7 @@
 // What stops at a line, which junction a signal belongs to, what is one street, and what the words and the lists make of its name.
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
 import { readOsm } from '../src/osm.js'; import { newProject, applyOps, resolve } from '../src/doc.js'; import { setUp, streetShift } from '../src/study.js'; import { Sim } from '../src/sim.js'; import { crossroads, od, inFrom } from '../src/bench.js';
-import { armsOf } from '../src/count.js'; import { countForm } from '../src/ui/counts.js'; import { findable, search } from '../src/find.js'; import { oneWay } from '../src/street.js'; import * as street from '../src/street.js'; import { readByRules, planState } from '../src/ask.js'; import { plotFacts, PLOT_DEFAULTS } from '../src/zoning.js';
+import { armsOf } from '../src/count.js'; import { countForm } from '../src/ui/counts.js'; import { findable, search } from '../src/find.js'; import { oneWay, widerBy } from '../src/street.js'; import * as street from '../src/street.js'; import { readByRules, planState } from '../src/ask.js'; import { plotFacts, PLOT_DEFAULTS } from '../src/zoning.js';
 const m = 1 / 110574, k = 1 / (111320 * Math.cos((17.4 * Math.PI) / 180)), N = (id, x, y, tags) => ({ type: 'node', id, lat: 17.4 + y * m, lon: 78.4 + x * k, ...(tags ? { tags } : {}) }), W = (id, nodes, tags) => ({ type: 'way', id, nodes, tags }), read = (...elements) => readOsm({ elements }, {});
 const base = readOsm(JSON.parse(fs.readFileSync(new URL('../samples/sample-district.json', import.meta.url))), { name: 'S', sample: true }), ok = (p, ops, o) => { const r = applyOps(p, ops, o); assert.deepEqual(r.errors, []); return r.project; }, ids = (n) => base.roads.filter((r) => r.name === n).map((r) => r.id), say = (p, text, sel) => { const D = setUp(p); return readByRules(text, { ...D.view, net: D.net, level: 1 }, sel); };
 
@@ -61,3 +61,8 @@ test('two ways to the right are told apart in a count', () => {
   for (const a of list) assert.equal(new Set(a.turns.map((t) => t.say)).size, a.turns.length, `${a.side}: ${a.turns.map((t) => t.say)}`); const html = countForm('2', list, null, null, [], String), labels = [...html.matchAll(/aria-label="([^"]+)"/g)].map((q) => q[1]).filter((t) => /from the/.test(t)); assert.equal(new Set(labels).size, labels.length); assert.match(html, /Diagonal Road/);
 });
 test('a school says that the children brought to it are not in the trips', () => { const f = plotFacts({ ...PLOT_DEFAULTS, id: 'p1', use: 'school', ring: [[0, 0], [100, 0], [100, 100], [0, 100]] }); assert.match(f.notes.join(' '), /children brought by car, van or bus are not in these trips/); });
+test('a width stepped on all pieces goes from each piece’s own width, and a piece at the end of what is possible stays there', () => {
+  const P = [{ id: 'a', foot: 1.5, laneW: 3, park: 6 }, { id: 'b', foot: 3.5, laneW: 3.25, park: 2 }, { id: 'c', laneW: 3, park: 0 }], to = (k, by) => widerBy(P, k, by).map((o) => [o.ids.join(), o.set[k]]);
+  assert.deepEqual(to('foot', 0.5), [['a,c', 2], ['b', 4]]); assert.deepEqual(to('foot', -2), [['a,c', 0], ['b', 1.5]]); assert.deepEqual(to('laneW', 0.25), [['a,c', 3.25], ['b', 3.5]]); assert.deepEqual(to('park', 0.5), [['b', 2.5], ['c', 0.5]]); assert.deepEqual(to('park', -0.5), [['a', 5.5], ['b', 1.5]]); assert.deepEqual(to('cycle', -0.5), []);
+  assert.deepEqual(widerBy([P[0]], 'park', 0.5), [{ op: 'set_street', ids: ['a'], set: { park: 6.5 } }], 'the step is refused with its reason');
+});

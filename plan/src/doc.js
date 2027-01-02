@@ -4,6 +4,7 @@ import { hyp, nearest, cross, area, dedupe, bounds, centroid, simple } from './g
 import { CLASSES } from './osm.js';
 import { USES, PLOT_DEFAULTS, plotFacts, firstSetback } from './zoning.js';
 import { PRESETS } from './sim.js';
+import { hourOf } from './demand.js';
 import { buildNetwork } from './network.js';
 import { armsOf, cleanCount, FIT, fitHelp } from './count.js';
 import { newBuildings, withBuildings, SOURCES } from './footprints.js';
@@ -126,7 +127,7 @@ const cutRounds = (v) => { for (const [at, c] of Object.entries(v.control)) if (
 
 /** Ops that hold for every option, so that options are always compared on the same day with the same drivers. */
 const SHARED = {
-  set_traffic(p, op, by) { const t = p.traffic; if (op.gate !== undefined && by !== 'user') throw new Error('Only you can put in a count.'); if (op.level !== undefined) t.level = n(op.level, 0, 5, 'The traffic level'); if (op.peak !== undefined) { if (!['am', 'pm'].includes(op.peak)) throw new Error('The peak is am or pm.'); t.peak = op.peak; } if (op.drive !== undefined) t.drive = n(op.drive, 0, 1.5, 'The share of trips by vehicle'); if (op.gate !== undefined) { const k = String(op.gate); if (op.in === null) delete t.gates[k]; else { if (op.in === undefined && op.out === undefined) throw new Error('Say how many come in or go out.'); t.gates[k] = { ...t.gates[k], ...(op.in !== undefined ? { in: n(op.in, 0, 12000, 'A count') } : {}), ...(op.out !== undefined ? { out: n(op.out, 0, 12000, 'A count') } : {}) }; } } return op.drive !== undefined ? `${Math.round(t.drive * 100)} % of trips by vehicle` : op.level !== undefined ? `All traffic at ${Math.round(t.level * 100)} %` : op.peak ? (op.peak === 'am' ? 'Morning peak' : 'Evening peak') : 'Count set'; },
+  set_traffic(p, op, by) { const t = p.traffic; if (op.gate !== undefined && by !== 'user') throw new Error('Only you can put in a count.'); if (op.level !== undefined) t.level = n(op.level, 0, 5, 'The traffic level'); let turned = ''; if (op.peak !== undefined) { if (!['am', 'pm'].includes(op.peak)) throw new Error('The peak is am or pm.'); turned = turnTo(p, op.peak); } if (op.drive !== undefined) t.drive = n(op.drive, 0, 1.5, 'The share of trips by vehicle'); if (op.gate !== undefined) { const k = String(op.gate); if (op.in === null) delete t.gates[k]; else { if (op.in === undefined && op.out === undefined) throw new Error('Say how many come in or go out.'); t.gates[k] = { ...t.gates[k], ...(op.in !== undefined ? { in: n(op.in, 0, 12000, 'A count') } : {}), ...(op.out !== undefined ? { out: n(op.out, 0, 12000, 'A count') } : {}) }; } } return op.drive !== undefined ? `${Math.round(t.drive * 100)} % of trips by vehicle` : op.level !== undefined ? `All traffic at ${Math.round(t.level * 100)} %` : op.peak ? `${op.peak === 'am' ? 'Morning peak' : 'Evening peak'}${turned}` : 'Count set'; },
   set_drivers(p, op) { const d = p.drivers; if (op.preset) { if (!PRESETS[op.preset]) throw new Error('No such set of drivers.'); p.drivers = { ...driversOf(op.preset), set: true }; return PRESETS[op.preset].label; } for (const k of ['mix', 'moods']) if (op[k]) { const set = {}; for (const q in op[k]) { if (!Object.hasOwn(PRESETS.mixed[k], q)) throw new Error(`No drivers called "${q}".`); set[q] = n(op[k][q], 0, 1, 'A share'); } const now = setShares(d[k], set, PRESETS[usual(p.settings).preset][k]); if (!now) throw new Error(k === 'mix' ? 'At least one kind of vehicle has to be on the road.' : 'At least one kind of driver has to be on the road.'); d[k] = now; } for (const k of ['free', 'informed']) if (op[k] !== undefined) d[k] = n(op[k], 0, 1, 'A share'); d.preset = 'own'; return 'Drivers changed'; },
   set_setting(p, op) { if (op.key === 'left') { const was = usual(p.settings), now = usual({ ...p.settings, left: !!op.value }); p.settings.left = !!op.value; if (!p.drivers.set && p.drivers.preset === was.preset) p.drivers = driversOf(now.preset); if (!p.settings.phasingSet && p.settings.phasing === was.phasing) p.settings.phasing = now.phasing; return op.value ? 'Traffic keeps left' : 'Traffic keeps right'; } if (op.key === 'phasing') { if (!['paired', 'split'].includes(op.value)) throw new Error('Phasing is paired or split.'); p.settings.phasing = op.value; p.settings.phasingSet = true; return 'Signals changed'; } throw new Error('No such setting.'); },
   set_count(p, op) {
@@ -156,6 +157,17 @@ export const tunedAt = (p) => { const f = p.traffic.fit; return f ? f.ats || [f.
 function untune(p) {
   const { was, tuned } = p.traffic.fit || {}; delete p.traffic.fit; const d = { ...p.drivers }, same = (a, b) => JSON.stringify(a) === JSON.stringify(b); if (!was || !tuned) { delete d.pace; if (d.preset === 'own') d.mix = structuredClone(PRESETS[usual(p.settings).preset].mix); p.drivers = d; return; } // tuned before the drivers of before were kept
   let all = true; for (const k of ['mix', 'moods', 'free', 'informed', 'pace']) if (same(d[k], tuned[k])) { if (was[k] === undefined) delete d[k]; else d[k] = structuredClone(was[k]); } else all = false; p.drivers = all ? structuredClone(was) : d;
+}
+/**
+ * The other busy hour. A count is of one of the two, and turns and ways in run mostly the other way round in the other, so the counts, and the
+ * tuning with the drivers it set, stay with the hour they were made in: traffic.other holds those of the hour that is not on. Says what became of them.
+ */
+function turnTo(p, peak) {
+  const t = p.traffic, was = t.other, d = p.drivers, any = (gates, counts) => Object.keys(gates).length + Object.keys(counts).length > 0, own = any(t.gates, p.counts) || t.fit; if (t.peak === peak) return '';
+  const keep = own && { peak: t.peak, gates: t.gates, counts: p.counts, ...(t.fit ? { fit: t.fit, mix: d.mix, ...(d.pace == null ? {} : { pace: d.pace }) } : {}) }; if (t.fit) untune(p);
+  t.peak = peak; t.gates = { ...was?.gates }; p.counts = { ...was?.counts }; if (keep) t.other = keep; else delete t.other;
+  if (was?.fit) { const now = p.drivers, as = (q) => ({ ...structuredClone(now), mix: structuredClone(q.mix), ...(q.pace == null ? {} : { pace: q.pace }), preset: 'own' }); p.drivers = as(was); t.fit = { ...was.fit, was: structuredClone(now), tuned: as(was.fit.tuned || was) }; }
+  return any(t.gates, p.counts) ? ', with your counts' : keep ? `, without your counts of the ${hourOf(keep.peak)}` : '';
 }
 /** Steps that may correct the map itself: what a street or a junction is really like. Anything new or taken away belongs to an option. */
 export const FIXES = new Set(['set_street', 'set_junction']);

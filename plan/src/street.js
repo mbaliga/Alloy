@@ -56,6 +56,11 @@ const steps = (list) => { const by = new Map(); for (const [id, set] of list) { 
 export function oneWay(pieces, along = true) { const s = inLine(pieces), all = pieces.map((r) => { const k = r.shared ? 1 : Math.max(1, Math.min(6, r.f + r.b)); return [r.id, (s.get(r.id) > 0) === along ? { f: k, b: 0 } : { f: 0, b: k }]; }); return changing(pieces, all); }
 /** Both ways again: the lanes a piece had before it was made one-way in this plan, else what it has shared out. The sides of a divided road each go their own way again. */
 export function twoWay(pieces) { const s = inLine(pieces); return changing(pieces, pieces.map((r) => { if (mateOf(r, pieces)) return [r.id, { f: r.f + r.b, b: 0 }]; if (r.two && !(r.f && r.b)) return [r.id, { f: r.two[0], b: r.two[1] }]; const k = r.f + r.b, up = Math.max(1, Math.ceil(k / 2)), down = Math.max(1, Math.floor(k / 2)); return [r.id, s.get(r.id) > 0 ? { f: up, b: down } : { f: down, b: up }]; })); }
+const ACROSS = { foot: [1.5, 0, 12], cycle: [0, 0, 5], park: [0, 0, 6], laneW: [3, 2.2, 5] }; // what a width is where the map does not say, and the least and most that set_street takes
+/** `by` metres more (or less) of one thing on every piece, each from its own width. Pieces at the end of what is possible stay there; with none left that can change, the step that says why. */
+export function widerBy(pieces, k, by) {
+  const [usual, lo, hi] = ACROSS[k], all = pieces.map((r) => { const own = r[k] ?? usual, v = Math.round((own + by) * 100) / 100; return [r.id, { [k]: lo ? v : Math.max(0, v) }, own]; }), able = all.filter(([, s, own]) => s[k] >= lo && s[k] <= hi && s[k] !== own); return steps(able.length ? able : all.filter(([, s, own]) => s[k] !== own).slice(0, 1));
+}
 /** `by` lanes more (or fewer) on every piece, on the side that is `k` ('f' or 'b') of the first. Each keeps its own count; pieces that differ from the first in having that side at all are left as they are. Of a divided road it is the side that goes that way. */
 export function moreLanes(pieces, k, by) {
   const s = inLine(pieces), r0 = pieces[0], none = r0[k] === 0 && !mateOf(r0, pieces), out = [];

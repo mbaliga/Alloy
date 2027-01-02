@@ -20,9 +20,16 @@ const num = (s) => (s === '' || s == null ? NaN : Number(s)), count = (v) => `${
 const NONE = new Set([-999, -999.25, -9999, -99999, -999999, -32767, -32768, 99999, 999999]), none = (v, u) => (NONE.has(v) && u !== 0.001) || Math.abs(v) > 1e30;
 const spread = (l) => l.reduce((a, v) => [Math.min(a[0], v), Math.max(a[1], v)], [Infinity, -Infinity]);
 
+const COUNTED = /^(?:counts?|cars?|vehicles?|volume|flow|bikes?|motorbikes?|two wheelers?|autos?|bus|buses|trucks?|lorries|turn|approach|movement|peak|hour|time)\b/, lineup = (t) => String(t).replace(/^\ufeff/, '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+/** True when a table may be a list of heights: three numbers to a line, and no heading that speaks of a count. Plan's own comparison is none. */
+export function mayBeHeights(t) {
+  const rows = lineup(t).slice(0, 400), cells = rows.length ? rows.map(cutter(rows)) : [], first = cells.findIndex((r) => r.filter((c) => Number.isFinite(num(c))).length > 2), head = cells.slice(0, Math.max(0, first)).flat();
+  return first >= 0 && (head.some((c) => kind(c) === 'z') || !head.some((c) => c === 'Measure' || COUNTED.test(plain(c))));
+}
+
 /** { points: [[x, y, height]] in the plan's metres, from: 'metres' | 'degrees' | 'utm', zone, skipped, unit: metres in one unit of the file's heights, or null where it does not say, turn: set when nothing in the file says which column is east: 'east' or 'north', what the first was taken as }, or an Error that says what is wrong. north: the first is north, as the person says. */
 export function readSurvey(t, base, { north = false } = {}) {
-  const lines = String(t).replace(/^\ufeff/, '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#')), no = () => new Error('This file needs three numbers on a line: x, y, height, or latitude, longitude, height.'); if (!lines.length) throw new Error('This file is empty.');
+  const lines = lineup(t), no = () => new Error('This file needs three numbers on a line: x, y, height, or latitude, longitude, height.'); if (!lines.length) throw new Error('This file is empty.');
   const cut = cutter(lines), rows = lines.map(cut), first = rows.findIndex((r) => r.filter((c) => Number.isFinite(num(c))).length >= 3); if (first < 0) throw no();
   const above = rows.slice(0, first), line = above.map((r) => r.map(kind)).findLastIndex((k) => k.includes('z') && (k.includes('x') || k.includes('lat'))), head = line >= 0 ? above[line].map(kind) : null, body = rows.slice(first); let col = null, geo = false, U = [null, null, null];
   if (head) { const at = (k) => head.indexOf(k); geo = at('lat') >= 0 && at('lon') >= 0; col = [geo ? at('lat') : at('x'), geo ? at('lon') : at('y'), at('z')]; if (col.includes(-1)) throw new Error('The heading of this file names no height, or only one of the two directions. Call the columns Easting, Northing and Elevation.'); U = col.map((c, i) => (geo && i < 2 ? null : above.slice(line).map((r) => unit(r[c] ?? '')).find((u) => u != null) ?? null)); }
