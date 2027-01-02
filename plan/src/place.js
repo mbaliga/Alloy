@@ -33,5 +33,7 @@ export function plotOp(road, { side, start = 0, width, depth, use }) {
 }
 /** add_place from a form: on a spot, or some metres from it. */
 export function placeOp({ kind, from, way, distance = 0, name = '' }) { if (!from) throw new Error('Pick a spot.'); const m = size(distance || 0, 0, 2000, 'The distance'), [x, y] = m ? away(from, way, m) : from; return { op: 'add_place', kind, x, y, ...(String(name).trim() ? { name: String(name).trim() } : {}) }; }
+/** Metres that something runs past the edge of the map, in words; empty when it does not, give or take. */
+export function pastEdge([x0, y0, x1, y1], pts) { const m = Math.max(0, ...pts.map(([x, y]) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1)))); return m < 50 ? '' : `It ${pts.length > 1 ? 'runs' : 'lies'} ${m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`} past the edge of this map.`; }
 /** Where a new thing is, in words to be read out: the nearest spot, how far and which way. */
 export function whereIs(list, pts) { const c = pts.length > 2 ? centroid(pts) : [(pts[0][0] + pts[pts.length - 1][0]) / 2, (pts[0][1] + pts[pts.length - 1][1]) / 2]; let best = null; for (const s of spots(list)) if (s.group === 'Junction' || s.group === 'Street') { const d = Math.hypot(s.at[0] - c[0], s.at[1] - c[1]); if (!best || d < best.d) best = { d, s }; } return best ? `${Math.round(best.d)} m ${best.d < 1 ? '' : `${wayOf(c[0] - best.s.at[0], c[1] - best.s.at[1])} `}of ${best.s.name}` : ''; }

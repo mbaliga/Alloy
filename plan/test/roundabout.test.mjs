@@ -31,7 +31,7 @@ test('a roundabout can be made signals, give way or what it was again, and the s
 const R = (o) => [1, 2, 3, 4].map((k) => ({ door: 100 + k, delayKm: 50, speed: 30, served: 95, stopsKm: 1, km: 100, arrived: 950, asked: 1000, hours: 0.5, gaveUp: 0, ...o, ...(o.served ? { served: o.served + k / 10 } : {}) })), nm = (id) => (id === 'today' ? 'Today' : `Option ${id}`);
 test('an option where traffic locks up is said to, and nothing in it reads as better', () => {
   const T = compare({ today: R({}), a: R({ door: 60, delayKm: 20, served: 30, arrived: 300, gaveUp: 55 }) }); assert.equal(T.a.locked, true); assert.equal(T.a.stuck, 55); assert.match(headline(T, nm).text, /Traffic locks up in Option a/); assert.match(stuckNote(T, nm), /about 55 a run in Option a/); for (const k in T.a) assert.notEqual(T.a[k]?.verdict, 'better', k); assert.equal(T.a.door.verdict, 'traffic locks up');
-  const p = ok(newProject(base), [{ op: 'add_option' }]), csv = toCsv(p, { today: T.today, o1: T.a }); assert.match(csv, /"Vehicles taken off after being stuck","a run","0.0","","55.0","","55.0","traffic locks up"/);
+  const p = ok(newProject(base), [{ op: 'add_option' }]), csv = toCsv(p, { today: T.today, o1: T.a }); assert.match(csv, /"Vehicles taken off after being stuck","a run","0.0","","55.0","","55.0","","traffic locks up"/);
   const back = compare({ today: R({ gaveUp: 55, served: 30, arrived: 300 }), a: R({}) }); assert.match(headline(back, nm).text, /locks up today, and gets through in Option a/); assert.equal(stuckNote(compare({ today: R({}), a: R({}) }), nm), '');
 });
 test('the headline never says there is no difference while clearly fewer trips get through', () => {

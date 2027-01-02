@@ -25,3 +25,7 @@ export function placeNames(list, t, { width, size = 11.5, w, h, used = [], apart
   }
   return out;
 }
+
+const ROOM = 30;
+/** How far to move the map, in pixels, so that a spot on the screen comes to the middle of what the controls leave free. Nothing in a direction where it is well in view. */
+export function shiftTo([x, y], [l, t, r, d], w, h) { const go = (v, a, b) => { const m = Math.min(ROOM, Math.max(0, (b - a) / 4)); return v < a + m || v > b - m ? Math.round(v - (a + b) / 2) : 0; }; return [go(x, l, w - r), go(y, t, h - d)]; }

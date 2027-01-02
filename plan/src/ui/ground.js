@@ -90,7 +90,7 @@ ${G.g.free ? '' : `<div class="k"><span>${G.busy ? 'Getting the heights around t
   /** Moves the mark on the scale to the height being read. */
   function pin() { const m = $('#gm'); if (!m || !G.g) return; const z = G.at && !G.tie ? G.g.heightAt(...G.at.p) : null; m.hidden = z == null; if (z != null) m.style.left = `${Math.max(0, Math.min(1, (z - ends[0]) / (ends[1] - ends[0]))) * 100}%`; }
   function read(p, touch) { if (!G.g || !(G.lines || G.shade || G.tie) || !p) return; G.at = { p, touch }; const b = $('#gz'); if (!b) return card(); const [big, small] = reading(); b.textContent = big; $('#gw').textContent = small; pin(); }
-  function tap(p) { if (!G.tie) return false; if (G.tie.pts.length >= 2) G.tie.pts = []; G.tie.pts.push(p.slice(0, 2)); app.blip(560 + 120 * G.tie.pts.length); card(); return true; }
+  function tap(p) { if (!G.tie || !p) return false; if (G.tie.pts.length >= 2) G.tie.pts = []; G.tie.pts.push(p.slice(0, 2)); app.blip(560 + 120 * G.tie.pts.length); card(); return true; }
 
   // ── the pointer, on the map and in 3D
   const m = $('#map'), here = (e) => { const b = m.getBoundingClientRect(); return map.toWorld(e.clientX - b.left, e.clientY - b.top); }; let from = null, due = 0;

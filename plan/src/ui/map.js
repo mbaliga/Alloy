@@ -6,7 +6,7 @@ import { place, bez, lightsAt, spanOf } from '../network.js';
 import { TYPES } from '../sim.js';
 import { needsWidth } from '../checks.js';
 import { nearest, inRing, hyp, bounds, cumLength, along, areaRings } from '../geo.js';
-import { stretches, placeNames } from './labels.js';
+import { stretches, placeNames, shiftTo } from './labels.js';
 
 const R = 6378137;
 export class PlanMap {
@@ -28,9 +28,16 @@ export class PlanMap {
     const { k, left, top } = fitted(b, pad, this.w, this.h), o = this.data.view.origin, z = Math.log2((k * 2 * Math.PI * R * Math.cos((o[0] * Math.PI) / 180)) / 256); this.map.setView(this.latlng([left + this.w / 2 / k, top - this.h / 2 / k]), Math.max(12, Math.min(22, z)), { animate: false }); this.dirty = true;
   }
   /** Brings a spot into the middle, when it is not well in view. */
-  look(p) { const s = this.toScreen(p), [l, t, r, d] = this.pad?.() || [40, 90, 40, 130]; if (s[0] < l + 30 || s[1] < t + 30 || s[0] > this.w - r - 30 || s[1] > this.h - d - 30) this.map.panBy([s[0] - (l + this.w - r) / 2, s[1] - (t + this.h - d) / 2], { animate: false }); this.dirty = true; }
-  /** Keeps a spot clear of what covers the bottom of the screen. */
-  clear(p, y) { const s = this.toScreen(p); if (s[1] > y - 40) this.map.panBy([0, s[1] - (y + 110) / 2], { animate: false }); }
+  look(p) { this.move(shiftTo(this.toScreen(p), this.pad?.() || [40, 90, 40, 130], this.w, this.h)); this.lent = null; }
+  move([x, y]) { if (x || y) this.map.panBy([x, y], { animate: false }); this.dirty = true; }
+  /** The same while a card is open, which takes pad from each side: the map remembers how far it went, to go back when the card closes. pts: what the card is about; the part of it that is nearest to the free middle is shown, or the spot that was tapped. */
+  lend(pts, pad, tap = null) {
+    const c = this.toWorld((pad[0] + this.w - pad[2]) / 2, (pad[1] + this.h - pad[3]) / 2), h = pts.length > 1 ? nearest(pts, ...c) : null, by = shiftTo(this.toScreen(tap || (h ? [h.x, h.y] : pts[0])), pad, this.w, this.h); if (!by[0] && !by[1]) return;
+    const was = this.lent?.at === this.spot() ? this.lent.by : [0, 0]; this.move(by); this.lent = { by: [was[0] + by[0], was[1] + by[1]], at: this.spot() };
+  }
+  /** Back to where the map was before the card, unless the person has moved it since. */
+  giveBack() { const q = this.lent; this.lent = null; if (q && q.at === this.spot()) this.move([-q.by[0], -q.by[1]]); }
+  spot() { const c = this.map.getCenter(); return `${c.lat.toFixed(7)},${c.lng.toFixed(7)},${this.map.getZoom().toFixed(3)}`; }
   tiles(url, credit) { if (this.tl) { this.tl.remove(); this.tl = null; } if (url) this.tl = L.tileLayer(url, { attribution: credit, maxZoom: 22, maxNativeZoom: 19 }).addTo(this.map); this.dirty = true; }
 
   set(data) {

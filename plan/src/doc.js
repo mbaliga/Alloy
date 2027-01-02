@@ -2,7 +2,7 @@
 // and shared apart from the OpenStreetMap data underneath. The steps of Today are corrections of that map: they hold in every option. The UI, the rules and an AI model all change a plan through applyOps.
 import { hyp, nearest, cross, area, dedupe, bounds, centroid, simple } from './geo.js';
 import { CLASSES } from './osm.js';
-import { USES, PLOT_DEFAULTS, plotFacts } from './zoning.js';
+import { USES, PLOT_DEFAULTS, plotFacts, firstSetback } from './zoning.js';
 import { PRESETS } from './sim.js';
 import { buildNetwork } from './network.js';
 import { armsOf, cleanCount, FIT, fitHelp } from './count.js';
@@ -86,7 +86,7 @@ function clean(op, view, project) {
       if (op.main !== undefined) { o.main = op.main === null ? null : String(op.main); if (o.main !== null) { const near = new Set(now?.crossing || round?.nodes || [at]); if (!roads.some((r) => r.id === o.main && r.nodes.some((q) => near.has(q)))) throw new Error('That street does not come to this junction.'); } }
       return effect(o, view);
     }
-    case 'add_plot': { const ring = outline(op.ring); return { op: 'add_plot', id: newId('p'), ring, ...plotSet(op) }; }
+    case 'add_plot': { const ring = outline(op.ring), set = plotSet(op), first = set.setback === undefined && set.use !== 'park' ? firstSetback(ring, set.cover) : PLOT_DEFAULTS.setback; return { op: 'add_plot', id: newId('p'), ring, ...set, ...(first < PLOT_DEFAULTS.setback ? { setback: first } : {}) }; }
     case 'update_plot': { if (!view.plots.some((p) => p.id === op.id)) throw new Error('No such plot.'); locked(op.id); const set = plotSet(op.set || {}, true); if (op.set?.ring) set.ring = outline(op.set.ring); if (!Object.keys(set).length) throw new Error('Nothing to change.'); return { op: 'update_plot', id: op.id, set }; }
     case 'remove_plot': if (!view.plots.some((p) => p.id === op.id)) throw new Error('No such plot.'); locked(op.id); return { op: 'remove_plot', id: op.id };
     case 'remove_building': if (!view.buildings.some((b) => b.id === op.id)) throw new Error('No such building.'); locked(op.id); return { op: 'remove_building', id: op.id };
@@ -207,7 +207,7 @@ function say(o, view) {
       if ('speed' in s) t.push(`${s.speed} km/h`); if ('laneW' in s) t.push(`lanes ${s.laneW} m`); if ('foot' in s) t.push(`footpaths ${s.foot} m`); if ('cycle' in s) t.push(s.cycle ? `cycle tracks ${s.cycle} m` : 'no cycle tracks'); if ('park' in s) t.push(s.park ? 'parking' : 'no parking'); if ('cls' in s) t.push(CLASSES[s.cls].label.toLowerCase()); if ('name' in s) t.push('renamed'); return `${who}: ${t.join(', ')}`;
     }
     case 'add_street': return `${o.name || CLASSES[o.cls].label} added`; case 'remove_street': return 'Street removed';
-    case 'set_junction': if (o.main !== undefined) return o.main === null ? 'Give way at the junction by the usual rule' : `${nm(o.main)} is the main road at the junction`; return { signal: 'Signals', priority: 'Give way', allway: 'All give way', roundabout: 'Roundabout' }[o.type] ? `${{ signal: 'Signals', priority: 'Give way', allway: 'All give way', roundabout: 'Roundabout' }[o.type]} at the junction` : o.type === null ? 'Junction back as it was' : 'Signal timing changed';
+    case 'set_junction': if (o.main !== undefined) return o.main === null ? 'Give way at the junction by the usual rule' : `${nm(o.main)} is the main road at the junction`; return { signal: 'Signals', priority: 'Give way', allway: 'All give way', roundabout: 'Roundabout' }[o.type] ? `${{ signal: 'Signals', priority: 'Give way', allway: 'All give way', roundabout: 'Roundabout' }[o.type]} at the junction` : o.type === null ? 'Junction back as it was' : `Signals: ${[o.cycle !== undefined ? `${o.cycle} s round` : o.green && `green ${o.green.join(', ')} s`, o.phasing && (o.phasing === 'split' ? 'one road at a time' : 'facing roads together'), o.offset !== undefined && `start ${o.offset} s later`].filter(Boolean).join(', ') || 'changed'}`;
     case 'add_plot': return `${USES[o.use].label} plot added`; case 'update_plot': { const p = view.plots?.find((q) => q.id === o.id); return `${p?.name || 'Plot'}: ${plotSays(o.set, p)}`; } case 'remove_plot': return 'Plot removed'; case 'remove_building': return 'Building removed'; case 'add_place': return `${o.name} added`; case 'remove_place': return 'Place removed';
   }
   return '';

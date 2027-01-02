@@ -76,6 +76,8 @@ export function compare(runs, ref = 'today') {
   for (const id in out) { const all = runs[id].reduce((s, r) => s + (r.demand || 0) + (r.left || 0), 0) / (runs[id].length || 1); out[id].cut = id === ref ? 0 : Math.max(0, out[id].left - (out[ref]?.left || 0)); out[id].short = out[id].cut > LEFT * all; if (id !== ref && R.length && (out[id].short || out[id].nobody)) for (const k in MEASURES) if (out[id].nobody ? out[id][k].verdict !== 'too few runs' : /^(better|no clear change)$/.test(out[id][k].verdict)) out[id][k].verdict = out[id].short ? 'trips left out' : 'nobody arrived'; }
   // where traffic locks up, the few trips that do arrive say nothing about the rest: nothing there may read as better
   for (const id in out) if (out[id].locked || out[ref]?.locked) for (const k in MEASURES) if (out[id].locked ? out[id][k].verdict === 'better' || out[id][k].verdict === 'no clear change' : out[id][k].verdict === 'worse') out[id][k].verdict = 'traffic locks up';
+  // fewer kilometres are no gain where they are the kilometres of trips that no longer arrive
+  for (const id in out) if (id !== ref && R.length && out[id].km.verdict === 'better' && (out[id].served.verdict === 'worse' || out[id].served.pct <= -0.01)) out[id].km.verdict = 'fewer trips get through';
   // where the streets are full, only the lucky trips arrive: the ones still waiting are in no mean, so a shorter time is no gain unless more get through
   for (const id in out) if (id !== ref && (out[id].full || out[ref]?.full)) for (const k of ['door', 'speed']) if (out[id][k].verdict === 'better' && out[id].served.verdict !== 'better') out[id][k].verdict = 'streets are full';
   return out;
@@ -83,12 +85,13 @@ export function compare(runs, ref = 'today') {
 /**
  * Which streets an option brings traffic to and takes it from. Pieces with one name that hang together are one street. roads: the streets of today and of the
  * option (view.source). As in compare(), the difference is taken run by run and has to stand clear of the noise.
- * Returns [{ key, name, cls, ids, was, now, diff, ci, verdict: 'more' | 'less' | '' }], the largest change first.
+ * wasCi, nowCi and ci are the 95 % ranges of was, now and diff.
+ * Returns [{ key, name, cls, ids, was, wasCi, now, nowCi, diff, ci, verdict: 'more' | 'less' | '' }], the largest change first.
  */
 export function streetShift(runs, id, roads, ref = 'today') {
   const R = runs[ref] || [], A = runs[id] || [], n = Math.min(R.length, A.length), G = new Map(); if (!n) return []; const all = [...new Map([...roads].reverse().map((r) => [r.id, r])).values()].reverse(), keys = streetKeys(all);
   for (const r of all) { if (r.ring) continue; const key = keys.get(r.id); let g = G.get(key); if (!g) G.set(key, g = { key, name: r.name || '', cls: r.cls, ids: [], pieces: [], fresh: true }); g.ids.push(r.id); g.pieces.push(r); if (!r.added) g.fresh = false; }
-  return [...G.values()].map(({ pieces, ...g }) => { const span = carries(pieces), mean = (run) => streetMean(pieces, (id) => run.streets?.[id] || 0, span), a = R.slice(0, n).map(mean), b = A.slice(0, n).map(mean), d = stats(b.map((v, i) => v - a[i])), was = stats(a).mean, now = stats(b).mean; return { ...g, was, now, diff: d.mean, ci: d.ci, verdict: n < 3 || Math.abs(d.mean) <= d.ci || Math.abs(d.mean) < Math.max(10, 0.05 * was) ? '' : d.mean > 0 ? 'more' : 'less' }; }).sort((p, q) => Math.abs(q.diff) - Math.abs(p.diff));
+  return [...G.values()].map(({ pieces, ...g }) => { const span = carries(pieces), mean = (run) => streetMean(pieces, (id) => run.streets?.[id] || 0, span), a = R.slice(0, n).map(mean), b = A.slice(0, n).map(mean), d = stats(b.map((v, i) => v - a[i])), { mean: was, ci: wasCi } = stats(a), { mean: now, ci: nowCi } = stats(b); return { ...g, was, wasCi, now, nowCi, diff: d.mean, ci: d.ci, verdict: n < 3 || Math.abs(d.mean) <= d.ci || Math.abs(d.mean) < Math.max(10, 0.05 * was) ? '' : d.mean > 0 ? 'more' : 'less' }; }).sort((p, q) => Math.abs(q.diff) - Math.abs(p.diff));
 }
 /** Green times shared out by the traffic each approach had (Webster 1958): cycle = (1.5 L + 5) / (1 − Y). */
 export function webster(j, flows, { sat = 1730 } = {}) {
