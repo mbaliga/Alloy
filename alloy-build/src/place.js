@@ -49,12 +49,19 @@ export function freeCorner(walls, below = []) {
   const P = walls.flatMap((w) => w.path.box()), X = Math.max(...P.map((p) => p[0])), edge = walls.filter((w) => !w.path.arc && Math.abs(w.a[0] - X) < 1 && Math.abs(w.b[0] - X) < 1); return edge.length ? [X, least(edge.flatMap((w) => [w.a, w.b]), 1)] : [Math.ceil(X / 100) * 100 + 1000, least(P, 1)];
 }
 const WAY = { N: 'north', NE: 'north-east', E: 'east', SE: 'south-east', S: 'south', SW: 'south-west', W: 'west', NW: 'north-west' };
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+/** The ends of a wall, or of the stretch a door or window takes, by compass: { start, end }. The document counts from where the wall was begun, which nothing on the page shows. */
+export const endsOf = (o, north = 0) => ({ start: WAY[compass(mul(o.u, -1), north)], end: WAY[compass(o.u, north)] });
+/** What a door opens towards on either side: the room there, or the compass where the rooms do not tell the two apart. { left, right } */
+export function towards(o, north = 0) {
+  const [l, r] = o.rooms.map((x, i) => x?.name || (o.outside && o.rooms[1 - i] ? 'Outside' : '')); return l && r && l !== r ? { left: l, right: r } : { left: `${cap(WAY[compass(o.n, north)])} side`, right: `${cap(WAY[compass(mul(o.n, -1), north)])} side` };
+}
 /** The faces of a part that a push can move, by name: [[face, label]]. */
 export function facesOf(o, north = 0) {
-  const way = (v) => WAY[compass(v, north)], edges = () => o.pts.map((p, i) => ['edge:' + i, `Edge ${i + 1}, facing ${way(mul(left(unit(sub(o.pts[(i + 1) % o.pts.length], p))), -1))}`]);
+  const way = (v) => WAY[compass(v, north)], E = o.u && endsOf(o, north), edges = () => o.pts.map((p, i) => ['edge:' + i, `Edge ${i + 1}, facing ${way(mul(left(unit(sub(o.pts[(i + 1) % o.pts.length], p))), -1))}`]);
   switch (o.type) {
-    case 'wall': return [['left', `Side facing ${way(o.n)}`], ['right', `Side facing ${way(mul(o.n, -1))}`], ['top', 'Top'], ...(o.path.arc ? [] : [...(o.free?.start ? [['start', 'End at its start']] : []), ...(o.free?.end ? [['end', 'Far end']] : [])])];
-    case 'door': case 'window': return [['start', 'Edge nearer the start'], ['end', 'Edge nearer the far end'], ['top', 'Top'], ...(o.type === 'window' ? [['bottom', 'Sill']] : [])];
+    case 'wall': return [['left', `Side facing ${way(o.n)}`], ['right', `Side facing ${way(mul(o.n, -1))}`], ['top', 'Top'], ...(o.path.arc ? [] : [...(o.free?.start ? [['start', `${cap(E.start)} end`]] : []), ...(o.free?.end ? [['end', `${cap(E.end)} end`]] : [])])];
+    case 'door': case 'window': return [['start', `${cap(E.start)} edge`], ['end', `${cap(E.end)} edge`], ['top', 'Top'], ...(o.type === 'window' ? [['bottom', 'Sill']] : [])];
     case 'slab': return [['top', 'Top'], ['bottom', 'Underside'], ...(o.auto ? [] : edges())]; case 'volume': return [['top', 'Top'], ['bottom', 'Underside'], ...edges()];
     case 'roof': return [['eave', 'Overhang'], ['top', 'Top'], ...(o.auto ? [] : edges())]; case 'stair': return [['left', 'Both sides']]; case 'column': return [['top', 'Top'], ['x', 'Width'], ...(o.shape === 'round' ? [] : [['y', 'Depth']])];
     case 'railing': return [['top', 'Top']]; case 'dormer': return [['left', 'Both sides'], ['top', 'Top']];

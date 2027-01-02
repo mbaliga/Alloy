@@ -50,14 +50,15 @@ export function tightDoor({ model, ids }) {
   const CLEAR = 100, o = ids.map((i) => model.byId.get(i)).find((x) => x?.type === 'door'); if (!o || o.host.path.arc) return null; const w = o.host, s0 = Math.max(...w.ends.A.map(([, p]) => w.path.near(p).s)), s1 = Math.min(...w.ends.B.map(([, p]) => w.path.near(p).s)), a = o.at - o.w / 2 - s0, b = s1 - o.at - o.w / 2; if ((a >= CLEAR - 1 && b >= CLEAR - 1) || s1 - s0 < o.w + 2 * CLEAR) return null; const at = Math.round(a < b ? s0 + CLEAR + o.w / 2 : s1 - CLEAR - o.w / 2);
   if (w.openings.some((x) => x !== o && Math.abs(x.at - at) < (x.w + o.w) / 2)) return null; const near = Math.round(Math.min(a, b)); return { id: 'tight', text: near < 0 ? `${partName(o)} runs into the corner` : 'There is no room for the frame in this corner', at: o.c, level: w.lv.id, box: bounds([along(o.c, o.u, -1500), along(o.c, o.u, 1500), along(o.c, o.n, 1000), along(o.c, o.n, -1000)]), choices: [{ id: 'clear', label: `Keep ${small(CLEAR, model)} clear`, ops: [{ op: 'set', id: o.src.id, set: { at } }] }, { id: 'leave', label: 'Leave it', ops: [] }] };
 }
-/** A roof left on a level that has another one standing on it. */
+/** A roof left on a level that has another one standing on it. A flat one with room to spare round the rooms above is a terrace, and stays. */
 export function roofUnder({ model }) {
   const r = model.items.find((x) => x.type === 'roof' && x.auto && !x.part && model.levels[x.lv.index + 1]?.walls.length && !model.items.some((y) => y.type === 'roof' && y.lv.index > x.lv.index)); if (!r) return null; const top = [...model.levels].reverse().find((l) => l.walls.length);
+  const size = (l) => l.reduce((t, o) => t + Math.abs(area(o)), 0); if (r.kind === 'flat' && size(model.levels[r.lv.index + 1].tops) < 0.9 * size(r.all)) return null;
   return { id: 'roof', text: `The roof is under ${top.name}`, at: r.pts[0], level: top.id, box: bounds(r.pts), choices: [{ id: 'lift', label: `Lift it on to ${top.name}`, ops: [{ op: 'set', id: r.id, set: { level: top.id } }] }, { id: 'leave', label: 'Leave it', ops: [] }] };
 }
 /** The first rule that has something to say. */
 export function offerAfter(ctx) {
-  const types = new Set(ctx.ids.map((i) => ctx.model.byId.get(i)?.type)); return (ctx.pts && roomsOverlap(ctx)) || (types.has('wall') && !ctx.pts && wallEnds(ctx)) || (types.has('stair') && stairUp(ctx)) || (types.has('door') && tightDoor(ctx)) || (types.has('wall') && roofUnder(ctx)) || null;
+  const types = new Set(ctx.ids.map((i) => ctx.model.byId.get(i)?.type)); return (ctx.pts && roomsOverlap(ctx)) || (types.has('wall') && !ctx.pts && wallEnds(ctx)) || (types.has('stair') && stairUp(ctx)) || (types.has('door') && tightDoor(ctx)) || ((types.has('wall') || types.has('roof')) && roofUnder(ctx)) || null;
 }
 /** Small plans of what each choice gives, all at one scale: [{ id, walls: [outline], rooms: [outline] }] with a shared box. */
 export const planOf = (model, level) => { const l = model.level(level) || model.levels[0]; return { walls: l.walls.map((w) => w.poly), rooms: l.rooms.map((r) => r.poly) }; };

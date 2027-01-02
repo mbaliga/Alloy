@@ -21,7 +21,7 @@ import { sayLine, valuesOf } from './learned.js';
 import { icon } from './icons.js';
 
 const coarse = () => matchMedia('(pointer: coarse)').matches, small = () => innerWidth < 900;
-/** ctx: { S, view, wasm, h, ib, blip, say, commit, preview, select, undo, redo, level, len, middle, dialog, field, sizeInput, store, tools(), togglePlan, goLevel, roofs, refresh, remove, extras, cfg, looking, clear(): the free part of the window over a card, named(): where the room names stand } */
+/** ctx: { S, view, wasm, h, ib, blip, say, commit, preview, select, undo, redo, level, len, middle, dialog, field, sizeInput, store, tools(), togglePlan, goLevel, toLevel(id): takes a level in hand, roofs, refresh, remove, extras, cfg, looking, clear(): the free part of the window over a card, named(): where the room names stand } */
 export function createSurface(ctx) {
   const { S, view, h, blip, say, commit, select } = ctx, T = () => ctx.tools(), G = () => (S.doc.units === 'ft' ? 25.4 : 50), z = () => ctx.level().elev; let last = null, prev = null, space = 0, busy = false, moving = false, fresh = [], clip = null, dup = null, trying = null;
   const habits = createHabits({ get: () => ctx.store.get('habits', null), set: (v) => ctx.store.set('habits', v) }), did = (id) => { habits.did(id, prev); prev = id; };
@@ -79,7 +79,7 @@ export function createSurface(ctx) {
   function dressed(o, base) { const out = []; for (const c of o.choices) { try { const doc = c.ops.length ? applyOps(base, c.ops, { actor: 'user' }).doc : base; out.push({ ...c, picture: picture(resolve(doc, ctx.wasm), o) }); } catch (e) { if (!(e instanceof OpError)) throw e; } } const like = habits.likes(o.id), i = out.findIndex((c) => c.id === like); if (i > 0) out.unshift(...out.splice(i, 1)); return { ...o, base, choices: out, taken: null }; }
   function propose(o) { if (!o) return; const d = dressed(o, S.doc); if (d.choices.length > 1) beside.propose(d); }
   function take(o, c) { // each choice starts again from the building before the offer, so they can be tried one after another
-    trying = o; if (o.taken) ctx.undo(true); o.taken = null; if (c.ops.length) { if (commit(c.ops)) o.taken = c.id; } o.said = c.id; trying = null; const at = o.at; if (o.id === 'overlap') { const r = ctx.level().rooms.find((x) => inside(at, x.poly)); select([], r || null); } if (!c.ops.length) setAside(); else live();
+    trying = o; if (o.taken) { ctx.undo(true); if (o.up) ctx.toLevel(o.level); } o.taken = o.up = null; if (c.ops.length) { const had = new Set(S.doc.levels.map((l) => l.id)); if (commit(c.ops)) { o.taken = c.id; o.up = S.doc.levels.find((l) => !had.has(l.id))?.id; if (o.up) ctx.toLevel(o.up); } } o.said = c.id; trying = null; const at = o.at; if (o.id === 'overlap') { const r = ctx.level().rooms.find((x) => inside(at, x.poly)); select([], r || null); } if (!c.ops.length) setAside(); else live();
   }
   function setAside() { const o = beside.offer; if (o?.said) { habits.chose(o.id, o.said); o.said = null; } beside.fold(); }
   /** The building changed by some other step: the person has carried on. */

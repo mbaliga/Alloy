@@ -2,6 +2,7 @@
 import { skyAt, moonAt, julian, crossings, nextPhase, phaseName, luxWords, toMag, HAZES, GLOWS, hazeName, glowName, viewFromHaze, hazeFromView, dirOf, clear, sunlight } from '../../packages/sky/src/index.js';
 import { airOf, toPlan, paneSees, paneLight, moonPath, moonHours, moonTop, nightOf, skyColour, shown } from './skylight.js';
 import { shadower, casters } from './sun.js';
+import { siteOn } from './cities.js';
 
 const R = Math.PI / 180, two = (v) => String(v).padStart(2, '0'), clock = (x) => { const m = ((Math.round(x * 60) % 1440) + 1440) % 1440; return `${two(Math.floor(m / 60))}:${two(m % 60)}`; }, css = (c) => `rgb(${c.map((v) => Math.round(255 * v)).join(',')})`;
 /** The moon's face on a canvas: r in pixels, bright side towards `turn` (radians, clockwise from up). */
@@ -12,13 +13,13 @@ const tintOf = (bv) => (bv < 0.1 ? [0.8, 0.88, 1] : bv < 0.5 ? [1, 1, 1] : bv < 
 
 /** ui: { S (the page's state), view, h, ib, field, opts, commit, say, blip, inspector, sunDate, theme, paneName(pane) } */
 export function createSkyPanel(ui) {
-  const { S, view, h, field, opts, commit, blip } = ui, site = () => S.doc.site, N = { felt: false, play: false, dark: false, job: 0 }; let el = null, panes = [], hit = null, seen = { key: null, done: new Map(), moon: new Map() }, line = null;
+  const { S, view, h, field, opts, commit, blip } = ui, site = (day = ui.sunDate()) => siteOn(S.doc.site, day), N = { felt: false, play: false, dark: false, job: 0 }; let el = null, panes = [], hit = null, seen = { key: null, done: new Map(), moon: new Map() }, line = null;
   const heading = (t) => h('h3', { className: 'mono', text: t }), small = (t, id) => h('p', { className: 'dim', style: 'margin:4px 0', text: t, ...(id ? { id } : {}) }), row = (name, k, value, more = {}) => h('div', { className: 'sunrow', ...more }, name, h('span', { className: 'tr' }, h('i', { style: `width:${Math.min(100, k * 100)}%;background:var(--acc)` })), h('span', { text: value }));
   /** Goes to a clock hour that may lie in another day. */
   function go(date, hour) { const t = new Date(Date.UTC(date.y, date.m - 1, date.d) + hour * 3600000); S.sun.date = t.toISOString().slice(0, 10); S.sun.hour = t.getUTCHours() + t.getUTCMinutes() / 60; ui.inspector(); }
   /** The night to look at when the moon is `age` degrees round: the evening before its moment when that falls in the morning. */
   function toPhase(age) {
-    const s = site(), eve = (from) => { const t = new Date((nextPhase(from, age) - 2440587.5) * 86400000 + (s.tz - 12) * 3600000); return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() }; }, from = julian(ui.sunDate(), 24, s.tz); let date = eve(from); if (julian(date) <= julian(ui.sunDate())) date = eve(from + 3); const n = nightOf(date, 12, s); blip(); if (!n) { go(date, 23); return ui.say('The sun does not set or rise there then'); } go(date, age === 180 ? moonTop(n, date, s) : Math.min(n.to - 1, n.from + 3));
+    let s = site(); const eve = (from) => { const t = new Date((nextPhase(from, age) - 2440587.5) * 86400000 + (s.tz - 12) * 3600000); return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() }; }, from = julian(ui.sunDate(), 24, s.tz); let date = eve(from); if (julian(date) <= julian(ui.sunDate())) date = eve(from + 3); s = site(date); const n = nightOf(date, 12, s); blip(); if (!n) { go(date, 23); return ui.say('The sun does not set or rise there then'); } go(date, age === 180 ? moonTop(n, date, s) : Math.min(n.to - 1, n.from + 3));
   }
   function play() { const n = nightOf(ui.sunDate(), S.sun.hour, site()); if (N.play || !n) { N.play = false; return ui.inspector(); } S.sun.play = false; N.play = true; if (S.sun.hour < n.from || S.sun.hour > n.to - 0.3) go(ui.sunDate(), n.from); else ui.inspector(); requestAnimationFrame(tick); }
   function tick() { if (!N.play || S.page !== 'sun') return; if (S.sun.play) { N.play = false; return; } if (clear('sun', julian(ui.sunDate(), S.sun.hour, site().tz), site()) > 0.3 && S.sun.hour < 13) { N.play = false; return ui.inspector(); } const next = S.sun.hour + 0.05; if (next >= 24) go(ui.sunDate(), next); else { S.sun.hour = next; const r = document.querySelector('#side input[type=range]'); if (r) r.value = next; at(next); } requestAnimationFrame(tick); }

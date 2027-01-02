@@ -6,6 +6,7 @@ import { dormerPane } from './parts.js';
 import { isBulk, volumes, sharedNote } from './volumes.js';
 import { plotRows, inRow, plotNote, plotUnsure, plotRule } from './land.js';
 import { fmtLen } from './drawings.js';
+import { inWords } from './words.js';
 
 export function rooms(model) {
   const T = model.doc.targets, out = [];
@@ -41,9 +42,9 @@ export function csv(model, bodies) {
     ['Doors'], ['Mark', 'Count', `Width ${U.size}`, `Height ${U.size}`, 'Kind', 'Ids'], ...openings(model, 'door').map((d) => [d.mark, d.count, Z(d.w), Z(d.h), d.kind, d.ids.join(' ')]), [],
     ['Windows'], ['Mark', 'Count', `Width ${U.size}`, `Height ${U.size}`, `Sill ${U.size}`, 'Faces', 'Ids'], ...openings(model, 'window').map((d) => [d.mark, d.count, Z(d.w), Z(d.h), d.sill == null ? 'in a dormer' : Z(d.sill), d.faces.join(' '), d.ids.join(' ')]), [],
     ['Materials'], ['Element', 'Material', `Volume ${U.vol}`], ...materials(bodies).map((m) => [m.role, m.label, V(m.volume, 3)]),
-    ...[sharedNote(bodies), missing(model)].filter(Boolean).flatMap((n) => [[], [n]])];
+    ...[sharedNote(bodies), missing(model)].filter(Boolean).flatMap((n) => [[], [inWords(n, model.doc)]])];
   const P = plotRows(model); if (P) {
-    const nums = (x) => { const n = x.what === 'height' || x.what === 'side' ? inRow(x, ft ? 1 / 0.3048 : 1, 2, ft ? 2 : 3) : inRow(x, 1, 3); return [n.value, n.limit ?? '']; };
+    const nums = (x) => { const n = x.what === 'height' || x.what === 'side' ? inRow(x, ft ? 1 / 0.3048 : 1, 2, ft ? 2 : 3) : inRow(x, 1, 3); return [n.value, n.limit ?? (x.unset ? 'not set' : '')]; };
     L.unshift(['Plot'], ['What', 'Used', 'Limit', 'Inside the limit', 'Note'], [`Area ${U.area}`, A(P.area), '', '', ''], ...P.rows.map((x) => [x.what === 'side' ? `From side ${x.side} (${x.faces}) ${U.run}` : { coverage: 'Ground covered', far: 'Floor space ratio', height: `Height to the highest point ${U.run}` }[x.what], ...nums(x), x.ok == null ? '' : x.ok ? 'yes' : 'no', plotNote(x, (v) => fmtLen(v, model.doc.units))]), ...(P.dig && !P.dig.why ? [[`Dug out ${U.vol}`, V(P.dig.cut, 1), '', '', ''], [`Filled ${U.vol}`, V(P.dig.fill, 1), '', '', '']] : []), ...[plotUnsure(P), ...plotRule(model.doc.units)].filter(Boolean).map((t) => [t]), []);
   }
   return L.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n';

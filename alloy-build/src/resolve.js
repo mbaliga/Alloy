@@ -5,7 +5,7 @@ import { pathOf } from './path.js';
 import { ENCLOSES, matchNames, wallsOf } from './names.js';
 import { landOf } from './land.js';
 import { topAt, roofAt, roofPlanes, falls, pieceOf } from './parts.js';
-import { crossesItself, unjog, sub, add, mul, dot, cross, len, dist, unit, left, along, mid, meet, area, ccw, tidy, inside, onSegment, bounds, labelPoint, offset, perimeter } from './geom.js';
+import { crossesItself, unjog, sub, add, mul, dot, cross, len, dist, unit, left, along, mid, meet, area, ccw, tidy, inside, reaches, onSegment, bounds, labelPoint, offset, perimeter } from './geom.js';
 
 const PLINTH = 1500; // a floor raised by more than this stands on something else: columns, or a level that is not drawn yet
 
@@ -106,6 +106,21 @@ export function regions(polys, wasm) {
   return { outer: outer.sort((a, b) => area(b) - area(a)), holes };
 }
 
+/** What outlines cover once their edges go out by `by` (in, below 0), corners kept sharp: counter-clockwise loops, and clockwise ones round a hole. A recess whose sides meet on the way is closed. */
+export function grown(polys, by, wasm) {
+  const made = [], keep = (c) => { made.push(c); return c; }, cs = keep(keep(keep(new wasm.CrossSection(polys.map((p) => p.map((q) => [q[0], q[1]])), 'NonZero')).offset(by + 1, 'Miter', 20)).offset(-1, 'Miter', 20)), out = loopsOf(cs); made.forEach((c) => c.delete()); return out;
+}
+const loopsOf = (cs) => cs.toPolygons().map((c) => tidy(c.map((q) => [q[0], q[1]]))).filter((p) => p.length > 2 && Math.abs(area(p)) > 1e4);
+/**
+ * Where the parapet of a flat roof stands: a strip inside its edge, as loops like those of grown(). None along what stands on the roof (`over`), where it would
+ * close the doors and windows that look on to the roof, and none on a ledge beside it too narrow to walk on. cut: what the roof itself is kept out of.
+ */
+function parapetOf(edge, over, cut, wasm) {
+  const made = [], keep = (c) => { made.push(c); return c; }, cs = (l) => keep(new wasm.CrossSection(l.map((p) => p.map((q) => [q[0], q[1]])), 'NonZero')), grow = (c, d) => keep(c.offset(d, 'Miter', 20)), T = 115, LEDGE = 200; let roof = cs(edge), all = roof;
+  if (over.length) { const on = cs(over); roof = keep(roof.subtract(on)); if (cut.length) roof = keep(roof.subtract(cs(cut))); roof = keep(roof.intersect(grow(grow(roof, -LEDGE), LEDGE))); all = grow(grow(keep(roof.add(on)), 5), -5); }
+  const out = loopsOf(keep(roof.subtract(grow(all, -T)))); made.forEach((c) => c.delete()); return out;
+}
+
 /** Outlines with others taken out of them, or [] when nothing worth a roof is left, or when one of the others would leave a hole. */
 function without(polys, others, wasm) {
   const made = [], keep = (c) => { made.push(c); return c; }, cs = (l) => keep(new wasm.CrossSection(l.map((p) => p.map((q) => [q[0], q[1]])), 'NonZero')), rest = keep(keep(keep(cs(polys).subtract(cs(others))).offset(-100, 'Miter', 4)).offset(100, 'Miter', 4)), out = rest.toPolygons().map((c) => tidy(c.map((q) => [q[0], q[1]]), 3));
@@ -142,7 +157,7 @@ function openSpaces(levels, items, wasm, note) {
     r.open = cover < 0.1 ? 'sky' : floor < 0.1 ? 'void' : said ? (l.index && !below?.open && /void|below/i.test(r.name) ? 'void' : below?.open === 'void' && l.index ? 'void' : 'sky') : null; if (r.open === 'void') r.into = below?.into || (below && !below.open ? below : null);
     r.only = said && (r.open === 'sky' ? cover >= 0.1 && done : r.open === 'void' && floor >= 0.1); const it = `${r.name} on ${l.name}`; if (said) { if (r.open === 'sky' && cover >= 0.1 && done) note(`${it} is marked as open, but ${names(on(over))} still covers it. Cut it away there with a volume that cuts`, on(over).map((o) => o.id)); if (r.open === 'void' && floor >= 0.1) note(`${it} is marked as open, but ${names(on(under))} still lies under it. Cut it away there with a volume that cuts`, on(under).map((o) => o.id)); }
     else if (r.open) note(`${it} has ${r.open === 'sky' ? 'nothing over it, so it counts as open to the sky' : 'no floor under it, so it counts as a void'} and not as floor area. If that is right, set its use to Open`, []);
-    else if (floor < 0.995) { r.gross = r.area; r.area *= floor; if (r.gross - r.area > 0.5) note(`${it} has a floor under ${r.area.toFixed(1)} of its ${r.gross.toFixed(1)} m². Only that part counts`, []); }
+    else if (floor < 0.995) { r.gross = r.area; r.area *= floor; if (r.gross - r.area > 0.5) note(`${it} has a floor under ${r.area.toFixed(1)} m² of its ${r.gross.toFixed(1)} m². Only that part counts`, []); }
   }
 }
 export const OPEN = { void: 'Void', sky: 'Open to the sky' };
@@ -206,11 +221,12 @@ export function resolve(doc, wasm) {
     if (TYPES[e.type].host || e.type === 'repeat') continue; const l = o.lv = L.get(e.level);
     if (e.type === 'slab') { o.auto = !o.pts; o.all = o.pts ? [o.pts] : outlinesFor(l); o.pts = o.all[0] || null; o.z1 = l.elev - o.drop; o.z0 = o.z1 - o.t; if (!o.pts) { o.empty = true; notes.push(`${o.id} has no walls to follow yet`); } }
     if (e.type === 'roof') {
-      o.auto = !o.pts; o.all = o.pts ? [o.pts] : l.blocks.map((p) => unjog(p)); o.pts = o.all[0] || null; if (!o.pts) { o.empty = true; notes.push(`${o.id} has no walls to follow yet`); }
+      o.auto = !o.pts; o.all = o.pts ? [o.pts] : l.blocks.map((p) => unjog(p)); o.pts = o.all[0] || null; if (!o.pts) { o.empty = true; notes.push(`${o.id} has no walls to follow yet`); } const eaves = new Map(); o.eaves = (pts, by = o.overhang) => { const of = eaves.get(pts) || eaves.set(pts, new Map()).get(pts); return of.get(by) || of.set(by, by ? grown([pts], by, wasm) : [ccw(pts)]).get(by); };
       const up = levels[l.index + 1], over = up?.tops || [], floored = !!up && doc.elements.some((x) => x.type === 'slab' && x.level === up.id); // a flat roof under a level without a floor is that floor
-      if (over.length && o.all.length) { if (o.auto && (o.kind !== 'flat' || floored)) { const rest = without(o.all, over, wasm); if (rest.length) { o.all = rest; o.pts = rest[0]; o.part = over; o.stop = rest.flatMap((q) => flush(q, over, o.overhang + 50)); } } else if (!o.auto && o.kind !== 'flat' && sharedArea(o.all.map((p) => offset(p, o.overhang)), over, wasm) > 1) { o.part = over; o.stop = flush(ccw(o.pts), over, o.overhang + 50); } } // it covers what no other level stands on, and stops at the walls above
-      const all_ = l.walls.filter((w) => w.h >= ENCLOSES), near = o.part ? all_.filter((w) => [0.1, 0.3, 0.5, 0.7, 0.9].some((k) => { const p = w.path.at(w.len * k).p; return o.all.some((q) => inside(p, offset(q, w.t))); })) : [], ws = near.length ? near : all_; o.z0 = !ws.length ? l.elev + l.height : o.kind === 'flat' ? seat(o, ws) : Math.max(...ws.map((w) => w.z1));
+      if (over.length && o.all.length) { if (o.auto && (o.kind !== 'flat' || floored)) { const rest = without(o.all, over, wasm); if (rest.length) { o.all = rest; o.pts = rest[0]; o.part = over; o.stop = rest.flatMap((q) => flush(q, over, o.overhang + 50)); } } else if (!o.auto && o.kind !== 'flat' && sharedArea(grown(o.all, o.overhang, wasm), over, wasm) > 1) { o.part = over; o.stop = flush(ccw(o.pts), over, o.overhang + 50); } } // it covers what no other level stands on, and stops at the walls above
+      const all_ = l.walls.filter((w) => w.h >= ENCLOSES), near = o.part ? all_.filter((w) => [0.1, 0.3, 0.5, 0.7, 0.9].some((k) => { const p = w.path.at(w.len * k).p; return o.all.some((q) => reaches(p, q, w.t)); })) : [], ws = near.length ? near : all_; o.z0 = !ws.length ? l.elev + l.height : o.kind === 'flat' ? seat(o, ws) : Math.max(...ws.map((w) => w.z1));
       if (over.length && o.all.length && (o.kind !== 'flat' || floored) && sharedArea(o.all, over, wasm) > 1e5) notes.push(`${o.id} is on ${l.name}, but ${up.name} stands above it`);
+      if (o.kind === 'flat' && o.parapet > 0 && o.pts) { const top = o.z0 + o.t, on = levels.filter((k) => k.index > l.index && k.elev < top + o.parapet && k.walls.some((w) => w.z1 > top + 1)).flatMap((k) => k.tops); o.rim = new Map(o.all.map((p) => [p, parapetOf(o.eaves(p), on, o.stop || [], wasm)])); }
       l.roof = l.roof || o;
     }
     if (e.type === 'column') { o.h = o.h ?? wallHeight(doc, e, sc); o.z0 = l.elev; o.z1 = o.z0 + o.h; }
@@ -257,8 +273,8 @@ export function resolve(doc, wasm) {
     const up = levels.filter((l) => l.index && l.rooms.length && levels[l.index - 1].rooms.length && !items.some((x) => x.type === 'stair' && x.to === l.id)), N = up.map((l) => l.name); if (N.length && items.some((x) => x.type === 'stair')) note(`No stair leads up to ${(N.length > 4 ? [...N.slice(0, 4), `${N.length - 4} more`] : N).join(', ').replace(/, ([^,]*)$/, ' and $1')}`, []);
   }
   const low = levels.find((l) => l.walls.length), hs = low && land?.surface ? low.outlines.flat().map(groundAt) : [flat], ground = Math.max(...hs), rise = low ? low.elev - ground : 0, deep = (pts) => low.elev - Math.min(...pts.map(groundAt)); // the outside walls of a raised floor, and columns outside them, go down to the ground: the plinth
-  if (low && (land?.surface ? deep(low.outlines.flat()) : rise) > 1 && rise <= PLINTH) { for (const w of low.walls) if (w.outer.length && !w.base) w.down = Math.max(0, deep(w.poly), w.down || 0); for (const c of items) if (c.type === 'column' && c.lv === low && !low.outlines.some((o) => inside(c.at, o))) c.down = Math.max(0, deep([c.at]), c.down || 0); } else if (rise > PLINTH && !items.some((o) => (o.type === 'column' || (o.type === 'volume' && o.mode !== 'cut')) && o.z0 < low.elev - 1 && o.z1 > low.elev - 600)) { const ids = low.walls.filter((w) => w.outer.length && !w.of).map((w) => w.id), more = ids.length - 6; note(`${low.name} stands ${(rise / 1000).toFixed(2)} m above the ground with nothing under it: ${ids.slice(0, 6).join(', ')}${more > 0 ? ` and ${more} more` : ''}`, ids); }
-  if (land?.surface && low && rise < -1 && rise > -low.height / 2) notes.push(`The ground stands up to ${(-rise / 1000).toFixed(2)} m above the ${low.name} floor at its walls. Raise the floor, or keep the earth off the wall`);
+  if (low && (land?.surface ? deep(low.outlines.flat()) : rise) > 1 && rise <= PLINTH) { for (const w of low.walls) if (w.outer.length && !w.base) w.down = Math.max(0, deep(w.poly), w.down || 0); for (const c of items) if (c.type === 'column' && c.lv === low && !low.outlines.some((o) => inside(c.at, o))) c.down = Math.max(0, deep([c.at]), c.down || 0); } else if (rise > PLINTH && !items.some((o) => (o.type === 'column' || (o.type === 'volume' && o.mode !== 'cut')) && o.z0 < low.elev - 1 && o.z1 > low.elev - 600)) { const ids = low.walls.filter((w) => w.outer.length && !w.of).map((w) => w.id), more = ids.length - 6; note(`${low.name} stands ${Math.round(rise)} mm above the ground with nothing under it: ${ids.slice(0, 6).join(', ')}${more > 0 ? ` and ${more} more` : ''}`, ids); }
+  if (land?.surface && low && rise < -1 && rise > -low.height / 2) notes.push(`The ground stands up to ${Math.round(-rise)} mm above the ${low.name} floor at its walls. Raise the floor, or keep the earth off the wall`);
   if (land?.plot?.none) notes.push('The setbacks leave nothing of the plot to build on');
   return { doc, levels, items, byId, notes, about, ground, groundAt, land, level: (id) => L.get(id) };
 }

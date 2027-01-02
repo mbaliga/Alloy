@@ -5,8 +5,10 @@ const SAME = { 'Asia/Calcutta': 'Asia/Kolkata', 'Asia/Katmandu': 'Asia/Kathmandu
 let zone = ''; export const CITIES = LIST.split('|').map((t) => { const m = /^(\S+) (.+) (-?[\d.]+) (-?[\d.]+)$/.exec(t); if (m[1] !== '-') zone = m[1]; return { zone, name: m[2], lat: +m[3], lon: +m[4], first: m[1] !== '-' }; });
 
 const key = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
-/** The clock of a zone in hours from UTC, without summer time, the way Build counts. */
-export function clockOf(zone, year = 2026) { const at = (m) => { const t = Date.UTC(year, m, 15, 12), p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(t).map((x) => [x.type, +x.value])); return (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - t) / 3600000; }; return Math.min(at(0), at(6)); }
+/** The clock of a zone at a moment (ms), in hours from UTC. Throws where the browser does not know the zone. */
+const offsetAt = (zone, t) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(t).map((x) => [x.type, +x.value])); return (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - t) / 3600000; };
+/** The clock of a zone in hours from UTC, without summer time: what a building keeps. */
+export const clockOf = (zone, year = 2026) => Math.min(...[0, 6].map((m) => offsetAt(zone, Date.UTC(year, m, 15, 12))));
 const whole = (c) => { try { return { place: c.name, lat: c.lat, lon: c.lon, tz: clockOf(c.zone) }; } catch (_) { return null; } }; // a browser that does not know the zone
 const OLD = { bangalore: 'bengaluru', bombay: 'mumbai', calcutta: 'kolkata', madras: 'chennai', newdelhi: 'delhi', poona: 'pune', cochin: 'kochi', saigon: 'hochiminhcity', rangoon: 'yangon', kiev: 'kyiv', nyc: 'newyork', newyorkcity: 'newyork', washingtondc: 'washington' }; // names people still use
 const find = (name) => { const k = key(name), c = CITIES.find((x) => key(x.name) === (OLD[k] || k)); return k && c ? whole(c) : null; };
@@ -16,6 +18,17 @@ export const cityCalled = (name) => find(name);
 export const cityIn = (name) => String(name).split(',').slice(0, String(name).includes(',') ? 9 : 0).map(find).find(Boolean) || null;
 /** The city a place has the coordinates of, or null. */
 export const cityAt = (site) => CITIES.find((c) => c.lat === site.lat && c.lon === site.lon) || null;
+const days = new Map(); // zone and day -> [its usual clock, that day's]
+/**
+ * A site with the clock its city has at noon of a day, { y, m, d }: `tz` with summer time in it, and `summer`, the hours that adds (below 0 where clocks go back from the usual).
+ * A place that is no city of the list, or whose hours from UTC somebody changed, keeps the hours it has.
+ */
+export function siteOn(site, { y, m, d }) {
+  const c = cityAt(site); if (!c) return site; const k = `${c.zone} ${y}-${m}-${d}`; if (!days.has(k)) { if (days.size > 400) days.clear(); try { const usual = clockOf(c.zone); days.set(k, [usual, offsetAt(c.zone, Date.UTC(y, m - 1, d, 12) - usual * 3600000)]); } catch (_) { days.set(k, null); } }
+  const at = days.get(k); return !at || at[0] !== site.tz || at[1] === at[0] ? site : { ...site, tz: at[1], summer: at[1] - at[0] };
+}
+/** That a clock is on summer time, said beside an hour, or ''. */
+export const summerWords = (site) => (site.summer > 0 ? 'summer time' : site.summer < 0 ? `${-site.summer} h back` : '');
 /** The coordinates of one city under the name of another place, so that what the name says is not where the sun is. */
 export const misnamed = (site) => { const c = cityAt(site); return !!c && !!site.place && (cityCalled(site.place) || cityIn(site.place))?.place !== c.name; };
 /** The city the device's clock is set to, unless the place is in that zone already. Null when there is nothing to offer. */

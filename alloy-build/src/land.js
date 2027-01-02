@@ -71,7 +71,7 @@ export const plotRule = (units) => [
 /**
  * The plot in numbers, all of them from the whole building as it stands (see plotRule), and the digging for its ground floor. Null without a plot.
  * rows: [{ what: 'coverage' | 'far' | 'height' | 'side', value, limit, ok, part: what reaches furthest }]; a side has its number, which way it `faces` and, in `eaves`, how near
- * a roof edge comes that is nearer than allowed. unsure: parts that cannot be built and so are in no figure; then nothing is said to be kept.
+ * a roof edge comes that is nearer than allowed. `unset`: only other sides have a setback. unsure: parts that cannot be built and so are in no figure; then nothing is said to be kept.
  */
 export function plotRows(model) {
   const L = model.land; if (!L?.plot) return null; const low = model.levels.find((l) => l.walls.length), up = standing(model), bodies = model.solid?.bodies || [], A = L.plot.area, lim = L.plot.limits, base = low?.outline ? mean(model, low.outline) : up.loops[0] ? mean(model, up.loops[0]) : model.ground, high = bodies.reduce((a, b) => (!a || b.bbox.max[2] > a.bbox.max[2] + NEAR ? b : a), null);
@@ -79,7 +79,7 @@ export function plotRows(model) {
   const rows = [row('coverage', up.area / 1e6 / A, lim.coverage), row('far', up.floor / A, lim.far), row('height', high ? (high.bbox.max[2] - base) / K : 0, lim.height, { part: high && partName(high.el) })];
   if (up.parts.length) {
     const P = L.plot.outline, near = (list) => { const D = list.map((p) => [p.name, toSides(p.loops, P)]); return P.map((_, i) => D.reduce((a, [name, d]) => (d[i] < a.d - NEAR ? { d: d[i], name } : a), { d: Infinity, name: '' })); }, at = near(up.parts), roof = near(up.eaves), sb = lim.setbacks;
-    const S = P.map((_, i) => { const limit = sb ? sb[i] : null, least = (limit || 0) * K - NEAR, in_ = at[i].d < least; return { what: 'side', side: i + 1, faces: sideFaces(P, i, model.doc.site.north), value: at[i].d / K, limit, ok: in_ ? false : limit == null ? null : says(true), part: at[i].name, eaves: !in_ && roof[i].d < least ? roof[i].d / K : null }; });
+    const S = P.map((_, i) => { const limit = (sb && sb[i]) || null, least = (limit || 0) * K - NEAR, in_ = at[i].d < least; return { what: 'side', side: i + 1, faces: sideFaces(P, i, model.doc.site.north), value: at[i].d / K, limit, ok: in_ ? false : limit == null ? null : says(true), unset: !!sb && !limit, part: at[i].name, eaves: !in_ && roof[i].d < least ? roof[i].d / K : null }; });
     if (L.plot.may && S.every((s) => s.ok !== false) && spills(model.solid.wasm, up.loops, L.plot.may)) S.reduce((a, s) => (s.value - s.limit < a.value - a.limit ? s : a)).ok = false; rows.push(...S); // in an inward corner the line stands further off than either of its sides
   }
   return { area: A, none: L.plot.none, rows, unsure, dig: dig(model, low) };

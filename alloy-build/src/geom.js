@@ -58,7 +58,9 @@ export function tidy(poly, eps = 0.5) {
   p = p.filter((q, i) => { const a = p[(i + p.length - 1) % p.length], b = p[(i + 1) % p.length]; return Math.abs(cross(unit(sub(q, a)), unit(sub(b, q)))) > 1e-4; });
   return p;
 }
-/** Outline moved outward by d (mitred corners). */
+/** Whether a point is inside an outline or no further than d from it. */
+export const reaches = (p, poly, d) => inside(p, poly) || poly.some((a, i) => onSegment(p, a, poly[(i + 1) % poly.length]).d <= d);
+/** Outline moved outward by d (mitred corners). For a shape with no narrow recess: sides that would meet run through each other. grown() in resolve.js closes them. */
 export function offset(poly, d) {
   const p = ccw(poly), n = p.length;
   return p.map((q, i) => {

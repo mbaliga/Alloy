@@ -1,6 +1,6 @@
 // Each element as Alloy modelling steps (the feature types of packages/core), so the shared kernel builds it, today with Manifold and
 // later with the exact B-rep kernel. A part is { key, id, el, mat, role, features }: one body, rebuilt only when its features change.
-import { meet, bounds, area, ccw, offset, isConvex, maxRects, rot, sub, unit, left, mid, dist, along, mul, add, dot, cross, inside } from './geom.js';
+import { meet, bounds, area, ccw, offset, isConvex, maxRects, rot, sub, unit, left, mid, dist, along, mul, add, dot, cross, inside, reaches } from './geom.js';
 import { ringOf } from './resolve.js';
 import { paneOf } from './doc.js';
 import { across } from './path.js';
@@ -12,6 +12,8 @@ let n = 0; const fid = () => 'k' + (n++);
 const prism = (body, pts, z0, z1, op = 'add') => { const id = fid(); return [
   { id, type: 'sketch', name: id, body: 'Sketches', plane: 'xy', offset: S(z0), shape: 'points', pts: pts.map((p) => V([p[0], p[1]])), closed: 'closed', show: 'off' },
   { id: fid(), type: 'extrude', name: id + 'x', profile: id, body, op, mode: 'blind', dist: S(z1 - z0), taper: '0' }]; };
+/** The same for loops, as grown() in resolve.js gives them: what lies in a clockwise one is left open. */
+const plates = (body, loops, z0, z1) => [...loops].sort((a, b) => Math.abs(area(b)) - Math.abs(area(a))).flatMap((l) => (area(l) > 0 ? prism(body, l, z0, z1) : prism(body, ccw(l), z0 - 1, z1 + 1, 'cut')));
 /** A box of size [x, y, z] turned by deg about Z, its base centre at p. */
 const block = (body, size, p, deg = 0, op = 'add', tilt = 0) => ({ id: fid(), type: 'box', name: 'b', body, op, size: V(size), radius: '0', edges: 'vertical', anchor: 'bottom', pos: V(p), rot: V([tilt, 0, deg]) });
 const join = (body, tool, mode = 'union') => ({ id: fid(), type: 'combine', name: 'j', body, tool, mode, result: '', keepTool: 'no' });
@@ -28,8 +30,8 @@ function underRoof(r, body, lift, zBase, pad = 0, tag = '') {
   const k = tan(r.pitch), zEave = r.z0 - r.overhang * k + lift, out = [], M = maxRects(r.pts);
   const top = (span) => zEave + span * k + 10;
   if (r.kind === 'shed') {
-    const u = unit([Math.cos(r.dir * Math.PI / 180), Math.sin(r.dir * Math.PI / 180)]), P = offset(r.pts, r.overhang), low = Math.max(...P.map((p) => dot(p, u))), span = low - Math.min(...P.map((p) => dot(p, u)));
-    out.push(...prism(body, pad ? offset(P, pad) : P, zBase, top(span) + pad * k)); out.push(above(body, mul(u, low), zEave, angle(u) + 90, r.pitch)); return out;
+    const u = unit([Math.cos(r.dir * Math.PI / 180), Math.sin(r.dir * Math.PI / 180)]), D = r.eaves(r.pts).flat().map((p) => dot(p, u)), low = Math.max(...D), span = low - Math.min(...D);
+    out.push(...plates(body, r.eaves(r.pts, r.overhang + pad), zBase, top(span) + pad * k)); out.push(above(body, mul(u, low), zEave, angle(u) + 90, r.pitch)); return out;
   }
   if (M) {
     const wings = r.kind === 'gable' ? gableWings(M, r) : M.rects.map((q) => ({ q, clip: [0, 0, 0, 0] })), c = wings.map(({ q: [x0, y0, x1, y1], clip, alongX: ax }, i) => {
@@ -61,12 +63,12 @@ function gableWings(M, r) {
   return W;
 }
 /** The roof piece over a point, for a roof on more than one block. */
-export const pieceOf = (r, p) => { const q = r.all?.length > 1 && (r.all.find((o) => inside(p, offset(o, 5))) || r.all.find((o) => inside(p, offset(o, r.overhang)))); return q ? { ...r, pts: q } : r; };
+export const pieceOf = (r, p) => { const q = r.all?.length > 1 && (r.all.find((o) => reaches(p, o, 5)) || r.all.find((o) => reaches(p, o, r.overhang))); return q ? { ...r, pts: q } : r; };
 export const falls = (r) => (r.dir != null ? r : { ...r, dir: r.kind === 'shed' ? shedDir(r) : undefined });
 /** The sloping planes of a pitched roof, wing by wing: [{ has(p), planes: [{ p, in, z }] }], z = the height at p, rising along `in` by tan(pitch). */
 export function roofPlanes(r0, lift = 0) {
   const r = falls(r0), k = tan(r.pitch), z = r.z0 - r.overhang * k + lift, M = maxRects(r.pts), o = r.overhang;
-  if (r.kind === 'shed') { const u = [Math.cos(r.dir * Math.PI / 180), Math.sin(r.dir * Math.PI / 180)], P = offset(r.pts, o), low = Math.max(...P.map((p) => dot(p, u))); return [{ has: (p) => inside(p, P), planes: [{ p: mul(u, low), in: mul(u, -1), z }] }]; }
+  if (r.kind === 'shed') { const u = [Math.cos(r.dir * Math.PI / 180), Math.sin(r.dir * Math.PI / 180)], L = r.eaves(r.pts), low = Math.max(...L.flat().map((p) => dot(p, u))); return [{ has: (p) => L.reduce((n, l) => n !== inside(p, l), false), planes: [{ p: mul(u, low), in: mul(u, -1), z }] }]; }
   if (M) return (r.kind === 'gable' ? gableWings(M, r) : M.rects.map((q) => ({ q, clip: [0, 0, 0, 0] }))).map(({ q: [x0, y0, x1, y1], clip, alongX }) => {
     const X0 = x0 - (clip[0] ? 0 : o), Y0 = y0 - (clip[1] ? 0 : o), X1 = x1 + (clip[2] ? 0 : o), Y1 = y1 + (clip[3] ? 0 : o), at = (x, y) => rot([x, y], M.ang), cx = (X0 + X1) / 2, cy = (Y0 + Y1) / 2, planes = [], P = (p, i) => planes.push({ p: at(...p), in: at(...i), z });
     if (r.kind === 'hip' || alongX) { P([cx, Y0], [0, 1]); P([cx, Y1], [0, -1]); } if (r.kind === 'hip' || !alongX) { P([X0, cy], [1, 0]); P([X1, cy], [-1, 0]); } return { has: (p) => { const [x, y] = rot(p, -M.ang); return x >= X0 && x <= X1 && y >= Y0 && y <= Y1; }, planes };
@@ -133,8 +135,8 @@ function dormerInside(o, d, body) { const len = d.deep + 200 - TW, c = along(o.a
 /** The pitched roof a wall rises to, or null: { ...roof, pts: the piece over it, more: the other pieces it runs under }. */
 export function roofOver(w) {
   const R = w.lv.roof; if (!R || R.empty || R.kind === 'flat' || w.src.h || w.h2 != null || w.h < 1800) return null; const by = Math.max(R.overhang, w.t);
-  if (!R.part) { const m = w.path.at(w.len / 2).p, r = pieceOf(R, m); return inside(m, offset(r.pts, by)) ? r : null; }
-  const P = [0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.95].map((k) => w.path.at(w.len * k).p).filter((p) => !R.part.some((q) => inside(p, q))), on = R.all.filter((q) => P.some((p) => inside(p, offset(q, by)))); return on.length ? { ...R, pts: on[0], more: on.slice(1) } : null;
+  if (!R.part) { const m = w.path.at(w.len / 2).p, r = pieceOf(R, m); return reaches(m, r.pts, by) ? r : null; }
+  const P = [0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.95].map((k) => w.path.at(w.len * k).p).filter((p) => !R.part.some((q) => inside(p, q))), on = R.all.filter((q) => P.some((p) => reaches(p, q, by))); return on.length ? { ...R, pts: on[0], more: on.slice(1) } : null;
 }
 /** The top of a wall at s along it, in building heights: level, sloping, or up to the underside of its roof. */
 export function topAt(w, s) {
@@ -241,11 +243,11 @@ function shapesOf(model, o) {
     }
     case 'roof': {
       if (o.kind === 'flat') {
-        const pts = o.overhang ? offset(o.pts, o.overhang) : o.pts, f = prism('R', pts, o.z0, o.z0 + o.t), out = [P('roof', f)];
-        if (o.parapet > 0) { const pw = 115; out.push(P('parapet', [...prism('Q', pts, o.z0 + o.t, o.z0 + o.t + o.parapet), ...prism('Q', offset(pts, -pw), o.z0 + o.t - 1, o.z0 + o.t + o.parapet + 1, 'cut')], 'plaster', o.id + '/parapet')); }
+        const edge = o.eaves(o.pts), f = plates('R', edge, o.z0, o.z0 + o.t), out = [P('roof', f)], rim = o.rim?.get(o.pts) || [];
+        if (rim.length) out.push(P('parapet', plates('Q', rim, o.z0 + o.t, o.z0 + o.t + o.parapet), 'plaster', o.id + '/parapet'));
         for (const s of model.items) if (s.type === 'stair' && s.lv === o.lv) f.push(...prism('R', s.foot, o.z0 - 1, o.z0 + o.t + 1, 'cut')); // a stair on this level comes up through it
-        for (const p of out) if (o.part) p.features.push(...[...o.part, ...(o.stop || [])].flatMap((q) => prism(p.role === 'roof' ? 'R' : 'Q', q, o.z0 - 1, o.z0 + 5e3, 'cut')));
-        for (const p of out) p.features.push(...carve(model, p.role === 'roof' ? 'R' : 'Q', box3(pts, o.z0, o.z1 ?? o.z0 + 5e3), o.id)); return out;
+        if (o.part) f.push(...[...o.part, ...(o.stop || [])].flatMap((q) => prism('R', q, o.z0 - 1, o.z0 + 5e3, 'cut')));
+        for (const p of out) p.features.push(...carve(model, p.role === 'roof' ? 'R' : 'Q', box3(edge.flat(), o.z0, o.z1 ?? o.z0 + 5e3), o.id)); return out;
       }
       const r = falls(o), t = o.t / cos(o.pitch), zb = o.z0 - o.overhang * tan(o.pitch), holes = (o.dormers || []).flatMap((d, i) => { try { return [...dormerInside(d, dormerFit(d), 'N' + i), join('R', 'N' + i, 'subtract')]; } catch (_) { return []; /* the dormer says so itself */ } });
       return [P('roof', [...underRoof(r, 'R', t, zb, 0, 'R'), ...underRoof(r, 'V', 0, zb - 500, 20, 'V'), join('R', 'V', 'subtract'), ...[...(o.part || []), ...(o.stop || [])].flatMap((q) => prism('R', q, zb - 600, zb + 5e4, 'cut')), ...holes, ...carve(model, 'R', box3(offset(o.pts, o.overhang), zb, zb + 2e4), o.id)])];

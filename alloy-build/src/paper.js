@@ -98,16 +98,16 @@ export function pdf(pages, title = '', { ink = null } = {}) {
 }
 
 const ACI = { WALL: 7, FLOOR: 8, ROOF: 30, STAIR: 4, COLUMN: 7, VOLUME: 9, WINDOW: 5, GLASS: 151, DOOR: 3, HATCH: 8, DIM: 1, ROOM: 6, TEXT: 6, LEVEL: 1, GROUND: 7, MARK: 2, SECTION: 1, PLOT: 1, SETBACK: 1, CONTOUR: 32, NEIGHBOUR: 8 };
-/** Drawings as DXF R12, full size in millimetres, side by side, one layer per kind of thing. Letters outside ASCII are written as \\U+ codes, in a text style with a real font. */
+/** Drawings as DXF R12, full size, in millimetres or, for a building in feet, in inches, side by side, one layer per kind of thing. Letters outside ASCII are written as \\U+ codes, in a text style with a real font. */
 export function dxf(drawings) {
-  const o = [], g = (c, v) => o.push(c, v), all = drawings.flatMap((d) => d.items), layers = [...new Set(['TEXT', ...all.map((i) => i.layer || 'TEXT')])], N = (v) => (Math.round(v * 1000) / 1000).toFixed(3), txt = (s) => String(s).replace(/[\x00-\x1f\x7f]/g, ' ').replace(/[^\x20-\x7e]/g, (c) => ({ '×': 'x', '°': '%%d' })[c] ?? '\\U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0'));
-  g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$INSUNITS'); g(70, 4); g(0, 'ENDSEC');
-  g(0, 'SECTION'); g(2, 'TABLES'); g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 2); g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid'); g(72, 65); g(73, 0); g(40, '0.0'); g(0, 'LTYPE'); g(2, 'DASHED'); g(70, 0); g(3, 'Dashed'); g(72, 65); g(73, 2); g(40, '350.0'); g(49, '200.0'); g(49, '-150.0'); g(0, 'ENDTAB');
+  const o = [], g = (c, v) => o.push(c, v), all = drawings.flatMap((d) => d.items), layers = [...new Set(['TEXT', ...all.map((i) => i.layer || 'TEXT')])], ft = drawings[0]?.units === 'ft', U = ft ? 25.4 : 1, N = (v) => (Math.round(v / U * 1000) / 1000).toFixed(3), txt = (s) => String(s).replace(/[\x00-\x1f\x7f]/g, ' ').replace(/[^\x20-\x7e]/g, (c) => ({ '×': 'x', '°': '%%d' })[c] ?? '\\U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0'));
+  g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$INSUNITS'); g(70, ft ? 1 : 4); g(0, 'ENDSEC');
+  g(0, 'SECTION'); g(2, 'TABLES'); g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 2); g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid'); g(72, 65); g(73, 0); g(40, '0.0'); g(0, 'LTYPE'); g(2, 'DASHED'); g(70, 0); g(3, 'Dashed'); g(72, 65); g(73, 2); g(40, N(350)); g(49, N(200)); g(49, N(-150)); g(0, 'ENDTAB');
   g(0, 'TABLE'); g(2, 'LAYER'); g(70, layers.length + 1); for (const l of ['0', ...layers]) { g(0, 'LAYER'); g(2, l); g(70, 0); g(62, ACI[l] || 7); g(6, 'CONTINUOUS'); } g(0, 'ENDTAB');
   g(0, 'TABLE'); g(2, 'STYLE'); g(70, 2); for (const [k, f] of [['STANDARD', 'txt'], ['WORDS', 'arial.ttf']]) { g(0, 'STYLE'); g(2, k); g(70, 0); g(40, '0.0'); g(41, '1.0'); g(50, '0.0'); g(71, 0); g(42, '2.5'); g(3, f); g(4, ''); } g(0, 'ENDTAB'); g(0, 'ENDSEC'); g(0, 'SECTION'); g(2, 'ENTITIES');
   let x = 0;
   for (const d of drawings) {
-    const dx = x - d.box.min[0], P = (p) => [p[0] + dx, p[1]], text = (at, s, h, a, r, layer) => { g(0, 'TEXT'); g(8, layer); g(10, N(at[0])); g(20, N(at[1])); g(30, '0.0'); g(40, N(h)); g(1, txt(s)); if (/[^\x20-\x7e°×]/.test(s)) g(7, 'WORDS'); if (r) g(50, N(r)); if (a) { g(72, a); g(11, N(at[0])); g(21, N(at[1])); g(31, '0.0'); } };
+    const dx = x - d.box.min[0], P = (p) => [p[0] + dx, p[1]], text = (at, s, h, a, r, layer) => { g(0, 'TEXT'); g(8, layer); g(10, N(at[0])); g(20, N(at[1])); g(30, '0.0'); g(40, N(h)); g(1, txt(s)); if (/[^\x20-\x7e°×]/.test(s)) g(7, 'WORDS'); if (r) g(50, N(r * U)); if (a) { g(72, a); g(11, N(at[0])); g(21, N(at[1])); g(31, '0.0'); } };
     for (const i of d.items) {
       if (i.k === 'fill') continue; const layer = i.layer || 'TEXT';
       if (i.k === 'text') { text(P(i.at), i.s, i.size * d.scale, { middle: 1, end: 2 }[i.align] || 0, i.rot, layer); continue; }
