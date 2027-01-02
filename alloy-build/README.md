@@ -44,10 +44,10 @@ npm run serve      # then open http://localhost:8766
 | Work without a pointer | `L`, or **More**, **List of parts**, lists every part, level by level. Choose one, then push a face, place a stair, column or free shape, or add a door, a window or a wall from it by typing. A typed room goes beside the others. With a stair, column or dormer in hand **Enter** places it at a free spot and opens its panel. With a wall or railing Enter starts it, the arrow keys turn it, a typed length draws each stretch and Enter again ends it. On a drawing, plus and minus zoom, the arrow keys move it and 0 fits it |
 | Move the view | Drag empty space, or right-drag while drawing. Scroll to zoom. On touch, two fingers. With a pen, fingers move the view |
 | Change it in words | Settings, pick a provider and add your own key, then use the prompt bar |
-| Say where the building is | **Sky**, press the name under the heading. A large city brings its latitude, longitude and clock; until you say so, IFC leaves the place out |
+| Say where the building is | **Sky**, press the name under the heading. A large city brings its latitude, longitude and clock, any other town needs its latitude and longitude typed; until you say so, IFC leaves the place out |
 | Place a section | **Drawings**, **Section A** or **B**, **Cut at**: the distance from the plan's zero point. Blank is where it shows most |
 | See the night | **Sky**, then Next full moon or Next dark night. Set the haze and the city light of the place lower down |
-| Set up the site | File, **Site and plot**: draw the plot or type `12x18`, set its setbacks and limits, open a survey (lines of east, north, height; it is shown as it was read before it counts). Draw a volume next door, right-click it and choose **Make it a neighbour** |
+| Set up the site | File, **Site and plot**: draw the plot or type `12x18`, set its setbacks and limits, open a survey (lines of east, north, height; it is shown as it was read, and where it will lie, before it counts; **Move it** shifts it afterwards). Draw a volume next door, right-click it and choose **Make it a neighbour** |
 | Bring two branches together | History, **Bring in**. Walls that met still meet, doors and windows stay where they stand in the building, and a room that opened is named |
 | Get drawings out | Export: PDF set (each sheet at the largest usual scale that fits), IFC4, DXF, SVG, CSV, OBJ with its materials, STL. Parts that cannot be built are named first, and in the file |
 
@@ -74,6 +74,7 @@ Build installs from the browser on a phone, a tablet or a computer, and then ope
 | `src/keep.js`, `src/provider.js` | The saved building, two tabs, and a key for each provider |
 | `src/dxf-in.js`, `src/trace.js` | Reading a DXF, and drawings under the model |
 | `src/shelf.js` | Where traced drawings are kept: small ones with the building, large ones in the browser's database |
+| `src/survey.js` | Survey files: which column is what, the unit, and where the points lie under the building |
 | `src/cities.js` | Cities by name and by time zone, so a place can be given without a connection |
 | `src/sheetset.js` | The set of sheets on the page, drawn a step at a time and kept while nothing changes |
 | `src/project.js`, `src/drawings.js`, `src/paper.js`, `src/ink.js` | Cuts and hidden-line removal, drawings, then SVG, PDF and DXF. Writing in any script for the PDF |
@@ -122,6 +123,7 @@ What has and has not been checked:
 | Buildings at an angle, leaning walls, dormer windows, low wings, mirrored and layered walls | `npm test`: `test/shape.test.mjs` and `test/sheets.test.mjs` |
 | Voids, courtyards, floors over a part of a level, flat roofs on uneven walls | `npm test`: `test/open.test.mjs` |
 | A first project: sizes in millimetres, surveys with decimal commas, levels below and between, the stair from above, the place, feet and inches, large drawings to trace | `npm test`: `test/project.test.mjs` |
+| Numbers as they are typed in a building in feet, surveys with named columns on any grid, heights of the survey on the drawings, openings under the ground, towns off the list | `npm test`: `test/feet.test.mjs`, `test/survey.test.mjs` |
 | What the page says, asks and keeps: messages, dialogs, a failed request, two windows, no WebGL | `npm test`: `test/page.test.mjs` runs the whole page on a small document of its own, `test/page.mjs` |
 | Type, corners, contrast, install files | `npm test`: `test/look.test.mjs` |
 | What stands where on a phone, a phone on its side, a tablet and a desktop, finger sizes, lost graphics, no connection | `test/ui.layout.mjs`, in a real browser |

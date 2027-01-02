@@ -46,14 +46,14 @@ export function surface({ points = [], breaks = [], edge = null }) {
   const heightAt = (p) => { const q = under(p); return q ? q.u * q.a[2] + q.v * q.b[2] + q.w * q.c[2] : null; };
   /** How steep the ground is at a point, as a fraction (0.1 = 1 in 10), and the way water runs. */
   const slopeAt = (p) => { const q = under(p); if (!q) return null; const { a, b, c } = q, A = orient(a, b, c), gx = ((b[2] - a[2]) * (c[1] - a[1]) - (c[2] - a[2]) * (b[1] - a[1])) / A, gy = ((c[2] - a[2]) * (b[0] - a[0]) - (b[2] - a[2]) * (c[0] - a[0])) / A, s = Math.hypot(gx, gy); return { slope: s, down: s ? [-gx / s, -gy / s] : [0, 0] }; };
-  return { points: P, triangles: T, box, heightAt, slopeAt, contours: (step) => contours(P, T, box, step), against: (pad, z) => earthwork(P, T, pad, z) };
+  return { points: P, triangles: T, box, heightAt, slopeAt, contours: (step, base = 0) => contours(P, T, box, step, base), against: (pad, z) => earthwork(P, T, pad, z) };
 }
 
-/** Lines of equal height, each { z, line, closed }, at whole multiples of `step`. */
-function contours(P, T, box, step) {
+/** Lines of equal height, each { z, line, closed }, at whole multiples of `step`, counted from `base` under the sheet's 0: with 0 at 541 m above the sea and a step of 2 they lie at 542, 544. */
+function contours(P, T, box, step, base = 0) {
   const out = []; if (!(step > 0) || !T.length) return out;
-  for (let k = Math.ceil(box.min[2] / step - 1e-9); k * step <= box.max[2] + 1e-9; k++) {
-    const z = Math.round(k * step * 1e6) / 1e6, up = (i) => P[i][2] >= z, ends = new Map(), key = (i, j) => (i < j ? i + ':' + j : j + ':' + i), pt = new Map(); // a corner exactly at the height counts as above it, so no line runs along two edges at once
+  for (let k = Math.ceil((box.min[2] + base) / step - 1e-9); k * step - base <= box.max[2] + 1e-9; k++) {
+    const z = Math.round((k * step - base) * 1e6) / 1e6, up = (i) => P[i][2] >= z, ends = new Map(), key = (i, j) => (i < j ? i + ':' + j : j + ':' + i), pt = new Map(); // a corner exactly at the height counts as above it, so no line runs along two edges at once
     for (const t of T) { const c = [0, 1, 2].filter((i) => up(t[i]) !== up(t[(i + 1) % 3])).map((i) => [t[i], t[(i + 1) % 3]]); if (c.length !== 2) continue; const K = c.map(([i, j]) => { const k2 = key(i, j); if (!pt.has(k2)) { const a = P[Math.min(i, j)], b = P[Math.max(i, j)], f = (z - a[2]) / (b[2] - a[2]); pt.set(k2, [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]); } return k2; }); for (const [a, b] of [K, [K[1], K[0]]]) { if (!ends.has(a)) ends.set(a, []); ends.get(a).push(b); } }
     const left = new Set(ends.keys()), walk = (s) => { const l = [s]; left.delete(s); for (;;) { const n = ends.get(l.at(-1)).find((x) => left.has(x)); if (!n) return l; left.delete(n); l.push(n); } };
     const emit = (l, closed) => { const line = l.map((x) => pt.get(x)).filter((p, i, a) => !i || Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) > 1e-6); if (line.length > 1) out.push({ z, line, closed }); };

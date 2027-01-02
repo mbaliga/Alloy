@@ -56,18 +56,33 @@ export const RUN = 200000, PLOT = 1e6;
  */
 export const heightCap = (now = 0) => ({ most: 1e6, past: Math.max(1e5, 3 * Math.abs(Number(now) || 0)) });
 const MOST = { t: 2000, sill: 10000, overhang: 10000, parapet: 10000, tread: 2000, riser: 1000, d: 20000, bay: 20000, row: 20000, h: 60000, h2: 60000, base: 60000, z: 60000, drop: 10000, 'door.w': 6000, 'door.h': 15000, 'window.w': 20000, 'window.h': 15000, 'column.w': 20000, 'stair.w': 20000, 'dormer.w': 20000, 'dormer.h': 15000, 'volume.h': RUN };
-export const mostOf = (type, k) => MOST[`${type}.${k}`] ?? MOST[k] ?? RUN;
+/**
+ * In a building in feet, from what number on a bare one is in inches, as people there say it: an 8 wall, a 7 riser, a 36 door and a 42 railing, but an 8 ceiling.
+ * What is always under a foot or two is in inches from 0. A garage door of 16 stays 16 feet, as no door is that narrow. null: never.
+ */
+const INCH = { t: 0, tread: 0, riser: 0, 'column.w': 0, 'column.d': 0, drop: 4, sill: 12, overhang: 12, parapet: 12, base: 12, row: 12, 'window.w': 12, 'window.h': 12, 'stair.w': 12, 'railing.h': 12, bay: 18, 'door.w': 18, 'door.h': 18, 'dormer.w': 18, 'dormer.h': 18, h: 36, h2: 36, 'volume.h': null };
+const ofField = (T, type, k, other) => { const own = T[`${type}.${k}`]; return own !== undefined ? own : T[k] ?? other; };
+/** The limit of a field of a part: { most, inch }. */
+export const mostOf = (type, k) => ({ most: ofField(MOST, type, k, RUN), inch: ofField(INCH, type, k, null) });
+/** The same for floor to floor, for the ground outside (18 down is inches), and for a layer of a wall, which is in mm where the building is in metres. */
+export const STOREY = { most: 30000, inch: 36 }, LAYER = { most: 1000, past: 600, inch: 0 };
+export const groundCap = (now = 0) => ({ ...heightCap(now), inch: Math.abs(Number(now) || 0) > 12 * 304.8 ? null : 12 });
 const bare = (text) => /^[+-]?(?:\d[\d.,]*|\.\d+)$/.test(marks(text).replace(/\s+/g, ''));
+/** In feet, a bare number or a fraction that is in inches in this field: { mm, as }, or null. */
+function inInches(text, d, cap) {
+  if (d.units !== 'ft' || cap?.inch == null) return null; const s = marks(text), m = /^([+-]?)(?:(\d+)(?:\s+|-))?(\d+)\/(\d+)$/.exec(s), n = m ? (m[1] === '-' ? -1 : 1) * (Number(m[2] || 0) + m[3] / m[4]) : bare(text) ? parseLen(text, 'ft') / PER.ft : NaN, k = Math.abs(n);
+  return !(k > 0) || (m ? Number(m[2] || 0) : k) < cap.inch || k * 25.4 > cap.most ? null : { mm: Math.round(n * 2540) / 100, as: `${m ? s : Math.round(n * 100) / 100} in` };
+}
 /** A bare number that is past the limit in the building's unit, as the smaller unit that fits: { mm, as }. Null when it stands as it is. */
 function smaller(text, d, mm, cap) {
-  const { most, past } = cap?.most ? cap : { most: cap, past: 0 }; if (!most || d.units === 'mm' || !(Math.abs(mm) > (past || most)) || !bare(text)) return null; const n = mm / PER[d.units], k = Math.abs(n), said = (v, u) => `${Math.round(v * 100) / 100} ${u}`;
+  const inch = inInches(text, d, cap); if (inch) return inch; const { most, past } = cap?.most ? cap : { most: cap, past: 0 }; if (!most || d.units === 'mm' || !(Math.abs(mm) > (past || most)) || !bare(text)) return null; const n = mm / PER[d.units], k = Math.abs(n), said = (v, u) => `${Math.round(v * 100) / 100} ${u}`;
   if (d.units === 'ft' && k >= 24 && k <= 600 && k * 25.4 <= most) return { mm: Math.round(n * 2540) / 100, as: said(n, 'in') }; if (!past && k < 3 * most / PER[d.units]) return null; if (k <= most) return { mm: Math.round(n * 100) / 100, as: said(n, 'mm') }; // one that is not much past it may well be meant
   throw new OpError(`"${String(text).trim()}" is too large here. The most is ${d.units === 'ft' ? fmtLen(most, 'ft') : `${fmtLen(most)} m`}`);
 }
 
 /** A size box's text: { v: what the document keeps (mm, or a formula in mm), mm: its size now }. most: the limit there, in mm. Throws an OpError in plain words. */
 export function readSize(text, d, most = 0) {
-  const n = parseLen(text, d.units); if (Number.isFinite(n)) { const k = smaller(text, d, n, most); return k ? { v: k.mm, mm: k.mm } : { v: n, mm: n }; }
+  const inch = inInches(text, d, most); if (inch) return { v: inch.mm, mm: inch.mm }; const n = parseLen(text, d.units); if (Number.isFinite(n)) { const k = smaller(text, d, n, most); return k ? { v: k.mm, mm: k.mm } : { v: n, mm: n }; }
   const said = String(text).trim(), s = spell(said, d.units), t = tree(s, said), sc = scopeOf(d); try { const v = turned(s, measure(t, sc.get), PER[d.units] || 1), mm = sc.ev(v); return { v: words(t) ? v : mm, mm }; } catch (e) { if (e instanceof ExprError) throw new OpError(plainExpr(e).replace(/^"[^"]*" does not/, `"${said}" does not`)); throw e; }
 }
 /** How a size box shows what the document keeps: a formula in the document's unit. */
@@ -84,5 +99,5 @@ function pairOf(text, d, most) {
 /** How a text that can be read in two ways was read, to be shown, or ''. */
 export function readAs(text, d, units = d.units, most = 0) {
   const e = { ...d, units }, L = (x) => (units === 'ft' ? fmtLen(x, 'ft') : units === 'mm' ? `${Math.round(x * 100) / 100} mm` : `${fmtLen(x)} m`), other = units !== 'ft' && /['"]|ft|in\b/i.test(String(text).replace(/[’′”″]/g, "'"));
-  try { const r = pairOf(text, e, most) || [smaller(text, e, readSize(text, e).mm, most) || { mm: readSize(text, e).mm }]; return plain(text, units).unsure || r.some((x) => x.as) ? 'Read as ' + r.map((x) => x.as || L(x.mm) + (other ? `, ${fmtLen(x.mm, 'ft')}` : '')).join(' × ') : ''; } catch (_) { return ''; }
+  try { const r = pairOf(text, e, most) || [inInches(text, e, most) || smaller(text, e, readSize(text, e).mm, most) || { mm: readSize(text, e).mm }]; return plain(text, units).unsure || r.some((x) => x.as) ? 'Read as ' + r.map((x) => x.as || L(x.mm) + (other ? `, ${fmtLen(x.mm, 'ft')}` : '')).join(' × ') : ''; } catch (_) { return ''; }
 }

@@ -8,9 +8,15 @@ const key = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').to
 /** The clock of a zone in hours from UTC, without summer time, the way Build counts. */
 export function clockOf(zone, year = 2026) { const at = (m) => { const t = Date.UTC(year, m, 15, 12), p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(t).map((x) => [x.type, +x.value])); return (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - t) / 3600000; }; return Math.min(at(0), at(6)); }
 const whole = (c) => { try { return { place: c.name, lat: c.lat, lon: c.lon, tz: clockOf(c.zone) }; } catch (_) { return null; } }; // a browser that does not know the zone
-/** The place of a city by its name, also before a comma ("Pune, Baner"), as set_site takes it. Null when it is not in the list. */
-export function cityCalled(name) { const k = [key(name), key(String(name).split(',')[0]), key(String(name).split(',').at(-1))], c = CITIES.find((x) => k.includes(key(x.name))); return c ? whole(c) : null; }
-/** Whether a site lies exactly where the list has one of its cities, so its place was not measured. */
-export const cityAt = (site) => CITIES.some((c) => c.lat === site.lat && c.lon === site.lon);
+const OLD = { bangalore: 'bengaluru', bombay: 'mumbai', calcutta: 'kolkata', madras: 'chennai', newdelhi: 'delhi', poona: 'pune', cochin: 'kochi', saigon: 'hochiminhcity', rangoon: 'yangon', kiev: 'kyiv', nyc: 'newyork', newyorkcity: 'newyork', washingtondc: 'washington' }; // names people still use
+const find = (name) => { const k = key(name), c = CITIES.find((x) => key(x.name) === (OLD[k] || k)); return k && c ? whole(c) : null; };
+/** The place of a city by its name, as set_site takes it. Null when it is not in the list, also for "London, Ontario": that may be another London. */
+export const cityCalled = (name) => find(name);
+/** The city named in a part of a longer name, to be offered and not taken: "Jubilee Hills, Hyderabad", "Portland, Maine". */
+export const cityIn = (name) => String(name).split(',').slice(0, String(name).includes(',') ? 9 : 0).map(find).find(Boolean) || null;
+/** The city a place has the coordinates of, or null. */
+export const cityAt = (site) => CITIES.find((c) => c.lat === site.lat && c.lon === site.lon) || null;
+/** The coordinates of one city under the name of another place, so that what the name says is not where the sun is. */
+export const misnamed = (site) => { const c = cityAt(site); return !!c && !!site.place && (cityCalled(site.place) || cityIn(site.place))?.place !== c.name; };
 /** The city the device's clock is set to, unless the place is in that zone already. Null when there is nothing to offer. */
 export function cityOfClock(site, zone = new Intl.DateTimeFormat().resolvedOptions().timeZone) { const z = SAME[zone] || zone, own = CITIES.find((c) => c.name === site.place); if (own?.zone === z) return null; const c = CITIES.find((x) => x.zone === z && x.first); return c ? whole(c) : null; }

@@ -125,13 +125,14 @@ The sun page is now **Sky**. It adds moonlight, starlight, haze and city light: 
 - **Sizes.** Every size box knows the most it can take, so 3600 in a building in metres is 3.6 m everywhere, and the page says how it was read
 - **Levels.** A new level goes on top, between two others or under them all. The ground floor stays at its height, and no two levels share a name
 - **Stairs from above.** The plan of the floor a stair comes up to shows its steps through the opening and the way down
-- **Where it is.** A building starts in Hyderabad. Sky says so under its heading, offers the city of the device's clock once, and knows some 140 cities by name. The place goes into IFC only when a person has said it is right
-- **Feet and inches.** New parts start at sizes used there (an 8" wall, a 3'-0" × 6'-8" door), drawings use 1/4" = 1'-0" and its neighbours, sheets use US papers, and the CSV is in square feet and inches
-- **Surveys.** Points or commas before the decimals, and any usual separator. What was read is shown before it counts, and east and north can change places
+- **Where it is.** A building starts in Hyderabad. Sky says so under its heading, offers the city of the device's clock once, and knows some 140 cities by name, also by the names people still use. A town that is not among them needs its latitude and longitude before its name counts, and "London, Ontario" is asked about, not taken for London. The place goes into IFC only when a person has said it is right
+- **Feet and inches.** New parts start at sizes used there (an 8" wall, a 3'-0" × 6'-8" door), drawings use 1/4" = 1'-0" and its neighbours, sheets use US papers, and the CSV is in square feet and inches. A bare number is read the way it is said there, and the page tells when it was inches: a wall of 8, a riser of 7 and a door of 36 are in inches, a ceiling of 8 and a garage door of 16 in feet
+- **Surveys.** Points or commas before the decimals, and any usual separator, in metres or feet. Columns are taken by their names, and only one without a name is guessed. What was read is shown before it counts, with any line left out, and east and north can change places. A survey on a grid of its own is brought under the building, and it says by how much; **Move it** in Site and plot shifts it by two points or by numbers. Contours, the site plan, the sections and IFC keep the survey's heights and say which of them the 0.00 of the plan is
+- **Under the ground.** What of a window or door is under the ground has no sun and no daylight, and a note says so. A light well, walls round a space that is open to the sky, gives it back. Copying a level below the ground offers to leave the outside doors and windows out
 - **Traced drawings.** A large one is kept in the browser's database. One there is no room for is marked until there is a copy
 - **Sections.** **Cut at** over a section says where it is cut. Left blank, it goes through the stair or the middle
 
-**Limits.** There are two sections, each straight across the building, placed by a number and not yet by dragging the mark on the plan. The list of cities is good to some 10 km: type the latitude and longitude of the plot for more.
+**Limits.** There are two sections, each straight across the building, placed by a number and not yet by dragging the mark on the plan. The list of cities is good to some 10 km: type the latitude and longitude of the plot for more. A survey is laid with its north straight up the plan, whatever North is set to.
 
 ## Stages after that
 
