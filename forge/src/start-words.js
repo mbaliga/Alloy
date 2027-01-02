@@ -2,7 +2,7 @@
 // Each gives the project to start from, and the rest of the sentence is read on it, so one request makes the whole thing. Anything else is answered with the ways to begin. Pure.
 import { an } from '../../packages/core/src/article.js';
 import { emptyProject, wizardProject, WIZARD_DEFAULTS } from '../../packages/core/src/model.js';
-import { wizardProblems } from '../../packages/core/src/box-lid.js';
+import { wizardProblems, lipWords } from '../../packages/core/src/box-lid.js';
 import { starterProject, STARTER } from './starter.js';
 import { sizesIn, CASE, inMm } from './read-words.js';
 import { readWall, COLOUR_SAID } from './case-words.js';
@@ -43,16 +43,17 @@ function boxOf(text) {
   const board = new RegExp(`\\b(?:pcb|board)\\b[^,;]*$`).test(t.slice(0, L.index)) || /^\s*(?:mm\s+)?(?:circuit )?(?:pcb|board)\b/.test(t.slice(L.index + L.text.length));
   if (!board && readSizes(t, emptyProject()).sizes.some((q) => q.of && [L, W, H].some((x) => x && x.index === q.index))) return null; // "a case for a 50 x 30 x 8 mm battery": the size is the battery's
   const r1 = (v) => Math.round(v * 100) / 100, wall = inner ? 0 : 2 * w.wall, plates = inner ? 0 : w.floor + w.lidT;
+  w.board = board ? 'given' : 'none'; if (!board) w.standoffH = 0; // a box for loose things needs no posts and no board in it
   if (board) { w.pcbL = L.mm; w.pcbW = W.mm; if (H && H.mm <= 5) w.pcbT = H.mm; else if (H) w.innerH = r1(H.mm - w.floor - w.lidT); }
   else { w.pcbL = r1(L.mm - wall - 2 * w.clr); w.pcbW = r1(W.mm - wall - 2 * w.clr); w.innerH = r1((H ? H.mm : 30) - plates); }
-  const S = (v) => String(r1(v)), low = w.standoffH + w.pcbT + w.lipH; w.cornerR = Math.min(w.cornerR, Math.max(1, Math.floor(Math.min(L.mm, W.mm) / 8)));
+  const S = (v) => String(r1(v)), low = board ? w.standoffH + w.pcbT + w.lipH : w.lipH; w.cornerR = Math.min(w.cornerR, Math.max(1, Math.floor(Math.min(L.mm, W.mm) / 8)));
   if (!(w.pcbL > 0 && w.pcbW > 0)) return { no: 'That is too small for a box with walls and a lid. Say a larger size, like "box 100 x 60 x 30 mm".' };
   if (w.innerH < low - 1e-6) return { no: `A box with a lid has to be ${S(Math.ceil((low + plates) * 10 - 1e-6) / 10)} mm high or more${inner ? ' inside' : ''}.` };
   w.holeInset = Math.min(w.holeInset, r1(Math.min(w.pcbL, w.pcbW) / 2 - 0.5)); const bad = wizardProblems(w)[0]; if (bad) return { no: bad.text };
   for (const q of list) t = t.replace(q.text, ' ');
   const inL = w.pcbL + 2 * w.clr, inW = w.pcbW + 2 * w.clr, out = [inL + 2 * w.wall, inW + 2 * w.wall, w.floor + w.innerH + w.lidT], size = (l) => l.map(S).join(' × ');
   const rest = [...keep, t.replace(NAMES, ' ')].join(' ').replace(/\busb(?:[- ]?c)?\b(?: (?:port|opening|cut-?out))?/g, ' ').replace(/\b(?:for|of|by|a|an|the|my|circuit|pcb|board|mm|with|and|that is|outside|in size|size|sized|measuring|add|put|i|we|need|want|me|make|give)\b/g, ' ').replace(/[\s,;.!]+/g, ' ').trim();
-  return { project: wizardProject({ ...w, name: 'Box and lid' }), kinds: kinds.join(' '), rest, said: `${inner && !board ? `Made a box and lid, ${size([inL, inW, w.innerH])} mm inside and ${size(out)} mm outside` : `Made a box and lid, ${size(out)} mm outside`}${H || board ? '' : ' (30 mm high, because no height was said)'}. It holds a board up to ${S(w.pcbL)} × ${S(w.pcbW)} mm` };
+  return { project: wizardProject({ ...w, name: 'Box and lid', follows: inner ? 'inside' : 'outside' }), kinds: kinds.join(' '), rest, said: `Made a box and lid, ${inner && !board ? `${size([inL, inW, w.innerH])} mm inside and ${size(out)} mm outside` : `${size(out)} mm outside${board ? '' : ` and ${size([inL, inW, w.innerH])} mm inside`}`}${H || board ? '' : ' (30 mm high, because no height was said)'}. ${board ? `It holds a board of ${S(w.pcbL)} × ${S(w.pcbW)} mm` : lipWords(w).slice(0, -1)}` };
 }
 
 /**
@@ -68,10 +69,10 @@ export function planStart(text, project, read) {
     const r = read(withoutStarter(text), start); if (!r.ops.length) return { ...r, start, note: STARTER.note, say: `Loaded the built-in Pi Zero 2 W board. ${r.say}`, understood: true };
     return { ...r, start, note: STARTER.note, say: /^Designed a fitted enclosure/.test(r.say) ? r.say.replace('Designed a fitted enclosure', `Designed a fitted enclosure${made}`) : `Loaded the built-in Pi Zero 2 W board. ${r.say}` };
   }
-  const other = OTHER_BOARD.exec(text), box = other ? null : boxOf(text);
+  const other = OTHER_BOARD.exec(text), box = boxOf(other ? text.replace(new RegExp(`(?:\\b(?:for|around|round|to (?:fit|hold)|fitting|of|with)\\s+)?(?:\\b(?:an?|the|my|our|this)\\s+)*${other[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s+(?:board|pcb))?`, 'i'), ' ') : text), file = other ? `Forge has no file for ${/^(?:arduino|raspberry|teensy|esp|pi)/i.test(other[1]) ? 'that board' : `"${other[1]}"`}` : '';
   if (box && box.no) return say(`Nothing was made. ${box.no}`);
-  if (box) { const r = box.rest ? read(box.rest, box.project) : null, more = r && r.ops.length ? ` ${r.say}` : r && /[a-z]{3}/.test(box.rest) ? ` Not used: "${[box.kinds, box.rest].filter(Boolean).join(' ')}".` : '', kind = box.kinds && !(r && !r.ops.length && /[a-z]{3}/.test(box.rest)) ? ` Not used: "${box.kinds}".` : ''; return { start: box.project, ops: r ? r.ops : [], run: null, say: `${box.said}.${more}${kind}`, understood: true }; }
-  if (other) return say(`Forge has no file for ${/^(?:arduino|raspberry|teensy|esp|pi)/i.test(other[1]) ? 'that board' : `"${other[1]}"`}. Only the Pi Zero 2 W is built in. Upload the board (STEP, or an IDF pair) and Forge designs round it.`);
+  if (box) { const r = box.rest ? read(box.rest, box.project) : null, more = r && r.ops.length ? ` ${r.say}` : r && /[a-z]{3}/.test(box.rest) ? ` Not used: "${[box.kinds, box.rest].filter(Boolean).join(' ')}".` : '', kind = box.kinds && !(r && !r.ops.length && /[a-z]{3}/.test(box.rest)) ? ` Not used: "${box.kinds}".` : ''; return { start: box.project, ops: r ? r.ops : [], run: null, say: `${file ? box.said.replace('. ', `. ${file}, so the box has no openings or posts for it. `) : box.said}.${more}${kind}`, understood: true }; }
+  if (other) return say(`${file}. Only the Pi Zero 2 W is built in. Upload the board (STEP, or an IDF pair) and Forge designs round it.`);
   return null;
 }
 export const START_SAY = 'There is nothing to change yet. Start with a board, or say a size, like "box 100 x 60 x 30 mm".';

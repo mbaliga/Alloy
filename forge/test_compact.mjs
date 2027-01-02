@@ -95,7 +95,7 @@ test('relative asks: "even smaller" steps one level from the enclosure, at the f
   P = applyOps(P, lp.ops, { actor: 'user' }).project; assert.equal(compactState(P).level, 1);
   lp = localPlan('roomier', P); assert.equal(lp.ops[0].compact, 0);
   P = applyOps(P, lp.ops, { actor: 'user' }).project; assert.equal(compactState(P).level, 0); assert.equal(+enc(P).wall, 1.6, 'back at the normal wall');
-  lp = localPlan('roomier', P); assert.equal(lp.ops.length, 0); assert.match(lp.say, /already at normal size/i);
+  lp = localPlan('roomier', P); assert.equal(lp.ops[0].compact, undefined); assert.equal(lp.ops[0].clearance, 0.8, 'looser than normal: 0.5 mm more round the parts'); for (const t of ['make it bigger', 'loosen the fit', 'make it less tight', 'give the board more room', 'it is too tight']) assert.match(localPlan(t, P).say, /0\.8 mm/, t);
   // a different word is absolute: "compact" after super compact is level 1, not a step
   P = design(P, { compact: 2 }).project; assert.equal(localPlan('compact enclosure', P).ops[0].compact, 1);
   // a request with no size word keeps the level (and the wall) the enclosure has

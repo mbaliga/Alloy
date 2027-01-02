@@ -29,7 +29,7 @@ test('check rules read as sentences', () => {
 test('check outcome lines carry no ids', () => {
   assert.equal(detailLabel('max_component_temp 60.1 °C <= 85 °C · estimate'), 'Hottest part 60.1 °C ≤ 85 °C · estimate');
   assert.equal(detailLabel('not run yet (Analyze > Run)'), 'not run yet (Analyze > Run)');
-  assert.equal(detailLabel('closed: MINI_HDMI (+z, 9.06 mm³ of body between its tip and the outside)'), 'closed: MINI_HDMI (9.06 mm³ of plastic in front of it)');
+  assert.equal(detailLabel('closed: MINI_HDMI (+z, 9.06 mm³ of body between its tip and the outside)'), 'closed: Mini HDMI (9.06 mm³ of plastic in front of it)');
   assert.equal(detailLabel('the result has no metric "foo_bar"'), 'the result has no metric "Foo bar"');
 });
 
@@ -112,7 +112,7 @@ test('reply summary: problems are recognised so they do not collapse by themselv
 
 test('reply summary: a failure said after a lead-in leads the headline (Q10: it never hides behind DETAILS)', () => {
   const r = splitReply('Read gadget-model as an assembly of 29 solids to design around it. ✕ The new body does not contain the device: 24 of 504 sampled points of MAIN_PCB are outside (it reaches 4 mm past -x, 4 mm past +x). Undo, or ask for a body around the whole device.');
-  assert.match(r.summary, /^✕ The new body does not contain the device: 24 of 504 sampled points of MAIN_PCB are outside/);
+  assert.match(r.summary, /^✕ The new body does not contain the device: 24 of 504 sampled points of Main PCB are outside/);
   assert.equal(r.problem, true);
   assert.match(r.rest, /Read gadget-model as an assembly of 29 solids/, 'the lead-in is kept, behind DETAILS');
   assert.match(r.rest, /it reaches 4 mm past -x/i);

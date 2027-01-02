@@ -21,6 +21,8 @@ export function fromOutside(w, axis, mm, inset = w.holeInset) {
   const n = { ...w, ...(axis === 'height' ? { innerH: r2(mm - w.floor - w.lidT) } : { [axis === 'length' ? 'pcbL' : 'pcbW']: r2(mm - 2 * w.clr - 2 * w.wall) }) };
   return { ...n, holeInset: Math.min(n.pcbL, n.pcbW) > 1 ? Math.min(inset, r2(Math.min(n.pcbL, n.pcbW) / 2 - 0.5)) : inset };
 }
+/** What the lid's lip takes of the room inside, in words: it stands along the walls, so a thing as large as the inside has to end under it. '' for a flat lid. */
+export const lipWords = (w, len = (v) => `${r2(v)} mm`) => (w.lipH > 0 ? `The lid's lip takes ${len(w.lipTol + w.lipW)} along each wall in the top ${len(w.lipH)}.` : '');
 /** Does the closed lid's lip reach down past the top of this port? */
 export const needsNotch = (w, p) => w.lipH > 0 && heights(w).port(p).hi > heights(w).lip + 1e-6;
 
@@ -36,15 +38,15 @@ export function wizardProblems(w, len = (v) => `${r2(v)} mm`) {
   const roomL = +w.roomL || 0, roomW = +w.roomW || 0; // room beyond the clearance, both ends together: the box is larger than its board needs
   if (roomL < -1e-6 || roomW < -1e-6) bad('room', `The board is ${len(w.pcbL)} × ${len(w.pcbW)}, so the box needs ${len(r2(w.pcbL + 2 * w.clr + 2 * w.wall))} × ${len(r2(w.pcbW + 2 * w.clr + 2 * w.wall))} or more outside. For another board, say its size: "board 50 x 30 mm".`);
   const high = (inner) => len(r1up(inner + w.floor + w.lidT)); // heights are said of the closed box, as everywhere else
-  const inL = w.pcbL + 2 * w.clr + Math.max(0, roomL), inW = w.pcbW + 2 * w.clr + Math.max(0, roomW), need = w.standoffH + w.pcbT + w.lipH, ri = Math.max(w.cornerR - w.wall, 0);
-  if (w.innerH < need - 1e-6) bad('innerH', `The lid cannot close: its lip would press on the board. Make the box ${high(need)} high or more, or the lip shorter.`);
-  if (w.screwD > 0 && (w.standoffD - w.screwD) / 2 < MIN_POST - 1e-6) bad('screwD', w.screwD >= w.standoffD ? `The screw pilot is as wide as the standoff, so no standoff is left. Make the standoff ${len(r1up(w.screwD + 2 * MIN_POST))} or more.` : `The standoff wall is too thin round the screw. Make the standoff ${len(r1up(w.screwD + 2 * MIN_POST))} or more.`);
+  const loose = w.board === 'none', inL = w.pcbL + 2 * w.clr + Math.max(0, roomL), inW = w.pcbW + 2 * w.clr + Math.max(0, roomW), need = loose ? w.lipH : w.standoffH + w.pcbT + w.lipH, ri = Math.max(w.cornerR - w.wall, 0);
+  if (w.innerH < need - 1e-6) bad('innerH', `The lid cannot close: its lip would press on the ${loose ? 'floor' : 'board'}. Make the box ${high(need)} high or more, or the lip shorter.`);
+  if (w.standoffH > 0 && w.screwD > 0 && (w.standoffD - w.screwD) / 2 < MIN_POST - 1e-6) bad('screwD', w.screwD >= w.standoffD ? `The screw pilot is as wide as the standoff, so no standoff is left. Make the standoff ${len(r1up(w.screwD + 2 * MIN_POST))} or more.` : `The standoff wall is too thin round the screw. Make the standoff ${len(r1up(w.screwD + 2 * MIN_POST))} or more.`);
   if (w.cornerR > Math.min(inL, inW) / 2 + w.wall) bad('cornerR', `The corner radius is more than half the box. Use ${len(Math.floor((Math.min(inL, inW) / 2 + w.wall) * 10) / 10)} or less.`);
   else {
     const gl = w.clr + Math.max(0, roomL) / 2, gw = w.clr + Math.max(0, roomW) / 2, hits = (r) => r > gl && r > gw && Math.hypot(r - gl, r - gw) > r + 1e-6; // the board's corner against the inner corner's arc
-    if (hits(ri)) { let r = Math.floor(ri * 10) / 10; while (r > 0 && hits(r)) r = r2(r - 0.1); bad('cornerR', `The board's corners would hit the rounded corners. Use a corner radius of ${len(Math.floor((w.wall + r) * 10 + 1e-6) / 10)} or less, or more clearance.`); }
+    if (!loose && hits(ri)) { let r = Math.floor(ri * 10) / 10; while (r > 0 && hits(r)) r = r2(r - 0.1); bad('cornerR', `The board's corners would hit the rounded corners. Use a corner radius of ${len(Math.floor((w.wall + r) * 10 + 1e-6) / 10)} or less, or more clearance.`); }
   }
-  if (w.holeInset >= Math.min(w.pcbL, w.pcbW) / 2) bad('holeInset', `The mount holes cross the middle of the board. Use an inset under ${len(Math.min(w.pcbL, w.pcbW) / 2)}.`);
+  if (loose) { /* no board, no mount holes */ } else if (w.holeInset >= Math.min(w.pcbL, w.pcbW) / 2) bad('holeInset', `The mount holes cross the middle of the board. Use an inset under ${len(Math.min(w.pcbL, w.pcbW) / 2)}.`);
   else if (w.screwD > 0 && w.holeInset < w.screwD / 2) bad('holeInset', `The mount holes run off the board's edge. Use an inset of ${len(r1up(w.screwD / 2))} or more.`);
   if (w.lipH > 0 && 2 * w.lipTol >= Math.min(inL, inW) - 2) bad('lipTol', 'The lip tolerance leaves no lip.');
   (w.ports || []).forEach((p, i) => {

@@ -11,6 +11,8 @@ import { runChecks } from '../packages/core/src/checks.js';
 import { prepareInput } from '../packages/core/src/analysis/setup.js';
 import { verdictFor } from './src/analysis/verdict.js';
 import { sizeFacts } from './src/export-ui.js';
+import { makeScope } from '../packages/core/src/expr.js';
+import { boxRoom, insideSay } from './src/box-words.js';
 
 const wasm = await Module(); wasm.setup();
 const user = (P, ...ops) => applyOps(P, ops, { actor: 'user' }).project;
@@ -26,7 +28,7 @@ test('a tall port: the lip is notched on every side, the closed lid leaves it op
 });
 
 test('a lid that cannot close or a pilot as wide as its post fails the checks when a parameter is changed later', () => {
-  const low = checks(user(wizardProject(), { op: 'set_param', name: 'innerH', expr: '7' })); assert.match(low.row('closed').detail, /Lid runs into PCB \(reference\) by 2640 mm³/); assert.equal(low.c.passed, false);
+  const low = checks(user(wizardProject(), { op: 'set_param', name: 'innerH', expr: '7' })); assert.match(low.row('closed').detail, /Lid runs into PCB \(reference\) by 268\.13 mm³/); assert.equal(low.c.passed, false);
   const post = checks(user(wizardProject(), { op: 'set_param', name: 'screwD', expr: '6' })); assert.equal(post.c.passed, false); assert.match(post.row('features').detail, /pilot hole \(6 mm\) is as wide as the standoff/);
 });
 
@@ -61,7 +63,7 @@ test('the dialog shows the reasons and holds Create back; the B-rep checks have 
 
 test('a lid drawn above its box is analysed and measured shut, and the result says so', async () => {
   const core = {}; new Function('__core', fs.readFileSync(new URL('./examples/ext/thermal-estimate/main.js', import.meta.url), 'utf8'))(core); const st = {}; new Function('__core', fs.readFileSync(new URL('./examples/ext/structural/main.js', import.meta.url), 'utf8'))(st);
-  const heat = { op: 'set_condition', list: 'heat', item: { id: 'h', target: { body: 'Base' }, power_W: 2.5 } }, open = user(wizardProject(), heat), shut = user(open, { op: 'set_param', name: 'lidGap', expr: '0' });
+  const heat = { op: 'set_condition', list: 'heat', item: { id: 'h', target: { body: 'Base' }, power_W: 3 } }, open = user(wizardProject(), heat), shut = user(open, { op: 'set_param', name: 'lidGap', expr: '0' });
   const hot = (P) => { const b = build(P, wasm), i = prepareInput(P, b, { analysis: 'thermal-estimate' }), r = core.thermalModel(i); return { size: r.bb.size.map((v) => +v.toFixed(1)), v: verdictFor({ id: 'thermal-estimate', result: { summary: r.summary }, setup: i.setup, limits: {} }), b, i }; }, a = hot(open), z = hot(shut);
   assert.deepEqual(a.size, z.size); assert.equal(a.v.level, 'bad'); assert.equal(a.v.text, `${z.v.text} Worked out with the lid on.`); assert.equal(z.i.setup.shut, undefined);
   // the build itself is not touched: the view, the plate and the files keep the lid where it is drawn
@@ -72,4 +74,19 @@ test('a lid drawn above its box is analysed and measured shut, and the result sa
   const i = prepareInput(hold, build(hold, wasm), { analysis: 'structural' }); assert.deepEqual(i.setup.conditions.mounts.find((m) => m.id === 'top').box, [0, 1, 0, 1, 12, 22]); assert.deepEqual(hold.analysis.conditions.mounts.find((m) => m.id === 'top').box, [0, 1, 0, 1, 20, 30], 'the project keeps its own');
   i.project.ext = { ...(i.project.ext || {}), 'xyz.mdhv.structural': { settings: { quality: 'draft', backend: 'cpu', preset: 'none' } } }; const run = Object.keys(st).find((k) => /^run/.test(k)), r = await st[run](i, { progress() {}, signal: { aborted: false } }); assert.ok(!r.invalid && r.summary.find((s) => s.metric === 'max_von_mises').value > 0);
   const moved = user(open, { op: 'add_feature', feature: { type: 'transform', body: 'Lid', mode: 'move', offset: ['80', '0', '0'] } }); assert.equal(prepareInput(moved, build(moved, wasm)).setup.shut, undefined, 'a lid that was moved is where it was put');
+});
+
+test('the lid\'s lip is a rim: the height inside is free up to the plate, and what is said of the inside is there', () => {
+  const { Manifold } = wasm, into = (P, [x, y, h], at = [0, 0]) => { const b = build(P, wasm), sc = makeScope(P.params), item = Manifold.cube([x, y, h], true).translate([...at, sc.ev('floorT') + h / 2]); try { return item.intersect(b.bodies.find((q) => q.name === 'Lid').manifold.translate([0, 0, -sc.ev('lidGap')])).volume(); } finally { b.dispose(); } };
+  for (const o of [{}, { innerH: 30 }, { wall: 3, lidT: 3 }, { lipH: 5, innerH: 20 }, { cornerR: 0 }]) { const P = wizardProject({ ...o, board: 'none', ports: [] }), r = boxRoom(P), side = 2 * (0.25 + 1.6) + 0.1; assert.equal(r.height, W(o).innerH); assert.ok(into(P, [r.length - side, r.width - side, r.height - 0.01]) < 1e-3, JSON.stringify(o)); assert.ok(into(P, [r.length - side, r.width - side, r.height + 0.1]) > 1); assert.ok(into(P, [r.length, r.width, r.height]) > 1, 'along the walls the lip is in the way, and the words say so'); assert.match(insideSay(P), /The lid's lip takes 1\.85 mm along each wall in the top/); }
+  // the lid is the plate and a rim, in one piece with a whole rim, for a box too small for a full one too
+  for (const o of [{}, { pcbL: 5, pcbW: 5, holeInset: 1.9, board: 'none', cornerR: 1, ports: [] }]) { const b = build(wizardProject(o), wasm), lid = b.bodies.find((x) => x.name === 'Lid').manifold; assert.equal(lid.decompose().length, 1); assert.ok(Object.values(b.status).every((s) => s.ok)); b.dispose(); }
+  // an older project has a lip that fills the box: what it leaves is said
+  const old = wizardProject(), f = old.features.find((x) => x.name === 'Lid lip'); Object.assign(f, { type: 'box', edges: 'vertical', anchor: 'bottom' }); for (const k of ['wall', 'floor', 'top']) delete f[k]; assert.equal(boxRoom(old).height, 11.5); assert.ok(checks(old).row('closed').pass);
+  const flat = wizardProject({ lipH: 0 }); assert.equal(insideSay(flat), 'Inside it is 61.2 × 41.2 × 14 mm.');
+});
+test('a box for loose things has no board and no posts in it, and is as low as the lip allows; the dialog lets a board nobody typed follow', () => {
+  const P = wizardProject({ board: 'none', ports: [], innerH: 2.5 }); assert.deepEqual(P.features.filter((f) => f.suppressed).map((f) => f.name), ['PCB standoffs', 'PCB (reference)']); assert.ok(checks(P).c.passed); assert.match(wizardProblems(W({ board: 'none', innerH: 2 }))[0].text, /lip would press on the floor/);
+  const of = (Q) => Q.params.filter((p) => p.follows).map((p) => `${p.name} ${p.follows}`); assert.deepEqual(of(P), ['pcbL outside', 'pcbW outside']); assert.deepEqual(of(wizardProject()), []); assert.deepEqual(of(user(P, { op: 'set_param', name: 'pcbL', expr: '50' })), ['pcbW outside'], 'a size somebody sets is given');
+  const m = fs.readFileSync('src/main.js', 'utf8'), at = m.slice(m.indexOf('function openWizard'), m.indexOf('d.showModal();', m.indexOf('function openWizard'))); assert.match(at, /board: 'follows', ports/); assert.match(at, /w\.board = 'given'/);
 });

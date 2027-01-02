@@ -2,18 +2,24 @@
 // then run the exact scorecard and say plainly if the edit broke a row. Never a false success: an edit that changes nothing says so.
 import { stepMark, undoLink } from './undo-link.js';
 import { applyOps } from '../../packages/core/src/model.js';
-import { advises } from '../../packages/core/src/labels.js';
+import { advises, partsInWords } from '../../packages/core/src/labels.js';
+import { sayInUnit } from './wish-words.js';
 import { planFocus, plainLabel, plainPartName } from './local-focus.js';
 import { frameOfProject } from './read-words.js';
+import { runChecks } from '../../packages/core/src/checks.js';
 import { kernelNote } from '../../packages/core/src/offline-msg.js';
 
-/** The failing rows of the exact scorecard, or null when it cannot run (mesh kernel, or the check threw). */
+/** The bodies that are in more than one piece, on fast curves, as rows: an edit that saws a part in two is said. */
+const inPieces = (R) => (R.bodies || []).flatMap((b) => { if (!b.manifold || b.ghost) return []; const l = b.manifold.decompose(), n = l.filter((q) => q.volume() > 1e-3).length; for (const q of l) q.delete(); return n > 1 ? [{ key: `${b.name} in ${n} pieces`, text: `${b.name} is now in ${n} separate pieces` }] : []; });
+/** The failing rows of the scorecard, exact or (on fast curves) estimated, or null when it cannot run. */
 export async function failingRows(env, rebuild) {
+  const units = (((env.S || {}).project || {}).settings || {}).units, said = (c) => sayInUnit(plainRow(c), units); // in the unit that is picked
   try {
     if (rebuild) await env.rebuildDone(); const R = env.S.result; // before the edit the build in hand is the current one: no rebuild for it
+    if (R && R.kernel !== 'occt' && (R.bodies || []).some((b) => b.manifold)) return runChecks(env.S.project, R).checks.filter((c) => !c.pass && !advises(c)).map((c) => ({ key: c.label, text: said(c) })).concat(inPieces(R));
     if (!R || R.kernel !== 'occt' || typeof R.check !== 'function') return null;
     const res = await R.check({});
-    return res.checks.filter((c) => !c.pass && !advises(c)).map((c) => ({ key: c.label, text: plainRow(c) }));
+    return res.checks.filter((c) => !c.pass && !advises(c)).map((c) => ({ key: c.label, text: said(c) }));
   } catch (_) { return null; }
 }
 /**
@@ -69,13 +75,14 @@ export function plainRow(c) {
   const w = /^wall around (.+?) >= /.exec(c.label || '');
   if (w) return `the wall around ${plainPartName(w[1])} would be too thin (${c.detail})`;
   const d = String(c.detail || ''), l = c.label || '', names = (list) => { const n = list.map(plainPartName); return n.length > 3 ? `${n.slice(0, 2).join(', ')} and ${n.length - 2} more` : n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n.at(-1)}` : n[0]; };
-  if (/^every part that sticks out has an opening/.test(l)) { const shut = [...(/closed: (.*?)(?:; inside the outer face|; rear|$)/.exec(d) || ['', ''])[1].matchAll(/([^;(]+?) \([^)]*\)/g)].map((q) => q[1].trim()); if (shut.length) return `plastic closes the opening for ${names(shut)}`; }
+  if (/^every part that sticks out has an opening/.test(l)) { const back = [...(/behind another part: ([^;]*)/.exec(d) || ['', ''])[1].matchAll(/(.+?) [+-][xyz] behind (.+?)(?:, |$)/g)]; if (back.length) return back.map((q) => `${plainPartName(q[2])} stands in front of ${plainPartName(q[1])}`).join('; '); const shut = [...(/closed: (.*?)(?:; inside the outer face|; rear|$)/.exec(d) || ['', ''])[1].matchAll(/([^;(]+?) \([^)]*\)/g)].map((q) => q[1].trim()); if (shut.length) return `plastic closes the opening for ${names(shut)}`; }
   if (/^connectors close enough to the outside/.test(l)) { const q = [...d.matchAll(/(?:^|; |, and |\. )([\w .()-]+?) is ([\d.]+) mm inside the outer face/g)]; if (q.length) return q.map((x) => `${plainPartName(x[1])} sits ${x[2]} mm inside the case, too deep to plug in`).join('; '); }
   if (/^rear insertion path/.test(l)) return 'the board no longer goes in from the rear';
   if (/^every kept part is inside/i.test(l)) return 'part of the board is outside the case';
   if (/^every body is one solid/i.test(l)) return 'a loose piece of plastic is left over';
   if (/^snap strain/.test(l)) return `the snaps bend further than the plastic takes (${d.replace(/,? ?\(?(?:an estimate)?[^()]*1\.5·t·y\/L²\)?/, '').split(/[;(]/)[0].trim()})`;
-  return `${c.label}: ${c.detail}`;
+  const thin = /^Minimum wall thickness/.test(l) && /([\d.]+) mm in (.+?) near/.exec(d); if (thin) return `${thin[2]} is only ${thin[1]} mm thick at one place, by estimate`;
+  return partsInWords(`${c.label}: ${c.detail}`);
 }
 
 /**
@@ -116,12 +123,13 @@ export async function runFocusPrompt(env, prompt) {
     note('Checking the fit…');
     const after = await failingRows(env, true), un = kernelNote(S) || notBuilt(was, S, plan.ops);
     if (un) { say('✕ ' + used(un), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink({ h, S, undo, say }, step))); blip(150, 0.15); return 'applied'; }
-    if (after == null) note('(The exact fit check needs exact curves.)');
+    const quick = (S.result || {}).kernel !== 'occt';
+    if (after == null) note('');
     else {
       const broke = brokenBy(before, after);
       if (broke) note(broke, broke);
-      else if (after.length) note(`Fit check: still failing from before this change: ${after.map((x) => x.text).join('; ')}.`);
-      else note('Fit check passes.');
+      else if (after.length && !quick) note(`Fit check: still failing from before this change: ${after.map((x) => x.text).join('; ')}.`);
+      else note(quick ? (after.length ? '' : 'The checks pass, by estimate.') : 'Fit check passes.');
     }
     if (plan.run && env.runAnalysis) { S.busy = false; await env.runAnalysis(plan.run); } // "make it cooler": the Heat run that shows the difference
     return 'applied';

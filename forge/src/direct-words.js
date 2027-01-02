@@ -14,7 +14,7 @@ import { canBeName } from './everyday-asks.js';
 import { densityText, massOf } from '../../packages/core/src/weight.js';
 import { findPartIn, manyParts } from './part-words.js';
 import { MOVE_WORDS } from '../../packages/core/src/sides.js';
-import { isBoxLid, boxPorts, boxSizes, boxRoom } from './box-words.js';
+import { isBoxLid, boxPorts, boxSizes, insideSay } from './box-words.js';
 import { boardSize } from './whose-words.js';
 import { sizeOwner } from './size-subject.js';
 import { placedIn } from './no-case.js';
@@ -101,7 +101,7 @@ const VENT_SHAPE = '(?:round(?:ed)?|circular|circles?|square|rectang\\w*|hex\\w*
 const VENT_NOUN = '(?:vent slots?|vents?|ventilation|air (?:holes?|slots?)|slots)', SHAPED_VENTS = new RegExp(`\\b${VENT_SHAPE}\\s+(?:and\\s+\\w+\\s+)?${VENT_NOUN}\\b|\\b${VENT_NOUN}\\s+(?:(?:to be|should be|must be|are|be|look|more|all|into|as|a|the|like|shaped|in)\\s+)*${VENT_SHAPE}\\b(?!\\s+(?:the|my|hdmi|usb))`);
 /** The screws of the case, in words: how many, which size and how long. */
 function screwsOf(P, e, ask) {
-  if (!e) { const box = isBoxLid(P) && P.params.find((p) => p.name === 'screwD'); if (!box) return 'There is no case yet, so there are no screws. A case is made with M2 screws unless you say "M2.5 screws" or "M3 screws".'; const d = makeScope(P.params).ev('screwD'); return d > 0 ? `The four posts have ${S(d)} mm holes for the screws that hold the board. The lid is held by its lip.` : 'The posts have no screw holes. The lid is held by its lip.'; }
+  if (!e) { const box = isBoxLid(P) && P.params.find((p) => p.name === 'screwD'); if (box && !P.features.some((f) => f.type === 'standoff' && !f.suppressed)) return 'There are no screws in this box. The lid is held by its lip.'; if (!box) return 'There is no case yet, so there are no screws. A case is made with M2 screws unless you say "M2.5 screws" or "M3 screws".'; const d = makeScope(P.params).ev('screwD'); return d > 0 ? `The four posts have ${S(d)} mm holes for the screws that hold the board. The lid is held by its lip.` : 'The posts have no screw holes. The lid is held by its lip.'; }
   const l = caseScrews(P); if (!l.length) return 'This case has no screws of its own. Say "with screws" for a case that is screwed shut.';
   return `The case is held by ${l.map((s) => `${s.count} ${s.size} ${s.count === 1 ? 'screw' : 'screws'}${s.long ? `, ${S(s.long)} mm long` : ''}`).join(' and ')}.${ask && !l.some((s) => s.long) ? ' How long they have to be is not worked out for this kind of case.' : ''} For another size, say "M2.5 screws" or "M3 screws".`;
 }
@@ -171,7 +171,7 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
     const about = sizeOfNamed(t, P); if (about) return { answer: about };
     if (/\bwalls?\b/.test(t) && e) return { answer: `The walls are ${S(fieldValue(P, e.wall, 1.6))} mm thick, with ${S(fieldValue(P, e.clearance, 0.3))} mm around the parts.` };
     if (/\b(?:big|large|small|size|dimensions?|long|length|wide|width|tall|high|height|deep)\b/.test(t)) {
-      if (isBoxLid(P) && !/\b(?:base|lid|cap|cover)\b/.test(t)) { const inside = /\b(?:inside|inner|internal|interior|room|space)\b/.test(t), o = (inside ? boxRoom : boxSizes)(P); return { answer: inside ? `Inside it is ${S(o.length)} × ${S(o.width)} × ${S(o.height)} mm.` : `The box is ${S(o.length)} × ${S(o.width)} × ${S(o.height)} mm outside with its lid on.` }; }
+      if (isBoxLid(P) && !/\b(?:base|lid|cap|cover)\b/.test(t)) { const inside = /\b(?:inside|inner|internal|interior|room|space)\b/.test(t), o = boxSizes(P); return { answer: inside ? insideSay(P) : `The box is ${S(o.length)} × ${S(o.width)} × ${S(o.height)} mm outside with its lid on.` }; }
       if (/\b(?:inside|inner|internal|interior)\b/.test(t) && !isBoxLid(P)) return { answer: e ? `The room inside follows the parts: ${S(fieldValue(P, e.clearance, 0.3))} mm round each of them. The walls are ${S(fieldValue(P, e.wall, 1.6))} mm thick.` : 'The inside is not measured for this body. Use Measure, or Section to look inside.' };
       if (bs.length) { const lo = [0, 1, 2].map((k) => Math.min(...bs.map((b) => b.bbox.min[k]))), d = [0, 1, 2].map((k) => r1(Math.max(...bs.map((b) => b.bbox.max[k])) - lo[k])); return { answer: `${bs.map((b) => b.name).join(' and ')}: ${e ? `${d[0]} mm long, ${d[2]} mm wide, ${d[1]} mm high` : `${d[0]} × ${d[1]} × ${d[2]} mm`}.` }; }
       const c = e && caseSize(P); if (c) return { answer: `The case is ${r1(c.length)} mm long, ${r1(c.width)} mm wide, ${r1(c.height)} mm high.` };
@@ -346,7 +346,7 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
         }
         const low = end && end[1] !== 'top' && q.how === 'by' ? (/\bhigher\b/.test(q.text) ? -1 : 1) * Math.abs(q.mm) : 0; // "2 mm deeper at the bottom": the floor goes down, the top stays
         const op = { op: 'set_enclosure_stations', stations: sizeEdit(P, low ? 'floor' : axis, low || by, size) };
-        try { applyOps(P, [op], { actor: 'user' }); ops.push(op); said.push(`the case is ${S(low ? cur + low : to)} mm ${word2} (was ${S(cur)})${low || (axis === 'height' && lowers(P, by)) ? ', the floor moved' : ''}`); } catch (x) { no(`The case stays ${S(cur)} mm ${word2}: ${plainErr(x)}.`); }
+        try { applyOps(P, [op], { actor: 'user' }); ops.push(op); said.push(`the case is ${S(low ? cur + low : to)} mm ${word2} (was ${S(cur)} mm)${low || (axis === 'height' && lowers(P, by)) ? ', the floor moved' : ''}`); } catch (x) { no(`The case stays ${S(cur)} mm ${word2}: ${plainErr(x)}.`); }
       }
       if (list.length) t = t.replace(/\b(?:increase|decrease|reduce|extend|raise|lower|widen|lengthen|shorten|shrink|grow|stretch|cut|trim|overall|total|outside)\b/g, 'change');
       const how = /\b(?:longer|wider|narrower|taller|deeper|flatter|shorter|higher|lower(?=\s*$))\b|\b(?:increase|raise|reduce|decrease|lower|change|set|extend) (?:the |its )?(?:length|width|height|depth)\b|\bless (?:tall|high|wide|long|deep)\b/.exec(t);

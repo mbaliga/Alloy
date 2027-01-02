@@ -8,7 +8,7 @@ const S = (v) => String(+(+v).toFixed(2));
 /** The outer size of the circuit board: { length, width } in mm, from an imported board or from the wizard's numbers; null when there is none. */
 export function boardSize(P) {
   const b = (((P && P.pcb) || {}).components || []).find((c) => c.role === 'board' && c.box); if (b) return { length: b.box[1] - b.box[0], width: b.box[5] - b.box[4] };
-  const has = new Set(((P && P.params) || []).map((p) => p.name)); if (!has.has('pcbL') || !has.has('pcbW')) return null;
+  const has = new Set(((P && P.params) || []).map((p) => p.name)); if (!has.has('pcbL') || !has.has('pcbW') || P.features.some((f) => f.op === 'ref' && f.suppressed && Array.isArray(f.size) && f.size[0] === 'pcbL')) return null;
   try { const sc = makeScope(P.params); return { length: sc.ev('pcbL'), width: sc.ev('pcbW') }; } catch (_) { return null; }
 }
 const BOARD = '(?:(?:the|my|this|its|our)\\s+)?(?:circuit\\s+)?(?:board|pcb|circuit)(?:\\s+(?:itself|is))?', NOW = '(?:(?:it|this|that) (?:is|was)(?: now)?|now|before|currently|the (?:current|present) (?:one|case|size|box)|(?:the |this )?(?:case|enclosure|housing|box|shell)(?: is)?(?: now)?|today|at present)';

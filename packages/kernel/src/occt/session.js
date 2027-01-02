@@ -211,9 +211,9 @@ export function createSession(k, { log = () => {} } = {}) {
         const [X, Y, Z] = vec(f.size); const w = num(f.wall), fl = num(f.floor), r = num(f.radius);
         const rr = (x, y, h, q) => { let s = k.box(-x / 2, x / 2, -y / 2, y / 2, 0, h); q = Math.min(q, Math.min(x, y) / 2 - 1e-3); return q > 1e-3 ? s.fillet(q, (e) => e.inDirection('Z')) : s; };
         const open = f.top === 'open';
-        const ih = Z - fl - (open ? 0 : w) + (open ? 1 : 0);
+        const lo = fl > 0 ? fl : -1, ih = Z - lo - (open ? 0 : w) + (open ? 1 : 0); // no floor: a rim, open below
         if (ih <= 0 || X - 2 * w <= 0 || Y - 2 * w <= 0) throw new Error('The wall or the floor is too thick for this size');
-        return rr(X, Y, Z, r).cut(rr(X - 2 * w, Y - 2 * w, ih, Math.max(r - w, 0)).translate(0, 0, fl));
+        return rr(X, Y, Z, r).cut(rr(X - 2 * w, Y - 2 * w, ih, Math.max(r - w, 0)).translate(0, 0, lo));
       }
     }
     throw new Error(`${(TYPES[f.type] || {}).label || f.type} does not work with exact curves, only in a fast design`);

@@ -115,7 +115,7 @@ export function mountExports(env) {
     const lines = plan.objects.map((o) => `${o.name}: ${o.label}`).join('; ');
     const n = plan.objects.length, pv = (S.project.settings && S.project.settings.printVolume) || bedSize();
     const moved = bodies.filter((b) => !b.noPlate && ['below', 'off'].includes(bedState(b.bbox, pv))).map((b) => b.name); // under the bed or beside the plate in the model: the plate places them; only a size over the plate is a warning
-    say(`3MF print plate saved: ${n} object${n === 1 ? '' : 's'}, orientation under DETAILS. Plate ${plan.plate[0]} × ${plan.plate[1]} mm. Orientation of each body: ${lines}.${moved.length ? ` ${moved.join(', ')}: placed on the plate.` : ''}${plan.warnings.length ? ' ✕ ' + plan.warnings.join('; ') : ''} Also written to each object's metadata. It is a plain 3MF (no slicer settings); orientation as listed. Supports and filament are chosen in your slicer.`);
+    say(`3MF print plate saved: ${n} object${n === 1 ? '' : 's'}, orientation under DETAILS. Plate ${plan.plate[0]} × ${plan.plate[1]} mm. Orientation of each body: ${lines}.${moved.length ? ` ${moved.join(', ')}: placed on the plate.` : ''}${plan.warnings.length ? ` ✕ ${plan.warnings.join('. ').replace(/\.$/, '')}.` : ''} Also written to each object's metadata. It is a plain 3MF (no slicer settings); orientation as listed. Supports and filament are chosen in your slicer.`);
   }
 
   /** A row for the body inspector: how this body is turned for printing (used by the 3MF export). */

@@ -17,6 +17,7 @@ import { asksEnclosure, stepModelImport, assemblyId } from './import-review.js';
 import { applyOps, usesOcct, bodyLocked } from '../../packages/core/src/model.js';
 import { kernelNote } from '../../packages/core/src/offline-msg.js';
 import { depthText } from '../../packages/core/src/connector-depth.js';
+import { shutNote } from '../../packages/core/src/clamshell-design.js';
 
 const r2 = (v) => String(+v.toFixed(2)), r3 = (v) => +(+v).toFixed(3);
 const QUIET = / ?\(Read by rules: no AI model was used\.\)/;
@@ -50,6 +51,7 @@ export function createAsk(E) {
       const designed = lp.ops.some((o) => o.op === 'design_enclosure');
       const log = r ? r.log.filter((l) => !(designed && /^! the enclosure was designed with the old roles/.test(l))) : []; // a role changed and the design ran again in the same step: it is not out of date
       const reply = (words, how = outcome, wrong = '') => say(words, h('div', { class: 'log' }, log.map((l) => h('code', {}, l.replace(/^~ /, ''))), log.length || lp.start ? undoLink(UNDO, step) : null, tagAway(away), lp.choices ? wayChips(lp.choices) : null, designed && !lp.run ? E.nextStrip() : null), { outcome: how, own: !!lp.choices, wrong });
+      const shut = designed && r ? shutNote(base, r.project) : ''; if (shut) lp = { ...lp, say: lp.say.replace(/( \(Read by rules: no AI model was used\.\))?$/, (m) => ` ${shut}${m}`) };
       reply(lp.say); if (away) E.addNote(awayNote(away)); const card = () => E.card(), mine = card() ? card().id() : 0;
       if (lp.note) E.addNote(lp.note);
       if (designed) await E.designGuard({ before, lead: lp.lead });
@@ -158,7 +160,7 @@ export function createAsk(E) {
       const want = ['thermal', 'airflow', 'structural'].includes(out.plan.run) ? out.plan.run : null;
       const bad = out.res.log.length ? await E.containmentVerdict() : null; // bodies made around the device must contain it: say so instead of "Designed…"
       const guarded = out.res.log.some((l) => /enclosure/.test(l)) && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly'), v = !bad && !guarded && out.res.log.length ? await afterEdit(env, { was: steps, rows: was, ops: out.plan.ops }) : '';
-      const depth = out.res.log.length ? depthText(base, out.res.project) : '', lead = convNote ? convNote + ' ' : '';
+      const depth = [out.res.log.length ? depthText(base, out.res.project) : '', guarded && !bad ? shutNote(base, out.res.project) : ''].filter(Boolean).join(' '), lead = convNote ? convNote + ' ' : '';
       if (bad) say(lead + bad, h('div', { class: 'log' }, log(), undoBtn));
       else if (v.failed) say(lead + '✕ ' + v.text, h('div', { class: 'log' }, log(), undoBtn));
       else say(lead + (out.plan.explanation || 'Done.') + (depth ? ' ' + depth : '') + (want ? ` Running ${want === 'thermal' ? 'the heat' : want} analysis…` : ''), h('div', { class: 'log' }, log(), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? E.nextStrip() : null), { outcome: out.res.log.length || want ? 'done' : 'answer' });

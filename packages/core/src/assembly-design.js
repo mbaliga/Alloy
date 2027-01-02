@@ -8,7 +8,7 @@ import { orientOf, orientBox, turn, IDENTITY } from './assembly.js';
 import { pcbFromTags } from './pcb-tags.js';
 import { autoSpec } from '../templates/pcb-enclosure/index.js';
 import { frameOf, stationsFor } from '../templates/pcb-enclosure/generate.js';
-import { levelOf, compactState, maxLevel, compactMeta, levelLabel, LEVEL_DEFAULTS, limitsText } from './compact.js';
+import { levelOf, compactState, maxLevel, TWO_PART_WALL, TIGHT_FIT, compactMeta, levelLabel, LEVEL_DEFAULTS, limitsText } from './compact.js';
 import { portOverride, withPartClearance, PORT_PAD } from './part-overrides.js';
 import { effAsset, live } from './part-ops.js';
 import { partLabel } from './labels.js';
@@ -239,6 +239,7 @@ function tipRecess(spec, style, bp, sides, c, w) {
  *         fastener, cap, power_W (heat of the board, for the analyses),
  *         compact: 0 | 1 | 2 | 'normal' | 'compact' | 'tightest' (how tight the shell hugs the parts, src/compact.js; omitted = what the enclosure has),
  *         step: +1 | -1 (one level tighter or looser than the enclosure now), screws: bool (keep the cap screws at the compact levels),
+ *         natural: 'size' (the outer size that was set goes) | 'all' (from the start again: the corners, the floor and the vents as they come, too),
  *         limit: { level, why } (set by the exact-check guard when a level failed: the board cannot go that tight) }.
  * Returns { project, log: [string], summary }.
  */
@@ -263,7 +264,7 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
   // 2. tags (only when none are set, or when asked): the board, the old case and every other solid as something to wrap
   let g = null;
   if (opts.retag || !a.parts.some((p) => p.tag)) {
-    g = guessTags(a); const said = opts.retag ? a.parts.map((p, i) => ({ p: { ...p }, i })).filter(({ p, i }) => p.roleSet || p.locked || ((P.pcb || {}).components || []).some((x) => x.source === id && x.part === i && x.locked)) : [];
+    g = guessTags(a); const said = opts.retag ? a.parts.map((p, i) => ({ p: { ...p }, i })).filter(({ p, i }) => p.roleSet || p.face || p.locked || ((P.pcb || {}).components || []).some((x) => x.source === id && x.part === i && x.locked)) : [];
     applyGuess(a, g);
     for (const { p, i } of said) { for (const k of ['tag', 'role', 'roleSet', 'face']) if (p[k] === undefined) delete a.parts[i][k]; else a.parts[i][k] = p[k]; } // a role a person gave, and what is locked, is not guessed again
     if (said.some(({ p }) => p.tag === 'board')) a.parts.forEach((p, i) => { if (p.tag === 'board' && !said.some((s) => s.i === i)) { p.tag = 'component'; p.role = 'inside'; } });
@@ -295,11 +296,10 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
   // screw bosses need 1.6 mm walls, which the compact levels do not have.
   const arch = opts.architecture != null ? String(opts.architecture) : (f0 && f0.architecture) || 'sleeve';
   if (!ARCHITECTURES.includes(arch)) throw new Error(`architecture must be one of ${ARCHITECTURES.join(', ')}`);
-  if (arch === 'clamshell' && level != null && level > 0) { log.push(`clamshell: built at the normal size, not ${levelLabel(level)}: its lip and screw bosses need ${CLAM.minWall} mm walls`); level = 0; atFloor = false; }
-  if (arch === 'clamshell' && level == null && st0 && st0.level > 0) level = 0;
-  const e4 = Object.hasOwn(ARCH_E4, arch) ? ARCH_E4[arch] : null;
-  if (e4 && level != null && level > 0) { log.push(`${e4.label}: built at the normal size, not ${levelLabel(level)}: ${e4.why} ${e4.minWall} mm walls`); level = 0; atFloor = false; }
-  if (e4 && level == null && st0 && st0.level > 0) level = 0;
+  // A two-part case is built at the normal level. Asked to be tighter it takes the closer fit round the parts, which is all there is to take, and lets go of a size that was set.
+  const e4 = Object.hasOwn(ARCH_E4, arch) ? ARCH_E4[arch] : null, two = TWO_PART_WALL[arch] != null, closer = two && level != null && (level > 0 || opts.step > 0);
+  if (closer) { atFloor = !!st0 && st0.arch === arch && st0.step >= st0.top; log.push(`${e4 ? e4.label : 'clamshell'}: no thinner walls for it, ${e4 ? e4.why : 'its lip and screw bosses need'} ${TWO_PART_WALL[arch]} mm; ${atFloor && !st0.sized ? 'it is as tight as it gets' : 'a tighter fit round the parts'}`); level = 0; }
+  else if (two && level == null && st0 && st0.level > 0) level = 0;
   const explicitLevel = level != null;
   if (level == null) level = st0 ? st0.level : 0;
   const D = LEVEL_DEFAULTS[level];
@@ -311,14 +311,14 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
   let w = wall ?? (explicitLevel ? D.wall : Number.isFinite(before) ? before : Number.isFinite(has0('wall')) ? has0('wall') : D.wall); const w0 = w;
   if (arch === 'clamshell' && w < CLAM.minWall) { tell(`wall raised to ${CLAM.minWall} mm: the clamshell's lip and groove each take half of it`); w = CLAM.minWall; }
   if (e4 && w < e4.minWall) { tell(`wall raised to ${e4.minWall} mm: ${e4.wallWhy}`); w = e4.minWall; }
-  const c = clearance ?? (explicitLevel ? D.clearance : Number.isFinite(has0('clearance')) ? has0('clearance') : D.clearance);
+  const c = clearance ?? (closer ? Math.min(TIGHT_FIT, Number.isFinite(has0('clearance')) ? has0('clearance') : TIGHT_FIT) : explicitLevel ? D.clearance : Number.isFinite(has0('clearance')) ? has0('clearance') : D.clearance);
   // the value a design leaves alone keeps its link; one it replaces is said when a person had chosen it (a parameter, or not the last level's own)
   const wallHeld = w > w0 + 1e-9 ? { was: wall != null ? String(wall) : heldBack ?? (explicitLevel || !f0 ? String(w0) : String(f0.wall)), now: w } : null;
   const linked = (k, v) => {
     if (k === 'wall' && heldBack != null && !wallHeld && Math.abs(before - v) < 1e-9) { if (Math.abs(has0('wall') - v) > 1e-9) log.push(`wall back to ${v} mm, as it was before`); return String(heldBack); }
     if (!f0 || !Number.isFinite(has0(k))) return String(v);
     if (Math.abs(has0(k) - v) < 1e-9) return String(f0[k]);
-    const asked = (k === 'wall' ? wall : clearance) != null, mine = isLinked(f0[k]) || Math.abs(has0(k) - LEVEL_DEFAULTS[st0 ? st0.level : 0][k]) > 1e-9;
+    const asked = (k === 'wall' ? wall : clearance) != null, mine = isLinked(f0[k]) || Math.abs(has0(k) - LEVEL_DEFAULTS[st0 ? st0.level : 0][k]) > 1e-9 && !(st0 && st0.two && k === 'clearance' && Math.abs(has0(k) - TIGHT_FIT) < 1e-9);
     if (isLinked(f0[k])) dropped.push(`the ${k} is now ${v} mm and no longer follows "${f0[k]}"`); else if (mine && !asked) dropped.push(`the ${k} goes from your ${has0(k)} mm to ${v} mm`);
     return String(v);
   };
@@ -433,7 +433,8 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
     if (style === 'bullet') log.push(`tapered body: the snout adds ${meta.nose_mm} mm of length in front of the board (shortened from 12 mm at this level); a straight body is the compact one`);
   }
   else if (choice === false && arch === 'sleeve') { spec.cap = { ...spec.cap, screwPositions: [] }; log.push('cap: push fit, no screws; add glue or tape to hold it'); }
-  if (atFloor) log.push(`already at the smallest under Forge's rules (${levelLabel(level)}): ${limitsText(meta, P.pcb)}`);
+  if (two) meta.two = true;
+  if (atFloor && !two) log.push(`already at the smallest under Forge's rules (${levelLabel(level)}): ${limitsText(meta, P.pcb)}`);
   // openings for the connectors: a part that reaches the board's edge gets a hole through the wall on that side, a little larger than the part
   const ports = portCutouts(P.pcb, w, c); for (const cp of P.pcb.components) { if (ports.dirs[cp.name]) cp.opening = ports.dirs[cp.name]; else delete cp.opening; } P.pcb.cutouts = [...(P.pcb.cutouts || []).filter((x) => !/^port:/.test(x.name || '')), ...ports.cutouts];
   if (ports.removed.length) log.push(`ports closed on request: ${ports.removed.join(', ')}`);
@@ -446,7 +447,7 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
   if (sp0.stationsEdited) dropped.push('the cross-section you edited is made again from the parts');
   if (choice != null) spec.screws = choice;
   if (wallHeld) spec.wallHeld = wallHeld; // what the walls go back to when the case is closed another way
-  const ventRec0 = f0 && f0.spec && f0.spec.vents;
+  const ventRec0 = opts.natural === 'all' ? undefined : f0 && f0.spec && f0.spec.vents;
   let f = P.features.find((x) => x.type === 'enclosure');
   const set = { ...(opts.style ? { style: opts.style } : {}), wall: linked('wall', w), clearance: linked('clearance', c),
     ...(opts.textureDensity != null ? { textureDensity: String(num(opts.textureDensity, 1, 0.3, 3, 'textureDensity')) } : {}), ...(opts.fastener ? { fastener: opts.fastener } : {}), ...(opts.cap === 'none' ? { cap: 'none' } : opts.cap || !f || f.cap !== 'none' ? { cap: arch === 'sleeve' && (style === 'organic' || level > 0 && !meta.screws || choice === false) ? 'push-fit' : 'plug-screws' } : {}), ...(opts.fit ? { fit: opts.fit } : {}) }; // the feature says what is built: no screw bosses, no screws
@@ -550,9 +551,9 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
   if (topWas && topNow && String(topNow.gen.patN) !== topWas.patN && String(topNow.f.patN) === String(topNow.gen.patN)) dropped.push(`the vents go from ${topWas.patN} to ${topNow.gen.patN} slots in the top row${+topNow.gen.patN < wantVents ? ', as many as there is room for' : ventsAsked ? ', the count you asked for' : `, for ${+watts.toFixed(2)} W`}`);
   // the outer size and the corners that were asked for go back on the new table; a level of its own is another size
   if (sp0.asked) {
-    const { length, width, height, floor, unmet, ...round } = sp0.asked, sized = [length, width, height].some((v) => v != null), other = (opts.step != null || opts.compact != null) && level !== (st0 ? st0.level : 0);
-    if (other && sized) dropped.push(`the size you set goes: the case is as large as ${levelLabel(level)} makes it`);
-    const back = applyAsked(P, other ? round : sp0.asked, (x) => featureLocked(P, x)); kept.push(...back.kept); dropped.push(...back.dropped);
+    const { length, width, height, floor, unmet, ...round } = sp0.asked, sized = [length, width, height].some((v) => v != null), other = !!opts.natural || closer || opts.step > 0 || (opts.step != null || opts.compact != null) && level !== (st0 ? st0.level : 0);
+    if (other && sized) dropped.push(`the size you set goes: the case is as large as ${closer ? 'its parts need' : `${levelLabel(level)} makes it`}`);
+    const back = applyAsked(P, opts.natural === 'all' ? {} : other ? round : sp0.asked, (x) => featureLocked(P, x)); kept.push(...back.kept); dropped.push(...back.dropped);
   }
   // what a person put on the case goes with the face it is on
   const follow = followFaces(P, facesBefore, (x) => featureLocked(P, x)); log.push(...followLines(follow));

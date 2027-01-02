@@ -56,11 +56,15 @@ const OPS = { '<=': 'within limit', '<': 'under the limit', '>=': 'at least the 
 export function ruleLabel(metric, op) { return `${metricLabel(metric)} ${OPS[op] || humanize(op)}`.trim(); }
 /** A check's outcome line ("max_component_temp 60.144 °C <= 85 °C · estimate"): metric ids in words, the operator as a symbol. */
 export function detailLabel(detail) {
-  return String(detail == null ? '' : detail).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (id) => metricLabel(id)).replace(/ \([+-][xyz], ([\d.]+ mm³) of body between its tip and the outside\)/g, ' ($1 of plastic in front of it)').replace(/\s<=\s/g, ' ≤ ').replace(/\s>=\s/g, ' ≥ ');
+  return partsInWords(detail).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (id) => metricLabel(id)).replace(/ \([+-][xyz], ([\d.]+ mm³) of body between its tip and the outside\)/g, ' ($1 of plastic in front of it)').replace(/\s<=\s/g, ' ≤ ').replace(/\s>=\s/g, ' ≥ ');
 }
 /** A check's own label may carry the symbols ("Hottest part ≤ limit"): say them in words too. */
-export function checkLabel(label, pass) { if (/^No failing features$/i.test(String(label || '').trim())) return pass === false ? 'Some features did not build' : 'All features built'; return String(label || '').replace(/\s*≤\s*limit/i, ' within limit').replace(/\s*≥\s*limit/i, ' at least the limit').replace(/\s*<=\s*limit/i, ' within limit').replace(/\s*>=\s*limit/i, ' at least the limit'); }
+export function checkLabel(label0, pass) { const label = partsInWords(label0); if (/^No failing features$/i.test(String(label || '').trim())) return pass === false ? 'Some features did not build' : 'All features built'; return String(label || '').replace(/\s*≤\s*limit/i, ' within limit').replace(/\s*≥\s*limit/i, ' at least the limit').replace(/\s*<=\s*limit/i, ' within limit').replace(/\s*>=\s*limit/i, ' at least the limit'); }
 
+/** Part names as words in a line that is read: "MICRO_SD_SOCKET at the front" -> "Micro SD socket at the front", "no interference: BOARD" -> "no interference: board". What stands in quotes is there to be typed, and stays. */
+export function partsInWords(text) {
+  return String(text == null ? '' : text).split(/("[^"]*")/).map((p, i) => (i % 2 && !/^"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+"$/.test(p) ? p : p.replace(/(?<![\w.-])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?![\w-])/g, (n) => plainPartName(n)).replace(/(?<![\w-])BOARD\b(?!-)/g, 'board'))).join('');
+}
 /** An overlay or field name: "surface_temperature:Shell" or "SURFACE_TEMPERATURE:SHELL" -> "Surface temperature (Shell)". */
 export function fieldLabel(name) {
   const s = String(name || ''), i = s.indexOf(':');
@@ -192,7 +196,7 @@ export const PARAM_WORDS = {
   pcbL: ['Board length', 'mm'], pcbW: ['Board width', 'mm'], pcbT: ['Board thickness', 'mm'], clr: ['Clearance', 'mm'], wall: ['Wall thickness', 'mm'],
   floor: ['Floor thickness', 'mm'], floorT: ['Floor thickness', 'mm'], lidT: ['Lid thickness', 'mm'], cornerR: ['Corner radius', 'mm'], innerH: ['Height above floor', 'mm'],
   standoffH: ['Standoff height', 'mm'], standoffD: ['Standoff diameter', 'mm'], screwD: ['Screw pilot diameter', 'mm'], holeInset: ['Mount hole inset', 'mm'],
-  lipH: ['Lid lip height', 'mm'], lipTol: ['Lip tolerance', 'mm'],
+  lipH: ['Lid lip height', 'mm'], lipTol: ['Lip tolerance', 'mm'], lipW: ['Lip width', 'mm'],
   roomL: ['Extra room along the length', 'mm'], roomW: ['Extra room along the width', 'mm'],
   inL: ['Inside length', 'mm'], inW: ['Inside width', 'mm'], outL: ['Outside length', 'mm'], outW: ['Outside width', 'mm'], baseH: ['Base height', 'mm'], lidH: ['Lid height', 'mm'], lidGap: ['Gap the lid is drawn at', 'mm'],
 };
@@ -247,8 +251,8 @@ const ACRONYMS = new Set(['USB', 'HDMI', 'GPIO', 'SOC', 'CPU', 'LED', 'PCB', 'SD
 /** A part's name from a file in words: "USB_DATA" -> "USB data", "GPIO_HEADER (footprint)" -> "GPIO header". */
 export function plainPartName(raw) {
   const words = String(raw || '').replace(/\(.*?\)/g, ' ').replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
-  return words.map((w, i) => {
-    if (/\d/.test(w) || (w !== w.toUpperCase() && w !== w.toLowerCase())) return w; // RP3A0, SoC: as written
+  return words.flatMap((w) => { const m = /^([A-Z]{4,})(\d+)$/.exec(w); return m && !ACRONYMS.has(m[1]) ? [m[1], m[2]] : [w]; }).map((w, i) => { // MAGNET1 is "magnet 1"
+    if (/\d/.test(w) || w.length < 2 || (w !== w.toUpperCase() && w !== w.toLowerCase())) return w; // RP3A0, SoC, the C of USB C: as written
     if (ACRONYMS.has(w.toUpperCase())) return w.toUpperCase();
     return i === 0 ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w.toLowerCase();
   }).join(' ') || 'part';

@@ -225,8 +225,8 @@ export function partOp(P, op, actor = 'ai') {
       const held = (i) => a.parts[i].locked || (compOf(P, id, i) || {}).locked, locked = todo.filter(held); // a locked keep-out holds the part it was made from
       if (locked.length === todo.length) throw new Error(`${label} ${todo.length === 1 ? 'is' : 'are'} locked by the user — cannot change the role. Tell the user it needs unlocking.`);
       const go = todo.filter((i) => !held(i));
-      let changed = 0;
-      for (const i of go) { const p = a.parts[i], was = roleOf(p) + '|' + (p.roleSet ? 1 : 0); applyRole(p, r, true); if (face && p.face !== face) { p.face = face; changed++; } else if (roleOf(p) + '|1' !== was) changed++; }
+      let changed = 0; // a side said of a part that sticks out by itself is the side alone: its role stays the one it was given
+      for (const i of go) { const p = a.parts[i], was = roleOf(p) + '|' + (p.roleSet ? 1 : 0); const only = !!face && p.role === 'sticks' && !p.roleSet; applyRole(p, r, !only); if (face && p.face !== face) { p.face = face; changed++; } else if (roleOf(p) + '|1' !== was) changed++; }
       log.push(`~ ${label}: ${ROLE_LABEL[r]}${face ? ` (opening on ${face})` : ''}${locked.length ? ` (${locked.length} locked part${locked.length === 1 ? '' : 's'} left as they were)` : ''}${boards ? ' (the board keeps its role)' : ''}`);
       if (changed && hasEnclosure(P)) { markStale(P, label.replace(/"/g, ''), 'changed', false); log.push('! the enclosure was designed with the old roles: it is out of date until you press redesign'); }
       break;

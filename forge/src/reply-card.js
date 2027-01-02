@@ -11,14 +11,16 @@
 // (#reply .nextstrip [data-an=thermal], [data-act=refine], .lnk Undo).
 import { isLast, stepMark, undoLink } from './undo-link.js';
 import { createActionQueue } from './build-gate.js';
-import { promptLabel, expandNames } from '../../packages/core/src/labels.js';
+import { promptLabel, expandNames, partsInWords } from '../../packages/core/src/labels.js';
 
 const NOTE_RE = /\s*\(\s*Read by rules: no AI model was used\.?\s*\)\s*$/i;
 const LEAD_RE = /^(?:Nothing (?:was )?changed|No change)\.\s+(?=\S)/, MISSED = /^Not (?:used: "|done: )/;
 // what was asked and is not so, or what the change broke: it stands on the card beside what was done, and the card does not fold away
-const WRONG = /^(?:Fit check: |The (?:case|box|walls?|corners?|top corners|bottom corners|lid|floor|board) stays? |The parts (?:need|set) |It was not made |It got no |The body was not |Vents were not placed )|, too deep to plug in\b/;
+const WRONG = /^(?:Fit check: |The (?:case|box|walls?|corners?|top corners|bottom corners|lid|floor|board) stays? |The parts (?:need|set) |It was not made |It got no |The body was not |Vents were not placed |The cap has no screws now|No screw fits )|, too deep to plug in\b|\bis the most I allow\b/;
 const PROBLEM_RE = /^\s*[✕⚠]|\b(fails?|failed|could not|cannot|can't|couldn't|error|refused|nothing to do|found nothing)\b/i;
 
+/** A line of the log as a note: part names in words, a full stop at the end. */
+export const asNote = (line) => partsInWords(line).trim().replace(/([^.!?:…])$/, '$1.');
 const sentenceEnd = (t) => t.search(/[.!?]["”]?(\s|$)/); // up to the first . ! ? followed by a space, so 1.2 mm and 0.45 stay whole
 const endOf = (t, i) => i + (/["”]/.test(t[i + 1] || '') ? 2 : 1);
 /**
@@ -26,7 +28,7 @@ const endOf = (t, i) => i + (/["”]/.test(t[i + 1] || '') ? 2 : 1);
  * the words decide. wrong: a piece of the text that says what the change broke. A refusal leads with its reason and the way to do it, never with "Nothing changed", and `unused` is the wish that was dropped from a request that was done.
  */
 export function splitReply(text, max = 260, outcome = '', wrong = '') {
-  let t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+  let t = partsInWords(text).replace(/\s+/g, ' ').trim(); wrong = partsInWords(wrong);
   let note = '', unused = '', nothing = false;
   const tail = wrong && t.endsWith(wrong) && t.slice(0, -wrong.length).match(NOTE_RE); if (tail) t = `${t.slice(0, tail.index)} ${wrong}${tail[0]}`; // the verdict was added behind the note
   const m = t.match(NOTE_RE); if (m) { note = 'Read by rules: no AI model was used.'; t = t.slice(0, m.index).trim(); }
@@ -226,7 +228,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
       row.querySelectorAll('.nextstrip').forEach((st) => { const m = coachify(st); if (m) moreSteps.push(m); });
       row.querySelectorAll('.chips.starter .chip').forEach((c, i) => { const full = c.textContent; c.dataset.prompt = full; c.title = full; c.textContent = promptLabel(full, i); c.setAttribute('aria-label', full); });
     }
-    for (const c of codes) { const full = expandNames(c.textContent); if (full !== c.textContent) c.title = full; } // a long part name is shortened on the surface; the full text stays in a title
+    for (const c of codes) { const said = c.textContent, full = expandNames(said); c.textContent = asNote(said); if (full !== said) c.title = full; } // a long part name is shortened on the surface; the full text stays in a title
     box.dataset.undo = acts.some((a) => (a.matches && a.matches('.lnk')) || (a.querySelector && a.querySelector('.lnk'))) ? '1' : '';
     const nDetails = codes.length + moreSteps.length + (rest ? 1 : 0) + (note ? 1 : 0) + (problem && !refused && !rest && !note ? 1 : 0);
     const txt = h('div', { class: 'txt', tabindex: '0', role: 'button', 'aria-label': unused ? `${summary} ${unused}` : summary, title: 'Tap to expand or shrink' }, h('span', {}, summary));
@@ -262,7 +264,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
   /** A late line for the reply with id `forRid` (default: the one showing); a reply that has since been replaced drops it. It goes behind "details". */
   function note(text, tipEls, forRid) {
     if (!text || box.hidden || (forRid != null && String(forRid) !== box.dataset.rid)) return false;
-    const line = h('div', { class: 'txt note', 'data-note': 'compact' }, text);
+    const line = h('div', { class: 'txt note', 'data-note': 'compact' }, tipEls ? partsInWords(text) : asNote(text));
     if (tipEls) line.append(' ', ...tipEls);
     let body = box.querySelector('.rc-body'); if (!body) return false;
     body.prepend(line);
@@ -288,7 +290,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
   function openDetails() { if (innerWidth < 900) return; /* under 900 px the opened card lies over the model: only the person opens it (a tap on the words or DETAILS) */ const det = box.querySelector('.rc-det'), body = box.querySelector('.rc-body'); if (!det || !body || box.hidden) return; if (box.dataset.slim === '1') { toggleSheet(); return; } body.hidden = false; box.classList.add('open'); box.classList.remove('mini'); det.setAttribute('aria-expanded', 'true'); clearTimeout(timer); }
   /** Replace the first line of the reply showing as `forRid` once the result is known ("Designed a fitted enclosure." becomes the measured sentence). */
   function headline(text, forRid) {
-    if (!text || box.hidden || (forRid != null && String(forRid) !== box.dataset.rid)) return false;
+    if (!text || box.hidden || (forRid != null && String(forRid) !== box.dataset.rid)) return false; text = partsInWords(text);
     const txt = box.querySelector('.txt:not(.note)'), sp = txt && txt.querySelector('span'); if (!sp) return false;
     sp.textContent = text; txt.setAttribute('aria-label', text);
     if (box.dataset.problem !== '1') { box.dataset.yield = ''; if (box.classList.contains('mini')) { box.classList.remove('mini'); arm(timing.compactMs); } } // the measured sentence is news: it shows again and takes the row back from the selection bar
@@ -297,7 +299,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
   /** What the finished design does not do as asked, on its own line of the reply `forRid`, which then stays open. */
   function miss(text, forRid) {
     if (!text || box.hidden || (forRid != null && String(forRid) !== box.dataset.rid)) return false;
-    let m = box.querySelector('.rc-miss'); if (!m) { m = h('div', { class: 'rc-miss' }); box.insertBefore(m, box.querySelector('.rc-body')); }
+    text = partsInWords(text); let m = box.querySelector('.rc-miss'); if (!m) { m = h('div', { class: 'rc-miss' }); box.insertBefore(m, box.querySelector('.rc-body')); }
     if (!m.textContent.includes(text)) m.textContent = `${m.textContent} ${text}`.trim(); box.dataset.problem = '1'; box.classList.remove('mini'); clearTimeout(timer);
     const live = document.getElementById('reply-live'); if (live) live.textContent = `${(box.querySelector('.txt span') || {}).textContent || ''} ${m.textContent}`.trim();
     return true;

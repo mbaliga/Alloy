@@ -23,7 +23,7 @@ PARAMETERS: the project has named parameters (name = expression). Every numeric 
 BODIES: features build named bodies ("Base", "Lid", …). op "add" unions, "cut" subtracts, "intersect" intersects, "ref" is a ghost shown for reference only (e.g. a PCB). body "*" on a cut applies to every body. Features evaluate top to bottom; order matters.
 GEOMETRY KERNEL: settings.kernel is "manifold" (mesh-based solids, no edge fillets on existing edges; fast) or "occt" (true B-rep, needed by the pcb enclosure feature, which is generated from the project's pcb block). Change it with set_setting key "kernel". On manifold: Round corners via the radius field of box / shell_box. Use pattern/mirror fields instead of duplicating features.
 
-BOX AND LID FROM PARAMETERS: where a project has pcbL, pcbW, pcbT and holeInset, those are the real circuit board and its holes. Asked for a larger box, leave them and add room instead: set_param roomL (or roomW), and inL = "pcbL + 2*clr + roomL". Change the board's own sizes only when the board is named.
+BOX AND LID FROM PARAMETERS: where a project has pcbL, pcbW, pcbT and holeInset, those are the real circuit board and its holes. Asked for a larger box, leave them and add room instead: set_param roomL (or roomW), and inL = "pcbL + 2*clr + roomL". Change the board's own sizes only when the board is named. Where pcbL and pcbW carry "follows", nobody gave a board and they only fill the box: size the box with them, and keep that word in the op ({"op":"set_param","name":"pcbL","expr":"74.8","follows":"outside"}).
 
 FEATURE TYPES (all numeric fields are expression strings or numbers):
 ${types}

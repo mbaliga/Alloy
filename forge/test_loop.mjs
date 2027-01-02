@@ -208,11 +208,12 @@ test('checks: the default wizard enclosure passes everything', () => {
 });
 
 test('checks: minimum wall estimate tracks the wall parameter', () => {
-  const thick = byId(check(applyOps(P0(), [setp('wall', '3'), setp('floorT', '3')]).project), 'min_wall');
+  const thick = byId(check(applyOps(P0(), [setp('wall', '3'), setp('floorT', '3'), setp('lipW', '3')]).project), 'min_wall'), lip = byId(check(applyOps(P0(), [setp('wall', '3'), setp('floorT', '3')]).project), 'min_wall');
   const thin = byId(check(applyOps(P0(), [setp('wall', '0.6'), setp('floorT', '2')]).project), 'min_wall');
   assert.ok(Math.abs(thin.estimate - 0.6) < 0.15, `thin ${thin.estimate}`);
   assert.equal(thin.pass, false);
-  // the standoff ring ((6-2.5)/2 = 1.75 mm) is the next-thinnest section, so a thick wall reports that
+  // the standoff ring ((6-2.5)/2 = 1.75 mm) is the next-thinnest section, so a thick wall and lip report that; the lid's lip, 1.6 mm unless it is set, is thinner still
+  assert.ok(Math.abs(lip.estimate - 1.6) < 0.1, `lip ${lip.estimate}`);
   assert.ok(Math.abs(thick.estimate - 1.75) < 0.1, `thick ${thick.estimate}`);
   assert.equal(thick.pass, true);
 });

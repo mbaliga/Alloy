@@ -6,7 +6,7 @@
 //                        smallest, tightest, tiniest, slimmest, thinnest, most compact, minimal, minimum, minimise
 //   relative:            "even smaller", "tighter", "more compact", "smaller still", "shrink it": one level tighter than the enclosure now
 //   looser:              "less compact", "roomier", "looser", "bigger", "a bit larger": one level back
-import { compactState, maxLevel, levelLabel } from '../../packages/core/src/compact.js';
+import { compactState, levelLabel, TIGHT_FIT } from '../../packages/core/src/compact.js';
 
 const ADJ = '(?:compact|small|tiny|tight|slim|thin|mini|miniature|minimal|low[- ]profile)';
 const BASE = '(?:compact|small(?:er|est)?|tiny|tinier|tiniest|mini|miniature|tight(?:er|est|ly)?|slim(?:mer|mest)?|thin(?:ner|nest)?|minimal|minimum|minimi[sz]\\w*|low[- ]profile|shrunk|shrink\\w*|squeez\\w+|most compact|more compact|more tightly)';
@@ -24,10 +24,11 @@ const LESS = /\b(?:less compact|less tight|looser|roomier|bigger|larger|more roo
  * Read the compaction words of a request against the project.
  * Returns { words: bool (any compaction word), level: 0|1|2|null (absolute), step: +1|-1|0 (relative to the enclosure now),
  *           target: the level the request ends at or null, atFloor: bool, label: string for the reply }.
+ * A two-part case has one step, the fit round its parts (compactState step and top). other: the sentence asks for another way of closing the case, so what it is now does not count.
  */
-export function readCompact(text, project) {
+export function readCompact(text, project, { other = false } = {}) {
   const t = String(text || '').toLowerCase();
-  const st = project ? compactState(project) : null;
+  const now = project ? compactState(project) : null, st = now && now.two && other ? null : now, called = (l) => (st && st.two ? l ? `${TIGHT_FIT} mm round the parts` : 'normal' : levelLabel(l));
   const out = { words: false, level: null, step: 0, target: null, atFloor: false, label: '' };
   const less = LESS.test(t) && (!!st || /\b(?:less compact|less tight|looser|roomier)\b/.test(t));
   const any = COMPACT_ANY.test(t) || less;
@@ -36,15 +37,14 @@ export function readCompact(text, project) {
   const isSuper = SUPER.some((re) => re.test(t));
   if (less && !isSuper) {
     // "less compact": one level back (at normal there is nothing to give back)
-    out.step = -1; out.target = st ? Math.max(0, st.level - 1) : 0; out.label = out.target === (st ? st.level : 0) ? 'already at the normal size' : `one step looser (${levelLabel(out.target)})`;
+    out.step = -1; out.target = st ? Math.max(0, st.step - 1) : 0; out.label = out.target === (st ? st.step : 0) ? 'already at the normal size' : `one step looser (${called(out.target)})`;
     return out;
   }
-  if (isSuper) { out.level = 2; out.target = 2; out.label = 'super compact'; return out; }
+  if (isSuper && !(st && st.two)) { out.level = 2; out.target = 2; out.label = 'super compact'; return out; }
   // a comparative against an enclosure that exists is a step; against none it is "compact"
-  if (st && MORE.test(t)) {
-    const top = maxLevel(st);
-    out.step = 1; out.target = Math.min(top, st.level + 1); out.atFloor = st.level >= top;
-    out.label = out.atFloor ? "already at the smallest under Forge's rules" : `one step tighter (${levelLabel(out.target)})`;
+  if (st && (st.two || MORE.test(t))) {
+    out.step = 1; out.target = Math.min(st.top, st.step + 1); out.atFloor = st.step >= st.top;
+    out.label = out.atFloor ? "already at the smallest under Forge's rules" : `${MORE.test(t) ? 'one step tighter' : 'compact'} (${called(out.target)})`;
     return out;
   }
   out.level = 1; out.target = 1; out.label = 'compact';

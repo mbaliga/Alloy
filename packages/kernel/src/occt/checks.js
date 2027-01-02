@@ -11,7 +11,7 @@ import { componentBox, coord, CLEARANCE_CLASS, insetStations, outlinePrism, outl
 import { inwardDistance } from '../../../core/templates/pcb-enclosure/compact.js';
 import { estimateMinWall } from '../../../core/src/checks.js';
 import { partExtra, portOverride } from '../../../core/src/part-overrides.js';
-import { edgeConnectors, staysInside } from '../../../core/src/port-edges.js'; import { sealedConnectors } from '../../../core/src/device.js';
+import { edgeConnectors, staysInside } from '../../../core/src/port-edges.js'; import { sealedConnectors, inTheWay } from '../../../core/src/device.js';
 import { advises } from '../../../core/src/labels.js';
 import { hull2 } from '../../../core/src/part-shapes.js';
 import { reachKind } from '../../../core/src/connector-depth.js';
@@ -208,18 +208,19 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   // A port closed on request (set_port remove) is reported as closed, not as a fault.
   const edges = edgeConnectors(pcb), sealed = sealedConnectors(pcb).filter((s) => !edges.some((e) => e.comp.name === s.name)).map((s) => (staysInside(pcb, comps.find((c) => c.name === s.name)) ? { ...s, why: 'kept inside' } : s)), missed = sealed.filter((s) => !s.why), chosen = sealed.filter((s) => s.why);
   if (edges.length || sealed.length) {
-    const shut = [], asked = [], unm = [];
+    const shut = [], asked = [], unm = [], hidden = [];
     const far = (() => { const bs = [shell, cap].filter(Boolean).map((s) => k.bounds(s)); return bs.length ? { min: [0, 1, 2].map((q) => Math.min(...bs.map((b) => b.min[q])) - 1), max: [0, 1, 2].map((q) => Math.max(...bs.map((b) => b.max[q])) + 1) } : null; })();
     for (const { comp, dir } of edges) {
       if ((portOverride(pcb, comp.name) || {}).remove) { asked.push(comp.name); continue; }
+      const front = comp.stick && !comp.mouth && inTheWay(pcb, comp, dir); if (front) { hidden.push(`${comp.name} ${dir} behind ${front.name}`); continue; } // a hole in the wall that another part stands in front of
       const [x0, x1, y0, y1, z0, z1] = comp.box, s = 0.2, a = 'xyz'.indexOf(dir[1]), hi = dir[0] === '+';
       const tip = comp.box[2 * a + (hi ? 1 : 0)], end = far ? (hi ? Math.max(far.max[a], tip + 12) : Math.min(far.min[a], tip - 12)) : tip + (hi ? 12 : -12);
       const b = [x0 + s, x1 - s, y0 + s, y1 - s, z0 + s, z1 - s]; b[2 * a] = Math.min(tip, end); b[2 * a + 1] = Math.max(tip, end);
       try { const v = hit(k.box(...b)); if (v > OVERLAP_TOL) shut.push(`${comp.name} (${dir}, ${r2(v)} mm³ of body between its tip and the outside)`); } catch (e) { unm.push(`${comp.name} (${unmeasured(e)})`); }
     }
-    const open = edges.length - shut.length - asked.length - unm.length;
-    chk('every part that sticks out has an opening through the wall', shut.length === 0 && unm.length === 0 && !missed.length,
-      shut.length || unm.length || missed.length ? [shut.length ? `closed: ${shut.join('; ')}` : '', missed.length ? `no opening: ${missed.map((s) => `${s.name} at the board's edge ${s.side}`).join(', ')}` : '', unm.length ? unm.join('; ') : ''].filter(Boolean).join('; ') : `${open} of ${edges.length} open${asked.length ? `; closed on request: ${asked.join(', ')}` : ''}${edges.length ? ` (${edges.map((e) => `${e.comp.name} ${e.dir}`).join(', ')})` : ''}${chosen.length ? `; no opening, as it was marked Inside: ${chosen.map((s) => s.name).join(', ')}` : ''}`);
+    const open = edges.length - shut.length - asked.length - unm.length - hidden.length;
+    chk('every part that sticks out has an opening through the wall', shut.length === 0 && unm.length === 0 && !missed.length && !hidden.length,
+      shut.length || unm.length || missed.length || hidden.length ? [hidden.length ? `behind another part: ${hidden.join(', ')}` : '', shut.length ? `closed: ${shut.join('; ')}` : '', missed.length ? `no opening: ${missed.map((s) => `${s.name} at the board's edge ${s.side}`).join(', ')}` : '', unm.length ? unm.join('; ') : ''].filter(Boolean).join('; ') : `${open} of ${edges.length} open${asked.length ? `; closed on request: ${asked.join(', ')}` : ''}${edges.length ? ` (${edges.map((e) => `${e.comp.name} ${e.dir}`).join(', ')})` : ''}${chosen.length ? `; no opening, as it was marked Inside: ${chosen.map((s) => s.name).join(', ')}` : ''}`);
     // nor is it when the connector sits at the end of a tunnel: how far in each one is, against what reaches it (connector-depth.js). Measured on the body.
     const plugged = opts.reach && far ? edges.filter((e) => e.comp.box && reachKind(e.comp) && !(portOverride(pcb, e.comp.name) || {}).remove) : [];
     if (plugged.length) {

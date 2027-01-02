@@ -16,7 +16,7 @@ import { sentenceNumbers } from '../../packages/core/src/numbers.js';
 import { plainWords } from './plain-words.js'; // limits, sizes and spoken numbers in one form
 import { splitRequests, asksAt, flat, N, inMm, dimsIn, sizesIn, changeIn, applyChange, amountIn, maskNames, quotesIn, labelWords } from './read-words.js';
 import { unreadWords, readSentence, asksToKeep } from './direct-words.js';
-import { applyOps } from '../../packages/core/src/model.js';
+import { applyOps, WIZARD_DEFAULTS } from '../../packages/core/src/model.js';
 import { depthText } from '../../packages/core/src/connector-depth.js';
 import { coveredText, beforeCuts } from '../../packages/core/src/vents.js';
 import { FACE_AXES, textExtent, cleanText } from '../../packages/core/src/stroke-font.js';
@@ -33,7 +33,8 @@ import { topBody } from '../../packages/core/src/meaning-types.js';
 import { openingsOf, nearestOpening, nearestOpenings, sizeNote, boxSize } from './focus-open.js';
 import { PORT_PAD_MAX, PORT_SHIFT_MAX, PART_CLEARANCE_MAX, portOverride, portPads, portWide } from '../../packages/core/src/part-overrides.js';
 
-import { askedHow, inPickedUnit, sayInUnit, unitOfProject } from './wish-words.js';
+import { askedHow, buttonFor, inPickedUnit, sayInUnit, unitOfProject } from './wish-words.js';
+const WHOLE_ASK = /^(?:please )?(?:(?:rotate|turn|flip|spin|tilt|mirror) (?:it|the (?:case|box|lid|model|design|whole thing))(?: (?:over|round|around|upside down))?|make (?:it|the (?:case|box|whole thing)) (?:a (?:bit|little) |much )?(?:bigger|larger|smaller))[.! ]*$/;
 const AXI = { x: 0, y: 1, z: 2 };
 const r2 = (v) => Math.round(v * 100) / 100;
 const S2 = (v) => String(r2(v));
@@ -347,6 +348,27 @@ function fitOnFace(bb, pt, face, long, row, { margin = 4, slide = 4, minLong = 6
   return { c, L, W, moved, li, ri };
 }
 const tooClose = (what, label) => nothing(`there is no room for ${what} there. ${label} is too close to the edge; pick a spot further in.`);
+/** The flat of a body in the plane of a face through a point: [min, max] on each axis, or null. A rounded edge ends it before the body ends. */
+function flatOf(body, pt, a) {
+  const m = body && body.mesh; if (!m || !m.pos || !m.idx) return null; const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], on = (v) => Math.abs(m.pos[v * 3 + a] - pt[a]) < 0.02;
+  for (let t = 0; t < m.idx.length; t += 3) { const v = [m.idx[t], m.idx[t + 1], m.idx[t + 2]]; if (v.every(on)) for (const q of v) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], m.pos[q * 3 + k]); hi[k] = Math.max(hi[k], m.pos[q * 3 + k]); } }
+  return lo[0] < hi[0] || lo[1] < hi[1] ? { lo, hi } : null;
+}
+/**
+ * Room for a cut of `size` { w, h } mm (cutBox) round a point of a face, EDGE mm of plastic left to every side of the body and clear of a rounded edge where the face is long enough:
+ * { c: where it goes, moved: how far it was nudged in } or { no: why not }. A cut over the edge opens the rim, and one as large as the face saws the body in two.
+ */
+const EDGE = 1.2;
+function roomForCut(body, pt, face, size, what, where) {
+  const bb = body.bbox, a = AXI[face[1]], c = [...pt], k = [(a + 1) % 3, (a + 2) % 3], full = k.map((i) => bb.max[i] - bb.min[i]), most = full.map((v) => r2(v - 2 * EDGE)), need = [size.w, size.h], said = (l) => (a === 2 ? l : [l[1], l[0]]).map(S2).join(' by '); let moved = 0;
+  if (need.some((v, i) => v > most[i] + 1e-6)) return { no: Math.min(...most) < 1 ? `there is no room for ${what} on the ${where}.` : `${what} does not fit on the ${where}, which is ${said(full)} mm. The largest that leaves an edge is ${said(most)} mm.` };
+  const flat = flatOf(body, pt, a);
+  k.forEach((i, j) => {
+    let lo = bb.min[i] + EDGE, hi = bb.max[i] - EDGE; if (flat && flat.hi[i] - flat.lo[i] >= need[j]) { lo = Math.max(lo, flat.lo[i]); hi = Math.min(hi, flat.hi[i]); if (hi - lo < need[j]) { lo = bb.min[i] + EDGE; hi = bb.max[i] - EDGE; } }
+    c[i] = Math.min(hi - need[j] / 2, Math.max(lo + need[j] / 2, pt[i])); moved = Math.max(moved, Math.abs(c[i] - pt[i]));
+  });
+  return moved > 4 ? { no: `${what} would run over the edge of the ${where}. Tap ${S2(Math.ceil(moved * 2) / 2)} mm further in, or ask for a smaller one.` } : { c, moved };
+}
 const dedupe = (project, f, r) => (r.ops && r.ops.length === 1 && r.ops[0].op === 'add_feature' ? { ...onceHere(project, f, r.ops[0].feature, r.say, r.ops[0].index), ...(r.warn ? { warn: r.warn } : {}) } : r);
 const nearWhere = (moved) => (moved > 0.05 ? 'near' : 'on');
 
@@ -631,7 +653,11 @@ function capUnder(project, f, row = false) {
   const [x, y, z] = f.point, w = C.wall, cap = C.bodyOf('+x', f.point);
   return cap && cap !== f.body && (row || [[-w, -w], [-w, w], [w, -w], [w, w]].every(([a, b]) => C.holds('+x', [x, y + a, z + b]))) ? cap : null;
 }
+const PORTS = '(usb[- ]?c|usb[- ]?a|(?:micro|mini)[- ]?usb|usb|hdmi|button|switch|led|jack|power|ethernet|cable|plug|connector|antenna|speaker|camera|display|screen)(?:\\s+(?:port|connector|socket|plug|jack|cable))?', PORT_HOLE = new RegExp(`\\b(?:an?|the|one)\\s+${PORTS}\\s+(?:hole|opening|cut-?out)\\b|\\b(?:an?|the|one)\\s+(?:hole|opening|cut-?out)\\s+for\\s+(?:an?|the|my)\\s+${PORTS}\\b`);
 function planPointOwn(t0, f, project, ctx, raw) {
+  const port = PORT_HOLE.exec(t0), what = port && !/\d\s*(?:mm|x|by)|\bm\d\b/.test(t0.replace(port[0], ' ')) && !/\b(?:make|bigger|smaller|wider|this|that)\b/.test(t0) ? (port[1] || port[2]).replace(/[- ]+/g, ' ') : '';
+  if (what && /^usb c$/.test(what)) { const [u] = WIZARD_DEFAULTS.ports, r = planPointOwn(t0.replace(port[0], `a ${u.w} by ${u.h} mm hole`), f, project, ctx, raw); return r.ops && r.ops.length ? { ...r, say: `${r.say} That is the size for a USB-C plug to reach the socket.` } : r; }
+  if (what) return nothing(`how large should the ${/usb|hdmi|led/.test(what) ? what.replace(/usb|hdmi|led/g, (w) => w.toUpperCase()) : what} ${/opening/.test(t0) ? 'opening' : 'hole'} be? Say the size, like "add a 12 mm hole here" or "cut a 14 by 7 mm hole here".`);
   const t = /\b(?:label|text|recess|sticker|blank)\b/.test(t0) ? t0 : t0.replace(/\b(?:slit|channel|groove|notch)\b/g, 'slot').replace(/\bpocket\b/g, 'hole'), pocket = t !== t0 && /\bpocket\b/.test(t0); // other words for a slot, and for a hole that stops
   const label = plainLabel(project, f), body = f.body, face = f.face, near = removable(project, f), side = faceWord(face, project);
   if (TAKE.test(t)) return removeAt(t, f, project, near, label);
@@ -684,16 +710,18 @@ function planPointOwn(t0, f, project, ctx, raw) {
       spec.length = S2(Math.max(L, w)); spec.width = S2(Math.min(L, w)); spec.name = 'Slot'; wide = Math.max(L, w); row = Math.min(L, w); what = `${spec.length} by ${spec.width} mm slot`;
     }
     const deep = d.deep, blind = deep != null && (wall == null || deep < wall), cutAt = (p) => underSpot(project, ctx, body, p, face, cutBox(kind, spec, AXI[face[1]])), reach = (p) => (cutAt(p) || { through: null }).through;
-    let go = reach(f.point); Object.assign(spec, { dir: flip(face), pos: at(0.2) });
-    let many = '';
+    const box = cutBox(kind, kind === 'hole' ? { d: Math.max(+spec.d, +spec.cskD || 0, +spec.cboreD || 0) } : spec, ai), rowAt = n > 1 ? AXI[TANGENTS[face[1]][kind === 'hole' ? 0 : 1]] : -1; if (rowAt === (ai + 1) % 3) box.w = 0; else if (rowAt >= 0) box.h = 0; // a row has a room check of its own along its length
+    const own = ctx.bodies && ctx.bodies.find((b) => b.name === body), fit = own && own.bbox ? roomForCut(own, f.point, face, box, an(what.replace(/ \(.*\)$/, '')), `${side} of ${body}`) : { c: f.point, moved: 0 }; if (fit.no) return nothing(fit.no);
+    const spot = fit.c; let go = reach(spot); Object.assign(spec, { dir: flip(face), pos: at(0.2, spot) });
+    let many = '', nudged = fit.moved > 0.05 ? ` Nudged ${S2(fit.moved)} mm inward, clear of the edge.` : '';
     if (n > 1) {
-      const pitch = q.apart ?? r2(Math.max(row, kind === 'hole' ? wide : row) * 2.5), [longA, rowA] = TANGENTS[face[1]], along = kind === 'hole' ? AXI[longA] : AXI[rowA], span = pitch * (n - 1), c = [...f.point], half = span / 2 + row / 2 + 1.5;
+      const pitch = q.apart ?? r2(Math.max(row, kind === 'hole' ? wide : row) * 2.5), [longA, rowA] = TANGENTS[face[1]], along = kind === 'hole' ? AXI[longA] : AXI[rowA], span = pitch * (n - 1), c = [...spot], half = span / 2 + row / 2 + 1.5;
       if (bb) { const lo = bb.min[along] + half, hi = bb.max[along] - half; if (lo > hi) return tooClose(`${n} holes ${S2(pitch)} mm apart`, label); c[along] = Math.min(hi, Math.max(lo, c[along])); if (Math.abs(c[along] - f.point[along]) > 6) return tooClose(`${n} holes ${S2(pitch)} mm apart`, label); }
       c[along] -= span / 2; for (let i = 0; go != null && i < n; i++) { const p = [...c]; p[along] += pitch * i; const g = reach(p); if (g != null) go = Math.max(go, g); } const pd = [0, 0, 0]; pd[along] = pitch; Object.assign(spec, { pos: at(0.2, c), pat: 'linear', patN: String(n), patD: pd.map(S2) }); many = `${n} of them in a row, ${S2(pitch)} mm apart. `;
     }
     spec.depth = S2(deep != null ? deep + 0.2 : go == null ? 0 : go + 0.8); // 0: right through everything, when how thick it is cannot be read
     const block = wall != null && wall > 6, there = wall == null ? (blind ? '' : `How thick ${body} is there could not be measured, so it goes through everything behind that spot.`) : block ? `${body} is ${S2(wall)} mm thick there.` : `The wall there is ${S2(wall)} mm.`;
-    return withSpare(plan([{ op: 'add_feature', feature: spec }], `${kind === 'hole' ? `Added ${an(what)} ${blind ? `${S2(deep)} mm deep into` : 'through'} the ${side}${block || wall == null ? '' : ' wall'} of ${body}.` : `Added ${HKIND[kind]} on the ${side} of ${body}, ${what.replace(/ mm .*$/, '')} mm${blind ? `, ${S2(deep)} mm deep` : ', right through'}.`} ${many}${there}`.trim()), spare(q.left, usedOf(d, keys), q.apart != null ? /^apart$/ : null));
+    return withSpare(plan([{ op: 'add_feature', feature: spec }], `${kind === 'hole' ? `Added ${an(what)} ${blind ? `${S2(deep)} mm deep into` : 'through'} the ${side}${block || wall == null ? '' : ' wall'} of ${body}.` : `Added ${HKIND[kind]} on the ${side} of ${body}, ${what.replace(/ mm .*$/, '')} mm${blind ? `, ${S2(deep)} mm deep` : ', right through'}.`} ${many}${there}${nudged}`.trim()), spare(q.left, usedOf(d, keys), q.apart != null ? /^apart$/ : null));
   }
   if (bossy) {
     const dia = d.dia ?? d.wide ?? d.any ?? 6, h = d.tall ?? d.long ?? 4, pilot = q.pilot ?? (/\b(?:no hole|solid|without a hole)\b/.test(t) ? 0 : q.screw ? r2(q.screw * 0.83) : 2.5);
@@ -826,6 +854,7 @@ function planOne(text, focus, project, ctx = {}) {
   const t = inMm(String(text || '').toLowerCase()).replace(/[’']/g, '').replace(/\s+/g, ' ').trim();
   if (!focus || !t) return { handled: false };
   if (isUndoText(t)) return { handled: true, ops: [], say: '', undo: true };
+  if (!ctx.nested && buttonFor(text)) return { handled: false }; // done with a button, whatever is pointed at
   if (!aboutFocus(t, focus)) {
     if (localPlan(t, project, ctx.nested ? { nested: true } : { bodies: ctx.bodies }).understood) return { handled: false };
   }
@@ -858,6 +887,7 @@ function planOne(text, focus, project, ctx = {}) {
         return { handled: false };
       }
     } else r = help(project, focus, ctx, label);
+    if (r.help && !ctx.nested && focus.kind !== 'part' && WHOLE_ASK.test(t)) return { handled: false }; // nothing at the spot is turned or made bigger: it is said of the whole design
     // a colour, a material or a whole size said while something is pointed at is about the design, and the whole-design reader has it
     if (r.help && focus.kind === 'point' && !/\b(?:here|there|(?:this|that) (?:spot|point|place|face|side|wall|edge|corner))\b/.test(t)) { const g = localPlan(t, project, ctx.nested ? { nested: true } : { bodies: ctx.bodies }); if (g.ops.length && g.ops.every((o) => /^(?:set_body_color|set_body_material|set_enclosure_stations|set_param|update_feature|set_ambient|set_use)$/.test(o.op))) return { handled: false }; }
     const beside = focus.kind !== 'point' && r.ops && r.ops.some((o) => o.op === 'move_part' || o.shift) && /\b(?:left|right|above|below|behind|in front|front|back|up|down) of (?!(?:this|here|it|the (?:case|board))\b)(?:the |my )?([\w-]+)/.exec(text || t);

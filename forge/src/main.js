@@ -361,6 +361,7 @@ function renderTop() {
   const ask = $('#ask');
   if (ask) {
     ask.dataset.base = S.start ? START_COPY.placeholder : asm && !enc ? 'Design around this board…' : asm && enc ? 'Tap a part, or refine…' : 'Tap a part, then say what…';
+    ask.dataset.brief = !S.start && asm ? (enc ? 'Say a change…' : 'Design a case…') : ''; // for a line too short for the whole hint (src/ux.js)
     if (askFocus) askFocus.render(); else ask.placeholder = ask.dataset.base;
   }
   if (ux) ux.refresh();
@@ -1171,14 +1172,14 @@ async function openIdf(data) {
 function openWizard() {
   const d = $('#wizard'), body = $('#wbody'); body.textContent = '';
   body.append(h('p', { class: 'wlead' }, `A plain box and lid, sizes in ${getUnits().len}. It is not designed around a board file.`));
-  let w = { ...WIZARD_DEFAULTS, ports: WIZARD_DEFAULTS.ports.map((p) => ({ ...p })) }, inset = w.holeInset;
-  const labels = { wall: 'Wall', floor: 'Floor', lidT: 'Lid', cornerR: 'Corner radius', pcbL: 'Board length', pcbW: 'Board width', pcbT: 'Board thickness', clr: 'Room round the board', standoffH: 'Standoff height', standoffD: 'Standoff Ø', screwD: 'Screw pilot Ø', holeInset: 'Mount hole inset', lipH: 'Lid lip', lipTol: 'Lip tolerance' };
+  let w = { ...WIZARD_DEFAULTS, board: 'follows', ports: WIZARD_DEFAULTS.ports.map((p) => ({ ...p })) }, inset = w.holeInset;
+  const labels = { wall: 'Wall', floor: 'Floor', lidT: 'Lid', cornerR: 'Corner radius', pcbL: 'Board length', pcbW: 'Board width', pcbT: 'Board thickness', clr: 'Room round the board', standoffH: 'Standoff height', standoffD: 'Standoff Ø', screwD: 'Screw pilot Ø', holeInset: 'Mount hole inset', lipH: 'Lid lip', lipW: 'Lip width', lipTol: 'Lip tolerance' };
   const shown = (mm) => (Number.isFinite(mm) ? showMm(mm) : ''), typed = (t) => readMm(t); // the unit picked in the status bar; the project itself is in mm
   const field = (label, mm, put) => { const box = h('input', { ...lengthBox(), value: shown(mm), oninput: (e) => { put(typed(e.target.value)); follow(e.target); judge(); } }); return [box, h('label', {}, h('span', {}, label), box)]; };
   // the outside comes first; the board, the walls and the lid fold away, and each side follows the other as it is typed (packages/core/src/box-lid.js)
   const outer = h('div', { class: 'wgrid', id: 'wouter' }), grid = h('div', { class: 'wgrid' }), outs = {}, ins = {}, result = h('p', { class: 'wlead', id: 'wresult' });
-  for (const [k, l] of [['length', 'Length'], ['width', 'Width'], ['height', 'Height']]) { const [box, row] = field(l, outsideOf(w)[k], (v) => { w = fromOutside(w, k, v, inset); }); outs[k] = box; outer.append(row); }
-  for (const k of Object.keys(labels)) { const [box, row] = field(labels[k], w[k], (v) => { w[k] = v; if (k === 'holeInset') inset = v; }); ins[k] = box; grid.append(row); }
+  for (const [k, l] of [['length', 'Length'], ['width', 'Width'], ['height', 'Height']]) { const [box, row] = field(l, outsideOf(w)[k], (v) => { w = { ...fromOutside(w, k, v, inset), ...(k === 'height' ? {} : { board: 'follows' }) }; }); outs[k] = box; outer.append(row); }
+  for (const k of Object.keys(labels)) { const [box, row] = field(labels[k], w[k], (v) => { w[k] = v; if (k === 'holeInset') inset = v; if (/^pcb[LW]$/.test(k)) w.board = 'given'; }); ins[k] = box; grid.append(row); } // a board whose size was typed stays; the one that only fills the box follows it later
   const follow = (at) => { const o = outsideOf(w); for (const k of Object.keys(outs)) if (outs[k] !== at) outs[k].value = shown(o[k]); for (const k of Object.keys(ins)) if (ins[k] !== at) ins[k].value = shown(w[k]); };
   const portBox = h('div', { class: 'ports' }), why = h('div', { id: 'wwhy', role: 'status' });
   // sizes that cannot make a box that closes are refused here, with the reason and the size that would do (packages/core/src/box-lid.js)
@@ -1514,7 +1515,7 @@ async function designGuard({ before, lead = '' } = {}) {
     const FLUSH_ROW = /^(?:Sticks-out tips flush or proud|connectors close enough to the outside to plug in)$/, gate = (x) => ({ ...x, passed: x.checks.every((c) => c.pass || advises(c) || FLUSH_ROW.test(c.label || c.check || '')) });
     const caseNow = () => JSON.stringify(S.project.features.find((f) => f.type === 'enclosure') || null); let mine = caseNow(), left = false; // an undo or another case made while this one was being checked: nothing is stepped down on top of it
     const check = async () => { if (left) return { passed: true, checks: [] }; await rebuildDone(); R = S.result; return R && typeof R.check === 'function' ? gate(await R.check({})) : { passed: true, checks: [] }; };
-    const read = () => { const st = compactState(S.project); return { level: st ? st.level : 0, style: st ? st.style : '' }; };
+    const read = () => { const st = compactState(S.project); return { level: st ? st.step : 0, style: st ? st.style : '' }; };
     const redesign = async (o) => { const enc = S.project.features.find((f) => f.type === 'enclosure'); if (caseNow() !== mine) { left = true; return; } if (!enc || !asm) return; const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, ...o }], { actor: 'user' }); S.project = r.project; mine = caseNow(); scheduleRebuild(); renderTop(); };
     const asked = S.project, restore = async () => { if (left || caseNow() !== mine) return false; S.project = keepUnits(asked); mine = caseNow(); scheduleRebuild(); renderTop(); await rebuildDone(); R = S.result; return true; }; // no rung passed: the case that was asked for stands, with its own look
     const out = await settle({ check, read, redesign, restore }); if (left) return true;
@@ -1533,9 +1534,9 @@ async function designGuard({ before, lead = '' } = {}) {
       if (ws && asm && replyCard) { // one-tap levers on the reply: tighter, smooth, roomier (each is a design_enclosure op: undoable, checked again)
         const org = st.style === 'organic';
         const go = (ops, say2) => () => runLocalPlan({ ops, run: null, understood: true, say: say2 }, { before: S.lastCm3 });
-        replyCard.addChip('Roomier', st.level > 0 ? 'One step looser' : '3 mm around the parts', go(st.level > 0 ? [{ op: 'design_enclosure', asset: asm, step: -1 }] : [{ op: 'design_enclosure', asset: asm, clearance: 3 }], st.level > 0 ? 'Roomier: one step looser.' : 'Roomier: 3 mm around the parts.'), { 'data-act': 'roomier' }, rid, true);
+        replyCard.addChip('Roomier', st.step > 0 ? 'One step looser' : '3 mm around the parts', go(st.step > 0 ? [{ op: 'design_enclosure', asset: asm, step: -1 }] : [{ op: 'design_enclosure', asset: asm, clearance: 3 }], st.step > 0 ? 'Roomier: one step looser.' : 'Roomier: 3 mm around the parts.'), { 'data-act': 'roomier' }, rid, true);
         replyCard.addChip(org ? 'Boxy' : 'Organic', org ? 'A straight body again' : 'A smooth body that follows the parts', go([{ op: 'design_enclosure', asset: asm, style: org ? 'monolith' : 'organic' }], org ? 'A straight body.' : 'An organic body: smooth outside, following the parts.'), { 'data-act': 'organic' }, rid, true);
-        replyCard.addChip('Slimmer', 'One step tighter: 1.2 mm walls, 0.2 mm around the parts, margins from the parts', go([{ op: 'design_enclosure', asset: asm, step: 1 }], 'Slimmer: one step tighter.'), { 'data-act': 'slimmer' }, rid, true);
+        if (!st.two || st.step < st.top || st.sized) replyCard.addChip('Slimmer', st.two ? 'A tighter fit: 0.2 mm around the parts' : 'One step tighter: 1.2 mm walls, 0.2 mm around the parts, margins from the parts', go([{ op: 'design_enclosure', asset: asm, step: 1 }], 'Slimmer: one step tighter.'), { 'data-act': 'slimmer' }, rid, true);
         // Sticks-out tips an Inside part keeps below the surface (round 19 Q9): one tap sets the parts that hold the face out to Sticks out and designs again
         if (canFlush(S.project)) { const by = [...new Set(recessedTips(S.project).map((c) => c.recessBy).filter(Boolean))].join(', '); const who = by || 'the parts that hold the face out'; replyCard.addChip('Make them flush', `Set ${who} to Sticks out and design again. The tips come to the surface; each opening faces the side of its tips.`, () => makeFlush(), { 'data-act': 'flush' }, rid, true); }
       }
@@ -1566,7 +1567,7 @@ function startPick() { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#
 // Sending a request, by the box or by a chip: src/ask.js.
 const asker = createAsk({ S, $, h, UNDO, commit, keepUnits, undo, rebuildDone, designGuard, openAnalysis, nextStrip, startPick, usedBodies, modelAsAssembly, agentTools, containmentVerdict, showSheet, pageOf, setIcon, setTip, selFeature, realRefs, axisOf, addNote, blip,
   say: (...a) => say(...a), card: () => replyCard, focus: () => askFocus, sync: () => { chromeEnv.syncPrompt && chromeEnv.syncPrompt(); }, noModel: () => noModel(S.cfg), forget: () => forget(S, askFocus), buildNow: (P) => build(P, wasm),
-  ways: { pizero: () => loadExample(), upload: () => chromeEnv.pickFile('start'), box: () => openWizard(), draw: () => setTimeout(() => tools.openMenu('draw'), 0), export: () => setTimeout(() => $('#exp').click(), 0), check: () => showSheet('check') } }); // later: the press that asks for a menu would close it
+  ways: { pizero: () => loadExample(), upload: () => chromeEnv.pickFile('start'), box: () => openWizard(), newpi: async () => { await newProject(); if (isEmptyProject(S.project)) asker.send('design a pi zero enclosure'); }, draw: () => setTimeout(() => tools.openMenu('draw'), 0), export: () => setTimeout(() => $('#exp').click(), 0), check: () => showSheet('check') } }); // later: the press that asks for a menu would close it
 const { runLocalPlan, rulesTurn } = asker, sendPrompt = (text = null) => asker.send(text);
 
 function setTheme(t) { S.theme = t; document.body.classList.toggle('light', t === 'light'); view.setTheme(t); statusBarFor(t); store.set('theme', t); if (panes) setTimeout(() => panes.theme(), 0); }

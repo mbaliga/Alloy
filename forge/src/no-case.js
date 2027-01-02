@@ -41,7 +41,7 @@ export function planNoCase(text, P, sizes = null) {
   const made = [...madeBodies(P)]; if (!made.length || quotesIn(text).length || /\b(?:sketch\w*|draw|extrude\w*|revolve\w*|lathe|loft\w*|sweep|subtract|combine|union|merge|intersect|array|align|stack|mirror|hollow|fillet|chamfer|bevel)\b/i.test(text)) return null; // the modelling tools read their own words
   const t = String(text).trim().replace(/[.!?]+$/, ''), box = isBoxLid(P), one = plainBox(P, ''), name = made.length === 1 ? made[0] : box ? 'the box' : made.slice(-1)[0], say = (why, point = false) => ({ ops: [], run: null, say: why, understood: true, refused: true, ...(point ? { point: true } : {}) });
   const imported = P.features.find((f) => f.type === 'import' && f.op !== 'ref' && !f.suppressed), tool = (what, how) => say(`${what}, select it and choose ${how} in the Modify menu.`);
-  if (namesStarter(t)) return say('The Pi Zero 2 W board is built in, and this design has no board. Choose New project, then say "design a pi zero enclosure".');
+  if (namesStarter(t)) return { ...say('This design has no board. The Pi Zero 2 W is built in, and it starts a project of its own.'), choices: [{ act: 'newpi', label: 'New project with the Pi Zero' }] };
   // taking away: "delete it" means the one body there is
   if (REMOVE.test(t)) return /^\S+(?: rid of| away| out| off)?\s+(?:it|this|that|everything|the (?:whole thing|model|body|object|part))$/.test(t) ? made.length === 1 ? { rewrite: `delete ${made[0]}` } : say(`Delete which one? Say "delete the ${made[made.length - 1]}". For an empty design, use New project.`) : null;
   // a feature of a face goes where a person points
@@ -49,6 +49,7 @@ export function planNoCase(text, P, sizes = null) {
   const hit = !there && (verb || /^(?:an?|some|\d+|round|square)\s/.test(t) || PLACED.some(([re]) => new RegExp(`^(?:${re.source})`).test(what))) && !/\b(?:usb|hdmi)\b/.test(box ? t : '') ? placedIn(t) : null;
   if (hit) {
     const clause = t.slice(...hit.at).trim().replace(/\s+(?:in|from|out of)\s+(?!(?:the|an?|its?|this|each|every|all|both|top|bottom|front|back|rear|left|right|side|sides|lid|base|cap|box|case|cover|corners?|middle|cent(?:er|re))\b)[a-z][\w ]*$/, ''), only = (r) => (clause === t ? r : { ...r, clause }), { noun, d } = hit;
+    if (box && moving(t.slice(...hit.at).trim()) && /^(?:standoff|post|pillar|boss)$/.test(noun)) return only(say('The posts of the box have their sizes under Params: Standoff height and Standoff diameter.'));
     if (moving(t.slice(...hit.at).trim()) && !/\bmake\s+(?:an?|some)\b/.test(t)) return only(say(`Tap the ${noun} first, then say "${/\b(?:bigger|smaller|wider|narrower|larger|longer|shorter|deeper)\b/.exec(t) ? `make this ${noun} ${/\b(?:bigger|smaller|wider|narrower|larger|longer|shorter|deeper)\b/.exec(t)[0]}` : `make this ${noun} ${S(d.any ?? d.wide ?? d.dia ?? d.deep ?? 5)} mm${d.any == null && d.wide == null && d.dia == null && d.deep != null ? ' deep' : ''}`}".`, true));
     return only(say(`${hit.called || an(noun, true)} ${hit.called ? 'go' : 'goes'} where you point: tap ${/^(?:foot|peg)$/.test(noun) ? 'the underside' : 'the face'}, then say "${hit.say}"${noun === 'foot' ? ' for each one' : ''}.`, true));
   }

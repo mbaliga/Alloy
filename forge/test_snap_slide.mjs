@@ -60,8 +60,8 @@ test('rules: the reply says what was built: the snaps with their strain at assem
   assert.match(l, /open box with a sliding lid/);
   assert.match(l, /The front wall stops the lid, and a detent bump on the rear wall holds it shut/);
   assert.match(l, /Prints without support/);
-  assert.match(localPlan('compact case with a sliding lid', P).say, /A sliding lid is built at the normal size: its rails need 2 mm walls/);
-  assert.match(localPlan('compact snap-fit case', P).say, /A snap-fit is built at the normal size/);
+  assert.match(localPlan('compact case with a sliding lid', P).say, /A sliding lid takes the tighter fit only: its rails need 2 mm walls/);
+  assert.match(localPlan('compact snap-fit case', P).say, /A snap-fit takes the tighter fit only/);
 });
 
 // ── the field, the op and the material data

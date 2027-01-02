@@ -13,6 +13,8 @@ const LEAD = /^(?:so |well |ok |now )*(?:i|we)(?:'ve| have)? (?:just |already )?
 const OPENING = /\b(?:openings?|ports?|cut-?outs?|holes?|slots?|windows?|connectors?|sockets?|usb|hdmi|sd)\b/;
 const SIZE = { long: 'shorter', short: 'longer', wide: 'narrower', narrow: 'wider', high: 'lower', tall: 'lower', deep: 'lower', low: 'taller' };
 
+/** What to do about the heat, said the same way however it is asked; '' where there is nothing to cool. */
+const cooler = (P) => (compactState(P) ? 'For more air, say "more vents" or "bigger vents". To see how hot it gets, say "run the heat analysis".' : isBoxLid(P) ? 'For more air, tap the lid and say "add vents here". To see how hot it gets, say "run the heat analysis".' : '');
 /** What the words about one thing ask for: a sentence the readers know, { say } when words cannot do it, or null when it is not about the design. */
 function wishFor(who, adj, mm, P) {
   const s = String(who || '').replace(/^\s*(?:i|we) (?:think|feel|believe|guess|find|fear)(?: that)?\b|^\s*(?:it seems|looks like)(?: that)?\b/, ' ').replace(/[^\w\s'-]/g, ' ').replace(/\s+/g, ' ').trim(), e = !!compactState(P), box = isBoxLid(P), tight = /^(?:tight|small|cramped|snug|compact|tiny|slim)$/.test(adj), loose = adj === 'loose', big = /^(?:big|large|bulky|huge|roomy|spacious|wobbly)$/.test(adj);
@@ -24,7 +26,7 @@ function wishFor(who, adj, mm, P) {
   if (!WHOLE.test(s)) return OTHER[adj] && !/\b(?:vents?|corners?|edges?|walls?)\b/.test(s) ? { say: `What should change about "${s.replace(/^(?:the|my|this|that|its) /, '')}"? Say it as a wish, like "more room inside" or "2 mm wider".` } : null; // never the word alone: "the snaps are too tight" asks for no tighter case
   if (mm && SIZE[adj]) return `${mm} mm ${SIZE[adj]}`;
   if (tight || loose || big) return e ? tight ? 'more room inside' : loose ? 'less room inside' : 'smaller' : { say: `How much ${tight ? 'bigger' : 'smaller'}? Say a size, like "${tight ? '5 mm wider' : '5 mm narrower'}" or "make it 80 x 50 x 30 mm".` };
-  if (/^(?:hot|warm)$/.test(adj) && e) return { say: 'For more air, say "more vents" or "bigger vents". To see how hot it gets, say "run the heat analysis".' };
+  if (/^(?:hot|warm)$/.test(adj) && cooler(P)) return { say: cooler(P) };
   if (SIZE[adj]) return `make it ${SIZE[adj]}`;
   if (!e && !box && /^(?:thin|weak|flimsy|fragile|flexible|thick|heavy)$/.test(adj)) return { say: /^(?:thick|heavy)$/.test(adj) ? 'Do you want it smaller? Say a size, like "5 mm lower". To make it hollow, select it and choose Hollow in the Modify menu.' : 'Do you want it thicker? Say a size, like "2 mm higher" or "make it 80 x 50 x 30 mm".' };
   if (/^(?:thin|weak|flimsy|fragile|flexible)$/.test(adj)) return 'thicker walls';
@@ -36,6 +38,7 @@ function wishFor(who, adj, mm, P) {
  * for nothing.
  */
 export function readWish(text, P) {
+  if (P && new RegExp(`^\\s*(?:please\\s+)?(?:(?:make|keep|get) (?:it|this|the (?:${CASE.slice(3, -1)}|inside|board)) (?:stay )?(?:a (?:bit|little) |much )?(?:cooler|colder|less hot)|cool (?:it|this|the (?:${CASE.slice(3, -1)}|board))(?: down)?|less heat)\\s*[.!]*$`, 'i').test(String(text || ''))) { const say = cooler(P); if (say) return { say }; }
   const by = P && /^\s*(?:please\s+)?(?:(?:make|get|i (?:want|need|'d like))\s+(?:it|this|the (?:\w+))\s+)?(?:([\d.]+)\s*mm\s+(bigger|larger|smaller)|(bigger|larger|smaller)\s+by\s+([\d.]+)\s*mm)(?:\s+please)?\s*[.!]*$/i.exec(String(text || '')); // which way is not said
   if (by && WHOLE.test((/\bthe (\w+)\s/i.exec(text) || [, 'it'])[1])) { const n = by[1] || by[4], less = /smaller/i.test(by[0]); return { say: `${n} mm which way? Say "${n} mm ${less ? 'shorter' : 'longer'}", "${n} mm ${less ? 'narrower' : 'wider'}" or "${n} mm ${less ? 'lower' : 'higher'}".` }; }
   const low = String(text || '').toLowerCase().replace(/[’‘]/g, "'"); if (!P || /["“”]/.test(low) || !/\btoo\b|\benough\b|\b(?:tight|cramped|snug|loose|small|tiny|big|large|bulky|huge|flimsy|weak|heavy)\s*[.!]*$|\b(?:tight|cramped|snug|loose|small|tiny|big|large|bulky|huge)\s*(?:,|;|\band\b|\bbut\b)/.test(low) || /^\s*(?:what|why|how|is|are|does|do|did|which|will|can|could|should)\b/.test(low)) return null;

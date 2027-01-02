@@ -239,10 +239,16 @@ export function envelopeBox(pcb) {
 const gapTo = (box, env, dir) => { const a = AXIS[dir[1]], hi = dir[0] === '+'; return hi ? env[2 * a + 1] - box[2 * a + 1] : box[2 * a] - env[2 * a]; };
 /** Parts that count as connector-like when they reach an envelope face: not small, not a body spanning the face. */
 const connectorLike = (c) => { const [x0, x1, y0, y1, z0, z1] = c.box; return (x1 - x0) * (y1 - y0) * (z1 - z0) >= 20 || y1 - y0 >= 1.5; };
+/** The part that stands between a part and the outside on one side, taking half of its cross-section or more: an opening there shows that one, and no finger or light gets past it. */
+export function inTheWay(pcb, c, d) {
+  const a = AXIS[d[1]], hi = d[0] === '+', o = [0, 1, 2].filter((k) => k !== a), lap = (b, k) => Math.max(0, Math.min(b[2 * k + 1], c.box[2 * k + 1]) - Math.max(b[2 * k], c.box[2 * k])), own = o.reduce((v, k) => v * (c.box[2 * k + 1] - c.box[2 * k]), 1);
+  return (pcb.components || []).find((q) => q !== c && q.box && q.role !== 'board' && q.role !== 'keepout' && (hi ? q.box[2 * a] >= c.box[2 * a + 1] - 0.2 : q.box[2 * a + 1] <= c.box[2 * a] + 0.2) && o.reduce((v, k) => v * lap(q.box, k), 1) >= 0.5 * own) || null;
+}
+const AT_EDGE = 1; // mm: a switch or an LED as near as this to the edge of the board is used from that side
 /**
  * The opening direction of each kept part that must be reachable from outside: { name: dir }.
  *   - a part that sticks out (comp.stick) gets one: on the side that was said, a connector at the board's edge (comp.mouth) on that edge, any other on the envelope face it is
- *     nearest to (an automatic role only when within `auto` mm of it);
+ *     nearest to (an automatic role only when within `auto` mm of it, and with nothing in front of it); a switch or an LED on the board away from its edge faces away from the board;
  *   - a part kept inside, clear space and the board never do;
  *   - a part of a block made by hand (no solid behind it, so no role) that is not small and reaches within `edge` mm of a side, with a cross-section under SPAN of it, gets one.
  * `avoid` lists faces an automatic choice may not take (a side that was said is kept).
@@ -258,8 +264,10 @@ export function openingDirs(pcb, { edge = 1.0, auto = 2.0, span = 0.75, avoid = 
     let best = null;
     // the way out of a part that stands on the board is never through the board
     const on = board && [0, 2].every((k) => c.box[2 * k] < board.box[2 * k + 1] - 0.5 && c.box[2 * k + 1] > board.box[2 * k] + 0.5), shut = !on || c.openDir ? '' : c.box[2] >= board.box[3] - 0.2 ? '-y' : c.box[3] <= board.box[2] + 0.2 ? '+y' : '';
+    const own = c.stick && c.stickAuto && !c.openDir, up = shut === '-y' ? '+y' : '-y'; // nobody said where it opens
+    if (own && shut && !avoid.includes(up) && boardSide(c.box, board.box).g > AT_EDGE && !inTheWay(pcb, c, up)) { out[c.name] = up; continue; }
     for (const d of FACES) {
-      if (d === shut) continue;
+      if (d === shut || own && shut && inTheWay(pcb, c, d)) continue;
       const g = gapTo(c.box, env, d), a = AXIS[d[1]];
       if (avoid.includes(d) && !(c.stick && c.openDir)) continue; // a face the caller rules out for an automatic choice (a sliding lid)
       if (c.stick && c.openDir) { if (d === c.openDir) best = { d, g }; } // the side was said (set_part_role face): it opens there
@@ -292,7 +300,8 @@ export function bodyPcb(pcb, dirs, inset = {}, past = new Set()) {
   if (!Object.keys(tips).length) return { pcb, tips, parts };
   const clipped = new Map();
   for (const [d, list] of Object.entries(parts)) {
-    const a = AXIS[d[1]], hi = d[0] === '+', v = hi ? tips[d] - (inset[d] || 0) : tips[d] + (inset[d] || 0);
+    const a = AXIS[d[1]], hi = d[0] === '+', far = pcb.components.filter((c) => Array.isArray(c.box)).map((c) => c.box[2 * a + (hi ? 0 : 1)]);
+    const v = hi ? Math.max(tips[d] - (inset[d] || 0), Math.min(...far)) : Math.min(tips[d] + (inset[d] || 0), Math.max(...far)); // never past the other side of the parts, which would push that wall out
     for (const c of list) { const b = c.box.slice(); if (past.has(d) && (hi ? b[2 * a + 1] <= v : b[2 * a] >= v)) continue; if (hi) { b[2 * a + 1] = v; b[2 * a] = Math.min(b[2 * a], v); } else { b[2 * a] = v; b[2 * a + 1] = Math.max(b[2 * a + 1], v); } clipped.set(c, b); }
   }
   // `through` (the side its opening faces) and `reach` (where its tip really is) let the planners keep the wall around the opening (CR-1 8a:

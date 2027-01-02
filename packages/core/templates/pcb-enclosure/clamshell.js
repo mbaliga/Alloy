@@ -20,6 +20,7 @@ import { partExtra } from '../../src/part-overrides.js';
 /** Fixed rules of the clamshell, in mm. */
 export const CLAM = {
   lipH: 1.5, lipGap: 0.2, // lip height on the base; the gap between the lip and the lid's groove, on every side
+  endZone: 0.4, // a mounting hole holds an end of the case when it lies within this share of the board's length from it
   minWall: 1.6, // the lip and the groove each take half a wall: under 1.6 mm a half is too thin to print
   topSkin: 1.0, // material left over the end of a screw pilot, so the pilot never opens through the top
   tipGap: 0.5, // the pilot runs this far past the screw's tip
@@ -156,7 +157,10 @@ export function clamshellPlan(pcb, enc, st, ref) {
     }
     usable.push(cand);
   }
-  const mode = !cs.noScrews && usable.length >= 2 ? 'holes' : 'clamps'; // cs.noScrews (E4 snap-fit): edge clamps and no screws at all
+  // the board's own holes close the case only when they lie at both ends of it: screws at one end leave the other, where the plugs are pushed in, to the lip alone
+  const len = bb[1] - bb[0], xs = usable.map((b) => b.x), spread = xs.length >= 2 && Math.min(...xs) < bb[0] + CLAM.endZone * len && Math.max(...xs) > bb[1] - CLAM.endZone * len;
+  const mode = !cs.noScrews && spread ? 'holes' : 'clamps'; // cs.noScrews (E4 snap-fit): edge clamps and no screws at all
+  if (mode === 'clamps' && xs.length >= 2 && !cs.noScrews) for (const b of usable) unused.push({ name: b.name, reason: 'screws at one end only would leave the other end loose' });
   if (mode === 'clamps' && usable.length === 1 && !cs.noScrews) notes.push('only one usable mounting hole: one screw cannot locate the board, so it is held by edge clamps');
   if (mode === 'clamps' && usable.length === 1 && !cs.noScrews) unused.push({ name: usable[0].name, reason: 'one screw alone cannot locate the board' });
   let bolts = [], clamps = [], margin = 0; const blocked = []; // blocked: the ends where an opening takes a case screw's place

@@ -127,9 +127,9 @@ export function build(project, wasm) {
         const w = num(f.wall), fl = num(f.floor), r = num(f.radius);
         const outer = roundedPrism(X, Y, Z, r);
         const open = f.top === 'open';
-        const ih = Z - fl - (open ? 0 : w) + (open ? 1 : 0);
+        const lo = fl > 0 ? fl : -1, ih = Z - lo - (open ? 0 : w) + (open ? 1 : 0); // no floor: a rim, open below
         if (ih <= 0 || X - 2 * w <= 0 || Y - 2 * w <= 0) throw new Error('The wall or the floor is too thick for this size');
-        const inner = A(roundedPrism(X - 2 * w, Y - 2 * w, ih, Math.max(r - w, 0)).translate([0, 0, fl]));
+        const inner = A(roundedPrism(X - 2 * w, Y - 2 * w, ih, Math.max(r - w, 0)).translate([0, 0, lo]));
         return A(outer.subtract(inner));
       }
       case 'import': {

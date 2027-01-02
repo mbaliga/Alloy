@@ -85,7 +85,7 @@ test('design_enclosure clamshell: normal size and 1.6 mm walls whatever compact 
   const r = applyOps(P, [{ op: 'design_enclosure', asset: 'a1', architecture: 'clamshell', compact: 2, wall: 1.2 }], { actor: 'user' });
   const f = encOf(r.project);
   assert.equal(+f.wall, 1.6); assert.equal(f.spec.compact.level, 0);
-  assert.match(r.log.join('\n'), /clamshell: built at the normal size, not super compact/);
+  assert.equal(+f.clearance, 0.2, 'the tighter fit is what it takes'); assert.match(r.log.join('\n'), /clamshell: no thinner walls for it, its lip and screw bosses need 1\.6 mm; a tighter fit round the parts/);
   assert.match(r.log.join('\n'), /wall raised to 1.6 mm/);
 });
 

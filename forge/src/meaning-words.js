@@ -62,6 +62,17 @@ const QUOTED = { test: (s) => quotesIn(s).length > 0 };
 /** What goes on a label: the text in quotes, else the words as they are. */
 const labelText = (raw) => { const q = quotesIn(raw)[0]; return (q ? q.text : String(raw)).replace(/\s+/g, ' ').trim(); };
 
+/** "make the text say BOX", "make the letters 8 mm high", "make the text bigger": the lettering that is there, on a case or on any body -> a plan, or null. */
+export function planLetters(text, project) {
+  const raw = String(text || '').trim().replace(/[.!?]+$/, ''), T = '(?:text|label|letter(?:s|ing)?|engraving|writing|words?)', say = (why) => ({ ops: [], run: null, say: `Nothing changed. ${why}${RULES}`, understood: true, refused: true });
+  const to = new RegExp(`^(?:please\\s+)?(?:make|change|set|let|have)\\s+(?:the |my )?${T}\\s+(?:to\\s+)?(?:(?:say|read|be|to)\\s+)["“]?(.+?)["”]?$`, 'i').exec(raw), low = raw.toLowerCase(), size = !to && new RegExp(`^(?:please )?(?:make|set) (?:the |my )?${T} (?:to )?(?:(?:a (?:bit|little) |much )?(bigger|larger|smaller)|([\\d.]+) ?mm(?: (?:high|tall|big))?)$`).exec(low);
+  const sized = to && /^[\d.]+\s*mm(?:\s+(?:high|tall|big))?$/i.exec(to[1]); if (!to && !size) return null;
+  const on = ((project && project.features) || []).filter((f) => f.type === 'text' && !f.suppressed); if (!on.length) return say('There is no text on it yet. Tap a face, then say engrave "ON" here.');
+  if (on.length > 1) return say(`There are ${on.length} texts: ${on.map((f) => `"${f.text}"`).join(', ')}. Pick one in Layers to change it.`);
+  const f = on[0], now = Number(f.size) || 4, mm = sized ? parseFloat(sized[0]) : size && size[2] ? +size[2] : size ? now * (size[1] === 'smaller' ? 0.8 : 1.25) : 0, words = to && !sized ? labelText(to[1]) : '';
+  if (to && !sized && !words) return say(`The font has ${CHARSET}.`);
+  const v = Math.round(mm * 10) / 10; return tryOps(project, [{ op: 'update_feature', id: f.id, set: mm ? { size: String(v) } : { text: words } }], () => (mm ? `The text "${f.text}" is ${v} mm high now (was ${now} mm).` : `The text says "${words}" now (was "${f.text}").`));
+}
 /**
  * planMeaning(text, project, { part }) -> { ops, run, say, understood } | null. `part` is the name of the part pointed at (a focus), so
  * "label this port USB" and "add a button here" work on it. null when the words are not about part types, buttons, light pipes or labels.

@@ -10,6 +10,8 @@ import { mountLongPressTip } from './longpress-tip.js';
 const PANE_NAMES = { layers: 'Layers', params: 'Params', check: 'Check', loop: 'Loop', analyze: 'Analyze', ext: 'Add-ons' };
 
 /** Cut a placeholder at a word boundary so it fits `maxPx` (measured with `measure`), ending in an ellipsis. Pure given `measure`; tested headless. */
+/* the whole hint where it fits, else the short one that goes with it, else as many whole words as fit */
+export const hintText = (full, brief, maxPx, measure) => (brief && measure(full) > maxPx && measure(brief) <= maxPx ? brief : fitText(full, maxPx, measure));
 export function fitText(text, maxPx, measure) {
   const t = String(text || '');
   if (!t || measure(t) <= maxPx) return t;
@@ -45,7 +47,7 @@ export function mountUx({ S, $, h, noModel, view, closeSheet, openSettings, aiLa
     const full = ask.dataset.full && ask.placeholder === ask.dataset.shown ? ask.dataset.full : ask.placeholder;
     const cs = getComputedStyle(ask), avail = ask.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0) - 2;
     if (!(avail > 40)) return;
-    const shown = fitText(full, avail, measure);
+    const shown = hintText(full, full === ask.dataset.base ? ask.dataset.brief : '', avail, measure);
     ask.dataset.full = full; ask.dataset.shown = shown;
     if (shown !== ask.placeholder) { setting = true; ask.placeholder = shown; setting = false; }
     ask.title = full === shown ? '' : full;

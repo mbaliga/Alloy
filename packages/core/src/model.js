@@ -127,7 +127,7 @@ export const TYPES = {
     fields: [
       { k: 'size', kind: 'vec3', def: V3(60, 40, 20), tip: 'Outer X, Y, Z' },
       { k: 'wall', kind: 'num', def: '2' },
-      { k: 'floor', kind: 'num', def: '2', tip: 'Thickness of the bottom' },
+      { k: 'floor', kind: 'num', def: '2', tip: 'Thickness of the bottom (0 = open below, a rim)' },
       { k: 'radius', kind: 'num', def: '3', tip: 'Outer corner radius' },
       { k: 'top', kind: 'enum', opts: ['open', 'closed'], def: 'open' },
     ],
@@ -311,23 +311,27 @@ export const needsOcct = (P) => (P.features || []).some((f) => !f.suppressed && 
 
 export const WIZARD_DEFAULTS = {
   pcbL: 60, pcbW: 40, pcbT: 1.6, clr: 0.6, wall: 2, floor: 2, lidT: 2, cornerR: 3,
-  innerH: 14, standoffH: 4, standoffD: 6, screwD: 2.5, holeInset: 3.5, lipH: 2.5, lipTol: 0.25,
+  innerH: 14, standoffH: 4, standoffD: 6, screwD: 2.5, holeInset: 3.5, lipH: 2.5, lipTol: 0.25, lipW: 1.6,
   ports: [{ name: 'USB-C', side: '-y', along: 0, z: 2, w: 9.5, h: 3.4 }],
 };
 
-/** A plain box and lid. Throws, with the reason, on sizes that cannot make one that closes (box-lid.js wizardProblems says all of them). */
+/**
+ * A plain box and lid. Throws, with the reason, on sizes that cannot make one that closes (box-lid.js wizardProblems says all of them).
+ * o.board: 'given' (a board of a stated size, the default), 'follows' (its size is only what fits the box) or 'none' (the box holds loose things: no posts, no board drawn).
+ * Of a board nobody gave, pcbL and pcbW carry `follows`, the size that was stated: 'outside' (the default) or 'inside' (o.follows). The box may then be made smaller than they say.
+ */
 export function wizardProject(o = {}) {
-  const w = { ...WIZARD_DEFAULTS, ...o };
+  const w = { ...WIZARD_DEFAULTS, ...o, ...(o.board === 'none' ? { standoffH: 0 } : {}) }, loose = w.board === 'none', free = loose || w.board === 'follows' ? { follows: o.follows || 'outside' } : {};
   const wrong = wizardProblems(w); if (wrong.length) throw new Error(wrong[0].text);
   const P = emptyProject();
   P.name = o.name || 'Enclosure';
   P.params = [
-    { name: 'pcbL', expr: String(w.pcbL) }, { name: 'pcbW', expr: String(w.pcbW) }, { name: 'pcbT', expr: String(w.pcbT) },
+    { name: 'pcbL', expr: String(w.pcbL), ...free }, { name: 'pcbW', expr: String(w.pcbW), ...free }, { name: 'pcbT', expr: String(w.pcbT) },
     { name: 'clr', expr: String(w.clr) }, { name: 'wall', expr: String(w.wall) }, { name: 'floorT', expr: String(w.floor) },
     { name: 'lidT', expr: String(w.lidT) }, { name: 'cornerR', expr: String(w.cornerR) },
     { name: 'innerH', expr: String(w.innerH) }, { name: 'standoffH', expr: String(w.standoffH) },
     { name: 'standoffD', expr: String(w.standoffD) }, { name: 'screwD', expr: String(w.screwD) },
-    { name: 'holeInset', expr: String(w.holeInset) }, { name: 'lipH', expr: String(w.lipH) }, { name: 'lipTol', expr: String(w.lipTol) },
+    { name: 'holeInset', expr: String(w.holeInset) }, { name: 'lipH', expr: String(w.lipH) }, { name: 'lipTol', expr: String(w.lipTol) }, { name: 'lipW', expr: String(w.lipW) },
     { name: 'inL', expr: 'pcbL + 2*clr' }, { name: 'inW', expr: 'pcbW + 2*clr' },
     { name: 'outL', expr: 'inL + 2*wall' }, { name: 'outW', expr: 'inW + 2*wall' },
     { name: 'baseH', expr: 'floorT + innerH' }, { name: 'lidGap', expr: String(Math.max(8, w.lipH + 4)) },
@@ -342,15 +346,15 @@ export function wizardProject(o = {}) {
     ...offAt0(w.standoffH), name: 'PCB standoffs', body: 'Base', op: 'add', d: 'standoffD', h: 'standoffH', holeD: 'screwD', holeDepth: 'standoffH',
     pos: ['pcbL/2 - holeInset', 'pcbW/2 - holeInset', 'floorT'], dir: '+z', mirror: 'xy',
   }));
-  // Lid: plate + lip that drops into the cavity. Drawn lidGap above the base so both are visible; the checks shut it (box-lid.js).
+  // Lid: plate + lip, a rim that drops into the cavity along its walls, so the height inside is free up to the plate. Drawn lidGap above the base so both are visible; the checks shut it (box-lid.js).
   F.push(defaultFeature('box', {
     name: 'Lid plate', body: 'Lid', op: 'add', size: ['outL', 'outW', 'lidT'], radius: 'cornerR', edges: 'vertical', anchor: 'bottom', pos: ['0', '0', 'baseH + lidGap'],
   }));
-  F.push(defaultFeature('box', {
-    ...offAt0(w.lipH), name: 'Lid lip', body: 'Lid', op: 'add', size: ['inL - 2*lipTol', 'inW - 2*lipTol', 'lipH'], radius: 'max(cornerR - wall, 0.5)', edges: 'vertical', anchor: 'bottom', pos: ['0', '0', 'baseH + lidGap - lipH'],
+  F.push(defaultFeature('shell_box', {
+    ...offAt0(w.lipH), name: 'Lid lip', body: 'Lid', op: 'add', size: ['inL - 2*lipTol', 'inW - 2*lipTol', 'lipH'], wall: 'min(lipW, inL/4, inW/4)', floor: '0', radius: 'max(cornerR - wall, 0.5)', top: 'open', pos: ['0', '0', 'baseH + lidGap - lipH'],
   }));
   F.push(defaultFeature('box', {
-    name: 'PCB (reference)', body: 'PCB', op: 'ref', size: ['pcbL', 'pcbW', 'pcbT'], anchor: 'bottom', pos: ['0', '0', 'floorT + standoffH'],
+    ...(loose ? { suppressed: true } : {}), name: 'PCB (reference)', body: 'PCB', op: 'ref', size: ['pcbL', 'pcbW', 'pcbT'], anchor: 'bottom', pos: ['0', '0', 'floorT + standoffH'],
   }));
   for (const port of w.ports || []) {
     const side = port.side || '-y';
@@ -483,6 +487,7 @@ export function applyOps(project, ops, opts = {}) {
         if (ex && ex.expr !== expr) guardParam(P, op.name, 'change');
         if (ex) { log.push(`~ ${op.name}: ${ex.expr} → ${expr}`); ex.expr = expr; }
         else { P.params.push({ name: op.name, expr }); log.push(`+ param ${op.name} = ${expr}`); }
+        const par = P.params.find((p) => p.name === op.name); if (/^(?:outside|inside)$/.test(op.follows)) par.follows = op.follows; else delete par.follows; // a size somebody sets is given; only the box's own words let it follow (wizardProject)
         break;
       }
       case 'remove_param': {

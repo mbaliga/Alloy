@@ -7,10 +7,14 @@
 //   level 2 tightest   the smallest this board allows: walls that hug a part are 1.05 mm (the exact check accepts 1.0), corners and
 //                      chamfers shrink as far as the geometry needs
 import { envelopeOf, limitingParts, LEVEL_NAMES, CHECK_WALL, EPS } from '../templates/pcb-enclosure/compact.js';
+import { CLAM } from '../templates/pcb-enclosure/clamshell.js';
+import { SLIDE } from '../templates/pcb-enclosure/slide.js';
 import { fieldValue } from './expr.js';
 
 export { LEVEL_NAMES };
 export const LEVEL_DEFAULTS = [{ wall: 1.6, clearance: 0.3 }, { wall: 1.2, clearance: 0.2 }, { wall: 1.2, clearance: 0.2 }];
+/** The ways of closing a case that need walls of their own: no level of compaction fits them, so all that makes one smaller is a tighter fit round the parts (and a wall that was made thicker). */
+export const TWO_PART_WALL = { clamshell: CLAM.minWall, snap: CLAM.minWall, slide: SLIDE.minWall }, TIGHT_FIT = LEVEL_DEFAULTS[1].clearance;
 const NAMES = { 0: 'normal', 1: 'compact', 2: 'super compact (tightest)' };
 export const levelLabel = (l) => NAMES[l] || String(l);
 
@@ -29,11 +33,19 @@ const enclosureOf = (P) => (P && P.features || []).find((f) => f.type === 'enclo
 /** What the enclosure in a document says about its compaction: { level, limit, ... } or null when there is no enclosure. */
 export function compactState(P) {
   const f = enclosureOf(P); if (!f) return null;
-  const c = f.spec && f.spec.compact;
-  return { feature: f, level: c ? c.level : 0, limit: c && c.limit ? c.limit : null, meta: c || null, style: f.style, wall: fieldValue(P, f.wall, 1.6), clearance: fieldValue(P, f.clearance, 0.3) };
+  const c = f.spec && f.spec.compact, arch = f.architecture || 'sleeve', wall = fieldValue(P, f.wall, 1.6), clearance = fieldValue(P, f.clearance, 0.3), least = TWO_PART_WALL[arch], limit = c && c.limit ? c.limit : null, asked = (f.spec && f.spec.asked) || {};
+  const level = c ? c.level : 0, two = least != null; // step, top: how tight it is now and how tight it can be, in steps of "smaller"; a two-part case has one, its fit
+  return { feature: f, level, limit, meta: c || null, style: f.style, wall, clearance, arch, two, leastWall: least ?? 1.2, sized: [asked.length, asked.width, asked.height].some((v) => v != null),
+    step: two ? +(clearance <= TIGHT_FIT + 1e-9 && wall <= least + 1e-9) : level, top: two ? Math.min(1, limit ? limit.level - 1 : 1) : limit ? Math.max(0, limit.level - 1) : 2 };
 }
 /** The highest level this board reached on the exact check: 2, or one below the level that failed. */
 export const maxLevel = (st) => (st && st.limit ? Math.max(0, st.limit.level - 1) : 2);
+const KIND = { clamshell: 'two halves with screws', snap: 'a snap-fit case', slide: 'a case with a sliding lid' };
+/** Why a two-part case gets no smaller, and the size of the case that does. '' for a case with an end cap. */
+export function twoPartFloor(st) {
+  if (!st || !st.two) return ''; const t = KIND[st.arch], m = st.meta, many = st.arch === 'clamshell';
+  return `${t[0].toUpperCase() + t.slice(1)} ${many ? 'are' : 'is'} as small as ${many ? 'they get' : 'it gets'}: ${many ? 'their' : 'its'} walls must be ${st.leastWall} mm.${m && m.floor_mm ? ` A case with an end cap can be ${m.floor_mm.map((v) => r1(v)).join(' × ')} mm: say "one-piece case, super compact".` : ''}`;
+}
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const cm3Of = (mm) => mm[0] * mm[1] * mm[2] / 1000;
@@ -98,8 +110,8 @@ export function reportParts(meta, env, pcb) {
   const cm3 = cm3Of(env), fl = meta.floor_cm3, over = fl ? (cm3 / fl - 1) * 100 : 0;
   const size = `${env.map((v) => r1(v)).join(' x ')} mm (${(Math.round(cm3 * 10) / 10).toFixed(1)} cm3)`;
   const rel = over < 0.5 ? 'this is that size' : `you are ${Math.round(over)}% above it`;
-  const hint = over < 0.5 || meta.level >= 2 ? '' : meta.level === 0 ? ' Say "compact" or "super compact" to tighten it.' : ' Say "even smaller" to tighten it.';
-  const head = `Envelope ${size}. Smallest under Forge's rules: about ${fl.toFixed(1)} cm3 (${meta.floor_mm.join(' x ')} mm; ${Math.min(meta.wall, 1.2)} mm walls, ${meta.clearance} mm clearance), ${rel}.${hint}`;
+  const hint = over < 0.5 || meta.level >= 2 || meta.two ? '' : meta.level === 0 ? ' Say "compact" or "super compact" to tighten it.' : ' Say "even smaller" to tighten it.';
+  const head = `Envelope ${size}. ${meta.two ? 'A case with an end cap could be' : 'Smallest under Forge\'s rules:'} about ${fl.toFixed(1)} cm3 (${meta.floor_mm.join(' x ')} mm; ${Math.min(meta.wall, 1.2)} mm walls, ${meta.clearance} mm clearance)${meta.two ? '' : `, ${rel}`}.${hint}`;
   const limits = limitsText(meta, pcb);
   return { head, limits, text: `${head} What limits it: ${limits}` };
 }
@@ -124,6 +136,7 @@ export function leversText(P) {
 /** The "already at the floor" reply, from the document alone. */
 export function floorText(P) {
   const st = compactState(P); if (!st) return '';
+  if (st.two) return twoPartFloor(st);
   const m = st.meta;
   if (!m) return '';
   const env = m.predicted_mm || m.floor_mm;
