@@ -28,6 +28,9 @@ final class PlateRecipes {
             return new Recipe(BatchSliceRequestStore.parseConfig(value.getJSONObject("recipe")), profile == null ? null : ProfileCatalog.parse(profile));
         }
 
+        /** The printer it is for, in short. */
+        String printer() { return MaterialWords.printer(profile == null ? config.printer : profile.name); }
+
         /** The same numbers from the same profile. */
         boolean same(Recipe other) {
             return SliceRestore.sameConfig(config, other.config) && (profile == null ? "" : profile.id).equals(other.profile == null ? "" : other.profile.id);
@@ -53,9 +56,10 @@ final class PlateRecipes {
 
     Slicer.Config config(int plate) { return of(plate).config; }
 
-    /** What the recipe of a plate comes to, in a few words. */
-    static String words(Recipe recipe) {
-        return (recipe.profile == null ? recipe.config.filament : MaterialWords.name(recipe.profile.filamentName)) + "  ·  " + Math.round(recipe.config.infill * 100f) + " % infill  ·  "
+    /** What the recipe of a plate comes to, in a few words.
+     *  @param printer whether the printer has to be named, because other plates are for another one */
+    static String words(Recipe recipe, boolean printer) {
+        return (printer ? recipe.printer() + "  ·  " : "") + (recipe.profile == null ? recipe.config.filament : MaterialWords.name(recipe.profile.filamentName)) + "  ·  " + Math.round(recipe.config.infill * 100f) + " % infill  ·  "
                 + (recipe.config.supports ? "supports" : "no supports");
     }
 }

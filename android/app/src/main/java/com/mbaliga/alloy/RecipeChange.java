@@ -112,15 +112,20 @@ final class RecipeChange {
                 + ", in place of what you set. Layers, infill, walls, supports and plate stay.";
     }
 
-    /** The same material among those of another printer: by its name, else of its kind; null where there is none. */
+    /** The same material among those of another printer: by its name, else the one it builds on, else of its kind; null where there is none. */
     static ProfileCatalog.Profile material(List<ProfileCatalog.Profile> choices, ProfileCatalog.Profile now) {
         if (now == null) return null;
-        String name = MaterialWords.name(now.filamentName);
-        ProfileCatalog.Profile kind = null;
-        for (ProfileCatalog.Profile choice : choices) {
-            if (MaterialWords.name(choice.filamentName).equals(name)) return choice;
-            if (kind == null && choice.material.equalsIgnoreCase(now.material)) kind = choice;
-        }
-        return kind;
+        for (String filament : new String[]{now.filamentName, now.filamentBase}) if (filament != null)
+            for (ProfileCatalog.Profile choice : choices) if (MaterialWords.name(choice.filamentName).equals(MaterialWords.name(filament))) return choice;
+        for (ProfileCatalog.Profile choice : choices) if (choice.material.equalsIgnoreCase(now.material)) return choice;
+        return null;
+    }
+
+    /** That a recipe is for another printer than the one in use, in one sentence, or null. */
+    static String otherPrinter(ProfileCatalog.Profile before, ProfileCatalog.Profile after) {
+        if (before == null || before.bedX == after.bedX && before.bedY == after.bedY && before.buildZ == after.buildZ && before.nozzle == after.nozzle
+                && MaterialWords.printer(before.name).equals(MaterialWords.printer(after.name))) return null;
+        String was = MaterialWords.printer(before.name), now = MaterialWords.printer(after.name);
+        return "It changes the printer" + (was.equals(now) ? "" : " from the " + was) + " to the " + now + ", " + after.buildVolumeLabel() + " with a " + FieldValues.text(after.nozzle, 2) + " mm nozzle.";
     }
 }

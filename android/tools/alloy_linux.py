@@ -921,6 +921,24 @@ def _project_history(manifest: dict[str, object], plates: set[int]) -> list[dict
     return snapshots
 
 
+def _project_recipe(encoded: dict[str, object], common: dict[str, object] | None) -> dict[str, object] | None:
+    """What a plate is sliced with, in short; None where neither the plate nor the project says. A plate without a recipe of its own has the project's."""
+    source = encoded if isinstance(encoded.get("recipe"), dict) else common
+    recipe = source.get("recipe") if source is not None else None
+    if not isinstance(recipe, dict):
+        return None
+    profile = source.get("profile")
+    filament = profile.get("filament") if isinstance(profile, dict) else None
+    infill = recipe.get("infill")
+    number = isinstance(infill, (int, float)) and not isinstance(infill, bool) and math.isfinite(infill)
+    return {
+        "printer": _project_name(recipe.get("printer"), "unknown"),
+        "material": _project_name(filament.get("name") if isinstance(filament, dict) else recipe.get("filament"), "unknown"),
+        "infill_percent": round(infill * 100, 1) if number else None,
+        "supports": recipe["supports"] if isinstance(recipe.get("supports"), bool) else None,
+    }
+
+
 def inspect_project(path: Path) -> dict[str, object]:
     """Validate a portable .alloy.zip and inspect every referenced model."""
     if not path.is_file() or path.stat().st_size <= 0:
@@ -950,6 +968,7 @@ def inspect_project(path: Path) -> dict[str, object]:
                 plates.append({
                     "index": index,
                     "name": _project_name(encoded.get("name"), f"Plate {ordinal}"),
+                    "recipe": _project_recipe(encoded, manifest),
                     "models": models,
                 })
 
@@ -1311,6 +1330,8 @@ def validate_batch_archive(path: Path) -> dict[str, object]:
             "print_time_seconds": plate.get("print_time_seconds"),
             "engine": plate.get("engine"),
             "engine_verified": plate.get("engine_verified"),
+            "printer": plate.get("printer"),
+            "material": plate.get("material"),
         })
     if referenced != set(actual):
         raise AlloyError("Alloy batch contains an unreferenced or missing artifact")

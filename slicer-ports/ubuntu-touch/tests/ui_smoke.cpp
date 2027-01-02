@@ -15,6 +15,7 @@
 #include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QtTest>
 
 #include "alloybackend.h"
@@ -143,11 +144,23 @@ private slots:
     void rejectsNonStlWithAVisibleError() {
         setText(find("modelPath"), write("x.3mf", "PK"));
         click(find("modelButton"));
-        QTRY_VERIFY_WITH_TIMEOUT(!backend_.importing(), 5000);
-        QVERIFY(backend_.importError().contains("only STL"));
+        QTRY_VERIFY_WITH_TIMEOUT(backend_.importError().contains("only STL"), 5000);
+        QVERIFY(!backend_.importing());
         QVERIFY(find("importError")->isVisible());
         QCOMPARE(backend_.models().size(), 2);
         backend_.clearImportError();
+    }
+
+    void aSecondPickKeepsTheFirst() {
+        const int before = backend_.models().size();
+        backend_.importModels(write("first.stl", asciiTri(10)));
+        // The reader is through by now, and nobody has taken over what it read.
+        QThread::msleep(300);
+        QVERIFY(backend_.importing());
+        backend_.importModels(write("second.stl", asciiTri(12)));
+        QTRY_VERIFY_WITH_TIMEOUT(!backend_.importing(), 5000);
+        QCOMPARE(backend_.models().size(), before + 2);
+        while (backend_.models().size() > before) backend_.removeModel(backend_.models().last().toMap()["id"].toInt());
     }
 
     void plateTabRendersAndTallPartIsReported() {

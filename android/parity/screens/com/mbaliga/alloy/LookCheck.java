@@ -108,7 +108,7 @@ public final class LookCheck {
         mine.infill = 0.4f;
         mine.supports = true;
         String strong = "{\"type\":\"process\",\"name\":\"0.20mm Strong\",\"inherits\":\"0.20mm Standard @BBL A1M\",\"wall_loops\":\"4\"}";
-        pressed("offerImportedRecipe", new Class<?>[]{ProfileCatalog.Imported.class}, theme, "import-asks",
+        pressed("offerImportedRecipe", new Class<?>[]{int.class, ProfileCatalog.Imported.class}, theme, "import-asks", 0,
                 ProfileCatalog.importPresets(pla.with(mine), new byte[][]{strong.getBytes(java.nio.charset.StandardCharsets.UTF_8)}, BundledPresets.load(activity.getAssets())));
         BuildPlate.use(mine, "Cool Plate");
         pressed("recipeForm", new Class<?>[]{RecipeSection.class, RecipeChange.class}, theme, "recipe-wrong-plate", RecipeSection.MATERIAL, new RecipeChange(pla, mine, petg, null));
@@ -119,6 +119,9 @@ public final class LookCheck {
         pressed("showPlates", new Class<?>[0], theme, "plates-two");
         pressed("showBatchSummary", new Class<?>[]{BatchSliceJobController.BatchResult.class}, theme, "plates-sliced",
                 BatchSliceJobController.run(activity.getContentResolver(), activity.getFilesDir(), plates.plates(), new Slicer.Config(), new LegacyOfflineEngine(), null, null));
+        set("lastBatch", new BatchSliceJobController.BatchResult(new ArrayList<>()));
+        pressed("exportBatchArchive", new Class<?>[0], theme, "plates-missing");
+        set("lastBatch", null);
         pressed("addToPlate", new Class<?>[]{MeshModel.class, String.class, boolean.class, String.class}, theme, "plate-full",
                 ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "plate", 150, 150, 10), "Mounting plate.stl", true, "It was not added");
         ProfileCatalog.Profile p1s = ProfileCatalog.loadInitialByPrinterId(activity.getAssets(), "bambu.p1s");

@@ -15,7 +15,7 @@ final class BatchReview {
 
     static PreparationValidator.Report check(ArrayList<PlateStore.Plate> plates, PlateRecipes recipes, Loader loader) {
         LinkedHashMap<String, ArrayList<Integer>> errors = new LinkedHashMap<>(), warnings = new LinkedHashMap<>(), notes = new LinkedHashMap<>();
-        LinkedHashMap<String, ArrayList<Integer>> printers = new LinkedHashMap<>();
+        LinkedHashMap<String, ArrayList<Integer>> printers = new LinkedHashMap<>(), words = new LinkedHashMap<>();
         int checked = 0;
         for (PlateStore.Plate plate : plates) {
             if (plate == null || plate.uris.isEmpty()) continue;
@@ -23,7 +23,8 @@ final class BatchReview {
             checked++;
             int number = plate.index + 1;
             PlateRecipes.Recipe recipe = recipes.of(plate.index);
-            note(printers, MaterialWords.printer(recipe.profile == null ? recipe.config.printer : recipe.profile.name), number);
+            note(printers, recipe.printer(), number);
+            note(words, PlateRecipes.words(recipe, false), number);
             try {
                 PreparationValidator.Report report = PreparationValidator.validate(loader.load(plate), recipe.config, recipe.profile);
                 for (String message : report.errors) note(errors, message, number);
@@ -40,7 +41,10 @@ final class BatchReview {
             for (Map.Entry<String, ArrayList<Integer>> printer : printers.entrySet()) each.add(plates(printer.getValue()).toLowerCase(Locale.US) + " for the " + printer.getKey());
             warnings.put("The plates are for different printers: " + MeshModel.leftOutText(each) + ".", new ArrayList<>());
         }
-        return new PreparationValidator.Report(lines(errors, checked), lines(warnings, checked), lines(notes, checked));
+        ArrayList<String> known = lines(notes, checked);
+        // One that was changed on a single plate only is seen here and not first on the print.
+        if (words.size() > 1) known.addAll(0, lines(words, checked));
+        return new PreparationValidator.Report(lines(errors, checked), lines(warnings, checked), known);
     }
 
     private static void note(LinkedHashMap<String, ArrayList<Integer>> messages, String message, int plate) {

@@ -47,7 +47,7 @@ public:
     QStringList printers() const;
     int printer() const { return session_.printer(); }
     QString printerName() const { return printers().at(session_.printer()); }
-    bool importing() const { return !waiting_.isEmpty() || reader_.isRunning(); }
+    bool importing() const { return importing_; }
     QString importError() const { return importError_; }
     bool busy() const { return busy_; }
     bool gcodeChecked() const { return gcodeChecked_; }
@@ -104,6 +104,7 @@ private:
     QString gcodeReadError_;
     QStringList gcodeErrors_;
     QFutureWatcher<GcodeOutcome> watcher_;
+    bool importing_ = false;  // until what was read is on the plate, not only until it is read
     QStringList waiting_, errors_;
     QFutureWatcher<std::vector<alloy::ReadModel>> reader_;
 };

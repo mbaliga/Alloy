@@ -52,9 +52,7 @@ public final class ProfileCatalog {
     }
 
     public static Profile loadDefault(AssetManager assets) throws IOException {
-        try (InputStream input = assets.open(DEFAULT_ASSET)) {
-            return load(input);
-        }
+        return loadAsset(assets, DEFAULT_ASSET);
     }
 
     /**
@@ -65,9 +63,7 @@ public final class ProfileCatalog {
      */
     public static List<Profile> loadInitial(AssetManager assets) throws IOException {
         ArrayList<Profile> profiles = new ArrayList<>();
-        for (String asset : INITIAL_ASSETS) {
-            try (InputStream input = assets.open(asset)) { profiles.add(load(input)); }
-        }
+        for (String asset : INITIAL_ASSETS) profiles.add(loadAsset(assets, asset));
         if (profiles.size() != 3
                 || !"bambu.a1-mini".equals(profiles.get(0).printerId)
                 || !"bambu.a1".equals(profiles.get(1).printerId)
@@ -142,8 +138,15 @@ public final class ProfileCatalog {
         return Collections.unmodifiableList(profiles);
     }
 
+    /** The profiles of the app that were read already. They come with it, so they stay as they are for as long as it runs. */
+    private static final Map<String, Profile> READ = new java.util.concurrent.ConcurrentHashMap<>();
+
     private static Profile loadAsset(AssetManager assets, String asset) throws IOException {
-        try (InputStream input = assets.open(asset)) { return load(input); }
+        Profile known = READ.get(asset);
+        if (known != null) return known;
+        try (InputStream input = assets.open(asset)) { known = load(input); }
+        READ.put(asset, known);
+        return known;
     }
 
     /** Load an Alloy-normalized profile from the app's private profile store. */
@@ -438,7 +441,7 @@ public final class ProfileCatalog {
                 layer, firstLayer, infill, perimeters, topLayers, bottomLayers, supports, threshold,
                 travel, outer, inner, infillSpeed, initialSpeed, filamentId, filamentName, material,
                 diameter, nozzleTemp, firstNozzleTemp, bedTemp, firstBedTemp, flow, maxVolumetric,
-                fanMin, fanMax, nativeSettings), notes);
+                fanMin, fanMax, nativeSettings, filament.isEmpty() ? baseline.filamentBase : filamentBase == null ? null : filamentFrom.filamentName), notes);
     }
 
     private static final String[] BED_KEYS = {"bed_temperature", "bed_temperature_c", "hot_plate_temp", "textured_plate_temp", "cool_plate_temp", "eng_plate_temp", "supertack_plate_temp", "textured_cool_plate_temp"};
@@ -670,7 +673,7 @@ public final class ProfileCatalog {
                     recipe.infillSpeed, recipe.initialLayerSpeed, "alloy.project." + slug(recipe.filament),
                     boundedText(recipe.filament, "PLA"), boundedText(recipe.filament, "PLA"), recipe.filamentDiameter, recipe.nozzleTemperature,
                     recipe.firstLayerNozzleTemperature, recipe.bedTemperature, recipe.firstLayerBedTemperature, recipe.extrusionMultiplier,
-                    recipe.maxVolumetricSpeed, recipe.fanMinPercent, recipe.fanMaxPercent, nativeSettings);
+                    recipe.maxVolumetricSpeed, recipe.fanMinPercent, recipe.fanMaxPercent, nativeSettings, null);
         } catch (Exception error) {
             throw new IOException("The printer of this project could not be read: " + error.getMessage(), error);
         }
@@ -721,6 +724,7 @@ public final class ProfileCatalog {
         filament.put("max_volumetric_speed_mm3_s", profile.maxVolumetricSpeed);
         filament.put("fan_min_percent", profile.fanMinPercent);
         filament.put("fan_max_percent", profile.fanMaxPercent);
+        if (profile.filamentBase != null) filament.put("builds_on", profile.filamentBase);
         root.put("filament", filament);
         root.put("native_settings", NativeSettings.encode(profile.nativeSettings));
         return root;
@@ -774,7 +778,8 @@ public final class ProfileCatalog {
                 filament.getDouble("max_volumetric_speed_mm3_s"),
                 filament.getDouble("fan_min_percent"),
                 filament.getDouble("fan_max_percent"),
-                nativeSettings);
+                nativeSettings,
+                filament.has("builds_on") ? filament.getString("builds_on") : null);
     }
 
     /**
@@ -1164,6 +1169,8 @@ public final class ProfileCatalog {
         public final float fanMaxPercent;
         /** Safe scalar settings projected from the pinned upstream profile chain. */
         public final Map<String, String> nativeSettings;
+        /** The name of the app's filament that the one of a file builds on, or null. */
+        final String filamentBase;
 
         /** Where it came from, in words; the address and the revision are in the profile itself. */
         String sourceName() {
@@ -1179,7 +1186,7 @@ public final class ProfileCatalog {
                 String filamentId, String filamentName, String material, double filamentDiameter,
                 double nozzleTemperature, double firstLayerNozzleTemperature, double bedTemperature,
                 double firstLayerBedTemperature, double flowRatio, double maxVolumetricSpeed,
-                double fanMinPercent, double fanMaxPercent, Map<String, String> nativeSettings) {
+                double fanMinPercent, double fanMaxPercent, Map<String, String> nativeSettings, String filamentBase) {
             if (id == null || name == null || id.trim().length() == 0 || name.trim().length() == 0)
                 throw new IllegalArgumentException("Profile identity is empty");
             requireText("printer id", printerId);
@@ -1249,6 +1256,7 @@ public final class ProfileCatalog {
             this.fanMinPercent = (float) fanMinPercent;
             this.fanMaxPercent = (float) fanMaxPercent;
             this.nativeSettings = Collections.unmodifiableMap(new LinkedHashMap<>(nativeSettings));
+            this.filamentBase = filamentBase == null ? null : recipeText(filamentBase);
         }
 
         public void applyTo(Slicer.Config config) {
@@ -1300,7 +1308,7 @@ public final class ProfileCatalog {
                     recipe.supports, recipe.supportThresholdDegrees, recipe.travelSpeed, recipe.outerWallSpeed, recipe.innerWallSpeed,
                     recipe.infillSpeed, recipe.initialLayerSpeed, filamentId, filamentName, material, recipe.filamentDiameter,
                     recipe.nozzleTemperature, recipe.firstLayerNozzleTemperature, recipe.bedTemperature, recipe.firstLayerBedTemperature,
-                    recipe.extrusionMultiplier, recipe.maxVolumetricSpeed, recipe.fanMinPercent, recipe.fanMaxPercent, recipe.nativeSettings);
+                    recipe.extrusionMultiplier, recipe.maxVolumetricSpeed, recipe.fanMinPercent, recipe.fanMaxPercent, recipe.nativeSettings, filamentBase);
         }
 
         /** As the app starts it: on the plate the printer comes with. */

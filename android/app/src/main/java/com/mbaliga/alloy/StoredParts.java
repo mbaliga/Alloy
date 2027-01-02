@@ -5,8 +5,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 
 /**
- * The parts of a model Alloy made itself, written after the triangles of its STL. An STL has no place for them, and reading the solids
- * back out of the triangles gives other parts, in another order, with other names. Every reader stops after the last triangle.
+ * The parts of a model Alloy made itself, one or more, written after the triangles of its STL. An STL has no place for them, and reading the
+ * solids back out of the triangles gives other parts, in another order, with other names. Every reader stops after the last triangle.
  */
 final class StoredParts {
     private static final byte[] MARK = "\nAlloy parts 1\n".getBytes(StandardCharsets.US_ASCII);
@@ -15,7 +15,6 @@ final class StoredParts {
     private StoredParts() { }
 
     static byte[] append(byte[] stl, MeshModel model) throws IOException {
-        if (model.parts.length < 2) return stl;
         StringBuilder list = new StringBuilder();
         for (MeshModel.Part part : model.parts) list.append(part.triangleCount).append(' ').append(part.name.replaceAll("[\\r\\n]+", " ")).append('\n');
         byte[] text = list.toString().getBytes(StandardCharsets.UTF_8);

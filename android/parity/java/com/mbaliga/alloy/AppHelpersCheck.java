@@ -306,6 +306,16 @@ public final class AppHelpersCheck {
         forms.opened(gone, OpenForms.About.STOCK);
         gone.open = false;
         require(!forms.changed(OpenForms.About.STOCK), "it was closed already");
+        // A question about the file of one plate waits there, whatever becomes of the others.
+        Paper file = new Paper(), second = new Paper();
+        forms.opened(1, file, OpenForms.About.FILE, OpenForms.About.RECIPE);
+        forms.opened(second, OpenForms.About.RECIPE);
+        forms.changed(OpenForms.About.RECIPE, OpenForms.About.MODEL, OpenForms.About.SLICE);
+        forms.changed(0, OpenForms.About.RECIPE, OpenForms.About.FILE);
+        forms.changedElsewhere(2, OpenForms.About.RECIPE, OpenForms.About.FILE);
+        require(file.open && !second.open, "a question went with another plate");
+        forms.changedElsewhere(1, OpenForms.About.FILE);
+        require(!file.open, "the file of its own plate is gone");
     }
 
     static void aBatchCancelledWhileItIsSavedLeavesNothing() throws Exception {

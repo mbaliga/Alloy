@@ -26,7 +26,7 @@ public final class LinuxFiles {
             PlateStore.Plate plate = AppFilesCheck.plate(index, new ArrayList<>(), false, AppFilesCheck.modelFile("plate" + index + ".stl", 20f + index));
             plate = new PlateStore.Plate(index, plate.name + "  ·  " + plate.names.get(0), plate.uris, plate.names, 1f, 0f, -1, plate.partTransforms);
             PrinterTransport.Artifact artifact = ArtifactStore.stage(folder, model, result, config, "plate " + index, null);
-            plates.add(new BatchSliceJobController.PlateResult(plate, model, result, artifact));
+            plates.add(new BatchSliceJobController.PlateResult(plate, model, result, artifact).madeFrom(config, null));
         }
         File batch = new File(folder, "plates.alloy-batch.zip");
         try (OutputStream output = new FileOutputStream(batch)) { BatchArtifactArchive.write(output, new BatchSliceJobController.BatchResult(plates)); }
@@ -53,7 +53,12 @@ public final class LinuxFiles {
         try (java.io.FileInputStream input = new java.io.FileInputStream(System.getProperty("profile"))) { profile = ProfileCatalog.load(input); }
         File archive = new File(folder, "project.alloy.zip");
         try (OutputStream output = new FileOutputStream(archive)) {
-            ProjectArchive.write(output, 0, project, config, AppFilesCheck.files(), new org.json.JSONArray(), png.toByteArray(), history.exportTimelines(), profile);
+            Slicer.Config other = config.copy();
+            other.infill = 0.55f;
+            other.supports = true;
+            other.printer = "Bambu Lab P1S";
+            PlateRecipes recipes = new PlateRecipes(new PlateRecipes.Recipe(config, profile)).put(2, new PlateRecipes.Recipe(other, null));
+            ProjectArchive.write(output, 0, project, recipes, AppFilesCheck.files(), new org.json.JSONArray(), png.toByteArray(), history.exportTimelines());
         }
         try (java.io.InputStream input = Files.newInputStream(archive.toPath())) { ProjectArchive.read(input, new File(folder, "opened")); }
         System.out.println("ok");

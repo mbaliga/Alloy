@@ -57,6 +57,15 @@ public final class BatchSliceResultStore {
     public static BatchSliceJobController.BatchResult read(File filesDir, ContentResolver resolver,
                                                             BatchSliceRequestStore.Request request,
                                                             File batchDir) throws Exception {
+        ArrayList<Integer> all = new ArrayList<>();
+        if (request != null) for (PlateStore.Plate plate : request.plates) if (plate != null) all.add(plate.index);
+        return read(filesDir, resolver, request, batchDir, all);
+    }
+
+    /** As above for those plates of the batch that have not changed since. */
+    static BatchSliceJobController.BatchResult read(File filesDir, ContentResolver resolver,
+                                                    BatchSliceRequestStore.Request request,
+                                                    File batchDir, java.util.Collection<Integer> wanted) throws Exception {
         if (filesDir == null || resolver == null || request == null || batchDir == null
                 || PrinterTransport.isSymbolicLink(batchDir) || !batchDir.isDirectory())
             throw new IOException("Batch result directory is invalid");
@@ -67,9 +76,9 @@ public final class BatchSliceResultStore {
         for (PlateStore.Plate plate : request.plates) {
             if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Batch check cancelled");
             if (plate == null || !expected.add(plate.index)) throw new IOException("Batch request plates are invalid");
-            results.add(numbers(filesDir, resolver, request, batchDir, entries, plate));
+            if (wanted.contains(plate.index)) results.add(numbers(filesDir, resolver, request, batchDir, entries, plate));
         }
-        if (results.size() != entries.size()) throw new IOException("Batch result contains an unexpected plate");
+        if (!expected.equals(entries.keySet())) throw new IOException("Batch result contains an unexpected plate");
         return new BatchSliceJobController.BatchResult(results);
     }
 
@@ -80,7 +89,42 @@ public final class BatchSliceResultStore {
         Slicer.Config recipe = request.recipes.config(plate.index);
         Slicer.validate(BatchSliceJobController.loadPlate(resolver, filesDir, plate, recipe), recipe);
         SliceRestore.Found found = read(filesDir, request, batchDir, entries, plate);
-        return new BatchSliceJobController.PlateResult(plate, null, found.slice, found.artifact).numbers();
+        return new BatchSliceJobController.PlateResult(plate, null, found.slice, found.artifact).madeFrom(recipe, request.identity(plate.index)).numbers();
+    }
+
+    /** The plates that have a result in this batch, each with the name of its file. */
+    static java.util.Map<Integer, String> files(File batchDir) throws IOException {
+        java.util.TreeMap<Integer, String> files = new java.util.TreeMap<>();
+        for (java.util.Map.Entry<Integer, JSONObject> entry : readEntries(batchDir).entrySet()) files.put(entry.getKey(), entry.getValue().optString("artifact_name"));
+        return files;
+    }
+
+    /** Brings the results along that an earlier batch has of plates which are the same in this one. One that cannot be read is left out, and so is sliced again. */
+    static synchronized void takeOver(File filesDir, String from, String to) throws IOException {
+        BatchSliceRequestStore.Request earlier = BatchSliceRequestStore.read(filesDir, from), request = BatchSliceRequestStore.read(filesDir, to);
+        File there = BatchSliceRequestStore.jobDirectory(filesDir, from), here = BatchSliceRequestStore.jobDirectory(filesDir, to);
+        HashMap<Integer, JSONObject> had = readEntries(there), have = readEntries(here);
+        for (PlateStore.Plate plate : request.plates) {
+            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Batch check cancelled");
+            if (!had.containsKey(plate.index) || have.containsKey(plate.index) || !request.identity(plate.index).equals(earlier.identity(plate.index))) continue;
+            try {
+                read(filesDir, request, there, had, plate);
+                copy(plateDirectory(new File(there, RESULTS), plate.index), plateDirectory(new File(here, RESULTS), plate.index));
+                have.put(plate.index, had.get(plate.index));
+            } catch (Exception unreadable) {
+                // It is made again, as it would be without the earlier batch.
+            }
+        }
+        if (!have.isEmpty()) writeManifest(here, have);
+    }
+
+    private static void copy(File from, File to) throws IOException {
+        File[] files = from.listFiles();
+        if (files == null || !to.isDirectory() && !to.mkdirs()) throw new IOException("Could not copy a plate result");
+        for (File file : files) {
+            if (PrinterTransport.isSymbolicLink(file) || !file.isFile()) throw new IOException("Plate result directory is invalid");
+            java.nio.file.Files.copy(file.toPath(), new File(to, file.getName()).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     /** Everything of one plate, for the moment it is on screen; null when the batch has no such plate. */

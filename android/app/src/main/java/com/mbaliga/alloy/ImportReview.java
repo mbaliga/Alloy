@@ -54,7 +54,11 @@ final class ImportReview {
         return leftOut.isEmpty() ? "Your recipe stays" : "Not everything was opened";
     }
 
-    String message(String current) {
+    String message(String current) { return message(current, 0); }
+
+    /** @param plate the number of the plate the file was opened on: another one can be open by the time of the answer */
+    String message(String current, int plate) {
+        String on = plate > 0 ? "plate " + plate : "this plate";
         StringBuilder text = new StringBuilder();
         if (!leftOut.isEmpty())
             text.append("Left out of this file: ").append(MeshModel.leftOutText(leftOut)).append(". Alloy opens only what is printed as a solid.\n\n");
@@ -72,8 +76,8 @@ final class ImportReview {
             text.append("This file was saved with its own printer and recipe:\n").append(profile.name);
             for (String note : notes) text.append("\n\n").append(note);
             text
-                    .append("\n\nYou are using:\n").append(current)
-                    .append("\n\nUsing the file's replaces the printer and recipe of this plate. You can change the recipe afterwards.");
+                    .append(plate > 0 ? "\n\nPlate " + plate + " uses:\n" : "\n\nYou are using:\n").append(current)
+                    .append("\n\nUsing the file's replaces the printer and recipe of ").append(on).append(". You can change the recipe afterwards.");
         }
         return text.toString().trim();
     }

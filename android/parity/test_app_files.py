@@ -334,8 +334,11 @@ class SourceRulesTest(unittest.TestCase):
                 self.assertRegex(body, r"discardResults\(OpenForms\.About\.|applyLoadedModel\(|clearLoadedModelForPlate\(")
         self.assertIn("discardResults(OpenForms.About.MODEL)", dict(methods)["clearLoadedModelForPlate"])
         dropped = "".join(dict(methods)[name] for name in ("discardResults", "hideResult", "takeSliceOffScreen"))
-        for what in ("slice = null", "stagedArtifact = null", "lastBatch = null", "setResult(null)", "shownSlice.dropped()", "cancelPackage()"):
+        for what in ("slice = null", "stagedArtifact = null", "setResult(null)", "shownSlice.dropped()", "cancelPackage()", "status.setText("):
             self.assertIn(what, dropped)
+        # What a batch has of a plate is used only while it is the slice of that plate as it is now, and nothing reads the batch past that.
+        self.assertIn("BatchSliceRequestStore.identity(plate, recipeNow(plate.index).config).equals(result.identity)", dict(methods)["slicedInBatch"])
+        self.assertEqual({name for name, body in methods if "lastBatch.plates" in body}, {"slicedInBatch", "forgetInBatch", "withPackage"})
 
     def test_forms_read_their_boxes_through_showForm(self):
         # The button of a window closes it whatever its listener finds, and everything typed is gone.
@@ -351,11 +354,12 @@ class SourceRulesTest(unittest.TestCase):
         # Whatever takes another recipe or model says so, or a form from before would write the old one back.
         for name, body in methods:
             if name not in ("onCreate", "copyConfig") and re.search(r"\bcopyConfig\(\w+(?:\.\w+)?, (?:this\.)?config\)|\.applyTo\(config\)", body):
-                self.assertIn("OpenForms.About.RECIPE", body, name)
+                self.assertRegex(body, r"OpenForms\.About\.RECIPE|closeFormsOfOtherPlate\(\)", name)
             if re.search(r"(?:^|\W)sourceModel = |(?<![.\w])model = (?!null;\s*\n\s*sourceModel = null;\s*\n\s*unmodified)", body) and name not in ("onCreate", "rebuildModel"):
                 self.assertRegex(body, r"OpenForms\.About\.MODEL|reshape\(|showEmptyPlate|loadShowcase", name)
         methods = dict(methods)
         self.assertIn("closeForms(changed)", methods["discardResults"])
+        for about in ("RECIPE", "MODEL", "SLICE"): self.assertIn(f"OpenForms.About.{about}", methods["closeFormsOfOtherPlate"])
         self.assertIn("closeForms(OpenForms.About.SLICE)", methods["takeSliceOffScreen"])
         self.assertIn("closeForms(OpenForms.About.STOCK)", methods["updateInventorySummary"])
         self.assertIn("openForms.opened(window, about)", methods["showForm"])

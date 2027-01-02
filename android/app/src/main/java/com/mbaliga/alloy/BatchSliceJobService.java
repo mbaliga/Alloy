@@ -205,8 +205,10 @@ public final class BatchSliceJobService extends Service {
             handler.removeCallbacks(watchdog);
             handler.postDelayed(watchdog, 30_000L);
             publish(jobId, BatchSliceJobStore.State.RUNNING, "Slicing plates", 1, "Preparing the plates");
+            java.util.Map<Integer, String> there = BatchSliceResultStore.files(batchDir);
+            if (!there.isEmpty()) store.progress(jobId, there.size(), there.size() * 100 / request.plates.size(), "Preparing the plates");
             BatchSliceJobController.BatchResult result = BatchSliceJobController.run(
-                    getContentResolver(), filesDir, request.plates, request.recipes, engine,
+                    getContentResolver(), filesDir, request.plates, request.recipes, there, engine,
                     (plate, completed, total) -> {
                         if (cancelRequested || Thread.currentThread().isInterrupted()) throw new CancellationException("Batch slice cancelled");
                         lastProgressAt = SystemClock.uptimeMillis();
@@ -225,7 +227,7 @@ public final class BatchSliceJobService extends Service {
                     });
             if (cancelRequested || Thread.currentThread().isInterrupted()) throw new CancellationException("Batch slice cancelled");
             BatchSliceJobController.BatchResult verified = BatchSliceResultStore.read(filesDir, getContentResolver(), request, batchDir);
-            if (verified.plates.size() != result.plates.size()) throw new IllegalStateException("Batch result count changed during validation");
+            if (verified.plates.size() != result.plates.size() + there.size()) throw new IllegalStateException("Batch result count changed during validation");
             store.complete(jobId, "All " + verified.plates.size() + " plates are ready");
             publish(jobId, BatchSliceJobStore.State.COMPLETED, "All " + verified.plates.size() + " plates are ready", 100, "Complete");
         } catch (CancellationException ignored) {

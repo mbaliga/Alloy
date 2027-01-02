@@ -117,13 +117,15 @@ void AlloyBackend::importModels(const QVariant& urls) {
     const QVariant plain = unwrap(urls);
     const QVariantList list = plain.type() == QVariant::List ? plain.toList() : QVariantList{plain};
     for (const QVariant& v : list) waiting_ << toLocalPath(v);
-    if (!reader_.isRunning()) readWaiting();
+    // A reader that is through still has to hand its models over, and a new one in its place would drop them.
+    if (!importing_) readWaiting();
 }
 
 void AlloyBackend::readWaiting() {
     if (waiting_.isEmpty()) return;
     const QStringList paths = waiting_;
     waiting_.clear();
+    importing_ = true;
     reader_.setFuture(QtConcurrent::run(&AlloyBackend::readFiles, paths));
     emit importingChanged();
 }
@@ -161,6 +163,7 @@ void AlloyBackend::onModelsRead() {
     if (!waiting_.isEmpty()) { readWaiting(); return; }
     setImportError(errors_.join('\n'));
     errors_.clear();
+    importing_ = false;
     emit importingChanged();
     emit importFinished();
 }

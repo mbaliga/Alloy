@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 
 /** One plate with a model more, or with a part less. What is there already keeps its shape, its names and its places to each other. */
 final class PlateParts {
@@ -18,26 +19,45 @@ final class PlateParts {
      * there is no room, or only where the printer keeps the plate free and nothing stands there yet.
      */
     static float[] room(MeshModel there, MeshModel added, float bedX, float bedY, NoPrintArea noPrint) {
-        float width = added.maxX - added.minX, depth = added.maxY - added.minY;
-        float[] place = room(there, width, depth, bedX, bedY, noPrint);
-        if (place == null && width != depth) place = room(there, depth, width, bedX, bedY, noPrint);
-        else if (place != null) return new float[]{place[0], place[1], 0f};
-        return place == null ? null : new float[]{place[0], place[1], 1f};
+        return rooms(there, java.util.Collections.singletonList(added), bedX, bedY, noPrint).get(0);
     }
 
-    private static float[] room(MeshModel there, float width, float depth, float bedX, float bedY, NoPrintArea noPrint) {
+    /** As above for several models, each beside those before it: what has no room is null, and the next one is tried all the same. */
+    static ArrayList<float[]> rooms(MeshModel there, List<MeshModel> added, float bedX, float bedY, NoPrintArea noPrint) {
+        ArrayList<float[]> boxes = new ArrayList<>(), places = new ArrayList<>();
+        float right = there.maxX - there.minX, back = there.maxY - there.minY;
         // Hundreds of pieces are one thing with pieces, and no gap in it is worth the time.
-        final int count = there.parts.length > PlateStore.MAX_MODELS ? 1 : there.parts.length;
-        float[][] boxes = new float[count + 1][];
+        if (there.parts.length > PlateStore.MAX_MODELS) boxes.add(new float[]{0f, 0f, right, back});
+        else for (int part = 0; part < there.parts.length; part++) {
+            MeshModel.PartBounds at = there.partBounds(part);
+            boxes.add(new float[]{at.minX - there.minX, at.minY - there.minY, at.maxX - there.minX, at.maxY - there.minY});
+        }
+        for (MeshModel next : added) {
+            float width = next.maxX - next.minX, depth = next.maxY - next.minY;
+            float[] place = room(boxes, right, back, width, depth, bedX, bedY, noPrint);
+            boolean turned = place == null && width != depth;
+            if (turned) place = room(boxes, right, back, depth, width, bedX, bedY, noPrint);
+            places.add(place == null ? null : new float[]{place[0], place[1], turned ? 1f : 0f});
+            if (place == null) continue;
+            float wide = turned ? depth : width, deep = turned ? width : depth, left = Math.min(0f, place[0]), front = Math.min(0f, place[1]);
+            boxes.add(new float[]{place[0], place[1], place[0] + wide, place[1] + deep});
+            // The next place counts from the corner of them all.
+            for (float[] box : boxes) for (int side = 0; side < 4; side++) box[side] -= side % 2 == 0 ? left : front;
+            right = Math.max(right, place[0] + wide) - left;
+            back = Math.max(back, place[1] + deep) - front;
+        }
+        return places;
+    }
+
+    private static float[] room(ArrayList<float[]> there, float right, float back, float width, float depth, float bedX, float bedY, NoPrintArea noPrint) {
+        final int count = there.size();
+        float[][] boxes = there.toArray(new float[count + 1][]);
         // To the right and behind first, as files are laid out that are opened together.
         java.util.Comparator<Float> order = java.util.Comparator.<Float, Boolean>comparing(at -> at < 0f).thenComparing(at -> Math.abs(at));
         java.util.TreeSet<Float> across = new java.util.TreeSet<>(order), along = new java.util.TreeSet<>(order);
-        float right = there.maxX - there.minX, back = there.maxY - there.minY;
         across.add(0f); along.add(0f);
         for (int part = 0; part < count; part++) {
-            MeshModel.PartBounds at = there.partBounds(part);
-            float[] box = boxes[part] = count < there.parts.length ? new float[]{0f, 0f, right, back}
-                    : new float[]{at.minX - there.minX, at.minY - there.minY, at.maxX - there.minX, at.maxY - there.minY};
+            float[] box = boxes[part];
             across.add(box[0]); across.add(box[2] + GAP_MM); across.add(box[0] - GAP_MM - width);
             along.add(box[1]); along.add(box[3] + GAP_MM); along.add(box[1] - GAP_MM - depth);
         }
@@ -92,6 +112,14 @@ final class PlateParts {
             parts.add(new MeshModel.Part(free, together.parts[index].triangleStart, together.parts[index].triangleCount));
         }
         return MeshModel.generated(name, vertices, together.triangles, parts);
+    }
+
+    /** A body of one part, and that part, under the name it is known by on the plate. */
+    static MeshModel named(MeshModel body, String name) throws IOException {
+        if (body.parts.length != 1) return body;
+        ArrayList<MeshModel.Part> part = new ArrayList<>();
+        part.add(new MeshModel.Part(name, 0, body.parts[0].triangleCount));
+        return MeshModel.generated(name, body.vertices, body.triangles, part);
     }
 
     static MeshModel without(String name, MeshModel model, int part) throws IOException {

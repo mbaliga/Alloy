@@ -139,7 +139,7 @@ public final class ScreensCheck {
         questions.put("recipe after another material", () -> call("recipeForm", new Class<?>[]{RecipeSection.class, RecipeChange.class}, RecipeSection.MATERIAL, change));
         questions.put("another material", () -> { call("showMaterialRecipePicker", new Class<?>[0]); StartCheck.find("PETG HF").performClick(); });
         questions.put("how warm is the plate", () -> call("applyBundledProfile", new Class<?>[]{RecipeChange.class}, change));
-        questions.put("a preset over a recipe of one's own", () -> call("offerImportedRecipe", new Class<?>[]{ProfileCatalog.Imported.class}, preset()));
+        questions.put("a preset over a recipe of one's own", () -> call("offerImportedRecipe", new Class<?>[]{int.class, ProfileCatalog.Imported.class}, 0, preset()));
         questions.put("a plate the filament is not made for", () -> {
             Slicer.Config cold = mine.copy();
             BuildPlate.use(cold, "Cool Plate");
@@ -159,6 +159,18 @@ public final class ScreensCheck {
         questions.put("the plates", () -> call("showPlates", new Class<?>[0]));
         BatchSliceJobController.BatchResult sliced = BatchSliceJobController.run(activity.getContentResolver(), activity.getFilesDir(), plates.plates(), new Slicer.Config(), new LegacyOfflineEngine(), null, null);
         questions.put("all plates are sliced", () -> call("showBatchSummary", new Class<?>[]{BatchSliceJobController.BatchResult.class}, sliced));
+        questions.put("a batch with a hole", () -> {
+            try { set("lastBatch", sliced); } catch (Exception error) { throw new AssertionError(error); }
+            call("exportBatchArchive", new Class<?>[0]);
+        });
+        questions.put("several without room", () -> {
+            try {
+                ArrayList<MeshModel> bodies = new ArrayList<>();
+                ArrayList<Integer> left = new ArrayList<>();
+                for (int index = 0; index < 9; index++) { bodies.add(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "Mounting plate for the lamp, number " + index + ".stl", 50, 50, 10)); if (index > 1) left.add(index); }
+                call("sayNoRoom", new Class<?>[]{java.util.List.class, java.util.List.class, boolean.class, java.util.function.Consumer.class}, bodies, left, true, null);
+            } catch (java.io.IOException error) { throw new AssertionError(error); }
+        });
         questions.put("the other plates too", () -> {
             try {
                 ProfileCatalog.Profile p1s = ProfileCatalog.loadInitialByPrinterId(activity.getAssets(), "bambu.p1s");

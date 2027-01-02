@@ -175,7 +175,7 @@ public final class PlatesCheck {
         UseCheck.same(CASE, KeepCheck.recipe(), what + ", plate 1");
     }
 
-    private static Uri project3mf(File place, String walls) throws Exception {
+    static Uri project3mf(File place, String walls) throws Exception {
         File file = new File(place, "friend.3mf");
         String model = "<model unit=\"millimeter\"><resources><object id=\"1\" type=\"model\"><mesh><vertices><vertex x=\"0\" y=\"0\" z=\"0\"/><vertex x=\"20\" y=\"0\" z=\"0\"/>"
                 + "<vertex x=\"0\" y=\"20\" z=\"0\"/><vertex x=\"0\" y=\"0\" z=\"20\"/></vertices><triangles><triangle v1=\"0\" v2=\"2\" v3=\"1\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/>"
@@ -202,7 +202,7 @@ public final class PlatesCheck {
         UseCheck.settle();
         UseCheck.call("importUris", new ArrayList<>(Arrays.asList(project3mf(place, "4"))), null, null);
         UseCheck.press("Put it on a new plate");
-        KeepCheck.said("whose recipe", "the printer and recipe of this plate");
+        KeepCheck.said("whose recipe", "Plate 2 uses:", "the printer and recipe of plate 2");
         UseCheck.press("Use the file's");
         UseCheck.same("P1S", printer(), "the plate of the file");
         open(0);

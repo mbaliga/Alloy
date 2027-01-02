@@ -195,6 +195,7 @@ class AlloyLinuxTests(unittest.TestCase):
             self.assertEqual(result["active_plate"], 1)
             self.assertEqual(result["model_count"], 2)
             self.assertEqual([plate["name"] for plate in result["plates"]], ["Box", "Bow parts"])
+            self.assertEqual(result["plates"][0]["recipe"], {"printer": "A1 Mini", "material": "PLA", "infill_percent": None, "supports": None})
             self.assertEqual(result["plates"][1]["models"][0]["inspection"]["format"], "obj")
             self.assertEqual(result["plates"][0]["models"][0]["inspection"]["triangles"], 4)
 

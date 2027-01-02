@@ -96,6 +96,7 @@ class AppFilesOnLinuxTest(unittest.TestCase):
         self.assertEqual([plate["index"] for plate in result["plates"]], [0, 3])
         self.assertEqual([plate["entry"] for plate in result["plates"]],
                          ["plates/plate-01 plate0 NOT FOR PRINTING.gcode.3mf", "plates/plate-04 plate3 NOT FOR PRINTING.gcode.3mf"])
+        self.assertEqual([(plate["printer"], plate["material"]) for plate in result["plates"]], [("Bambu Lab A1 Mini", "PLA")] * 2)
         # The mark is no way round the engine's own word.
         claimed = rewritten(batch, self.folder / "claimed.alloy-batch.zip",
                             lambda name, data: data.replace(b'"engine_verified":false', b'"engine_verified":true') if name == "alloy-batch.json" else data)
@@ -107,6 +108,12 @@ class AppFilesOnLinuxTest(unittest.TestCase):
         self.assertEqual((result["version"], result["thumbnail"], result["history_steps"]), (3, True, 2))
         self.assertEqual([plate["model_count"] for plate in result["plates"]], [41, 0, 1])
         self.assertEqual(result["model_count"], 41)
+        # Each plate says what it is sliced with, its own or the project's.
+        recipes = [plate["recipe"] for plate in result["plates"]]
+        self.assertEqual(recipes[0], recipes[1])
+        self.assertEqual((recipes[0]["infill_percent"], recipes[0]["supports"]), (15.0, False))
+        self.assertEqual(recipes[2], {"printer": "Bambu Lab P1S", "material": "PLA", "infill_percent": 55.0, "supports": True})
+        self.assertIn("PLA Basic", recipes[0]["material"])
         wrapped = result["plates"][2]["models"][0]
         self.assertEqual((wrapped["name"], wrapped["inspection"]["triangles"]), ("wrapped.3mf", 24))
 

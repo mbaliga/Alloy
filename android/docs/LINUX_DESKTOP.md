@@ -52,7 +52,8 @@ python3 tools/alloy_linux.py inspect-project ./Box\ project.alloy.zip
 
 The project command validates the bounded ZIP, manifest version (1 to 3), plate/index
 references, undo steps, model byte counts and SHA-256 records, then inspects each referenced
-STL/OBJ/3MF source and reports its dimensions, parts and mesh-health counters.
+STL/OBJ/3MF source and reports its dimensions, parts and mesh-health counters, and for
+each plate the `recipe` it is sliced with: printer, material, infill and supports.
 It rejects unexpected entries, traversal names, unreferenced v2 model files,
 oversized compressed/decompressed data, and invalid thumbnails. A plate may hold up
 to 64 models of up to 100 MB each, as on the phone. A STEP source is checked against

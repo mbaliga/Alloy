@@ -81,7 +81,7 @@ public final class BatchSliceRequestStore {
                 encodedPlates.put(encodePlate(new PlateStore.Plate(plate.index, plate.name, cachedUris, names,
                         plate.scale, plate.rotationDegrees, plate.tiltXDegrees, plate.tiltYDegrees,
                         plate.selectedPart, plate.partTransforms, plate.geometryRepairEnabled, plate.packingWidth))
-                        .put("recipe", encodeConfig(recipes.config(plate.index))));
+                        .put("recipe", encodeConfig(recipes.config(plate.index))).put("sha256", identity(plate, recipes.config(plate.index))));
             } catch (Exception error) {
                 throw new IOException("Batch plate could not be encoded", error);
             }
@@ -116,6 +116,7 @@ public final class BatchSliceRequestStore {
             // Jobs from before each plate had a recipe of its own hold one for all.
             JSONObject common = value.optJSONObject("recipe");
             PlateRecipes recipes = null;
+            TreeMap<Integer, String> identities = new TreeMap<>();
             JSONArray values = value.getJSONArray("plates");
             if (values.length() <= 0 || values.length() > PlateStore.MAX_PLATES) throw new IOException("Batch plate count is invalid");
             ArrayList<PlateStore.Plate> plates = new ArrayList<>();
@@ -130,9 +131,11 @@ public final class BatchSliceRequestStore {
                 PlateRecipes.Recipe recipe = new PlateRecipes.Recipe(parseConfig(own == null ? common : own), null);
                 if (recipes == null) recipes = new PlateRecipes(recipe);
                 recipes.put(plate.index, recipe);
+                String identity = values.getJSONObject(index).optString("sha256", "");
+                identities.put(plate.index, identity.isEmpty() ? identity(plate, recipe.config) : identity);
             }
             Collections.sort(plates, Comparator.comparingInt(value1 -> value1.index));
-            return new Request(jobId, displayName, projectSha256.toLowerCase(Locale.US), recipes, plates);
+            return new Request(jobId, displayName, projectSha256.toLowerCase(Locale.US), recipes, plates, identities);
         } catch (IOException error) {
             throw error;
         } catch (Exception error) {
@@ -192,6 +195,11 @@ public final class BatchSliceRequestStore {
     public static String fingerprint(ArrayList<PlateStore.Plate> plates, Slicer.Config config) throws IOException {
         if (config == null) throw new IOException("Batch fingerprint inputs are invalid");
         return fingerprint(plates, PlateRecipes.one(config));
+    }
+
+    /** Fingerprint of one plate with its recipe: a slice belongs to it for as long as this stays the same, whatever becomes of the other plates. */
+    static String identity(PlateStore.Plate plate, Slicer.Config config) throws IOException {
+        return fingerprint(new ArrayList<>(Collections.singletonList(plate)), config);
     }
 
     /** Fingerprint of the plates as they are, each with its recipe. */
@@ -406,8 +414,13 @@ public final class BatchSliceRequestStore {
         public final Slicer.Config config;
         final PlateRecipes recipes;
         public final ArrayList<PlateStore.Plate> plates;
-        Request(String jobId, String displayName, String projectSha256, PlateRecipes recipes, ArrayList<PlateStore.Plate> plates) {
-            this.jobId = jobId; this.displayName = displayName; this.projectSha256 = projectSha256; this.recipes = recipes; this.config = recipes.config(plates.get(0).index); this.plates = new ArrayList<>(plates);
+        private final Map<Integer, String> identities;
+
+        /** {@link BatchSliceRequestStore#identity} of a plate as it was when this was asked for. */
+        String identity(int plate) { return identities.get(plate); }
+
+        Request(String jobId, String displayName, String projectSha256, PlateRecipes recipes, ArrayList<PlateStore.Plate> plates, Map<Integer, String> identities) {
+            this.identities = identities; this.jobId = jobId; this.displayName = displayName; this.projectSha256 = projectSha256; this.recipes = recipes; this.config = recipes.config(plates.get(0).index); this.plates = new ArrayList<>(plates);
         }
     }
 }

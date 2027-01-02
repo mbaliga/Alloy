@@ -278,48 +278,65 @@ final class GlesViewportSurface extends GLSurfaceView {
      * while a surface is warming up (notably after process restore or on
      * software-rendered devices), so its failure falls back to the bounded
      * CPU thumbnail. A failed presentation capture must never make artifact
-     * staging fail or leave its caller waiting indefinitely.
+     * staging fail or leave its caller waiting indefinitely: a surface that is
+     * paused, lost or busy may not answer at all, so the answer comes without
+     * it after a while, and is null only when nothing could be drawn.
      */
     void capturePng(int maxSize, ViewportView.PngCaptureListener listener) {
         if (listener == null) return;
         if (getWidth() <= 0 || getHeight() <= 0 || !getHolder().getSurface().isValid()) {
-            listener.onCaptured(thumbnailPng(maxSize));
+            listener.onCaptured(drawnPng(maxSize));
             return;
         }
         final int bound = Math.max(64, Math.min(2_048, maxSize));
-        final Bitmap full = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
+        final Handler main = new Handler(Looper.getMainLooper());
+        final boolean[] answered = new boolean[1];
+        final Runnable without = () -> {
+            if (answered[0]) return;
+            answered[0] = true;
+            listener.onCaptured(drawnPng(bound));
+        };
+        final Bitmap full;
+        try { full = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888); }
+        catch (OutOfMemoryError large) { without.run(); return; }
+        main.postDelayed(without, CAPTURE_MS);
         try {
+            // Until this answers, the copy may still be written, so nothing else gives the bitmap back.
             PixelCopy.request(getHolder().getSurface(), full, result -> {
-                if (result != PixelCopy.SUCCESS) {
-                    full.recycle();
-                    listener.onCaptured(thumbnailPng(bound));
-                    return;
-                }
-                Bitmap output = full;
-                Bitmap scaled = null;
-                try {
-                    float scale = Math.min(1f, bound / (float) Math.max(full.getWidth(), full.getHeight()));
-                    if (scale < 1f) {
-                        scaled = Bitmap.createScaledBitmap(full,
-                                Math.max(1, Math.round(full.getWidth() * scale)),
-                                Math.max(1, Math.round(full.getHeight() * scale)), true);
-                        output = scaled;
-                    }
-                    ByteArrayOutputStream encoded = new ByteArrayOutputStream(Math.min(2 * 1024 * 1024,
-                            output.getWidth() * output.getHeight()));
-                    if (!output.compress(Bitmap.CompressFormat.PNG, 100, encoded)) {
-                        listener.onCaptured(null);
-                    } else {
-                        listener.onCaptured(encoded.toByteArray());
-                    }
-                } finally {
-                    if (scaled != null) scaled.recycle();
-                    full.recycle();
-                }
-            }, new Handler(Looper.getMainLooper()));
+                main.removeCallbacks(without);
+                byte[] png = null;
+                try { if (result == PixelCopy.SUCCESS && !answered[0]) png = png(full, bound); }
+                catch (RuntimeException | OutOfMemoryError failed) { android.util.Log.w("Alloy", "The view could not be made into a picture", failed); }
+                full.recycle();
+                if (png == null) { without.run(); return; }
+                answered[0] = true;
+                listener.onCaptured(png);
+            }, main);
         } catch (RuntimeException error) {
+            main.removeCallbacks(without);
             full.recycle();
-            listener.onCaptured(thumbnailPng(bound));
+            without.run();
+        }
+    }
+
+    /** How long the graphics chip has for its picture. */
+    private static final long CAPTURE_MS = 4_000L;
+
+    /** The picture drawn without the graphics chip, or null where even that fails. */
+    private byte[] drawnPng(int maxSize) {
+        try { return thumbnailPng(maxSize); }
+        catch (RuntimeException | OutOfMemoryError failed) { return null; }
+    }
+
+    private static byte[] png(Bitmap full, int bound) {
+        float scale = Math.min(1f, bound / (float) Math.max(full.getWidth(), full.getHeight()));
+        Bitmap output = scale >= 1f ? full : Bitmap.createScaledBitmap(full, Math.max(1, Math.round(full.getWidth() * scale)),
+                Math.max(1, Math.round(full.getHeight() * scale)), true);
+        try {
+            ByteArrayOutputStream encoded = new ByteArrayOutputStream(Math.min(2 * 1024 * 1024, output.getWidth() * output.getHeight()));
+            return output.compress(Bitmap.CompressFormat.PNG, 100, encoded) ? encoded.toByteArray() : null;
+        } finally {
+            if (output != full) output.recycle();
         }
     }
 

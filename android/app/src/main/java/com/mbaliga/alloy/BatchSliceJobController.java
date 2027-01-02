@@ -42,6 +42,15 @@ public final class BatchSliceJobController {
         public final Slicer.Result slice;
         public final PrinterTransport.Artifact artifact;
         public final int layers;
+        /** What it was sliced with, and {@link BatchSliceRequestStore#identity} of the plate then; null where nobody asked. */
+        Slicer.Config recipe;
+        String identity;
+
+        PlateResult madeFrom(Slicer.Config recipe, String identity) {
+            this.recipe = recipe;
+            this.identity = identity;
+            return this;
+        }
 
         PlateResult(PlateStore.Plate plate, MeshModel model, Slicer.Result slice,
                     PrinterTransport.Artifact artifact) {
@@ -64,7 +73,7 @@ public final class BatchSliceJobController {
         PlateResult numbers() {
             return new PlateResult(plate, null, new Slicer.Result("", new ArrayList<>(), slice.filamentMm, slice.warnings, slice.engineId,
                     slice.engineVerified, slice.printTimeSeconds, slice.printTimeSource, slice.travelMm, slice.supportFilamentMm,
-                    slice.startupFilamentMm, slice.previewLayers), artifact, layers);
+                    slice.startupFilamentMm, slice.previewLayers), artifact, layers).madeFrom(recipe, identity);
         }
     }
 
@@ -165,6 +174,18 @@ public final class BatchSliceJobController {
                            SlicerEngine engine,
                            PlateCallback plateCallback,
                            Slicer.ProgressListener listener) throws Exception {
+        return run(resolver, filesDir, plates, recipes, java.util.Collections.emptyMap(), engine, plateCallback, listener);
+    }
+
+    /** As below, for plates of which some are sliced already.
+     *  @param there the names of their files, by plate; they are left alone and are not in the result */
+    static BatchResult run(ContentResolver resolver, File filesDir,
+                           ArrayList<PlateStore.Plate> plates,
+                           PlateRecipes recipes,
+                           java.util.Map<Integer, String> there,
+                           SlicerEngine engine,
+                           PlateCallback plateCallback,
+                           Slicer.ProgressListener listener) throws Exception {
         if (engine == null) throw new IllegalArgumentException("Slicer engine is required");
         ArrayList<PlateStore.Plate> nonEmpty = new ArrayList<>();
         for (PlateStore.Plate plate : plates) {
@@ -173,27 +194,30 @@ public final class BatchSliceJobController {
         if (nonEmpty.isEmpty()) throw new IllegalArgumentException("Add a model to at least one plate before batch slicing");
 
         ArrayList<PlateResult> results = new ArrayList<>();
-        HashSet<String> staged = new HashSet<>();
+        HashSet<String> staged = new HashSet<>(there.values());
+        final int total = nonEmpty.size();
+        nonEmpty.removeIf(plate -> there.containsKey(plate.index));
+        final int before = total - nonEmpty.size();
         for (int index = 0; index < nonEmpty.size(); index++) {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException("Batch slice cancelled");
             PlateStore.Plate plate = nonEmpty.get(index);
-            final int plateNumber = index;
-            notify(listener, index * 100 / nonEmpty.size(), "Preparing " + plate.name);
+            final int plateNumber = before + index;
+            notify(listener, plateNumber * 100 / total, "Preparing " + plate.name);
             Slicer.Config plateConfig = recipes.config(plate.index).copy();
             MeshModel model = PlateModel.forEngine(loadPlate(resolver, filesDir, plate, plateConfig));
             Slicer.validate(model, plateConfig);
             Slicer.Result slice = engine.slice(model, plateConfig,
                     (percent, phase) -> notify(listener,
-                            (plateNumber * 100 + Math.max(0, Math.min(100, percent))) / nonEmpty.size(),
+                            (plateNumber * 100 + Math.max(0, Math.min(100, percent))) / total,
                             plate.name + "  ·  " + (phase == null ? "Slicing" : phase)));
             if (Thread.currentThread().isInterrupted()) throw new CancellationException("Batch slice cancelled");
             PrinterTransport.Artifact artifact = ArtifactStore.stage(filesDir, model, slice, plateConfig,
                     plate.name + "-plate-" + (plate.index + 1), null, staged);
             staged.add(artifact.displayName);
-            PlateResult result = new PlateResult(plate, model, slice, artifact);
-            if (plateCallback != null) plateCallback.onPlate(result, index + 1, nonEmpty.size());
+            PlateResult result = new PlateResult(plate, model, slice, artifact).madeFrom(plateConfig, BatchSliceRequestStore.identity(plate, plateConfig));
+            if (plateCallback != null) plateCallback.onPlate(result, plateNumber + 1, total);
             results.add(result.numbers());
-            notify(listener, (index + 1) * 100 / nonEmpty.size(), "Ready  ·  " + plate.name);
+            notify(listener, (plateNumber + 1) * 100 / total, "Ready  ·  " + plate.name);
         }
         return new BatchResult(results);
     }

@@ -81,6 +81,8 @@ public final class BatchArtifactArchive {
                                     : result.slice.printTimeSource)
                             .put("engine", result.slice == null ? "unknown" : result.slice.engineId)
                             .put("engine_verified", result.slice != null && result.slice.engineVerified);
+                    // Plates of one batch can be for different printers, and the G-code is the last place to look that up.
+                    if (result.recipe != null) encoded.put("printer", normalizeName(result.recipe.printer)).put("material", normalizeName(result.recipe.filament));
                 } catch (Exception error) {
                     throw new IOException("Batch manifest could not be encoded", error);
                 }
