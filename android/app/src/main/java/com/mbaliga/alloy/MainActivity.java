@@ -159,14 +159,14 @@ public final class MainActivity extends Activity {
     private boolean openingPrivateA1Study;
     private boolean modeling;
     private PlateChange plateChange;
-    /** The plate that was deleted last, with its steps, until another one is or the app is closed. */
-    /** A plate that can come back until the app is closed, with its steps. */
+    /** A plate that can come back while its project is open, with its steps and its recipe. */
     private static final class DeletedPlate {
         final PlateStore.Plate plate;
         final ModelHistoryStore.Timeline steps;
-        DeletedPlate(PlateStore.Plate plate, ModelHistoryStore.Timeline steps) { this.plate = plate; this.steps = steps; }
+        final PlateRecipes.Recipe recipe;
+        DeletedPlate(PlateStore.Plate plate, ModelHistoryStore.Timeline steps, PlateRecipes.Recipe recipe) { this.plate = plate; this.steps = steps; this.recipe = recipe; }
     }
-    private final ArrayList<DeletedPlate> deletedPlates = new ArrayList<>();
+    private ArrayList<DeletedPlate> deletedPlates = new ArrayList<>();
     /** The one whose neighbour is still on its way to the screen; should that not come, this one stays. */
     private DeletedPlate leavingPlate;
     /** The question whether to stop what is running; it goes when that has ended by itself. */
@@ -258,6 +258,8 @@ public final class MainActivity extends Activity {
         plateChange = new PlateChange(plateStore, projectStore, modelHistoryStore);
         previousProject = new PreviousProject(getSharedPreferences("alloy_previous_project", MODE_PRIVATE));
         plateHeat = new PlateHeat(getSharedPreferences("alloy_plate_heat", MODE_PRIVATE));
+        ArrayList<DeletedPlate> before = deletedBefore();
+        if (before != null) deletedPlates = before;
         pruneProjectFiles();
         pruneModelCache();
         activePlateIndex = plateStore.activeIndex();
@@ -331,10 +333,14 @@ public final class MainActivity extends Activity {
         try {
             plateStore.fillPackingWidth(PlateStore.packingWidthBefore(config));
             modelHistoryStore.fillPackingWidth(PlateStore.packingWidthBefore(config));
+            plateStore.fillRecipes(recipeInUse());
         } catch (RuntimeException full) {
             // No room for it on the phone: the plates open as they always did, and the next start tries again.
             android.util.Log.w("Alloy", "The layout of older plates could not be kept", full);
         }
+        PlateRecipes.Recipe open = recipeOf(activePlateIndex);
+        profile = open.profile;
+        copyConfig(open.config, config);
         SlicerEngine engine = BuildConfig.NATIVE_ENGINE_ENABLED
                 ? new NativeSlicerEngine(getCacheDir(), BuildConfig.NATIVE_ENGINE_VERIFIED)
                 : new LegacyOfflineEngine();
@@ -366,6 +372,13 @@ public final class MainActivity extends Activity {
         }
         if (incoming.isEmpty()) scheduleFirstRunOnboarding();
     }
+
+    /** The screen starts anew for another theme or size of letters, and the plates that were deleted can still come back after that. */
+    @SuppressWarnings("deprecation")
+    @Override public Object onRetainNonConfigurationInstance() { return deletedPlates; }
+
+    @SuppressWarnings({"deprecation", "unchecked"})
+    private ArrayList<DeletedPlate> deletedBefore() { return (ArrayList<DeletedPlate>) getLastNonConfigurationInstance(); }
 
     /** The theme that was chosen in the menu, where it is not the phone's own. */
     @Override protected void attachBaseContext(android.content.Context base) { super.attachBaseContext(ThemeChoice.applied(base)); }
@@ -721,15 +734,14 @@ public final class MainActivity extends Activity {
         if (job == null || job.state != BatchSliceJobStore.State.COMPLETED) return;
         final String jobId = job.jobId;
         final ArrayList<PlateStore.Plate> currentPlates = plateStore.plates();
-        final Slicer.Config currentConfig = config.copy();
         final String currentProjectHash;
-        try { currentProjectHash = BatchSliceRequestStore.fingerprint(currentPlates, currentConfig); }
+        try { currentProjectHash = BatchSliceRequestStore.fingerprint(currentPlates, recipesOfPlates()); }
         catch (Exception error) { return; }
         batchRestoring = true;
         activeBatchSnapshot = importExecutor.submit(() -> {
             try {
                 BatchSliceRequestStore.Request request = BatchSliceRequestStore.read(getFilesDir(), jobId);
-                boolean same = request.projectSha256.equalsIgnoreCase(currentProjectHash) && SliceRestore.sameConfig(request.config, currentConfig);
+                boolean same = request.projectSha256.equalsIgnoreCase(currentProjectHash);
                 if (!same && !showSummary) {
                     // Edited since: nothing to restore, and nothing anyone has to know.
                     mainHandler.post(() -> {
@@ -2729,7 +2741,8 @@ public final class MainActivity extends Activity {
 
     private void importBambuProfiles(ArrayList<Uri> sources) {
         if (sources == null || sources.isEmpty()) return;
-        final ProfileCatalog.Profile baseline = profile == null ? null : profile.with(config);
+        final ProfileCatalog.Profile inUse = profile;
+        final Slicer.Config made = config.copy();
         final long importId = profileImportIds.incrementAndGet();
         activeProfileImportId = importId;
         profileImporting = true;
@@ -2752,8 +2765,8 @@ public final class MainActivity extends Activity {
                         documents[index] = ProfileCatalog.readProfileDocument(input);
                     }
                 }
-                final ProfileCatalog.Imported recipe = ProfileCatalog.importPresets(baseline, documents, BundledPresets.load(getAssets()));
-                final ProfileCatalog.Profile imported = recipe.profile;
+                final ProfileCatalog.Imported recipe = ProfileCatalog.importPresets(inUse, made, documents, BundledPresets.load(getAssets()),
+                        documents.length == 1 ? "This file" : "One of the files");
                 mainHandler.post(() -> {
                     synchronized (MainActivity.this) {
                         if (importId != activeProfileImportId || !profileImporting || isFinishing()) return;
@@ -2791,14 +2804,14 @@ public final class MainActivity extends Activity {
     /** Takes a recipe from a file, and asks first where it would replace something a person set. */
     private void offerImportedRecipe(ProfileCatalog.Imported recipe) {
         Slicer.Config next = config.copy();
-        recipe.profile.startIn(next);
+        recipe.set.startIn(next);
         List<String> gone = RecipeChange.gone(profile, config, next);
         StringBuilder text = new StringBuilder(recipe.profile.name);
         for (String note : recipe.notes) text.append("\n\n").append(note);
         String plate = BuildPlate.trouble(next.nativeSettings);
         if (plate != null) text.append("\n\n").append(plate);
         if (gone.isEmpty()) {
-            if (useImportedRecipe(recipe.profile)) new Sheet(this, look).setTitle("Recipe imported")
+            if (useImportedRecipe(recipe)) new Sheet(this, look).setTitle("Recipe imported")
                     .setMessage(text.append("\n\nLook the recipe over before you slice."))
                     .setNegativeButton("Done", null).show();
             return;
@@ -2806,17 +2819,17 @@ public final class MainActivity extends Activity {
         follow(new Sheet(this, look).setTitle("Use this recipe?")
                 .setMessage(text.append("\n\nIt replaces what you set yourself: ").append(MeshModel.leftOutText(gone)).append("."))
                 .setNegativeButton("Keep mine", null)
-                .setPositiveButton("Use it", (dialog, which) -> { if (!editsWait()) useImportedRecipe(recipe.profile); }).show(), OpenForms.About.RECIPE);
+                .setPositiveButton("Use it", (dialog, which) -> { if (!editsWait()) useImportedRecipe(recipe); }).show(), OpenForms.About.RECIPE);
     }
 
-    private boolean useImportedRecipe(ProfileCatalog.Profile imported) {
+    private boolean useImportedRecipe(ProfileCatalog.Imported imported) {
         try {
-            rememberProfile(imported);
+            rememberProfile(imported.profile);
         } catch (IOException error) {
             showProfileImportFailure(error);
             return false;
         }
-        useProfile(imported);
+        useProfile(imported.profile, imported.set);
         status.setText((model == null ? "Add a model to begin" : READY) + "  ·  " + profilePrinterLabel() + ", " + profileMaterialLabel());
         refreshActions();
         return true;
@@ -2877,18 +2890,15 @@ public final class MainActivity extends Activity {
 
     /** @param done runs once another printer is in use. */
     private void showBundledProfilePicker(Runnable done) {
-        if (importedProfileActive()) {
-            say.stays("You are using an imported profile. Go back to the built-in one first, under Printer profile.");
-            return;
-        }
         try {
             List<ProfileCatalog.Profile> choices = ProfileCatalog.loadInitial(getAssets());
+            ProfileCatalog.Profile now = ProfileCatalog.printerOf(getAssets(), profile);
             Choices printers = new Choices(this, look, "Printer").tip("About the printer",
                     "The plate takes the size of this printer. Your material stays where the printer has a recipe for it, and so do layers, infill, walls, supports and build plate. Temperatures and speeds come with the printer.\n\nThe recipes are for planning and not approved for printing.");
+            if (profile != null && now == null) printers.now(profilePrinterLabel(), sizeAndNozzle(profile) + "  ·  from a file", () -> { });
             for (ProfileCatalog.Profile choice : choices) {
-                String size = choice.buildVolumeLabel() + "  ·  " + FieldValues.text(choice.nozzle, 2) + " mm nozzle";
-                if (choice.printerId.equals(profile == null ? "" : profile.printerId)) printers.now(MaterialWords.printer(choice.name), size, () -> { });
-                else printers.add(MaterialWords.printer(choice.name), size, look.ink, () -> choosePrinter(choice, done));
+                if (now != null && choice.printerId.equals(now.printerId)) printers.now(MaterialWords.printer(choice.name), sizeAndNozzle(profile), () -> { });
+                else printers.add(MaterialWords.printer(choice.name), sizeAndNozzle(choice), look.ink, () -> choosePrinter(choice, done));
             }
             follow(printers.show("Cancel"), OpenForms.About.RECIPE);
         } catch (Exception error) {
@@ -2896,31 +2906,96 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private static String sizeAndNozzle(ProfileCatalog.Profile printer) { return printer.buildVolumeLabel() + "  ·  " + FieldValues.text(printer.nozzle, 2) + " mm nozzle"; }
+
     /** Another printer with the material in use. Where it has no recipe for that, another material takes its place only after a yes. */
     private void choosePrinter(ProfileCatalog.Profile printer, Runnable done) {
         try {
-            ProfileCatalog.Profile same = RecipeChange.material(ProfileCatalog.loadMaterialProfiles(getAssets(), printer.printerId), profile);
-            ProfileCatalog.Profile next = same == null ? printer : same;
-            String was = profileMaterialLabel(), now = MaterialWords.name(next.filamentName), name = MaterialWords.printer(printer.name);
-            changeProfile(profile, config, next, profile == null || was.equals(now) ? null : "There is no recipe for " + was + " on the " + name + ". It takes the one for " + now + ".", change -> { applyBundledProfile(change); done.run(); });
+            ProfileCatalog.Profile next = forPrinter(printer, profile);
+            changeProfile(profile, config, next, anotherMaterial(profile, next), change -> {
+                applyBundledProfile(change);
+                done.run();
+                offerPrinterToOtherPlates(printer);
+            });
         } catch (IOException error) {
             say.stays("The materials cannot be opened: " + JobFailure.reason(error));
         }
     }
 
-    private interface Changed { void to(RecipeChange change); }
+    /** The recipe of a printer for the material in use, or its first one where it has none for that. */
+    private ProfileCatalog.Profile forPrinter(ProfileCatalog.Profile printer, ProfileCatalog.Profile now) throws IOException {
+        ProfileCatalog.Profile same = RecipeChange.material(ProfileCatalog.loadMaterialProfiles(getAssets(), printer.printerId), now);
+        return same == null ? printer : same;
+    }
+
+    private static String anotherMaterial(ProfileCatalog.Profile from, ProfileCatalog.Profile next) {
+        String was = from == null ? null : MaterialWords.name(from.filamentName), now = MaterialWords.name(next.filamentName);
+        return was == null || was.equals(now) ? null : "There is no recipe for " + was + " on the " + MaterialWords.printer(next.name) + ". It takes the one for " + now + ".";
+    }
+
+    /** Somebody with another printer has it for all plates, and somebody with two has not: the plates that are for another one are asked about. */
+    private void offerPrinterToOtherPlates(ProfileCatalog.Profile printer) throws IOException {
+        if (profile == null || !printer.printerId.equals(profile.printerId)) return;
+        final java.util.TreeMap<Integer, RecipeChange> changes = new java.util.TreeMap<>();
+        ArrayList<Integer> numbers = new ArrayList<>();
+        java.util.LinkedHashSet<String> from = new java.util.LinkedHashSet<>();
+        StringBuilder each = new StringBuilder();
+        for (PlateStore.Plate plate : plateStore.plates()) {
+            PlateRecipes.Recipe own = recipeOf(plate.index);
+            if (plate.index == activePlateIndex || own.profile == null || printer.printerId.equals(own.profile.printerId)) continue;
+            plateHeat.keep(own.profile, own.config.nativeSettings);
+            ProfileCatalog.Profile next = forPrinter(printer, own.profile);
+            RecipeChange change = new RecipeChange(own.profile, own.config, next, plateHeat);
+            changes.put(plate.index, change);
+            if (plate.uris.isEmpty()) continue;
+            numbers.add(plate.index + 1);
+            from.add(MaterialWords.printer(own.profile.name));
+            for (String said : new String[]{anotherMaterial(own.profile, next), fromFile(own.profile, next), change.lost()})
+                if (said != null) each.append("\n\nPlate ").append(plate.index + 1).append(": ").append(said);
+        }
+        if (changes.isEmpty()) return;
+        Runnable change = () -> {
+            if (editsWait()) return;
+            for (java.util.Map.Entry<Integer, RecipeChange> plate : changes.entrySet())
+                plateStore.saveRecipe(plate.getKey(), new PlateRecipes.Recipe(plate.getValue().config, plate.getValue().profile));
+            discardResults();
+            refreshActions();
+        };
+        // An empty plate is for whatever printer there is.
+        if (numbers.isEmpty()) { change.run(); return; }
+        boolean one = numbers.size() == 1;
+        follow(new Sheet(this, look).setTitle(one ? "The other plate too?" : "The other plates too?")
+                .setMessage(BatchReview.plates(numbers) + (one ? " is still for the " : " are still for the ") + MeshModel.leftOutText(from) + "." + each)
+                .setNegativeButton(one ? "Leave it" : "Leave them", null)
+                .setPositiveButton(one ? "Change it" : "Change them", (dialog, which) -> change.run()).show(), OpenForms.About.RECIPE);
+    }
+
+    private interface Changed { void to(RecipeChange change) throws IOException; }
+
+    /** What to know before a recipe that came with a file gives way to one of the app, or null. */
+    private static String fromFile(ProfileCatalog.Profile from, ProfileCatalog.Profile next) {
+        if (!ProfileCatalog.isImported(from)) return null;
+        return "This recipe came with a file. To have it back, open that file again."
+                + (from.nozzle == next.nozzle ? "" : " The new one is for a " + FieldValues.text(next.nozzle, 2) + " mm nozzle, not " + FieldValues.text(from.nozzle, 2) + " mm.");
+    }
 
     /** Works out the recipe for another profile, and asks first where something a person set or chose would go. */
     private void changeProfile(ProfileCatalog.Profile from, Slicer.Config now, ProfileCatalog.Profile next, String first, Changed then) {
         plateHeat.keep(from, now.nativeSettings);
         RecipeChange change = new RecipeChange(from, now, next, plateHeat);
-        String lost = change.lost(), said = first == null ? lost : lost == null ? first : first + "\n\n" + lost;
-        if (said == null) { then.to(change); return; }
-        String material = MaterialWords.name(next.filamentName);
-        boolean samePlastic = from != null && material.equals(MaterialWords.name(from.filamentName));
-        follow(new Sheet(this, look).setTitle(samePlastic ? "Change to the " + MaterialWords.printer(next.name) + "?" : "Change to " + material + "?").setMessage(said)
+        StringBuilder said = new StringBuilder();
+        for (String line : new String[]{first, fromFile(from, next), change.lost()}) if (line != null) said.append(said.length() == 0 ? "" : "\n\n").append(line);
+        if (said.length() == 0) { changed(change, then); return; }
+        String material = MaterialWords.name(next.filamentName), printer = MaterialWords.printer(next.name);
+        boolean samePlastic = from != null && material.equals(MaterialWords.name(from.filamentName)), samePrinter = from != null && printer.equals(MaterialWords.printer(from.name));
+        follow(new Sheet(this, look).setTitle(!samePlastic ? "Change to " + material + "?" : samePrinter ? "Use the built-in recipe?" : "Change to the " + printer + "?").setMessage(said)
                 .setNegativeButton("Keep mine", null)
-                .setPositiveButton("Change", (dialog, which) -> then.to(change)).show(), OpenForms.About.RECIPE);
+                .setPositiveButton("Change", (dialog, which) -> changed(change, then)).show(), OpenForms.About.RECIPE);
+    }
+
+    private void changed(RecipeChange change, Changed then) {
+        try { then.to(change); }
+        catch (IOException error) { say.stays("The profile could not be used: " + JobFailure.reason(error)); }
     }
 
     private void showMaterialRecipePicker() { chooseMaterial(profile, config, this::applyBundledProfile); }
@@ -2931,13 +3006,17 @@ public final class MainActivity extends Activity {
             say.stays("Choose a printer first");
             return;
         }
-        if (importedProfileActive()) {
-            say.stays("You are using an imported profile. Go back to the built-in one first, under Printer profile.");
-            return;
-        }
         try {
-            List<ProfileCatalog.Profile> choices = ProfileCatalog.loadMaterialProfiles(getAssets(), profile.printerId);
-            Choices materials = new Choices(this, look, "Material").tip("Materials for the " + profilePrinterLabel(), MaterialWords.guidance(profile.printerId));
+            ProfileCatalog.Profile printer = ProfileCatalog.printerOf(getAssets(), profile);
+            String printerName = MaterialWords.printer(profile.name);
+            Choices materials = new Choices(this, look, "Material");
+            if (ProfileCatalog.isImported(profile)) materials.now(MaterialWords.name(profile.filamentName), "From a file", () -> { });
+            if (printer == null) {
+                follow(materials.note("Alloy has no recipes of its own for the " + printerName + ". Import a filament preset under Printer profile, or choose another printer there.").show("Cancel"), OpenForms.About.RECIPE);
+                return;
+            }
+            materials.tip("Materials for the " + printerName, MaterialWords.guidance(printer.printerId));
+            List<ProfileCatalog.Profile> choices = ProfileCatalog.loadMaterialProfiles(getAssets(), printer.printerId);
             for (ProfileCatalog.Profile choice : choices) {
                 String name = MaterialWords.name(choice.filamentName), feeding = MaterialWords.feeding(choice.printerId, choice.material, choice.filamentName);
                 if (choice.id.equals(profile.id)) materials.now(name, feeding, () -> { });
@@ -2962,18 +3041,63 @@ public final class MainActivity extends Activity {
                 .putString(BUNDLED_PROFILE_ID, next.id).apply();
     }
 
-    /** Puts a profile and its recipe to work on what is open. */
-    private void useProfile(ProfileCatalog.Profile next) {
+    /** Puts a profile to work on the open plate, with the values of {@code set}: the same profile, or what somebody made of it. */
+    private void useProfile(ProfileCatalog.Profile next, ProfileCatalog.Profile set) {
         Slicer.Config fresh = config.copy();
-        next.startIn(fresh);
+        set.startIn(fresh);
         useRecipe(next, fresh);
+    }
+
+    // Every plate has a recipe of its own; the one in use is that of the open plate.
+
+    private PlateRecipes.Recipe recipeInUse() { return new PlateRecipes.Recipe(config, profile); }
+
+    private void keepRecipe() {
+        projectStore.saveRecipe(config);
+        plateStore.saveRecipe(activePlateIndex, recipeInUse());
+    }
+
+    /** The recipe of a plate. One that has none yet, like a new plate, goes by the one in use. */
+    private PlateRecipes.Recipe recipeOf(int plate) {
+        PlateRecipes.Recipe own = plateStore.recipe(plate);
+        if (own == null) return recipeInUse();
+        if (own.profile == null) return new PlateRecipes.Recipe(own.config, profile);
+        if (ProfileCatalog.isImported(own.profile)) return own;
+        try {
+            // A profile of the app is always the one of this version.
+            ProfileCatalog.Profile known = profile != null && profile.id.equals(own.profile.id) ? profile : ProfileCatalog.bundled(getAssets(), own.profile.id);
+            return known == null ? own : new PlateRecipes.Recipe(own.config, known);
+        } catch (IOException unreadable) { return own; }
+    }
+
+    private PlateRecipes recipesOfPlates() {
+        keepRecipe();
+        PlateRecipes all = new PlateRecipes(recipeInUse());
+        for (PlateStore.Plate plate : plateStore.plates()) all.put(plate.index, recipeOf(plate.index));
+        return all;
+    }
+
+    /** Another plate is the open one now, and so its recipe is the one in use. */
+    private void takeRecipeOfPlate() {
+        PlateRecipes.Recipe own = recipeOf(activePlateIndex);
+        try {
+            if (own.profile != null) rememberProfile(own.profile);
+        } catch (IOException error) {
+            say.stays("The recipe of this plate will not be remembered: " + JobFailure.reason(error));
+        }
+        profile = own.profile;
+        copyConfig(own.config, config);
+        recipeIsNewest = false;
+        keepRecipe();
+        closeForms(OpenForms.About.RECIPE);
+        updateRecipeMarkers();
     }
 
     private void useRecipe(ProfileCatalog.Profile next, Slicer.Config recipe) {
         profile = next;
         recipeIsNewest |= !SliceRestore.sameConfig(recipe, config);
         copyConfig(recipe, config);
-        projectStore.saveRecipe(config);
+        keepRecipe();
         discardResults(OpenForms.About.RECIPE);
         if (model != null) {
             headerView.show(model.displayName);
@@ -3012,7 +3136,7 @@ public final class MainActivity extends Activity {
                 .add("Material", profileMaterialLabel(), look.ink, this::showMaterialRecipePicker)
                 .add("What fits this printer", "Materials, feeders and spools", look.ink, this::showMaterialScopeReview)
                 .group("Files")
-                .add("Import a Bambu profile", this::openBambuProfile)
+                .add("Import a profile", "From Bambu Studio or Alloy", look.ink, this::openBambuProfile)
                 .add("Export this profile", this::openProfileExport);
         if (imported) page.add("Back to the built-in profile", null, look.bad, this::resetImportedProfile);
         page.tip("About this profile", (profile.verified ? "Approved for printing." : "For planning. Not approved for printing yet.") + "\n\nFrom " + profile.sourceName()
@@ -3049,27 +3173,16 @@ public final class MainActivity extends Activity {
             say.briefly("The built-in profile is in use already");
             return;
         }
-        follow(new Sheet(this, look)
-                .setTitle("Go back to the built-in profile?")
-                    .setMessage("The imported profile leaves this phone, and the recipe starts again from the built-in one. Models and plates stay.")
-                .setNegativeButton("Keep it", null)
-                .setPositiveButton("Go back", (ignored, which) -> {
-                    try {
-                        android.content.SharedPreferences profilePreferences = getPreferences(MODE_PRIVATE);
-                        String bundledPrinterId = profilePreferences.getString(BUNDLED_PROFILE_PRINTER_ID, "bambu.a1-mini");
-                        String bundledProfileId = profilePreferences.getString(BUNDLED_PROFILE_ID, "");
-                        ProfileCatalog.Profile restored = bundledProfileId.isEmpty()
-                                ? ProfileCatalog.loadInitialByPrinterId(getAssets(), bundledPrinterId)
-                                : ProfileCatalog.loadPlanningById(getAssets(), bundledProfileId);
-                        rememberProfile(restored);
-                        useProfile(restored);
-                        status.setText(model == null ? "Add a model to begin" : READY);
-                        refreshActions();
-                        say.briefly("Built-in profile in use");
-                    } catch (Exception error) {
-                        say.stays("The built-in profile could not be opened: " + JobFailure.reason(error));
-                    }
-                }).show(), OpenForms.About.RECIPE);
+        try {
+            ProfileCatalog.Profile printer = ProfileCatalog.printerOf(getAssets(), profile);
+            String none = printer != null ? null : "Alloy has no recipes of its own for the " + profilePrinterLabel() + ".";
+            if (printer == null) printer = ProfileCatalog.loadInitialByPrinterId(getAssets(), getPreferences(MODE_PRIVATE).getString(BUNDLED_PROFILE_PRINTER_ID, "bambu.a1-mini"));
+            ProfileCatalog.Profile next = forPrinter(printer, profile);
+            String first = none == null ? null : none + " This one is for the " + MaterialWords.printer(next.name) + " and " + MaterialWords.name(next.filamentName) + ".";
+            changeProfile(profile, config, next, first, this::applyBundledProfile);
+        } catch (IOException error) {
+            say.stays("The built-in profile could not be opened: " + JobFailure.reason(error));
+        }
     }
 
     private void rememberUriPermission(Uri uri, int flags) {
@@ -3142,7 +3255,7 @@ public final class MainActivity extends Activity {
         // for STEP conversion so a concurrent editor change cannot produce a
         // converted mesh whose cache identity and visible recipe disagree.
         final Slicer.Config importConfig = config.copy();
-        final ProfileCatalog.Profile importProfileBaseline = profile == null ? null : profile.with(config);
+        final ProfileCatalog.Profile inUse = profile;
         final boolean restoreGeometryRepair = restoreTransform && projectStore.savedGeometryRepair();
         final float layoutWidth = restoreTransform ? plateChange.packingWidth(PlateStore.packingWidth(config)) : PlateStore.packingWidth(config);
         cancelImport();
@@ -3220,7 +3333,7 @@ public final class MainActivity extends Activity {
             combined.geometryReport();
             final ArrayList<Uri> importedUris = new ArrayList<>(loadedUris);
             final ArrayList<String> importedNames = new ArrayList<>(names);
-            final ImportReview review = fileRecipe.review(importProfileBaseline, combined.leftOut, combined.painted);
+            final ImportReview review = fileRecipe.review(inUse, importConfig, combined.leftOut, combined.painted);
             mainHandler.post(() -> {
                 if (!importEnded(importId)) return;
                 try {
@@ -3228,8 +3341,8 @@ public final class MainActivity extends Activity {
                     if (beside) {
                         status.setText(READY);
                         importedModelStore.remember(getFilesDir(), importedUris, importedNames);
-                        addToPlate(combined, projectName, true, "It was not added");
-                        reviewOpenedFile(review.withoutProfile(), () -> {});
+                        if (addToPlate(combined, projectName, true, "It was not added", () -> loadUris(importedUris, importedNames, false)))
+                            reviewOpenedFile(review.withoutProfile(), () -> {});
                         runAfterRestore();
                         return;
                     }
@@ -3258,8 +3371,7 @@ public final class MainActivity extends Activity {
                         loadShowcaseWithoutReplacingSavedProject();
                         status.setText("Your saved model did not open. This is a stand-in.");
                     } else {
-                        activePlateIndex = kept.index;
-                        updatePlateMarker();
+                        backTo(kept);
                         if (kept.uris.isEmpty()) clearLoadedModelForPlate();
                         else {
                             plateChange.begin(kept);
@@ -3302,11 +3414,11 @@ public final class MainActivity extends Activity {
     private boolean reviewOpenedFile(ImportReview review, Runnable then) {
         if (review.profile != null) {
             Slicer.Config theirs = config.copy();
-            review.profile.startIn(theirs);
+            review.set.startIn(theirs);
             if (SliceRestore.sameConfig(theirs, config)) review = review.withoutProfile();
         }
         if (review.isEmpty()) return false;
-        final ProfileCatalog.Profile offered = review.profile;
+        final ProfileCatalog.Profile offered = review.profile, set = review.set;
         AlertDialog.Builder question = new Sheet(this, look).setTitle(review.title())
                 .setMessage(review.message(profile == null ? "the built-in recipe" : profile.name))
                 .setOnDismissListener(dialog -> then.run());
@@ -3314,7 +3426,7 @@ public final class MainActivity extends Activity {
         else question.setNegativeButton("Keep mine", null).setPositiveButton("Use the file's", (dialog, which) -> {
             try {
                 rememberProfile(offered);
-                useProfile(offered);
+                useProfile(offered, set);
                 status.setText(READY + "  ·  printer and recipe from the file");
                 refreshActions();
             } catch (IOException error) {
@@ -4055,23 +4167,51 @@ public final class MainActivity extends Activity {
                 generated = ModelWorkbench.create(primitive, primitive.label, w, d, h);
             }
             requireActiveBuildVolume(generated);
-            addToPlate(generated, primitive.label + "  ·  " + String.format(Locale.US, "%.0f × %.0f × %.0f mm", w, d, h), addToAssembly.isChecked(),
+            addToPlate(generated, primitive.label + "  ·  " + FieldValues.size(w) + " × " + FieldValues.size(d) + " × " + FieldValues.size(h) + " mm", addToAssembly.isChecked(),
                     "The shape could not be added");
         }, OpenForms.About.MODEL);
     }
 
-    /** Puts a new body on the plate, alone or beside what is there. */
     private void addToPlate(MeshModel body, String name, boolean beside, String failure) {
+        addToPlate(body, name, beside, failure, () -> addToPlate(body, name, false, failure));
+    }
+
+    /**
+     * Puts a new body on the plate, alone or where there is room beside what is there.
+     * @param elsewhere puts it on a plate of its own, for the one who wants that when there is no room
+     * @return false when there is none
+     */
+    private boolean addToPlate(MeshModel body, String name, boolean beside, String failure, Runnable elsewhere) {
         final MeshModel source = beside ? model : null;
-        final float bedX = activeBedX();
+        final float[] place = source == null ? null : PlateParts.room(source, body, activeBedX(), activeBedY(), Slicer.noPrintArea(config));
+        if (source != null && place == null) {
+            if (!fitsThePrinter(body)) {
+                say.stays(failure + ": it is larger than the plate, " + profileBuildVolumeLabel());
+                return false;
+            }
+            AlertDialog.Builder full = new Sheet(this, look).setTitle("There is no room left on this plate")
+                    .setMessage("“" + name + "” was not added." + (source.parts.length > 1 ? " Arrange parts, under Prepare, can make room." : ""))
+                    .setNegativeButton("Cancel", null);
+            if (plateStore.plates().size() < PlateStore.MAX_PLATES)
+                full.setPositiveButton("Put it on a new plate", (dialog, which) -> { if (!openingWaits() && createPlate()) elsewhere.run(); });
+            follow(full.show(), OpenForms.About.MODEL);
+            return false;
+        }
         final int parts = source == null ? 1 : source.parts.length + body.parts.length;
         final String together = source == null ? name : parts == 2 ? source.displayName + " and " + name : parts + " parts";
         generateModel("adding it", failure, together, "Added  ·  " + name, null, () -> {
             if (source == null) return body;
-            MeshModel made = PlateParts.with(together, source, body, bedX);
+            MeshModel made = PlateParts.with(together, source, body, place);
             requireActiveBuildVolume(made);
             return made;
         });
+        return true;
+    }
+
+    /** Whether it would fit on a plate of its own, as it stands or turned by a quarter. */
+    private boolean fitsThePrinter(MeshModel body) {
+        float width = body.maxX - body.minX, depth = body.maxY - body.minY;
+        return body.maxZ - body.minZ <= activeBedZ() && (width <= activeBedX() && depth <= activeBedY() || depth <= activeBedX() && width <= activeBedY());
     }
 
     /** Let the user preview a bounded finish and environment locally without misrepresenting it as generative AI. */
@@ -4594,36 +4734,33 @@ public final class MainActivity extends Activity {
     }
 
     private void reviewBeforeSlicing(PreparationValidator.Report preflight) {
+        reviewBefore(preflight, () -> requestNotificationPermissionIfNeeded(this::beginSlice), preflight.tooWideTogether ? this::autoArrangeParts : null);
+    }
+
+    /** What is wrong stops a slice, a warning is asked about each time, and what is only good to know is said once.
+     *  @param arrange what may put it right, or null */
+    private void reviewBefore(PreparationValidator.Report preflight, Runnable slice, Runnable arrange) {
         if (!preflight.isReady()) {
-            follow(new Sheet(this, look)
+            AlertDialog.Builder stop = new Sheet(this, look)
                     .setTitle("This cannot be sliced yet")
                     .setMessage(preflight.message())
-                    .setNegativeButton("Done", null)
-                    .show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
-            return;
-        }
-        Runnable slice = () -> requestNotificationPermissionIfNeeded(this::beginSlice);
-        if (!preflight.warnings.isEmpty()) {
-            follow(new Sheet(this, look)
-                    .setTitle("Look at this first")
-                    .setMessage(preflight.message())
-                    .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Slice anyway", (dialog, which) -> slice.run())
-                    .show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
-            rememberNotes(preflight);
+                    .setNegativeButton("Done", null);
+            if (arrange != null) stop.setPositiveButton("Arrange parts", (dialog, which) -> arrange.run());
+            follow(stop.show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
             return;
         }
         // What is the same for every model of this recipe is said once. That files are not for printing is said again on the result and at every export.
-        if (rememberNotes(preflight)) {
-            follow(new Sheet(this, look)
-                    .setTitle("Good to know")
-                    .setMessage(preflight.message())
-                    .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Slice", (dialog, which) -> slice.run())
-                    .show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
+        boolean unread = rememberNotes(preflight), warned = !preflight.warnings.isEmpty();
+        if (!warned && !unread) {
+            slice.run();
             return;
         }
-        slice.run();
+        follow(new Sheet(this, look)
+                .setTitle(warned ? "Look at this first" : "Good to know")
+                .setMessage(preflight.message())
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton(warned ? "Slice anyway" : "Slice", (dialog, which) -> slice.run())
+                .show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
     }
 
     /** True when there is something in these notes that has not been read yet. */
@@ -4843,7 +4980,10 @@ public final class MainActivity extends Activity {
 
     private boolean batchPrintable() {
         if (lastBatch == null || lastBatch.plates.isEmpty()) return false;
-        for (BatchSliceJobController.PlateResult plate : lastBatch.plates) if (!canPrint(plate.slice)) return false;
+        for (BatchSliceJobController.PlateResult plate : lastBatch.plates) {
+            PlateRecipes.Recipe recipe = recipeOf(plate.plate.index);
+            if (!PrintMark.printable(recipe.config, plate.slice, recipe.profile != null && recipe.profile.verified)) return false;
+        }
         return true;
     }
 
@@ -4897,8 +5037,8 @@ public final class MainActivity extends Activity {
             try {
                 GcodePackageValidator.validateForPhysicalPrint(artifact.sourceFile, recipe);
             } catch (IOException notPrinterReady) {
-                throw new IOException("it did not pass the checks for printing. " + notPrinterReady.getMessage()
-                        + " You can save it to look at, but not to print.", notPrinterReady);
+                android.util.Log.w("Alloy", "The package is not ready for a printer", notPrinterReady);
+                throw new IOException("it did not pass the checks for printing. You can save it to look at, but not to print.");
             }
         }, artifact -> openShareTarget(ArtifactShareProvider.uriFor(getPackageName(), artifact.displayName), preferBambuHandy));
     }
@@ -5289,7 +5429,7 @@ public final class MainActivity extends Activity {
         };
         typed[0] = read;
         shownForm[0] = showForm(new Sheet(this, look).setTitle("Recipe")
-                .tip("About this recipe", (profile == null ? "The built-in recipe is for an A1 mini with a 0.4 mm nozzle and PLA." : "It starts from the profile of the " + printerName + " for " + materialName + ". Another material brings its own temperatures and speeds.")
+                .tip("About this recipe", (profile == null ? "The built-in recipe is for an A1 mini with a 0.4 mm nozzle and PLA." : "It is for this plate. Every plate has one of its own.\n\nIt starts from the profile of the " + printerName + " for " + materialName + ". Another material brings its own temperatures and speeds.")
                         + (all ? "\n\nTree supports are made by this engine's own method, not by Bambu Studio's."
                         : "\n\nThis version slices on the phone with a simple engine. Supports are straight lines under simple overhangs. Surface patterns, the seam, ironing, bridge speed, acceleration and the lowest fan speed are not offered, because it does not follow them. If your profile sets them, they stay in it, and the print plan lists them after slicing.")
                         + (profile == null || !profile.verified ? "\n\nThis recipe is for planning. It is not approved for printing yet." : ""))
@@ -5305,6 +5445,7 @@ public final class MainActivity extends Activity {
             recipeIsNewest = true;
             copyConfig(next, this.config);
             this.profile = profile;
+            keepRecipe();
             discardResults(OpenForms.About.RECIPE);
             updateRecipeMarkers();
             if (otherProfile) status.setText((model == null ? "Add a model to begin" : READY) + "  ·  " + profilePrinterLabel() + ", " + profileMaterialLabel());
@@ -5372,7 +5513,8 @@ public final class MainActivity extends Activity {
         Choices menu = new Choices(this, look, "Plates");
         for (PlateStore.Plate plate : entries) {
             int files = plate.uris.size();
-            String beside = files > 1 ? files + " models" : null;
+            PlateRecipes.Recipe recipe = recipeOf(plate.index);
+            String beside = files == 0 || recipe.profile == null ? null : (files > 1 ? files + " models  ·  " : "") + MaterialWords.name(recipe.profile.filamentName);
             if (plate.index == activePlateIndex) menu.now(plate.summary(), beside, () -> switchPlate(plate.index));
             else menu.add(plate.summary(), beside, look.ink, () -> switchPlate(plate.index));
         }
@@ -5383,7 +5525,7 @@ public final class MainActivity extends Activity {
         if (lastBatch != null && !lastBatch.plates.isEmpty()) menu.add("Export all plates", this::exportBatchArchive);
         for (DeletedPlate gone : deletedPlates)
             menu.add("Bring back plate " + (gone.plate.index + 1), full ? "A project holds up to " + PlateStore.MAX_PLATES : gone.plate.summary(), look.ink, full ? null : () -> bringBackPlate(gone));
-        menu.add(entries.size() > 1 ? "Delete this plate" : "Clear this plate", entries.size() > 1 ? "It can be brought back here until Alloy is closed" : "Undo brings it back",
+        menu.add(entries.size() > 1 ? "Delete this plate" : "Clear this plate", entries.size() > 1 ? "You can bring it back here for now" : "Undo brings it back",
                 look.bad, entries.size() > 1 ? this::deletePlate : this::clearPlate);
         follow(menu.show(), OpenForms.About.MODEL);
     }
@@ -5400,7 +5542,7 @@ public final class MainActivity extends Activity {
         if (next < 0) { clearPlate(); return; }
         ModelHistoryStore.Timeline steps = null;
         for (ModelHistoryStore.Timeline each : modelHistoryStore.exportTimelines()) if (each.plateIndex == gone) steps = each;
-        DeletedPlate deleted = new DeletedPlate(plateStore.plateAt(gone), steps);
+        DeletedPlate deleted = new DeletedPlate(plateStore.plateAt(gone), steps, recipeInUse());
         boolean empty = !PreviousProject.isWork(deleted.plate, modelHistoryStore) && deleted.plate.uris.isEmpty();
         // Its files have to stay while the next plate opens.
         deletedPlates.add(deleted);
@@ -5424,11 +5566,12 @@ public final class MainActivity extends Activity {
         for (int index = 0; taken.contains(place) && index < PlateStore.MAX_PLATES; index++) if (!taken.contains(index)) place = index;
         if (taken.contains(place)) return;
         plateStore.save(deleted.plate.at(place));
-        bringBackSteps(deleted, place);
+        bringBackRest(deleted, place);
         switchPlate(place);
     }
 
-    private void bringBackSteps(DeletedPlate deleted, int place) {
+    private void bringBackRest(DeletedPlate deleted, int place) {
+        plateStore.saveRecipe(place, deleted.recipe);
         if (deleted.steps != null) {
             ArrayList<ModelHistoryStore.Timeline> steps = modelHistoryStore.exportTimelines();
             steps.removeIf(each -> each.plateIndex == place);
@@ -5474,35 +5617,19 @@ public final class MainActivity extends Activity {
             return;
         }
         final String jobId = BatchSliceRequestStore.newJobId();
-        final Slicer.Config recipe = config.copy();
-        final ProfileCatalog.Profile reviewed = profile;
+        final PlateRecipes recipes = recipesOfPlates();
         batchSlicing = true;
         activeBatchSliceJobId = jobId;
         status.setText("Checking the plates…");
         refreshActions();
         activeBatchSnapshot = importExecutor.submit(() -> {
             try {
-                PreparationValidator.Report review = BatchReview.check(plates, recipe, reviewed,
-                        plate -> BatchSliceJobController.loadPlate(getContentResolver(), getFilesDir(), plate, recipe));
+                PreparationValidator.Report review = BatchReview.check(plates, recipes,
+                        plate -> BatchSliceJobController.loadPlate(getContentResolver(), getFilesDir(), plate, recipes.config(plate.index)));
                 mainHandler.post(() -> {
                     if (!jobId.equals(activeBatchSliceJobId) || isFinishing()) return;
                     stopBatchPreparation(model == null ? "Add a model to begin" : READY);
-                    if (!review.isReady()) {
-                        follow(new Sheet(this, look)
-                                .setTitle("This cannot be sliced yet")
-                                .setMessage(review.message())
-                                .setNegativeButton("Done", null)
-                                .show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
-                    } else if (!review.warnings.isEmpty() | rememberNotes(review)) {
-                        follow(new Sheet(this, look)
-                                .setTitle("Look at this first")
-                                .setMessage(review.message())
-                                .setNegativeButton("Cancel", null)
-                                .setPositiveButton("Slice anyway", (dialog, which) -> saveBatchRequest(plates, recipe))
-                                .show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
-                    } else {
-                        saveBatchRequest(plates, recipe);
-                    }
+                    reviewBefore(review, () -> saveBatchRequest(plates, recipes), null);
                 });
             } catch (CancellationException cancelled) {
                 // Cancel has already put the screen back.
@@ -5526,7 +5653,7 @@ public final class MainActivity extends Activity {
     }
 
     /** Hands plates that passed the review to the service, exactly as they were reviewed. */
-    private void saveBatchRequest(ArrayList<PlateStore.Plate> plates, Slicer.Config recipe) {
+    private void saveBatchRequest(ArrayList<PlateStore.Plate> plates, PlateRecipes recipes) {
         if (printerBusy || importing || slicing || batchSlicing || projectTransferring || batchTransferring) return;
         discardResults();
         final String jobId = BatchSliceRequestStore.newJobId();
@@ -5539,7 +5666,7 @@ public final class MainActivity extends Activity {
         clearOldSliceFolders();
         activeBatchSnapshot = importExecutor.submit(() -> {
             try {
-                BatchSliceRequestStore.write(getFilesDir(), getContentResolver(), jobId, plates, recipe, displayName);
+                BatchSliceRequestStore.write(getFilesDir(), getContentResolver(), jobId, plates, recipes, displayName);
                 batchSliceJobStore.clear();
                 if (!batchSliceJobStore.begin(jobId, displayName, populated)) return;
                 mainHandler.post(() -> {
@@ -5607,8 +5734,8 @@ public final class MainActivity extends Activity {
         Facts facts = new Facts(this, look);
         if (!batchPrintable()) facts.say("These files are not for printing.");
         for (BatchSliceJobController.PlateResult plate : result.plates)
-            facts.add("Plate " + (plate.plate.index + 1) + "  ·  " + plate.plate.name, plate.layers + " layers  ·  " + String.format(Locale.US, "%.1f m", plate.slice.filamentMm / 1000f)
-                    + (plate.slice.printTimeSeconds >= 0f ? "  ·  " + formatDuration(plate.slice.printTimeSeconds) : ""));
+            facts.add(plate.plate.name, plate.layers + " layers  ·  " + String.format(Locale.US, "%.1f m", plate.slice.filamentMm / 1000f)
+                    + (plate.slice.printTimeSeconds >= 0f ? "  ·  " + formatDuration(plate.slice.printTimeSeconds) : "") + "\n" + PlateRecipes.words(recipeOf(plate.plate.index)));
         follow(new Sheet(this, look)
                 .setTitle("All plates are sliced")
                 .setView(facts.scrolling())
@@ -5715,8 +5842,10 @@ public final class MainActivity extends Activity {
         saveCurrentPlate();
         PlateStore.Plate onScreen = model == null && plateChange.underWay() ? null : plateStore.plateAt(activePlateIndex);
         PlateStore.Plate target = plateStore.plateAt(index);
+        keepRecipe();
         activePlateIndex = index;
         plateStore.setActiveIndex(index);
+        takeRecipeOfPlate();
         hideResult();
         updatePlateMarker();
         if (target.uris.isEmpty()) {
@@ -5738,15 +5867,20 @@ public final class MainActivity extends Activity {
         stepDone = null;
         PlateStore.Plate kept = plateChange.goBack();
         if (kept == null) return false;
-        activePlateIndex = kept.index;
-        // The plate that was being deleted stays, and so do its steps.
-        if (leavingPlate != null && leavingPlate.plate.index == kept.index) bringBackSteps(leavingPlate, kept.index);
-        leavingPlate = null;
-        updatePlateMarker();
+        backTo(kept);
         status.setText(model == null ? currentPlateLabel() + "  ·  Add a model to begin" : READY);
         refreshActions();
         openFinishedSlice(false, false);
         return true;
+    }
+
+    /** The plate before this one is the open one again, with its recipe. Where it was being deleted it stays, and so do its steps. */
+    private void backTo(PlateStore.Plate kept) {
+        activePlateIndex = kept.index;
+        if (leavingPlate != null && leavingPlate.plate.index == kept.index) bringBackRest(leavingPlate, kept.index);
+        leavingPlate = null;
+        takeRecipeOfPlate();
+        updatePlateMarker();
     }
 
     private void saveCurrentPlate() {
@@ -6034,8 +6168,7 @@ public final class MainActivity extends Activity {
         }
         saveCurrentPlate();
         final ArrayList<PlateStore.Plate> plates = plateStore.plates();
-        final Slicer.Config recipe = config.copy();
-        final ProfileCatalog.Profile projectProfile = profile;
+        final PlateRecipes recipes = recipesOfPlates();
         final int active = activePlateIndex;
         final String historyName = model == null ? currentPlateLabel() : model.displayName;
         final int historyModelCount = projectModelCount(plates);
@@ -6056,9 +6189,9 @@ public final class MainActivity extends Activity {
                 built = java.io.File.createTempFile("project", ".alloy.zip", getCacheDir());
                 int droppedSteps;
                 try (java.io.OutputStream output = new java.io.BufferedOutputStream(new java.io.FileOutputStream(built))) {
-                    droppedSteps = ProjectArchive.write(output, active, plates, recipe,
+                    droppedSteps = ProjectArchive.write(output, active, plates, recipes,
                             uri -> OtherApps.open(getContentResolver(), uri), inventoryStore.snapshot(), thumbnail,
-                            modelHistory, projectProfile);
+                            modelHistory);
                 }
                 OtherApps.save(getContentResolver(), destination, built);
                 final int leftBehind = droppedSteps;
@@ -6229,8 +6362,8 @@ public final class MainActivity extends Activity {
     private boolean putProjectAway(boolean withInventory) {
         try {
             saveCurrentPlate();
-            previousProject.keep(model == null ? currentPlateLabel() : model.displayName, plateStore, modelHistoryStore, config,
-                    withInventory ? inventoryStore.snapshot() : null, profile);
+            previousProject.keep(model == null ? currentPlateLabel() : model.displayName, plateStore, modelHistoryStore, recipesOfPlates(),
+                    withInventory ? inventoryStore.snapshot() : null);
             return true;
         } catch (Exception error) {
             say.stays("Nothing was changed, because the open project could not be kept: " + JobFailure.reason(error));
@@ -6277,9 +6410,13 @@ public final class MainActivity extends Activity {
         if (imported == null || imported.plates == null || imported.plates.isEmpty())
             throw new IllegalArgumentException("The project contains no plates");
         // The recipe has no nozzle, bed or printer of its own after a restart: those come from the profile.
-        ProfileCatalog.Profile projectProfile = ProfileCatalog.forProject(getAssets(), imported.profile, imported.config);
-        rememberProfile(projectProfile);
-        profile = projectProfile;
+        PlateRecipes recipes = new PlateRecipes(null);
+        for (PlateStore.Plate plate : imported.plates) {
+            PlateRecipes.Recipe own = imported.recipes.of(plate.index);
+            recipes.put(plate.index, new PlateRecipes.Recipe(own.config, ProfileCatalog.forProject(getAssets(), own.profile, own.config)));
+        }
+        rememberProfile(recipes.of(imported.activePlateIndex).profile);
+        profile = recipes.of(imported.activePlateIndex).profile;
         if (withInventory && imported.inventorySnapshot != null) inventoryStore.restoreSnapshot(imported.inventorySnapshot);
         cancelImport();
         cancelGeometryRepair();
@@ -6306,7 +6443,11 @@ public final class MainActivity extends Activity {
         projectStore.clearModel();
         if (modelHistoryStore != null) modelHistoryStore.clearAll();
         plateStore.clear();
-        for (PlateStore.Plate plate : imported.plates) plateStore.save(plate);
+        deletedPlates.clear();
+        for (PlateStore.Plate plate : imported.plates) {
+            plateStore.save(plate);
+            plateStore.saveRecipe(plate.index, recipes.of(plate.index));
+        }
         if (modelHistoryStore != null && imported.history != null && !imported.history.isEmpty())
             modelHistoryStore.importTimelines(imported.history);
         activePlateIndex = imported.activePlateIndex;
@@ -6485,6 +6626,8 @@ public final class MainActivity extends Activity {
         plateStore.clear();
         activePlateIndex = 0;
         plateStore.save(PlateStore.Plate.empty(activePlateIndex));
+        keepRecipe();
+        deletedPlates.clear();
         pruneModelCache();
         viewport.setModel(null);
         viewport.setResult(null);

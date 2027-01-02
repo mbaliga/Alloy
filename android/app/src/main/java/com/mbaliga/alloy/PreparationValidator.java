@@ -18,6 +18,7 @@ public final class PreparationValidator {
     public static Report validate(MeshModel mesh, Slicer.Config config, ProfileCatalog.Profile profile) {
         ArrayList<String> errors = new ArrayList<>();
         ArrayList<String> warnings = new ArrayList<>(), notes = new ArrayList<>();
+        boolean together = false;
         if (mesh == null) {
             errors.add("Add a model first");
             return new Report(errors, warnings);
@@ -39,8 +40,10 @@ public final class PreparationValidator {
             float height = mesh.maxZ - mesh.minZ;
             if (width <= 0f || depth <= 0f || height <= 0f) errors.add("The model must have width, depth and height");
             if (width > config.bedX || depth > config.bedY || height > config.bedZ) {
-                errors.add(String.format(Locale.US,
-                        "The model is %.1f × %.1f × %.1f mm, and the printer has room for %.1f × %.1f × %.1f mm",
+                together = mesh.parts != null && mesh.parts.length > 1 && height <= config.bedZ;
+                errors.add(String.format(Locale.US, together
+                        ? "Side by side the parts take %.1f × %.1f × %.1f mm, and the printer has room for %.1f × %.1f × %.1f mm. Arranged, they may fit"
+                        : "The model is %.1f × %.1f × %.1f mm, and the printer has room for %.1f × %.1f × %.1f mm",
                         width, depth, height, config.bedX, config.bedY, config.bedZ));
             }
         }
@@ -82,7 +85,7 @@ public final class PreparationValidator {
             if (supportWarning.length() > 0) notes.add(supportWarning);
         }
         if (config.layerHeight > config.nozzle) warnings.add("The layers are higher than the nozzle is wide, so they will not hold together.");
-        return new Report(errors, warnings, notes);
+        return new Report(errors, warnings, notes, together);
     }
 
     /**
@@ -148,10 +151,15 @@ public final class PreparationValidator {
 
         /** Good to know, and nothing to decide. */
         public final ArrayList<String> notes;
+        /** Whether several parts go past the plate only the way they stand now. */
+        final boolean tooWideTogether;
 
         Report(ArrayList<String> errors, ArrayList<String> warnings) { this(errors, warnings, new ArrayList<>()); }
 
-        Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes) {
+        Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes) { this(errors, warnings, notes, false); }
+
+        private Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes, boolean tooWideTogether) {
+            this.tooWideTogether = tooWideTogether;
             this.errors = errors;
             this.warnings = warnings;
             this.notes = notes;

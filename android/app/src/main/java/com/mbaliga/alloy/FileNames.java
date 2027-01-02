@@ -28,12 +28,20 @@ final class FileNames {
     }
 
     /** The name a file from Alloy is offered under, without the ending of the model it is made from. Letters of every language stay. */
-    static String forSaving(String name) {
+    static String forSaving(String name) { return forSaving(name, 150); }
+
+    private static String forSaving(String name, int bytes) {
         String value = name == null ? "" : name.replaceAll("[^\\p{L}\\p{M}\\p{N}._-]+", "_").replaceAll("(?i)(\\.(stl|obj|3mf|step|stp|gcode))+$", "")
                 .replaceAll("^[._-]+|[_-]+$", "");
         // A file system counts bytes, and room is left for the ending.
-        while (value.getBytes(StandardCharsets.UTF_8).length > 150) value = cut(value, value.length() - 1);
+        while (value.getBytes(StandardCharsets.UTF_8).length > bytes) value = cut(value, value.length() - 1);
         return value.isEmpty() ? "Alloy" : value;
+    }
+
+    /** The model of a plate that is called "Plate 2  ·  lid.stl", short enough to stand in the name of its file with more beside it; empty for a plate without one. */
+    static String ofPlate(String plate) {
+        String model = plate == null ? "" : plate.trim().replaceFirst("^Plate [0-9]+(\\s+·\\s+)?", "");
+        return model.isEmpty() ? "" : forSaving(model, 80);
     }
 
     /** A project is called after its first model, and says how many plates it has when there are more: "Plate 1" would be the name of them all. */

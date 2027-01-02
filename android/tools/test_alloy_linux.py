@@ -312,6 +312,20 @@ class AlloyLinuxTests(unittest.TestCase):
             self.assertTrue(result["validated"])
             self.assertEqual([plate["name"] for plate in result["plates"]], ["Box", "Lid"])
 
+            # The model stands in the name of its file, and only the name that belongs to the plate will do.
+            renamed = {"Plate 1  ·  Gehäuse (groß).stl": "plates/plate-01 Gehäuse_groß NOT FOR PRINTING.gcode.3mf", "Plate 1  ·  a / b.3mf": "plates/plate-01 a_b NOT FOR PRINTING.gcode.3mf",
+                       "Plate 1": "plates/plate-01 NOT FOR PRINTING.gcode.3mf", "Plate 1  ·  " + "ü" * 99: "plates/plate-01 " + "ü" * 40 + " NOT FOR PRINTING.gcode.3mf"}
+            for name, entry in renamed.items():
+                for written, good in ((entry, True), (entry.replace(" NOT FOR PRINTING", "x"), False), ("plates/plate-01 other NOT FOR PRINTING.gcode.3mf", False)):
+                    with ZipFile(batch, "w") as archive:
+                        archive.write(first, written)
+                        archive.writestr("alloy-batch.json", json.dumps({"format": "alloy-batch", "version": 1, "plates": [dict(manifest["plates"][0], name=name, entry=written)]}))
+                    with self.subTest(written, name=name):
+                        if good:
+                            self.assertEqual(validate_batch_archive(batch)["plates"][0]["entry"], entry)
+                        else:
+                            self.assertRaises(AlloyError, validate_batch_archive, batch)
+
             tampered = root / "tampered.alloy-batch.zip"
             with ZipFile(tampered, "w") as archive:
                 archive.write(first, "plates/plate-01.gcode.3mf")

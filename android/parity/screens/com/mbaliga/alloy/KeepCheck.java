@@ -71,9 +71,9 @@ public final class KeepCheck {
 
     // ---- the recipe
 
-    private static Slicer.Config config() throws Exception { return (Slicer.Config) UseCheck.get("config"); }
+    static Slicer.Config config() throws Exception { return (Slicer.Config) UseCheck.get("config"); }
 
-    private static String recipe() throws Exception {
+    static String recipe() throws Exception {
         Slicer.Config now = config();
         return now.filament + " " + FieldValues.text(now.layerHeight, 3) + " mm " + Math.round(now.infill * 100) + " % " + now.perimeters + " walls " + (now.supports ? "supports " : "")
                 + now.nativeSettings.get("curr_bed_type") + " " + Math.round(now.nozzleTemperature) + "/" + Math.round(now.bedTemperature);
@@ -199,7 +199,7 @@ public final class KeepCheck {
         close();
     }
 
-    private static void plate(String from, String to) throws Exception {
+    static void plate(String from, String to) throws Exception {
         UseCheck.press(from);
         UseCheck.press(to);
     }
@@ -231,7 +231,7 @@ public final class KeepCheck {
         UseCheck.same("PLA 0.2 mm 15 % 2 walls Textured PEI Plate 220/55", recipe(), "the temperature of the P1S for the same plate");
     }
 
-    private static void importFile(File place, String name, String json) throws Exception {
+    static void importFile(File place, String name, String json) throws Exception {
         File file = new File(place, name);
         Files.write(file.toPath(), json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         UseCheck.call("importBambuProfiles", new ArrayList<>(Arrays.asList(Uri.fromFile(file))));
@@ -239,7 +239,7 @@ public final class KeepCheck {
         UseCheck.settle();
     }
 
-    private static final String PETG = "{\"type\":\"filament\",\"name\":\"My PETG\",\"inherits\":\"Bambu PETG Basic @BBL A1M 0.4 nozzle\",\"nozzle_temperature\":[\"245\"]}",
+    static final String PETG = "{\"type\":\"filament\",\"name\":\"My PETG\",\"inherits\":\"Bambu PETG Basic @BBL A1M 0.4 nozzle\",\"nozzle_temperature\":[\"245\"]}",
             STRONG = "{\"type\":\"process\",\"name\":\"Strong\",\"inherits\":\"0.20mm Standard @BBL A1M\",\"wall_loops\":\"6\"}";
 
     private static void aPresetLeavesTheRestAlone(File place) throws Exception {
@@ -280,7 +280,7 @@ public final class KeepCheck {
         close();
     }
 
-    private static List<String> steps() throws Exception { return ((ModelHistoryStore) UseCheck.get("modelHistoryStore")).labels((Integer) UseCheck.get("activePlateIndex")); }
+    static List<String> steps() throws Exception { return ((ModelHistoryStore) UseCheck.get("modelHistoryStore")).labels((Integer) UseCheck.get("activePlateIndex")); }
 
     private static void undo() throws Exception {
         UseCheck.call("undoModel");
@@ -473,13 +473,13 @@ public final class KeepCheck {
     }
 
     /** Waits until a project has been read or written. */
-    private static void arrive() throws Exception {
+    static void arrive() throws Exception {
         UseCheck.settle();
         for (int wait = 0; wait < 400 && (Boolean) UseCheck.get("projectTransferring"); wait++) UseCheck.settle();
         UseCheck.settle();
     }
 
-    private static float width() throws Exception {
+    static float width() throws Exception {
         MeshModel model = (MeshModel) UseCheck.get("model");
         return model.maxX - model.minX;
     }
@@ -502,7 +502,7 @@ public final class KeepCheck {
         UseCheck.same(20f, width(), "and there it is");
     }
 
-    private static MainActivity again() throws Exception {
+    static MainActivity again() throws Exception {
         Dialog.OPENED.clear();
         MainActivity next = new MainActivity();
         java.lang.reflect.Field field = UseCheck.class.getDeclaredField("activity");
@@ -724,20 +724,20 @@ public final class KeepCheck {
 
     // ---- what is on screen
 
-    private static void close() {
+    static void close() {
         for (Dialog dialog : new ArrayList<>(Dialog.OPENED)) dialog.dismiss();
         Dialog.OPENED.clear();
     }
 
-    private static String status() throws Exception { return String.valueOf(((TextView) UseCheck.get("status")).getText()); }
+    static String status() throws Exception { return String.valueOf(((TextView) UseCheck.get("status")).getText()); }
 
     /** The window on top, or null. */
-    private static Dialog open() {
+    static Dialog open() {
         for (int index = Dialog.OPENED.size() - 1; index >= 0; index--) if (Dialog.OPENED.get(index).isShowing()) return Dialog.OPENED.get(index);
         return null;
     }
 
-    private static String shown() {
+    static String shown() {
         StringBuilder all = new StringBuilder();
         Dialog top = open();
         if (top != null && top.content() != null) collect(top.content(), all);
@@ -750,7 +750,7 @@ public final class KeepCheck {
         if (view instanceof ViewGroup) for (int index = 0; index < ((ViewGroup) view).getChildCount(); index++) collect(((ViewGroup) view).getChildAt(index), all);
     }
 
-    private static void said(String what, String... wanted) {
+    static void said(String what, String... wanted) {
         for (String words : wanted) if (!shown().contains(words)) throw new AssertionError(what + ": no “" + words + "” in " + shown());
     }
 
@@ -762,7 +762,7 @@ public final class KeepCheck {
     }
 
     /** The box under a name. */
-    private static EditText box(String name) {
+    static EditText box(String name) {
         for (EditText field : fields(open().content())) {
             ViewGroup both = (ViewGroup) field.getParent();
             if (both instanceof LinearLayout && both.getChildAt(0) instanceof TextView && ((TextView) both.getChildAt(0)).getText().toString().equals(name)) return field;

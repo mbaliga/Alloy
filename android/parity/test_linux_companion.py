@@ -94,7 +94,8 @@ class AppFilesOnLinuxTest(unittest.TestCase):
         batch = self.folder / "plates.alloy-batch.zip"
         result = alloy_linux.validate_batch_archive(batch)
         self.assertEqual([plate["index"] for plate in result["plates"]], [0, 3])
-        self.assertTrue(all("NOT FOR PRINTING" in plate["entry"] for plate in result["plates"]))
+        self.assertEqual([plate["entry"] for plate in result["plates"]],
+                         ["plates/plate-01 plate0 NOT FOR PRINTING.gcode.3mf", "plates/plate-04 plate3 NOT FOR PRINTING.gcode.3mf"])
         # The mark is no way round the engine's own word.
         claimed = rewritten(batch, self.folder / "claimed.alloy-batch.zip",
                             lambda name, data: data.replace(b'"engine_verified":false', b'"engine_verified":true') if name == "alloy-batch.json" else data)

@@ -145,6 +145,32 @@ public final class ScreensCheck {
             BuildPlate.use(cold, "Cool Plate");
             call("applyBundledProfile", new Class<?>[]{RecipeChange.class}, new RecipeChange((ProfileCatalog.Profile) field("profile"), cold, pick("PETG Basic"), null));
         });
+        // More than one plate.
+        questions.put("a full plate", () -> {
+            try { call("addToPlate", new Class<?>[]{MeshModel.class, String.class, boolean.class, String.class}, ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "plate", 150, 150, 10), "Mounting plate for the lamp, third try.stl", true, "It was not added"); }
+            catch (java.io.IOException error) { throw new AssertionError(error); }
+        });
+        PlateStore plates = (PlateStore) field("plateStore");
+        PlateStore.Plate first = plates.plates().get(0);
+        for (int plate = 1; plate < 3; plate++) {
+            plates.save(new PlateStore.Plate(plate, "Plate " + (plate + 1) + "  ·  Gasket for the lid, second try.stl", first.uris, first.names, 1f, 0f, -1, new ArrayList<>()));
+            plates.saveRecipe(plate, new PlateRecipes.Recipe(mine, pick(plate == 1 ? "PVA" : "PETG Basic")));
+        }
+        questions.put("the plates", () -> call("showPlates", new Class<?>[0]));
+        BatchSliceJobController.BatchResult sliced = BatchSliceJobController.run(activity.getContentResolver(), activity.getFilesDir(), plates.plates(), new Slicer.Config(), new LegacyOfflineEngine(), null, null);
+        questions.put("all plates are sliced", () -> call("showBatchSummary", new Class<?>[]{BatchSliceJobController.BatchResult.class}, sliced));
+        questions.put("the other plates too", () -> {
+            try {
+                ProfileCatalog.Profile p1s = ProfileCatalog.loadInitialByPrinterId(activity.getAssets(), "bambu.p1s");
+                set("profile", p1s);
+                call("offerPrinterToOtherPlates", new Class<?>[]{ProfileCatalog.Profile.class}, p1s);
+            } catch (Exception error) { throw new AssertionError(error); }
+        });
+        questions.put("a material beside one from a file", () -> {
+            try { set("profile", preset().profile); } catch (Exception error) { throw new AssertionError(error); }
+            call("showMaterialRecipePicker", new Class<?>[0]);
+            StartCheck.find("PETG HF").performClick();
+        });
         for (Map.Entry<String, Runnable> each : questions.entrySet()) {
             page = each.getKey();
             Dialog.OPENED.clear();

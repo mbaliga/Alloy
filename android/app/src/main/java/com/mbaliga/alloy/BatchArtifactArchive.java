@@ -51,7 +51,7 @@ public final class BatchArtifactArchive {
                         || !ArtifactStore.sha256(source).equalsIgnoreCase(artifact.sha256))
                     throw new IOException("The sliced file of " + result.plate.name + " is no longer on this phone. Slice all plates again, then export.");
                 GcodePackageValidator.validate(source);
-                String path = entryPath(result.plate.index, result.slice != null && result.slice.engineVerified);
+                String path = entryPath(result.plate.index, normalizeName(result.plate.name), result.slice != null && result.slice.engineVerified);
                 zip.putNextEntry(new ZipEntry(path));
                 try (InputStream input = new FileInputStream(source)) {
                     long bytes = 0L;
@@ -126,7 +126,7 @@ public final class BatchArtifactArchive {
                 if (!entries.add(path)) throw new IOException("Batch archive contains a duplicate entry");
                 if (MANIFEST.equals(path)) {
                     manifest = readBounded(zip, MAX_MANIFEST_BYTES);
-                } else if (path.matches("plates/plate-[0-9]{2}( NOT FOR PRINTING)?\\.gcode\\.3mf")) {
+                } else if (path.matches("plates/plate-[0-9]{2}( [^/ ]{1,80})?( NOT FOR PRINTING)?\\.gcode\\.3mf")) {
                     File temporary = File.createTempFile("alloy-batch-", ".gcode.3mf", temporaryRoot);
                     try {
                         long bytes = copyBounded(zip, temporary, MAX_ENTRY_BYTES);
@@ -163,8 +163,9 @@ public final class BatchArtifactArchive {
                 int plateIndex = plate.optInt("index", -1);
                 String entry = safePath(plate.optString("entry", ""));
                 if (plateIndex < 0 || plateIndex >= MAX_PLATES || !indexes.add(plateIndex)
-                        || !(entry.equals(entryPath(plateIndex, plate.optBoolean("engine_verified", false)))
-                        || entry.equals(entryPath(plateIndex, true))) // archives made before the mark was in the name
+                        || !(entry.equals(entryPath(plateIndex, plate.optString("name", ""), plate.optBoolean("engine_verified", false)))
+                        // Archives from before the model was in the name, and from before the mark was.
+                        || entry.equals(entryPath(plateIndex, "", plate.optBoolean("engine_verified", false))) || entry.equals(entryPath(plateIndex, "", true)))
                         || !referenced.add(entry))
                     throw new IOException("Batch manifest plate identity is invalid");
                 ActualEntry actualEntry = actual.get(entry);
@@ -183,8 +184,10 @@ public final class BatchArtifactArchive {
         }
     }
 
-    private static String entryPath(int index, boolean printable) {
-        return PrintMark.fileName(String.format(Locale.US, "plates/plate-%02d", index + 1), ".gcode.3mf", printable);
+    /** The number of the plate and its model, so that whoever unpacks it can tell a case from its lid. */
+    private static String entryPath(int index, String name, boolean printable) {
+        String model = FileNames.ofPlate(name);
+        return PrintMark.fileName(String.format(Locale.US, "plates/plate-%02d", index + 1) + (model.isEmpty() ? "" : " " + model), ".gcode.3mf", printable);
     }
 
     private static byte[] readBounded(InputStream input, int max) throws IOException {

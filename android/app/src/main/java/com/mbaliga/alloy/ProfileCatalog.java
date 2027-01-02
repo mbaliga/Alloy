@@ -167,7 +167,26 @@ public final class ProfileCatalog {
         final Profile profile;
         /** Whole sentences: which bundled preset it builds on, and what was taken from the recipe in use. */
         final List<String> notes;
-        Imported(Profile profile, List<String> notes) { this.profile = profile; this.notes = Collections.unmodifiableList(notes); }
+        /** The profile with what a person had set in the recipe in use, where the file leaves that alone; else the same. */
+        final Profile set;
+        /** The profile of the app it was saved from, or null. */
+        private String saved;
+        Imported(Profile profile, List<String> notes) { this(profile, notes, profile); }
+        Imported(Profile profile, List<String> notes, Profile set) { this.profile = profile; this.notes = Collections.unmodifiableList(notes); this.set = set; }
+    }
+
+    /**
+     * As below for a recipe in use. What a person set in it stays apart from the profile that comes out, so that the next change still knows
+     * it from what the files say.
+     */
+    static Imported importPresets(Profile inUse, Slicer.Config recipe, byte[][] documents, BundledPresets catalogue, String one) throws IOException {
+        Imported own = importPresets(inUse.with(recipe), documents, catalogue, one);
+        // Somebody's own recipe, saved from a profile of the app.
+        Profile from = own.saved == null ? null : catalogue.whole(own.saved);
+        if (from != null && from.printerId.equals(own.profile.printerId) && from.filamentId.equals(own.profile.filamentId) && from.name.equals(own.profile.name)
+                && from.bedX == own.profile.bedX && from.bedY == own.profile.bedY && from.buildZ == own.profile.buildZ && from.nozzle == own.profile.nozzle)
+            return new Imported(from, own.notes, own.profile);
+        return new Imported(importPresets(inUse.onItsPlate(), documents, catalogue, one).profile, own.notes, own.profile);
     }
 
     /** As below, for files that hold all they build on. */
@@ -479,6 +498,15 @@ public final class ProfileCatalog {
     private static final String[] PRINTER_KEYS = {"printer_model", "printer_variant", "printer_settings_id", "printable_area", "printable_height",
             "nozzle_diameter"};
 
+    /** The printer of the app that this profile is for, whether it came with a file or not; null for one the app has no recipes for. */
+    static Profile printerOf(AssetManager assets, Profile profile) throws IOException {
+        if (profile == null) return null;
+        String model = modelKey(GcodeSafetyValidator.printer(profile.nativeSettings, profile.name));
+        for (Profile printer : loadInitial(assets))
+            if (printer.printerId.equals(profile.printerId) || modelKey(GcodeSafetyValidator.printer(printer.nativeSettings, printer.name)).equals(model)) return printer;
+        return null;
+    }
+
     private static String modelKey(String model) {
         return model.toLowerCase(Locale.US).replaceFirst("^bambu lab ", "").replaceAll("\\s*\\d+(?:\\.\\d+)?\\s*(?:mm\\s*)?nozzle\\s*$", "").trim();
     }
@@ -547,7 +575,9 @@ public final class ProfileCatalog {
             // It has the name of a profile of the app and other values, from another version of the app or by hand. Under its own name those would be lost.
             String revision = hex(MessageDigest.getInstance("SHA-1").digest(document));
             JSONObject renamed = encode(saved).put("id", "alloy.project." + revision.substring(0, 12));
-            return new Imported(decodeForeign(renamed), notes);
+            Imported changed = new Imported(decodeForeign(renamed), notes);
+            changed.saved = saved.id;
+            return changed;
         } catch (Exception error) {
             throw new IOException("This Alloy profile could not be read. " + JobFailure.reason(error), error);
         }

@@ -464,10 +464,10 @@ public final class AppRecipeCheck {
         Slicer.Config recipe = new Slicer.Config();
         p1s.applyTo(recipe);
         PreviousProject previous = new PreviousProject(new MemoryPreferences());
-        previous.keep("P1S job", plates, history, recipe, null, p1s);
+        previous.keep("P1S job", plates, history, new PlateRecipes(new PlateRecipes.Recipe(recipe, p1s)), null);
         ProjectArchive.ImportedProject back = previous.load();
         require(ProfileCatalog.forProject(ASSETS, back.profile, back.config).id.equals(p1s.id), "another printer came back");
-        previous.keep("No profile", plates, history, recipe, null, null);
+        previous.keep("No profile", plates, history, PlateRecipes.one(recipe), null);
         require(previous.load().profile == null, "a profile left over");
     }
 

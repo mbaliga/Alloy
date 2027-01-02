@@ -206,7 +206,7 @@ public final class BatchSliceJobService extends Service {
             handler.postDelayed(watchdog, 30_000L);
             publish(jobId, BatchSliceJobStore.State.RUNNING, "Slicing plates", 1, "Preparing the plates");
             BatchSliceJobController.BatchResult result = BatchSliceJobController.run(
-                    getContentResolver(), filesDir, request.plates, request.config, engine,
+                    getContentResolver(), filesDir, request.plates, request.recipes, engine,
                     (plate, completed, total) -> {
                         if (cancelRequested || Thread.currentThread().isInterrupted()) throw new CancellationException("Batch slice cancelled");
                         lastProgressAt = SystemClock.uptimeMillis();

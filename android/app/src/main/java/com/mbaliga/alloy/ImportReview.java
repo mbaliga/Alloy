@@ -6,6 +6,8 @@ import java.util.List;
 final class ImportReview {
     /** The printer and recipe the file was saved with, or null. */
     final ProfileCatalog.Profile profile;
+    /** That profile with what the file leaves as it was set in the recipe in use. */
+    ProfileCatalog.Profile set;
     private final String recipeProblem;
     private final List<String> leftOut;
 
@@ -27,9 +29,14 @@ final class ImportReview {
     ImportReview(ProfileCatalog.Profile profile, String recipeProblem, List<String> leftOut, String filaments, List<String> notes) {
         this.notes = notes;
         this.filaments = filaments;
-        this.profile = profile;
+        this.profile = set = profile;
         this.recipeProblem = recipeProblem;
         this.leftOut = leftOut;
+    }
+
+    ImportReview with(ProfileCatalog.Profile set) {
+        this.set = set;
+        return this;
     }
 
     ImportReview withoutProfile() {
@@ -66,7 +73,7 @@ final class ImportReview {
             for (String note : notes) text.append("\n\n").append(note);
             text
                     .append("\n\nYou are using:\n").append(current)
-                    .append("\n\nUsing the file's replaces your printer and recipe. You can change the recipe afterwards.");
+                    .append("\n\nUsing the file's replaces the printer and recipe of this plate. You can change the recipe afterwards.");
         }
         return text.toString().trim();
     }

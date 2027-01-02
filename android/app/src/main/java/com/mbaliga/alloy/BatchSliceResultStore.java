@@ -77,7 +77,8 @@ public final class BatchSliceResultStore {
     private static BatchSliceJobController.PlateResult numbers(File filesDir, ContentResolver resolver, BatchSliceRequestStore.Request request,
                                                                File batchDir, HashMap<Integer, JSONObject> entries,
                                                                PlateStore.Plate plate) throws Exception {
-        Slicer.validate(BatchSliceJobController.loadPlate(resolver, filesDir, plate, request.config), request.config);
+        Slicer.Config recipe = request.recipes.config(plate.index);
+        Slicer.validate(BatchSliceJobController.loadPlate(resolver, filesDir, plate, recipe), recipe);
         SliceRestore.Found found = read(filesDir, request, batchDir, entries, plate);
         return new BatchSliceJobController.PlateResult(plate, null, found.slice, found.artifact).numbers();
     }
@@ -97,8 +98,8 @@ public final class BatchSliceResultStore {
         if (index != plate.index || !plate.name.equals(encoded.getString("name")))
             throw new IOException("Batch result plate identity does not match its request");
         PrinterTransport.Artifact artifact = ArtifactStore.recover(filesDir, encoded.getString("artifact_name"), encoded.getLong("artifact_size"),
-                encoded.getString("artifact_sha256"), request.config);
-        Slicer.Result slice = SliceResultStore.read(plateDirectory(new File(batchDir, RESULTS), index), request.config);
+                encoded.getString("artifact_sha256"), request.recipes.config(index));
+        Slicer.Result slice = SliceResultStore.read(plateDirectory(new File(batchDir, RESULTS), index), request.recipes.config(index));
         verifyMetrics(encoded, slice);
         return new SliceRestore.Found(slice, artifact);
     }

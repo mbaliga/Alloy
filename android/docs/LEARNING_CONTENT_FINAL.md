@@ -185,8 +185,9 @@ A profile holds what fits one printer and one material: temperatures, speeds and
 
 1. Choose the profile of your printer, in the menu under Printer profile.
 2. Choose the material in the recipe. Your layers, infill, walls, supports and plate stay as they are.
-3. You can bring in a profile from Bambu Studio with Import a Bambu profile.
-4. Slice again after a change.
+3. Every plate has a recipe of its own, and a new plate starts with the one you were using.
+4. You can bring in a profile from Bambu Studio or from Alloy with Import a profile.
+5. Slice again after a change.
 
 A profile is a good starting point. It does not mean that a print with it has been tested.
 

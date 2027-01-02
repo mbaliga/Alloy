@@ -5,7 +5,8 @@ the real ones take. ScreensCheck opens each page on small, large and sideways sc
 squeezed, covered or too small to tap. LookCheck draws them in the light and in the dark theme and names what cannot be read against its
 ground, what a screen reader could not name and what stays empty. Neither says anything about the 3D view or a real phone's own letters.
 UseCheck uses the app: the next step, the places of the bar, parts, plates, history, Back, the recipe and the theme. KeepCheck looks that what
-a person set, sliced or saved stays until that person changes it, and that help is found in everyday words. StartCheck opens it
+a person set, sliced or saved stays until that person changes it, and that help is found in everyday words. PlatesCheck works with several
+plates, each with its recipe, and fills them part by part. StartCheck opens it
 again after it was closed, with an empty plate and with a slice that still runs. ServicesCheck gives the services that slice and that watch
 a print their commands in awkward orders.
 """
@@ -75,6 +76,10 @@ class ScreensTest(unittest.TestCase):
 
     def test_what_a_person_set_stays(self):
         done = self.run_check("KeepCheck", ASSETS, RES)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"), done.stderr)
+
+    def test_every_plate_has_its_recipe_and_its_room(self):
+        done = self.run_check("PlatesCheck", ASSETS, RES)
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"), done.stderr)
 
     def test_a_service_ends_its_own_job_and_no_other(self):

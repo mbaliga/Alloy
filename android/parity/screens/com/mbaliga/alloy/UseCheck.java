@@ -49,6 +49,8 @@ public final class UseCheck {
         System.exit(0);
     }
 
+    static MainActivity app() { return activity; }
+
     static MainActivity start(File place) throws Exception {
         folder = place;
         folder.mkdirs();

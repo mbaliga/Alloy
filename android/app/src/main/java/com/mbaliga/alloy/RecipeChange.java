@@ -29,17 +29,19 @@ final class RecipeChange {
         }
         String on = now.nativeSettings.get("curr_bed_type");
         Slicer.Config was = start(before, on);
+        // Nobody can look up what a profile from a file said, so all of how the part is built counts as chosen with it.
+        boolean file = ProfileCatalog.isImported(before);
         float least = LayerHeights.least(config), most = LayerHeights.most(config);
-        if (other(now.layerHeight, was.layerHeight)) config.layerHeight = Math.max(least, Math.min(most, now.layerHeight));
-        if (other(now.firstLayerHeight, was.firstLayerHeight)) config.firstLayerHeight = Math.max(least, Math.min(most, now.firstLayerHeight));
-        if (other(now.infill, was.infill)) config.infill = now.infill;
-        if (now.perimeters != was.perimeters) config.perimeters = now.perimeters;
-        if (now.topLayers != was.topLayers) config.topLayers = now.topLayers;
-        if (now.bottomLayers != was.bottomLayers) config.bottomLayers = now.bottomLayers;
-        if (now.supports != was.supports) config.supports = now.supports;
-        if (other(now.supportAngle(), was.supportAngle())) config.supportThresholdDegrees = now.supportThresholdDegrees;
+        if (file || other(now.layerHeight, was.layerHeight)) config.layerHeight = Math.max(least, Math.min(most, now.layerHeight));
+        if (file || other(now.firstLayerHeight, was.firstLayerHeight)) config.firstLayerHeight = Math.max(least, Math.min(most, now.firstLayerHeight));
+        if (file || other(now.infill, was.infill)) config.infill = now.infill;
+        if (file || now.perimeters != was.perimeters) config.perimeters = now.perimeters;
+        if (file || now.topLayers != was.topLayers) config.topLayers = now.topLayers;
+        if (file || now.bottomLayers != was.bottomLayers) config.bottomLayers = now.bottomLayers;
+        if (file || now.supports != was.supports) config.supports = now.supports;
+        if (file || other(now.supportAngle(), was.supportAngle())) config.supportThresholdDegrees = now.supportThresholdDegrees;
         for (Map.Entry<String, String> setting : now.nativeSettings.entrySet())
-            if (BUILD.contains(setting.getKey()) && !setting.getValue().equals(was.nativeSettings.get(setting.getKey()))) config.nativeSettings.put(setting.getKey(), setting.getValue());
+            if (BUILD.contains(setting.getKey()) && (file || !setting.getValue().equals(was.nativeSettings.get(setting.getKey())))) config.nativeSettings.put(setting.getKey(), setting.getValue());
         if (heat != null) heat.addTo(after, config.nativeSettings);
         // Nobody chose a plate so far, and another printer comes with another one.
         BuildPlate.use(config, on == null && !after.printerId.equals(before.printerId) ? BuildPlate.startsOn(after) : on);

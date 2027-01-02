@@ -116,7 +116,7 @@ public final class AppHelpersCheck {
         config.perimeters = 4;
         PreviousProject previous = new PreviousProject(new MemoryPreferences());
         require(!previous.exists(), "nothing is kept at first");
-        previous.keep("Lamp", plates, history, config, new org.json.JSONArray("[{\"id\":\"pla\"}]"), null);
+        previous.keep("Lamp", plates, history, PlateRecipes.one(config), new org.json.JSONArray("[{\"id\":\"pla\"}]"));
         plates.clear(); history.clearAll();
         ProjectArchive.ImportedProject back = previous.load();
         require("Lamp".equals(previous.name()) && previous.exists(), "name");
@@ -157,14 +157,14 @@ public final class AppHelpersCheck {
         ArrayList<PlateStore.Plate> plates = new ArrayList<>();
         File file = AppFilesCheck.modelFile("box.stl", 20f);
         for (int index = 0; index < 3; index++) plates.add(AppFilesCheck.plate(index, new ArrayList<>(), false, file));
-        PreparationValidator.Report report = BatchReview.check(plates, new Slicer.Config(), profile, plate -> {
-            if (plate.index == 2) throw new IOException("the file is gone");
+        PreparationValidator.Report report = BatchReview.check(plates, new PlateRecipes(new PlateRecipes.Recipe(new Slicer.Config(), profile)), plate -> {
+            if (plate.index == 2) throw new IOException("Model source is not readable");
             return ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "box", plate.index == 1 ? 178f : 20f, 20f, 10f)
                     .transformed("box", plate.index == 1 ? 1.4f : 1f, 0f);
         });
         require(!report.isReady(), "a plate too wide for the bed stops the batch");
         String errors = String.join("\n", report.errors);
-        require(errors.contains("Plate 2:") && errors.contains("Plate 3:") && errors.contains("the file is gone") && !errors.contains("Plate 1"), errors);
+        require(errors.contains("Plate 2:") && errors.contains("Plate 3:") && errors.contains(JobFailure.DAMAGED) && !errors.contains("source") && !errors.contains("Plate 1"), errors);
     }
 
     static void partLimitIsSharedBySavesAndArchives() throws Exception {

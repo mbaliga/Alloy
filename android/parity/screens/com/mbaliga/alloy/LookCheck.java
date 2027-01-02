@@ -112,7 +112,25 @@ public final class LookCheck {
                 ProfileCatalog.importPresets(pla.with(mine), new byte[][]{strong.getBytes(java.nio.charset.StandardCharsets.UTF_8)}, BundledPresets.load(activity.getAssets())));
         BuildPlate.use(mine, "Cool Plate");
         pressed("recipeForm", new Class<?>[]{RecipeSection.class, RecipeChange.class}, theme, "recipe-wrong-plate", RecipeSection.MATERIAL, new RecipeChange(pla, mine, petg, null));
-        opened += 7;
+        PlateStore plates = (PlateStore) field("plateStore");
+        PlateStore.Plate first = plates.plates().get(0);
+        plates.save(new PlateStore.Plate(1, "Plate 2  ·  Gasket.stl", first.uris, first.names, 1f, 0f, -1, new ArrayList<>()));
+        plates.saveRecipe(1, new PlateRecipes.Recipe(mine, petg));
+        pressed("showPlates", new Class<?>[0], theme, "plates-two");
+        pressed("showBatchSummary", new Class<?>[]{BatchSliceJobController.BatchResult.class}, theme, "plates-sliced",
+                BatchSliceJobController.run(activity.getContentResolver(), activity.getFilesDir(), plates.plates(), new Slicer.Config(), new LegacyOfflineEngine(), null, null));
+        pressed("addToPlate", new Class<?>[]{MeshModel.class, String.class, boolean.class, String.class}, theme, "plate-full",
+                ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "plate", 150, 150, 10), "Mounting plate.stl", true, "It was not added");
+        ProfileCatalog.Profile p1s = ProfileCatalog.loadInitialByPrinterId(activity.getAssets(), "bambu.p1s");
+        set("profile", p1s);
+        pressed("offerPrinterToOtherPlates", new Class<?>[]{ProfileCatalog.Profile.class}, theme, "plates-printer", p1s);
+        set("profile", ProfileCatalog.importPresets(pla, new byte[][]{strong.getBytes(java.nio.charset.StandardCharsets.UTF_8)}, BundledPresets.load(activity.getAssets())).profile);
+        pressed("showMaterialRecipePicker", new Class<?>[0], theme, "material-from-a-file");
+        pressed("showBundledProfilePicker", new Class<?>[0], theme, "printer-from-a-file");
+        pressed("showProfileReview", new Class<?>[0], theme, "profile-from-a-file");
+        plates.remove(1);
+        set("profile", pla);
+        opened += 14;
         for (String id : new String[]{"materials", "supports", "layers", "orientation", "hard-stop", "connection", "model"}) {
             View diagram = new LearningIllustrationView(activity, new Look(activity), id, id);
             lay(diagram, dp(320), dp(144));

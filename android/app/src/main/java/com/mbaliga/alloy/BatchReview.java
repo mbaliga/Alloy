@@ -2,6 +2,8 @@ package com.mbaliga.alloy;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 
@@ -11,25 +13,32 @@ final class BatchReview {
 
     private BatchReview() { }
 
-    static PreparationValidator.Report check(ArrayList<PlateStore.Plate> plates, Slicer.Config config,
-                                             ProfileCatalog.Profile profile, Loader loader) {
+    static PreparationValidator.Report check(ArrayList<PlateStore.Plate> plates, PlateRecipes recipes, Loader loader) {
         LinkedHashMap<String, ArrayList<Integer>> errors = new LinkedHashMap<>(), warnings = new LinkedHashMap<>(), notes = new LinkedHashMap<>();
+        LinkedHashMap<String, ArrayList<Integer>> printers = new LinkedHashMap<>();
         int checked = 0;
         for (PlateStore.Plate plate : plates) {
             if (plate == null || plate.uris.isEmpty()) continue;
             if (Thread.currentThread().isInterrupted()) throw new CancellationException("Batch slice cancelled");
             checked++;
             int number = plate.index + 1;
+            PlateRecipes.Recipe recipe = recipes.of(plate.index);
+            note(printers, MaterialWords.printer(recipe.profile == null ? recipe.config.printer : recipe.profile.name), number);
             try {
-                PreparationValidator.Report report = PreparationValidator.validate(loader.load(plate), config, profile);
+                PreparationValidator.Report report = PreparationValidator.validate(loader.load(plate), recipe.config, recipe.profile);
                 for (String message : report.errors) note(errors, message, number);
                 for (String message : report.warnings) note(warnings, message, number);
                 for (String message : report.notes) note(notes, message, number);
             } catch (CancellationException cancelled) {
                 throw cancelled;
             } catch (Exception error) {
-                note(errors, "The model could not be opened: " + error.getMessage(), number);
+                note(errors, "The model could not be opened: " + JobFailure.reason(error), number);
             }
+        }
+        if (printers.size() > 1) {
+            ArrayList<String> each = new ArrayList<>();
+            for (Map.Entry<String, ArrayList<Integer>> printer : printers.entrySet()) each.add(plates(printer.getValue()).toLowerCase(Locale.US) + " for the " + printer.getKey());
+            warnings.put("The plates are for different printers: " + MeshModel.leftOutText(each) + ".", new ArrayList<>());
         }
         return new PreparationValidator.Report(lines(errors, checked), lines(warnings, checked), lines(notes, checked));
     }
@@ -43,11 +52,16 @@ final class BatchReview {
         ArrayList<String> lines = new ArrayList<>();
         for (Map.Entry<String, ArrayList<Integer>> message : messages.entrySet()) {
             ArrayList<Integer> plates = message.getValue();
-            if (plates.size() == checked && checked > 1) { lines.add(message.getKey()); continue; }
-            StringBuilder names = new StringBuilder(plates.size() == 1 ? "Plate " : "Plates ");
-            for (int index = 0; index < plates.size(); index++) names.append(index == 0 ? "" : ", ").append(plates.get(index));
-            lines.add(names + ": " + message.getKey());
+            boolean all = plates.isEmpty() || plates.size() == checked && checked > 1;
+            lines.add(all ? message.getKey() : plates(plates) + ": " + message.getKey());
         }
         return lines;
+    }
+
+    /** "Plate 2", or "Plates 1, 3". */
+    static String plates(List<Integer> numbers) {
+        StringBuilder names = new StringBuilder(numbers.size() == 1 ? "Plate " : "Plates ");
+        for (int index = 0; index < numbers.size(); index++) names.append(index == 0 ? "" : ", ").append(numbers.get(index));
+        return names.toString();
     }
 }

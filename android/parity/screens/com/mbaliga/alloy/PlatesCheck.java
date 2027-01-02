@@ -1,0 +1,459 @@
+package com.mbaliga.alloy;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.res.Resources;
+import android.net.Uri;
+import android.view.View;
+import android.view.ViewGroup;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Arrays;
+
+/** Several plates, each with its recipe, and plates that are filled part by part. parity/test_screens.py runs it: PlatesCheck folder assets res. */
+public final class PlatesCheck {
+    public static void main(String[] args) throws Exception {
+        Context.assets = new File(args[1]);
+        Resources.res = new File(args[2]);
+        Resources.widthDp = 411;
+        Resources.heightDp = 891;
+        try {
+            File all = new File(args[0]);
+            everyPlateHasItsRecipe(new File(all, "recipes"));
+            aFileBringsItsRecipeToItsPlate(new File(all, "file"));
+            anotherPrinterIsOfferedToEveryPlate(new File(all, "printer"));
+            olderProjectsHaveOneRecipe(new File(all, "older"));
+            deletedPlatesStayWithTheirProject(new File(all, "deleted"));
+            partsFillThePlate(new File(all, "parts"));
+            partsThatStandPastThePlateAreArranged(new File(all, "past"));
+            allPlatesAreReviewedLikeOne(new File(all, "review"));
+            aRecipeFromAFileCanBeChanged(new File(all, "imported"));
+            presetsOneAfterTheOther(new File(all, "presets"));
+            aShapeIsCalledAfterItsSize(new File(all, "shape"));
+        } catch (Throwable error) {
+            error.printStackTrace();
+            System.exit(1);
+        }
+        System.out.println("ok");
+        System.exit(0);
+    }
+
+    private static void start(File place) throws Exception {
+        UseCheck.start(place);
+        UseCheck.put("case.stl", 20);
+        KeepCheck.close();
+    }
+
+    /** What a person types and taps in the recipe of the open plate. */
+    private static void set(String infill, String walls, boolean supports) throws Exception {
+        UseCheck.call("showRecipe", (Object) null);
+        KeepCheck.box("Infill (%)").setText(infill);
+        KeepCheck.box("Walls").setText(walls);
+        UseCheck.same(true, toggled(KeepCheck.open().content(), "Hold up what hangs over", supports), "the disc for supports");
+        UseCheck.press("Apply");
+        UseCheck.same(supports, KeepCheck.config().supports, "supports");
+        KeepCheck.close();
+    }
+
+    private static boolean toggled(View view, String words, boolean on) {
+        if (view instanceof Disc && ((Disc) view).getText().toString().equals(words)) { ((Disc) view).setChecked(on); return true; }
+        if (view instanceof ViewGroup) for (int index = 0; index < ((ViewGroup) view).getChildCount(); index++) if (toggled(((ViewGroup) view).getChildAt(index), words, on)) return true;
+        return false;
+    }
+
+    private static void material(String name) throws Exception {
+        UseCheck.call("showMaterialRecipePicker");
+        UseCheck.press(name);
+    }
+
+    private static void open(int plate) throws Exception {
+        UseCheck.call("switchPlate", plate);
+        KeepCheck.arrive();
+    }
+
+    private static void newPlate(String file, int side) throws Exception {
+        UseCheck.call("createPlate");
+        UseCheck.settle();
+        UseCheck.put(file, side);
+        KeepCheck.close();
+    }
+
+    private static String printer() throws Exception { return MaterialWords.printer(((ProfileCatalog.Profile) UseCheck.get("profile")).name); }
+
+    private static BatchSliceJobController.BatchResult sliceAll() throws Exception {
+        MainActivity app = UseCheck.app();
+        ArrayList<PlateStore.Plate> plates = ((PlateStore) UseCheck.get("plateStore")).plates();
+        String job = BatchSliceRequestStore.newJobId();
+        BatchSliceRequestStore.write(app.getFilesDir(), app.getContentResolver(), job, plates, (PlateRecipes) UseCheck.call("recipesOfPlates"), "all");
+        BatchSliceRequestStore.Request request = BatchSliceRequestStore.read(app.getFilesDir(), job);
+        return BatchSliceJobController.run(app.getContentResolver(), app.getFilesDir(), request.plates, request.recipes, new LegacyOfflineEngine(), null, null);
+    }
+
+    private static final String CASE = "PLA 0.2 mm 30 % 2 walls supports Textured PEI Plate 220/65", GASKET = "TPU 0.2 mm 100 % 4 walls Textured PEI Plate 230/30";
+
+    private static void everyPlateHasItsRecipe(File place) throws Exception {
+        start(place);
+        set("30", "2", true);
+        UseCheck.same(CASE, KeepCheck.recipe(), "the case");
+        newPlate("gasket.stl", 15);
+        UseCheck.same(CASE, KeepCheck.recipe(), "a new plate starts with the recipe in use");
+        material("TPU 95A HF");
+        KeepCheck.close();
+        set("100", "4", false);
+        UseCheck.same(GASKET, KeepCheck.recipe(), "the gasket");
+        open(0);
+        UseCheck.same(CASE, KeepCheck.recipe(), "the case has its own again");
+        UseCheck.same("PLA Basic", UseCheck.call("profileMaterialLabel"), "and its material");
+        UseCheck.call("showPlates");
+        KeepCheck.said("the plates", "case.stl", "PLA Basic", "gasket.stl", "TPU 95A HF");
+        KeepCheck.close();
+        // Each is sliced with its own, and the summary says which.
+        BatchSliceJobController.BatchResult sliced = sliceAll();
+        UseCheck.set("lastBatch", sliced);
+        UseCheck.call("showBatchSummary", sliced);
+        KeepCheck.said("what was sliced", "PLA Basic  ·  30 % infill  ·  supports", "TPU 95A HF  ·  100 % infill  ·  no supports");
+        UseCheck.same(false, KeepCheck.shown().contains("Plate 1  ·  Plate 1"), "each number once");
+        KeepCheck.close();
+        for (int index = 0; index < 2; index++) {
+            String gcode = packed(sliced.plates.get(index).artifact.sourceFile);
+            UseCheck.same(true, gcode.contains("M109 S" + (index == 0 ? 220 : 230)), "the file of plate " + (index + 1) + " is heated by its own recipe");
+        }
+        // A phone that was closed, on either plate.
+        KeepCheck.again();
+        UseCheck.settle();
+        UseCheck.same(CASE, KeepCheck.recipe(), "after a restart");
+        open(1);
+        UseCheck.same(GASKET, KeepCheck.recipe(), "both of them");
+        KeepCheck.again();
+        UseCheck.settle();
+        UseCheck.same(GASKET, KeepCheck.recipe(), "and with the other one open");
+        // A project that is saved and opened on another phone.
+        File project = new File(place, "both.alloy.zip");
+        UseCheck.call("writeProjectArchive", Uri.fromFile(project));
+        KeepCheck.arrive();
+        UseCheck.call("resetProject");
+        UseCheck.press("New project");
+        UseCheck.same(1, ((PlateStore) UseCheck.get("plateStore")).plates().size(), "a new project");
+        material("PVA");
+        KeepCheck.close();
+        UseCheck.call("bringBackPreviousProject");
+        UseCheck.press("Bring back");
+        KeepCheck.arrive();
+        both("the previous project");
+        start(new File(place, "other phone"));
+        UseCheck.call("readProjectArchive", Uri.fromFile(project));
+        KeepCheck.arrive();
+        UseCheck.press("Open");
+        KeepCheck.arrive();
+        both("the project on another phone");
+        // A plate that is deleted keeps its recipe for when it comes back, and so does one that could not be left.
+        open(1);
+        UseCheck.call("deletePlate");
+        UseCheck.settle();
+        UseCheck.same(CASE, KeepCheck.recipe(), "the plate that is left");
+        UseCheck.call("showPlates");
+        UseCheck.press("Bring back plate 2");
+        UseCheck.settle();
+        UseCheck.same(GASKET, KeepCheck.recipe(), "the one that came back");
+        UseCheck.call("deletePlate");
+        UseCheck.app().onBackPressed();
+        UseCheck.settle();
+        UseCheck.same(1, UseCheck.get("activePlateIndex"), "Back keeps the plate");
+        UseCheck.same(GASKET, KeepCheck.recipe(), "with its recipe");
+        KeepCheck.close();
+    }
+
+    private static String packed(File file) throws Exception {
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(file)) { return new String(zip.getInputStream(zip.getEntry("Metadata/plate_1.gcode")).readAllBytes(), "UTF-8"); }
+    }
+
+    private static void both(String what) throws Exception {
+        UseCheck.same(1, UseCheck.get("activePlateIndex"), what);
+        UseCheck.same(GASKET, KeepCheck.recipe(), what);
+        open(0);
+        UseCheck.same(CASE, KeepCheck.recipe(), what + ", plate 1");
+    }
+
+    private static Uri project3mf(File place, String walls) throws Exception {
+        File file = new File(place, "friend.3mf");
+        String model = "<model unit=\"millimeter\"><resources><object id=\"1\" type=\"model\"><mesh><vertices><vertex x=\"0\" y=\"0\" z=\"0\"/><vertex x=\"20\" y=\"0\" z=\"0\"/>"
+                + "<vertex x=\"0\" y=\"20\" z=\"0\"/><vertex x=\"0\" y=\"0\" z=\"20\"/></vertices><triangles><triangle v1=\"0\" v2=\"2\" v3=\"1\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/>"
+                + "<triangle v1=\"1\" v2=\"2\" v3=\"3\"/><triangle v1=\"2\" v2=\"0\" v3=\"3\"/></triangles></mesh></object></resources><build><item objectid=\"1\"/></build></model>";
+        String settings = "{\"from\":\"project\",\"name\":\"project_settings\",\"printer_model\":\"Bambu Lab P1S\",\"printer_settings_id\":\"Bambu Lab P1S 0.4 nozzle\",\"print_settings_id\":\"Strength\","
+                + "\"filament_settings_id\":[\"Bambu PLA Matte @BBL P1S\"],\"filament_type\":[\"PLA\"],\"nozzle_diameter\":[\"0.4\"],\"printable_area\":[\"0x0\",\"256x0\",\"256x256\",\"0x256\"],"
+                + "\"printable_height\":\"250\",\"layer_height\":\"0.16\",\"wall_loops\":\"" + walls + "\",\"sparse_infill_density\":\"25%\",\"enable_support\":\"1\",\"nozzle_temperature\":[\"221\"],"
+                + "\"curr_bed_type\":\"Textured PEI Plate\",\"textured_plate_temp\":[\"55\"],\"textured_plate_temp_initial_layer\":[\"55\"]}";
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(file))) {
+            for (String[] entry : new String[][]{{"3D/3dmodel.model", model}, {"Metadata/project_settings.config", settings}}) {
+                zip.putNextEntry(new java.util.zip.ZipEntry(entry[0]));
+                zip.write(entry[1].getBytes("UTF-8"));
+                zip.closeEntry();
+            }
+        }
+        return Uri.fromFile(file);
+    }
+
+    private static void aFileBringsItsRecipeToItsPlate(File place) throws Exception {
+        start(place);
+        set("35", "3", false);
+        String mine = KeepCheck.recipe();
+        UseCheck.call("mirror", UseCheck.get("model"), true);
+        UseCheck.settle();
+        UseCheck.call("importUris", new ArrayList<>(Arrays.asList(project3mf(place, "4"))), null, null);
+        UseCheck.press("Put it on a new plate");
+        KeepCheck.said("whose recipe", "the printer and recipe of this plate");
+        UseCheck.press("Use the file's");
+        UseCheck.same("P1S", printer(), "the plate of the file");
+        open(0);
+        UseCheck.same("A1 mini", printer(), "“This plate stays as it is”");
+        UseCheck.same(mine, KeepCheck.recipe(), "with its recipe");
+        UseCheck.call("beginBatchSliceAfterPermission");
+        reviewed();
+        KeepCheck.said("two printers", "Look at this first", "The plates are for different printers: plate 1 for the A1 mini and plate 2 for the P1S.");
+        KeepCheck.close();
+    }
+
+    /** Waits for the review of all plates. */
+    private static void reviewed() throws Exception {
+        for (int wait = 0; wait < 400 && KeepCheck.open() == null; wait++) { UseCheck.settle(); Thread.sleep(5); }
+    }
+
+    private static void anotherPrinterIsOfferedToEveryPlate(File place) throws Exception {
+        start(place);
+        set("35", "3", true);
+        newPlate("gasket.stl", 15);
+        material("PVA");
+        KeepCheck.close();
+        UseCheck.call("createPlate");
+        UseCheck.settle();
+        open(0);
+        UseCheck.call("showBundledProfilePicker");
+        UseCheck.press("P1S");
+        KeepCheck.said("the other plate", "The other plate too?", "Plate 2 is still for the A1 mini.", "Plate 2: There is no recipe for PVA on the P1S. It takes the one for PLA Basic.");
+        UseCheck.press("Leave it");
+        open(1);
+        UseCheck.same("A1 mini", printer(), "a no leaves it");
+        UseCheck.call("showBundledProfilePicker");
+        UseCheck.press("P1S");
+        UseCheck.press("Change");
+        UseCheck.same(null, KeepCheck.open(), "the one with a model is for it already");
+        UseCheck.call("showBundledProfilePicker");
+        UseCheck.press("A1");
+        UseCheck.press("Change it");
+        for (int plate : new int[]{0, 2, 1}) {
+            open(plate);
+            UseCheck.same("A1", printer(), "plate " + (plate + 1));
+            if (plate == 0) UseCheck.same(true, KeepCheck.recipe().startsWith("PLA 0.2 mm 35 % 3 walls supports"), "the case as it was set: " + KeepCheck.recipe());
+        }
+    }
+
+    private static void olderProjectsHaveOneRecipe(File place) throws Exception {
+        start(place);
+        set("35", "3", true);
+        newPlate("gasket.stl", 15);
+        // As an earlier version left them: one recipe for the phone, and plates that have none.
+        android.content.SharedPreferences.Editor edit = Context.settings.apply("alloy_plates").edit();
+        for (int plate = 0; plate < PlateStore.MAX_PLATES; plate++) edit.remove("plate_recipe_" + plate);
+        edit.apply();
+        String before = KeepCheck.recipe();
+        KeepCheck.again();
+        UseCheck.settle();
+        UseCheck.same(before, KeepCheck.recipe(), "the open plate");
+        set("60", "3", true);
+        open(0);
+        UseCheck.same(before, KeepCheck.recipe(), "the other one is not changed along with it");
+        // And a project file of that time.
+        PlateStore plates = (PlateStore) UseCheck.get("plateStore");
+        File project = new File(place, "older.alloy.zip");
+        ProfileCatalog.Profile profile = (ProfileCatalog.Profile) UseCheck.get("profile");
+        try (java.io.FileOutputStream output = new java.io.FileOutputStream(project)) {
+            ProjectArchive.write(output, 0, plates.plates(), KeepCheck.config(), uri -> new java.io.FileInputStream(uri.getPath()), null, null, null, profile);
+        }
+        start(new File(place, "opened"));
+        UseCheck.call("readProjectArchive", Uri.fromFile(project));
+        KeepCheck.arrive();
+        UseCheck.press("Open");
+        KeepCheck.arrive();
+        for (int plate = 0; plate < 2; plate++) { open(plate); UseCheck.same(before, KeepCheck.recipe(), "plate " + (plate + 1) + " of an older project"); }
+    }
+
+    private static void deletedPlatesStayWithTheirProject(File place) throws Exception {
+        start(place);
+        newPlate("old-two.stl", 15);
+        UseCheck.call("deletePlate");
+        UseCheck.settle();
+        // Another theme or size of letters starts the screen anew.
+        Activity.retained = UseCheck.app().onRetainNonConfigurationInstance();
+        KeepCheck.again();
+        UseCheck.settle();
+        UseCheck.call("showPlates");
+        KeepCheck.said("after another theme", "Bring back plate 2", "old-two.stl");
+        KeepCheck.close();
+        UseCheck.call("mirror", UseCheck.get("model"), true);
+        UseCheck.settle();
+        UseCheck.call("resetProject");
+        UseCheck.press("New project");
+        UseCheck.call("showPlates");
+        UseCheck.same(false, KeepCheck.shown().contains("Bring back plate"), "a new project has no plates of the old one: " + KeepCheck.shown());
+        KeepCheck.close();
+    }
+
+    private static void add(String name, int side) throws Exception {
+        UseCheck.call("addUris", new ArrayList<>(Arrays.asList(UseCheck.file(name, side))), null);
+        KeepCheck.arrive();
+    }
+
+    private static void partsFillThePlate(File place) throws Exception {
+        UseCheck.start(place);
+        UseCheck.put("p1.stl", 40);
+        KeepCheck.close();
+        for (int part = 2; part <= 16; part++) {
+            add("p" + part + ".stl", 40);
+            UseCheck.same(null, KeepCheck.open(), "part " + part + " of 16: " + KeepCheck.shown());
+        }
+        UseCheck.same(16, UseCheck.parts(), "as many as fit when they are opened together");
+        MeshModel full = (MeshModel) UseCheck.get("model");
+        UseCheck.same(true, full.maxX - full.minX <= 180f && full.maxY - full.minY <= 180f, "on the plate");
+        for (int one = 0; one < 16; one++) for (int other = one + 1; other < 16; other++)
+            UseCheck.same(false, full.partBounds(one).intersects(full.partBounds(other), 4.9f), one + " and " + other + " are apart");
+        add("p17.stl", 40);
+        KeepCheck.said("a full plate", "There is no room left on this plate", "“p17.stl” was not added", "Arrange parts");
+        UseCheck.same(16, UseCheck.parts(), "nothing changed");
+        UseCheck.press("Put it on a new plate");
+        KeepCheck.arrive();
+        UseCheck.same("p17.stl", ((MeshModel) UseCheck.get("model")).displayName, "it has a plate of its own");
+        UseCheck.same(1, UseCheck.get("activePlateIndex"), "the second one");
+        add("huge.stl", 300);
+        KeepCheck.said("what is larger than the plate", "It was not added", "larger than the plate");
+        KeepCheck.close();
+    }
+
+    private static void partsThatStandPastThePlateAreArranged(File place) throws Exception {
+        UseCheck.start(place);
+        ArrayList<Uri> files = new ArrayList<>();
+        for (float[] size : new float[][]{{120, 80}, {120, 80}, {50, 20}, {50, 20}}) {
+            File file = new File(place, "part" + files.size() + ".stl");
+            java.nio.file.Files.write(file.toPath(), ModelWorkbench.toStoredStl(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "part", size[0], size[1], 10)));
+            files.add(Uri.fromFile(file));
+        }
+        UseCheck.call("loadUris", files, null, false);
+        KeepCheck.arrive();
+        KeepCheck.close();
+        UseCheck.call("startSlice");
+        KeepCheck.arrive();
+        KeepCheck.said("past the plate", "Side by side the parts take 175.0 × 190.0 × 10.0 mm", "180.0 × 180.0 × 180.0");
+        UseCheck.press("Arrange parts");
+        KeepCheck.arrive();
+        MeshModel arranged = (MeshModel) UseCheck.get("model");
+        UseCheck.same(true, arranged.maxY - arranged.minY <= 180f, "that was all it took");
+        KeepCheck.close();
+    }
+
+    private static void allPlatesAreReviewedLikeOne(File place) throws Exception {
+        start(place);
+        set("100", "2", false);
+        newPlate("gasket.stl", 15);
+        UseCheck.call("beginBatchSliceAfterPermission");
+        reviewed();
+        KeepCheck.said("nothing is wrong", "Good to know");
+        UseCheck.same(true, UseCheck.button("Slice") != null, "so nothing is warned of");
+        UseCheck.press("Cancel");
+        UseCheck.call("switchPlate", 0);
+        KeepCheck.arrive();
+        KeepCheck.close();
+    }
+
+    private static void aRecipeFromAFileCanBeChanged(File place) throws Exception {
+        start(place);
+        UseCheck.call("importUris", new ArrayList<>(Arrays.asList(project3mf(place, "4"))), null, null);
+        KeepCheck.arrive();
+        if (StartCheck.find("Replace what is there") != null) UseCheck.press("Replace what is there");
+        UseCheck.press("Use the file's");
+        UseCheck.same("PLA 0.16 mm 25 % 4 walls supports Textured PEI Plate 221/55", KeepCheck.recipe(), "the file's");
+        UseCheck.call("showBundledProfilePicker");
+        KeepCheck.said("the printers", "P1S", "A1 mini");
+        KeepCheck.close();
+        // From the form, with what was typed there.
+        UseCheck.call("showRecipe", (Object) null);
+        KeepCheck.box("Walls").setText("5");
+        UseCheck.press("PLA Matte");
+        KeepCheck.said("its own first", "From a file", "PLA Basic", "TPU 95A HF");
+        UseCheck.press("PETG HF");
+        KeepCheck.said("what goes", "Change to PETG HF?", "This recipe came with a file", "open that file again");
+        UseCheck.press("Keep mine");
+        UseCheck.press("PLA Matte");
+        UseCheck.press("PETG HF");
+        UseCheck.press("Change");
+        UseCheck.press("Apply");
+        UseCheck.same("PETG 0.16 mm 25 % 5 walls supports Textured PEI Plate 245/70", KeepCheck.recipe(), "another plastic, and the part as it was");
+        KeepCheck.close();
+        // Back to the app's own, with everything that is not the plastic's.
+        UseCheck.call("importUris", new ArrayList<>(Arrays.asList(project3mf(place, "6"))), null, null);
+        KeepCheck.arrive();
+        if (StartCheck.find("Replace what is there") != null) UseCheck.press("Replace what is there");
+        UseCheck.press("Use the file's");
+        UseCheck.call("showProfileReview");
+        UseCheck.press("Back to the built-in profile");
+        KeepCheck.said("the nearest one", "Change to PLA Basic?");
+        UseCheck.press("Change");
+        UseCheck.same("PLA 0.16 mm 25 % 6 walls supports Textured PEI Plate 220/55", KeepCheck.recipe(), "the recipe in use stays");
+        UseCheck.same(false, ProfileCatalog.isImported((ProfileCatalog.Profile) UseCheck.get("profile")), "on a profile of the app");
+        KeepCheck.close();
+        // A printer the app has no recipes for says so, and the way on.
+        KeepCheck.importFile(place, "x1.json", "{\"type\":\"machine\",\"name\":\"Mine\",\"printer_model\":\"Bambu Lab X1 Carbon\",\"printable_area\":[\"0x0\",\"256x0\",\"256x256\",\"0x256\"],\"printable_height\":\"250\",\"nozzle_diameter\":[\"0.6\"]}");
+        if (UseCheck.button("Use it") != null) UseCheck.press("Use it");
+        KeepCheck.close();
+        UseCheck.call("showMaterialRecipePicker");
+        KeepCheck.said("no list", "From a file", "Alloy has no recipes of its own for the Mine");
+        KeepCheck.close();
+        UseCheck.call("showBundledProfilePicker");
+        KeepCheck.said("the printer in use", "from a file", "0.6 mm nozzle");
+        UseCheck.press("P1S");
+        KeepCheck.said("another nozzle", "0.4 mm nozzle, not 0.6 mm");
+        UseCheck.press("Change");
+        UseCheck.same("P1S", printer(), "and back among those of the app");
+        KeepCheck.close();
+    }
+
+    private static void presetsOneAfterTheOther(File place) throws Exception {
+        String print = "{\"type\":\"process\",\"name\":\"Strong\",\"inherits\":\"0.20mm Standard @BBL A1M\",\"layer_height\":\"0.16\"}";
+        for (boolean printFirst : new boolean[]{false, true}) {
+            start(new File(place, printFirst ? "print first" : "filament first"));
+            set("40", "5", true);
+            if (!printFirst) {
+                KeepCheck.importFile(place, "filament.json", KeepCheck.PETG);
+                KeepCheck.said("nothing goes", "Recipe imported");
+                KeepCheck.close();
+            }
+            KeepCheck.importFile(place, "print.json", print);
+            KeepCheck.said("what a person set is asked about", "Use this recipe?", "It replaces what you set yourself: infill, walls and supports.");
+            UseCheck.press("Keep mine");
+            UseCheck.same(true, KeepCheck.recipe().contains("40 % 5 walls supports"), KeepCheck.recipe());
+            KeepCheck.importFile(place, "print.json", print);
+            UseCheck.press("Use it");
+            UseCheck.same(true, KeepCheck.recipe().contains("0.16 mm 15 % 2 walls Textured"), KeepCheck.recipe());
+            // What is set after one import is a person's too, and the next file's own value is not.
+            set("40", "2", false);
+            KeepCheck.importFile(place, "filament.json", KeepCheck.PETG);
+            KeepCheck.said("a filament leaves it", "Recipe imported");
+            KeepCheck.close();
+            UseCheck.same("PETG 0.16 mm 40 % 2 walls Textured PEI Plate 245/70", KeepCheck.recipe(), "both presets and one change");
+            KeepCheck.importFile(place, "print.json", print);
+            KeepCheck.said("only that", "It replaces what you set yourself: infill.");
+            KeepCheck.close();
+        }
+    }
+
+    private static void aShapeIsCalledAfterItsSize(File place) throws Exception {
+        start(place);
+        UseCheck.call("showPrimitiveDimensions", ModelWorkbench.Primitive.BOX);
+        KeepCheck.box("Width (mm)").setText("12.5");
+        KeepCheck.box("Depth (mm)").setText("12.5");
+        KeepCheck.box("Height (mm)").setText("2.4");
+        UseCheck.press("Create");
+        KeepCheck.arrive();
+        UseCheck.same(true, ((MeshModel) UseCheck.get("model")).displayName.contains("Box  ·  12.5 × 12.5 × 2.4 mm"), ((MeshModel) UseCheck.get("model")).displayName);
+        KeepCheck.close();
+    }
+}

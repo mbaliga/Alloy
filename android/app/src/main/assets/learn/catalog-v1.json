@@ -179,7 +179,8 @@
       "steps": [
         "Choose the profile of your printer, in the menu under Printer profile.",
         "Choose the material in the recipe. Your layers, infill, walls, supports and plate stay as they are.",
-        "You can bring in a profile from Bambu Studio with Import a Bambu profile.",
+        "Every plate has a recipe of its own, and a new plate starts with the one you were using.",
+        "You can bring in a profile from Bambu Studio or from Alloy with Import a profile.",
         "Slice again after a change."
       ]
     },

@@ -611,8 +611,8 @@ public final class MeshModel {
         Map<Integer, ArrayList<VolumeRange>> volumeRanges = new HashMap<>();
         /** For each object of the root file, the parts of it that only steer a slicer, by object number. */
         Map<Integer, Map<Integer, String>> helpers = new HashMap<>();
-        /** For each object of the root file, what the settings beside it call it. */
-        final Map<Integer, String> names = new HashMap<>();
+        /** For each object of the root file, what the settings beside it call it, and under "object/part" each of its parts. */
+        final Map<String, String> names = new HashMap<>();
         final LinkedHashSet<String> leftOut = new LinkedHashSet<>(), painted = new LinkedHashSet<>();
         String root;
 
@@ -663,7 +663,7 @@ public final class MeshModel {
         }
         contents.root = rootModel(contents);
         byte[] modelConfig = contents.files.get("Metadata/Slic3r_PE_model.config");
-        if (modelConfig != null) contents.volumeRanges = readVolumeRanges(modelConfig);
+        if (modelConfig != null) contents.volumeRanges = readVolumeRanges(modelConfig, contents.names);
         byte[] partConfig = contents.files.get(BAMBU_MODEL_CONFIG);
         if (partConfig != null) contents.helpers = readHelpers(partConfig, contents.names);
         Map<Integer, RawObject> objects = contents.objects(contents.root);
@@ -674,18 +674,20 @@ public final class MeshModel {
                 for (ComponentRef component : object.components)
                     if (component.path.equals(contents.root)) used.add(component.objectId);
             for (RawObject object : objects.values()) if (!used.contains(object.id))
-                appendObject(contents.root, object.id, identity(), contents, vs, ts, parts, object.name, new HashSet<String>());
+                appendObject(contents.root, object.id, identity(), contents, vs, ts, parts, named(contents, contents.root, object), new HashSet<String>());
         } else {
+            int place = 0;
             for (BuildItem item : contents.buildItems) {
-                RawObject object = contents.objects(item.path).get(item.objectId);
-                String instanceName = object == null ? "object-" + item.objectId : object.name;
-                if (!item.printable) { contents.leftOut.add(instanceName + " (marked not to print)"); continue; }
-                appendObject(item.path, item.objectId, item.transform, contents, vs, ts, parts, instanceName, new HashSet<String>());
+                place++;
+                String called = named(contents, item.path, contents.objects(item.path).get(item.objectId));
+                if (!item.printable) { contents.leftOut.add((called == null ? "Part " + place : called) + " (marked not to print)"); continue; }
+                appendObject(item.path, item.objectId, item.transform, contents, vs, ts, parts, called, new HashSet<String>());
             }
         }
         if (ts.size() < 3 && !contents.leftOut.isEmpty())
             throw new IOException("Nothing in this file is meant to be printed. It holds " + leftOutText(contents.leftOut) + ".");
         if (ts.size() < 3) throw new IOException("3MF contains no mesh objects");
+        tellApart(parts);
         float[] corners = vs.toArray();
         MeshModel model = create(name, corners, withoutStrayFacets(corners, ts.toArray(), parts), parts, null);
         model.leftOut = new ArrayList<>(contents.leftOut);
@@ -717,7 +719,7 @@ public final class MeshModel {
     }
 
     /** Bambu Studio and OrcaSlicer list the parts of each object here, with what each is for. */
-    private static Map<Integer, Map<Integer, String>> readHelpers(byte[] data, Map<Integer, String> names) throws IOException {
+    private static Map<Integer, Map<Integer, String>> readHelpers(byte[] data, Map<String, String> names) throws IOException {
         Map<Integer, Map<Integer, String>> result = new HashMap<>();
         XmlPullParser parser = Xml.newPullParser();
         int object = -1, part = -1;
@@ -733,16 +735,15 @@ public final class MeshModel {
                     object = integerAttribute(parser, "id", "model settings object");
                 } else if ("part".equals(tag) && object >= 0) {
                     String kind = helperKind(parser.getAttributeValue(null, "subtype"));
-                    if (kind == null) continue;
                     part = integerAttribute(parser, "id", "model settings part");
-                    result.computeIfAbsent(object, ignored -> new HashMap<>()).put(part, kind);
-                } else if ("metadata".equals(tag) && part < 0 && object >= 0 && !names.containsKey(object) && "name".equals(parser.getAttributeValue(null, "key"))) {
+                    if (kind != null) result.computeIfAbsent(object, ignored -> new HashMap<>()).put(part, kind);
+                } else if ("metadata".equals(tag) && object >= 0 && "name".equals(parser.getAttributeValue(null, "key"))) {
                     String value = parser.getAttributeValue(null, "value");
-                    if (value != null && value.trim().length() > 0) names.put(object, value.trim());
-                } else if ("metadata".equals(tag) && part >= 0 && "name".equals(parser.getAttributeValue(null, "key"))) {
-                    String value = parser.getAttributeValue(null, "value");
-                    String kind = result.get(object).get(part);
-                    if (value != null && value.trim().length() > 0 && !kind.contains("(")) result.get(object).put(part, value.trim() + " (" + kind + ")");
+                    if (value == null || value.trim().length() == 0) continue;
+                    Map<Integer, String> helpers = result.get(object);
+                    String kind = helpers == null ? null : helpers.get(part);
+                    if (kind == null) names.putIfAbsent(part < 0 ? "" + object : object + "/" + part, value.trim());
+                    else if (!kind.contains("(")) helpers.put(part, value.trim() + " (" + kind + ")");
                 }
             }
         } catch (IOException error) {
@@ -934,7 +935,7 @@ public final class MeshModel {
      * those ranges is what lets a STEP assembly remain an inspectable set of
      * named parts after the native tessellation round trip.
      */
-    private static Map<Integer, ArrayList<VolumeRange>> readVolumeRanges(byte[] data) throws IOException {
+    private static Map<Integer, ArrayList<VolumeRange>> readVolumeRanges(byte[] data, Map<String, String> names) throws IOException {
         Map<Integer, ArrayList<VolumeRange>> result = new HashMap<>();
         XmlPullParser parser = Xml.newPullParser();
         int currentObject = -1;
@@ -962,6 +963,9 @@ public final class MeshModel {
                             throw new IOException("3MF model config contains too many volume ranges");
                         currentVolume = new VolumeRange(first, last);
                         ranges.add(currentVolume);
+                    } else if ("metadata".equals(tag) && currentVolume == null && currentObject >= 0 && "name".equals(parser.getAttributeValue(null, "key"))) {
+                        String value = parser.getAttributeValue(null, "value");
+                        if (value != null && value.trim().length() > 0) names.putIfAbsent("" + currentObject, value.trim());
                     } else if ("metadata".equals(tag) && currentVolume != null
                             && "volume".equals(parser.getAttributeValue(null, "type"))
                             && "name".equals(parser.getAttributeValue(null, "key"))) {
@@ -1046,7 +1050,7 @@ public final class MeshModel {
 
     private static void appendObject(String path, int id, float[] parent, Package3mf contents,
                                      Floats vertices, Ints triangles, ArrayList<Part> parts,
-                                     String instanceName, Set<String> stack) throws IOException {
+                                     String called, Set<String> stack) throws IOException {
         RawObject object = contents.objects(path).get(id);
         if (object == null) throw new IOException("3MF references missing object " + id);
         if (!stack.add(path + "#" + id)) throw new IOException("3MF component graph contains a cycle at object " + id);
@@ -1055,7 +1059,8 @@ public final class MeshModel {
         if (triangles.size() > MAX_TRIANGLES * 3 - object.triangles.size())
             throw new IOException("3MF exceeds the supported combined triangle count");
         if (!object.printed) {
-            contents.leftOut.add(object.name + " (not a printable part)");
+            String own = named(contents, path, object);
+            contents.leftOut.add((own == null ? "A part" : own) + " (not a printable part)");
             stack.remove(path + "#" + id);
             return;
         }
@@ -1066,12 +1071,12 @@ public final class MeshModel {
             vertices.add(parent[4] * x + parent[5] * y + parent[6] * z + parent[7]);
             vertices.add(parent[8] * x + parent[9] * y + parent[10] * z + parent[11]);
         }
-        for (String kind : object.painted) {
-            String known = name(contents, path, id, instanceName);
-            contents.painted.add(kind + (known == null ? "" : " on “" + known + "”"));
-        }
+        for (String kind : object.painted) contents.painted.add(kind + (called == null ? "" : " on “" + called + "”"));
+        Map<Integer, String> helpers = path.equals(contents.root) ? contents.helpers.get(id) : null;
+        int pieces = object.triangles.isEmpty() ? 0 : 1, piece = pieces;
+        for (ComponentRef component : object.components) if (helpers == null || !helpers.containsKey(component.objectId)) pieces++;
         if (!object.triangles.isEmpty()) {
-            String label = object.name.equals(instanceName) ? object.name : instanceName + " · " + object.name;
+            String label = called == null ? "Part " + (parts.size() + 1) : called;
             ArrayList<VolumeRange> ranges = path.equals(contents.root) ? contents.volumeRanges.get(id) : null;
             if (ranges == null || ranges.isEmpty()) {
                 addTriangles(object, 0, object.triangles.size() / 3, parent, base, label, triangles, parts);
@@ -1083,33 +1088,50 @@ public final class MeshModel {
                     if (range.firstTriangleId < 0 || range.lastTriangleId >= triangleCount
                             || range.firstTriangleId <= previousLast)
                         throw new IOException("3MF model config volume range does not match object " + id);
-                    String volumeName = range.name == null || range.name.length() == 0 ? "part-" + (index + 1) : range.name;
+                    String volumeName = range.name == null || range.name.length() == 0 ? "Part " + (index + 1) : range.name;
                     // Triangles that no volume claims are still part of the object.
                     if (range.firstTriangleId > previousLast + 1)
                         addTriangles(object, previousLast + 1, range.firstTriangleId, parent, base, label, triangles, parts);
                     if (range.helper != null) contents.leftOut.add(volumeName + " (" + range.helper + ")");
-                    else addTriangles(object, range.firstTriangleId, range.lastTriangleId + 1, parent, base, label + " · " + volumeName, triangles, parts);
+                    else addTriangles(object, range.firstTriangleId, range.lastTriangleId + 1, parent, base, ranges.size() == 1 || volumeName.equals(label) ? label : label + " · " + volumeName, triangles, parts);
                     previousLast = range.lastTriangleId;
                 }
                 if (previousLast + 1 < triangleCount)
                     addTriangles(object, previousLast + 1, triangleCount, parent, base, label, triangles, parts);
             }
         }
-        Map<Integer, String> helpers = path.equals(contents.root) ? contents.helpers.get(id) : null;
         for (ComponentRef component : object.components) {
             String helper = helpers == null ? null : helpers.get(component.objectId);
             if (helper != null) { contents.leftOut.add(helper); continue; }
-            appendObject(component.path, component.objectId, multiply(parent, component.transform), contents, vertices, triangles, parts,
-                    instanceName + " / object-" + component.objectId, stack);
+            piece++;
+            String own = path.equals(contents.root) ? contents.names.get(id + "/" + component.objectId) : null;
+            if (own == null) own = named(contents, component.path, contents.objects(component.path).get(component.objectId));
+            // An object of one piece is that piece, and a piece that is called like its object needs no second name.
+            String all = called == null ? own : pieces == 1 || called.equals(own) ? called : called + " · " + (own == null ? "Part " + piece : own);
+            appendObject(component.path, component.objectId, multiply(parent, component.transform), contents, vertices, triangles, parts, all, stack);
         }
         stack.remove(path + "#" + id);
     }
 
-    /** What somebody called the object that was placed, or null when it only has a number. */
-    private static String name(Package3mf contents, String path, int id, String instanceName) {
-        String placed = instanceName.contains(" / object-") ? instanceName.substring(0, instanceName.indexOf(" / object-")) : instanceName;
-        if (!placed.matches("object-\\d+")) return placed;
-        return contents.names.get(Integer.parseInt(placed.substring(7)));
+    /** What somebody called an object, or null when it only has a number. */
+    private static String named(Package3mf contents, String path, RawObject object) {
+        return object == null ? null : object.name != null ? object.name : path.equals(contents.root) ? contents.names.get("" + object.id) : null;
+    }
+
+    /** Two parts of one name get a number, so that what is said of them can be followed. */
+    private static void tellApart(ArrayList<Part> parts) {
+        Set<String> used = new HashSet<>();
+        for (Part part : parts) used.add(part.name);
+        if (used.size() == parts.size()) return;
+        Map<String, Integer> numbers = new HashMap<>();
+        for (int index = 0; index < parts.size(); index++) {
+            Part part = parts.get(index);
+            int number = numbers.merge(part.name, 1, Integer::sum);
+            if (number == 1) continue;
+            while (!used.add(part.name + " " + number)) number++;
+            numbers.put(part.name, number);
+            parts.set(index, new Part(part.name + " " + number, part.triangleStart, part.triangleCount));
+        }
     }
 
     /** What a program painted on single triangles, by the name of the attribute; null for one that is no paint. */
@@ -1139,6 +1161,7 @@ public final class MeshModel {
 
     private static final class RawObject {
         final int id;
+        /** What the model file itself calls it, or null. */
         String name;
         boolean printed = true;
         final Floats vertices = new Floats();
@@ -1147,7 +1170,7 @@ public final class MeshModel {
         /** The kinds of paint on its triangles. */
         final ArrayList<String> painted = new ArrayList<>(0);
 
-        RawObject(int id) { this.id = id; this.name = "object-" + id; }
+        RawObject(int id) { this.id = id; }
     }
 
     private static final class ComponentRef {

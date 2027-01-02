@@ -319,10 +319,15 @@ class SourceRulesTest(unittest.TestCase):
 
     def test_every_change_to_model_or_recipe_drops_the_old_result(self):
         methods = java_methods(JAVA / "MainActivity.java")
-        changing = {name: body for name, body in methods if "projectStore.saveRecipe(" in body
+        # The recipe of another plate comes with that plate, whose own result then takes the place of the one on screen.
+        other_plate = {name for name, body in methods if "takeRecipeOfPlate();" in body}
+        self.assertEqual(other_plate, {"switchPlate", "backTo"})
+        self.assertIn("hideResult()", dict(methods)["switchPlate"])
+        self.assertEqual({name for name, body in methods if "backTo(" in body} - {"backTo"}, {"returnToPlate", "loadUris"})
+        changing = {name: body for name, body in methods if re.search(r"\bcopyConfig\(\w+(?:\.\w+)?, (?:this\.)?config\)", body) and name not in ("onCreate", "takeRecipeOfPlate")
                     or re.search(r"\bprepareModelMutation\(", body) and name != "prepareModelMutation"}
         # Every new size, turn, place and layout goes through reshape, and every body made here through generateModel and applyLoadedModel.
-        self.assertLessEqual({"reshape", "generateModel", "startNativeBoolean", "repairGeometry"}, set(changing))
+        self.assertLessEqual({"useRecipe", "recipeForm", "applyImportedProject", "reshape", "generateModel", "startNativeBoolean", "repairGeometry"}, set(changing))
         self.assertGreaterEqual(len(changing), 7)
         for name, body in changing.items():
             with self.subTest(name):

@@ -81,13 +81,15 @@ or process preset on its own changes nothing about the printer.
 
 Every build plate is heated to what the maker's preset has for it; the pinned source is compared with
 the profiles by `ci/verify_profile_snapshot.py`. 0 °C there means that the filament is not made for the
-plate, and the app says so. Two A1 mini recipes, PETG HF and TPU 95A HF, still have the temperature of the
-High Temp plate only, and the app asks for the others. The A1 and A1 mini start on the textured PEI plate
-they come with.
+plate, and the app says so. The A1 and A1 mini start on the textured PEI plate they come with.
+
+Every plate of a project has a recipe of its own, printer and material included. A new plate starts with the
+one that was in use, and a project from before, or one without it, goes by the single recipe it holds. Another
+printer is offered to the other plates as well, and slicing all plates says when they are for different printers.
 
 A preset goes over the recipe in use. One for a filament leaves layers, infill, walls, supports and plate
 as they are, one for the print settings leaves temperatures and flow, and the app asks before it replaces
-anything a person set. An exported profile holds the recipe in use with these changes.
+anything a person set, also after an earlier preset. An exported profile holds the recipe in use with these changes.
 
 A preset that builds on one of the maker's gets the rest from the presets that come with the
 app. When the one it builds on is in neither place, the import stops and names it. Whatever
@@ -187,7 +189,7 @@ The **Check** action (**Printer check**) explains every physical-send prerequisi
 Alloy does not interrupt the first 3D study with a notification prompt. Android requests notification access only when the user starts a foreground Slice or Slice all operation; declining still permits the operation, with progress retained inside the app.
 Tap **Undo**, **Redo**, or **History** after a modeling edit to move through the current plate's bounded validated snapshot timeline. Historical model files remain protected in the app-private cache until the branch is pruned; part focus selection itself is treated as view state and does not destroy the edit branch.
 
-From **Plates**, **Slice all plates** processes every populated plate in sequence. **Export all plates** then writes a portable `.alloy-batch.zip` containing one independently validated `.gcode.3mf` per plate. The batch is not a multi-plate printer transaction; select one plate for the normal upload/start confirmation flow. In **Parts**, **Repair the model** applies the conservative cleanup pass to the source mesh and persists the choice with the plate; **Undo the repair** restores the imported source. Open boundaries are intentionally retained and shown as a review warning.
+From **Plates**, **Slice all plates** processes every populated plate in sequence. **Export all plates** then writes a portable `.alloy-batch.zip` containing one independently validated `.gcode.3mf` per plate, named after its number and model. The batch is not a multi-plate printer transaction; select one plate for the normal upload/start confirmation flow. In **Parts**, **Repair the model** applies the conservative cleanup pass to the source mesh and persists the choice with the plate; **Undo the repair** restores the imported source. Open boundaries are intentionally retained and shown as a review warning.
 
 The app links to no other model sites. A model found elsewhere is downloaded in the browser and
 opened or shared into Alloy; see [`docs/MODEL_LIBRARY.md`](docs/MODEL_LIBRARY.md).

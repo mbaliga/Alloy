@@ -21,6 +21,10 @@ public class Activity extends android.view.ContextThemeWrapper {
     public int aside;
     public boolean moveTaskToBack(boolean always) { aside++; return true; }
     public void recreate() { recreated = true; }
+    /** What an activity that starts anew hands to the next one. */
+    public static Object retained;
+    public Object onRetainNonConfigurationInstance() { return null; }
+    public Object getLastNonConfigurationInstance() { Object last = retained; retained = null; return last; }
     protected void attachBaseContext(android.content.Context base) { }
     public void onRequestPermissionsResult(int r, String[] p, int[] g) { }
     public void onConfigurationChanged(android.content.res.Configuration c) { }

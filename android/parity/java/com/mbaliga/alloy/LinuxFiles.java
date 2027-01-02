@@ -24,6 +24,7 @@ public final class LinuxFiles {
         ArrayList<BatchSliceJobController.PlateResult> plates = new ArrayList<>();
         for (int index : new int[]{0, 3}) {
             PlateStore.Plate plate = AppFilesCheck.plate(index, new ArrayList<>(), false, AppFilesCheck.modelFile("plate" + index + ".stl", 20f + index));
+            plate = new PlateStore.Plate(index, plate.name + "  ·  " + plate.names.get(0), plate.uris, plate.names, 1f, 0f, -1, plate.partTransforms);
             PrinterTransport.Artifact artifact = ArtifactStore.stage(folder, model, result, config, "plate " + index, null);
             plates.add(new BatchSliceJobController.PlateResult(plate, model, result, artifact));
         }

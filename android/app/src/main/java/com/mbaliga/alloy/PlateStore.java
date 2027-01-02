@@ -21,6 +21,7 @@ public final class PlateStore {
     private static final int MAX_NAME_LENGTH = 64;
     private static final String PLATES = "plates";
     private static final String ACTIVE = "active_plate";
+    private static final String RECIPE = "plate_recipe_";
 
     private final SharedPreferences preferences;
 
@@ -91,6 +92,37 @@ public final class PlateStore {
         ArrayList<Plate> left = plates();
         left.removeIf(plate -> plate.index == index);
         write(left);
+        preferences.edit().remove(RECIPE + index).apply();
+    }
+
+    /** Keeps the recipe of one plate. */
+    void saveRecipe(int index, PlateRecipes.Recipe recipe) {
+        if (index < 0 || index >= MAX_PLATES) throw new IllegalArgumentException("plate index is invalid");
+        try {
+            preferences.edit().putString(RECIPE + index, recipe.encode().toString()).apply();
+        } catch (Exception error) {
+            throw new IllegalArgumentException("plate recipe could not be encoded", error);
+        }
+    }
+
+    /** The recipe of one plate, or null where it has none that can be read. */
+    PlateRecipes.Recipe recipe(int index) {
+        String encoded = preferences.getString(RECIPE + index, null);
+        if (encoded == null) return null;
+        try { return PlateRecipes.Recipe.decode(new JSONObject(encoded)); }
+        catch (Exception unreadable) { return null; }
+    }
+
+    /** The recipes of all plates, with this one for those that have none. */
+    PlateRecipes recipes(PlateRecipes.Recipe common) {
+        PlateRecipes all = new PlateRecipes(common);
+        for (Plate plate : plates()) all.put(plate.index, recipe(plate.index));
+        return all;
+    }
+
+    /** Plates from before each had a recipe of its own were all for this one; call this before it changes. */
+    void fillRecipes(PlateRecipes.Recipe common) {
+        for (Plate plate : plates()) if (recipe(plate.index) == null) saveRecipe(plate.index, common);
     }
 
     public void save(Plate plate) {
@@ -155,7 +187,9 @@ public final class PlateStore {
     static float packingWidthBefore(Slicer.Config config) { return Math.min(256f, packingWidth(config)); }
 
     public void clear() {
-        preferences.edit().remove(PLATES).remove(ACTIVE).apply();
+        SharedPreferences.Editor edit = preferences.edit().remove(PLATES).remove(ACTIVE);
+        for (int index = 0; index < MAX_PLATES; index++) edit.remove(RECIPE + index);
+        edit.apply();
     }
 
     private static JSONObject encode(Plate plate) throws org.json.JSONException {

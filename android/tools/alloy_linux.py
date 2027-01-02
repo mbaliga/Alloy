@@ -22,6 +22,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import unicodedata
 from urllib.parse import unquote
 from typing import Iterable
 from xml.etree import ElementTree
@@ -47,7 +48,7 @@ MAX_PROJECT_PLATES = 8
 MAX_PROJECT_MODELS_PER_PLATE = 64
 MAX_PROJECT_MODEL_BYTES = 100 * 1024 * 1024
 PROJECT_MODEL_PATH = re.compile(r"models/[0-9]{4}\.(?:stl|obj|3mf|step)\Z")
-BATCH_ARTIFACT_PATH = re.compile(r"plates/plate-[0-9]{2}(?: NOT FOR PRINTING)?\.gcode\.3mf\Z")
+BATCH_ARTIFACT_PATH = re.compile(r"plates/plate-[0-9]{2}(?: [^/ ]{1,80})?(?: NOT FOR PRINTING)?\.gcode\.3mf\Z")
 MAX_BATCH_BYTES = 512 * 1024 * 1024
 MAX_BATCH_ENTRY_BYTES = 256 * 1024 * 1024
 
@@ -643,7 +644,7 @@ def _volumes(path: Path, zf: ZipFile) -> dict[str, list[tuple[int, int, str | No
             # Older files only say whether a volume is a modifier.
             kind = _helper_kind(_noted(volume, "volume_type")) if _noted(volume, "volume_type") \
                 else HELPER_KINDS["parametermodifier"] if _noted(volume, "modifier") == "1" else None
-            volumes.append((first, last, None if kind is None else f"{_noted(volume, 'name') or f'part-{index}'} ({kind})"))
+            volumes.append((first, last, None if kind is None else f"{_noted(volume, 'name') or f'Part {index}'} ({kind})"))
         result[object_id] = volumes
     return result
 
@@ -692,7 +693,13 @@ def _read_3mf(path: Path, data: bytes, left_out: list[str] | None = None) -> tup
         objects, root, unit = _read_model_part(path, zf, model_name)
         loaded = {model_name}
         volumes, helpers = _volumes(path, zf), _helpers(path, zf)
+        noted_names = {object_id: _noted(element, "name") for config in (BAMBU_CONFIG, PRUSA_CONFIG) for object_id, element in _config_objects(path, zf, config)}
         skipped: list[str] = []
+
+        def called(key: tuple[str, str]) -> str:
+            """What somebody called an object, in the model or in the settings beside it; empty when it only has a number."""
+            name = find(key).name
+            return name if name != f"Object {key[1]}" else noted_names.get(key[1], "") if key[0] == model_name else ""
 
         def find(key: tuple[str, str]) -> _Object:
             if key[0] not in loaded:
@@ -718,7 +725,7 @@ def _read_3mf(path: Path, data: bytes, left_out: list[str] | None = None) -> tup
                 raise AlloyError(f"{path}: 3MF component graph contains a cycle")
             current = find(key)
             if not current.printed:
-                skipped.append(f"{current.name} (not a printable part)")
+                skipped.append(f"{called(key) or 'A part'} (not a printable part)")
                 return []
             noted = volumes.get(key[1]) if key[0] == model_name else None
             own = _printed_volumes(path, key[1], current.triangles, noted, skipped) if noted and current.triangles else current.triangles
@@ -740,7 +747,7 @@ def _read_3mf(path: Path, data: bytes, left_out: list[str] | None = None) -> tup
                 raise AlloyError(f"{path}: 3MF build item is missing objectid")
             key = (_named_part(item, model_name, names), object_id)
             if item.attrib.get("printable", "1").lower() in ("0", "false"):
-                skipped.append(f"{find(key).name} (marked not to print)")
+                skipped.append(f"{called(key) or f'Part {index + 1}'} (marked not to print)")
                 continue
             item_triangles = expand(key, _placement(item, unit, path), ())
             if not item_triangles:
@@ -749,10 +756,9 @@ def _read_3mf(path: Path, data: bytes, left_out: list[str] | None = None) -> tup
                 raise AlloyError(f"{path}: exceeds the supported triangle count")
             all_triangles.extend(item_triangles)
             named = find(key)
-            label = item.attrib.get("name") or named.name or f"Part {index + 1}"
             # A wrapper without a name of its own goes by the one object in it.
-            if label == f"Object {object_id}" and len(named.components) == 1:
-                label = find(named.components[0][0]).name
+            inside = called(named.components[0][0]) if len(named.components) == 1 else ""
+            label = item.attrib.get("name") or called(key) or inside or f"Part {index + 1}"
             parts.append((label, len(all_triangles) - len(item_triangles), len(all_triangles)))
         skipped = list(dict.fromkeys(skipped))
         if left_out is not None:
@@ -1190,6 +1196,23 @@ def _check_toolpath(zf: ZipFile, names: list[str], plate: int) -> None:
         raise AlloyError(f"G-code package MD5 does not match its toolpath: {gcode}")
 
 
+def _plate_file_name(name: object) -> str:
+    """The model in "Plate 2  ·  lid.stl", as the app writes it in the name of that plate's file (FileNames.ofPlate)."""
+    model = re.sub(r"^Plate [0-9]+(\s+·\s+)?", "", name.strip(), flags=re.ASCII) if isinstance(name, str) else ""
+    if not model:
+        return ""
+    kept = ""
+    for c in model:
+        known = c in "._-" or unicodedata.category(c)[0] in "LMN"
+        kept += c if known else "\0"
+    kept = re.sub("\0+", "_", kept)
+    kept = re.sub(r"(?i)(\.(stl|obj|3mf|step|stp|gcode))+$", "", kept)
+    kept = re.sub(r"^[._-]+|[_-]+$", "", kept)
+    while len(kept.encode("utf-8")) > 80:
+        kept = kept[:-1]
+    return kept or "Alloy"
+
+
 def validate_batch_archive(path: Path) -> dict[str, object]:
     """Validate a phone-exported .alloy-batch.zip and each nested artifact."""
     if not path.is_file() or path.stat().st_size <= 0:
@@ -1262,8 +1285,10 @@ def validate_batch_archive(path: Path) -> dict[str, object]:
         if not 0 <= index < MAX_PROJECT_PLATES or index in seen_indices or not isinstance(entry, str):
             raise AlloyError("Alloy batch manifest plate index is invalid")
         plain = f"plates/plate-{index + 1:02d}"
-        # The app says so in the name when the engine is not verified for printing; earlier versions did not.
-        expected = {f"{plain}.gcode.3mf"} | (set() if plate.get("engine_verified") is True else {f"{plain} NOT FOR PRINTING.gcode.3mf"})
+        mark = "" if plate.get("engine_verified") is True else " NOT FOR PRINTING"
+        model = _plate_file_name(plate.get("name"))
+        # Archives from before the model stood in the name, and from before the mark did, are still good.
+        expected = {f"{plain}{' ' + model if model else ''}{mark}.gcode.3mf", f"{plain}{mark}.gcode.3mf", f"{plain}.gcode.3mf"}
         if entry not in expected or entry in referenced or entry not in actual:
             raise AlloyError("Alloy batch manifest artifact reference is invalid")
         seen_indices.add(index)

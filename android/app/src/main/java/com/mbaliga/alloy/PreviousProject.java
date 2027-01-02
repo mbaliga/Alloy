@@ -49,14 +49,17 @@ public final class PreviousProject {
     }
 
     /** Keeps what is open now, in place of what was kept before. */
-    public void keep(String name, PlateStore current, ModelHistoryStore currentHistory, Slicer.Config config, JSONArray inventory,
-                     ProfileCatalog.Profile profile) throws Exception {
-        String recipe = BatchSliceRequestStore.encodeConfig(config).toString();
+    void keep(String name, PlateStore current, ModelHistoryStore currentHistory, PlateRecipes recipes, JSONArray inventory) throws Exception {
+        PlateRecipes.Recipe open = recipes.of(current.activeIndex());
+        String recipe = BatchSliceRequestStore.encodeConfig(open.config).toString();
         if (!preferences.edit().clear().putString(NAME, name == null ? "Project" : name).putString(RECIPE, recipe)
-                .putString(PROFILE, profile == null ? null : ProfileCatalog.encode(profile).toString())
+                .putString(PROFILE, open.profile == null ? null : ProfileCatalog.encode(open.profile).toString())
                 .putString(INVENTORY, inventory == null ? null : inventory.toString()).commit())
             throw new IllegalStateException("the open project could not be kept");
-        for (PlateStore.Plate plate : current.plates()) plates.save(plate);
+        for (PlateStore.Plate plate : current.plates()) {
+            plates.save(plate);
+            plates.saveRecipe(plate.index, recipes.of(plate.index));
+        }
         plates.setActiveIndex(current.activeIndex());
         history.importTimelines(currentHistory.exportTimelines());
     }
@@ -69,10 +72,10 @@ public final class PreviousProject {
     public ProjectArchive.ImportedProject load() throws Exception {
         String inventory = preferences.getString(INVENTORY, null);
         String profile = preferences.getString(PROFILE, null);
-        return new ProjectArchive.ImportedProject(plates.plates(), plates.activeIndex(),
-                BatchSliceRequestStore.parseConfig(new JSONObject(preferences.getString(RECIPE, ""))),
-                inventory == null ? null : new JSONArray(inventory), null, history.exportTimelines(),
+        PlateRecipes.Recipe open = new PlateRecipes.Recipe(BatchSliceRequestStore.parseConfig(new JSONObject(preferences.getString(RECIPE, ""))),
                 profile == null ? null : ProfileCatalog.decodeForeign(new JSONObject(profile)));
+        return new ProjectArchive.ImportedProject(plates.plates(), plates.activeIndex(), plates.recipes(open),
+                inventory == null ? null : new JSONArray(inventory), null, history.exportTimelines());
     }
 
     /** Every plate whose model files must stay on the phone for this project to come back. */

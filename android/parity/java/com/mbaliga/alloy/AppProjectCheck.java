@@ -272,4 +272,49 @@ public final class AppProjectCheck {
         MeshModel open = MeshModel.generated("open", new ArrayList<>(vertices.subList(0, 24)), new ArrayList<>(triangles.subList(0, 33)), null);
         require(PreparationValidator.validate(open, new Slicer.Config(), null).message().contains("The surface of the model has 3 open edges."), "a hole is still named");
     }
+
+    private static String names(MeshModel model) {
+        ArrayList<String> names = new ArrayList<>();
+        for (MeshModel.Part part : model.parts) names.add(part.name);
+        return String.join(" | ", names);
+    }
+
+    private static String wrapper(int id, int... parts) {
+        StringBuilder text = new StringBuilder("<object id=\"" + id + "\" type=\"model\"><components>");
+        for (int part : parts) text.append("<component objectid=\"").append(part).append("\"/>");
+        return text.append("</components></object>").toString();
+    }
+
+    private static String settings(int object, String name, String... parts) {
+        StringBuilder text = new StringBuilder("<object id=\"" + object + "\">" + (name == null ? "" : "<metadata key=\"name\" value=\"" + name + "\"/>"));
+        for (int index = 0; index < parts.length; index += 2)
+            text.append("<part id=\"").append(parts[index]).append("\" subtype=\"normal_part\"><metadata key=\"name\" value=\"").append(parts[index + 1]).append("\"/></part>");
+        return text.append("</object>").toString();
+    }
+
+    /** Bambu Studio writes an object as a wrapper around its parts, and their names only into the settings beside the model. */
+    static void partsAreCalledWhatTheyWereCalled() throws Exception {
+        String boxes = AppFilesCheck.box(1, 20, 20, 10) + AppFilesCheck.box(3, 20, 20, 10) + AppFilesCheck.box(5, 20, 20, 10);
+        String at = " transform=\"1 0 0 0 1 0 0 0 1 ", build = "<item objectid=\"2\"/><item objectid=\"4\"" + at + "40 0 0\"/>";
+        String two = AppFilesCheck.model(boxes + wrapper(2, 1) + wrapper(4, 3), build);
+        String[][] cases = {
+                {two, settings(2, "Lid.stl", "1", "Lid.stl") + settings(4, "Box.stl", "3", "body"), "Lid.stl | Box.stl"},
+                {two, settings(2, "Lid.stl", "1", "Lid.stl") + settings(4, "Lid.stl", "3", "Lid.stl"), "Lid.stl | Lid.stl 2"},
+                {two, settings(2, null, "1", "Lid.stl"), "Lid.stl | Part 2"},
+                {two, "", "Part 1 | Part 2"},
+                {AppFilesCheck.model(boxes + wrapper(2, 1, 3, 5), "<item objectid=\"2\"/>"), settings(2, "Lamp", "1", "Lamp", "3", "Shade"), "Lamp | Lamp · Shade | Lamp · Part 3"},
+                {two.replace("<object id=\"2\"", "<object id=\"2\" name=\"In the model\""), settings(2, "Beside it"), "In the model | Part 2"}};
+        for (String[] each : cases) {
+            String found = names(open(packed(StandardCharsets.UTF_8, "3D/3dmodel.model", each[0], "Metadata/model_settings.config", "<config>" + each[1] + "</config>")));
+            require(found.equals(each[2]), found + ", not " + each[2]);
+        }
+        MeshModel left = open(packed(StandardCharsets.UTF_8, "3D/3dmodel.model", two.replace("<item objectid=\"2\"", "<item printable=\"0\" objectid=\"2\""),
+                "Metadata/model_settings.config", "<config>" + settings(2, "Case") + "</config>"));
+        require(left.leftOut.equals(Arrays.asList("Case (marked not to print)")) && left.parts.length == 1, "" + left.leftOut);
+        // PrusaSlicer names the object and its volumes in a file of its own.
+        String prusa = "<config><object id=\"1\"><metadata type=\"object\" key=\"name\" value=\"Hook\"/><volume firstid=\"0\" lastid=\"5\"><metadata type=\"volume\" key=\"name\" value=\"Hook\"/></volume>"
+                + "<volume firstid=\"6\" lastid=\"11\"><metadata type=\"volume\" key=\"name\" value=\"Screw\"/></volume></object></config>";
+        String hook = names(open(packed(StandardCharsets.UTF_8, "3D/3dmodel.model", MODEL, "Metadata/Slic3r_PE_model.config", prusa)));
+        require(hook.equals("Hook | Hook · Screw"), hook);
+    }
 }

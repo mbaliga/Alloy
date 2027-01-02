@@ -326,4 +326,35 @@ public final class AppJobsCheck {
             throw new AssertionError("a phone with 256 MB cannot hold it");
         } catch (IOException expected) { require(expected.getMessage().contains("too large for this phone"), expected.getMessage()); }
     }
+
+    static void everyPlateIsSlicedWithItsOwnRecipe() throws Exception {
+        File folder = AppFilesCheck.folder;
+        ArrayList<PlateStore.Plate> plates = new ArrayList<>();
+        for (int plate = 0; plate < 2; plate++) plates.add(AppFilesCheck.plate(plate, new ArrayList<>(), false, AppFilesCheck.modelFile("part" + plate + ".stl", 20f)));
+        Slicer.Config thin = new Slicer.Config(), thick = new Slicer.Config();
+        thin.layerHeight = 0.1f;
+        thick.layerHeight = 0.25f;
+        PlateRecipes recipes = PlateRecipes.one(thin).put(1, new PlateRecipes.Recipe(thick, null));
+        String job = BatchSliceRequestStore.newJobId();
+        String hash = BatchSliceRequestStore.write(folder, new ContentResolver(), job, plates, recipes, "batch");
+        require(hash.equals(BatchSliceRequestStore.fingerprint(plates, recipes)) && !hash.equals(BatchSliceRequestStore.fingerprint(plates, thin)), "the recipe of one plate does not count");
+        BatchSliceRequestStore.Request request = BatchSliceRequestStore.read(folder, job);
+        File batch = BatchSliceRequestStore.jobDirectory(folder, job);
+        BatchSliceJobController.BatchResult made = BatchSliceJobController.run(new ContentResolver(), folder, request.plates, request.recipes,
+                new LegacyOfflineEngine(), (plate, done, total) -> BatchSliceResultStore.record(folder, batch, plate), null);
+        require(made.plates.get(0).layers > 2 * made.plates.get(1).layers, made.plates.get(0).layers + " and " + made.plates.get(1).layers + " layers");
+        require(BatchSliceResultStore.read(folder, new ContentResolver(), request, batch).totalLayers() == made.totalLayers(), "read back");
+        // A job that an earlier version wrote holds one recipe for all.
+        File file = new File(batch, "request.json");
+        org.json.JSONObject older = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(file.toPath()), "UTF-8"));
+        for (int plate = 0; plate < 2; plate++) older.getJSONArray("plates").getJSONObject(plate).remove("recipe");
+        try {
+            java.nio.file.Files.write(file.toPath(), older.toString().getBytes("UTF-8"));
+            BatchSliceRequestStore.read(folder, job);
+            throw new AssertionError("a job without a recipe was taken");
+        } catch (java.io.IOException expected) { }
+        java.nio.file.Files.write(file.toPath(), older.put("recipe", BatchSliceRequestStore.encodeConfig(thick)).toString().getBytes("UTF-8"));
+        PlateRecipes one = BatchSliceRequestStore.read(folder, job).recipes;
+        require(one.config(0).layerHeight == 0.25f && one.config(1).layerHeight == 0.25f, "an older job");
+    }
 }

@@ -156,6 +156,15 @@ public final class BatchSliceJobController {
                            SlicerEngine engine,
                            PlateCallback plateCallback,
                            Slicer.ProgressListener listener) throws Exception {
+        return run(resolver, filesDir, plates, PlateRecipes.one(config), engine, plateCallback, listener);
+    }
+
+    static BatchResult run(ContentResolver resolver, File filesDir,
+                           ArrayList<PlateStore.Plate> plates,
+                           PlateRecipes recipes,
+                           SlicerEngine engine,
+                           PlateCallback plateCallback,
+                           Slicer.ProgressListener listener) throws Exception {
         if (engine == null) throw new IllegalArgumentException("Slicer engine is required");
         ArrayList<PlateStore.Plate> nonEmpty = new ArrayList<>();
         for (PlateStore.Plate plate : plates) {
@@ -170,7 +179,7 @@ public final class BatchSliceJobController {
             PlateStore.Plate plate = nonEmpty.get(index);
             final int plateNumber = index;
             notify(listener, index * 100 / nonEmpty.size(), "Preparing " + plate.name);
-            Slicer.Config plateConfig = config.copy();
+            Slicer.Config plateConfig = recipes.config(plate.index).copy();
             MeshModel model = PlateModel.forEngine(loadPlate(resolver, filesDir, plate, plateConfig));
             Slicer.validate(model, plateConfig);
             Slicer.Result slice = engine.slice(model, plateConfig,

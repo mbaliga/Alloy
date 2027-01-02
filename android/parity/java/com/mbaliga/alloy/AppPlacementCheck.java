@@ -279,11 +279,11 @@ public final class AppPlacementCheck {
         require(!again.ensureCurrent(0, new PlateStore(phone).plateAt(0), "same"), "the plate and its history no longer agree");
         // An old project file and a kept project say which printer they were for.
         Slicer.Config recipe = printer(180f);
-        row(new ProjectArchive.ImportedProject(new ArrayList<>(Arrays.asList(old)), 0, recipe, null, null, null, null).plates.get(0), 256f, "an old project");
+        row(new ProjectArchive.ImportedProject(new ArrayList<>(Arrays.asList(old)), 0, PlateRecipes.one(recipe), null, null, null).plates.get(0), 256f, "an old project");
         PreviousProject previous = new PreviousProject(new MemoryPreferences());
         PlateStore current = new PlateStore(new MemoryPreferences());
         current.save(old);
-        previous.keep("Old", current, new ModelHistoryStore(new MemoryPreferences()), recipe, null, null);
+        previous.keep("Old", current, new ModelHistoryStore(new MemoryPreferences()), PlateRecipes.one(recipe), null);
         row(previous.load().plates.get(0), 256f, "the previous project");
     }
 
@@ -480,5 +480,24 @@ public final class AppPlacementCheck {
         try { PartPlacement.arranged(parts(many), UPRIGHT, new ArrayList<>(), 180f, 180f, 2f); said = ""; }
         catch (java.io.IOException refused) { said = refused.getMessage(); }
         require(said.contains("70 parts") && said.contains("64"), said);
+    }
+
+    static void oneMorePartStaysClearOfTheCornerThatIsKeptFree() throws Exception {
+        NoPrintArea corner = NoPrintArea.parse(NoPrintArea.P1S);
+        MeshModel tile = ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "tile", 60, 60, 10), plate = tile;
+        Slicer.Config p1s = printer(256f);
+        p1s.nativeSettings.put(NoPrintArea.KEY, NoPrintArea.P1S);
+        int placed = 1;
+        for (float[] place; (place = PlateParts.room(plate, tile, 256f, 256f, corner)) != null; placed++) {
+            plate = PlateParts.with("plate", plate, tile, place);
+            Slicer.validate(plate, p1s);
+        }
+        require(placed >= 12 && placed < 16, placed + " tiles");
+        // A strip that only fits the other way is turned.
+        MeshModel wide = ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "wide", 150, 170, 10), strip = ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "strip", 160, 20, 10);
+        float[] place = PlateParts.room(wide, strip, 180f, 180f, NoPrintArea.NONE);
+        require(place != null && place[2] == 1f, "the strip was not turned");
+        MeshModel both = PlateParts.with("both", wide, strip, place);
+        require(both.maxX - both.minX < 180f && !both.partBounds(0).intersects(both.partBounds(1), 4.9f) && both.parts[1].name.equals("strip"), "beside it");
     }
 }
