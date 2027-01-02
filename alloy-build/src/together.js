@@ -1,9 +1,10 @@
 // Two branches of one building come together. Fields merge one by one, but walls meet each other: a corner is the end of two walls, a tee lies on a
 // third, a window stands at a place in the building. So what one branch moved takes along what the other one built against it, and afterwards the
 // spaces are compared with those of both, so that nothing opens without being named. Pure.
-import { TYPES, scopeOf, val, wallT, wallPath, sortedLevels } from './doc.js';
+import { TYPES, scopeOf, val, wallT, wallPath, wallHeight, isOpen, sortedLevels } from './doc.js';
+import { bare } from './opened.js';
 import { pathOf } from './path.js';
-import { sights, wallsRound, pinNames, followNames, wallMarks } from './names.js';
+import { ENCLOSES, sights, wallsRound, pinNames, followNames, wallMarks } from './names.js';
 import { sub, add, mul, dot, cross, dist, unit, left, along, onSegment } from './geom.js';
 
 const TOUCH = 2, ENDS = ['a', 'b'], far = (p, q) => Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1])), round = (p) => p.map((v) => Math.round(v * 100) / 100 + 0), isWall = (e) => e?.type === 'wall';
@@ -13,12 +14,20 @@ function stepOf(base, side, level) {
   let m = rigid.get(side.elements); if (!m) rigid.set(side.elements, m = new Map()); if (m.has(level)) return m.get(level); let v = null;
   for (const [id, b] of base.elements) if (isWall(b) && b.level === level) { const s = side.elements.get(id); if (!isWall(s)) continue; for (const k of ENDS) { const d = sub(s[k], b[k]); if (!v) v = d; else if (far(v, d) > 1) { m.set(level, [0, 0]); return [0, 0]; } } } m.set(level, v || [0, 0]); return v || [0, 0];
 }
+/** What a side cut off a wall at its end j ('a' or 'b'): by, how far the corner there went on that side, beyond the step of its whole level. Null where the wall was not cut, but moved or left alone. */
+function cutOff(base, side, id, j) {
+  const k = j === 'a' ? 'b' : 'a', b = base.elements.get(id), x = side.elements.get(id); if (!isWall(b) || !isWall(x) || b.bow || x.bow) return null; const was = add(b[j], stepOf(base, side, b.level)), v = unit(sub(x[j], x[k])); if (dot(sub(x[j], was), unit(sub(b[j], b[k]))) > -TOUCH) return null; let end = null;
+  for (const y of side.elements.values()) if (isWall(y) && !base.elements.has(y.id) && y.level === x.level && !y.bow && ENDS.every((e) => Math.abs(cross(sub(y[e], x[j]), v)) < TOUCH && dot(sub(y[e], x[j]), v) > -TOUCH)) { const q = dot(sub(y.b, y.a), v) > 0 ? y.b : y.a; if (!end || dist(q, was) < dist(end, was)) end = q; }
+  return end && { by: sub(end, was) };
+}
 /**
  * An end of a wall that both sides moved. Two walls pushed on their own sides meet where both pushes lead: the end takes both steps. Only when both moved it
- * along one line, by different steps, is that a question, and it is one question for all the ends that took those two steps.
+ * along one line, by different steps, is that a question, and it is one question for all the ends that took those two steps. An end where one side cut the wall is
+ * where that side cut it, and goes only sideways with the other.
  */
 export function mergeEnd({ base, ours, theirs, model, thing, ask }) {
-  if (!base) return ask(); const lv = thing.level, G = [stepOf(model.base, model.ours, lv), stepOf(model.base, model.theirs, lv)], o = sub(ours, base), t = sub(theirs, base), a = sub(o, G[0]), b = sub(t, G[1]);
+  if (!base) return ask(); const lv = thing.level, G = [stepOf(model.base, model.ours, lv), stepOf(model.base, model.theirs, lv)], o = sub(ours, base), t = sub(theirs, base), a = sub(o, G[0]), b = sub(t, G[1]), w = model.base.elements.get(thing.id);
+  if (isWall(w)) { const j = far(w.a, base) < far(w.b, base) ? 'a' : 'b', cut = [model.ours, model.theirs].map((m) => !!cutOff(model.base, m, w.id, j)), n = left(unit(sub(w.b, w.a))), aside = (v) => mul(n, dot(v, n)); if (cut[0] !== cut[1]) return round(add(base, cut[0] ? add(o, add(G[1], aside(b))) : add(t, add(G[0], aside(a))))); }
   if (Math.hypot(...a) < 1 || Math.hypot(...b) < 1 || Math.abs(cross(unit(a), unit(b))) > 0.05) return round(add(base, add(o, t))); if (dist(o, t) < 0.5) return ours;
   return ask({ key: `elements/ends/${lv}/${round(o)}/${round(t)}`, moved: [o, t] });
 }
@@ -43,16 +52,24 @@ export function joinUp(d, { base, ours, theirs }, say = (e) => e.id) {
   const pathLen = (S, x) => wallPath(S.doc, x, S.sc).len, both = (id) => sides.every((s) => isWall(s.m.elements.get(id))), moved = (S, e, k) => { const b = base.elements.get(e.id), s = S.m.elements.get(e.id); return !isWall(b) || far(b[k], s[k]) > 0.5; };
   const walls = () => d.elements.filter(isWall), home = (e, k) => { const S = sides.filter((s) => isWall(s.m.elements.get(e.id))), on = S.filter((s) => moved(s, e, k)); return on.length === 1 ? on[0] : S.length === 1 ? S[0] : null; };
   const dirOf = (S, e) => { const w = S.now.get(e.id); return unit(sub(w.b, w.a)); };
+  /**
+   * Where the walls both sides have that met at a point of a side (`r`, from touching) meet now: where one of them still ends there, or where they went. A wall that the other side
+   * cut did not go anywhere: its corner is at the far end of the piece that was cut off it. Null where no such wall ended there.
+   */
+  const corner = (S, r) => {
+    const X = r.ends.filter(([i]) => both(i) && M.has(i)), O = sides.find((s) => s !== S); if (!X.length) return null;
+    const at = X.map(([i, j]) => { const f = cutOff(base, O.m, i, j); return f ? { p: add(r.p, f.by), cut: true } : { p: M.get(i)[j] }; }); return (at.find((x) => dist(x.p, r.p) < TOUCH) || at.find((x) => !x.cut) || at[0]).p;
+  };
   /** How far a wall that only one side has steps sideways: with the wall it runs on from, or with the corner it starts at. */
   const aside = (S, e) => {
     const u = dirOf(S, e), n = left(u), seen = new Set([e.id]), q = [e.id]; while (q.length) { const id = q.pop(), w = S.now.get(id); for (const k of ENDS) for (const [x] of touching(S, w, k).ends) { const y = S.now.get(x); if (seen.has(x) || y.bow || Math.abs(cross(dirOf(S, y), u)) > 0.002) continue; if (both(x) && M.has(x)) return dot(sub(M.get(x).a, y.a), n); seen.add(x); q.push(x); } }
-    const at = ENDS.map((k) => { const r = touching(S, e, k), x = r.ends.find(([i]) => both(i) && M.has(i)); return x ? dot(sub(M.get(x[0])[x[1]], r.p), n) : null; }), one = at.filter((v) => v != null); return one.length === 1 ? one[0] : 0;
+    const at = ENDS.map((k) => { const r = touching(S, e, k), p = corner(S, r); return p ? dot(sub(p, r.p), n) : null; }), one = at.filter((v) => v != null); return one.length === 1 ? one[0] : 0;
   };
   const put = (e, k, p) => { p = round(p); if (far(M.get(e.id)[k], p) < 0.5) return false; own(e.id)[k] = p; return true; };
   for (let pass = 0, more = true; pass < 5 && more; pass++) { more = false;
     for (const { id } of walls()) for (const k of ENDS) {
       const e = M.get(id), S = home(e, k); if (!S || e.locked) continue; const r = touching(S, e, k), n = left(dirOf(S, e)), fresh = !both(id), off = fresh ? aside(S, e) : 0, w = S.now.get(id), from = fresh ? along(w.a, n, off) : e[k === 'a' ? 'b' : 'a'], u = dirOf(S, e);
-      const x = r.ends.find(([i]) => both(i) && M.has(i)); if (x) { if (put(e, k, M.get(x[0])[x[1]])) more = true; continue; } // the corner of a wall both have
+      const x = corner(S, r); if (x) { if (put(e, k, x)) more = true; continue; } // the corner of a wall both have
       let p = null; for (const [h, side] of r.on) { const g = M.get(h); if (!isWall(g)) continue; const q = wallPath(d, g, sc).meet(from, u, side); if (q && dist(q, r.p) < 5e4) { p = q; break; } } // a tee: its own line up to that wall
       if (!p && fresh) { const lead = r.ends.map(([i]) => i).filter((i) => M.has(i)).sort()[0]; if (lead && lead < id) { const [i, j] = r.ends.find((y) => y[0] === lead); if (put(e, k, M.get(i)[j])) more = true; continue; } p = along(r.p, n, off); const y = r.ends.map(([i]) => M.get(i)).find((g) => g && !g.bow && Math.abs(cross(dirOf(S, g), u)) > 0.09); if (y) { const o = both(y.id) ? 0 : aside(S, y), z = S.now.get(y.id), v = dirOf(S, y), c = pathOf(from, add(from, u)).meet(along(z.a, left(v), o), v); if (c) p = c; } }
       if (p && put(e, k, p)) more = true;
@@ -62,11 +79,20 @@ export function joinUp(d, { base, ours, theirs }, say = (e) => e.id) {
     const e = M.get(id), S = home(e, k) || (both(id) ? sides.find((s) => far(s.m.elements.get(id)[k], e[k]) < 0.5) : null); if (!S) continue; const r = touching(S, e, k), met = [...r.ends, ...r.on].map(([i]) => i); if (!met.length || (both(id) && sides.some((s) => { const t = touching(s, e, k); return !t.ends.length && !t.on.length; }))) continue; // or it was let go on purpose
     const now = walls().some((x) => x.id !== id && x.level === e.level && (ENDS.some((j) => dist(x[j], e[k]) < TOUCH) || wallPath(d, x, sc).near(e[k]).d < wallT(d, x, sc) / 2 + 1)); if (!now) { const gone = met.filter((i) => !M.has(i)); notes.push(`${name(id)} no longer meets ${name(met[0])}${gone.includes(met[0]) ? ', which is gone' : ''}`); }
   }
+  { // an open side where the other side has a wall is closed
+    const W = walls().filter((w) => !isOpen(w) && (val(d, w, 'h', sc) ?? wallHeight(d, w, sc)) >= ENCLOSES).map((w) => ({ a: w.a, b: w.b, level: w.level, path: wallPath(d, w, sc) })), shut = new Set(walls().filter((e) => isOpen(e) && !bare(wallPath(d, e, sc), W.filter((w) => w.level === e.level)).length)); if (shut.size) { d.elements = d.elements.filter((e) => !shut.has(e)); for (const e of shut) M.delete(e.id); }
+  }
+  { // a wall that only one side has, and that came out longer or shorter than it was drawn
+    const len = (w) => dist(w.a, w.b), L = walls().filter((w) => !both(w.id) && !base.elements.has(w.id)).map((w) => [w.id, len(sides.map((s) => s.now.get(w.id)).find(isWall)), len(w)]).filter(([, a, b]) => Math.abs(a - b) > 1), N = L.slice(0, 4).map(([id]) => name(id)); if (L.length > 4) N.push(`${L.length - 4} more`);
+    if (L.length) notes.push(L.length > 1 ? `${N.join(', ').replace(/, ([^,]*)$/, ' and $1')} are not as long as they were drawn, because the walls they meet moved` : `${N[0]} is ${Math.round(L[0][2])} mm long now. It was drawn ${Math.round(L[0][1])} mm long, and the walls it meets moved`);
+  }
   for (const o of [...d.elements]) if (TYPES[o.type].host) { // openings keep their place in the building
     const w = M.get(o.wall); if (!isWall(w) || w.bow) continue; const on = sides.filter((s) => s.m.elements.get(o.id)?.wall === o.wall && isWall(s.m.elements.get(o.wall))); if (!on.length) continue; const b = base.elements.get(o.wall) || on[0].now.get(o.wall), its = (s) => (base.elements.has(o.wall) ? s.m.elements : s.now).get(o.wall), old = base.elements.get(o.id), u = unit(sub(b.b, b.a));
     const S = on.map((s) => ({ ...standing(s.m.elements.get(o.id), its(s), b, s.sc, s.doc), raw: s.m.elements.get(o.id).at })), was = old && isWall(base.elements.get(o.wall)) ? standing(old, b, b, scopeOf({ params: [...base.params.values()] }), { params: [] }).at : null, news = S.filter((x) => was == null || Math.abs(x.at - was) > 1), at = news.length > 1 ? (news.find((x) => x.raw === o.at) || news[0]).at : news.length ? news[0].at : was;
     const ride = sides.reduce((t, s) => { const x = its(s); if (!isWall(x)) return t; const v = [dot(sub(x.a, b.a), u), dot(sub(x.b, b.b), u)]; return Math.abs(v[0] - v[1]) < 1 && Math.abs(v[0]) > 1 ? t + v[0] : t; }, 0), v = unit(sub(w.b, w.a)); if (dot(u, v) < 0.5) continue;
-    const L = dist(w.a, w.b), W = val(d, o, 'w', sc), want = (at + ride - dot(w.a, u)) / dot(u, v), to = Math.max(W / 2, Math.min(L - W / 2, want)); if (W > L || Math.abs(to - val(d, o, 'at', sc)) < 0.5) continue; if (Math.abs(to - want) > 1) notes.push(`${name(o.id)} moved ${Math.round(Math.abs(to - want))} mm to stay in ${name(o.wall)}`); d.elements[d.elements.indexOf(o)] = { ...o, at: Math.round(to * 10) / 10 };
+    const L = dist(w.a, w.b), W = val(d, o, 'w', sc), want = (at + ride - dot(w.a, u)) / dot(u, v), to = Math.max(W / 2, Math.min(L - W / 2, want)), put = (n) => { d.elements[d.elements.indexOf(o)] = { ...o, ...n }; };
+    const g = Math.abs(to - want) > 1 && walls().find((x) => { const s = dot(sub(along(w.a, v, want), x.a), v); return !base.elements.has(x.id) && !isOpen(x) && x.level === w.level && !x.bow && dot(sub(x.b, x.a), v) > 0 && ENDS.every((k) => Math.abs(cross(sub(x[k], w.a), v)) < TOUCH) && s > W / 2 - 1 && s < dist(x.a, x.b) - W / 2 + 1; }); if (g) { put({ wall: g.id, at: Math.round(dot(sub(along(w.a, v, want), g.a), v) * 10) / 10 }); continue; } // it stands in the piece that the other side cut off
+    if (W > L || Math.abs(to - val(d, o, 'at', sc)) < 0.5) continue; if (Math.abs(to - want) > 1) notes.push(`${name(o.id)} moved ${Math.round(Math.abs(to - want))} mm to stay in ${name(o.wall)}`); put({ at: Math.round(to * 10) / 10 });
   }
   return [...notes, ...spacesAfter(d, base, sides)];
 }

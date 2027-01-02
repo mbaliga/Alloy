@@ -1,7 +1,7 @@
 // Where things go, worked out from numbers: openings along a wall, a typed room beside the others, the faces of a part by name, and the parts of a
 // building as a list. The pointer and the keyboard both come here, so they agree. Pure.
 import { partName, inLine, defOf } from './doc.js';
-import { clearOf, innerSide, compass, stretches, WALL } from './resolve.js';
+import { clearOf, innerSide, compass, outdoors, stretches, WALL } from './resolve.js';
 import { fmtLen } from './drawings.js';
 import { sub, unit, left, mul, along, inside } from './geom.js';
 
@@ -19,7 +19,7 @@ export function openingOp(w, type, at, size = {}, { kind = 'swing', side = 1 } =
  * air there, or from a courtyard a room. The longest stretch with no opening yet comes first, and the opening goes in its middle.
  */
 export function spotIn(room, lv, type, W) {
-  const sky = room.open === 'sky', out = []; for (const w of lv.walls) {
+  const sky = outdoors(room), out = []; for (const w of lv.walls) {
     if (w.of || w.locked || !room.walls.includes(w.id)) continue; const [c0, c1] = clearOf(w); if (c1 - c0 < W) continue;
     for (const S of stretches(w, c0, c1)) for (const side of [1, -1]) {
       const [own, other] = side > 0 ? [S.left, S.right] : [S.right, S.left], q = w.path.at((S.s0 + S.s1) / 2); if (sky ? own || !inside(along(q.p, q.n, side * (w.t / 2 + 60)), room.poly) : own !== room) continue; if (other === WALL || (own && other === own) || (type === 'window' && !other === sky)) continue;

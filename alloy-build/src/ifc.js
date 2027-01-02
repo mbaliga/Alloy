@@ -2,7 +2,7 @@
 // roofs, stairs, columns, volumes as proxies, spaces, materials and base quantities. Millimetres. A part keeps its id for as long as it lives:
 // ids come from the building's own id and the part's, never from a name.
 import { MATERIALS } from './doc.js';
-import { missing, OPEN } from './resolve.js';
+import { missing, outdoors, OPEN } from './resolve.js';
 import { dormerPane } from './parts.js';
 import { volumeOf } from './volumes.js';
 import { across } from './path.js';
@@ -78,7 +78,7 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
   for (const s of st) {
     for (const r of s.l.rooms) {
       const rk = roomKey(s.l, r);
-      const h = r.height, it = prism(r.poly, 0, h, r.holes), e = put(`IFCSPACE(${G(rk)},${H},${str(r.no)},${r.open ? str(OPEN[r.open]) : '$'},$,${place(s.p)},${shape([rep([it], 'SweptSolid')])},${str(r.name)},.ELEMENT.,.${r.open === 'sky' ? 'EXTERNAL' : 'INTERNAL'}.,$)`); // a void or a courtyard is a space without floor area
+      const h = r.height, it = prism(r.poly, 0, h, r.holes), e = put(`IFCSPACE(${G(rk)},${H},${str(r.no)},${r.open ? str(OPEN[r.open]) : '$'},$,${place(s.p)},${shape([rep([it], 'SweptSolid')])},${str(r.name)},.ELEMENT.,.${outdoors(r) ? 'EXTERNAL' : 'INTERNAL'}.,$)`); // a void or a courtyard is a space without floor area
       rel(rk, e, qty(rk, 'Qto_SpaceBaseQuantities', [...(r.open ? [] : [['AREA', 'NetFloorArea', r.area]]), ['LENGTH', 'NetPerimeter', r.perimeter * 1e3], ['LENGTH', 'Height', h]])); s.rooms.push(e);
     }
     if (s.has.length) put(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${G('c' + s.l.id)},${H},$,$,(${s.has.join(',')}),${s.id})`); if (s.rooms.length) put(`IFCRELAGGREGATES(${G('rr' + s.l.id)},${H},$,$,${s.id},(${s.rooms.join(',')}))`);

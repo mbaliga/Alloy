@@ -40,17 +40,17 @@ const seenAs = new WeakMap(), floorName = (n) => (/\b(floor|level|basement|cella
 export function standing(model) {
   const key = model.solid; if (!key) return { parts: [], eaves: [], loops: [], area: 0, floor: 0 }; if (seenAs.has(key)) return seenAs.get(key);
   const { bodies, wasm } = key, made = [], keep = (c) => { made.push(c); return c; }, cs = (l) => keep(new wasm.CrossSection(l.map((p) => p.map((q) => [q[0], q[1]])), 'NonZero')), less = (a, l) => (l.length ? keep(a.subtract(cs(l))) : a), all = (l) => (l.length ? keep(wasm.CrossSection.union(l)) : null);
-  const parts = [], eaves = [], put = (list, name, c, z, lid) => { const loops = c.toPolygons().map((p) => p.map((q) => [q[0], q[1]])); if (c.area() > 100) list.push({ name, z, loops, lid, c }); }, sky = (l) => l.rooms.filter((r) => r.open === 'sky').flatMap((r) => [r.poly, ...r.holes.map((h) => [...h].reverse())]);
+  const parts = [], eaves = [], put = (list, name, c, z, lid) => { const loops = c.toPolygons().map((p) => p.map((q) => [q[0], q[1]])); if (c.area() > 100) list.push({ name, z, loops, lid, c }); }, sky = (l) => l.rooms.filter((r) => r.open === 'sky' && !r.air).flatMap((r) => [r.poly, ...r.holes.map((h) => [...h].reverse())]);
   const slabs = (l) => model.items.filter((o) => o.type === 'slab' && o.lv === l && !o.empty), sunk = (l) => { const o = l.outline || slabs(l)[0]?.pts; return !!o && mean(model, o) - l.elev >= l.height / 2; }, above = model.levels.filter((l) => !sunk(l)), first = above.find((l) => l.walls.length || slabs(l).length);
-  for (const l of model.levels) if (l.outline && Math.max(...l.walls.filter((w) => w.h >= ENCLOSES).map((w) => w.z1)) > mean(model, l.outline) + PAVED) put(parts, floorName(l.name), less(cs(l.tops), sky(l)), l.elev, true);
+  for (const l of model.levels) if (l.outline && Math.max(...l.walls.filter((w) => w.h >= ENCLOSES).map((w) => w.z1)) > mean(model, l.outline) + PAVED) put(parts, floorName(l.name), less(cs(l.shell), sky(l)), l.elev, true);
   for (const b of bodies) {
     const o = b.el, top = b.bbox.max[2] - model.groundAt([0, 1].map((k) => (b.bbox.min[k] + b.bbox.max[k]) / 2)), name = partName(o), seen = () => keep(b.manifold.project());
     if (b.role === 'roof') { const c = seen(); put(eaves, name, c, o.z0, true); put(parts, name, keep(c.intersect(cs(o.all))), o.z0, true); } else if (b.role === 'dormer-roof') put(eaves, name, seen(), b.bbox.min[2], false);
     else if (b.role === 'slab' ? top > PAVED : ['stair', 'column', 'volume', 'dormer'].includes(b.role) ? top > PAVED : b.role === 'wall' && (o.lean || o.hMax < ENCLOSES) && top > ENCLOSES) put(parts, name, b.role === 'slab' && o.lv === first ? less(seen(), sky(first)) : seen(), b.bbox.min[2], b.role === 'slab' || b.role === 'volume');
   }
-  let floor = 0; for (const l of above) { // inside the walls, and the floors outside them that are roofed
-    floor += l.tops.reduce((t, o) => t + Math.abs(areaOf(o)), 0) / 1e6 - l.rooms.reduce((t, r) => t + (r.only ? 0 : r.open ? r.area : (r.gross ?? r.area) - r.area), 0);
-    const S = bodies.filter((b) => b.role === 'slab' && b.el.lv === l), lids = S.length && parts.filter((p) => p.lid && p.z > Math.min(...S.map((b) => b.bbox.max[2])) + 1).map((p) => p.c); if (lids?.length) floor += keep(less(all(S.map((b) => keep(b.manifold.project()))), l.tops).intersect(all(lids))).area() / 1e6;
+  let floor = 0; for (const l of above) { // inside the walls, and the floors outside them, of porches too, that are roofed
+    floor += l.shell.reduce((t, o) => t + areaOf(o), 0) / 1e6 - l.rooms.reduce((t, r) => t + (r.only || r.air ? 0 : r.open ? r.area : (r.gross ?? r.area) - r.area), 0);
+    const S = bodies.filter((b) => b.role === 'slab' && b.el.lv === l), lids = S.length && parts.filter((p) => p.lid && p.z > Math.min(...S.map((b) => b.bbox.max[2])) + 1).map((p) => p.c); if (lids?.length) floor += keep(less(all(S.map((b) => keep(b.manifold.project()))), l.shell).intersect(all(lids))).area() / 1e6;
   }
   const one = all(parts.map((p) => p.c)), out = { parts, eaves, loops: one ? one.toPolygons().map((p) => p.map((q) => [q[0], q[1]])) : [], area: one ? one.area() : 0, floor }; for (const c of made) c.delete(); for (const p of [...parts, ...eaves]) delete p.c; seenAs.set(key, out); return out;
 }

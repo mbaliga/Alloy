@@ -8,7 +8,7 @@ import { Graph } from './repo.js';
 import { commitBytes, tagBytes, nameOf } from './objects.js';
 import { utf8 } from './bytes.js';
 import { differ, merge, lines } from './doc.js';
-import { MARK, KIND, KINDS, HEAD, TAG, slug, label, free } from './names.js';
+import { MARK, KIND, KINDS, HEAD, TAG, slug, label, free, called, keepName } from './names.js';
 import { writeBundle, readBundle, readPack } from './pack.js';
 import { held } from './store.js';
 
@@ -20,12 +20,12 @@ export const AUTO = { quiet: 45, every: 600, steps: 80 };
 const seenNow = (r) => ({ id: r.id, head: r.head, refs: { ...r.refs }, remote: lines(r.remote || {}), seen: lines(r.seen || {}), held: held(r), all: lines(r) });
 
 export class Session {
-  constructor({ app, host, store }) { this.app = app; this.host = host; this.store = store; this.g = new Graph(store); this.rec = null; this.saw = null; this.last = 0; this.words = { one: 'design', many: 'designs', a: `a ${app.words?.one || 'design'}`, ...app.words }; this.line = Promise.resolve(); this.looking = null; }
+  constructor({ app, host, store }) { this.app = app; this.host = host; this.store = store; this.g = new Graph(store); this.rec = null; this.saw = null; this.last = 0; this.words = { one: 'design', many: 'designs', a: `a ${app.words?.one || 'design'}`, ...app.words }; this.line = Promise.resolve(); this.looking = null; this.stuck = null; this.tries = this.rest = 0; }
   /** One thing at a time: two quick taps never write over each other. */
   turn(f) { const r = this.line.then(f); this.line = r.catch(() => {}); return r; }
   /** Files the app wrote, the marker with them. All others are someone else's and are left as they are. */
   owns(p) { return p === MARK || this.app.owns(p); }
-  get branch() { return label(this.rec.head); }
+  get branch() { return called(this.rec, this.rec.head); }
   get tip() { return this.rec.refs[this.rec.head] || null; }
   get steps() { return this.rec?.steps || []; }
 
@@ -45,7 +45,7 @@ export class Session {
   step(text, by = 'you', over = false) { if (this.early) return void this.early.push(() => this.step(text, by, over)); /* made while begin is still at it, so it is a step of the new design and not of the old one */ if (!this.rec) return; if (over && this.count?.length) { const n = this.count.pop(); if (n) this.rec.steps.splice(-n); } for (const t of [].concat(text).filter(Boolean)) this.rec.steps.push({ text: String(t).replace(/\s+/g, ' ').slice(0, 200), by, at: Date.now() }); this.undone = []; this.count = [...(this.count || []), [].concat(text).filter(Boolean).length].slice(-300); this.moved(); }
   back() { if (this.early) return void this.early.push(() => this.back()); if (!this.rec) return; const n = this.count?.pop() ?? 1; if (n && this.rec.steps.length < n) this.past = true; (this.undone = this.undone || []).push({ n, list: n && this.rec.steps.length >= n ? this.rec.steps.splice(-n) : [] }); this.moved(); } // past: undone into what the last version holds, so the design is another one with no step to show for it
   again() { if (this.early) return void this.early.push(() => this.again()); if (!this.rec) return; const u = this.undone?.pop(); if (!u) return; this.rec.steps.push(...u.list); (this.count = this.count || []).push(u.n); this.moved(); }
-  moved() { this.touched = Date.now(); this.host.changed('steps'); clearTimeout(this.kt); this.kt = setTimeout(() => this.turn(() => this.keep()), 1500); this.kt.unref?.(); }
+  moved() { this.touched = Date.now(); this.host.changed('steps'); clearTimeout(this.kt); this.kt = setTimeout(() => this.turn(() => this.keep()).catch(() => {}), 1500); this.kt.unref?.(); } // steps that cannot be stored go in with the next version, and tick() says when that cannot be kept either
   /** Writes the record of this design, unless another window has moved something in it since: false. */
   async put(repo, objects) { if (!(await this.store.write({ objects, repo, expect: this.saw?.id === repo.id ? this.saw.held : undefined }))) return false; this.saw = seenNow(repo); return true; }
   /** Whether this window did something to the branches, names or connection that is not stored yet. */
@@ -60,11 +60,13 @@ export class Session {
     const { rec, saw } = this, there = await this.store.repo(rec.id), mine = rec.refs[rec.head]; if (!there) { this.saw = null; return (await this.store.has([mine])).size > 0; }
     const refs = {}, was = saw?.refs || {}; for (const r of new Set([...Object.keys(there.refs), ...Object.keys(rec.refs)])) { const v = there.refs[r] === was[r] ? rec.refs[r] : there.refs[r]; if (v) refs[r] = v; }
     for (const [r, s] of Object.entries(rec.refs)) if (r.startsWith(TAG) && s !== was[r] && refs[r] !== s) refs[TAG + free(r.slice(TAG.length), new Set(Object.keys(refs).filter((x) => x.startsWith(TAG)).map((x) => x.slice(TAG.length))))] = s; // the same name given in both, to two versions: both keep it
-    if (mine && refs[rec.head] !== mine) { if (refs[rec.head]) { const side = HEAD + free(rec.head.slice(HEAD.length) + '-other-window', new Set(Object.keys(refs).map((r) => r.slice(HEAD.length)))); rec.head = side; this.host.say?.(`This ${this.words.one} is open in another window. What you do here now goes on the branch ${label(side)}.`); } refs[rec.head] = mine; }
-    if (lines(rec.remote || {}) === saw?.remote) { if (lines(there.remote || {}) !== saw.remote || lines(rec.seen || {}) === saw.seen) rec.seen = there.seen; rec.remote = there.remote; } rec.refs = refs; this.saw = seenNow(there); return true;
+    if (mine && refs[rec.head] !== mine) { if (refs[rec.head]) { const side = HEAD + free(rec.head.slice(HEAD.length) + '-other-window', new Set(Object.keys(refs).map((r) => r.slice(HEAD.length)))); rec.head = side; this.host.say?.(`This ${this.words.one} is open in another window. What you do here now goes on the branch ${called(rec, side)}.`); } refs[rec.head] = mine; }
+    if (lines(rec.remote || {}) === saw?.remote) { if (lines(there.remote || {}) !== saw.remote || lines(rec.seen || {}) === saw.seen) rec.seen = there.seen; rec.remote = there.remote; } rec.refs = refs; if (there.names) rec.names = { ...there.names, ...rec.names }; this.saw = seenNow(there); return true;
   }
-  /** Called now and then by the page. Keeps a version when the work has gone quiet or has gone on for long. */
-  tick() { if (!this.rec || this.looking || !(this.steps.length || this.past) || this.held) return; const t = Date.now(), quiet = (t - (this.touched || 0)) / 1000, since = (t - this.last) / 1000; if ((since > AUTO.every && quiet > AUTO.quiet) || since > AUTO.every * 2 || this.steps.length >= AUTO.steps) return this.save(); }
+  /** Called now and then by the page. Keeps a version when the work has gone quiet or has gone on for long. One that cannot be kept is told of once, by an error, and tried again after 2 minutes, then 4, up to 30. */
+  tick() { if (!this.rec || this.looking || !(this.steps.length || this.past) || this.held || Date.now() < this.rest) return; const t = Date.now(), quiet = (t - (this.touched || 0)) / 1000, since = (t - this.last) / 1000; if ((since > AUTO.every && quiet > AUTO.quiet) || since > AUTO.every * 2 || this.steps.length >= AUTO.steps) return this.save().catch((e) => { this.rest = Date.now() + Math.min(30, 2 ** ++this.tries) * 60e3; if (!e.again) throw e; return null; }); }
+  /** A version went in, or there was none to keep. */
+  kept() { const was = this.stuck; this.stuck = null; this.tries = this.rest = 0; return !!was; }
 
   // ── versions
   /** Keeps a version of the design as it is. With a name it is one of yours; without, one the app keeps by itself. */
@@ -81,21 +83,23 @@ export class Session {
   /** Whether the design is what the last version holds. The steps alone do not say so: an undo can go back past that version. */
   async settled() { const tip = this.tip; return !!tip && (await this.shot(this.host.get(), tip)).tree === (await this.g.commit(tip)).tree; }
 
-  async write({ design = this.host.get(), subject, note, kind = 'auto', parents, force, files, ref = this.rec.head } = {}) {
+  /** Keeps a version. Where that fails `stuck` says why until one goes in, and the error carries `again`, when it has been said already, and `made`, the version itself. */
+  async write(o = {}) { const out = {}; try { return await this.put1(o, out); } catch (e) { const again = !!this.stuck; if (typeof e === 'object' && !Object.isFrozen(e)) Object.assign(e, { again }, out); this.stuck = e?.message || String(e); if (!again) this.host.changed(); throw e; } }
+  async put1({ design = this.host.get(), subject, note, kind = 'auto', parents, force, files, ref = this.rec.head } = {}, out = {}) {
     const rec = this.rec, tip = rec.refs[ref] || null, n = rec.steps.length, steps = parents || kind === 'start' ? [] : rec.steps.slice(0, n), { tree, objects } = await this.shot(design, tip, files), past = this.past, old = tip && (await this.g.commit(tip));
-    if (old && old.tree === tree && !force && !parents) { if (n) { rec.steps.splice(0, n); this.count = []; } this.past = false; if (kind === 'version') return this.mark(tip, subject); await this.keep(); if (n) this.host.changed('steps'); return null; }
+    if (old && old.tree === tree && !force && !parents) { if (n) { rec.steps.splice(0, n); this.count = []; } this.past = false; if (kind === 'version') return this.mark(tip, subject); out.made = { ref, sha: tip, objects: [] }; await this.keep(); if (this.kept()) this.host.changed(); else if (n) this.host.changed('steps'); return null; }
     subject = String(subject || '').replace(/\s+/g, ' ').trim().slice(0, 120) || (steps.length ? steps[0].text + (steps.length > 1 ? `, and ${steps.length - 1} more` : '') : past && kind === 'auto' ? 'Steps taken back' : 'Changes');
     const by = this.host.who?.() || {}, me = { name: by.name || this.app.name, email: by.email || '', time: Math.max(now(), old ? old.committer.time : 0) }, body = steps.slice(0, 200).map((s) => `- ${s.by === 'ai' && kind !== 'ai' ? 'AI: ' : ''}${s.text}`);
     const message = [subject, note && '\n' + String(note).trim(), body.length && '\n' + body.join('\n'), `\n${KIND}: ${kind}`].filter(Boolean).join('\n'), data = commitBytes({ tree, parents: parents || (tip ? [tip] : []), author: me, message }), sha = nameOf('commit', data);
-    objects.push({ sha, type: 'commit', data }); const packed = await this.g.compress(objects), title = this.app.titleOf(design), to = ref === rec.head ? null : ref; let next;
+    objects.push({ sha, type: 'commit', data }); out.made = { ref, sha, objects }; const packed = await this.g.compress(objects), title = this.app.titleOf(design), to = ref === rec.head ? null : ref; let next;
     for (;;) {
       next = { ...rec, title, used: Date.now(), refs: { ...rec.refs, [to || rec.head]: sha } }; if (await this.put({ ...next, steps: rec.steps.slice(n) }, packed)) break;
       if (!(await this.rejoin())) { this.rec = { ...rec, refs: {}, head: HEAD + 'main', remote: null, seen: {} }; return this.write({ design, subject, note, kind, force: true }); } // removed in another window: this one starts it again
     }
-    next.steps = rec.steps.slice(n); this.rec = next; this.count = []; this.undone = []; this.past = false; this.last = Date.now(); this.host.changed(); return sha;
+    next.steps = rec.steps.slice(n); this.rec = next; this.count = []; this.undone = []; this.past = false; this.last = Date.now(); this.kept(); this.host.changed(); return sha;
   }
   /** Gives an earlier version a name: a Git tag that carries it. */
-  async mark(sha, name) { name = String(name).replace(/\s+/g, ' ').trim().slice(0, 120); if (!name) return null; const taken = new Set(Object.keys(this.rec.refs).filter((r) => r.startsWith(TAG)).map((r) => r.slice(TAG.length))), tag = free(slug(name), taken), by = this.host.who?.() || {}, data = tagBytes({ object: sha, tag, tagger: { name: by.name || this.app.name, email: by.email || '', time: now() }, message: name }), id = nameOf('tag', data); this.rec.refs[TAG + tag] = id; await this.keep(await this.g.compress([{ sha: id, type: 'tag', data }])); this.host.changed(); return sha; }
+  async mark(sha, name) { name = String(name).replace(/\s+/g, ' ').trim().slice(0, 120); if (!name) return null; const taken = new Set(Object.keys(this.rec.refs).filter((r) => r.startsWith(TAG)).map((r) => r.slice(TAG.length))), tag = free(slug(name), taken), by = this.host.who?.() || {}, data = tagBytes({ object: sha, tag, tagger: { name: by.name || this.app.name, email: by.email || '', time: now() }, message: name }), id = nameOf('tag', data); this.rec.refs[TAG + tag] = id; try { await this.keep(await this.g.compress([{ sha: id, type: 'tag', data }])); } catch (e) { delete this.rec.refs[TAG + tag]; throw e; } this.host.changed(); return sha; }
   name(sha, name) { return this.turn(() => this.mark(sha, name)); }
 
   /** The versions of a branch, newest first: { sha, name, kind, time, who, steps, note, parents, names, branches }. */
@@ -115,13 +119,13 @@ export class Session {
   restore(sha) { return this.turn(async () => { this.leave(); await this.write({}); const v = read(await this.g.commit(sha)), d = await this.design(sha), n = (await this.versions()).find((x) => x.sha === sha)?.names[0]; await this.write({ design: d, subject: `Back to ${n || v.name}`, kind: 'restore' }); this.host.set(d, 'restore'); return this.tip; }); }
 
   // ── branches
-  branches() { return Object.entries(this.rec.refs).filter(([r]) => r.startsWith(HEAD)).map(([ref, sha]) => ({ ref, sha, name: label(ref), here: ref === this.rec.head })); }
+  branches() { return Object.entries(this.rec.refs).filter(([r]) => r.startsWith(HEAD)).map(([ref, sha]) => ({ ref, sha, name: called(this.rec, ref), here: ref === this.rec.head })); }
   /** Branches that are on the connected Git and not here yet. */
-  away() { return Object.entries(this.rec.seen).filter(([r]) => r.startsWith(HEAD) && !this.rec.refs[r]).map(([ref, sha]) => ({ ref, sha, name: label(ref) })); }
+  away() { return Object.entries(this.rec.seen).filter(([r]) => r.startsWith(HEAD) && !this.rec.refs[r]).map(([ref, sha]) => ({ ref, sha, name: called(this.rec, ref) })); }
   /** Starts a branch, from here or from an earlier version, and goes to it. */
-  start(name, from) { return this.turn(async () => { this.leave(); await this.write({}); const ref = HEAD + free(slug(name), new Set([...Object.keys(this.rec.refs), ...Object.keys(this.rec.seen)].filter((r) => r.startsWith(HEAD)).map((r) => r.slice(HEAD.length)))), sha = from || this.tip, d = from && from !== this.tip ? await this.design(from) : null; this.rec.refs[ref] = sha; this.rec.head = ref; await this.keep(); if (d) this.host.set(d, 'branch'); this.host.changed(); return ref; }); }
+  start(name, from) { return this.turn(async () => { this.leave(); await this.write({}); const ref = HEAD + free(slug(name), new Set([...Object.keys(this.rec.refs), ...Object.keys(this.rec.seen)].filter((r) => r.startsWith(HEAD)).map((r) => r.slice(HEAD.length)))), sha = from || this.tip, d = from && from !== this.tip ? await this.design(from) : null; this.rec.refs[ref] = sha; this.rec.head = ref; keepName(this.rec, ref, name); await this.keep(); if (d) this.host.set(d, 'branch'); this.host.changed(); return ref; }); }
   go(ref) { return this.turn(async () => { this.leave(); if (ref === this.rec.head) return; await this.write({}); const sha = this.rec.refs[ref] || this.rec.seen[ref], d = await this.design(sha); this.rec.refs[ref] = sha; this.rec.head = ref; await this.keep(); this.host.set(d, 'branch'); this.host.changed(); }); }
-  rename(ref, name) { return this.turn(async () => { const to = HEAD + slug(name); if (to === ref) return ref; if (this.rec.refs[to]) throw new Error(`There is a branch called ${label(to)} already.`); this.rec.refs[to] = this.rec.refs[ref]; delete this.rec.refs[ref]; if (this.rec.head === ref) this.rec.head = to; await this.keep(); this.host.changed(); return to; }); }
+  rename(ref, name) { return this.turn(async () => { const to = HEAD + slug(name); if (to !== ref && this.rec.refs[to]) throw new Error(`There is a branch called ${called(this.rec, to)} already.`); if (to !== ref) { this.rec.refs[to] = this.rec.refs[ref]; delete this.rec.refs[ref]; keepName(this.rec, ref, ''); } keepName(this.rec, to, name); if (this.rec.head === ref) this.rec.head = to; await this.keep(); this.host.changed(); return to; }); }
   /** Whether everything on a branch is also on another one, so that removing it loses nothing. */
   async safe(ref) { for (const b of this.branches()) if (b.ref !== ref && (await this.g.isBehind(this.rec.refs[ref], b.sha))) return true; return false; }
   remove(ref) { return this.turn(async () => { if (ref === this.rec.head) throw new Error('This branch is open. Go to another one first.'); delete this.rec.refs[ref]; await this.keep(); this.host.changed(); }); }
@@ -135,8 +139,8 @@ export class Session {
    * Brings another branch into this one. Returns { done: true } when it could simply follow, { nothing: true }, or a plan to look at:
    * { ref, name, clashes: [{ key, text, ours, theirs }], changes, notes, picks }. Call bring(plan) with plan.picks filled in to go through with it.
    */
-  weigh(ref, picks = {}, called) { return this.turn(async () => {
-    this.leave(); await this.write({}); const mine = this.tip, theirs = this.rec.refs[ref] || this.rec.seen[ref] || ref, name = called || label(ref); if (await this.g.isBehind(theirs, mine)) return { nothing: true, name }; const base = await this.g.base(mine, theirs); if (!base) throw new Error('These two have no version in common, so they cannot be brought together.');
+  weigh(ref, picks = {}, as) { return this.turn(async () => {
+    this.leave(); await this.write({}); const mine = this.tip, theirs = this.rec.refs[ref] || this.rec.seen[ref] || ref, name = as || called(this.rec, ref); if (await this.g.isBehind(theirs, mine)) return { nothing: true, name }; const base = await this.g.base(mine, theirs); if (!base) throw new Error('These two have no version in common, so they cannot be brought together.');
     if (base === mine) return { ref, name, follow: theirs, mine, clashes: [], notes: [], changes: await this.compare(mine, theirs), picks };
     const [B, O, T] = [await this.design(base), await this.design(mine), await this.design(theirs)], M = [B, O, T].map((d) => this.app.model(d)), m = merge(...M, this.app, picks), made = this.app.design(m.model, O, T, { base: M[0], ours: M[1], theirs: m.theirs }); let notes = [...m.notes, ...(made.notes || [])], design = made.design, wrong = null; try { notes = [...notes, ...(this.app.check?.(design) || [])]; } catch (e) { wrong = e.message; }
     const extra = await this.others(base, mine, theirs, picks); return { ref, name, mine, theirs, design, wrong, notes, picks, extra: extra.files, clashes: [...m.clashes.map((c) => ({ key: c.key, ...this.app.clash(c, O, T) })), ...extra.clashes], changes: wrong ? [] : this.told(O, design) };
@@ -154,12 +158,13 @@ export class Session {
   visit(id) { return this.turn(async () => { this.leave(); if (this.rec) await this.write({}); const r = await this.store.repo(id); if (!r) throw new Error(`That ${this.words.one} is no longer here.`); const old = this.rec, saw = this.saw; this.rec = r; this.saw = seenNow(r); try { const d = await this.design(this.tip); r.used = Date.now(); await this.keep(); this.count = []; this.host.set(d, 'open'); this.host.changed(); } catch (e) { this.rec = old; this.saw = saw; throw e; } return id; }); }
   /** A second design with the same history, free to go its own way. It takes no extra room and has no connection to Git. */
   clone(title) { return this.turn(async () => { this.leave(); await this.write({}); const t = Date.now(), r = { ...structuredClone(this.rec), id: uid(), title, made: t, used: t, remote: null, seen: {}, steps: [] }; const d = this.app.withTitle(await this.design(this.tip), title); this.rec = r; await this.keep(); await this.write({ design: d, subject: `Copied from ${this.rec.title}`, kind: 'clone' }); this.host.set(d, 'open'); this.host.changed(); return r.id; }); }
-  discard(id) { return this.turn(async () => { if (id === this.rec?.id) throw new Error(`This ${this.words.one} is open. Open another one first.`); await this.store.forget(id); await this.tidy(); this.host.changed(); }); }
+  discard(id) { return this.turn(async () => { if (id === this.rec?.id) throw new Error(`This ${this.words.one} is open. Open another one first.`); await this.store.forget(id); await this.tidy(); this.rest = 0; this.host.changed(); }); } // there may be room again
   async tidy() { const keep = new Set(); for (const r of await this.store.repos()) for (const s of await this.g.reach([...Object.values(r.refs), ...Object.values(r.seen || {})])) keep.add(s); this.g.seen.clear(); return this.store.tidy(keep); }
 
   // ── Git, as a file and as a connection
   async everything() { const refs = Object.fromEntries(Object.entries(this.rec.refs)), list = []; for (const s of await this.g.reach(Object.values(refs))) list.push({ sha: s, ...(await this.g.must(s)) }); return { refs, list }; }
-  bundle() { return this.turn(async () => { await this.write({}); const { refs, list } = await this.everything(); return writeBundle({ HEAD: this.tip, ...refs }, list); }); }
+  /** The file also holds the design as it is now where the browser has no room left for it. */
+  bundle() { return this.turn(async () => { let made = null; try { await this.write({}); } catch (e) { if (!e.made) throw e; made = e.made; } const { refs, list } = await this.everything(); if (made) { refs[made.ref] = made.sha; const has = new Set(list.map((q) => q.sha)); list.push(...made.objects.filter((q) => !has.has(q.sha))); } return writeBundle({ HEAD: refs[this.rec.head], ...refs }, list); }); }
   /** Opens a history from a bundle, a folder or a server as a design of its own. */
   async takeBundle(bytes) { const { refs, pack } = readBundle(bytes); return this.take({ refs, objects: await readPack(pack) }); }
   take({ refs, objects, head, remote = null }) { return this.turn(async () => {

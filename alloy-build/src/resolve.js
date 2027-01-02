@@ -71,12 +71,15 @@ export function ringOf(w, d0, d1, E = w.ends) {
 }
 
 export const WALL = 'wall';
-/** What is just beyond a face of a wall at q (from w.path): a room, WALL for the end or the thickness of another wall, or null for the open air, also that of a courtyard. s: 1 = left, -1 = right. */
+/** What is just beyond a face of a wall at q (from w.path): a room, WALL for the end or the thickness of another wall, or null for the open air, also that of a courtyard or a porch. s: 1 = left, -1 = right. */
 function beyond(w, q, s) {
-  const p = along(q.p, q.n, s * (w.t / 2 + 60)), r = w.lv.rooms.find((x) => inside(p, x.poly)), room = (x) => (x?.open === 'sky' ? null : x); if (r && !r.holes.some((h) => inside(p, h))) return room(r); if (r) { const q = w.lv.rooms.find((x) => x !== r && inside(p, x.poly)); return q ? room(q) : WALL; } return w.lv.tops.some((o) => inside(p, o)) ? WALL : null;
+  const p = along(q.p, q.n, s * (w.t / 2 + 60)), r = w.lv.rooms.find((x) => inside(p, x.poly)), room = (x) => (outdoors(x) ? null : x); if (r && !r.holes.some((h) => inside(p, h))) return room(r); if (r) { const q = w.lv.rooms.find((x) => x !== r && inside(p, x.poly)); return q ? room(q) : WALL; } return within(w.lv, p) ? WALL : null;
 }
-/** Whether a point of a level is outdoors: beyond its walls, or in a space that is open to the sky. */
-export const openAir = (l, p) => !l.tops.some((o) => inside(p, o)) || l.rooms.some((r) => r.open === 'sky' && inside(p, r.poly) && !r.holes.some((h) => inside(p, h)));
+/** Whether a space is outdoors for what stands behind it: open to the sky, or kept with a side that has no wall. */
+export const outdoors = (r) => r?.open === 'sky' || !!r?.air;
+const within = (l, p) => l.shell.filter((o) => inside(p, o)).length % 2 > 0, hold = (r, p) => inside(p, r.poly) && !r.holes.some((h) => inside(p, h));
+/** Whether a point of a level is outdoors: beyond its walls, in a porch, or in a space that is open to the sky. */
+export const openAir = (l, p) => !within(l, p) || l.rooms.some((r) => outdoors(r) && hold(r, p));
 /** A stretch of a wall, from s0 to s1 along it, parted where what is beyond either face changes: [{ s0, s1, left, right }]. */
 export function stretches(w, s0, s1) {
   const at = (s) => { const q = w.path.at(s); return [beyond(w, q, 1), beyond(w, q, -1)]; }, same = (a, b) => a[0] === b[0] && a[1] === b[1], n = Math.max(4, Math.ceil((s1 - s0) / 60)), out = []; let a = s0 + 1, A = at(a), from = s0;
@@ -140,33 +143,49 @@ function sharedArea(a, b, wasm) { const cs = (l) => new wasm.CrossSection(l.map(
  * Which spaces have no floor under them, or nothing over them: `open` is 'void' (closed above, a storey or more high) or 'sky' (a courtyard, a light
  * well, a terrace behind high walls), or null for a room. It follows from the floors, the roofs and what is cut through them, or from the use a person
  * gave the space (`only`: it says so, and what was built says otherwise). Neither is floor area, and what looks onto the sky looks outside. A room with a floor under a part of it counts that part. `into`: the
- * room a void belongs to, below.
+ * room a void belongs to, below. A space kept with an open side, and every space it runs on into, is `air`: what looks onto it looks outside, and with something over it it is `open` as 'covered'.
  */
 function openSpaces(levels, items, wasm, note) {
   const cuts = items.filter((o) => o.type === 'volume' && o.mode === 'cut'), plates = items.filter((o) => (o.type === 'slab' || o.type === 'roof') && !o.empty), feet = items.filter((o) => o.type === 'stair' && o.to && o.foot), called = (l) => l.map((o) => o.name || o.id).join(' and ');
   const meets = (a, b) => { const p = bounds(a), q = bounds(b); return p.min[0] < q.max[0] && p.max[0] > q.min[0] && p.min[1] < q.max[1] && p.max[1] > q.min[1]; };
   /** How much of a space lies under or over these plates, 0 to 1, less what is cut right through them. */
-  const share = (r, on, more = []) => {
-    const near = cuts.filter((c) => meets(c.pts, r.poly)); if (!near.length && on.some((o) => o.auto)) return 1; if (!on.length) return 0;
+  const share = (r, on, more = [], exact) => {
+    const near = cuts.filter((c) => meets(c.pts, r.poly)); if (!exact && !near.length && on.some((o) => o.auto)) return 1; if (!on.length) return 0;
     const made = [], keep = (c) => { made.push(c); return c; }, cs = (l) => keep(new wasm.CrossSection(l.map((p) => ccw(p).map((q) => [q[0], q[1]])), 'NonZero')), own = r.holes.length ? keep(cs([r.poly]).subtract(cs(r.holes))) : cs([r.poly]); let sum = more.length ? cs(more) : null;
     for (const o of on) { const z = o.type === 'slab' || o.kind === 'flat' ? [o.z0, o.type === 'slab' ? o.z1 : o.z0 + o.t] : [o.z0, (roofAt(roofPlanes(falls(pieceOf(o, r.at)), o.t / Math.cos(o.pitch * Math.PI / 180)), r.at, o.pitch)?.z ?? o.z0 + o.t)]; let c = cs([...o.all, ...(o.part || [])]); const holes = near.filter((v) => v.z0 < z[0] + 1 && v.z1 > z[1] - 1); if (holes.length) c = keep(c.subtract(cs(holes.map((v) => v.pts)))); sum = sum ? keep(sum.add(c)) : c; }
     const a = keep(own.intersect(sum)).area(), b = own.area(); made.forEach((c) => c.delete()); return b > 0 ? a / b : 1;
   };
   for (const l of levels) l.bare = l.index > 0 && l.rooms.some((r) => r.use !== 'open') && !plates.some((o) => (o.type === 'slab' ? o.lv === l : o.kind === 'flat' && o.lv.index === l.index - 1)) && !l.rooms.every((r) => r.use === 'open' || items.some((v) => v.type === 'volume' && v.mode !== 'cut' && Math.abs(v.z1 - l.elev) < 450 && inside(r.at, v.pts)));
   const bare = levels.filter((l) => l.bare); if (bare.length) note(`${names(bare.map((l) => l.name))} ${bare.length > 1 ? 'have no floors. Their' : 'has no floor. Its'} rooms are counted as if ${bare.length > 1 ? 'they' : 'it'} had`, [], [bare.length > 1 ? 'Add the floors' : 'Add a floor', bare.map((l) => ({ op: 'add', type: 'slab', level: l.id }))]);
-  for (const l of levels) for (const r of l.rooms) {
+  const found = []; for (const l of levels) for (const r of l.rooms) {
     const own = plates.filter((o) => o.type === 'slab' && o.lv === l), under = own.length ? own : plates.filter((o) => o.type === 'roof' && o.kind === 'flat' && o.lv.index === l.index - 1), over = plates.filter((o) => (o.type === 'slab' ? o.lv.index > l.index : o.lv.index >= l.index));
     const top = levels.filter((k) => k.index >= l.index && k.tops.some((o) => inside(r.at, o))).at(-1) || l, done = over.some((o) => (o.type === 'slab' ? o.lv.index > top.index : o.lv.index >= top.index)); // a building whose roof is still to come is not open to the sky
-    const foot = feet.filter((t) => t.to === l.id && meets(t.foot, r.poly)).map((t) => t.foot), floor = l.index && under.length ? share(r, under, foot) : 1, cover = done ? share(r, over) : 1, below = levels[l.index - 1]?.rooms.find((x) => inside(r.at, x.poly) && !x.holes.some((h) => inside(r.at, h))), said = r.use === 'open', on = (list) => list.filter((o) => share(r, [o]) > 0.1);
-    r.open = cover < 0.1 ? 'sky' : floor < 0.1 ? 'void' : said ? (l.index && !below?.open && /void|below/i.test(r.name) ? 'void' : below?.open === 'void' && l.index ? 'void' : 'sky') : null; if (r.open === 'void') r.into = below?.into || (below && !below.open ? below : null);
-    r.only = said && (r.open === 'sky' ? cover >= 0.1 && done : r.open === 'void' && floor >= 0.1); const it = `${r.name} on ${l.name}`; if (said) { if (r.open === 'sky' && cover >= 0.1 && done) note(`${it} is marked as open, but ${called(on(over))} still covers it. Cut it away there with a volume that cuts`, on(over).map((o) => o.id)); if (r.open === 'void' && floor >= 0.1) note(`${it} is marked as open, but ${called(on(under))} still lies under it. Cut it away there with a volume that cuts`, on(under).map((o) => o.id)); }
+    const foot = feet.filter((t) => t.to === l.id && meets(t.foot, r.poly)).map((t) => t.foot), floor = l.index && under.length ? share(r, under, foot) : 1, cover = done ? share(r, over) : 1, below = levels[l.index - 1]?.rooms.find((x) => hold(x, r.at)), said = r.use === 'open';
+    r.open = cover < 0.1 ? 'sky' : floor < 0.1 ? 'void' : said ? (l.index && !below?.open && /void|below/i.test(r.name) ? 'void' : below?.open === 'void' && l.index ? 'void' : 'sky') : null; if (r.open === 'void') r.into = below?.into || (below && !below.open ? below : null); found.push({ l, r, under, over, done, floor, cover, said });
+  }
+  airOut(levels);
+  for (const { l, r, under, over, done, floor, cover, said } of found) {
+    const it = `${r.name} on ${l.name}`, on = (list) => list.filter((o) => share(r, [o]) > 0.1); if (r.air && r.open !== 'void') r.open = share(r, over, [], true) < 0.1 ? 'sky' : 'covered';
+    r.only = !r.air && said && (r.open === 'sky' ? cover >= 0.1 && done : r.open === 'void' && floor >= 0.1); if (r.air) { if (floor < 0.995) { r.gross = r.area; r.area *= floor; } continue; } if (said) { if (r.open === 'sky' && cover >= 0.1 && done) note(`${it} is marked as open, but ${called(on(over))} still covers it. Cut it away there with a volume that cuts`, on(over).map((o) => o.id)); if (r.open === 'void' && floor >= 0.1) note(`${it} is marked as open, but ${called(on(under))} still lies under it. Cut it away there with a volume that cuts`, on(under).map((o) => o.id)); }
     else if (r.open) note(`${it} has ${r.open === 'sky' ? 'nothing over it, so it counts as open to the sky' : 'no floor under it, so it counts as a void'} and not as floor area. If that is right, set its use to Open`, []);
     else if (floor < 0.995) { r.gross = r.area; r.area *= floor; if (r.gross - r.area > 0.5) note(`${it} has a floor under ${r.area.toFixed(1)} m² of its ${r.gross.toFixed(1)} m². Only that part counts`, []); }
   }
 }
-/** What can be said about a room that a step opened: its floor and roof stay, as far as its walls went, or they go. */
-export const answers = (gaps) => { const own = [...new Set(gaps.map((i) => i.split('~')[0]))]; return [['Keep the floor and roof', own.map((id) => ({ op: 'set', id, set: { kind: 'open' } }))], ['Take them away', [{ op: 'remove', ids: own }]]]; };
-export const OPEN = { void: 'Void', sky: 'Open to the sky' };
+/** Marks the spaces that are outdoors because a side without a wall was kept: those that have it, and those they run on into, past another open side or up through a void. */
+function airOut(levels) {
+  const next = new Map(), join = (a, b) => { for (const [x, y] of [[a, b], [b, a]]) next.set(x, [...(next.get(x) || []), y]); }, go = [];
+  for (const l of levels) { for (const e of l.edges) if (e.kind === 'open') for (const k of [0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.95]) { const q = e.path.at(e.len * k), P = [1, -1].map((s) => along(q.p, q.n, s * (e.t / 2 + 5))), R = P.map((p) => l.rooms.find((r) => hold(r, p))); for (const i of [0, 1]) if (R[i] && (R[1 - i] ? R[1 - i].open === 'sky' : !l.tops.some((o) => inside(P[1 - i], o)))) go.push(R[i]); if (R[0] && R[1] && R[0] !== R[1]) join(...R); } for (const r of l.rooms) if (r.into) join(r, r.into); }
+  while (go.length) { const r = go.pop(); if (r.air) continue; r.air = true; go.push(...(next.get(r) || [])); }
+}
+/** What the outlines of a level hold once its porches and balconies are out: `shell`, counter-clockwise loops, and clockwise ones round a hole. */
+function shellOf(l, wasm) {
+  const air = l.rooms.filter((r) => r.air); if (!air.length) return l.tops; const made = [], keep = (c) => { made.push(c); return c; }, cs = (p) => keep(new wasm.CrossSection(p.map((o) => o.map((q) => [q[0], q[1]])), 'NonZero')); let c = cs(l.tops);
+  for (const r of air) c = keep(c.subtract(r.holes.length ? keep(cs([r.poly]).subtract(cs(r.holes))) : cs([r.poly]))); const E = l.edges.filter((e) => e.rooms.length && e.rooms.every((r) => r.air)); if (E.length) c = keep(keep(c.subtract(cs(E.map((e) => e.poly)))).add(cs(joinWalls(l.walls.filter((w) => w.h >= ENCLOSES).map((w) => ({ ...w, lean: 0 }))).map((w) => w.poly)))); // with the corners that the walls there have by themselves
+  const out = loopsOf(keep(keep(c.offset(-2, 'Miter', 4)).offset(2, 'Miter', 4))); made.forEach((x) => x.delete()); return out;
+}
+/** What can be said about rooms that a step opened: their floor and roof, those of the two there are (`has`), stay as far as the walls went, or they go. */
+export const answers = (rooms, gaps = rooms.flatMap((r) => r.gaps)) => { const own = [...new Set(gaps.map((i) => i.split('~')[0]))], has = ['floor', 'roof'].filter((k) => rooms.some((r) => r.has.includes(k))); return [[has.length ? `Keep the ${has.join(' and ')}` : rooms.length > 1 ? 'Keep them as rooms' : 'Keep it as a room', own.map((id) => ({ op: 'set', id, set: { kind: 'open' } }))], [has.length ? `Take ${has.length > 1 ? 'them' : 'it'} away` : `Let ${rooms.length > 1 ? 'them' : 'it'} go`, [{ op: 'remove', ids: own }]]]; };
+export const OPEN = { void: 'Void', sky: 'Open to the sky', covered: 'Covered outdoor space' };
 /** The room that the windows of a space give light to: for a void, the one below that it belongs to. */
 export const lights = (r) => (r.open === 'void' && r.into) || r;
 /** Every space gets its height, to the underside of what lies over it, and a number that stays: its name's own, or one that follows from the walls round it and not from its size. */
@@ -199,9 +218,9 @@ export function resolve(doc, wasm) {
     joinWalls(l.walls); if (l.walls.some((w) => w.lean)) joinWalls(l.walls, 1000);
     for (let i = 0; i < l.walls.length; i++) for (let j = i + 1; j < l.walls.length; j++) { const a = l.walls[i], b = l.walls[j], q = a.path.arc || b.path.arc ? null : meet(a.a, a.u, b.a, b.u); if (!q) continue; const s = onSegment(q, a.a, a.b), t = onSegment(q, b.a, b.b), in_ = (x, w) => x.d < 1 && x.t * w.len > w.t && (1 - x.t) * w.len > w.t; if (in_(s, a) && in_(t, b)) notes.push(`${a.id} and ${b.id} cross. What they share is counted once, for ${a.id}, until one of them stops at the other`); }
     l.walls.forEach((a, i) => { if (a.of) return; const b = l.walls.find((b, j) => b !== a && !b.of && b.z0 <= a.z0 + 1 && b.z1 >= a.z1 - 1 && !(j > i && Math.abs(a.t - b.t) < 1 && Math.abs(a.len - b.len) < 1) && [0, 0.5, 1].every((k) => b.path.near(a.path.at(a.len * k).p).d + a.t / 2 < b.t / 2 + 1)); if (b) note(`${a.id} lies inside ${b.id}, and is in the files twice over`, [a.id, b.id], ['Remove it', [{ op: 'remove', ids: [a.id] }]]); });
-    const high = l.walls.filter((w) => w.h >= ENCLOSES), r = regions((l.edges.length ? joinWalls([...high, ...l.edges].map((w) => ({ ...w, lean: 0 }))) : high).map((w) => w.poly), wasm); // an open side closes its room as the wall did that stood there
+    const high = l.walls.filter((w) => w.h >= ENCLOSES), sides = l.edges.length ? joinWalls([...high, ...l.edges].map((w) => ({ ...w, lean: 0 }))) : high, r = regions(sides.map((w) => w.poly), wasm); l.edges.forEach((e, i) => { e.poly = sides[high.length + i].poly; }); // an open side closes its room as the wall did that stood there
     if (l.edges.length) { const own = (o) => high.some((w) => { const p = w.path.at(w.len / 2).p; return inside(p, o) || reaches(p, o, w.t); }); r.outer = r.outer.filter(own); r.holes = r.holes.filter((h) => r.outer.some((o) => inside(h[0], o))); } // and holds nothing up by itself
-    l.outlines = r.outer; l.outline = r.outer[0] || null; l.tops = r.outer.filter((o) => !r.outer.some((x) => x !== o && area(x) > area(o) && inside(o[0], x))); l.blocks = l.tops.filter((o) => o === l.outline || r.holes.some((h) => inside(h[0], o))); // tops: what stands by itself; blocks: those with a space inside, and the main one
+    l.outlines = r.outer; l.outline = r.outer[0] || null; l.tops = r.outer.filter((o) => !r.outer.some((x) => x !== o && area(x) > area(o) && inside(o[0], x))); l.blocks = l.tops.filter((o) => o === l.outline || r.holes.some((h) => inside(h[0], o))); l.shell = l.tops; // tops: what stands by itself; blocks: those with a space inside, and the main one
     r.holes.sort((a, b) => area(b) - area(a)).forEach((poly, i) => {
       const in_ = r.outer.filter((o) => o !== l.outline && inside(o[0], poly)), isl = in_.filter((o) => !in_.some((x) => x !== o && area(x) > area(o) && inside(o[0], x))), at = labelPoint(poly, isl);
       l.rooms.push({ id: `${l.id}/${i + 1}`, level: l.id, poly, holes: isl, at, tag: undefined, name: `Room ${i + 1}`, use: 'other', walls: wallsOf(l.edges.length ? { walls: [...l.walls, ...l.edges] } : l, poly, isl), area: (area(poly) - isl.reduce((s, h) => s + area(h), 0)) / 1e6, perimeter: perimeter(poly) / 1e3, openings: [], glass: 0 });
@@ -250,11 +269,12 @@ export function resolve(doc, wasm) {
     if (!up && !flat) notes.push(`${o.id} has no level or flat roof above to climb to`);
     if (o.r < 100) notes.push(`${o.id} has very low risers`); if (2 * o.r + o.tread < 550 || 2 * o.r + o.tread > 700) notes.push(`${o.id}: two risers and a going make ${Math.round(2 * o.r + o.tread)} mm. Comfortable is 550 mm to 700 mm`);
   }
-  for (const l of levels) for (const r of l.rooms) if (r.gaps.length) note(`${r.name} on ${l.name} is no longer closed. Its floor, its roof and its area are still as they were`, [...r.walls, ...items.filter((o) => o.auto && (o.type === 'slab' ? o.lv === l : o.lv.index >= l.index)).map((o) => o.id)], ...answers(r.gaps));
-  openSpaces(levels, items, wasm, note); measureSpaces(levels, items); standOn(levels, items); hosted();
+  for (const l of levels) { const on = items.filter((o) => o.auto && !o.empty && (o.type === 'slab' ? o.lv === l : o.lv.index >= l.index)); for (const r of l.rooms) { r.has = [on.some((o) => o.type === 'slab') && 'floor', on.some((o) => o.type === 'roof') && 'roof'].filter(Boolean); r.follows = on.map((o) => o.id); } }
+  openSpaces(levels, items, wasm, note); for (const l of levels) { l.shell = shellOf(l, wasm); for (const r of l.rooms) { if (r.air) r.gaps = []; if (r.gaps.length) note(`${r.name} on ${l.name} is no longer closed. ${r.has.length ? `Its ${r.has.join(', its ')} and its area are` : 'Its area is'} still as ${r.has.length ? 'they were' : 'it was'}, and it counts as indoors until you say`, [...r.walls, ...r.follows], ...answers([r])); } }
+  measureSpaces(levels, items); standOn(levels, items); hosted();
   const flat = doc.site.ground || 0, land = landOf(doc), groundAt = (p) => land?.heightAt(p) ?? flat;
   /** How high the earth stands before a face of a wall at a point of it, over z. In a courtyard or a light well, which is a space of its own there, there is none. */
-  const earth = (w, q, s, z) => { const p = along(q.p, q.n, s * (w.t / 2 + 60)); return w.lv.rooms.some((r) => r.open === 'sky' && inside(p, r.poly) && !r.holes.some((h) => inside(p, h))) ? 0 : Math.max(0, groundAt(p) - z); };
+  const earth = (w, q, s, z) => { const p = along(q.p, q.n, s * (w.t / 2 + 60)); return w.lv.rooms.some((r) => outdoors(r) && hold(r, p)) ? 0 : Math.max(0, groundAt(p) - z); };
   for (const l of levels) { // what of an opening is under the ground takes no light and leads nowhere. clear: how high the rest of it is
     const gone = [], part = []; for (const w of l.walls) for (const o of w.openings) { if (!o.lit.length) continue; for (const k of o.lit) k.clear = [k.s0, (k.s0 + k.s1) / 2, k.s1].reduce((t, s) => t + Math.max(0, o.h - earth(w, w.path.at(o.at + s), k.out, o.z0)), 0) / 3; const most = Math.max(...o.lit.map((k) => k.clear)); if (most < 1) { o.outside = false; gone.push(o.id); } else if (o.h - most > 50 && (o.type === 'window' || o.kind === 'sliding')) part.push(o.id); }
     const names = (ids) => (ids.length > 6 ? [...ids.slice(0, 6), `${ids.length - 6} more`] : ids).join(', ').replace(/, ([^,]*)$/, ' and $1'), is = (ids) => (ids.length > 1 ? 'are' : 'is');

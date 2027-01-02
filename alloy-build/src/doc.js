@@ -308,7 +308,7 @@ function wallRun(d, w) {
   return run;
 }
 /** The open sides that go along when these parts are moved, turned or copied: those that only meet walls that do. */
-function ridingAlong(d, list) {
+export function ridingAlong(d, list) {
   const E = d.elements.filter((e) => isOpen(e) && !list.includes(e)); if (!E.length) return []; const on = new Set(list), sc = scopeOf(d), meets = (e, x) => x !== e && x.level === e.level && ['a', 'b'].some((k) => wallPath(d, x, sc).near(e[k]).d < wallT(d, x, sc) / 2 + 2 || [x.a, x.b].some((p) => wallPath(d, e, sc).near(p).d < 2));
   const out = []; for (const e of E) { if (out.includes(e)) continue; const run = [e]; for (let i = 0; i < run.length; i++) for (const x of E) if (!run.includes(x) && (meets(run[i], x) || meets(x, run[i]))) run.push(x); const W = d.elements.filter((x) => isWall(x) && run.some((r) => meets(r, x))); if (W.length && W.every((w) => on.has(w))) out.push(...run); } return out;
 }
@@ -453,7 +453,7 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
     if (!/^[\w-]{1,40}$/.test(e.id)) fail('An id is letters, digits, - and _'); retire(d, e.id);
     if (spec.name) e.name = String(spec.name).slice(0, 80);
     if (spec.group) e.group = String(spec.group).slice(0, 60);
-    if (e.type === 'dormer') { const r = need(e.roof); if (r.type !== 'roof') fail('A dormer needs a roof'); touch(r); e.roof = r.id; } if (e.around) { const t = need(e.around); if (t.type !== 'stair') fail('around takes the id of a stair'); e.around = t.id; const up = nextLevel(d, t.level); if (up) e.level = up.id; } if (e.type === 'repeat') repeatable(d, e, need);
+    if (e.type === 'dormer') { const r = need(e.roof); if (r.type !== 'roof') fail('A dormer needs a roof'); touch(r); e.roof = r.id; } if (e.around) { const t = need(e.around); if (t.type !== 'stair') fail('around takes the id of a stair'); e.around = t.id; const up = nextLevel(d, t.level); if (up) e.level = up.id; } if (e.type === 'repeat') { repeatable(d, e, need); e.ids = [...new Set([...e.ids, ...ridingAlong(d, e.ids.map(need)).map((x) => x.id)])]; }
     if (TYPES[e.type].host) { const w = d.elements.find((x) => x.type === 'wall' && (x.id === e.wall || x.name === e.wall)); if (w) { touch(w); e.wall = w.id; } checkHosted(d, e); }
     d.elements.push(e); ids.push(e.id); return e;
   };
@@ -576,7 +576,7 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
       case 'name_room': {
         const l = level(op.level ?? sortedLevels(d)[0].id), at = P(op.at, 'at'), name = String(op.name || '').trim().slice(0, 60); if (!name) fail('A room needs a name');
         if (!(op.sure && actor === 'user') && !wallsRound(d, l.id, at)) fail(`There is no room at ${at.map(Math.round).join(', ')} on ${l.name}. A room is a space with walls all round it`); // sure: the point comes from a room that was found
-        const old = op.instead ? d.rooms.find((r) => r.level === l.id && dist(r.at, op.instead) < 1) : inRoom(l.id, at); if (old) d.rooms = d.rooms.filter((r) => r !== old); // the same room under another name
+        const old = op.instead ? d.rooms.find((r) => r.level === l.id && (r.id === op.instead || dist(r.at, op.instead) < 1)) : inRoom(l.id, at); if (old) d.rooms = d.rooms.filter((r) => r !== old); // the same room under another name
         const use = op.use ?? useAs(old, name); if (!USES.includes(use)) fail(`A room's use is one of ${USES.join(', ')}`);
         d.rooms.push({ id: old?.id || nextRoom(d), level: l.id, at, name, use }); say(`Named a room ${name}`); break;
       }

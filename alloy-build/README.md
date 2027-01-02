@@ -31,7 +31,8 @@ npm run serve      # then open http://localhost:8766
 | Move a wall, a door, a stair | Drag it. It catches on corners, middles and what it lines up with; Ctrl lets go of that |
 | Join, cut or part rooms that overlap | Draw one over the other and choose. The mark on the plan opens the choices again |
 | Cut a wall in two, or open a gap | Point at the wall and use the small row, or `S` and `Shift+S` |
-| Make a car port, a porch or an open passage | Delete the wall, or break a gap in it. The room keeps its floor, roof and area, and the page asks: **Keep the floor and roof** or **Take them away**. Until you say, a note names it, and so do the lists and the CSV. Later the room's card has **Take them away** too |
+| Make a car port, a porch or an open passage | Delete the wall, or break a gap in it. The room keeps its floor, roof and area, and the page asks: **Keep the floor and roof** or **Take them away**. Until you say, a note names it, and it counts as indoors. Once kept it is covered outdoor space: windows and doors behind it look outside, and it is not in the floor area. Later the room's card has **Take them away** too |
+| Open one room to the next | Break a gap in the wall between, or delete it. The page says which rooms are one now; the larger gives the name and the use. **Keep two rooms** leaves an open side between them, so each keeps its name, area and checks |
 | Find a tool | **More**, or `/`, and type a few letters. `?` lists every shortcut; on a screen without keys Settings has **Gestures** instead |
 | Undo by touch | Tap with two fingers; three to do it again |
 | Go on with one tool | Tap it twice. Otherwise it goes back to Select after one use |
@@ -49,7 +50,7 @@ npm run serve      # then open http://localhost:8766
 | Place a section | **Drawings**, **Section A** or **B**, **Cut at**: the distance from the plan's zero point. Blank is where it shows most |
 | See the night | **Sky**, then Next full moon or Next dark night. Set the haze and the city light of the place lower down |
 | Set up the site | File, **Site and plot**: draw the plot or type `12x18`, set its setbacks and limits, open a survey (lines of east, north, height; it is shown as it was read, and where it will lie, before it counts; **Move it** shifts it afterwards). Draw a volume next door, right-click it and choose **Make it a neighbour** |
-| Bring two branches together | History, **Bring in**. Walls that met still meet, doors and windows stay where they stand in the building, and a room that opened is named |
+| Bring two branches together | History, **Bring in**. Walls that met still meet, also where the other side cut one of them, doors and windows stay where they stand in the building, and a room that opened or a wall that came out longer or shorter is named |
 | Get drawings out | Export: PDF set (each sheet at the largest usual scale that fits; sections stay together with the list of rooms down to 1:100), IFC4, DXF, SVG, CSV, OBJ with its materials, STL. Parts that cannot be built are named first, and in the file |
 
 A named size (Settings, Parameters: `bay = 3600` in mm, or `bay = 3.6m`) works in any size box, and while drawing once the first point is there, also in a formula. A bare number in a formula is in the building's unit where it is a length: in metres `bay-0.5` is half a metre less, and `bay*2` is twice. The box shows what it comes to. A door or window takes `0.9x2.4`, width and height, for that one opening; `0.45*2` is a sum. A parameter under 10 counts as a plain number. In the file, formulas are in mm.
@@ -66,7 +67,7 @@ Build installs from the browser on a phone, a tablet or a computer, and then ope
 | `src/doc.js` | The building document and every typed step that can change it: checks, locks, undo safety |
 | `src/resolve.js`, `src/parts.js`, `src/solids.js` | Wall joints, rooms, floors, roofs and stairs, then solids from `packages/kernel` |
 | `src/land.js` | The plot, the ground and the neighbours, from the shared format in [packages/site](../packages/site/README.md) |
-| `src/opened.js` | Rooms that a step opens: an open side takes the place of the wall until the person has answered |
+| `src/opened.js` | Rooms that a step opens or makes one: an open side takes the place of the wall until the person has answered, and where two rooms are to stay two |
 | `src/path.js` | Straight and curved wall lines |
 | `src/names.js` | Which room a name belongs to when walls move |
 | `src/typed.js`, `src/size.js` | Typed sizes in one plain spelling, the most each field takes, and formulas |
