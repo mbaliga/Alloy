@@ -14,11 +14,11 @@ import { toScreen, toWorld, pan, zoomAt, zoomTo, fit, visible, rulerTicks, gridL
 import { find, walk, indexOf, boxOf, boxesOf, isEmpty, hitTest, marquee, scopeList, frameAt, settleInto } from '../scene.js';
 import { smartSnap, measure, resizeTo, snapPoint, HANDLES, handlePoint, shift, alignMoves, distributeMoves } from '../geom.js';
 import { PRESETS, PRESET } from '../presets.js';
-import { DEFAULT_STYLE, PT, LINE_HEIGHT, cssFont, segments, smoothStroke, textBox, KINDS, LINES, lineKind, snapPointsOf } from '../shapes.js';
+import { DEFAULT_STYLE, DEFAULT_FILL, PT, LINE_HEIGHT, cssFont, segments, smoothStroke, textBox, KINDS, LINES, lineKind, snapPointsOf } from '../shapes.js';
 import { makeActions, keyOf, keyWords } from './actions.js';
 import { renderLayers } from './layers.js';
 import { icon, el } from './icon.js';
-import { freeArea, lane, moveInto, beside, aside } from './places.js';
+import { freeArea, lane, moveInto, meet as meetBox, beside, aside } from './places.js';
 import { readColour, readable, contrast, LOST as HARD } from '../colours.js';
 import { createWork, hasWork, shelfLabel } from './keeping.js';
 import { copyLayers, readClip, pasteShift, CLIP_TYPE } from '../clipboard.js';
@@ -37,8 +37,10 @@ import { toPDFPages } from '../pdf.js';
 import { readAny, readFile, placeAt, inputsBox, kindOfBytes, exportSet, withDimensions, fileName, partName, pngSize, MAX_FILE } from '../files.js';
 import { fitWords } from '../words.js';
 import { readText } from '../decode.js';
-import { pageGeometry, geometryOf, kindOfRef, nodeOfRef, dimLayout, raysOf, freedomOf, constraintWords, DIM_TYPES } from '../constraints.js';
+import { pageGeometry, geometryOf, kindOfRef, nodeOfRef, isRound, dimLayout, raysOf, freedomOf, constraintWords, DIM_TYPES } from '../constraints.js';
 import { dimensionText } from '../dims.js';
+import { nearestOn, runsOf } from '../edit.js';
+import { edgesOf } from '../curves.js';
 import { PROVIDERS, callModel, noModel, explainModelError, testModel } from '../../../packages/core/src/models.js';
 import { askModel, applyPlan } from '../ai.js';
 import { toForgeSketch } from '../forge-sketch.js';
@@ -118,12 +120,14 @@ function question({ title, text, buttons, input = null, done = null }) {
 }
 
 // ───────── changes: one way in, through the ops
+const ADDS = new Set(['add_shape', 'add_frame', 'import_nodes', 'paste_nodes']);
 /** `help(e)`: for a refusal, a way on as [words, what to do], or null. */
 function change(ops, { merge = null, quiet = false, help = null } = {}) {
   if (S.loading) { note('One moment: your drawing is still opening.'); return null; }
   try {
     const r = act(S.doc, ops, 'person');
     H.record(S.doc, r.log.join('. '), { merge, size: costOf(S.doc, r.doc) }); S.doc = r.doc; noPreview(); tidy(); work.changed();
+    if (S.what === 'sel' && r.steps.some((q) => ADDS.has(q.op.op))) S.what = 'page'; // the choice was about what was picked then
     if (!quiet) note(r.log.join('. ') + '.', true); else if (r.said.length) note(r.said.join('. ') + '.', true); else if ($('#note').classList.contains('bad')) hideNote();
     paintChrome(); draw(); return r;
   } catch (e) { noPreview(); const way = help && help(e); fault(e, way ? { act: way } : {}); draw(); return null; }
@@ -465,7 +469,7 @@ function ctx() {
     zoomFit, zoom100: () => { S.cam = zoomTo(S.cam, S.view); viewChanged(); },
     edit: () => startEdit(ids()[0]), pickSeveral: () => pickSeveral(), toPath: () => toPath(),
     anchor: () => (S.edit && S.anchor !== null && S.anchor !== undefined ? S.anchor : null),
-    join: () => one(change([{ op: 'join_paths', page: S.page, ids: ids() }])),
+    join: joinRuns, apart: () => takeApart(ids()[0]),
     combine: (how) => one(change([{ op: 'combine', page: S.page, ids: ids(), how }])),
     inFrame: () => S.sel.size === 1 && at(ids()[0])?.parent?.type === 'frame',
     align: (how) => { const nodes = selNodes(), bs = nodes.map(boxOf), ref = nodes.length > 1 ? selBox() : boxOf(at(nodes[0].id).parent); moveEach(nodes, alignMoves(bs, how, ref)); },
@@ -486,6 +490,12 @@ function runAction(id) { const a = ACTIONS.find((x) => x.id === id), c = ctx(); 
 /** Every tap adds a layer or takes it away, until Done. */
 function pickSeveral(on = !S.several) { if (on && S.tool !== 'select') setTool('select'); if (on) { S.edit = null; S.anchor = null; closeBoxCard(); } S.several = on; paintChrome(); draw(); }
 function toggleOne(id) { if (S.sel.has(id)) S.sel.delete(id); else S.sel.add(id); paintChrome(); draw(); blip(S.sel.has(id) ? 760 : 560); }
+/** The open lines among what is picked, each run that meets end to end as one outline. What is closed already, and lines that meet no other, stay as they are. */
+function joinRuns() {
+  const open = selNodes().filter((n) => n.type === 'path' && !n.closed), { runs, alone } = runsOf(open.map((n) => n.anchors)), r = change((runs.length ? runs : [open.map((_, i) => i)]).map((run) => ({ op: 'join_paths', page: S.page, ids: run.map((i) => open[i].id) })), { quiet: runs.length > 1 }); if (!r) return;
+  S.sel = new Set(r.steps.map((q) => q.op.id)); paintChrome(); draw(); const left = alone.length ? ` ${alone.length === 1 ? '1 line meets' : `${alone.length} lines meet`} no other, so ${alone.length === 1 ? 'it stays' : 'they stay'} as ${alone.length === 1 ? 'it is' : 'they are'}.` : '';
+  if (runs.length > 1 || left) note(`${runs.length === 1 ? `${r.log[0]}.` : `${runs.reduce((n, q) => n + q.length, 0)} lines joined into ${runs.length} outlines.`}${left}`, { undo: true });
+}
 /** Rectangles and ellipses as paths, whose points can be moved. */
 function toPath(ids = selNodes().filter((n) => n.type === 'rect' || n.type === 'ellipse').map((n) => n.id)) { const r = change([{ op: 'to_path', page: S.page, ids }], { quiet: true }); if (!r) return; if (ids.length === 1) startEdit(ids[0]); else note(r.log[0] + '.', true); }
 let rowIs = ''; // the choices the row has now: with the same ones it stays as it is, and so does the keyboard's place in it
@@ -694,6 +704,8 @@ function dimOf(n, k) {
 }
 /** A way on when a layer's dimension keeps it from changing. */
 const dimHelp = (n) => () => { const c = (real().constraints || []).find((q) => q.driving !== false && DIM_TYPES.includes(q.type) && q.refs.some((r) => nodeOfRef(r) === n.id)); return c ? ['Change the dimension', () => openDim(c.id)] : null; };
+/** A hole that is part of a shape takes a size once it is a layer of its own. */
+const holeHelp = (c) => () => { const n = at(nodeOfRef(c.refs.find(isRound) || ''))?.node; return n && n.rings ? ['Take apart', () => takeApart(n.id)] : null; };
 /** A size typed for one layer: through its dimension when it has one. */
 function setSize(n, k, mm, ops) {
   const c = dimOf(n, k); if (!c) return change(ops, { quiet: true, help: dimHelp(n) });
@@ -705,7 +717,7 @@ function lineField() {
   const n = selNodes()[0]; if (!n || !isLine(n)) return; const now = lineNow(n), L = lengthIn('#bx-len', now.len), turned = touched($('#bx-ang')), A = turned ? parseNumber($('#bx-ang').value) : now.deg;
   if (L.error || !(L.mm > 0)) return refuse('#bx-len', L.error || 'A length has to be above zero.'); if (!Number.isFinite(A)) return refuse('#bx-ang', 'Type the angle in degrees, such as 30 or -45.');
   const [a, z] = n.anchors, t = (A * Math.PI) / 180, k = L.mm / now.len, end = turned ? { x: a.x + L.mm * Math.cos(t), y: a.y - L.mm * Math.sin(t) } : { x: a.x + (z.x - a.x) * k, y: a.y + (z.y - a.y) * k }, ops = [{ op: 'set_path', page: S.page, id: n.id, anchors: [{ x: a.x, y: a.y }, end], closed: false }];
-  const r = turned ? change(ops, { quiet: true, help: dimHelp(n) }) : setSize(n, 'len', L.mm, ops); paintBox(true); return !!r;
+  const r = keepInView([n.id], () => (turned ? change(ops, { quiet: true, help: dimHelp(n) }) : setSize(n, 'len', L.mm, ops))); paintBox(true); return !!r;
 }
 /** Make an offset copy at the distance typed (out if positive, in if negative); the distance is remembered for next time. */
 function runOffset() {
@@ -725,7 +737,7 @@ function runFillet() {
 function restyle(ops) { const r = change(ops.map((o) => ({ page: S.page, ids: [...S.sel], ...o })), { quiet: true }); paintBox(true); if (!r) return false; const st = boxStyle(); if (st.all.length === 1) learnStyle(st.all[0]); blip(880); return true; }
 /** Take the fill or the stroke off, or put it on. What loses its fill gets a line when it has none; a line alone is not taken off, as nothing would be left to see. */
 function toggleStyle(k) {
-  const st = boxStyle(), n = (k === 'fill' ? st.all : st.inked)[0]; if (!n) return; const like = (q, what) => styleFor(q.type === 'frame' ? 'rect' : q.type)[what] || DEFAULT_STYLE[what === 'fill' ? 'rect' : 'path'][what];
+  const st = boxStyle(), n = (k === 'fill' ? st.all : st.inked)[0]; if (!n) return; const like = (q, what) => styleFor(q.type === 'frame' ? 'rect' : q.type)[what] || (what === 'fill' ? DEFAULT_FILL : DEFAULT_STYLE.path.stroke);
   if (!st[k + 's'].length) return restyle([{ op: 'set_style', [k]: like(n, k) }]); const only = st[k + 's'].filter((q) => q.type !== 'frame' && q.type !== 'text' && (k === 'fill' ? !q.stroke : !q.fill || (q.type === 'path' && !q.closed)));
   if (k === 'stroke' && only.length) { note('Its line is all there is to see. Add a fill first, or hide the layer.'); return; }
   return restyle([...(only.length ? [{ op: 'set_style', ids: only.map((q) => q.id), stroke: like(only[0], 'stroke') }] : []), { op: 'set_style', [k]: null }]);
@@ -742,11 +754,17 @@ function styleField(which) {
   const bold = texts.every((n) => n.weight === 700), set = which === 'tsize' ? { size: sz.mm } : which === 'bold' ? { weight: bold ? 400 : 700 } : { [which]: v('#bx-' + which) };
   return restyle(texts.map((n) => { const t = { ...n, ...set }, b = textBox(n.text, t.size, measureMm(t)); return { op: 'set_text', id: n.id, ids: undefined, ...set, w: b.w, h: b.h }; }));
 }
+/** Do what changes the size or the place of layers, and bring them back into sight if that took them out of it or made them larger than the view. */
+function keepInView(ids, run) {
+  const on = () => { const b = boxesOf(ids.map(at).filter(Boolean).map((f) => f.node)); if (isEmpty(b)) return null; const q = sbox(b), c = cv.getBoundingClientRect(); return { left: q.x0 + c.left, top: q.y0 + c.top, right: q.x1 + c.left, bottom: q.y1 + c.top }; }, b0 = on(), was = b0 && moveInto(b0, freeNow(), 0), r = run(), now = r && on();
+  if (now && ((was && ((!was.dx && !was.dy) || !moveInto(now, freeNow(), 0))) || !meetBox(now, freeNow()))) bringToView(ids); return r;
+}
 function boxField(k) {
   const ns = selNodes(), n = ns[0], q = '#bx-' + k; if (!n || !touched($(q))) return; const r = parseLength($(q).value, unit()), b = ns.length === 1 ? boxOf(n) : selBox();
   if (r.error || ((k === 'w' || k === 'h') && !(r.mm > 0))) return refuse(q, r.error || 'A size has to be above zero.');
-  const v = { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 }; v[k] = r.mm; const moved = { dx: v.x - b.x0, dy: v.y - b.y0 }, to = { x0: v.x, y0: v.y, x1: v.x + v.w, y1: v.y + v.h }, ids = topIds();
-  const ops = moved.dx || moved.dy ? [{ op: 'move_nodes', page: S.page, ids, ...moved }, ...settle(ids, moved)] : boxOps(b, to), res = ns.length === 1 && (k === 'w' || k === 'h') ? setSize(n, k, r.mm, ops) : change(ops, { quiet: true, help: dimHelp(n) });
+  const v = { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 }; if (ns.length === 1 && n.type === 'ellipse') { if (k === 'w') v.x += (v.w - r.mm) / 2; if (k === 'h') v.y += (v.h - r.mm) / 2; } // a circle is placed by its centre
+  v[k] = r.mm; const sized = k === 'w' || k === 'h', moved = sized ? { dx: 0, dy: 0 } : { dx: v.x - b.x0, dy: v.y - b.y0 }, to = { x0: v.x, y0: v.y, x1: v.x + v.w, y1: v.y + v.h }, ids = topIds();
+  const ops = moved.dx || moved.dy ? [{ op: 'move_nodes', page: S.page, ids, ...moved }, ...settle(ids, moved)] : boxOps(b, to), res = keepInView(ids, () => (ns.length === 1 && sized ? setSize(n, k, r.mm, ops) : change(ops, { quiet: true, help: dimHelp(n) })));
   paintBox(true); if (res) blip(880); return !!res;
 }
 function gridFields() {
@@ -832,7 +850,7 @@ for (const [el, axis] of [[rx, 'y'], [ry, 'x']]) { // the top ruler gives a hori
   el.addEventListener('pointercancel', () => { if (S.drag && S.drag.from === el) { S.drag = null; draw(); } });
 }
 
-cv.addEventListener('contextmenu', (e) => { e.preventDefault(); if (S.loading) return; if ([...pts.values()].some((q) => q.type === 'touch')) spent = Infinity; dropDrag(); const n = hitTest(page(), toWorld(S.cam, canvasPt(e)), { scope: S.scope, tol: tolMm(e), labels, box: boxAt }); if (n && !S.sel.has(n.id)) S.sel = new Set([n.id]); else if (!n) S.sel.clear(); paintChrome(); draw(); cursorMenu([e.clientX, e.clientY]); });
+cv.addEventListener('contextmenu', (e) => { e.preventDefault(); if (S.loading) return; if ([...pts.values()].some((q) => q.type === 'touch')) spent = Infinity; dropDrag(); const n = hitTest(page(), toWorld(S.cam, canvasPt(e)), { scope: S.scope, tol: tolMm(e), labels, box: boxAt, within: true }); if (n && !S.sel.has(n.id)) S.sel = new Set([n.id]); else if (!n) S.sel.clear(); paintChrome(); draw(); cursorMenu([e.clientX, e.clientY]); });
 cv.addEventListener('pointerdown', (e) => {
   e.preventDefault(); const fe = document.activeElement; if (fe && fe !== document.body && fe.blur) fe.blur(); // a tap on the canvas finishes typing anywhere, and no mouse events follow a touch
   if (S.loading) return; const touch = e.pointerType === 'touch', p = canvasPt(e), now = performance.now();
@@ -848,10 +866,10 @@ cv.addEventListener('pointerdown', (e) => {
   if (touch && S.penSeen && S.tool !== 'select') { slide(null); return; } // the pen draws, the fingers move the page
   /** With a finger, what a tap does waits until it lifts, and a drag moves the page; with a mouse or a pen it is done at once. */
   const tap = (run) => { if (touch) slide(run); else { run(); start({ kind: 'none' }); } };
-  if (touch && S.tool === 'select') press = setTimeout(() => { if (S.drag && !S.drag.moved) { spent = Infinity; dropDrag(); const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e), labels, box: boxAt }); if (n && !S.sel.has(n.id)) S.sel = new Set([n.id]); paintChrome(); draw(); cursorMenu([e.clientX, e.clientY]); } }, 550); // press and hold: the menu at the finger
+  if (touch && S.tool === 'select') press = setTimeout(() => { if (S.drag && !S.drag.moved) { spent = Infinity; dropDrag(); const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e), labels, box: boxAt, within: true }); if (n && !S.sel.has(n.id)) S.sel = new Set([n.id]); paintChrome(); draw(); cursorMenu([e.clientX, e.clientY]); } }, 550); // press and hold: the menu at the finger
   if (S.edit) {
     const got = editDown(p, w, tol, tolMm(e)); if (got) { start(got); paintRow(); draw(); return; }
-    const leave = () => { S.edit = null; S.anchor = null; paintChrome(); }; if (touch) { slide(() => { leave(); const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e) / 2, labels, box: boxAt }); S.sel = new Set(n ? [n.id] : []); paintChrome(); }); return; } leave();
+    const leave = () => { S.edit = null; S.anchor = null; paintChrome(); }; if (touch) { slide(() => { leave(); const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e) / 2, labels, box: boxAt, within: true }); S.sel = new Set(n ? [n.id] : []); paintChrome(); }); return; } leave();
   }
   snapCache = null;
   if (['frame', 'rect', 'ellipse'].includes(S.tool)) { start({ kind: 'draw', shape: S.tool, start: snapPt(w, e), box: null }); return; }
@@ -870,15 +888,16 @@ cv.addEventListener('pointerdown', (e) => {
   }
   const g = guideAt(S.cam, page().guides.filter((q) => !q.frame || (at(q.frame) && !at(q.frame).hidden)), p, touch ? 10 : 4);
   if (g && !e.shiftKey) { start(g.locked ? { kind: 'gpick', id: g.id } : { kind: 'gmove', id: g.id, axis: g.axis, start: g.pos, pos: g.pos }); return; }
-  const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e) / 2, labels, box: boxAt });
+  // inside an outline without a fill a tap picks it, and a drag moves it once it is picked; until then a drag is for what lies behind it, or draws round what is in it
+  const look = { scope: S.scope, tol: tolMm(e) / 2, labels, box: boxAt }, hit = hitTest(page(), w, look), round = hitTest(page(), w, { ...look, within: true }), n = round && (e.shiftKey || S.sel.has(round.id)) ? round : hit;
   if (n) {
     if (e.shiftKey) { if (S.sel.has(n.id)) S.sel.delete(n.id); else S.sel.add(n.id); paintChrome(); draw(); start({ kind: 'none' }); return; }
-    if (S.several && !S.sel.has(n.id)) { tap(() => toggleOne(n.id)); return; }
+    if (S.several && !S.sel.has(round.id)) { tap(() => toggleOne(round.id)); return; }
     if (!S.sel.has(n.id)) { S.sel = new Set([n.id]); paintChrome(); }
-    start({ kind: 'move', w0: w, start: selBox(), node: n.id }); draw(); return;
+    start({ kind: 'move', w0: w, start: selBox(), node: round.id }); draw(); return;
   }
-  if (touch) { slide(() => { if (S.several) return; S.sel.clear(); closeBoxCard(); paintChrome(); }); return; } // on a phone an empty drag pans; a tap clears
-  start({ kind: 'marquee', w0: w, box: { x0: w[0], y0: w[1], x1: w[0], y1: w[1] }, add: e.shiftKey || S.several ? new Set(S.sel) : new Set() });
+  if (touch) { slide(() => { if (S.several) { if (round) toggleOne(round.id); return; } if (round) { tapNode(round.id, p, e); return; } S.sel.clear(); closeBoxCard(); paintChrome(); }); return; } // on a phone an empty drag pans; a tap clears
+  start({ kind: 'marquee', node: round && round.id, w0: w, box: { x0: w[0], y0: w[1], x1: w[0], y1: w[1] }, add: e.shiftKey || S.several ? new Set(S.sel) : new Set() });
 });
 const pinchBase = () => { const [a, b] = [...pts.values()].map((q) => q.at); return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], cam: S.cam }; };
 /** What a dragged selection is measured against, worked out once when the drag begins. */
@@ -891,7 +910,7 @@ cv.addEventListener('pointermove', (e) => {
   if (pinch) { if (pts.size < 2) return; const { d, m } = pinchBase(); if (Math.abs(d - pinch.d) > 8 || Math.hypot(m[0] - pinch.m[0], m[1] - pinch.m[1]) > 8) pinch.moved = true; if (!pinch.moved) return; const c = zoomAt(pinch.cam, d / Math.max(pinch.d, 1), pinch.m); S.cam = pan(c, m[0] - pinch.m[0], m[1] - pinch.m[1]); viewChanged(); return; }
   const d = S.drag;
   if (!d) { // hover
-    if (rec) return; const w = toWorld(S.cam, p), g = guideAt(S.cam, page().guides, p), n = g || S.tool !== 'select' ? null : hitTest(page(), w, { scope: S.scope, labels, box: boxAt });
+    if (rec) return; const w = toWorld(S.cam, p), g = guideAt(S.cam, page().guides, p), n = g || S.tool !== 'select' ? null : hitTest(page(), w, { scope: S.scope, labels, box: boxAt, within: true });
     S.hover = g ? g.id : null; S.hoverNode = n ? n.id : null; S.measuring = e.altKey; S.dimHover = S.tool === 'dim' ? pickTarget(w, touchTol(e) / S.cam.z) : null;
     let cur = S.space ? 'grab' : S.tool !== 'select' ? toolCursor() : g ? (g.locked ? 'not-allowed' : g.axis === 'x' ? 'col-resize' : 'row-resize') : '';
     if (!cur && S.sel.size && !selNodes().some((q) => canvasLocked(q.id))) { const b = sbox(selBox()); for (const hd of liveHandles(b)) { const [hx, hy] = handlePoint(b, hd); if (Math.abs(hx - p[0]) <= 6 && Math.abs(hy - p[1]) <= 6) cur = { n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize' }[hd]; } }
@@ -978,7 +997,12 @@ function editDown(p, w, tol, near) {
 }
 /** The sides picked of the path being edited, one or two, for a size or to hold them level, upright, square or alike. */
 const sidesNow = () => { const n = S.edit && at(S.edit)?.node; if (!n || n.type !== 'path' || !S.sides) return []; const all = geometryOf(n).lines; return S.sides.filter((r) => r in all); };
-function tapSide(ref) { const was = sidesNow(); S.anchor = null; S.sides = !ref ? [] : was.includes(ref) ? was.filter((r) => r !== ref) : [...was, ref].slice(-2); blip(760); paintChrome(); draw(); }
+function tapSide(ref, w, tol) { const was = sidesNow(); if (!ref && holeAt(w, tol, S.edit)) tellHole(S.edit); S.anchor = null; S.sides = !ref ? [] : was.includes(ref) ? was.filter((r) => r !== ref) : [...was, ref].slice(-2); blip(760); paintChrome(); draw(); }
+/** The shape one of whose holes has its edge here: its holes are not layers of their own. */
+function holeAt(w, tol, id = null) { const n = hitTest(page(), w, { scope: S.scope, tol, box: boxAt }); if (!n || n.type !== 'path' || !n.rings || (id && n.id !== id)) return null; const far = (a) => nearestOn(edgesOf(a, true), w).d, d = Math.min(...n.rings.map(far)); return d <= tol && d < far(n.anchors) ? n : null; }
+function tellHole(id) { note(`This hole is part of ${at(id).node.name}. Take the shape apart to measure, size or move it.`, { act: ['Take apart', () => takeApart(id)] }); }
+/** The outside of a shape and each of its holes as layers of their own, all picked. */
+function takeApart(id) { const r = change([{ op: 'take_apart', page: S.page, id }]); if (!r) return; S.edit = null; S.anchor = null; S.sel = new Set([id, ...r.steps[0].op.parts.map((q) => q.id).filter(Boolean)]); paintChrome(); draw(); blip(900); }
 /** The edited path's points with the dragged point (its handles go with it) or handle (the other handle mirrors it, unless Alt) moved to `w`. */
 function editAnchors(d, w, e) {
   const n = find(real(), S.edit).node, list = n.anchors.map((a) => ({ ...a })), a = list[d.i];
@@ -1033,10 +1057,10 @@ function endPointer(e) {
   else if (d.kind === 'move') {
     if (d.moved && (d.dx || d.dy)) { const into = settle(d.ids, { dx: d.dx, dy: d.dy, pt: d.pt }); if (change([{ op: 'move_nodes', page: S.page, ids: d.ids, dx: d.dx, dy: d.dy }, ...into], { quiet: true })) { blip(into.length ? 980 : 820); if (into.length && S.scope) { S.scope = into[0].parent; paintChrome(); } } }
     else if (!d.moved) { if (S.several) toggleOne(d.node); else tapNode(d.node, d.at, e); }
-  } else if (d.kind === 'resize') { if (d.moved && d.box) { if (change(boxOps(d.start, d.box), { quiet: true, help: dimHelp(selNodes()[0]) })) blip(820); } else if (S.several && !d.moved) { const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e) / 2, labels, box: boxAt }); if (n) toggleOne(n.id); } else if (!d.moved && S.sel.size === 1) tapNode([...S.sel][0], d.at, e); } // a handle that was not dragged: a tap on the layer
+  } else if (d.kind === 'resize') { if (d.moved && d.box) { if (change(boxOps(d.start, d.box), { quiet: true, help: dimHelp(selNodes()[0]) })) blip(820); } else if (S.several && !d.moved) { const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e) / 2, labels, box: boxAt, within: true }); if (n) toggleOne(n.id); } else if (!d.moved && S.sel.size === 1) tapNode([...S.sel][0], d.at, e); } // a handle that was not dragged: a tap on the layer
   else if (d.kind === 'sizelabel') { if (!d.moved) openBox('w'); }
   else if (d.kind === 'dimlabel') { if (d.moved && d.to) change([{ op: 'set_constraint', page: S.page, id: d.id, ...d.to }], { quiet: true }); else { const r = cv.getBoundingClientRect(); openDim(d.id, [d.at[0] + r.left, d.at[1] + r.top]); } }
-  else if (d.kind === 'marquee') { if (!d.moved && !e.shiftKey && !S.several) { if (!S.sel.size && S.scope) S.scope = null; S.sel.clear(); closeBoxCard(); } paintChrome(); }
+  else if (d.kind === 'marquee') { if (!d.moved && d.node) { if (S.several) toggleOne(d.node); else tapNode(d.node, d.at, e); } else if (!d.moved && !e.shiftKey && !S.several) { if (!S.sel.size && S.scope) S.scope = null; S.sel.clear(); closeBoxCard(); } paintChrome(); }
   else if (d.kind === 'pan') { if (!d.moved && d.tap) d.tap(); }
   else if (d.kind === 'draw') {
     let b = d.box; const px = 1 / S.cam.z, tapped = !d.moved || !b || (b.x1 - b.x0 < 4 * px && b.y1 - b.y0 < 4 * px), ls = lastSize(); // a drag as long as this is a shape, however thin
@@ -1048,13 +1072,13 @@ function endPointer(e) {
   else if (d.kind === 'pencil') {
     if (d.pts.length > 2) { const a = d.pts[0], z = d.pts.at(-1), shut = d.pts.length > 8 && Math.hypot(a[0] - z[0], a[1] - z[1]) * S.cam.z < 10; addPath(smoothStroke(shut ? d.pts.slice(0, -1) : d.pts, 1.2 / S.cam.z, { closed: shut }), shut, a); }
   } else if (d.kind === 'anchor' || d.kind === 'handle') { if (d.moved) { change([{ op: 'set_path', page: S.page, id: S.edit, anchors: editAnchors(d, w, e), closed: find(page(), S.edit).node.closed }], { quiet: true }); blip(820); } }
-  else if (d.kind === 'side') { if (!d.moved) tapSide(d.ref); }
+  else if (d.kind === 'side') { if (!d.moved) tapSide(d.ref, w, tolMm(e)); }
   else if (d.kind === 'textplace') { if (!d.moved) openText(null, d.w0); }
   draw(); paintRow();
 }
 function tapNode(id, where, e) { // a second tap on the same thing goes inside it
   const now = performance.now(), n = find(page(), id)?.node;
-  if (lastTap.id === id && now - lastTap.t < 400 && n && (n.children || []).length) { S.scope = id; const w = toWorld(S.cam, where), k = hitTest(page(), w, { scope: id, box: boxAt }); S.sel = new Set(k ? [k.id] : []); lastTap = { t: 0, id: null }; paintChrome(); draw(); blip(900); return; }
+  if (lastTap.id === id && now - lastTap.t < 400 && n && (n.children || []).length) { S.scope = id; const w = toWorld(S.cam, where), k = hitTest(page(), w, { scope: id, tol: tolMm(e) / 2, box: boxAt, within: true }); S.sel = new Set(k ? [k.id] : []); lastTap = { t: 0, id: null }; paintChrome(); draw(); blip(900); return; }
   if (lastTap.id === id && now - lastTap.t < 400 && n && ['path', 'text'].includes(n.type)) { lastTap = { t: 0, id: null }; startEdit(id); return; }
   if (lastTap.id === id && now - lastTap.t < 400 && n && ['rect', 'ellipse'].includes(n.type) && !canvasLocked(id)) { lastTap = { t: 0, id: null }; note(`${n.type === 'rect' ? 'A rectangle' : 'An ellipse'} has sizes, not points.`, { act: ['Turn into a path', () => toPath([id])] }); return; }
   lastTap = { t: now, id }; if (!(e && e.shiftKey)) S.sel = new Set([id]); paintChrome();
@@ -1147,7 +1171,7 @@ for (const id of ['#bx-len', '#bx-ang']) field(id, () => { const ok = lineField(
 $('#xwhat').addEventListener('change', () => { S.what = $('#xwhat').value; paintExports(); });
 field('#dp-val', () => setDimFromField(), { leave: closeDim, always: true }); $('#dp-val').addEventListener('keydown', (e) => e.stopPropagation());
 $('#pe-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') addParam(); if (e.key !== 'Escape') e.stopPropagation(); }); $('#pn-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#pe-new').focus(); if (e.key !== 'Escape') e.stopPropagation(); });
-$('#plist').addEventListener('change', (e) => { const f = e.target.closest('[data-param]'); if (!f) return; const v = f.value.trim(), q = (S.doc.params || []).find((x) => x.name === f.dataset.param); if (!q || v === q.expr) return; const said = readAs(v, exprUnits(S.doc)); if (!change([{ op: 'set_param', name: q.name, expr: v }], { quiet: true })) { f.classList.add('bad'); } else { blip(880); if (said) note(said, { stay: true, undo: true }); } paintParams(); });
+$('#plist').addEventListener('change', (e) => { const f = e.target.closest('[data-param]'); if (!f) return; const v = f.value.trim(), q = (S.doc.params || []).find((x) => x.name === f.dataset.param); if (!q || v === q.expr) return; const said = readAs(v, exprUnits(S.doc)); if (!keepInView(page().nodes.map((n) => n.id), () => change([{ op: 'set_param', name: q.name, expr: v }], { quiet: true }))) { f.classList.add('bad'); } else { blip(880); if (said) note(said, { stay: true, undo: true }); } paintParams(); });
 $('#plist').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-param]')) e.target.blur(); if (e.key !== 'Escape') e.stopPropagation(); });
 $('#askin').addEventListener('input', paintAsk);
 $('#askin').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); askNow(); } if (e.key === 'Escape') { e.preventDefault(); if (asking) asking.abort(); else toggleAsk(false); } e.stopPropagation(); });
@@ -1260,7 +1284,7 @@ function pickTarget(w, tol, only = null, kind = null) {
 /** The Dimension tool: tap one thing, then another (or empty space to finish with one). */
 function dimTap(w, tol, e) {
   const geo = pageGeometry(page()), t = pickTarget(w, tol), A = S.dimPick;
-  if (!A) { if (!t) note('Tap a point, a side or a circle to measure it. Then tap a second one, or empty space to finish.'); else S.dimPick = { ...t, at: w }; draw(); return; }
+  if (!A) { const whole = t ? null : holeAt(w, tol); if (whole) tellHole(whole.id); else if (!t) note('Tap a point, a side or a circle to measure it. Then tap a second one, or empty space to finish.'); else S.dimPick = { ...t, at: w }; draw(); return; }
   const B = t && t.ref !== A.ref ? t : null, P = (r) => geo.points[r], off = 24 / S.cam.z;
   const axisOf = (p, q) => (e.shiftKey ? (Math.abs(q[0] - p[0]) >= Math.abs(q[1] - p[1]) ? 'x' : 'y') : Math.abs(q[1] - p[1]) < 1e-7 ? 'x' : Math.abs(q[0] - p[0]) < 1e-7 ? 'y' : undefined);
   const pp = (r1, r2) => { const ax = axisOf(P(r1), P(r2)); return { type: 'distance', refs: [r1, r2], ...(ax ? { axis: ax } : {}) }; };
@@ -1304,7 +1328,7 @@ function openDim(id, where) {
 function paintDim(all = false) {
   const k = dimSelected(); if (!k) return closeDim(); const dimmed = DIM_TYPES.includes(k.type), locked = k.refs.some((r) => canvasLocked(nodeOfRef(r)));
   $('#dp-t').textContent = constraintWords(page(), k, (v) => fmt(v)).replace(/^./, (x) => x.toUpperCase()) + (locked ? ' · locked' : '');
-  $('#dp-vrow').hidden = !dimmed; $('#dp-ref').hidden = !dimmed; $('#dp-ref').textContent = k.driving === false ? 'Make driving' : 'Reference only';
+  $('#dp-vrow').hidden = !dimmed; $('#dp-ref').hidden = !dimmed || k.refs.some(isRound); $('#dp-ref').textContent = k.driving === false ? 'Make driving' : 'Reference only';
   if (dimmed && (all || document.activeElement !== $('#dp-val'))) { fill($('#dp-val'), k.expr || (k.type === 'angle' ? String(round2(Math.abs(k.value))) : fmt(k.value, false))); $('#dp-val').classList.remove('bad'); }
   $('#dp-val').disabled = $('#dp-del').disabled = $('#dp-ref').disabled = locked; $('#dp-u').hidden = !dimmed || k.type === 'angle' || !(S.doc.params || []).length || exprUnits(S.doc) === unit(); $('#dp-u').textContent = exprLine();
 }
@@ -1313,7 +1337,7 @@ const exprLine = () => `Parameters are in ${UNIT_NAMES[exprUnits(S.doc)].toLower
 function closeDim() { depart('#dpop'); $('#dpop').hidden = true; S.dimSel = null; arrange(); draw(); }
 function setDimFromField() {
   const k = dimSelected(), f = $('#dp-val'); if (!k) return; const v = f.value.trim(); if (!v) return;
-  if (!touched(f)) return; if (!change([{ op: 'set_constraint', page: S.page, id: k.id, expr: v }], { quiet: true })) { f.classList.add('bad'); return; } const said = readAs(v, unit()); blip(880); paintDim(true); f.select(); if (said) note(said, { stay: true, undo: true });
+  if (!touched(f)) return; if (!keepInView(k.refs.map(nodeOfRef), () => change([{ op: 'set_constraint', page: S.page, id: k.id, expr: v }], { quiet: true, help: holeHelp(k) }))) { f.classList.add('bad'); return; } const said = readAs(v, unit()); blip(880); paintDim(true); f.select(); if (said) note(said, { stay: true, undo: true });
 }
 // constraints for the picked layers: what fits, as add_constraint steps (null when nothing fits)
 const lineOf = (n) => { if (n.type !== 'path' || n.anchors.length !== 2) return null; const ks = Object.keys(geometryOf(n).lines); return ks.length === 1 ? ks[0] : null; };
@@ -1331,7 +1355,7 @@ function conOps(type) {
     if (!two || !ns.every((n) => n.type === 'path' && !n.closed)) return null; const ends = (n) => [0, n.anchors.length - 1].map((i) => ({ r: `${n.id}:${i}`, p: n.anchors[i] }));
     let best = null; for (const a of ends(ns[0])) for (const b of ends(ns[1])) { const d = Math.hypot(a.p.x - b.p.x, a.p.y - b.p.y); if (!best || d < best.d) best = { d, refs: [a.r, b.r] }; } return [add({ type: 'coincident', refs: best.refs })];
   }
-  if (type === 'fix') { const refs = ns.flatMap((n) => { const g = geometryOf(n); return [...Object.keys(g.points), ...Object.keys(g.circles)]; }); return refs.length && ns.every((n) => n.type !== 'frame') ? [add({ type: 'fixed', refs })] : null; }
+  if (type === 'fix') { const refs = ns.flatMap((n) => { const g = geometryOf(n); return [...Object.keys(g.points), ...Object.keys(g.circles)].filter((r) => !isRound(r)); }); return refs.length && ns.every((n) => n.type !== 'frame') ? [add({ type: 'fixed', refs })] : null; }
   if (type === 'clear') { const ids = new Set(ns.flatMap((n) => [...walk([n])].map(({ node }) => node.id))), ks = (page().constraints || []).filter((k) => k.refs.some((r) => ids.has(nodeOfRef(r)))).map((k) => k.id); return ks.length ? [{ op: 'remove_constraints', page: P, ids: ks }] : null; }
   if (type === 'dims') {
     if (L.length === 1) { const n = ns[0];
@@ -1468,6 +1492,8 @@ async function openRecent(r) {
   let doc; try { doc = fromFile(text); } catch (e) { question({ title: 'This drawing cannot be opened', text: `${e.message} You can still save it as a file, just as it is.`, buttons: [{ label: 'Cancel', quiet: true }, { label: 'Save it as a file', main: true, run: async () => ((await saveText(text, r.name)) ? undefined : 'It was not saved.') }] }); return; }
   const p = await park(`"${r.name}"`); if (!p.ok) return; toggleFiles(false); replaceDoc(doc, `Opened ${r.name}`, p.kept); lastOf(doc.id, r.id);
 }
+/** A file large enough to take a moment: said before the page is busy with it. */
+const reading = (name, size) => (size > 4e5 ? (note(`Reading ${name}…`), new Promise((r) => setTimeout(r, 40))) : null);
 let booted = null; const bootDone = new Promise((r) => { booted = r; });
 async function openFiles(files) {
   await bootDone; // a file handed over at launch waits for the saved drawing to load, or the drawing would replace it
@@ -1475,13 +1501,13 @@ async function openFiles(files) {
   for (const f of files) {
     if (f.size > MAX_FILE) { faults.push(`"${f.name}" is larger than 30 MB, which is more than Draft can open on a phone.`); continue; }
     let bytes; try { bytes = new Uint8Array(await f.arrayBuffer()); } catch (_) { faults.push(`"${f.name}" could not be read.`); continue; }
-    try { if (kindOfBytes(f.name, bytes) === 'fig') { note(`Reading ${f.name}…`); got.push({ name: f.name, r: await readFile(f.name, bytes) }); continue; } const text = readText(bytes), r = readAny(f.name, text); if (r.kind === 'drawing') await openDrawing(f.name, r.doc); else got.push({ name: f.name, r, text }); } catch (e) { faults.push(e.message); }
+    try { if (kindOfBytes(f.name, bytes) === 'fig') { note(`Reading ${f.name}…`); got.push({ name: f.name, r: await readFile(f.name, bytes) }); continue; } await reading(f.name, bytes.length); const text = readText(bytes), r = readAny(f.name, text); if (r.kind === 'drawing') await openDrawing(f.name, r.doc); else got.push({ name: f.name, r, text }); } catch (e) { faults.push(e.message); }
   }
   if (got.length) placeShapes(got, faults); else if (faults.length) fault(faults.join(' '));
 }
 /** A drawing takes this one's place; the shapes of an SVG or DXF come in as one group, picked. */
 async function bringIn(name, text) {
-  let r; try { r = readAny(name, text); } catch (e) { fault(e); return; } if (r.kind === 'drawing') await openDrawing(name, r.doc); else placeShapes([{ name, r, text, pasted: true }]);
+  await reading(name, text.length); let r; try { r = readAny(name, text); } catch (e) { fault(e); return; } if (r.kind === 'drawing') await openDrawing(name, r.doc); else placeShapes([{ name, r, text, pasted: true }]);
 }
 async function openDrawing(name, doc) { const p = await park(`"${name}"`); if (p.ok) { toggleFiles(false); replaceDoc(doc, `Opened ${name}`, p.kept); lastOf(doc.id, null); } }
 /** A file that does not say how large it is, read the other way: { said(width), label, how, by }, or null. `by`: how much larger it is then. */
@@ -1553,7 +1579,7 @@ async function exportNow(kind) {
   try {
     if (kind === 'svg') await save(new Blob([toSVG(set.nodes, { box: set.box, title: S.doc.name })], { type: 'image/svg+xml' }), name('svg'), cut, part);
     else if (kind === 'forge') { const out = toForgeSketch(set.nodes, { box: set.box, name: S.doc.name }), notes = out.notes.map((n) => `Left out or changed: ${n}`); delete out.notes; await save(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }), name('alloy-sketch'), [...notes, 'Open it in Forge to add the sketches to your project'], part); }
-    else if (kind === 'dxf') { const dxf = toDXF(set.nodes, { name: S.doc.name, notes: words }); await save(new Blob([dxf], { type: 'application/dxf' }), name('dxf'), words, part); }
+    else if (kind === 'dxf') { const dxf = toDXF(set.nodes, { name: S.doc.name, notes: words }); await save(new Blob([dxf], { type: 'application/dxf' }), name('dxf'), words, `, in millimetres${part}`); }
     else if (kind === 'pdf') { const { bytes, notes } = toPDFPages(sheets, { title: S.doc.name }); await save(new Blob([bytes], { type: 'application/pdf' }), name('pdf'), [...cut, ...notes], part); }
     else if (kind === 'png') { const r = await pngOf(set, Number($('#xdpi').value) || 300); await save(r.blob, name('png'), r.dpi < Number($('#xdpi').value) ? [...cut, `It is ${r.dpi} dpi: larger would be more than a browser can draw`] : cut, part); }
     else if (kind === 'copy') { const svg = toSVG(set.nodes, { box: set.box, title: S.doc.name }); try { await navigator.clipboard.writeText(svg); note([`SVG copied${part}. Paste it into Figma, Illustrator or a web page`, ...cut].join('. ') + '.', { stay: cut.length > 0 }); blip(880); } catch (_) { note('This browser did not allow copying here.'); } }

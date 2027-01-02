@@ -81,6 +81,10 @@ test('the kiwi reader takes the schema from the file and reads every kind of fie
   near(m.nodeChanges[3].fillPaints[0].color.a, 0.5); assert.deepEqual([...m.blobs[0].bytes], [...triangle()]);
 });
 
+test('a layer that is hidden in a Figma file is left out, and it is said', async () => {
+  const { nodes, notes } = figToLayers(await readFig(figFile({ data: 'zlib', schemaPack: 'zlib' }))); assert.ok(!JSON.stringify(nodes).includes('"Hidden"')); assert.ok(notes.includes('1 × hidden layers, left out'), notes.join('; '));
+});
+
 test('a Figma file comes in as frames, shapes and text, in millimetres, packed any of the ways Figma packs it', async () => {
   for (const f of [figFile(), figFile({ data: 'raw' }), figFile({ data: 'zlib', schemaPack: 'zlib' }), zip('canvas.fig', figFile()), zip('canvas.fig', figFile(), false)]) {
     const { nodes, notes } = figToLayers(await readFig(f));

@@ -6,7 +6,7 @@
 // drawing is turned the right way up, with its lower left corner at the sketch's origin. No DOM.
 import { isEmpty, boxesOf } from './scene.js';
 import { asPath, arcBulge } from './shapes.js';
-import { edgesOf, breaks, at, within, anchorsOf } from './curves.js';
+import { edgesOf, breaks, at, within, anchorsOf, circleIn } from './curves.js';
 import { clipShape } from './regions.js';
 export { arcBulge };
 
@@ -34,7 +34,7 @@ export function toForgeSketch(nodes, { box = null, name = 'Draft' } = {}) {
     }
     if (!closed && edges.length) put(uv(edges.at(-1).q)); return pts;
   };
-  const points = (name, edges, closed) => { const pts = table(edges, closed); if (pts.length >= 2) out.push({ name: nameOf(name), shape: 'points', closed: closed ? 'closed' : 'open', pts }); };
+  const points = (name, edges, closed) => { const o = closed && circleIn(edges); if (o) { out.push({ name: nameOf(name), shape: 'circle', w: n4(2 * o.r), cx: n4(U(o.c[0])), cy: n4(V(o.c[1])) }); return; } const pts = table(edges, closed); if (pts.length >= 2) out.push({ name: nameOf(name), shape: 'points', closed: closed ? 'closed' : 'open', pts }); };
   const rings = (n, list) => list.forEach((r, i) => points(i ? `${n.name} hole ${i}` : n.name, edgesOf(r, true), true));
   const put = (n) => {
     const at0 = { cx: n4(U(n.x + n.w / 2)), cy: n4(V(n.y + n.h / 2)) };

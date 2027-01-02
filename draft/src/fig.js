@@ -132,7 +132,7 @@ export function figToLayers({ message }) {
   const mtx = (n) => (n.transform ? [n.transform.m00, n.transform.m01, n.transform.m02, n.transform.m10, n.transform.m11, n.transform.m12] : I);
   const seen = new Set(), rounded = (n) => [n.cornerRadius, n.rectangleTopLeftCornerRadius, n.rectangleTopRightCornerRadius, n.rectangleBottomLeftCornerRadius, n.rectangleBottomRightCornerRadius].some((v) => v > 0);
   const walk = (n, parentM, depth) => {
-    if (n.visible === false) return []; if (depth > 40) { note('layers nested deeper than 40'); return []; }
+    if (n.visible === false) { note('hidden layers, left out'); return []; } if (depth > 40) { note('layers nested deeper than 40'); return []; }
     const key = keyOf(n.guid); if (seen.has(key)) return []; seen.add(key);
     try { return convert(n, parentM, depth); } finally { seen.delete(key); }
   };

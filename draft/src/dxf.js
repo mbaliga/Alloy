@@ -6,10 +6,11 @@
 // (bulges become true arcs), CIRCLE, ARC, ELLIPSE, SPLINE, SOLID, TEXT and MTEXT, blocks wherever they are placed, in any unit, mirrored
 // parts included, with a group for each layer; whatever else is in the file is counted in the notes. No DOM.
 import { smoothStroke, asPath, dashOf, lineKind } from './shapes.js';
-import { edgesOf, ringsOf, breaks, at, within } from './curves.js';
+import { edgesOf, ringsOf, breaks, at, within, circleIn } from './curves.js';
 import { textWidth } from './pdf-fonts.js';
 import { walk } from './scene.js';
 import { arcToCubics } from './svg.js';
+import { DIM_LAYER } from './dims.js';
 
 const f6 = (v) => (Math.round(v * 1e6) / 1e6 + 0).toString();
 const pair = (code, v) => `${code}\n${v}\n`;
@@ -50,8 +51,7 @@ export function toDXF(nodes, { name = 'Alloy Draft', notes = [] } = {}) {
   const shape = (n, layer, clip) => {
     const look = (n.stroke ? typed(n.stroke) : '') + ink(layer, n.stroke ? n.stroke.color : n.fill ? n.fill.color : INK), closed = n.type !== 'path' || n.closed, rings = n.type === 'path' && !n.closed ? [edgesOf(n.anchors, false)] : ringsOf(n); if (n.fill && closed) fills++;
     const parts = rings.map((r) => (clip ? within(r, closed, clip) : null)); // a frame shows only what is inside it, and so does the file
-    if (n.type === 'ellipse' && Math.abs(n.w - n.h) < 1e-9 && parts[0] === null) { e += pair(0, 'CIRCLE') + pair(8, layer) + look + pair(10, f6(n.x + n.w / 2)) + pair(20, f6(-(n.y + n.h / 2))) + pair(30, 0) + pair(40, f6(n.w / 2)); return; }
-    rings.forEach((r, i) => { if (parts[i] === null) poly(r, closed, layer, look); else for (const run of parts[i]) poly(run, false, layer, look); });
+    rings.forEach((r, i) => { const o = parts[i] === null && closed && circleIn(r); if (o) e += pair(0, 'CIRCLE') + pair(8, layer) + look + pair(10, f6(o.c[0])) + pair(20, f6(-o.c[1])) + pair(30, 0) + pair(40, f6(o.r)); else if (parts[i] === null) poly(r, closed, layer, look); else for (const run of parts[i]) poly(run, false, layer, look); });
   };
   const go = (list, layer, clip, top) => {
     for (const n of list) {
@@ -65,6 +65,7 @@ export function toDXF(nodes, { name = 'Alloy Draft', notes = [] } = {}) {
     }
   };
   go(nodes, '0', null, true); if (other.length) notes.push(`layer names that DXF cannot hold: ${other.slice(0, 4).join(', ')}${other.length > 4 ? ` and ${other.length - 4} more` : ''}`); if (past) notes.push(`${past} × words that reach past their frame, written whole`); if (fills) notes.push('A DXF holds lines: fills and line widths are left out');
+  const aside = [layers.has(DIM_LAYER) && `dimensions are on the layer ${DIM_LAYER}`, layers.has(FRAME_LAYER) && `frame outlines are on the layer ${FRAME_LAYER}`].filter(Boolean); if (aside.length) notes.push(aside.join(' and ').replace(/^./, (c) => c.toUpperCase()));
   const most = (m) => [...m].reduce((a, c) => (c[1] > a[1] ? c : a), [7, 0])[0], head = pair(0, 'SECTION') + pair(2, 'HEADER') + pair(9, '$ACADVER') + pair(1, 'AC1009') + pair(9, '$INSUNITS') + pair(70, 4) + pair(9, '$MEASUREMENT') + pair(70, 1) + pair(0, 'ENDSEC');
   const ltype = ({ name: t, dash }) => pair(0, 'LTYPE') + pair(2, t) + pair(70, 0) + pair(3, t[0] + t.slice(1).toLowerCase()) + pair(72, 65) + pair(73, dash.length) + pair(40, f6(dash.reduce((a, b) => a + b, 0))) + dash.map((v, i) => pair(49, f6(i % 2 ? -v : v))).join('');
   const tables = pair(0, 'SECTION') + pair(2, 'TABLES') + pair(0, 'TABLE') + pair(2, 'LTYPE') + pair(70, 1 + types.size) + pair(0, 'LTYPE') + pair(2, 'CONTINUOUS') + pair(70, 0) + pair(3, 'Solid line') + pair(72, 65) + pair(73, 0) + pair(40, 0) + [...types.values()].map(ltype).join('') + pair(0, 'ENDTAB')
@@ -164,6 +165,7 @@ export function fromDXF(text, { unit = null } = {}) {
 
   /** One item, placed by `M` (null when it stands where it says), with what the block it is in passes on: { layer, colour, line, width, paper }. */
   const draw = (e, M, by, depth) => {
+    if (parseInt(get(e, 60, 0), 10) === 1) { note(e.type === 'INSERT' ? 'hidden blocks, left out' : 'hidden shapes, left out'); return; } // the other states of a block that has several are in the file too, each on top of the last
     const t = e.type, named = get(e, 8, '0') || '0', layer = named === '0' && by.layer ? by.layer : named, own = layers.get(layer) || { colour: 7, line: 'solid', width: 0 }, nz = num(e, 230, 1), flat = Math.abs(num(e, 210)) < 1e-6 && Math.abs(num(e, 220)) < 1e-6, paper = by.paper || get(e, 67) === '1';
     // flat shapes are written in their own plane: one that faces down (a mirrored part) has its x the other way round and its arcs reversed
     const back = flat && nz < 0, sx = back && ['CIRCLE', 'ARC', 'LWPOLYLINE', 'POLYLINE', 'TEXT', 'ATTRIB', 'INSERT', 'SOLID', 'TRACE'].includes(t) ? -1 : 1, X = (v) => sx * v * scale + 0, Y = (v) => 0 - v * scale + 0;

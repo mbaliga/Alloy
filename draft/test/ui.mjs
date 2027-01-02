@@ -120,13 +120,13 @@ const TESTS = {
     await p.waitForSelector('#selrow:not([hidden])'); const r = await p.locator('#selrow').boundingBox(); assert.ok(r.x >= 0 && r.x + r.width <= 390 && r.y >= 0 && r.y + r.height <= 844, 'the row fits the screen'); await shot('phone-frame');
     await ok(t); await t.c.close();
   },
-  async 'desktop: rectangle, ellipse, line, pen, pencil and text; a stroke is added; a path point is dragged; the style is remembered'() {
+  async 'desktop: rectangle, ellipse, line, pen, pencil and text; a fill is added; a path point is dragged; the style is remembered'() {
     const t = await open(), { p, shot } = t;
     if (await p.isVisible('#layers')) await p.click('#layers [data-act=layers]');
     await st(p, () => { window.__draft.S.cam = { x: -150, y: -10, z: 2 }; });
     const cvb = await p.locator('#cv').boundingBox(), at = (x, y) => [cvb.x + (x + 150) * 2, cvb.y + (y + 10) * 2], kinds = async () => (await nodes(p)).map((n) => n.type);
     const drag = async (a, b) => { await p.mouse.move(...at(...a)); await p.mouse.down(); await p.mouse.move(...at(...b), { steps: 6 }); await p.mouse.up(); };
-    await p.keyboard.press('r'); await drag([0, 0], [40, 20]); let n = await nodes(p); assert.deepEqual([n[0].type, n[0].w, n[0].h, n[0].fill.color], ['rect', 40, 20, '#c9ced4']); const esc = () => p.keyboard.press('Escape');
+    await p.keyboard.press('r'); await drag([0, 0], [40, 20]); let n = await nodes(p); assert.deepEqual([n[0].type, n[0].w, n[0].h, n[0].fill, n[0].stroke.color], ['rect', 40, 20, null, '#000000'], 'a new shape is a line, so that what lies on it is seen'); const esc = () => p.keyboard.press('Escape');
     assert.equal(await st(p, () => window.__draft.S.tool), 'select');
     await esc(); await p.keyboard.press('o'); await p.mouse.click(...at(60, 0)); n = await nodes(p); assert.deepEqual([n[1].type, n[1].w, n[1].h], ['ellipse', 40, 40], 'a tap places an ellipse');
     await esc(); await p.keyboard.press('l'); await drag([0, 60], [50, 60]); n = await nodes(p); assert.deepEqual(n[2].anchors.map((a) => [a.x, a.y]), [[0, 60], [50, 60]]); assert.equal(n[2].name, 'Line 1');
@@ -137,8 +137,8 @@ const TESTS = {
     await esc(); await p.keyboard.press('t'); await p.mouse.click(...at(120, 60)); await p.waitForSelector('#ted:not([hidden])'); await p.keyboard.type('Section A'); await p.keyboard.press('Escape');
     n = await nodes(p); assert.deepEqual([n[5].type, n[5].text], ['text', 'Section A']); assert.ok(n[5].w > 0 && n[5].h > 0); await shot('shapes');
     await esc(); await p.mouse.click(...at(20, 10)); assert.deepEqual(await st(p, () => [...window.__draft.S.sel]), [n[0].id]);
-    await p.keyboard.press('Control+Shift+F'); await p.waitForSelector('#boxcard:not([hidden])'); await p.click('#bx-strokeon'); await p.fill('#bx-sw', '2'); await p.press('#bx-sw', 'Enter');
-    n = await nodes(p); assert.equal(n[0].stroke.width, 2, 'a stroke added and set to 2 mm'); await p.press('#bx-sw', 'Escape');
+    await p.keyboard.press('Control+Shift+F'); await p.waitForSelector('#boxcard:not([hidden])'); await p.click('#bx-fillon'); await p.fill('#bx-sw', '2'); await p.press('#bx-sw', 'Enter');
+    n = await nodes(p); assert.equal(n[0].fill.color, '#c9ced4', 'a fill added'); assert.equal(n[0].stroke.width, 2, 'and its line set to 2 mm'); await p.press('#bx-sw', 'Escape');
     await p.keyboard.press('r'); await drag([0, 140], [20, 150]); n = await nodes(p); assert.equal(n.at(-1).stroke.width, 2, 'the next rectangle starts in the style last used');
     await esc(); await p.mouse.dblclick(...at(25, 60)); assert.equal(await st(p, () => window.__draft.S.edit), n[2].id, 'a double click on a line edits its points');
     await drag([50, 60], [50, 80]); n = await nodes(p); assert.deepEqual([n[2].anchors[1].x, n[2].anchors[1].y], [50, 80], 'a point dragged');

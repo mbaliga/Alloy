@@ -68,19 +68,20 @@ export function toSVG(nodes, { box = null, title = 'Alloy Draft' } = {}) {
 
 // ───────── in: a small XML reader
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-const unesc = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) => (e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : ENT[e] ?? m));
+const unesc = (s, own = null) => s.replace(/&(#x[0-9a-f]+|#\d+|[\w.-]+);/gi, (m, e) => (e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : ENT[e] ?? (own && own.get(e)) ?? m));
 /** Elements as { name, attrs, kids, text, parts } from XML text (parts: the text and the elements in the order they were written); comments, doctypes and processing instructions are skipped. */
 export function readXML(text) {
   const root = { name: '#root', attrs: {}, kids: [], parts: [], text: '' }, stack = [root], re = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<![^>]*>|<\?[\s\S]*?\?>|<\/\s*([\w:.-]+)\s*>|<\s*([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g;
+  const own = new Map(); for (const d of text.matchAll(/<!ENTITY\s+([\w.-]+)\s+(?:"([^"]*)"|'([^']*)')\s*>/g)) own.set(d[1], unesc(d[2] ?? d[3])); // names a file gives to texts it repeats, as older drawing programs do with their styles
   let m;
   while ((m = re.exec(text))) {
     const top = stack.at(-1);
     if (m[1] !== undefined) { top.text += m[1]; top.parts.push(m[1]); }
     else if (m[2]) { while (stack.length > 1 && stack.pop().name !== m[2]); }
     else if (m[3]) {
-      const attrs = {}; for (const a of m[4].matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs[a[1]] = unesc(a[2] ?? a[3]);
+      const attrs = {}; for (const a of m[4].matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs[a[1]] = unesc(a[2] ?? a[3], own);
       const el = { name: m[3].replace(/^svg:/, ''), attrs, kids: [], parts: [], text: '' }; top.kids.push(el); top.parts.push(el); if (!m[5]) stack.push(el);
-    } else if (m[6]) { const t = unesc(m[6]); top.text += t; top.parts.push(t); }
+    } else if (m[6]) { const t = unesc(m[6], own); top.text += t; top.parts.push(t); }
   }
   return root;
 }
@@ -93,8 +94,8 @@ const nums = (s) => (String(s || '').match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+
 export function parseTransform(s) {
   let m = I;
   for (const [, f, args] of String(s || '').matchAll(/(\w+)\s*\(([^)]*)\)/g)) {
-    const a = nums(args), r = ((a[0] || 0) * Math.PI) / 180;
-    const t = f === 'matrix' && a.length === 6 ? a : f === 'translate' ? [1, 0, 0, 1, a[0] || 0, a[1] || 0] : f === 'scale' ? [a[0] ?? 1, 0, 0, a[1] ?? a[0] ?? 1, 0, 0]
+    const a = nums(args), unit = /^(?:rotate|skew)/.test(f) && (args.match(/rad|grad|turn/) || [])[0], r = (a[0] || 0) * (unit ? { rad: 1, grad: Math.PI / 200, turn: 2 * Math.PI }[unit] : Math.PI / 180);
+    const t = f === 'translateX' ? [1, 0, 0, 1, a[0] || 0, 0] : f === 'translateY' ? [1, 0, 0, 1, 0, a[0] || 0] : f === 'scaleX' ? [a[0] ?? 1, 0, 0, 1, 0, 0] : f === 'scaleY' ? [1, 0, 0, a[0] ?? 1, 0, 0] : f === 'matrix' && a.length === 6 ? a : f === 'translate' ? [1, 0, 0, 1, a[0] || 0, a[1] || 0] : f === 'scale' ? [a[0] ?? 1, 0, 0, a[1] ?? a[0] ?? 1, 0, 0]
       : f === 'rotate' ? mul(mul([1, 0, 0, 1, a[1] || 0, a[2] || 0], [Math.cos(r), Math.sin(r), -Math.sin(r), Math.cos(r), 0, 0]), [1, 0, 0, 1, -(a[1] || 0), -(a[2] || 0)])
         : f === 'skewX' ? [1, 0, Math.tan(r), 1, 0, 0] : f === 'skewY' ? [1, Math.tan(r), 0, 1, 0, 0] : I;
     m = mul(m, t);
@@ -107,7 +108,7 @@ function paint(v, current, lost) {
   if (l === 'none' || l === 'transparent') return 'none'; if (l === 'currentcolor') return paint(current || '#000000', null, lost); if (l.startsWith('url(')) return { url: s };
   const c = readColour(l); if (!c) lost(); return c || { color: '#000000', opacity: 1 };
 }
-const STYLE_KEYS = ['fill', 'stroke', 'stroke-width', 'opacity', 'fill-opacity', 'stroke-opacity', 'fill-rule', 'display', 'visibility', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'font-size', 'font-family', 'font-weight', 'text-anchor', 'color', 'clip-path', 'mask', 'filter', 'marker-start', 'marker-mid', 'marker-end', 'marker', 'vector-effect'];
+const STYLE_KEYS = ['fill', 'stroke', 'stroke-width', 'opacity', 'fill-opacity', 'stroke-opacity', 'fill-rule', 'display', 'visibility', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'font-size', 'font-family', 'font-weight', 'text-anchor', 'color', 'clip-path', 'mask', 'filter', 'marker-start', 'marker-mid', 'marker-end', 'marker', 'vector-effect', 'transform', 'transform-origin', 'dominant-baseline', 'alignment-baseline', 'stroke-dashoffset'];
 const declared = (text, s = {}) => { for (const part of String(text || '').split(';')) { const [k, ...v] = part.split(':'), key = (k || '').trim().toLowerCase(); if (STYLE_KEYS.includes(key) && v.length) s[key] = v.join(':').replace(/!important/i, '').trim(); } return s; };
 /** The rules of every <style> in the file that name a tag, a class or an id, in the order they win: [{ tag, id, classes, set }]. */
 export function readStyles(root, note = () => {}) {
@@ -194,6 +195,14 @@ function shut(p, near) {
   const a = p.anchors[0], z = p.anchors.at(-1); if (p.closed || p.anchors.length < 4 && !p.anchors.some((q) => q.ix !== undefined) || p.anchors.length < 3 || Math.hypot(a.x - z.x, a.y - z.y) > near) return p;
   return { ...p, closed: true, anchors: p.anchors.slice(0, -1).map((q, i) => (i || z.ix === undefined ? q : { ...q, ix: z.ix, iy: z.iy })) };
 }
+const HOLDERS = new Set(['g', 'svg', 'a', 'switch']);
+/** A transform about its own origin, when the file names one in units; about a share of the shape (50%, center) it is told. */
+function aboutOrigin(t, origin, odd) {
+  if (!origin || (Math.abs(t[0] - 1) < 1e-12 && Math.abs(t[3] - 1) < 1e-12 && !t[1] && !t[2])) return t; if (!/^[-+\d.\s]+(?:px)?(?:\s+[-+\d.]+(?:px)?)*$/i.test(origin.trim())) { if (!/^(?:0%?|left|top)(?:\s+(?:0%?|left|top))?$/i.test(origin.trim())) odd(); return t; }
+  const [x, y = 0] = nums(origin); return mul(mul([1, 0, 0, 1, x, y], t), [1, 0, 0, 1, -x, -y]);
+}
+/** How far below the line it stands on a text is moved, in sizes, for where the file says that line runs. */
+const LINE_AT = { middle: 0.26, central: 0.35, hanging: 0.72, mathematical: 0.45, 'text-before-edge': 0.9, 'text-top': 0.9, 'before-edge': 0.9, 'text-after-edge': -0.21, 'text-bottom': -0.21, 'after-edge': -0.21, ideographic: -0.21 };
 const SKIP = new Set(['defs', 'title', 'desc', 'metadata', 'style', 'script', 'clipPath', 'mask', 'linearGradient', 'radialGradient', 'pattern', 'filter', 'symbol', 'marker']);
 const mapAnchor = (m, a) => { const o = {}; [o.x, o.y] = ap(m, a.x, a.y); if (a.ix !== undefined) [o.ix, o.iy] = ap(m, a.ix, a.iy); if (a.ox !== undefined) [o.ox, o.oy] = ap(m, a.ox, a.oy); return o; };
 const spaces = (t) => String(t).replace(/\s+/g, ' ');
@@ -230,15 +239,15 @@ export function fromSVG(text, { ppi = 96 } = {}) {
   let into = out; // the list shapes go to: the file's own, or that of the group they are in
   const walkEl = (el, m, st, seen = false) => {
     if (SKIP.has(el.name) || el.name.includes(':')) return; // what has a prefix is some program's own setting, nothing to draw
-    const own = ownStyle(el, rules), { 'clip-path': clip, mask, filter, 'marker-start': ms, 'marker-mid': mm, 'marker-end': me, marker, opacity, 'vector-effect': effect, display, ...rest } = own, s = { ...st, ...rest };
+    const own = ownStyle(el, rules), { 'clip-path': clip, mask, filter, 'marker-start': ms, 'marker-mid': mm, 'marker-end': me, marker, opacity, 'vector-effect': effect, display, transform, 'transform-origin': origin, 'alignment-baseline': aligned, ...rest } = own, s = { ...st, ...rest };
     if (display === 'none' && !seen && el.name !== 'g') { note('hidden shapes, left out'); return; }
     if (display === 'none' && !seen) { // switched off in the file: it comes in switched off
       const was = into, got = []; into = got; walkEl(el, m, st, true); into = was; if (got.length) { note('hidden layers, brought in hidden'); into.push(got.length === 1 && got[0].kind === 'group' ? { ...got[0], hidden: true } : { kind: 'group', name: called(el.attrs) || 'Hidden', hidden: true, children: got }); } return;
     }
-    if (s.visibility === 'hidden') return; const set = (v) => v !== undefined && v !== 'none';
+    if ((s.visibility === 'hidden' || s.visibility === 'collapse') && !HOLDERS.has(el.name)) { note('hidden shapes, left out'); return; } const set = (v) => v !== undefined && v !== 'none';
     if (set(clip)) note('clipped areas, shown whole'); if (set(mask)) note('masks, left off'); if (set(filter)) note('filters such as shadows and blurs'); if ([ms, mm, me, marker].some(set)) note('arrowheads and other markers');
     const op = alphaOf(opacity) * (st.op ?? 1); s.op = op;
-    const mt = el.attrs.transform ? mul(m, parseTransform(el.attrs.transform)) : m, A = el.attrs, len = (v, def, whole) => userLen(v, def, whole);
+    const mt = transform && transform !== 'none' ? mul(m, aboutOrigin(parseTransform(transform), origin, () => note('shapes turned or scaled about a point of their own, which may lie elsewhere'))) : m, A = el.attrs, len = (v, def, whole) => userLen(v, def, whole);
     if (el.name === 'svg' && el !== svg) { // a drawing inside the drawing, with a place, a size and units of its own
       const v = nums(A.viewBox), x = len(A.x, 0, VW), y = len(A.y, 0, VH), w = len(A.width, VW, VW), h = len(A.height, VH, VH), own = v.length === 4 && v[2] > 0 && v[3] > 0, was = [VW, VH, VD]; if (!(w > 0 && h > 0)) return;
       [VW, VH] = own ? [v[2], v[3]] : [w, h]; VD = Math.hypot(VW, VH) / Math.SQRT2; const inner = mul(mt, mul([1, 0, 0, 1, x, y], own ? viewOf(v, w, h, A.preserveAspectRatio) : [1, 0, 0, 1, 0, 0])); for (const c of el.kids) walkEl(c, inner, s); [VW, VH, VD] = was; return;
@@ -254,6 +263,8 @@ export function fromSVG(text, { ppi = 96 } = {}) {
     const per = effect === 'non-scaling-stroke' ? (sizeless ? 25.4 / ppi : UNITS.px) : scale; // such a line has the width it says on the page, however the shape is scaled
     const dash = s['stroke-dasharray'] && s['stroke-dasharray'] !== 'none' ? nums(s['stroke-dasharray']).map((v) => v * per) : null, sw = userLen(s['stroke-width'], 1, VD) * per;
     const stroke = sc && sw > 0 ? { color: sc.color, width: Math.max(sw, 0.001), opacity: r3(op * sc.opacity * alphaOf(s['stroke-opacity'])), cap: ['butt', 'round', 'square'].includes(s['stroke-linecap']) ? s['stroke-linecap'] : 'butt', join: ['miter', 'round', 'bevel'].includes(s['stroke-linejoin']) ? s['stroke-linejoin'] : 'miter', ...(dash && dash.some((v) => v > 0) ? { dash: dash.slice(0, 8) } : {}) } : null;
+    if (stroke && dash && userLen(s['stroke-dashoffset'], 0, VD)) note('dashes that start part of the way, drawn from their start');
+    if (stroke && el.name !== 'text' && effect !== 'non-scaling-stroke') { const a = Math.hypot(mt[0], mt[1]), b = Math.hypot(mt[2], mt[3]); if (Math.abs(a - b) > 0.01 * Math.max(a, b) || Math.abs(mt[0] * mt[2] + mt[1] * mt[3]) > 0.01 * a * b) note('lines stretched or slanted by the file, drawn in one width'); }
     const style = { fill, stroke }, axis = Math.abs(mt[1]) < 1e-12 && Math.abs(mt[2]) < 1e-12 && mt[0] > 0 && mt[3] > 0;
     const pushPath = (subs, name) => {
       const keep = subs.filter((p) => p.anchors.length >= 2).map((p) => shut(p, 1e-3 / scale)); if (!keep.length) return; const mapped = (p) => p.anchors.map((a) => mapAnchor(mt, a)), put = (rings, o) => { if (rings.length) into.push({ kind: 'path', anchors: rings[0], closed: true, rings: rings.slice(1), ...o, name }); };
@@ -287,7 +298,7 @@ export function fromSVG(text, { ppi = 96 } = {}) {
     if (el.name === 'text') {
       let several = false; const { lines: words, at } = textLines(el, () => { several = true; }); if (!words.some(Boolean)) return; if (several) note('text in more than one style, given one');
       const size = userLen(s['font-size'], 16) * scale, fam = String(s['font-family'] || '').toLowerCase(), font = /mono|courier|consol/.test(fam) ? 'mono' : /serif|times|georgia/.test(fam) && !/sans/.test(fam) ? 'serif' : 'sans', first = (v, whole) => userLen(String(v ?? '').trim().split(/[\s,]+/)[0] || undefined, 0, whole);
-      const own1 = at ? at.attrs : {}, [x, y] = ap(mt, first(A.x ?? own1.x, VW), first(A.y ?? own1.y, VH)); if (!axis) note('turned or slanted text, set straight');
+      const own1 = at ? at.attrs : {}, em = userLen(s['font-size'], 16), step = (v) => (/em\s*$/.test(String(v ?? '')) ? parseFloat(v) * em : first(v, VH)) || 0, base = own1['dominant-baseline'] || aligned || s['dominant-baseline'], [x, y] = ap(mt, first(A.x ?? own1.x, VW) + step(A.dx) + step(own1.dx), first(A.y ?? own1.y, VH) + step(A.dy) + step(own1.dy) + (LINE_AT[base] || 0) * em); if (!axis) note('turned or slanted text, set straight');
       const align = { middle: 'center', end: 'right' }[s['text-anchor']] || 'left', weight = /bold|[6-9]00/.test(String(s['font-weight'] || '')) ? 700 : 400, w = wordsWidth({ text: words.join('\n'), size, font, weight });
       into.push({ kind: 'text', x: align === 'center' ? x - w / 2 : align === 'right' ? x - w : x, y: y - 0.925 * size, w, h: words.length * size * LINE_HEIGHT, size, font, weight, align, text: words.join('\n'), fill: fill || { color: '#000000', opacity: 1 }, name }); // y is the baseline: the box starts above it
       return;

@@ -1,9 +1,9 @@
 // Drafting edits on shapes: offset (a copy grown or shrunk by a distance), trim (cut a line back to what crosses it) and fillet
 // (round a sharp corner of a path with an arc). They work on the curves themselves (curves.js), so a round part stays round and true to a
 // few thousandths of a millimetre. Pure functions in millimetres, no DOM.
-import { edgesOf, anchorsOf, beside, bendable, joined, cut, at, dir, dist, sub, cross, dot, line, arc, crossings, boxOfEdge, near, part, breaks, away } from './curves.js';
+import { edgesOf, anchorsOf, circleIn, beside, bendable, joined, cut, at, dir, dist, sub, cross, dot, line, arc, crossings, boxOfEdge, near, part, breaks, away } from './curves.js';
 import { grow, pairs, onEdge } from './regions.js';
-import { segmentDistance } from './shapes.js';
+import { segmentDistance, asLevel, flattenTo, pathBox } from './shapes.js';
 
 const r6 = (v) => Math.round(v * 1e6) / 1e6, len = (a) => Math.hypot(a[0], a[1]), unit = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l]; };
 
@@ -52,6 +52,16 @@ export function offsetOpen(anchors, d) {
   return runs.filter((r) => r.some((e) => dist(e.p, e.q) > 0.05) || dist(r[0].p, r.at(-1).q) > 0.05).map((r) => anchorsOf(joined(r), false)).filter((r) => r.length > 1);
 }
 
+/** Open paths sorted into runs that meet end to end: { runs: [[number, ...], ...], alone: [number, ...] }; alone are those that meet no other and do not come round to themselves. */
+export function runsOf(lists) {
+  const cell = MEETS * 4, grid = new Map(), ends = lists.map((l) => [l[0], l.at(-1)]), key = (x, y) => `${x},${y}`, put = (p, i) => { const k = key(Math.floor(p.x / cell), Math.floor(p.y / cell)); if (!grid.has(k)) grid.set(k, []); grid.get(k).push([p, i]); }; ends.forEach((two, i) => two.forEach((p) => put(p, i)));
+  const used = new Set(), runs = [], alone = [], next = (p) => { const x = Math.floor(p.x / cell), y = Math.floor(p.y / cell); let best = null; for (let i = x - 1; i <= x + 1; i++) for (let j = y - 1; j <= y + 1; j++) for (const [q, k] of grid.get(key(i, j)) || []) { const d = Math.hypot(q.x - p.x, q.y - p.y); if (!used.has(k) && d <= MEETS && (!best || d < best.d)) best = { k, d, end: ends[k][0] === q ? ends[k][1] : ends[k][0] }; } return best; };
+  lists.forEach((l, i) => { if (used.has(i)) return; used.add(i); const run = [i]; for (const from of ends[i]) for (let n = next(from); n; n = next(n.end)) { used.add(n.k); run.push(n.k); } 
+    for (let r = joinEnds(run.map((k) => lists[k])); r.alone !== undefined; r = joinEnds(run.map((k) => lists[k]))) { used.delete(run[r.alone]); run.splice(r.alone, 1); } // where three or more meet, one way is taken and the rest is looked at again
+    const [a, z] = ends[i]; if (run.length > 1 || (l.length > 2 && Math.hypot(a.x - z.x, a.y - z.y) <= MEETS)) runs.push(run); else alone.push(i); });
+  return { runs, alone };
+}
+
 const boxReach = (b) => Math.hypot(b.x1 - b.x0, b.y1 - b.y0);
 const edgesFrom = (c) => (Array.isArray(c[0]) ? c.slice(1).map((q, i) => line(c[i], q)) : c);
 /** How near a point comes to a run of edges: { d, u } with u the edge's number plus how far along it. */
@@ -91,9 +101,19 @@ export function filletAt(anchors, closed, i, r) {
   if (th < 1e-6 || Math.PI - th < 1e-6) throw new Error('That point is not a corner: its sides run straight on.');
   const t = r / Math.tan(th / 2), la = len(sub([A.x, A.y], [P.x, P.y])), lb = len(sub([B.x, B.y], [P.x, P.y]));
   if (t > Math.min(la, lb) + 1e-9) throw new Error('That radius is too big for the sides of this corner.');
-  const k = (4 / 3) * Math.tan((Math.PI - th) / 4) * r, p1 = [P.x + u[0] * t, P.y + u[1] * t], p2 = [P.x + v[0] * t, P.y + v[1] * t];
-  const a1 = { x: r6(p1[0]), y: r6(p1[1]), ox: r6(p1[0] - u[0] * k), oy: r6(p1[1] - u[1] * k) }, a2 = { x: r6(p2[0]), y: r6(p2[1]), ix: r6(p2[0] - v[0] * k), iy: r6(p2[1] - v[1] * k) };
-  return [...anchors.slice(0, i), a1, a2, ...anchors.slice(i + 1)];
+  const p1 = [P.x + u[0] * t, P.y + u[1] * t], m = unit([u[0] + v[0], u[1] + v[1]]), far = r / Math.sin(th / 2), c = [P.x + m[0] * far, P.y + m[1] * far];
+  return [...anchors.slice(0, i), ...anchorsOf([arc(c, r, Math.atan2(p1[1] - c[1], p1[0] - c[0]), Math.sign(cross(v, u)) * (Math.PI - th))], false), ...anchors.slice(i + 1)]; // a round of more than a quarter turn takes more than one curve to be a true arc
+}
+/** An outline of its own as the plainest shape that draws it: a circle, a rectangle or a path. */
+function plainest(anchors) {
+  const o = circleIn(edgesOf(anchors, true)); if (o) return { type: 'ellipse', x: r6(o.c[0] - o.r), y: r6(o.c[1] - o.r), w: r6(2 * o.r), h: r6(2 * o.r) };
+  const q = asLevel({ type: 'path', closed: true, anchors }); return q ? Object.fromEntries(Object.entries(q).map(([k, v]) => [k, Number.isFinite(v) ? r6(v) : v])) : { type: 'path', anchors, closed: true };
+}
+/** The outlines of a path with holes, each as a shape of its own: [{ hole, shape }], the outside first. An outline inside an odd number of others is a hole. */
+export function takeApart(n) {
+  const rings = [n.anchors, ...(n.rings || [])].map((a) => ({ a, box: pathBox(a, true), line: flattenTo(a, true, 0.01), on: at(edgesOf(a, true)[0], 0.5) }));
+  const within = ([x, y], { box: b, line: l }) => { if (x < b.x0 || x > b.x1 || y < b.y0 || y > b.y1) return false; let c = false; for (let i = 0, j = l.length - 1; i < l.length; j = i++) if ((l[i][1] > y) !== (l[j][1] > y) && x < ((l[j][0] - l[i][0]) * (y - l[i][1])) / (l[j][1] - l[i][1]) + l[i][0]) c = !c; return c; };
+  return rings.map((r) => ({ hole: rings.filter((q) => q !== r && within(r.on, q)).length % 2 === 1, shape: plainest(r.a) }));
 }
 /** How near two ends have to be to count as meeting, in mm. */
 export const MEETS = 0.01;

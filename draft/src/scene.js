@@ -41,21 +41,24 @@ export function scopeList(page, scope) { if (!scope) return page.nodes; const f 
 
 /**
  * What a tap at `pt` picks: the topmost visible thing in the working list under the point, or the frame whose name label was hit.
- * Locked things are skipped unless `locked` is true (the layers panel can still pick them). `tol` is in millimetres.
+ * Locked things are skipped unless `locked` is true (the layers panel can still pick them). `tol` is in millimetres. With `within`, a place
+ * inside a closed outline without a fill counts as well, the smallest one round it, when no line or fill is hit there.
  */
-export function hitTest(page, pt, { scope = null, tol = 0, locked = false, labels = [], box = boxOf } = {}) {
+export function hitTest(page, pt, { scope = null, tol = 0, locked = false, labels = [], box = boxOf, within = false } = {}) {
   for (const l of labels) if (contains(l.box, pt)) { const f = find(page, l.id); if (f && !isHidden(page, l.id) && (locked || !isLocked(page, l.id))) return f.node; }
   const near = (n, d) => { const b = box(n); return pt[0] >= b.x0 - d && pt[0] <= b.x1 + d && pt[1] >= b.y0 - d && pt[1] <= b.y1 + d; }; // the line itself is looked at only when the point is by its box
   const hits = (n) => (n.type === 'group' ? (n.children || []).some((c) => !c.hidden && hits(c)) : near(n, tol + (n.stroke ? n.stroke.width / 2 : 0)) && (n.type === 'frame' || hitShape(n, pt, tol)));
+  const size = (n) => { const b = box(n); return (b.x1 - b.x0) * (b.y1 - b.y0); }, round = (n) => (n.type === 'group' ? (n.children || []).some((c) => !c.hidden && round(c)) : !n.fill && (n.type === 'rect' || n.type === 'ellipse' || (n.type === 'path' && n.closed)) && near(n, 0) && hitShape({ ...n, fill: true }, pt, 0));
+  let soft = null; const around = (n) => { if (!soft || size(n) < size(soft)) soft = n; };
   const pick = (list, through) => {
     for (let i = list.length - 1; i >= 0; i--) {
       const n = list[i]; if (n.hidden || (!locked && n.locked)) continue;
       if (n.type !== 'group' && isEmpty(box(n))) continue;
-      if (!hits(n)) continue;
-      if (through && n.type === 'frame') { const inside = pick((n.children || []).filter((c) => contains(boxOf(n), pt) || c.type === 'group'), false); return inside || n; } // a page-level frame lets a tap reach what is in it, as in Figma
-      return n;
+      if (!hits(n)) { if (within && n.type !== 'frame' && round(n)) around(n); continue; }
+      if (through && n.type === 'frame') { const inside = pick((n.children || []).filter((c) => contains(boxOf(n), pt) || c.type === 'group'), false); return inside || soft || n; } // a page-level frame lets a tap reach what is in it, as in Figma
+      return n.type === 'frame' && soft ? soft : n;
     }
-    return null;
+    return soft;
   };
   return pick(scopeList(page, scope), !scope);
 }

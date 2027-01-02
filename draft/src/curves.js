@@ -33,6 +33,11 @@ export function ringsOf(n) {
   if (n.type !== 'rect' && n.type !== 'path' && n.type !== 'frame') return [];
   const p = asPath(n.type === 'frame' ? { ...n, type: 'rect', radius: 0 } : n); return [p.anchors, ...(p.rings || [])].map((r) => edgesOf(r, true)).filter((r) => r.length);
 }
+/** The circle a closed outline draws, { c, r }, or null when it is anything else. */
+export function circleIn(edges) {
+  const e = edges[0]; if (!e || !edges.every((f) => f.k === 'a' && f.s * e.s > 0 && Math.abs(f.r - e.r) < 1e-4 * Math.max(1, e.r) && dist(f.c, e.c) < 1e-4 * Math.max(1, e.r)) || Math.abs(edges.reduce((a, f) => a + Math.abs(f.s), 0) - TAU) > 1e-3) return null;
+  const mid = (f) => edges.reduce((a, q) => a + f(q), 0) / edges.length; return { c: [r6(mid((q) => q.c[0])), r6(mid((q) => q.c[1]))], r: r6(mid((q) => q.r)) };
+}
 
 /** The place at `t` of an edge's way, and the direction there. */
 export function at(e, t) {

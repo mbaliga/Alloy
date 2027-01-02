@@ -5,11 +5,14 @@
 //   points  "<id>:<i>"   a path's i-th point        "<id>:nw|ne|se|sw"  a rectangle's or frame's corner   "<id>:c"  an ellipse's centre
 //   lines   "<id>~<i>"   a path's straight side from point i      "<id>~n|e|s|w"  a rectangle's or frame's side
 //   circles "<id>"       an ellipse whose width and height are equal
+//   and the round outlines of a path, its holes among them: "<id>~o<k>" the circle, "<id>:o<k>" its centre, k = 0 for the outside. They are
+//   measured, never moved by themselves, so a dimension on one only shows its size.
 // A constraint is { id, type, refs, value?, expr?, axis?, diameter?, sign?, rays?, dim?: { off }, driving? }. An angle is measured between two
 // rays from where its sides meet: `rays` says for each whether it runs the way its side was drawn (1) or the other way (-1). With `dim` it is drawn as a
 // dimension; `driving: false` makes it a reference dimension that only shows its measure. `expr` is resolved by the host into `value`.
 import { createSolver, captureSigns } from '../../packages/solver2d/src/index.js';
 import { find, walk, isLocked, boxOf, inside } from './scene.js';
+import { edgesOf, circleIn } from './curves.js';
 
 export const TYPES = ['coincident', 'parallel', 'perpendicular', 'equal', 'horizontal', 'vertical', 'tangent', 'distance', 'angle', 'radius', 'fixed'];
 export const DIM_TYPES = ['distance', 'angle', 'radius'];
@@ -17,6 +20,11 @@ const CORNERS = ['nw', 'ne', 'se', 'sw'], SIDES = { n: ['nw', 'ne'], e: ['ne', '
 export const nodeOfRef = (r) => String(r).split(/[:~]/)[0];
 const isCircle = (n) => n.type === 'ellipse' && Math.abs(n.w - n.h) <= 1e-9 * Math.max(1, n.w);
 const straight = (a, b) => (a.ox === undefined || (a.ox === a.x && a.oy === a.y)) && (b.ix === undefined || (b.ix === b.x && b.iy === b.y));
+
+/** Whether a ref names a round outline of a path. */
+export const isRound = (r) => /[:~]o\d+$/.test(r);
+const rounds = new WeakMap(); // no step writes into a path's points, so what an outline draws is worked out once
+const roundOf = (a) => { if (!rounds.has(a)) rounds.set(a, a.length > 1 && a.length < 65 && a.every((p) => p.ix !== undefined && p.ox !== undefined) ? circleIn(edgesOf(a, true)) : null); return rounds.get(a); };
 
 /** The points, lines and circles a layer offers: { points: { ref: [x, y] }, lines: { ref: [p1, p2] }, circles: { ref: { c, r } } }. */
 export function geometryOf(n) {
@@ -32,6 +40,7 @@ export function geometryOf(n) {
     const a = n.anchors; a.forEach((p, i) => { g.points[`${n.id}:${i}`] = [p.x, p.y]; });
     const last = n.closed ? a.length : a.length - 1;
     for (let i = 0; i < last; i++) { const j = (i + 1) % a.length; if (a.length > 1 && straight(a[i], a[j])) g.lines[`${n.id}~${i}`] = [`${n.id}:${i}`, `${n.id}:${j}`]; }
+    if (n.closed) [a, ...(n.rings || [])].forEach((ring, k) => { const o = roundOf(ring); if (o) { g.points[`${n.id}:o${k}`] = o.c; g.circles[`${n.id}~o${k}`] = { c: `${n.id}:o${k}`, r: o.r }; } });
   }
   return g;
 }
@@ -63,7 +72,7 @@ export function followRefs(page, was, nodes) {
     }
     if (best) to.set(r, best.k);
   }
-  for (const c of cons) c.refs = c.refs.map((r) => (mine(r) ? to.get(r) ?? `${nodeOfRef(r)}:gone` : r));
+  for (const c of cons) { c.refs = c.refs.map((r) => (mine(r) ? to.get(r) ?? `${nodeOfRef(r)}:gone` : r)); if (c.refs.some(isRound) && DIM_TYPES.includes(c.type)) { c.driving = false; delete c.expr; } }
 }
 
 /** After layers were turned or mirrored: what is level may now stand upright, an across distance may run down, and angles may turn the other way. `quarters` is how many quarter turns it was, or null. */
@@ -82,6 +91,7 @@ export function afterTurn(page, ids, quarters) {
 /** Whether `refs` suit `type`, in words: null when they do, else why not. */
 export function refsProblem(type, refs, geo) {
   const k = refs.map((r) => kindOfRef(geo, r)); if (k.includes(null)) return 'It names a point or side that is no longer there.';
+  if (refs.some(isRound) && type !== 'distance' && type !== 'radius') return `A hole that is part of ${geo.owner[refs.find(isRound)].name} can be measured, not held. Take the shape apart first.`;
   const is = (...want) => k.length === want.length && want.every((w, i) => w.split('|').includes(k[i]));
   const ok = {
     coincident: is('point', 'point|line|circle') || is('line|circle', 'point'), parallel: is('line', 'line'), perpendicular: is('line', 'line'),
@@ -133,9 +143,9 @@ export function sketchOf(page, cons, { hold = new Set(), pin = new Set(), values
   const sk = { v: 1, points: {}, entities: {}, constraints: [] };
   for (const n of nodes.values()) {
     const g = geometryOf(n), fixed = !loose && (hold.has(n.id) || n.type === 'frame' || isLocked(page, n.id));
-    for (const [r, [x, y]] of Object.entries(g.points)) sk.points[r] = fixed || pin.has(r) ? { x, y, fixed: true } : { x, y };
+    for (const [r, [x, y]] of Object.entries(g.points)) if (!isRound(r)) sk.points[r] = fixed || pin.has(r) ? { x, y, fixed: true } : { x, y };
     for (const [r, [p1, p2]] of Object.entries(g.lines)) sk.entities[r] = { type: 'line', p1, p2 };
-    for (const [r, { c, r: rad }] of Object.entries(g.circles)) sk.entities[r] = { type: 'circle', c, r: rad };
+    for (const [r, { c, r: rad }] of Object.entries(g.circles)) if (!isRound(r)) sk.entities[r] = { type: 'circle', c, r: rad };
     if ((n.type === 'rect' || n.type === 'frame') && !fixed) { // a rectangle stays a rectangle: its sides stay level and upright
       sk.constraints.push({ id: `_${n.id}.1`, type: 'horizontal', refs: [`${n.id}:nw`, `${n.id}:ne`] }, { id: `_${n.id}.2`, type: 'horizontal', refs: [`${n.id}:sw`, `${n.id}:se`] }, { id: `_${n.id}.3`, type: 'vertical', refs: [`${n.id}:nw`, `${n.id}:sw`] }, { id: `_${n.id}.4`, type: 'vertical', refs: [`${n.id}:ne`, `${n.id}:se`] });
     }
@@ -215,7 +225,7 @@ function sidesOf(n, id, at) {
  * An open path that is joined to others at both ends runs between them, so it stretches as they move and keeps nothing.
  */
 function keepsOf(page, { sketch, live, nodes }) {
-  const at = (r) => sketch.points[r], out = [], list = [...nodes.values()].filter((n) => n.type !== 'frame' && !Object.keys(geometryOf(n).points).every((r) => at(r).fixed)), box = new Map(list.map((n) => [n, boxOf(n)]));
+  const at = (r) => sketch.points[r], out = [], list = [...nodes.values()].filter((n) => n.type !== 'frame' && !Object.keys(geometryOf(n).points).every((r) => isRound(r) || at(r).fixed)), box = new Map(list.map((n) => [n, boxOf(n)]));
   const holds = (b, a) => inside(a, b) && !inside(b, a), geo = pageGeometry(page), deep = new Map(list.map((n) => [n, list.reduce((k, m) => k + (holds(box.get(m), box.get(n)) ? 1 : 0), 0)])); // what lies inside another shape gives way before it, and then what was constrained last
   const gap = (id, a, b, axis) => gapOf(at, id, a, b, axis);
   for (const n of list.sort((a, b) => deep.get(a) - deep.get(b))) {

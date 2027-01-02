@@ -22,7 +22,7 @@ Layers:
  {"op":"set_style","page":P,"ids":[layers or groups],"fill"?,"stroke"?,"radius"?,"part"?:true} (with "part":true a fill or stroke may hold only what changes, and layers without one are left alone)   {"op":"set_path","page":P,"id","anchors","closed"}
  {"op":"set_text","page":P,"id","text"?,"size"?,"font"?,"weight"?,"align"?,"w","h"}   {"op":"rename_node","page":P,"id","name"}
  {"op":"duplicate_nodes","page":P,"ids","dx","dy"}   {"op":"remove_nodes","page":P,"ids"}   {"op":"group_nodes","page":P,"ids","name"?}   {"op":"ungroup","page":P,"id"}
- {"op":"combine","page":P,"ids":[two or more shapes],"how":"union|subtract|intersect|exclude"}   {"op":"offset","page":P,"id","by":mm (out +, in -)}   {"op":"join_paths","page":P,"ids"} (lines and open paths that meet end to end, as one outline; combine takes closed shapes only)
+ {"op":"combine","page":P,"ids":[two or more shapes],"how":"union|subtract|intersect|exclude"}   {"op":"offset","page":P,"id","by":mm (out +, in -)}   {"op":"join_paths","page":P,"ids"} (lines and open paths that meet end to end, as one outline; combine takes closed shapes only)   {"op":"take_apart","page":P,"id":path with holes} (the outside and each hole as layers of their own)
  {"op":"turn_nodes","page":P,"ids","by":degrees counterclockwise,"about"?:[x,y]}   {"op":"mirror_nodes","page":P,"ids","axis":"x (left and right swap)|y (top and bottom swap)","about"?:[x,y]}
  {"op":"to_path","page":P,"ids"} (a rectangle or an ellipse as a path, to edit its points or trim it)
  {"op":"trim","page":P,"id":path,"at":[x,y]}   {"op":"fillet","page":P,"id":path,"index":point,"radius":mm}
@@ -32,7 +32,7 @@ Parameters, constraints and dimensions:
  {"op":"add_constraint","page":P,"type":T,"refs":[...],"value"?|"expr"?,"axis"?:"x|y","diameter"?:true,"dim"?:{"off":mm}}
    T: coincident, parallel, perpendicular, equal, horizontal, vertical, tangent, distance, angle, radius, fixed. Refs name points and sides:
    "<id>:nw|ne|se|sw" a rectangle's or frame's corner, "<id>~n|e|s|w" its side; "<id>:<i>" a path's i-th point, "<id>~<i>" its straight side from point i;
-   "<id>:c" an ellipse's centre; "<id>" a circle. distance: two points, or a point and a side (axis x or y for across or down only); angle: two sides, measured inside the corner where they meet; radius: a circle.
+   "<id>:c" an ellipse's centre; "<id>" a circle; "<id>~o<k>" and "<id>:o<k>" a round hole of a path and its centre (k counts its holes from 1), to be measured only: take_apart makes it a circle that takes a size. distance: two points, or a point and a side (axis x or y for across or down only); angle: two sides, measured inside the corner where they meet; radius: a circle.
    A distance, angle or radius with "dim" is drawn as a dimension; it drives the drawing unless "driving":false.
  {"op":"set_constraint","page":P,"id","value"?|"expr"?,"driving"?}   {"op":"remove_constraints","page":P,"ids"}
 Drawing: {"op":"set_units","units":"mm|cm|in|pt|px"}   {"op":"add_page","name"?}   {"op":"add_guide","page":P,"axis":"x|y","pos"}

@@ -2,7 +2,7 @@
 // has the arcs and curves that went in. It is what combining shapes, offsetting closed ones and reading SVG fills rest on. The outlines are cut
 // where they cross, each piece is kept when one side of it is inside and the other is not, and the kept pieces are joined into rings.
 // Only which side is which is asked of straight sides; where curves cross is worked out on the curves. No DOM, no library.
-import { at, breaks, meet, settleOn, crossings, boxOfEdge, cut, dist, sub, cross, part, joined, anchorsOf, ringsOf, pointsOf, beside, bendable, arc, line, dir, dot, narrowest } from './curves.js';
+import { at, breaks, meet, settleOn, crossings, boxOfEdge, cut, dist, sub, cross, part, joined, anchorsOf, edgesOf, ringsOf, pointsOf, beside, bendable, arc, line, dir, dot, narrowest } from './curves.js';
 
 const NEAR = 1e-5, SIDE = 5e-5, MOST = 60000, THIN = [2e-3, 0.05, Infinity]; // THIN: a loop has to be a good deal wider than SIDE, or its one side cannot be told from the other
 /** Calls hit(i, j) for every two boxes that touch. */
@@ -105,6 +105,12 @@ function moved(was, d, thin) {
  * Returns rings of path points, null when both rules fill the same, undefined when the outlines are too tangled.
  */
 export function evenOdd(rings) {
-  const list = rings.map((r) => r.filter((a) => a)).filter((r) => r.length > 1); if (list.length === 1 && list[0].length < 4 && !list[0].some((a) => a.ox !== undefined || a.ix !== undefined)) return null; const edges = ringsOf({ type: 'path', anchors: list[0], closed: true, rings: list.slice(1) });
-  const r = region([{ rings: edges, rule: 'nonzero' }, { rings: edges, rule: 'evenodd' }], (is) => is[0], { same: (is) => is[1] }); return r && r.map((e) => anchorsOf(e, true));
+  const list = rings.map((r) => r.filter((a) => a)).filter((r) => r.length > 1).map((a) => ({ a, edges: edgesOf(a, true) })).filter((r) => r.edges.length), group = list.map((_, i) => i), top = (i) => { while (group[i] !== i) i = group[i] = group[group[i]]; return i; };
+  pairs(list.map(({ edges }) => edges.map(boxOfEdge).reduce((p, q) => ({ x0: Math.min(p.x0, q.x0), y0: Math.min(p.y0, q.y0), x1: Math.max(p.x1, q.x1), y1: Math.max(p.y1, q.y1) }))), (i, j) => { group[top(i)] = top(j); }); // outlines that do not reach each other are looked at by themselves: a traced picture has thousands
+  const sets = new Map(); list.forEach((r, i) => { const k = top(i); if (!sets.has(k)) sets.set(k, []); sets.get(k).push(r); }); const out = []; let same = true;
+  for (const set of sets.values()) {
+    const edges = set.map((r) => r.edges), plain = set.length === 1 && set[0].a.length < 4 && edges[0].every((e) => e.k === 'l'), r = plain ? null : region([{ rings: edges, rule: 'nonzero' }, { rings: edges, rule: 'evenodd' }], (is) => is[0], { same: (is) => is[1] });
+    if (r === undefined) return undefined; if (r) { same = false; out.push(...r.map((e) => anchorsOf(e, true))); } else out.push(...set.map((q) => q.a));
+  }
+  return same ? null : out;
 }

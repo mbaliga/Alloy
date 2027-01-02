@@ -5,14 +5,14 @@
 // paths and text, with a fill and a stroke). Later Draft items add to it; the file stays one JSON file with one guide per line, so a change to a guide is one line in git.
 import { defineOps, applyOps, newId, stringify, readFile, OpError } from '../../packages/doc/src/index.js';
 import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
-import { TYPES as CON_TYPES, DIM_TYPES, pageGeometry, geometryOf, kindOfRef, refsProblem, measure, signOf, solvePage, constraintWords, nodeOfRef, followRefs, afterTurn, raysOf, aimRays, settledBy } from './constraints.js';
+import { TYPES as CON_TYPES, DIM_TYPES, pageGeometry, geometryOf, kindOfRef, refsProblem, measure, signOf, solvePage, constraintWords, nodeOfRef, isRound, followRefs, afterTurn, raysOf, aimRays, settledBy } from './constraints.js';
 import { isUnit, formatLength, UNIT_NAMES, UNITS, parseLength, parseNumber, asMeant } from './units.js';
 import { inUnits, markLengths } from './exprs.js';
 import { find, walk, indexOf, isLocked, boxOf, boxesOf, isEmpty, inside, overlaps } from './scene.js';
 import { PRESET } from './presets.js';
-import { KINDS, FONTS, isColour, translate, scaleShape, dashOf, lineKind, LINES } from './shapes.js';
+import { KINDS, FONTS, DEFAULT_STYLE, DEFAULT_FILL, isColour, translate, scaleShape, dashOf, lineKind, LINES } from './shapes.js';
 import { combine, HOW } from './booleans.js';
-import { offsetClosed, offsetOpen, trimAt, filletAt, nearestOn, joinEnds } from './edit.js';
+import { offsetClosed, offsetOpen, trimAt, filletAt, takeApart,  nearestOn, joinEnds } from './edit.js';
 import { edgesOf, ringsOf, anchorsOf } from './curves.js';
 import { turnShape, turnGuide, turnMap, mirrorMap, quartersOf } from './turn.js';
 import { lightCopy, reshare } from './sharing.js';
@@ -156,6 +156,8 @@ const reRef = (c, map, id) => ({ ...JSON.parse(JSON.stringify(c)), id, refs: c.r
 const leftWords = (n) => (n ? `; ${n} ${n === 1 ? 'dimension or constraint that also holds' : 'dimensions or constraints that also hold'} other layers ${n === 1 ? 'was' : 'were'} not copied` : '');
 /** A line to draw a shape that had only a fill, once it is no longer a closed shape. */
 const lineOf = (n) => n.stroke || (n.fill ? { color: n.fill.color, width: 0.5, opacity: n.fill.opacity, cap: 'round', join: 'round' } : null);
+/** Why a dimension on a round outline of a path takes no size. */
+const roundWords = (p, refs) => { const n = find(p, nodeOfRef(refs.find(isRound))).node; return n.rings ? `This hole is part of ${n.name}, so its size only shows here. Take the shape apart to change it.` : `${n.name} is an outline, not a circle, so its size only shows here.`; };
 /** Points changed by a step: a new number of points renumbers them, so constraints follow the places, not the numbers. */
 const newPoints = (p, n, set) => { const was = geometryOf(n), k = n.anchors.length; set(); if (n.anchors.length !== k) followRefs(p, was, [n]); };
 
@@ -209,7 +211,7 @@ export const OPS = defineOps({
       const p = pageOf(doc, op.page), type = op.type; if (!CON_TYPES.includes(type)) throw new Error(`"${type}" is not a constraint Draft knows.`);
       const refs = Array.isArray(op.refs) ? op.refs.map(String) : []; const geo = pageGeometry(p), why = refsProblem(type, refs, geo); if (why) throw new Error(why);
       if (new Set(refs).size !== refs.length) throw new Error('A constraint needs two different things.');
-      const c = { op: 'add_constraint', page: op.page, id: ctx.newId('k'), type, refs };
+      const c = { op: 'add_constraint', page: op.page, id: ctx.newId('k'), type, refs }, round = refs.some(isRound); if (round && (op.value !== undefined || op.expr)) throw new Error(roundWords(p, refs));
       if (op.axis !== undefined) { if (type !== 'distance' || !['x', 'y'].includes(op.axis) || refs.some((r) => !(r in geo.points))) throw new Error('Only a distance between two points can be taken across (x) or down (y).'); c.axis = op.axis; }
       if (op.diameter !== undefined) { if (type !== 'radius') throw new Error('Only a circle has a diameter.'); c.diameter = !!op.diameter; }
       if (type === 'angle') c.rays = raysOk(op.rays) || raysOf(geo, refs);
@@ -218,7 +220,7 @@ export const OPS = defineOps({
         if (op.expr !== undefined && op.expr !== null && String(op.expr).trim() !== '') Object.assign(c, valueOf(doc, type, String(op.expr), now), { given: true });
         else if (op.value !== undefined) { c.value = dimValue(type, op.value, now); c.given = true; }
         if (op.dim !== undefined) c.dim = { off: finite(op.dim && op.dim.off !== undefined ? op.dim.off : 0, 'A dimension offset') };
-        if (op.driving === false) c.driving = false;
+        if (op.driving === false || round) c.driving = false;
       }
       return c;
     },
@@ -232,7 +234,7 @@ export const OPS = defineOps({
   set_constraint: {
     clean(op, doc) {
       const p = pageOf(doc, op.page), c = (p.constraints || []).find((k) => k.id === op.id); if (!c) throw new Error('That constraint is no longer on this page.');
-      const o = { op: 'set_constraint', page: op.page, id: op.id };
+      const o = { op: 'set_constraint', page: op.page, id: op.id }; if (c.refs.some(isRound) && (op.expr !== undefined || op.value !== undefined || op.driving)) throw new Error(roundWords(p, c.refs));
       if (op.expr !== undefined || op.value !== undefined) {
         if (!DIM_TYPES.includes(c.type)) throw new Error(`${TYPE_CAP[c.type]} has no value to change.`);
         const now = c.value; if (op.expr !== undefined && op.expr !== null && String(op.expr).trim() !== '') Object.assign(o, valueOf(doc, c.type, String(op.expr), now)); else { o.value = dimValue(c.type, op.value, now); o.expr = null; }
@@ -615,11 +617,24 @@ export const OPS = defineOps({
     apply(doc, op) {
       const p = pageOf(doc, op.page), list = find(p, op.ids[0]).list, at = Math.max(...op.ids.map((id) => list.findIndex((x) => x.id === id)));
       const n = { id: op.id, type: 'path', name: op.name, anchors: op.anchors, closed: true, fill: op.fill, stroke: op.stroke }; if (op.rings.length) n.rings = op.rings;
-      if (!n.fill && !n.stroke) n.fill = { color: '#c9ced4', opacity: 1 };
+      if (!n.fill && !n.stroke) n.fill = { ...DEFAULT_FILL };
       list.splice(at + 1, 0, n); for (let i = list.length - 1; i >= 0; i--) if (op.ids.includes(list[i].id)) list.splice(i, 1);
     },
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} combined (${op.how}) into ${op.name}`,
     targets: (op) => op.ids,
+  },
+  take_apart: { // what combining made, or a file brought in as one: the outside and every hole as layers of their own, to be sized and moved
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page), f = find(p, op.id), n = f && f.node; if (!n || n.type !== 'path' || !n.closed || !n.rings) throw new Error('Only a shape with holes or several outlines can be taken apart.');
+      const call = namer(p), list = takeApart(n), dims = (p.constraints || []).filter((c) => c.refs.some((r) => isRound(r) && nodeOfRef(r) === n.id)).map((c) => c.id); return { op: 'take_apart', page: op.page, id: op.id, ...(dims.length ? { dims } : {}), holes: list.filter((q) => q.hole).length, parts: list.map(({ hole, shape }, i) => (i ? { id: ctx.newId('s'), name: call(hole ? 'Hole' : n.name), fill: hole ? null : n.fill || null, stroke: n.stroke || (hole ? { ...DEFAULT_STYLE.ellipse.stroke } : null), ...shape } : shape)) };
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), f = find(p, op.id), n = f.node, was = geometryOf(n), [first, ...rest] = JSON.parse(JSON.stringify(op.parts)); for (const k of ['anchors', 'closed', 'rings']) delete n[k];
+      Object.assign(n, first); f.list.splice(f.index + 1, 0, ...rest); followRefs(p, was, [n, ...rest]); const geo = op.dims && pageGeometry(p);
+      for (const c of p.constraints || []) if (op.dims?.includes(c.id) && !c.refs.some(isRound) && c.refs.every((r) => kindOfRef(geo, r))) { delete c.driving; c.value = measure(geo, c); const sign = signOf(p, c); if (sign !== undefined) c.sign = sign; } // a circle of its own takes a size again
+    },
+    say: (op, doc) => { const some = (n, one) => (n ? [`${n} ${one}${n === 1 ? '' : 's'}`] : []); return `${namesOf(pageOf(doc, op.page), [op.id])} taken apart: ${[...some(op.parts.length - op.holes, 'outline'), ...some(op.holes, 'hole')].join(' and ')}`; },
+    targets: (op) => [op.id],
   },
   join_paths: { // lines and arcs that meet end to end as one path, closed when it comes round to where it began
     clean(op, doc) {
@@ -750,7 +765,7 @@ const SIZES = { add_constraint: (op) => (op.value !== undefined ? op.id : null),
  */
 function settle(r) {
   const doc = r.doc, holds = new Map(), touched = new Set(), sized = new Set(), added = new Set(), asked = new Set();
-  for (const st of r.steps) { const p = st.op.page; if (p) touched.add(p); if (st.op.op === 'set_param' || st.op.op === 'remove_param') for (const pg of doc.pages) touched.add(pg.id); if (st.op.op === 'add_constraint' && DIM_TYPES.includes(st.op.type) && !st.op.given && st.op.driving !== false) asked.add(st.op.id); if (st.op.op === 'add_constraint' && !DIM_TYPES.includes(st.op.type) && st.op.type !== 'fixed') added.add(st.op.id); if (SIZES[st.op.op]) sized.add(SIZES[st.op.op](st.op)); const h = HOLDS[st.op.op]; if (h && p) { const set = holds.get(p) || new Set(); const pg = doc.pages.find((q) => q.id === p); for (const d of deep(pg, h(st.op))) set.add(d); holds.set(p, set); } }
+  for (const st of r.steps) { const p = st.op.page; if (p) touched.add(p); if (st.op.op === 'set_param' || st.op.op === 'remove_param') for (const pg of doc.pages) touched.add(pg.id); if (st.op.op === 'add_constraint' && DIM_TYPES.includes(st.op.type) && !st.op.given && st.op.driving !== false) asked.add(st.op.id); if (st.op.op === 'add_constraint' && !DIM_TYPES.includes(st.op.type) && st.op.type !== 'fixed') added.add(st.op.id); for (const id of st.op.op === 'take_apart' ? st.op.dims || [] : []) asked.add(id); if (SIZES[st.op.op]) sized.add(SIZES[st.op.op](st.op)); const h = HOLDS[st.op.op]; if (h && p) { const set = holds.get(p) || new Set(); const pg = doc.pages.find((q) => q.id === p); for (const d of deep(pg, h(st.op))) set.add(d); holds.set(p, set); } }
   let dropped = 0; const said = []; // sizes that changed because the dimensions left no other way: never without a word
   for (const pg of doc.pages) {
     if (pg.constraints && !pg.constraints.length) delete pg.constraints; if (!touched.has(pg.id) || !pg.constraints) continue;
@@ -815,7 +830,7 @@ export function cleanLayers(list, seen = new Set(), depth = 0) {
 }
 function cleanConstraints(list) {
   if (!Array.isArray(list) || !list.every((c) => c && typeof c.id === 'string' && CON_TYPES.includes(c.type) && Array.isArray(c.refs) && c.refs.every((r) => typeof r === 'string') && (!DIM_TYPES.includes(c.type) || Number.isFinite(c.value)))) throw new Error('the constraints cannot be read');
-  return list.map((c) => { const o = { ...c }; if (o.expr !== undefined && typeof o.expr !== 'string') delete o.expr; if (o.axis !== undefined && o.axis !== 'x' && o.axis !== 'y') delete o.axis; if (o.rays !== undefined && !(o.type === 'angle' && raysOk(o.rays))) delete o.rays; if (o.dim !== undefined) { if (o.dim && Number.isFinite(o.dim.off)) o.dim = { off: o.dim.off }; else delete o.dim; } return o; });
+  return list.map((c) => { const o = { ...c }; if (o.expr !== undefined && typeof o.expr !== 'string') delete o.expr; if (o.refs.some(isRound) && DIM_TYPES.includes(o.type)) { o.driving = false; delete o.expr; } if (o.axis !== undefined && o.axis !== 'x' && o.axis !== 'y') delete o.axis; if (o.rays !== undefined && !(o.type === 'angle' && raysOk(o.rays))) delete o.rays; if (o.dim !== undefined) { if (o.dim && Number.isFinite(o.dim.off)) o.dim = { off: o.dim.off }; else delete o.dim; } return o; });
 }
 
 /** A drawing from a file, or an Error with a plain sentence. Missing pieces of an older or hand-made file are filled in. */

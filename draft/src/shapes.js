@@ -10,10 +10,12 @@ export const FONTS = { sans: 'system-ui,-apple-system,"Segoe UI",Roboto,sans-ser
 export const LINE_HEIGHT = 1.25;
 export const PT = 25.4 / 72;
 /** Where new shapes start, until the person picks their own (the UI remembers the last style used, on the device). */
+export const DEFAULT_FILL = Object.freeze({ color: '#c9ced4', opacity: 1 }); // what a shape gets when a fill is asked for
+const THIN = Object.freeze({ color: '#000000', width: 0.35, opacity: 1, cap: 'round', join: 'miter' }); // black on paper, the theme's ink on the screen
 export const DEFAULT_STYLE = Object.freeze({
-  rect: { fill: { color: '#c9ced4', opacity: 1 }, stroke: null },
-  ellipse: { fill: { color: '#c9ced4', opacity: 1 }, stroke: null },
-  path: { fill: null, stroke: { color: '#5b6570', width: 0.5, opacity: 1, cap: 'round', join: 'round' } },
+  rect: { fill: null, stroke: THIN },
+  ellipse: { fill: null, stroke: THIN },
+  path: { fill: null, stroke: { ...THIN, cap: 'round', join: 'round' } },
   text: { fill: { color: '#1e2328', opacity: 1 }, stroke: null },
 });
 
