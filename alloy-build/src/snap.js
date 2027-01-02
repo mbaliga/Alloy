@@ -44,9 +44,9 @@ export function parseLen(s, units = 'm') {
   const neg = s[0] === '-'; let t = 0, r = neg ? s.slice(1) : s; while (r) { const m = /^\s*(\d*\.?\d+)\s*(mm|cm|m|ft|in|'|")(?![a-z_])/.exec(r); if (!m) return NaN; t += Number(m[1]) * UNIT[m[2]]; r = r.slice(m[0].length).trim(); } return neg ? -t : t;
 }
 function calc(s) { let i = 0; const ws = () => { while (s[i] === ' ') i++; }, atom = () => { ws(); if (s[i] === '-') { i++; return -atom(); } if (s[i] === '+') { i++; return atom(); } if (s[i] === '(') { i++; const v = sum(); ws(); if (s[i++] !== ')') throw 0; return v; } const m = /^\d*\.?\d+/.exec(s.slice(i)); if (!m) throw 0; i += m[0].length; return Number(m[0]); }, prod = () => { let v = atom(); for (ws(); s[i] === '*' || s[i] === '/'; ws()) v = s[i++] === '*' ? v * atom() : v / atom(); return v; }, sum = () => { let v = prod(); for (ws(); s[i] === '+' || s[i] === '-'; ws()) v = s[i++] === '+' ? v + prod() : v - prod(); return v; }; const v = sum(); ws(); if (i < s.length) throw 0; return v; }
-/** The two halves of "4 x 3", "4; 3", "4 3", 12'6" x 10' or "bay x 3", from plain text. An x inside a name is not a break, and "6 1/2" is not two sizes. */
-export function splitPair(s) {
-  s = String(s).trim(); const a = s.split(/\s*[×;]\s*|(?<=(?<![A-Za-z_]\w*)\d|[)'"]|\d\s?(?:mm|cm|m|ft|in))\s*x\s*|\s+x(?=[\s\d.(])\s*|(?<=\d)x(?=[\d(])/i); if (a.length > 1) return a;
+/** The two halves of "4 x 3", "4; 3", "4 3", 12'6" x 10' or "bay x 3", from plain text. An x inside a name is not a break, and "6 1/2" is not two sizes. star: where only two sizes make sense, 6*4 is two as well. */
+export function splitPair(s, star = false) {
+  s = String(s).trim(); const a = s.split(/\s*[×;]\s*|(?<=(?<![A-Za-z_]\w*)\d|[)'"]|\d\s?(?:mm|cm|m|ft|in))\s*x\s*|\s+x(?=[\s\d.(])\s*|(?<=\d)x(?=[\d(])|\s+by\s+/i); if (a.length > 1) return a; if (star && /^[^*]+\*[^*]+$/.test(s)) return s.split(/\s*\*\s*/);
   return /^[\s\d.,+*/()'"-]*(?:(?:mm|cm|m|ft|in)\b[\s\d.,+*/()'"-]*)*$/i.test(s) && !/\d\s+\d+\/\d/.test(s) ? s.split(/,?\s+(?=\d)/) : a;
 }
 /** Two sizes, for a rectangle. */

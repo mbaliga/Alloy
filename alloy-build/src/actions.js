@@ -5,6 +5,7 @@
 import { TYPES } from './doc.js';
 import { neighbours, joinOps, divideOp, wallsOf, besideStep, sidesOf } from './rooms.js';
 import { clearOf } from './grips.js';
+import { openAir } from './resolve.js';
 import { LOOKS, looksOf } from './looks.js';
 import { icon } from './icons.js';
 
@@ -32,7 +33,7 @@ export function createActions(app) {
     { id: 'joinroom', label: (c) => `Join with ${beside(c).room.name}`, icon: 'join', key: 'j', group: 'Cut and join', on: (c) => c.kind === 'room' && !!beside(c), row: 1, run: (c) => { const at = c.room.at; if (app.commit(joinOps(beside(c)))) app.selectRoomAt(at); } },
     { id: 'roomdoor', label: 'Add a door', icon: 'door', group: 'Add', on: (c) => c.kind === 'room', row: 1, run: opening('door') }, { id: 'roomwindow', label: 'Add a window', icon: 'window', group: 'Add', on: (c) => c.kind === 'room', row: 1, run: opening('window') },
     { id: 'rename', label: 'Name this room', icon: 'name', key: 'f2', group: 'Change', on: (c) => c.kind === 'room', run: (c) => app.nameRoom(c.room) }, { id: 'floor', label: 'Its floor', icon: 'slab', group: 'Change', on: (c) => c.kind === 'room' && app.model().items.some((o) => o.type === 'slab' && o.level === c.lv.id), run: (c) => app.select([app.model().items.find((o) => o.type === 'slab' && o.level === c.lv.id).id]) },
-    { id: 'roomcopy', label: 'Copy beside it', icon: 'copy', key: 'mod+d', group: 'Edit', on: (c) => c.kind === 'room', row: 1, run: (c) => { const by = besideStep(c.room, c.lv).map(Math.round), at = [c.room.at[0] + by[0], c.room.at[1] + by[1]]; if (app.commit([{ op: 'copy', ids: wallsOf(c.room, c.lv).map((w) => w.src.id), by }])) app.selectRoomAt(at); } },
+    { id: 'roomcopy', label: 'Copy beside it', icon: 'copy', key: 'mod+d', group: 'Edit', on: (c) => c.kind === 'room', row: 1, run: (c) => { const by = besideStep(c.room, c.lv).map(Math.round), at = [c.room.at[0] + by[0], c.room.at[1] + by[1]]; const W = wallsOf(c.room, c.lv), t = app.outerWall(), out = W.filter((w) => !w.outer.length && !w.src.build && w.kind !== 'curtain' && w.t < t && openAir(c.lv, [w.mid[0] + by[0], w.mid[1] + by[1]])); /* a wall between rooms whose copy stands outdoors is as thick as one there */ if (app.commit([{ op: 'copy', ids: W.map((w) => w.src.id), by, ...(out.length ? { as: Object.fromEntries(out.map((w) => [w.src.id, { t }])) } : {}) }])) app.selectRoomAt(at); } },
     // any part
     { id: 'look', label: (c) => `Next ${looksOf(c.o.src)[0].label.toLowerCase()}`, icon: 'look', key: 'e', group: 'Change', on: (c) => c.kind === 'part' && free(c) && !!looksOf(c.o.src)[0], run: nextLook }, { id: 'turn', label: 'Turn 90°', icon: 'turn', key: 'space', group: 'Change', on: (c) => some(c) && free(c) && whole(c) && !c.list.some((o) => TYPES[o.type].host || o.type === 'roof') && (c.kind === 'parts' || c.o.type !== 'wall'), row: (c) => c.o?.type === 'stair', run: turn(90) },
     { id: 'curve', label: (c) => (c.o.path.arc ? 'Make it straight' : 'Bend it'), icon: 'curve', group: 'Change', on: (c) => is('wall')(c) && !c.o.lean && c.o.h2 == null, run: (c) => { if (set(c, { bow: c.o.path.arc ? 0 : Math.round(c.o.len / 6 / 50) * 50 }) && !c.o.path.arc) app.say('Drag the handle to bend it more'); } },

@@ -12,7 +12,8 @@ const mm = (v, next) => `${Number(v.toPrecision(12))}mm${/[A-Za-z_\d]/.test(next
 
 /** Marks, dashes, one-character fractions and unit words in their plain form. */
 export const marks = (s) => String(s).trim().replace(/[’‘′ʹʼ´`＇]/g, "'").replace(/[”“″ʺ„＂]/g, '"').replace(/''/g, '"').replace(/[−–—‐‑]/g, '-').replace(/⁄/g, '/').replace(/(\d?)\s*([½⅓⅔¼¾⅛⅜⅝⅞])/g, (_, d, f) => (d ? d + ' ' : '') + FRAC[f])
-  .replace(/(\d\s*)(inch(?:es)?|foot|feet|(?:milli|centi)?met(?:re|er)s?)(?![A-Za-z_0-9])/gi, (_, n, w) => n + (/^i/i.test(w) ? 'in' : /^f/i.test(w) ? 'ft' : /^mi/i.test(w) ? 'mm' : /^c/i.test(w) ? 'cm' : 'm'));
+  .replace(/(\d\s*)(inch(?:es)?|foot|feet|(?:milli|centi)?met(?:re|er)s?)(?![A-Za-z_0-9])/gi, (_, n, w) => n + (/^i/i.test(w) ? 'in' : /^f/i.test(w) ? 'ft' : /^mi/i.test(w) ? 'mm' : /^c/i.test(w) ? 'cm' : 'm'))
+  .replace(/(\d|['"]|\d\s?(?:mm|cm|m|ft|in))\s+by\s+(?=[\d.(])/gi, '$1 x ');
 
 /**
  * { s, unsure }: the text in its plain spelling; unsure when it can be read in two ways, so that the reading is shown. A comma is a decimal one, except in
@@ -35,9 +36,11 @@ export function plain(text, units = 'm') {
   if (units === 'ft' && /^\d+\s*-\s*\d+(\.\d+)?\s*("|in)$/i.test(s)) unsure = true; // 12-6": twelve feet less six inches, as it stands
   return { s, unsure };
 }
+/** A size with no unit before an x and one that has it: 12 x 10 ft is twelve feet by ten. */
+const PAIR = new RegExp(String.raw`(?<![\w./])(${N}(?:\s+\d+/\d+)?)\s*[x×]\s*(?=(${N}(?:\s+\d+/\d+)?)(\s*(?:${FT}|${IN})))`, 'gi');
 /** The feet, inches and fractions written in a sentence, each with its size: [[text, mm]]. For the model, which is told what the app reads. */
 export function sizesIn(text) {
-  const s = marks(text), out = [], one = new RegExp(String.raw`(?<![\w./])(?:\d+(?:\.\d+)?\s*${FT}(?:\s*-?\s*(?:\d+(?:\s+|-))?\d+(?:[./]\d+)?\s*${IN})?|(?:\d+(?:\s+|-))?\d+/\d+\s*${IN}|\d+(?:\.\d+)?\s*")(?![A-Za-z_])`, 'gi');
+  const s = marks(text).replace(PAIR, '$1$3 x '), out = [], one = new RegExp(String.raw`(?<![\w./])(?:\d+(?:\.\d+)?\s*${FT}(?:\s*-?\s*(?:\d+(?:\s+|-))?\d+(?:[./]\d+)?\s*${IN})?|(?:\d+(?:\s+|-))?\d+/\d+\s*${IN}|\d+(?:\.\d+)?\s*")(?![A-Za-z_])`, 'gi');
   for (const [t] of s.matchAll(one)) { const p = plain(t, 'mm').s, m = /^([\d.]+)(mm|'|"|ft|in)$/i.exec(p.replace(/\s/g, '')); if (m && !out.some((x) => x[0] === t)) out.push([t, Math.round(m[1] * MM[m[2].toLowerCase()] * 100) / 100]); }
   return out;
 }

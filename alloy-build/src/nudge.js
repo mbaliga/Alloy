@@ -20,7 +20,7 @@ export function roomsOverlap({ before, doc, model, level, pts, ids, redo }) {
   if (one) { // beside: the new room keeps its size and moves the shortest way out, on to the old one's wall
     const a = bounds(old[0].loop), b = bounds(pts), ways = [[a.max[0] - b.min[0], 0], [a.min[0] - b.max[0], 0], [0, a.max[1] - b.min[1]], [0, a.min[1] - b.max[1]]].sort((p, q) => Math.hypot(...p) - Math.hypot(...q)), free = ways.find((d) => { const p = pts.map((q) => [q[0] + d[0], q[1] + d[1]]); return !was.rooms.some((r) => overlapOf(centreLoop(r, was.walls), p) > AREA); });
     if (free && square(old[0].loop)) { // the side that is shared keeps to the old wall's middle; the far ones go on by the difference in thickness, so the clear size stays
-      const k = free[0] ? 0 : 1, up = free[k] > 0, edge = up ? a.max[k] : a.min[k], W = sidesOf(old[0].room, was.walls).map((x) => x.wall).find((w) => w && Math.abs(w.a[k] - edge) < 2 && Math.abs(w.b[k] - edge) < 2), t = ids.map((i) => model.byId.get(i)).find((w) => w)?.t, more = W && t ? (W.t - t) / 2 * (up ? 1 : -1) : 0, near = up ? b.min[k] : b.max[k], put = (q) => { const p = [q[0] + free[0], q[1] + free[1]]; if (Math.abs(q[k] - near) > 1) p[k] += more; return p; };
+      const k = free[0] ? 0 : 1, up = free[k] > 0, edge = up ? a.max[k] : a.min[k], W = sidesOf(old[0].room, was.walls).map((x) => x.wall).find((w) => w && Math.abs(w.a[k] - edge) < 2 && Math.abs(w.b[k] - edge) < 2), near = up ? b.min[k] : b.max[k], mine = ids.map((i) => model.byId.get(i)).filter(Boolean), t = (mine.find((w) => Math.abs(w.a[k] - near) < 2 && Math.abs(w.b[k] - near) < 2) || mine[0])?.t, more = W && t ? (W.t - t) / 2 * (up ? 1 : -1) : 0, put = (q) => { const p = [q[0] + free[0], q[1] + free[1]]; if (Math.abs(q[k] - near) > 1) p[k] += more; return p; };
       frame = bounds([...pts, ...old[0].loop, ...pts.map(put)]); out.push({ id: 'beside', label: 'Side by side', ops: [{ op: 'remove', ids }, { op: 'add_walls', closed: true, level, pts: pts.map(put), ...redo }] });
     }
   }
@@ -44,7 +44,7 @@ export function wallEnds({ model, ids }) {
 /** A stair with nothing above it to climb to. */
 export function stairUp({ model, ids }) {
   const t = ids.map((i) => model.byId.get(i)).find((o) => o?.type === 'stair' && !o.to && !o.toRoof); if (!t) return null; const l = t.lv, roof = model.items.find((x) => x.type === 'roof' && x.level === l.id && x.kind !== 'flat');
-  return { id: 'stair', text: 'This stair has no floor to climb to', at: t.at, level: l.id, box: bounds(t.foot), choices: [{ id: 'copy', label: `Copy ${l.name} up`, ops: [{ op: 'copy_level', from: l.id }] }, { id: 'empty', label: 'Empty level above', ops: [{ op: 'add_level' }] }, ...(roof ? [{ id: 'flat', label: 'Make the roof flat', ops: [{ op: 'set', id: roof.id, set: { kind: 'flat' } }] }] : []), { id: 'leave', label: 'Leave it', ops: [] }] };
+  return { id: 'stair', text: 'This stair has no floor to climb to', at: t.at, level: l.id, box: bounds(t.foot), choices: [{ id: 'copy', label: `Copy ${l.name} up`, ops: [{ op: 'copy_level', from: l.id, skip: l.walls.flatMap((w) => w.openings).filter((o) => o.type === 'door' && o.outside && !o.of).map((o) => o.id) }] }, { id: 'empty', label: 'Empty level above', ops: [{ op: 'add_level' }] }, ...(roof ? [{ id: 'flat', label: 'Make the roof flat', ops: [{ op: 'set', id: roof.id, set: { kind: 'flat' } }] }] : []), { id: 'leave', label: 'Leave it', ops: [] }] };
 }
 /** A door or window tight against a corner, or a door that would open against another. */
 export function tightDoor({ model, ids }) {

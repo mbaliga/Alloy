@@ -29,7 +29,7 @@ ${types}
 
 OPERATIONS
 {"op":"add","type":"window","wall":"w1","at":2400,"w":1800,"h":1300,"sill":900,"id":"optional","name":"optional"}
-{"op":"add_walls","level":"L0","pts":[[0,0],[8000,0],[8000,6000],[0,6000]],"closed":true,"t":230}   a chain of walls. Stretches where a wall already runs are skipped. Ids follow on: the first new wall gets the next w number
+{"op":"add_walls","level":"L0","pts":[[0,0],[8000,0],[8000,6000],[0,6000]],"closed":true,"t":230}   a chain of walls. Stretches where a wall already runs are skipped. "t" can be a list, one for each side in order: for a room beside another, outer for the sides outdoors and inner for one between rooms. Ids follow on: the first new wall gets the next w number
 {"op":"set","id":"w1","set":{"t":300}}
 {"op":"push","id":"w1","face":"right","by":600}   moves one face by mm, outward when positive. Walls joined to it stretch, openings stay put, floors and roofs follow. Add "stack":true to move the walls in line on the other levels too. Faces: ${Object.entries(FACES).map(([k, v]) => `${k}: ${v}`).join('. ')}
 {"op":"move","ids":["c1"],"by":[dx,dy]}  {"op":"move_corner","level":"L0","from":[x,y],"to":[x,y]}  {"op":"remove","ids":["w3"]}   removing a wall removes its doors and windows

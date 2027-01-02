@@ -457,9 +457,9 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
       case 'add_walls': { // a chain of walls through points
         const pts = Array.isArray(op.pts) ? op.pts.map((p) => P(p, 'pts')) : fail('add_walls needs pts'); if (pts.length < 2) fail('add_walls needs two or more points');
         const list = op.closed ? [...pts, pts[0]] : pts, made = [];
-        const { op: _, pts: _p, closed: _c, id: _i, ...rest } = op, lv = op.level == null ? sortedLevels(d)[0] : level(op.level);
-        for (let i = 0; i + 1 < list.length; i++) for (const [a, b] of uncovered(d, lv.id, list[i], list[i + 1]).flatMap((x) => parted(d, lv.id, ...x))) made.push(put({ ...rest, level: lv.id, type: 'wall', a, b }).id);
-        say(made.length ? `Added walls ${made.join(', ')}` : 'There are walls there already'); break;
+        const { op: _, pts: _p, closed: _c, id: _i, t, ...rest } = op, each = Array.isArray(t); if (each && t.length !== list.length - 1) fail('t is one thickness, or a list with one for each side'); const lv = op.level == null ? sortedLevels(d)[0] : level(op.level);
+        for (let i = 0; i + 1 < list.length; i++) for (const [a, b] of uncovered(d, lv.id, list[i], list[i + 1]).flatMap((x) => parted(d, lv.id, ...x))) made.push(put({ ...rest, ...(t == null ? {} : { t: each ? t[i] : t }), level: lv.id, type: 'wall', a, b }).id);
+        say(!made.length ? 'There are walls there already' : made.length > 1 ? `Added ${made.length} walls` : `Added wall ${made[0]}`); break;
       }
       case 'set': {
         const e = need(op.id); touch(e); const set = op.set || {};
@@ -501,10 +501,10 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
       case 'lock': { if (actor !== 'user') fail('Only the person can lock or unlock'); const e = need(op.id); if (op.locked) e.locked = true; else delete e.locked; say(`${op.locked ? 'Locked' : 'Unlocked'} ${e.name || e.id}`); break; }
       case 'group': { const list = pick(op); if (list.length < 2) fail('A group needs two or more elements'); let n = 1; while (d.elements.some((e) => e.group === 'Group ' + n)) n++; const name = String(op.name || 'Group ' + n).trim().slice(0, 60); if (byId(d, name)) fail(`"${name}" is the id of an element`); for (const e of list) { touch(e); e.group = name; } say(`Grouped ${list.length} parts as ${name}`); break; }
       case 'ungroup': { const list = pick(op); for (const e of list) { touch(e); delete e.group; } say('Ungrouped'); break; }
-      case 'copy': { // plain copies, moved, turned or mirrored. For copies that follow the original, add a repeat
+      case 'copy': { // plain copies, moved, turned or mirrored. For copies that follow the original, add a repeat. as: { id: fields } that differ in the copy of that part
         const list = pick(op), sc = scopeOf(d), by = op.by ? P(op.by, 'by') : [0, 0], times = op.times == null ? 1 : mm(op.times, 'times'), deg = op.turn == null ? 0 : mm(op.turn, 'turn'), about = op.about ? P(op.about, 'about') : middleOf(d, list), flip = op.mirror; if (!(times >= 1 && times <= 200)) fail('times is 1 to 200'); if (flip != null && flip !== 'x' && flip !== 'y') fail('mirror is x or y'); const lv = op.level != null ? level(op.level).id : null;
         if (!flip && !deg && !by[0] && !by[1] && !lv) fail('A copy needs by, turn, mirror or level'); const at0 = ids.length;
-        for (let i = 1; i <= times; i++) { const made = cloneAll(d, list, spin({ by: mul(by, i), deg: deg * i, about, flip: flip && i % 2 ? flip : null }), sc), map = new Map(); let g = null; for (const [src, spec] of made) { if (spec.wallOf) { const h = map.get(spec.wallOf); if (!h) continue; spec.wall = h; delete spec.wallOf; } if (lv && 'level' in spec) spec.level = lv; if (src.group) { if (!g) g = nextGroup(d, src.group); spec.group = g; } if (spec.type === 'wall' && d.elements.some((x) => sameWall(x, spec))) continue; map.set(src.id, put(spec).id); } }
+        for (let i = 1; i <= times; i++) { const made = cloneAll(d, list, spin({ by: mul(by, i), deg: deg * i, about, flip: flip && i % 2 ? flip : null }), sc), map = new Map(); let g = null; for (const [src, spec] of made) { if (spec.wallOf) { const h = map.get(spec.wallOf); if (!h) continue; spec.wall = h; delete spec.wallOf; } if (lv && 'level' in spec) spec.level = lv; if (op.as && Object.hasOwn(op.as, src.id)) Object.assign(spec, op.as[src.id]); if (src.group) { if (!g) g = nextGroup(d, src.group); spec.group = g; } if (spec.type === 'wall' && d.elements.some((x) => sameWall(x, spec))) continue; map.set(src.id, put(spec).id); } }
         if (ids.length === at0) fail('There is nothing to copy there'); say(`Copied ${list.length} ${list.length > 1 ? 'parts' : 'part'}${times > 1 ? ` ${times} times` : ''}`); break;
       }
       case 'paste': { // parts that were copied or cut, from here or from another building
@@ -569,7 +569,7 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
       }
       case 'set_section': { // where a section is cut: across the plan for A, along it for B. null: where it shows most
         if (op.which !== 'long' && op.which !== 'cross') fail('which is long or cross'); const at = op.at == null || op.at === '' ? null : P([mm(op.at, 'at'), 0], 'at')[0], { [op.which]: _was, ...rest } = d.sections || {}; d.sections = at == null ? rest : { ...rest, [op.which]: at }; if (!Object.keys(d.sections).length) delete d.sections; say(`Section ${op.which === 'long' ? 'A' : 'B'} is cut ${at == null ? 'where it shows most' : 'where you said'}`); break; }
-      case 'set_targets': { for (const k of ['habitable', 'kitchen', 'glazing']) if (op[k] != null) { const x = mm(op[k], k); if (x < 0) fail(`${k} must be 0 or more`); d.targets[k] = x; } say('Changed the room targets'); break; }
+      case 'set_targets': { for (const k of ['habitable', 'kitchen', 'glazing']) if (op[k] != null) { const x = mm(op[k], k), what = { habitable: 'The smallest habitable room', kitchen: 'The smallest kitchen', glazing: 'The least window area' }[k]; if (x < 0 || (k === 'glazing' && x > 1)) fail(`${what} must be ${k === 'glazing' ? '0 to 100 % of the floor' : '0 or more'}`); d.targets[k] = x; } say('Changed the room targets'); break; }
       case 'set_project': { if (op.name != null) d.name = String(op.name).slice(0, 80) || 'Untitled'; if (op.units != null) { if (!['m', 'mm', 'ft'].includes(op.units)) fail('units is m, mm or ft'); const was = usualOf(d.units).storey, now = usualOf(op.units).storey; d.units = op.units; if (!d.elements.length && d.levels.length === 1 && d.levels[0].height === was) d.levels[0].height = now; /* an empty building takes the usual storey of its units */ } say('Changed the project'); break; }
       default: if (LAND_OPS.includes(op.op)) { say(landOp(d, op, { P, mm, fail, actor })); break; } fail(`Unknown op "${op.op}"`);
     }
@@ -629,4 +629,4 @@ export function copiesOf(d, rep, sc = scopeOf(d), more = []) {
 }
 /** 'open' is no floor area: a void over a room below, or a space open to the sky. */
 export const USES = ['habitable', 'kitchen', 'wet', 'other', 'open'];
-export const guessUse = (n) => (/\b(court ?yard|void|light ?well|air ?shaft|open to (the )?(sky|below))\b/i.test(n) ? 'open' : /stair|upstairs|landing|entrance|pantry|store|closet/i.test(n) ? 'other' : /kitchen/i.test(n) ? 'kitchen' : /bath|toilet|wc|wash|powder|utility|shower/i.test(n) ? 'wet' : /bed|living|dining|study|family|office|guest|hall\b|lounge/i.test(n) ? 'habitable' : 'other');
+export const guessUse = (n) => (/\b(court ?yard|void|light ?well|air ?shaft|open to (the )?(sky|below))\b/i.test(n) ? 'open' : /stair|upstairs|landing|entrance|pantry|store|closet/i.test(n) ? 'other' : /kitchen/i.test(n) ? 'kitchen' : /bath|toilet|wc|wash|powder|utility|shower|\bloos?\b|rest ?room|cloak ?room|lavatory/i.test(n) ? 'wet' : /bed|living|dining|study|family|office|guest|hall\b|lounge|\bmaster\b|nursery|\b(kid|child)|drawing ?room/i.test(n) ? 'habitable' : 'other');

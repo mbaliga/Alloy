@@ -11,8 +11,8 @@ const FILES = { levels: 'levels.json', elements: 'elements.json', rooms: 'rooms.
 const OWN = new RegExp(`^(building\\.json|${Object.values(FILES).join('|').replace(/\./g, '\\.')}|site\\.json|neighbours\\.json|(drawings|ground)/[\\w-]+\\.json)$`);
 const isPt = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite), num = (v) => (typeof v === 'number' ? String(Math.round(v * 100) / 100) : v), show = (v) => (v === undefined || v === '' || v === null ? 'auto' : v === true ? 'on' : isPt(v) ? `${num(v[0])}, ${num(v[1])}` : typeof v === 'object' ? 'changed' : String(num(v)));
 const nameOf = (e) => (e.name && e.name !== e.id ? e.name : plainName(e.type, e.id)), levelId = (d, e) => e.level || levelOfHost(d, e), levelOfHost = (d, e) => d.elements.find((x) => x.id === (e.wall || e.roof || e.ids?.[0]))?.level, levelName = (d, e) => d.levels.find((l) => l.id === levelId(d, e))?.name || 'Building';
-/** A step as the history says it: “Wall 1: thickness”, where the building's own log has “Changed w1: t”. */
-export function plainStep(text, d) { const m = /^Changed (.+): ([\w, ]+)$/.exec(text), e = m && d.elements.find((x) => x.name === m[1] || x.id === m[1]); return e ? `${nameOf(e)}: ${m[2].split(', ').map((k) => NAME[k] || k).join(', ')}` : inWords(text, d); }
+/** A step as the history says it: “Wall 1: thickness”, where the building's own log has “Changed w1: t”. was: the building before it, for the parts that are gone. */
+export function plainStep(text, d, was) { const m = /^Changed (.+): ([\w, ]+)$/.exec(text), e = m && d.elements.find((x) => x.name === m[1] || x.id === m[1]); return e ? `${nameOf(e)}: ${m[2].split(', ').map((k) => NAME[k] || k).join(', ')}` : inWords(text, was ? { ...d, elements: [...d.elements, ...was.elements.filter((x) => !d.elements.some((y) => y.id === x.id))] } : d); }
 /** Two people may name one room: its name stands at the same place on the same level. */
 const sameRoom = (a, b) => a.level === b.level && dist(a.at, b.at) < 500;
 /** The one step every point of an element took, or null when it changed shape. */

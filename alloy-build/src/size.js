@@ -89,15 +89,24 @@ export function readSize(text, d, most = 0) {
 export function showSize(v, d) { if (typeof v !== 'string') return v; try { return turned(v, measure(tree(v), scopeOf(d).get), PER[d.units] || 1, true); } catch (_) { return v; } }
 /** What a parameter is set to. Its bare numbers are mm, or a count or a ratio; one with a unit is turned into mm. */
 export function readParam(text) { const s = spell(text, 'mm'); return turned(s, tree(s, String(text).trim()), 1); }
-/** Two sizes in mm, for a rectangle: 4 x 3, 12'6" x 10', or bay x 3. 4000 x 3000 is in mm also where the building is in metres, and then both are. Null when it is not two sizes. */
-export const readPair = (text, d, most = 0) => pairOf(text, d, most)?.map((x) => x.mm) ?? null;
+/** n/12, n:12 and "n in 12", as roofs are given in feet and inches, in degrees to a hundredth. Null when it is none of these. */
+export function readSlope(text) { const m = /^(\d+(?:\.\d+)?)\s*(?:\/\s*(12)|:\s*(\d+(?:\.\d+)?)|(?:in|on)\s+(\d+(?:\.\d+)?))$/i.exec(marks(text).replace(/"/g, '')), run = m && Number(m[2] || m[3] || m[4]); return run ? Math.round(Math.atan(m[1] / run) * 18000 / Math.PI) / 100 : null; }
+const LEAD = /^(?:\d[\d.,]*|\.\d+)(?:\s+\d+\/\d+)?\s*(mm|cm|m|ft|in|'|")(?![a-z_])/i, LONE = /^(?:\d[\d.,]*|\.\d+)(?:\s+\d+\/\d+)?$/;
+/** Two sizes of which only one says its unit: 30x40 ft, 12 x 10'6". It is the unit of both, wherever that gives a side from 100 mm to the limit. { text, u } with the unit on both, or null. */
+function oneUnit(text, most, star) {
+  const p = splitPair(marks(text), star).map((x) => x.trim()); if (p.length !== 2) return null; const i = p.findIndex((x) => LONE.test(x)), u = i >= 0 && LEAD.exec(p[1 - i])?.[1].toLowerCase(); if (!u) return null; p[i] += ` ${u}`;
+  const mm = parseLen(p[i], 'mm'); return mm >= 100 && !(mm > ((most?.most ?? most) || Infinity)) ? { text: p.join(' x '), u } : null;
+}
+/** Two sizes in mm, for a rectangle: 4 x 3, 12'6" x 10', or bay x 3. 4000 x 3000 is in mm also where the building is in metres, and then both are. star: 6*4 is two sizes as well. Null when it is not two sizes. */
+export const readPair = (text, d, most = 0, star = false) => pairOf(text, d, most, star)?.map((x) => x.mm) ?? null;
 /** The same, with how each was read where it was not in the building's unit. */
-function pairOf(text, d, most) {
-  const p = splitPair(plain(text, d.units).s); if (p.length !== 2) return null; let v; try { v = p.map((x) => readSize(x, d).mm); } catch (_) { return null; } if (!v.every((x) => x > 0)) return null;
+function pairOf(text, d, most, star) {
+  const one = oneUnit(text, most, star), p = splitPair(plain(one ? one.text : text, d.units).s, star); if (p.length !== 2) return null; let v; try { v = p.map((x) => readSize(x, d).mm); } catch (_) { return null; } if (!v.every((x) => x > 0)) return null;
+  if (one) { const u = one.u === "'" ? 'ft' : one.u === '"' ? 'in' : one.u; return v.map((x) => (u === d.units ? { mm: x } : { mm: x, as: u === 'ft' ? fmtLen(x, 'ft') : `${Math.round(x / UNIT[u] * 100) / 100} ${u}` })); }
   const small = p.map((x, i) => smaller(x, d, v[i], most)), per = small.some((x) => x?.as.endsWith('mm')) ? 1 : 25.4, least = per === 1 ? 100 : 24, n = v.map((x) => x / PER[d.units]); return v.map((x, i) => small[i] || (small.some(Boolean) && bare(p[i]) && n[i] >= least ? { mm: n[i] * per, as: `${Math.round(n[i] * 100) / 100} ${per === 1 ? 'mm' : 'in'}` } : { mm: x }));
 }
 /** How a text that can be read in two ways was read, to be shown, or ''. */
-export function readAs(text, d, units = d.units, most = 0) {
+export function readAs(text, d, units = d.units, most = 0, star = false) {
   const e = { ...d, units }, L = (x) => (units === 'ft' ? fmtLen(x, 'ft') : units === 'mm' ? `${Math.round(x * 100) / 100} mm` : `${fmtLen(x)} m`), other = units !== 'ft' && /['"]|ft|in\b/i.test(String(text).replace(/[’′”″]/g, "'"));
-  try { const r = pairOf(text, e, most) || [inInches(text, e, most) || smaller(text, e, readSize(text, e).mm, most) || { mm: readSize(text, e).mm }]; return plain(text, units).unsure || r.some((x) => x.as) ? 'Read as ' + r.map((x) => x.as || L(x.mm) + (other ? `, ${fmtLen(x.mm, 'ft')}` : '')).join(' × ') : ''; } catch (_) { return ''; }
+  try { const r = pairOf(text, e, most, star) || [inInches(text, e, most) || smaller(text, e, readSize(text, e).mm, most) || { mm: readSize(text, e).mm }]; return plain(text, units).unsure || r.some((x) => x.as) ? 'Read as ' + r.map((x) => x.as || L(x.mm) + (other ? `, ${fmtLen(x.mm, 'ft')}` : '')).join(' × ') : ''; } catch (_) { return ''; }
 }

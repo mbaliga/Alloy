@@ -29,7 +29,7 @@ const wrap = (s, W, size) => { const out = []; for (const w of s ? s.split(' ') 
 export function drawingPage(d, m = 10) { const w = Math.max(d.note ? 90 : 0, (d.box.max[0] - d.box.min[0]) / d.scale) + 2 * m, N = wrap(d.note, w - 2 * m, 2.2), n = N.length * 3.4, h = (d.box.max[1] - d.box.min[1]) / d.scale + 2 * m + 8 + n; return { size: [w, h], items: [...place(d, m, m + 8 + n), ...N.map((s, i) => ({ k: 'text', at: [m, m + n - 3.4 * (i + 1)], s, size: 2.2, align: 'start' })), { k: 'text', at: [m, m + n], s: `${d.title}   ${scaleWords(d.scale, d.units)}`, size: 3, align: 'start', bold: true }] }; }
 export const pageSvg = (pg) => svgDoc(...pg.size, svgMarks(pg.items, pg.size[1]));
 
-/** The sheet set: plans, then elevations, then sections with the room schedule, which runs on to sheets of its own when it is long. All drawings on a sheet share one scale. */
+/** The sheet set: plans, then elevations, then sections with the room schedule, which runs on to sheets of its own when it is long, and starts there when the sections would be a scale smaller beside it. All drawings on a sheet share one scale. */
 export const sheets = (...a) => [...eachSheet(...a)].filter(Boolean);
 /** The same, a step at a time, so a page can stay alive while a large set is drawn: null after each drawing, then the finished sheet. */
 export function* eachSheet(model, bodies, wasm, { size = paperOf(model.doc.units), rows = null, date = '' } = {}) {
@@ -40,21 +40,26 @@ export function* eachSheet(model, bodies, wasm, { size = paperOf(model.doc.units
   const wide = (d) => (d.box.max[0] - d.box.min[0]) / d.scale, high = (d) => (d.box.max[1] - d.box.min[1]) / d.scale;
   /** Sizes and names take the same room on paper at every scale, so what fits is known only once it is drawn: smaller until it fits, then larger while it does. */
   const largest = function* (l, cw, ch) { const fit = (ds) => Math.max(...ds.map((d) => pickScale(wide(d) * d.scale, high(d) * d.scale, cw, ch, LIST))); let ds = yield* at1(l, USUAL); for (let k = 0; k < 4 && fit(ds) > ds[0].scale; k++) ds = yield* at1(l, fit(ds)); for (let i = LIST.indexOf(ds[0].scale) - 1; i >= 0; i--) { const big = yield* at1(l, LIST[i]); if (fit(big) > LIST[i]) break; ds = big; } return ds; };
-  for (const [title, all] of set) {
-    const list2 = title === 'Sections' && rows ? 110 : 0, AW = W - 2 * m - list2, AH = H - 2 * m - foot, low = title === 'Site' || title === 'Plans' ? 22 : 12; let best = null; // list2: the column of the rooms; low: the strip under a drawing for its name and its north
-    for (const per of list2 ? [Math.min(4, all.length)] : [...new Set([4, 2, 1].map((n) => Math.min(n, all.length)))]) { // as many on a sheet as there is a use for: fewer only when most of the sheet stays white and they can be larger, up to 1:50
-      let here = null; for (const cols of per === 1 ? [1] : per === 2 ? [2, 1] : [2]) { const cw = AW / cols, ch = AH / Math.ceil(per / cols), ds = yield* largest(all, cw - 10, ch - low - 4); if (!here || ds[0].scale < here.scale) here = { per, cols, cw, ch, ds, scale: ds[0].scale }; }
+  const AH = H - 2 * m - foot, lowOf = (title) => (title === 'Site' || title === 'Plans' ? 22 : 12); // the strip under a drawing for its name and its north
+  /** How the drawings of a kind lie on their sheets: as many on one as there is a use for, fewer only when most of the sheet stays white and they can be larger, up to 1:50. side: the column kept free for the rooms. */
+  const laid = function* (title, all, counts, side) {
+    const AW = W - 2 * m - side; let best = null; for (const per of new Set(counts.map((n) => Math.min(n, all.length)))) {
+      let here = null; for (const cols of per === 1 ? [1] : per === 2 ? [2, 1] : [2]) { const cw = AW / cols, ch = AH / Math.ceil(per / cols), ds = yield* largest(all, cw - 10, ch - lowOf(title) - 4); if (!here || ds[0].scale < here.scale) here = { per, cols, cw, ch, ds, side, scale: ds[0].scale }; }
       if (!best || (here.scale < best.scale && here.scale >= LARGE)) best = here; if (best.ds.slice(0, best.per).reduce((s, d) => s + wide(d) * high(d), 0) > 0.4 * AW * AH) break;
-    }
+    } return best;
+  };
+  let begun = false; for (const [title, all] of set) {
+    let best = yield* laid(title, all, title === 'Sections' && rows?.length ? [4] : [4, 2, 1], 0); if (title === 'Sections' && rows?.length) { const beside = yield* laid(title, all, [4], 110); if (beside.scale <= Math.max(best.scale, LARGE)) best = beside; else more = rows; }
+    const low = lowOf(title), list2 = best.side;
     const { per, cols, cw, ch, ds, scale } = best; for (let at = 0; at < all.length; at += per) {
       const l = ds.slice(at, at + per), items = [], name = all.length <= per ? title : per === 1 ? l[0].title : `${title} ${at / per + 1}`;
       l.forEach((d, i) => { const c = i % cols, r = Math.floor(i / cols), x0 = m + c * cw, y0 = H - m - (r + 1) * ch; items.push(...place(d, x0 + (cw - wide(d)) / 2, y0 + low + (ch - low - high(d)) / 2), { k: 'text', at: [x0 + 4, y0 + 8], s: d.title, size: 4.2, bold: true }, { k: 'text', at: [x0 + 4, y0 + 3], s: scaleWords(d.scale, units), size: 3.4 }); if (d.kind === 'plan') items.push(...northMark([x0 + cw - 12, y0 + 8.5], d.north)); });
-      if (list2 && !at) { const fits = Math.min(40, Math.floor((AH - 20) / 4.6)); more = rows.slice(fits); items.push(...table(rows.slice(0, fits), W - m - list2 + 6, H - m - 10, more.length ? 'Rooms, continued on the next sheet' : 'Rooms', list2 - 8)); }
+      if (list2 && !at) { const fits = Math.min(40, Math.floor((AH - 20) / 4.6)); begun = true; more = rows.slice(fits); items.push(...table(rows.slice(0, fits), W - m - list2 + 6, H - m - 10, more.length ? 'Rooms, continued on the next sheet' : 'Rooms', list2 - 8)); }
       items.push(...block(name)); yield { title: name, size: [W, H], scale, items };
     }
   }
   const cols = Math.floor((W - 2 * m) / 125), deep = Math.floor((H - 2 * m - foot - 20) / 4.6); // the rooms that did not fit beside the sections
-  for (let at = 0; at < more.length; at += cols * deep) { const items = []; for (let c = 0; c < cols; c++) { const part = more.slice(at + c * deep, Math.min(more.length, at + (c + 1) * deep)); if (part.length) items.push(...table(part, m + 6 + c * (W - 2 * m) / cols, H - m - 10, c ? '' : 'Rooms, continued', (W - 2 * m) / cols - 8)); } yield { title: 'Rooms', size: [W, H], scale: null, items: [...items.filter((i) => i.s !== ''), ...block('Rooms')] }; }
+  for (let at = 0; at < more.length; at += cols * deep) { const items = []; for (let c = 0; c < cols; c++) { const part = more.slice(at + c * deep, Math.min(more.length, at + (c + 1) * deep)); if (part.length) items.push(...table(part, m + 6 + c * (W - 2 * m) / cols, H - m - 10, c ? '' : begun || at ? 'Rooms, continued' : 'Rooms', (W - 2 * m) / cols - 8)); } yield { title: 'Rooms', size: [W, H], scale: null, items: [...items.filter((i) => i.s !== ''), ...block('Rooms')] }; }
 }
 /** North: a ring with a solid arrow through it, and its letter at the tip. */
 function northMark(c, north) { const r = -north * Math.PI / 180, q = (x, y) => [c[0] + x * Math.cos(r) - y * Math.sin(r), c[1] + x * Math.sin(r) + y * Math.cos(r)], ring = Array.from({ length: 48 }, (_, i) => q(5 * Math.cos(i * Math.PI / 24), 5 * Math.sin(i * Math.PI / 24))), n = q(0, 7.6); return [{ k: 'line', pts: ring, closed: true, w: 0.25 }, { k: 'fill', loops: [[q(0, 5), q(3, -4), q(0, -2), q(-3, -4)]], color: INK }, { k: 'text', at: [n[0], n[1] - 1.3], s: 'N', size: 3.6, align: 'middle', bold: true }]; }
