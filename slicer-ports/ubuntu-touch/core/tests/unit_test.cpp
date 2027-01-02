@@ -32,7 +32,8 @@ static void gcodeTests() {
 
     // What is not G-code gets no verdict about the print.
     const std::string package("PK\x03\x04 and more", 13);
-    CHECK(isPackage(package) && !isPackage("PK") && contains(notGcode(package, inspectGcode(S(package), BuildVolume{})), "Open the G-code inside it"));
+    CHECK_EQ(notGcode(package, inspectGcode(S(package), BuildVolume{})), std::string("it is a package, made like a ZIP. Open the G-code inside it."));
+    CHECK(isPackage(package) && !isPackage("PK"));
     for (const char* other : {"solid c\nvertex 0 0 0\nendsolid c\n", "; only a comment\n", "hello"})
         CHECK_MSG(contains(notGcode(other, inspectGcode(S(other), BuildVolume{})), "no G-code in it"), other);
     for (const char* some : {"G1 X900", "G28\n", "M104 S0\n", "N1 G90*11\n"}) CHECK_MSG(notGcode(some, inspectGcode(S(some), BuildVolume{})).empty(), some);

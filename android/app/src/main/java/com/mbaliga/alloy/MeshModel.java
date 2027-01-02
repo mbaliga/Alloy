@@ -615,6 +615,8 @@ public final class MeshModel {
         final Map<String, String> names = new HashMap<>();
         final LinkedHashSet<String> leftOut = new LinkedHashSet<>(), painted = new LinkedHashSet<>();
         String root;
+        /** Whether it holds G-code, and so may hold no model. */
+        boolean sliced;
 
         /** A path inside the package, as its ZIP entry is called. Capitals do not count, and a space may be written as %20. */
         String entry(String path) throws IOException {
@@ -686,7 +688,7 @@ public final class MeshModel {
         }
         if (ts.size() < 3 && !contents.leftOut.isEmpty())
             throw new IOException("Nothing in this file is meant to be printed. It holds " + leftOutText(contents.leftOut) + ".");
-        if (ts.size() < 3) throw new IOException("3MF contains no mesh objects");
+        if (ts.size() < 3) throw new IOException(contents.sliced ? ModelFormats.SLICED : "3MF contains no mesh objects");
         tellApart(parts);
         float[] corners = vs.toArray();
         MeshModel model = create(name, corners, withoutStrayFacets(corners, ts.toArray(), parts), parts, null);
@@ -771,6 +773,7 @@ public final class MeshModel {
                     if (++entryCount > MAX_3MF_ENTRIES)
                         throw new IOException("3MF contains too many ZIP entries");
                     String entryName = entry.getName();
+                    contents.sliced |= ModelBundleExtractor.isSliced(entryName);
                     boolean folder = entryName != null && entryName.endsWith("/");
                     if (!safeZipEntryName(folder ? entryName.substring(0, entryName.length() - 1) : entryName))
                         throw new IOException("3MF contains an unsafe ZIP entry");
@@ -808,7 +811,8 @@ public final class MeshModel {
         String target = relationships == null ? null : rootRelationship(relationships, contents);
         if (target != null) {
             if (!files.containsKey(target))
-                throw new IOException("3MF root relationships name a model that is not in the file: " + target);
+                throw contents.sliced && files.keySet().stream().noneMatch(MeshModel::isModelFile) ? new IOException(ModelFormats.SLICED)
+                        : new IOException("3MF root relationships name a model that is not in the file: " + target);
             return target;
         }
         String usual = contents.entry(DEFAULT_3MF_MODEL);
@@ -819,7 +823,7 @@ public final class MeshModel {
             if (only != null) throw new IOException("3MF root relationships do not say which model to open");
             only = file;
         }
-        if (only == null) throw new IOException("3MF contains no model file");
+        if (only == null) throw new IOException(contents.sliced ? ModelFormats.SLICED : "3MF contains no model file");
         return only;
     }
 

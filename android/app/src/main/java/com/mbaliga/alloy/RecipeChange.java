@@ -106,7 +106,7 @@ final class RecipeChange {
         LinkedHashSet<String> lines = new LinkedHashSet<>();
         number(lines, "Layers of %s mm", other.layerHeight, now.layerHeight, 3);
         number(lines, "First layer of %s mm", other.firstLayerHeight, now.firstLayerHeight, 3);
-        number(lines, "Infill %s %%", other.infill * 100f, now.infill * 100f, 1);
+        if (other(other.infill * 100f, now.infill * 100f)) lines.add("Infill " + FieldValues.text(other.infill * 100f, 1) + "% instead of " + FieldValues.text(now.infill * 100f, 1) + "%");
         number(lines, "Walls: %s", other.perimeters, now.perimeters, 0);
         number(lines, "Solid layers on top: %s", other.topLayers, now.topLayers, 0);
         number(lines, "Solid layers at the bottom: %s", other.bottomLayers, now.bottomLayers, 0);

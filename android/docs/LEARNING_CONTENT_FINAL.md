@@ -118,12 +118,13 @@ Alloy has no instructions for repairing electrics or hot parts, on purpose.
 
 `first-layer`
 
-Everything stands on the first layer. Good lines are slightly flat, touch each other and stay where they are laid. Round lines that lie apart were laid too high; lines that are almost see-through, with ridges between them, too low.
+Everything stands on the first layer. Good lines are slightly flat, touch each other and stay where they are laid. Round lines that lie apart were laid too high; lines that are almost see-through, with ridges between them, too low. Then the lowest edge of the part often bulges out.
 
 1. Wash the plate with warm water and dish soap when it is cold, dry it, and do not touch it with your fingers afterwards.
 2. Check that the plate in the recipe is the one on the printer.
 3. Watch the first layer from beginning to end, without reaching in.
-4. Stop if lines come loose, gather at the nozzle, or the nozzle scrapes.
+4. If it was laid too high or too low, run the printer's own levelling. Bambu printers then set the height, the Z offset, themselves.
+5. Stop if lines come loose, gather at the nozzle, or the nozzle scrapes.
 
 Do not touch the nozzle or the plate while they are hot or moving.
 
@@ -211,7 +212,7 @@ Infill is the grid inside the part. It holds up the top and keeps the walls from
 
 1. 15 % is enough for most things.
 2. Use 25 to 40 % for parts that carry a load, together with more walls.
-3. If a flat top shows dents or gaps, add infill or one more solid layer at the top.
+3. If a flat top shows dents, pillows or gaps, add infill or one more solid layer at the top.
 4. Slice again and compare the filament under Print plan.
 
 Times and weights are estimates.
@@ -413,6 +414,33 @@ The print is finished and holds on to the plate. Most often the plate is still w
 
 This is for a plate that you can take off the printer and bend. Ask the printer's maker about any other.
 
+### Supports do not come off
+
+`symptom-supports-stuck`
+
+The supports hold on to the print, or leave lumps and scars where they stood. They stand too close, the nozzle was too hot, or there are more of them than the part needs.
+
+1. Let the print cool down. Cold supports snap, and warm ones bend.
+2. Put on glasses: the bits fly. Start at an edge and pull small pieces off with flat pliers, away from your face.
+3. Cut what is left with side cutters, and sand the place lightly.
+4. For the next print, turn the model so that less of it hangs over, and the face that matters looks up or to the side.
+5. Lower the nozzle temperature by 5 °C, inside the range on the label.
+
+Supports made by Alloy are not approved for printing yet. PVA is a support material that dissolves in water.
+
+### Too much plastic
+
+`symptom-over-extrusion`
+
+Lines bulge, the top is rough with ridges, the nozzle scrapes over the print, and parts come out a little too large or do not fit into each other. More plastic comes out than there is room for.
+
+1. Check that the nozzle size and the material in the recipe are the real ones.
+2. Run the printer's own flow calibration for this spool.
+3. Lower the nozzle temperature by 5 °C and print a small test.
+4. For parts that go into each other, leave 0.2 to 0.3 mm of room in the design.
+
+If the nozzle hits the print hard or pushes it, stop. A hole always comes out a little smaller than it was drawn.
+
 ### Strings, hairs or blobs
 
 `symptom-stringing`
@@ -476,10 +504,10 @@ Keep the temperatures inside the range on the filament's label, and do not put a
 `symptom-under-extrusion`  
 **Stop first.**
 
-Lines are missing, thin or do not touch each other, and the part breaks easily. Too little plastic arrives: the spool is caught, the filament slips, or the nozzle is partly clogged. A feeder that clicks is a sign of it.
+Lines are missing, thin or do not touch each other, and the part breaks easily. Too little plastic arrives, or none: the spool is caught, the filament slips, or the nozzle is partly clogged. A feeder that clicks is a sign of it.
 
 1. If something grinds or knocks, stop the print.
-2. See whether the spool turns freely and the filament is not crossed over itself.
+2. See whether the spool turns freely and the filament does not cross itself.
 3. Check that the material and the nozzle temperature in the recipe match the label. Too cold means too little plastic.
 4. Load the filament again with the printer's own menu, and watch whether it comes out evenly.
 5. If it does not, follow the printer maker's guide for a clogged nozzle.
@@ -703,7 +731,7 @@ Another material or brand can need another temperature. Do not change it in the 
 
 `symptom-moisture`
 
-It crackles or steams at the nozzle, strings a lot, and the surface gets rough and full of bubbles. Plastic takes water from the air. TPU, PVA and PETG do so fastest.
+It crackles or steams at the nozzle, strings a lot, and the surface gets rough and full of bubbles. Old, damp PLA gets brittle and snaps. Plastic takes water from the air. TPU, PVA and PETG do so fastest.
 
 1. Dry the spool in a filament dryer, at the temperature and for the time its maker gives.
 2. Bambu Lab asks for 8 hours at 70 °C for TPU 95A HF.

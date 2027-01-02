@@ -229,6 +229,51 @@ public final class AppHelpersCheck {
         require(!asked.equals(BatchSliceRequestStore.fingerprint(new ArrayList<>(Arrays.asList(plate)), recipe)), "a missing plate goes unnoticed");
     }
 
+    interface Step { void run() throws Exception; }
+
+    private static void says(String words, Step step) throws Exception {
+        try { step.run(); }
+        catch (Exception expected) {
+            require(JobFailure.reason(expected).contains(words), "“" + words + "” is not in " + JobFailure.reason(expected));
+            return;
+        }
+        throw new AssertionError("nothing was said where “" + words + "” belongs");
+    }
+
+    static void aCommaMeansAPointAndNeverAThousand() throws Exception {
+        require(FieldValues.number("0,12", 0f, 1f) == 0.12f && FieldValues.number(" -3,5 ", -5f, 5f) == -3.5f && FieldValues.number("0,125", 0f, 1f) == 0.125f, "a comma is a point");
+        require(FieldValues.read("137,4", "137.46", 137.4567f) == 137.4f, "in every box");
+        for (String thousand : new String[]{"1,000", "10,000", "-1,000", "1,000,000", "1,000.5"}) says("Leave the comma out", () -> FieldValues.number(thousand, -1e9f, 1e9f));
+        for (String none : new String[]{"", "1,2,3", "x", ","}) says("Enter a number from", () -> FieldValues.number(none, -5f, 5f));
+    }
+
+    static void connectingAPrinterAnswersInPlainWords() throws Exception {
+        for (String address : new String[]{"my printer", "http://192.168.1.20", "192.168.1.20:8883", "user@printer", "[192.168.1.20]"}) says("Type only the address, like 192.168.1.20", () -> PrinterHostValidator.require(address));
+        says("go from 0 to 255", () -> PrinterHostValidator.require("300.1.1.1"));
+        says("Type the address of the printer", () -> PrinterHostValidator.require(" "));
+        for (String serial : new String[]{"01P#0", "01P 00A", "01\u0007P"}) says("Letters and digits only", () -> PrinterCredentialStore.Credentials.requireSerial(serial));
+        says("Type the serial number", () -> PrinterCredentialStore.Credentials.requireSerial(""));
+        says("Type the access code", () -> PrinterCredentialStore.Credentials.requireAccessCode(""));
+        says("The fingerprint has 64 letters and digits", () -> PrinterCredentialStore.Credentials.normalizeFingerprint("abc"));
+        for (String service : new String[]{"images", "http://x.com", "https://", "https://a b"}) says("starting with https://", () -> VisualizationCredentialStore.Credentials.endpoint(service));
+    }
+
+    static void copiesAndOutlinesSayWhatToChange() throws Exception {
+        MeshModel box = ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "box", 50f, 40f, 10f);
+        // The number it names is the most that fits.
+        says("The plate has room for 12. Make 12 or fewer", () -> ModelWorkbench.createArray("box", box, 13));
+        require(ModelWorkbench.createArray("box", box, 12).parts.length == 12, "as it says");
+        says("no room for a second one", () -> ModelWorkbench.createArray("box", ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "box", 150f, 150f, 10f), 2));
+        says("has a dent", () -> ModelWorkbench.createExtrudedPolygon("a", new float[][]{{-20f, -20f}, {20f, -20f}, {0f, 0f}, {20f, 20f}, {-20f, 20f}}, 10f));
+        says("Two corners in a row are the same", () -> ModelWorkbench.createExtrudedPolygon("a", new float[][]{{0f, 0f}, {0f, 0f}, {9f, 9f}}, 10f));
+        says("its corners lie on one line", () -> ModelWorkbench.createExtrudedPolygon("a", new float[][]{{0f, 0f}, {9f, 0f}, {18f, 0f}}, 10f));
+    }
+
+    static void aProjectOfANewerAlloySaysSo() throws Exception {
+        says("This project was saved with a newer Alloy. Update the app, then open it again.", () -> ProjectArchive.read(new ByteArrayInputStream(
+                AppFilesCheck.zip(ProjectArchive.MANIFEST, "{\"format\":\"alloy-project\",\"version\":999}")), new java.io.File(AppFilesCheck.folder, "newer")));
+    }
+
     static void aFullZipOpensAndStaysOpen() throws Exception {
         StringBuilder corner = new StringBuilder("solid corner\n");
         for (String side : new String[]{"0 0 0,0 9 0,9 0 0", "0 0 0,9 0 0,0 0 H", "0 0 0,0 0 H,0 9 0", "9 0 0,0 9 0,0 0 H"})

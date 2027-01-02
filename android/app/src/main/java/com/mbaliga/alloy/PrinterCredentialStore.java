@@ -160,7 +160,7 @@ public final class PrinterCredentialStore {
             this.name = requireName(name);
             this.host = PrinterHostValidator.require(host);
             this.serial = requireSerial(serial);
-            this.model = optionalSafeField(model, "printer model", 64);
+            this.model = optionalSafeField(model, "model code", 64);
             this.accessCode = requireAccessCode(accessCode);
             this.certificateFingerprint = normalizeFingerprint(certificateFingerprint);
         }
@@ -178,25 +178,28 @@ public final class PrinterCredentialStore {
                     || "bambulaba1mini".equals(normalized);
         }
 
-        static String requireName(String value) { return safeField(value, "printer name", 120, true); }
-        static String requireSerial(String value) { return topicToken(value, "printer serial", 128); }
+        private static final String LETTERS = "Letters and digits only";
+
+        static String requireName(String value) { return safeField(value, "name", 120, true); }
+        static String requireSerial(String value) { return topicToken(value, "serial number", 128); }
         static String requireAccessCode(String value) { return safeField(value, "access code", 128, true); }
 
         private static String topicToken(String value, String label, int maxLength) {
             String normalized = safeField(value, label, maxLength, false);
             if (!normalized.matches("[A-Za-z0-9._:-]+"))
-                throw new IllegalArgumentException(label + " contains unsupported topic characters");
+                throw new IllegalArgumentException(LETTERS);
             return normalized;
         }
 
         private static String safeField(String value, String label, int maxLength, boolean allowWhitespace) {
-            String normalized = PrinterTransport.require(value, label).trim();
+            if (value == null || value.trim().isEmpty()) throw new IllegalArgumentException("Type the " + label);
+            String normalized = value.trim();
             if (normalized.length() > maxLength)
-                throw new IllegalArgumentException(label + " is too long");
+                throw new IllegalArgumentException("The " + label + " has more than " + maxLength + " letters");
             for (int index = 0; index < normalized.length(); index++) {
                 char character = normalized.charAt(index);
                 if (Character.isISOControl(character) || (!allowWhitespace && Character.isWhitespace(character)))
-                    throw new IllegalArgumentException(label + " contains unsupported control characters");
+                    throw new IllegalArgumentException(LETTERS);
             }
             return normalized;
         }
@@ -209,7 +212,7 @@ public final class PrinterCredentialStore {
         static String normalizeFingerprint(String value) {
             if (value == null || value.trim().length() == 0) return "";
             String normalized = value.replace(":", "").replace(" ", "").toLowerCase(java.util.Locale.US);
-            if (!normalized.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Certificate fingerprint must be SHA-256");
+            if (!normalized.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("The fingerprint has 64 letters and digits. Read it from the printer below");
             return normalized;
         }
     }

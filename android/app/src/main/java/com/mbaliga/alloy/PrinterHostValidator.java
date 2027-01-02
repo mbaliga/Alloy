@@ -13,31 +13,32 @@ import java.util.Locale;
  */
 public final class PrinterHostValidator {
     private static final int MAX_HOST_LENGTH = 253;
+    private static final String ONLY_THE_ADDRESS = "Type only the address, like 192.168.1.20";
 
     private PrinterHostValidator() { }
 
     public static String require(String value) {
-        if (value == null) throw new IllegalArgumentException("printer host is required");
+        if (value == null) throw new IllegalArgumentException("Type the address of the printer, like 192.168.1.20");
         String host = value.trim();
-        if (host.length() == 0) throw new IllegalArgumentException("printer host is required");
+        if (host.length() == 0) throw new IllegalArgumentException("Type the address of the printer, like 192.168.1.20");
         if (host.length() > MAX_HOST_LENGTH)
-            throw new IllegalArgumentException("printer host is too long");
+            throw new IllegalArgumentException(ONLY_THE_ADDRESS);
         boolean bracketed = host.startsWith("[") || host.endsWith("]");
         if (bracketed) {
             if (!(host.startsWith("[") && host.endsWith("]")) || host.length() <= 2)
-                throw new IllegalArgumentException("printer host brackets are invalid");
+                throw new IllegalArgumentException(ONLY_THE_ADDRESS);
             host = host.substring(1, host.length() - 1);
         }
         if (bracketed && !isIpv6(host))
-            throw new IllegalArgumentException("only IPv6 literals may use brackets");
+            throw new IllegalArgumentException(ONLY_THE_ADDRESS);
         if (host.length() == 0 || host.indexOf('/') >= 0 || host.indexOf('\\') >= 0
                 || host.indexOf('?') >= 0 || host.indexOf('#') >= 0 || host.indexOf('@') >= 0
                 || host.indexOf(':') >= 0 && !isIpv6(host))
-            throw new IllegalArgumentException("printer host must be an IPv4, IPv6 or DNS/mDNS host");
+            throw new IllegalArgumentException(ONLY_THE_ADDRESS);
         if (isIpv4Shape(host) && !isIpv4(host))
-            throw new IllegalArgumentException("printer IPv4 address is invalid");
+            throw new IllegalArgumentException("The four numbers of an address go from 0 to 255, like 192.168.1.20");
         if (!isIpv4(host) && !isIpv6(host) && !isHostname(host))
-            throw new IllegalArgumentException("printer host must be an IPv4, IPv6 or DNS/mDNS host");
+            throw new IllegalArgumentException(ONLY_THE_ADDRESS);
         return host.toLowerCase(Locale.US);
     }
 

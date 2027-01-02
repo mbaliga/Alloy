@@ -2817,7 +2817,7 @@ public final class AndroidPipelineTest {
             Assert.assertTrue(source.compress(Bitmap.CompressFormat.PNG, 100, encoded));
             VisualizationProvider.Result local = provider.generate(new VisualizationProvider.Request(
                     encoded.toByteArray(), "painted black in a workshop"));
-            Assert.assertEquals("On-device studio renderer", local.providerLabel);
+            Assert.assertEquals("this phone", local.providerLabel);
             Bitmap rendered = BitmapFactory.decodeByteArray(local.imagePng, 0, local.imagePng.length);
             Assert.assertNotNull("offline visualization should return a PNG", rendered);
             Assert.assertEquals(32, rendered.getWidth());

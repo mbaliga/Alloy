@@ -125,13 +125,15 @@ public final class VisualizationCredentialStore {
             this.apiKey = text(apiKey, "API key", 512);
         }
 
+        private static final String WHOLE_ADDRESS = "Type the whole address of the service, starting with https://";
+
         static String endpoint(String value) {
             String normalized = text(value, "endpoint", 512);
             try {
                 java.net.URI uri = new java.net.URI(normalized);
                 if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null)
-                    throw new IllegalArgumentException("Visualization endpoint must use HTTPS");
-            } catch (java.net.URISyntaxException error) { throw new IllegalArgumentException("Visualization endpoint is invalid", error); }
+                    throw new IllegalArgumentException(WHOLE_ADDRESS);
+            } catch (java.net.URISyntaxException error) { throw new IllegalArgumentException(WHOLE_ADDRESS, error); }
             return normalized;
         }
 

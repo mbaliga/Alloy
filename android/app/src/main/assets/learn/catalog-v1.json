@@ -103,15 +103,16 @@
     },
     {
       "id": "first-layer", "kind": "cheatsheet", "title": "The first layer",
-      "summary": "Everything stands on the first layer. Good lines are slightly flat, touch each other and stay where they are laid. Round lines that lie apart were laid too high; lines that are almost see-through, with ridges between them, too low.",
+      "summary": "Everything stands on the first layer. Good lines are slightly flat, touch each other and stay where they are laid. Round lines that lie apart were laid too high; lines that are almost see-through, with ridges between them, too low. Then the lowest edge of the part often bulges out.",
       "safety": "Observe",
       "scope": "Do not touch the nozzle or the plate while they are hot or moving.",
       "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/first-layer-hotend-v1.webp",
-      "keywords": ["adhesion", "sticks", "stick", "plate", "nozzle", "first layer", "clean", "wash"],
+      "keywords": ["adhesion", "sticks", "stick", "plate", "nozzle", "first layer", "clean", "wash", "z offset", "elephant foot", "elephant's foot", "too high", "too low", "levelling", "leveling"],
       "steps": [
         "Wash the plate with warm water and dish soap when it is cold, dry it, and do not touch it with your fingers afterwards.",
         "Check that the plate in the recipe is the one on the printer.",
         "Watch the first layer from beginning to end, without reaching in.",
+        "If it was laid too high or too low, run the printer's own levelling. Bambu printers then set the height, the Z offset, themselves.",
         "Stop if lines come loose, gather at the nozzle, or the nozzle scrapes."
       ]
     },
@@ -203,11 +204,11 @@
       "safety": "Review",
       "scope": "Times and weights are estimates.",
       "source": "Alloy, rewritten 1 January 2027", "artwork": "",
-      "keywords": ["infill", "inside", "strength", "strong", "hollow", "grid", "gaps in the top"],
+      "keywords": ["infill", "inside", "strength", "strong", "hollow", "grid", "gaps in the top", "pillowing", "pillows", "rough top", "ugly top", "holes in the top", "dents"],
       "steps": [
         "15 % is enough for most things.",
         "Use 25 to 40 % for parts that carry a load, together with more walls.",
-        "If a flat top shows dents or gaps, add infill or one more solid layer at the top.",
+        "If a flat top shows dents, pillows or gaps, add infill or one more solid layer at the top.",
         "Slice again and compare the filament under Print plan."
       ]
     },
@@ -298,6 +299,41 @@
       ]
     },
     {
+      "id": "symptom-supports-stuck",
+      "kind": "troubleshoot",
+      "title": "Supports do not come off",
+      "summary": "The supports hold on to the print, or leave lumps and scars where they stood. They stand too close, the nozzle was too hot, or there are more of them than the part needs.",
+      "safety": "Inspect",
+      "scope": "Supports made by Alloy are not approved for printing yet. PVA is a support material that dissolves in water.",
+      "source": "Alloy, rewritten 1 January 2027",
+      "artwork": "",
+      "keywords": ["supports stuck", "supports hard to remove", "remove supports", "take off supports", "break off supports", "supports fused", "support marks", "scars", "lumps", "pliers"],
+      "steps": [
+        "Let the print cool down. Cold supports snap, and warm ones bend.",
+        "Put on glasses: the bits fly. Start at an edge and pull small pieces off with flat pliers, away from your face.",
+        "Cut what is left with side cutters, and sand the place lightly.",
+        "For the next print, turn the model so that less of it hangs over, and the face that matters looks up or to the side.",
+        "Lower the nozzle temperature by 5 °C, inside the range on the label."
+      ]
+    },
+    {
+      "id": "symptom-over-extrusion",
+      "kind": "troubleshoot",
+      "title": "Too much plastic",
+      "summary": "Lines bulge, the top is rough with ridges, the nozzle scrapes over the print, and parts come out a little too large or do not fit into each other. More plastic comes out than there is room for.",
+      "safety": "Review",
+      "scope": "If the nozzle hits the print hard or pushes it, stop. A hole always comes out a little smaller than it was drawn.",
+      "source": "Alloy, rewritten 1 January 2027",
+      "artwork": "",
+      "keywords": ["over extrusion", "over extruded", "too much plastic", "bulging", "ridges", "scraping", "too tight", "does not fit together", "tight holes", "flow"],
+      "steps": [
+        "Check that the nozzle size and the material in the recipe are the real ones.",
+        "Run the printer's own flow calibration for this spool.",
+        "Lower the nozzle temperature by 5 °C and print a small test.",
+        "For parts that go into each other, leave 0.2 to 0.3 mm of room in the design."
+      ]
+    },
+    {
       "id": "symptom-stringing", "kind": "troubleshoot", "title": "Strings, hairs or blobs",
       "summary": "Fine threads hang between the parts of the print, or small blobs sit on the surface. Plastic leaks from the nozzle while it moves. Damp filament is the most common reason; a nozzle that is too hot is the next. PETG and TPU always string a little.",
       "safety": "Review",
@@ -332,7 +368,7 @@
       "safety": "Hard stop",
       "scope": "Alloy keeps checking the printer's certificate, also now. Do not try to get around that: it makes sure that Alloy talks to your printer and to nothing else.",
       "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/printer-phone-recovery-v1.webp",
-      "keywords": ["offline", "pairing", "connect", "connection", "wifi", "wi-fi", "network", "certificate", "no answer", "send"],
+      "keywords": ["offline", "pairing", "connect", "connection", "wifi", "wi-fi", "network", "certificate", "no answer", "send", "printer not found", "find the printer"],
       "steps": [
         "Look at the printer's own screen. What it says is right, whatever the app shows.",
         "Check that the printer is on, and on the same Wi-Fi as this phone.",
@@ -358,14 +394,14 @@
     },
     {
       "id": "symptom-under-extrusion", "kind": "troubleshoot", "title": "Gaps, or thin and weak lines",
-      "summary": "Lines are missing, thin or do not touch each other, and the part breaks easily. Too little plastic arrives: the spool is caught, the filament slips, or the nozzle is partly clogged. A feeder that clicks is a sign of it.",
+      "summary": "Lines are missing, thin or do not touch each other, and the part breaks easily. Too little plastic arrives, or none: the spool is caught, the filament slips, or the nozzle is partly clogged. A feeder that clicks is a sign of it.",
       "safety": "Hard stop",
       "scope": "Do not pull filament out of a feeder that is running, and do not open a hot nozzle.",
       "source": "Alloy, rewritten 1 January 2027", "artwork": "",
-      "keywords": ["under extrusion", "gaps", "thin", "weak", "missing lines", "clog", "clogged", "nozzle clogged", "blocked", "clicking", "click", "feeder", "feed", "jam"],
+      "keywords": ["under extrusion", "gaps", "thin", "weak", "missing lines", "clog", "clogged", "nozzle clogged", "blocked", "clicking", "click", "feeder", "feed", "jam", "nothing comes out", "no plastic", "no filament comes out"],
       "steps": [
         "If something grinds or knocks, stop the print.",
-        "See whether the spool turns freely and the filament is not crossed over itself.",
+        "See whether the spool turns freely and the filament does not cross itself.",
         "Check that the material and the nozzle temperature in the recipe match the label. Too cold means too little plastic.",
         "Load the filament again with the printer's own menu, and watch whether it comes out evenly.",
         "If it does not, follow the printer maker's guide for a clogged nozzle."
@@ -590,11 +626,11 @@
     },
     {
       "id": "symptom-moisture", "kind": "troubleshoot", "title": "The filament is damp",
-      "summary": "It crackles or steams at the nozzle, strings a lot, and the surface gets rough and full of bubbles. Plastic takes water from the air. TPU, PVA and PETG do so fastest.",
+      "summary": "It crackles or steams at the nozzle, strings a lot, and the surface gets rough and full of bubbles. Old, damp PLA gets brittle and snaps. Plastic takes water from the air. TPU, PVA and PETG do so fastest.",
       "safety": "Review",
       "scope": "Do not dry filament on the printer's nozzle or over a flame, and do not use an oven that you cook in. Too hot, and the spool melts together.",
       "source": "Alloy, rewritten 1 January 2027", "artwork": "learn/material-feed-route-v1.webp",
-      "keywords": ["damp", "wet", "wet filament", "moisture", "drying", "dry", "popping", "crackling", "steam", "bubbles", "storage"],
+      "keywords": ["damp", "wet", "wet filament", "moisture", "drying", "dry", "popping", "crackling", "steam", "bubbles", "storage", "brittle", "snaps", "filament snaps", "filament breaks"],
       "steps": [
         "Dry the spool in a filament dryer, at the temperature and for the time its maker gives.",
         "Bambu Lab asks for 8 hours at 70 °C for TPU 95A HF.",

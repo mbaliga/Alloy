@@ -77,7 +77,7 @@ public final class ModelWorkbench {
                 break;
             default: throw new IOException("Primitive is unsupported");
         }
-        if (triangles.size() / 3 > MAX_TRIANGLES) throw new IOException("Generated primitive is too detailed");
+        if (triangles.size() / 3 > MAX_TRIANGLES) throw new IOException("The shape is too detailed");
         ArrayList<MeshModel.Part> parts = new ArrayList<>();
         parts.add(new MeshModel.Part(FileNames.forPart(name, primitive.label), 0, triangles.size() / 3));
         return MeshModel.generated(FileNames.forPart(name, primitive.label), vertices, triangles, parts);
@@ -96,7 +96,7 @@ public final class ModelWorkbench {
         ArrayList<Float> vertices = new ArrayList<>();
         ArrayList<Integer> triangles = new ArrayList<>();
         addChamferedBoxAt(vertices, triangles, width, depth, height, bevel, 0f, 0f, 0f);
-        if (triangles.size() / 3 > MAX_TRIANGLES) throw new IOException("Generated primitive is too detailed");
+        if (triangles.size() / 3 > MAX_TRIANGLES) throw new IOException("The shape is too detailed");
         ArrayList<MeshModel.Part> parts = new ArrayList<>();
         parts.add(new MeshModel.Part(FileNames.forPart(name, Primitive.CHAMFERED_BOX.label), 0, triangles.size() / 3));
         return MeshModel.generated(FileNames.forPart(name, Primitive.CHAMFERED_BOX.label), vertices, triangles, parts);
@@ -116,7 +116,7 @@ public final class ModelWorkbench {
         ArrayList<Float> vertices = new ArrayList<>();
         ArrayList<Integer> triangles = new ArrayList<>();
         addHollowBox(vertices, triangles, width, depth, height, wall, bottom);
-        if (triangles.size() / 3 > MAX_TRIANGLES) throw new IOException("Generated primitive is too detailed");
+        if (triangles.size() / 3 > MAX_TRIANGLES) throw new IOException("The shape is too detailed");
         ArrayList<MeshModel.Part> parts = new ArrayList<>();
         parts.add(new MeshModel.Part(FileNames.forPart(name, Primitive.HOLLOW_BOX.label), 0, triangles.size() / 3));
         return MeshModel.generated(FileNames.forPart(name, Primitive.HOLLOW_BOX.label), vertices, triangles, parts);
@@ -140,12 +140,12 @@ public final class ModelWorkbench {
     public static MeshModel createArray(String name, MeshModel source, int copies,
                                         float bedX, float bedY, float bedZ) throws IOException {
         if (source == null || source.vertices.length == 0 || source.triangles.length == 0)
-            throw new IOException("Array source is empty");
-        if (copies < 2 || copies > 32) throw new IOException("Array count must be between 2 and 32");
+            throw new IOException("The model is empty");
+        if (copies < 2 || copies > 32) throw new IOException("Choose 2 to 32 copies");
         checkEnvelope(bedX, bedY, bedZ);
         if (source.maxX - source.minX > bedX + 0.001f || source.maxY - source.minY > bedY + 0.001f
                 || source.maxZ - source.minZ > bedZ + 0.001f)
-            throw new IOException("Array source must fit the selected build volume");
+            throw new IOException("The model alone is larger than the plate");
         ArrayList<MeshModel> sources = new ArrayList<>();
         String[] labels = new String[copies];
         for (int index = 0; index < copies; index++) {
@@ -156,7 +156,12 @@ public final class ModelWorkbench {
         numberCopies(source, result);
         if (result.minX < -0.001f || result.minY < -0.001f || result.minZ < -0.001f
                 || result.maxX > bedX + 0.001f || result.maxY > bedY + 0.001f || result.maxZ > bedZ + 0.001f)
-            throw new IOException("Array copies do not fit the selected build volume");
+            {
+            // As many as stand in rows 5 mm apart, as they are laid out.
+            int across = (int) Math.floor((bedX + 5.001f) / (source.maxX - source.minX + 5f)), back = (int) Math.floor((bedY + 5.001f) / (source.maxY - source.minY + 5f));
+            int room = across * back;
+            throw new IOException(room < 2 ? "There is no room for a second one on the plate" : "The plate has room for " + room + ". Make " + room + " or fewer");
+        }
         return result;
     }
 
@@ -178,7 +183,7 @@ public final class ModelWorkbench {
      */
     public static MeshModel mirror(String name, MeshModel source, boolean xAxis) throws IOException {
         if (source == null || source.vertices.length == 0 || source.triangles.length == 0)
-            throw new IOException("Mirror source is empty");
+            throw new IOException("The model is empty");
         float centre = xAxis ? (source.minX + source.maxX) / 2f : (source.minY + source.maxY) / 2f;
         int axis = xAxis ? 0 : 1;
         float[] vertices = source.vertices.clone();
@@ -243,7 +248,7 @@ public final class ModelWorkbench {
      */
     public static MeshModel createExtrudedPolygon(String name, float[][] points, float height) throws IOException {
         if (points == null || points.length < 3 || points.length > 16)
-            throw new IOException("Sketch needs between 3 and 16 points");
+            throw new IOException("Use 3 to 16 corners");
         checkDimension(height, "height");
         float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY;
         float maxX = Float.NEGATIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY;
@@ -252,24 +257,24 @@ public final class ModelWorkbench {
             float[] point = points[i];
             if (point == null || point.length < 2 || Float.isNaN(point[0]) || Float.isInfinite(point[0])
                     || Float.isNaN(point[1]) || Float.isInfinite(point[1]))
-                throw new IOException("Sketch contains an invalid point");
+                throw new IOException("Each corner has to be two numbers, like 20,15");
             if (Math.abs(point[0]) > MAX_SUPPORTED_MM / 2f || Math.abs(point[1]) > MAX_SUPPORTED_MM / 2f)
-                throw new IOException("Sketch coordinates must stay within the build volume");
+                throw new IOException("A corner lies too far out for any printer");
             float[] next = points[(i + 1) % points.length];
             if (next == null || next.length < 2 || Math.hypot(point[0] - next[0], point[1] - next[1]) < 0.001d)
-                throw new IOException("Sketch contains duplicate or adjacent points");
+                throw new IOException("Two corners in a row are the same. Take one out");
             area += (double) point[0] * next[1] - (double) next[0] * point[1];
             minX = Math.min(minX, point[0]); maxX = Math.max(maxX, point[0]);
             minY = Math.min(minY, point[1]); maxY = Math.max(maxY, point[1]);
         }
         if (maxX - minX < MIN_MM || maxY - minY < MIN_MM || Math.abs(area) < 0.001d)
-            throw new IOException("Sketch area is too small");
+            throw new IOException("The shape crosses itself, is thinner than " + MIN_MM + " mm, or its corners lie on one line");
         float winding = area > 0d ? 1f : -1f;
         for (int i = 0; i < points.length; i++) {
             float[] a = points[i], b = points[(i + 1) % points.length], c = points[(i + 2) % points.length];
             float cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
             if (cross * winding <= 0.0001f)
-                throw new IOException("Sketch must be convex and consistently wound");
+                throw new IOException("The shape has a dent, crosses itself, or has a corner in the middle of a straight side. Put the corners in order around it");
         }
         ArrayList<Float> vertices = new ArrayList<>();
         ArrayList<Integer> triangles = new ArrayList<>();
@@ -292,7 +297,7 @@ public final class ModelWorkbench {
             if (winding > 0f) quad(triangles, bottom[i], bottom[next], top[next], top[i]);
             else quad(triangles, bottom[next], bottom[i], top[i], top[next]);
         }
-        if (triangles.size() / 3 > MAX_TRIANGLES) throw new IOException("Generated sketch is too detailed");
+        if (triangles.size() / 3 > MAX_TRIANGLES) throw new IOException("The shape is too detailed");
         ArrayList<MeshModel.Part> parts = new ArrayList<>();
         parts.add(new MeshModel.Part(FileNames.forPart(name, "Sketch extrusion"), 0, triangles.size() / 3));
         return MeshModel.generated(FileNames.forPart(name, "Sketch extrusion"), vertices, triangles, parts);

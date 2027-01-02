@@ -52,12 +52,16 @@ public final class ModelBundleExtractor {
         ZipInputStream zip = new ZipInputStream(input, ZipNames.lenient());
         byte[] buffer = new byte[32 * 1024];
         long left = MAX_TOTAL_BYTES;
-        for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
-            String path = entry.getName().replace('\\', '/').toLowerCase(Locale.US);
-            relations |= path.equals("_rels/.rels") || path.equals("[content_types].xml");
-            model |= path.endsWith(".model");
-            if (relations && model) return true;
-            for (int read; (read = zip.read(buffer)) != -1; ) if ((left -= read) < 0) return false;
+        try {
+            for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
+                String path = entry.getName().replace('\\', '/').toLowerCase(Locale.US);
+                relations |= path.equals("_rels/.rels") || path.equals("[content_types].xml");
+                model |= path.endsWith(".model");
+                if (relations && model) return true;
+                for (int read; (read = zip.read(buffer)) != -1; ) if ((left -= read) < 0) return false;
+            }
+        } catch (java.io.EOFException | java.util.zip.ZipException damaged) {
+            // Unpacking it tells what is wrong, and gives what is whole.
         }
         return false;
     }
@@ -83,21 +87,22 @@ public final class ModelBundleExtractor {
     }
 
     public static ArrayList<Extracted> extract(java.io.File appFilesDir, InputStream input) throws IOException {
-        return extract(appFilesDir, input, new ArrayList<>());
+        return extract(appFilesDir, input, new ArrayList<>(), new ArrayList<>());
     }
 
-    /** @param others gets the names of models in there that this build does not open */
-    static ArrayList<Extracted> extract(java.io.File appFilesDir, InputStream input, java.util.List<String> others) throws IOException {
-        return extract(appFilesDir, input, others, MAX_MODELS, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES);
+    /** @param others gets the names of models in there that this build does not open
+     *  @param unread gets the name of each model that is there and cannot be read, with the reason; the others are opened without it */
+    static ArrayList<Extracted> extract(java.io.File appFilesDir, InputStream input, java.util.List<String> others, java.util.List<String> unread) throws IOException {
+        return extract(appFilesDir, input, others, unread, MAX_MODELS, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES);
     }
 
     /** Limits are injectable only within this package so edge cases can be tested without huge fixtures. */
     static ArrayList<Extracted> extract(java.io.File appFilesDir, InputStream input,
                                         int maxModels, long maxEntryBytes, long maxTotalBytes) throws IOException {
-        return extract(appFilesDir, input, new ArrayList<>(), maxModels, maxEntryBytes, maxTotalBytes);
+        return extract(appFilesDir, input, new ArrayList<>(), new ArrayList<>(), maxModels, maxEntryBytes, maxTotalBytes);
     }
 
-    private static ArrayList<Extracted> extract(java.io.File appFilesDir, InputStream input, java.util.List<String> others,
+    private static ArrayList<Extracted> extract(java.io.File appFilesDir, InputStream input, java.util.List<String> others, java.util.List<String> unread,
                                                 int maxModels, long maxEntryBytes, long maxTotalBytes) throws IOException {
         if (appFilesDir == null || input == null) throw new IllegalArgumentException("model bundle inputs are required");
         if (maxModels < 1 || maxEntryBytes < 1 || maxTotalBytes < 1)
@@ -106,10 +111,12 @@ public final class ModelBundleExtractor {
         ArrayList<Extracted> result = new ArrayList<>();
         long[] totalBytes = {0L};
         int entries = 0;
+        boolean sliced = false;
+        String last = null;
         try (ZipInputStream zip = new ZipInputStream(input, ZipNames.lenient())) {
             ZipEntry entry;
             byte[] buffer = new byte[32 * 1024];
-            while ((entry = zip.getNextEntry()) != null) {
+            while ((entry = next(zip, last, result, unread)) != null) {
                 String path = validateEntryPath(entry.getName());
                 boolean macCompanion = isMacCompanion(path);
                 if (++entries > MAX_ENTRIES) throw new IOException("Model bundle has too many files");
@@ -122,18 +129,32 @@ public final class ModelBundleExtractor {
                         new BoundedEntryInputStream(zip, maxEntryBytes, maxTotalBytes, totalBytes);
                 if (modelEntry && result.size() >= maxModels)
                     throw new IOException("This ZIP holds more than " + maxModels + " models. Unpack it and open the ones you need.");
-                if (modelEntry) {
-                    String name = displayName(path);
-                    ModelStore.Materialized materialized =
-                            ModelStore.materializeGenerated(appFilesDir, bounded, name);
-                    result.add(new Extracted(name, materialized));
-                } else {
-                    if (!entry.isDirectory() && !macCompanion && OTHER_MODEL.matcher(path).find()) others.add(displayName(path));
+                if (!modelEntry && !entry.isDirectory() && !macCompanion && OTHER_MODEL.matcher(path).find()) {
+                    if (lowerPath.endsWith(".zip")) unread.add(displayName(path) + ": " + ZIP_IN_ZIP);
+                    else others.add(displayName(path));
+                }
+                sliced |= isSliced(path);
+                try {
+                    if (modelEntry) {
+                        String name = displayName(path);
+                        try {
+                            result.add(new Extracted(name, ModelStore.materializeGenerated(appFilesDir, bounded, name)));
+                        } catch (IOException failure) {
+                            if (bounded.broken || bounded.full) throw failure;
+                            unread.add(name + ": " + JobFailure.sentence(failure));
+                            bounded = new BoundedEntryInputStream(zip, maxTotalBytes, maxTotalBytes, totalBytes);
+                        }
+                    }
                     while (bounded.read(buffer, 0, buffer.length) != -1) {
                         if (Thread.currentThread().isInterrupted())
                             throw new java.util.concurrent.CancellationException("Model bundle import cancelled");
                     }
+                } catch (IOException failure) {
+                    if (!bounded.broken || result.isEmpty()) throw failure;
+                    unread.add(rest(modelEntry ? displayName(path) + " and what comes after it" : afterOne(last), failure));
+                    break;
                 }
+                last = path;
                 zip.closeEntry();
             }
         } catch (IOException | RuntimeException failure) {
@@ -141,9 +162,25 @@ public final class ModelBundleExtractor {
             throw failure;
         }
 
-        if (result.isEmpty()) throw new IOException("There is no model in this ZIP. Alloy opens " + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED) + " files.");
+        if (result.isEmpty() && unread.isEmpty() && sliced) throw new IOException(ModelFormats.SLICED);
+        if (result.isEmpty() && unread.isEmpty()) throw new IOException("There is no model in this ZIP. Alloy opens " + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED) + " files.");
         return result;
     }
+
+    /** The next file in a ZIP. One that breaks off there still gives what came before. */
+    private static ZipEntry next(ZipInputStream zip, String last, ArrayList<Extracted> result, java.util.List<String> unread) throws IOException {
+        try {
+            return zip.getNextEntry();
+        } catch (IOException failure) {
+            if (result.isEmpty()) throw failure;
+            unread.add(rest(afterOne(last), failure));
+            return null;
+        }
+    }
+
+    private static String afterOne(String last) { return "What comes after " + displayName(last); }
+
+    private static String rest(String what, IOException failure) { return what + " in the ZIP: " + JobFailure.sentence(failure); }
 
     private static void deleteMaterialized(ArrayList<Extracted> extracted) {
         for (Extracted item : extracted) ModelStore.takeBack(item.materialized);
@@ -157,6 +194,8 @@ public final class ModelBundleExtractor {
         private final long maxTotalBytes;
         private final long[] totalBytes;
         private long entryBytes;
+        /** The ZIP itself cannot be read on, or holds more than is unpacked. */
+        boolean broken, full;
 
         BoundedEntryInputStream(ZipInputStream input, long maxEntryBytes,
                                 long maxTotalBytes, long[] totalBytes) {
@@ -167,18 +206,24 @@ public final class ModelBundleExtractor {
         }
 
         @Override public int read() throws IOException {
-            int value = input.read();
-            if (value >= 0) account(1);
-            return value;
+            byte[] one = new byte[1];
+            return read(one, 0, 1) < 0 ? -1 : one[0] & 0xff;
         }
 
         @Override public int read(byte[] buffer, int offset, int length) throws IOException {
-            int count = input.read(buffer, offset, length);
+            int count;
+            try {
+                count = input.read(buffer, offset, length);
+            } catch (IOException failure) {
+                broken = true;
+                throw failure;
+            }
             if (count > 0) account(count);
             return count;
         }
 
         private void account(int count) throws IOException {
+            full = count > maxTotalBytes - totalBytes[0];
             if (count > maxEntryBytes - entryBytes || count > maxTotalBytes - totalBytes[0])
                 throw new IOException("Model bundle exceeds its decompressed size limit");
             entryBytes += count;
@@ -208,6 +253,18 @@ public final class ModelBundleExtractor {
 
     /** What somebody would miss on the plate; a drawing, a text or a picture beside the models is not. */
     private static final java.util.regex.Pattern OTHER_MODEL = java.util.regex.Pattern.compile("(?i)\\.(iges|igs|brep|amf|ply|dae|glb|gltf|fbx|blend|scad|f3d|fcstd|sldprt|sldasm|ipt|zip)$");
+
+    /** What a slicer makes of a model, by itself or in the package for a printer. */
+    static boolean isSliced(String name) { return name != null && name.toLowerCase(Locale.US).endsWith(".gcode"); }
+
+    private static final String ZIP_IN_ZIP = "Unpack this ZIP first, and open the files in it.";
+
+    /** Nobody misses these on a plate: what belongs to a model, and pictures and papers beside it. */
+    private static final java.util.regex.Pattern COMPANION = java.util.regex.Pattern.compile("(?i)\\.(mtl|jpe?g|png|gif|webp|bmp|heic|svg|tga|tiff?|txt|md|pdf|html?)$");
+
+    static boolean isCompanion(String name) { return COMPANION.matcher(name).find(); }
+
+    static boolean isOtherModel(String name) { return OTHER_MODEL.matcher(name).find(); }
 
     private static boolean isSupportedMesh(String path) {
         String lower = path.toLowerCase(Locale.US);

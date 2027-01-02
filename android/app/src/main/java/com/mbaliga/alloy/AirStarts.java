@@ -23,7 +23,7 @@ final class AirStarts {
     int count;
     float lowest;
     /** Without anything under them, walls come out clean over a gap of this much, and past an edge over a quarter of it. */
-    private static final double BRIDGE_MM = 10, LEDGE_MM = 2.5;
+    static final double BRIDGE_MM = 10, LEDGE_MM = 2.5;
     /** So many layers in a row whose walls hang wholly beside the layer below make a slope that does not hold. */
     private static final int SLOPE_LAYERS = 8;
     private static final double LOOK_MM = 4;

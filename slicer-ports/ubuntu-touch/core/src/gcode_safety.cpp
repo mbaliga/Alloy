@@ -728,7 +728,7 @@ bool isPackage(std::string_view firstBytes) { return firstBytes.substr(0, 4) == 
 
 std::string notGcode(std::string_view firstBytes, const GcodeSafetyReport& report) {
     if (isPackage(firstBytes))
-        return "it is a package. Open the G-code inside it, or check the package with Alloy for Android.";
+        return "it is a package, made like a ZIP. Open the G-code inside it.";
     const bool any = report.hasAbsolutePositioning || report.hasExtrusionMode || report.hasStopTemperature || report.hasStopBed || report.hasHoming ||
                      report.hasMotion;
     return any ? "" : "there is no G-code in it that can be read, so it is another kind of file.";

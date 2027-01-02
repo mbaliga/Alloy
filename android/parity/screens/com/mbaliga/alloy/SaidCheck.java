@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.Resources;
 import android.net.Uri;
+import android.widget.EditText;
 import android.widget.TextView;
 
 import java.io.ByteArrayOutputStream;
@@ -33,6 +34,12 @@ public final class SaidCheck {
             theWaitIsCountedToItsEnd(new File(all, "wait"));
             aModelInAnotherUnitIsRecognised(new File(all, "unit"));
             whatAZipAlsoHoldsIsNamed(new File(all, "zip"));
+            oneBadFileKeepsNoOtherOut(new File(all, "bad"));
+            aSlicedFileIsNotCalledDamaged(new File(all, "sliced"));
+            aModelThatIsTooLargeHasAWayOn(new File(all, "large"));
+            aRoofOverNothingIsToldBefore(new File(all, "roof"));
+            noA1MiniIsAskedForAnotherPrinter(new File(all, "printer"));
+            aCommaIsAPoint(new File(all, "comma"));
         } catch (Throwable error) {
             error.printStackTrace();
             System.exit(1);
@@ -98,14 +105,14 @@ public final class SaidCheck {
         UseCheck.call("discardResults", (Object) new OpenForms.About[]{OpenForms.About.RECIPE});
         UseCheck.call("loadUris", PlateJobsCheck.uris(Uri.fromFile(file)), null, false);
         KeepCheck.arrive();
-        KeepCheck.said("the same printer and material", "Whose recipe?", "for the printer and material of plate 1, with another recipe", "Infill 15 % instead of 45", "Walls: 2 instead of 4", "Supports off instead of on",
+        KeepCheck.said("the same printer and material", "Whose recipe?", "for the printer and material of plate 1, with another recipe", "Infill 15% instead of 45%", "Walls: 2 instead of 4", "Supports off instead of on",
                 "It replaces what you set yourself: infill, walls and supports.");
         UseCheck.press("Keep mine");
         UseCheck.same(0.45f, mine.infill, "a no");
         // One for another printer names what shapes the part, and not every temperature.
         UseCheck.call("loadUris", PlateJobsCheck.uris(PlatesCheck.project3mf(place, "6")), null, false);
         KeepCheck.arrive();
-        KeepCheck.said("another printer", "Plate 1 uses:", "In the file's recipe:", "Infill 25 % instead of 45", "Walls: 6 instead of 4", "It replaces what you set yourself");
+        KeepCheck.said("another printer", "Plate 1 uses:", "In the file's recipe:", "Infill 25% instead of 45%", "Walls: 6 instead of 4", "It replaces what you set yourself");
         UseCheck.same(false, KeepCheck.shown().contains("Nozzle"), KeepCheck.shown());
         KeepCheck.close();
         Slicer.Config one = mine.copy(), other = mine.copy();
@@ -330,13 +337,178 @@ public final class SaidCheck {
         KeepCheck.said("in inches", "Look at this first", "metres or inches");
         UseCheck.same(true, UseCheck.button("Slice anyway") != null && UseCheck.button("Size by a measure") != null, "both ways are open");
         KeepCheck.close();
-        // A small part is a small part.
+        // A small part is a small part. That its file may be in inches is good to know, once.
         UseCheck.call("loadUris", PlateJobsCheck.uris(file("pin.stl", 2f, 2f, 5f)), null, false);
         KeepCheck.arrive();
         KeepCheck.close();
         UseCheck.call("startSlice");
         UseCheck.settle();
+        KeepCheck.said("a small one", "Good to know", "The model is 2.0 × 2.0 × 5.0 mm. If its file is in inches");
+        UseCheck.same(true, UseCheck.button("Slice") != null && UseCheck.button("Size by a measure") != null, "both ways are open");
+        KeepCheck.close();
+        UseCheck.call("loadUris", PlateJobsCheck.uris(file("clip.stl", 20f, 6f, 5f)), null, false);
+        KeepCheck.arrive();
+        KeepCheck.close();
+        UseCheck.call("startSlice");
+        UseCheck.settle();
         UseCheck.same(false, KeepCheck.shown().contains("inches"), KeepCheck.shown());
+        KeepCheck.close();
+    }
+
+    // ---- what was opened
+
+    private static Uri written(File place, String name, byte[] content) throws Exception {
+        place.mkdirs();
+        File file = new File(place, name);
+        Files.write(file.toPath(), content);
+        return Uri.fromFile(file);
+    }
+
+    private static byte[] zip(Object... entries) throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream out = new java.util.zip.ZipOutputStream(bytes)) {
+            for (int index = 0; index < entries.length; index += 2) {
+                out.putNextEntry(new java.util.zip.ZipEntry((String) entries[index]));
+                out.write((byte[]) entries[index + 1]);
+                out.closeEntry();
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    private static void opened(Uri... files) throws Exception {
+        KeepCheck.close();
+        UseCheck.call("loadUris", PlateJobsCheck.uris(files), null, false);
+        KeepCheck.arrive();
+    }
+
+    private static void oneBadFileKeepsNoOtherOut(File place) throws Exception {
+        PlateJobsCheck.start(place);
+        byte[] lid = Files.readAllBytes(new File(UseCheck.file("lid.stl", 12).getPath()).toPath()), cut = java.util.Arrays.copyOf(lid, lid.length - 60), nothing = {}, text = "Thank you".getBytes("UTF-8");
+        byte[] tip = "mtllib tip.mtl\nv 0 0 0\nv 9 0 0\nv 0 9 0\nv 0 0 9\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n".getBytes("UTF-8");
+        Uri good = written(place, "base.stl", lid), bad = written(place, "cut.stl", cut), empty = written(place, "empty.stl", nothing), colours = written(place, "tip.mtl", "newmtl red".getBytes("UTF-8")),
+                picture = written(place, "photo.jpg", text), other = written(place, "hinge.f3d", text);
+        opened(written(place, "tip.obj", tip), colours);
+        UseCheck.same(1, UseCheck.parts(), "an OBJ with its colours");
+        UseCheck.same("", KeepCheck.shown(), "and nothing to say about them");
+        opened(good, picture, bad, empty, other, written(place, "kit.zip", zip("lid.stl", lid, "cut too.stl", cut, "none.stl", nothing, "photo.jpg", text, "more.zip", text)));
+        UseCheck.same(2, UseCheck.parts(), "the two that are whole");
+        KeepCheck.said("the others are named", "Not everything was opened", "• cut.stl: This STL file breaks off after", "• empty.stl: This file is empty.", "• cut too.stl: This STL file breaks off", "• none.stl: This file is empty.",
+                "• more.zip: Unpack this ZIP first", "Not opened: hinge.f3d. Alloy opens STL, OBJ and 3MF files.");
+        UseCheck.same(false, KeepCheck.shown().contains("photo"), KeepCheck.shown());
+        // Nothing opens: the plate stays, and each file is named.
+        opened(bad, empty);
+        KeepCheck.said("nothing at all", "Nothing could be opened", "• cut.stl: ", "• empty.stl: ");
+        UseCheck.same(2, UseCheck.parts(), "the plate stays");
+        opened(picture, colours);
+        KeepCheck.said("nothing to open", "There is no model in these files.");
+        opened(bad);
+        KeepCheck.said("one file", "The file could not be opened", "This STL file breaks off");
+        UseCheck.same(false, KeepCheck.shown().contains("cut.stl"), "one file needs no name");
+        // A ZIP that is cut off gives what is whole in it.
+        byte[] kit = zip("lid.stl", lid, "base.stl", lid.clone(), "last.stl", lid);
+        opened(written(place, "half.zip", java.util.Arrays.copyOf(kit, kit.length * 3 / 5)));
+        KeepCheck.said("a ZIP that breaks off", "Not everything was opened", "and what comes after it in the ZIP: The file is damaged or not whole.");
+        byte[] locked = zip("lid.stl", lid);
+        locked[6] |= 1;
+        opened(written(place, "locked.zip", locked));
+        KeepCheck.said("a ZIP with a password", "This ZIP has a password. Unpack it first");
+        // A saved plate comes back whole or not at all.
+        KeepCheck.close();
+        UseCheck.call("loadUris", PlateJobsCheck.uris(good, bad), null, true);
+        KeepCheck.arrive();
+        UseCheck.same(false, KeepCheck.shown().contains("Not everything"), KeepCheck.shown());
+        KeepCheck.close();
+    }
+
+    private static void aSlicedFileIsNotCalledDamaged(File place) throws Exception {
+        PlateJobsCheck.start(place);
+        byte[] code = "G28\n".getBytes("UTF-8"), types = "<Types/>".getBytes("UTF-8"),
+                none = "<model unit='millimeter' xmlns='http://schemas.microsoft.com/3dmanufacturing/core/2015/02'><resources/><build/></model>".getBytes("UTF-8");
+        for (Uri file : new Uri[]{written(place, "plate.gcode.3mf", zip("[Content_Types].xml", types, "3D/3dmodel.model", none, "Metadata/plate_1.gcode", code)),
+                written(place, "bare.gcode.3mf", zip("[Content_Types].xml", types, "Metadata/plate_1.gcode", code)),
+                written(place, "code.zip", zip("plate_1.gcode", code)), written(place, "plate.gcode", code)}) {
+            opened(file);
+            KeepCheck.said(file.toString(), "This file is already sliced and holds no model. Open the model or the project it was made from.");
+        }
+        KeepCheck.close();
+    }
+
+    // ---- what does not fit
+
+    private static void aModelThatIsTooLargeHasAWayOn(File place) throws Exception {
+        PlateJobsCheck.start(place);
+        opened(file("tray.stl", 230f, 200f, 10f));
+        KeepCheck.close();
+        UseCheck.call("startSlice");
+        UseCheck.settle();
+        KeepCheck.said("too large for this one", "the printer has room for 180.0 × 180.0 × 180.0 mm. It fits the A1 and the P1S.");
+        UseCheck.press("Choose another printer");
+        UseCheck.press("A1");
+        KeepCheck.close();
+        UseCheck.call("startSlice");
+        UseCheck.settle();
+        UseCheck.same(true, UseCheck.button("Slice") != null, "and there it fits: " + KeepCheck.shown());
+        KeepCheck.close();
+        UseCheck.call("showBundledProfilePicker");
+        UseCheck.press("A1 mini");
+        KeepCheck.said("back to the small one", "The model is 230.0 × 200.0 × 10.0 mm. That is more than the A1 mini has room for");
+        opened(file("microns.stl", 30_000f, 20_000f, 10_000f));
+        KeepCheck.close();
+        UseCheck.call("startSlice");
+        UseCheck.settle();
+        KeepCheck.said("in microns", "Its file may be in another unit, such as microns.");
+        UseCheck.same(true, UseCheck.button("Size by a measure") != null, "a way on");
+        opened(file("door.stl", 400f, 200f, 10f));
+        KeepCheck.close();
+        UseCheck.call("startSlice");
+        UseCheck.settle();
+        KeepCheck.said("larger than all of them", "Make it smaller, or split it in your CAD program.");
+        UseCheck.same(false, KeepCheck.shown().contains("unit"), KeepCheck.shown());
+        KeepCheck.close();
+    }
+
+    private static void aRoofOverNothingIsToldBefore(File place) throws Exception {
+        PlateJobsCheck.start(place);
+        String words = "With 0% infill the top is printed over nothing";
+        for (float[] each : new float[][]{{30f, 0f, 5f, 1}, {30f, 0f, 0f, 0}, {30f, 0.1f, 5f, 0}, {9f, 0f, 5f, 0}}) {
+            Slicer.Config recipe = new Slicer.Config();
+            recipe.infill = each[1];
+            recipe.topLayers = (int) each[2];
+            MeshModel box = ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "box", each[0], each[0], 10);
+            String asked = PreparationValidator.validate(box, recipe, null).message(), made = Slicer.notes(new LegacyOfflineEngine().slice(box, recipe, null)).toString();
+            UseCheck.same(each[3] == 1, asked.contains(words), each[0] + " mm at " + each[1] + ": " + asked);
+            UseCheck.same(each[3] == 1, made.contains(words), "and in the print plan: " + made);
+        }
+    }
+
+    private static void noA1MiniIsAskedForAnotherPrinter(File place) throws Exception {
+        PlateJobsCheck.start(place);
+        UseCheck.call("showPrinterReadiness");
+        KeepCheck.said("for the A1 mini", "Connect an A1 mini");
+        UseCheck.same(true, UseCheck.button("Connect a printer") != null, "there it helps");
+        KeepCheck.close();
+        UseCheck.call("showBundledProfilePicker");
+        UseCheck.press("P1S");
+        KeepCheck.close();
+        UseCheck.call("showPrinterReadiness");
+        KeepCheck.said("for another one", "Alloy cannot send to the P1S yet");
+        for (String words : new String[]{"Connect an A1 mini", "N1", "fingerprint"}) UseCheck.same(false, KeepCheck.shown().contains(words), words + " in " + KeepCheck.shown());
+        UseCheck.same(null, UseCheck.button("Connect a printer"), "connecting one would not help");
+        KeepCheck.close();
+    }
+
+    // ---- what is typed
+
+    private static void aCommaIsAPoint(File place) throws Exception {
+        PlateJobsCheck.start(place);
+        UseCheck.call("showRecipe", (Object) null);
+        EditText layer = KeepCheck.box("Layer height (mm)");
+        layer.setText("");
+        layer.type("0,12");
+        UseCheck.same("0,12", layer.getText().toString(), "a number field takes the comma");
+        UseCheck.press("Apply");
+        UseCheck.same(0.12f, ((Slicer.Config) UseCheck.get("config")).layerHeight, "and means a point");
         KeepCheck.close();
     }
 
@@ -366,7 +538,7 @@ public final class SaidCheck {
         }
         UseCheck.call("loadUris", PlateJobsCheck.uris(Uri.fromFile(zip)), null, false);
         KeepCheck.arrive();
-        KeepCheck.said("beside the lid", "Not everything was opened", "hinge.f3d and body.step", "STL, OBJ and 3MF");
+        KeepCheck.said("beside the lid", "Not everything was opened", "Not opened: hinge.f3d and body.step", "STL, OBJ and 3MF");
         for (String other : new String[]{"read me", "photo", "._"}) UseCheck.same(false, KeepCheck.shown().contains(other), KeepCheck.shown());
         KeepCheck.close();
         UseCheck.same(1, UseCheck.parts(), "the lid is there");

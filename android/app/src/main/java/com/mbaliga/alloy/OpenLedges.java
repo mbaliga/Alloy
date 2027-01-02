@@ -15,11 +15,15 @@ final class OpenLedges {
     private double largest;
     private float at;
     private int places;
+    /** Without infill, the first solid layer of the top has only the walls to lie on. */
+    private final boolean hollow;
+    private boolean roof;
 
     OpenLedges(Slicer.Config config, int layers) {
         first = config.infill > 0.99f ? layers : config.bottomLayers;
         last = layers - config.topLayers;
         walls = config.perimeters * config.nozzle;
+        hollow = config.infill < 0.001f && config.topLayers > 0;
     }
 
     /** Takes the layers from the bottom up; {@code bottom} is where this one starts. */
@@ -29,6 +33,7 @@ final class OpenLedges {
             // The top of the layer below where nothing lies on it, and the underside of this one where nothing is under it.
             if (layer - 1 >= first && layer - 1 < last) look(below, outline, bottom);
             if (layer >= first && layer < last) look(outline, below, bottom);
+            if (hollow && layer == last && layer > first) roof(outline);
         }
         below = outline;
     }
@@ -42,6 +47,15 @@ final class OpenLedges {
         places++;
         if (area > largest) { largest = area; at = height; }
     }
+
+    private void roof(LayerOutline here) {
+        double half = walls + AirStarts.BRIDGE_MM / 2;
+        for (double y = here.minY() + LOOK_MM / 2; !roof && y < here.maxY(); y += LOOK_MM) for (double x = here.minX() + LOOK_MM / 2; x < here.maxX(); x += LOOK_MM)
+            if (here.inside(x, y) && below.inside(x, y) && AirStarts.far(below, x, y, half)) { roof = true; break; }
+    }
+
+    /** What a person is told about a top that lies on nothing, or null. */
+    String roofNote() { return roof ? "With 0% infill the top is printed over nothing, and where it is wider than 10 mm it sags. Set infill to 10% or more." : null; }
 
     /** What a person is told, or null when there are none. */
     String note() {

@@ -182,14 +182,14 @@ public final class ProfileCatalog {
      * As below for a recipe in use. What a person set in it stays apart from the profile that comes out, so that the next change still knows
      * it from what the files say.
      */
-    static Imported importPresets(Profile inUse, Slicer.Config recipe, byte[][] documents, BundledPresets catalogue, String one) throws IOException {
-        Imported own = importPresets(inUse.with(recipe), documents, catalogue, one);
+    static Imported importPresets(Profile inUse, Slicer.Config recipe, byte[][] documents, BundledPresets catalogue, String... called) throws IOException {
+        Imported own = importPresets(inUse.with(recipe), documents, catalogue, called);
         // Somebody's own recipe, saved from a profile of the app.
         Profile from = own.saved == null ? null : catalogue.whole(own.saved);
         if (from != null && from.printerId.equals(own.profile.printerId) && from.filamentId.equals(own.profile.filamentId) && from.name.equals(own.profile.name)
                 && from.bedX == own.profile.bedX && from.bedY == own.profile.bedY && from.buildZ == own.profile.buildZ && from.nozzle == own.profile.nozzle)
             return new Imported(from, own.notes, own.profile);
-        return new Imported(importPresets(inUse.onItsPlate(), documents, catalogue, one).profile, own.notes, own.profile);
+        return new Imported(importPresets(inUse.onItsPlate(), documents, catalogue, called).profile, own.notes, own.profile);
     }
 
     /** As below, for files that hold all they build on. */
@@ -210,8 +210,8 @@ public final class ProfileCatalog {
         return importPresets(baseline, documents, catalogue, documents != null && documents.length == 1 ? "This file" : "One of the files");
     }
 
-    /** As above; {@code one} is what a message calls a document without a name. */
-    static Imported importPresets(Profile baseline, byte[][] documents, BundledPresets catalogue, String one) throws IOException {
+    /** As above; {@code called} is what a message calls a document without a name: one word for all, or one for each. */
+    static Imported importPresets(Profile baseline, byte[][] documents, BundledPresets catalogue, String... called) throws IOException {
         if (baseline == null) throw new IllegalArgumentException("A baseline profile is required");
         if (documents == null || documents.length == 0 || documents.length > 32)
             throw new IOException("Choose between one and 32 files.");
@@ -228,8 +228,9 @@ public final class ProfileCatalog {
         } catch (Exception error) {
             throw new IOException("SHA-1 is unavailable", error);
         }
-        int totalBytes = 0;
+        int totalBytes = 0, at = 0;
         for (byte[] document : documents) {
+            String one = called[Math.min(at++, called.length - 1)];
             if (document == null || document.length == 0 || document.length > MAX_PROFILE_BYTES)
                 throw new IOException(one + " is empty or larger than 256 KB.");
             totalBytes += document.length;
@@ -1010,7 +1011,8 @@ public final class ProfileCatalog {
             // The maker's own file builds on parts that only its program has, but the catalogue may have the whole of it.
             if (base == null) base = catalogue.named(type, name);
             if (base == null) throw new IOException(String.format(Locale.US, "“%s” builds on “%s”, which is not among the files and does not come with Alloy. "
-                    + "Export that %s as well and choose both files together.", boundedText(name, type), boundedText(wanted, "another preset"), WORDS.get(type)));
+                    + "Save any model with this %s as a 3MF project in your desktop program and open that: it holds the whole recipe. If “%2$s” is a preset of your own, choose both files together instead.",
+                    boundedText(name, type), boundedText(wanted, "another preset"), WORDS.get(type)));
             if (bases.put(type, base) == null) notes.add("“" + boundedText(name, type) + "” builds on “" + base.name + "”, which comes with Alloy.");
         }
         java.util.Iterator<String> keys = root.keys();

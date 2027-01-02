@@ -24,10 +24,19 @@ final class FieldValues {
     /** Width, depth and height. */
     static String sizes(float width, float depth, float height) { return size(width) + " × " + size(depth) + " × " + size(height); }
 
+    /** 1,000 is a thousand to one person and one to another. */
+    private static final java.util.regex.Pattern THOUSANDS = java.util.regex.Pattern.compile("[-+]?[1-9]\\d{0,2}(,\\d{3})+(\\.\\d*)?");
+
+    /** Much of the world writes 0,12 for 0.12. */
+    static float parse(String typed) {
+        String value = typed.trim();
+        return Float.parseFloat(THOUSANDS.matcher(value).matches() ? "" : value.replace(',', '.'));
+    }
+
     /** What the box says, or the exact value it stands for when it still says what it was opened with. */
     static float read(String typed, String shown, float exact) {
         String value = typed.trim();
-        return value.equals(shown) ? exact : Float.parseFloat(value);
+        return value.equals(shown) ? exact : parse(value);
     }
 
     /** As above, and a new value has to be within the limits. */
@@ -38,8 +47,9 @@ final class FieldValues {
     /** A typed number within its limits. */
     static float number(String typed, float min, float max) throws Mistake {
         float value;
-        try { value = Float.parseFloat(typed.trim()); }
+        try { value = parse(typed); }
         catch (NumberFormatException error) { value = Float.NaN; }
+        if (Float.isNaN(value) && THOUSANDS.matcher(typed.trim()).matches()) throw new Mistake("Leave the comma out, or write a point for decimals");
         if (value >= min && value <= max) return value;
         throw new Mistake((Float.isNaN(value) ? "Enter a number from " : "Use a number from ") + text(min, 3) + " to " + text(max, 3));
     }

@@ -74,6 +74,16 @@ public final class AppImportCheck {
         }
     }
 
+    static void theFileThatIsNoPresetIsNamed() throws Exception {
+        ProfileCatalog.Profile mini = AppRecipeCheck.bundled("a1-mini-0.4-pla-basic.json");
+        Slicer.Config recipe = new Slicer.Config();
+        mini.applyTo(recipe);
+        try {
+            ProfileCatalog.importPresets(mini, recipe, new byte[][]{preset("process", "Mine", "0.20mm Standard @BBL A1M"), {'s', 'o', 'l', 'i', 'd'}}, catalogue(), "“mine.json”", "“lid.stl”");
+            throw new AssertionError("a model was taken for a preset");
+        } catch (IOException expected) { require(expected.getMessage().startsWith("“lid.stl” is not a preset"), expected.getMessage()); }
+    }
+
     static void aMissingParentStopsTheImportAndIsNamed() throws Exception {
         ProfileCatalog.Profile mini = AppRecipeCheck.bundled("a1-mini-0.4-pla-basic.json");
         String[][] presets = {{"machine", "Bambu Lab A1 mini 0.6 nozzle"}, {"machine", "Bambu Lab X1 Carbon 0.4 nozzle"}, {"process", "0.08mm Extra Fine @BBL A1M"},
@@ -83,6 +93,8 @@ public final class AppImportCheck {
             throw new AssertionError(preset[1] + " was filled from the recipe in use: " + got.name);
         } catch (IOException expected) {
             require(expected.getMessage().contains("“" + preset[1] + "”") && expected.getMessage().contains("“Mine”"), expected.getMessage());
+            // The maker's own presets cannot be exported. A project holds the whole recipe.
+            require(expected.getMessage().contains("as a 3MF project in your desktop program and open that") && !expected.getMessage().contains("%"), expected.getMessage());
         }
         // A chain ends the same way: the file that is missing is named, not the one that is there.
         try {

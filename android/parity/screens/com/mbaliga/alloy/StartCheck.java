@@ -216,7 +216,7 @@ public final class StartCheck {
                 if (Handler.next()) { quiet = 0; ran++; }
                 else { quiet++; Thread.sleep(1); }
             }
-            if (!(Boolean) get("importing") && !((ShownSlice) get("shownSlice")).isReading()) return;
+            if (!(Boolean) get("importing") && !(Boolean) get("modeling") && !((ShownSlice) get("shownSlice")).isReading()) return;
         }
         throw new AssertionError("the app never came to rest");
     }

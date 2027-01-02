@@ -2641,7 +2641,8 @@ public final class MainActivity extends Activity {
                 credentials != null && credentials.hasCertificatePin(),
                 !hasPrinterRecovery(),
                 SupportEngineStatus.physicalPrintReady(config, slice),
-                SupportEngineStatus.detail(config, slice));
+                SupportEngineStatus.detail(config, slice),
+                profile == null || isA1MiniPhysicalScope() ? null : profilePrinterLabel());
     }
 
     private void showPrinterReadiness() {
@@ -2656,8 +2657,9 @@ public final class MainActivity extends Activity {
                         : "No printer is approved for sending from Alloy yet. The profiles for the A1 mini, A1 and P1S are for planning. Until test prints have passed, sending stays locked, even when everything here is ready.")
                 .setView(facts.scrolling())
                 .setNegativeButton("Close", null);
-        if (savedCredentials() == null) dialog.setPositiveButton("Connect a printer", (ignored, which) -> showPrinterPairing());
-        else dialog.setPositiveButton("Printer", (ignored, which) -> showPrinterStatus());
+        // Connecting one would not help a plate that is for a printer Alloy does not send to.
+        if (savedCredentials() != null) dialog.setPositiveButton("Printer", (ignored, which) -> showPrinterStatus());
+        else if (profile == null || isA1MiniPhysicalScope()) dialog.setPositiveButton("Connect a printer", (ignored, which) -> showPrinterPairing());
         follow(dialog.show(), OpenForms.About.SLICE, OpenForms.About.RECIPE);
     }
 
@@ -2878,13 +2880,16 @@ public final class MainActivity extends Activity {
         activeProfileImport = importExecutor.submit(() -> {
             try {
                 byte[][] documents = new byte[sources.size()][];
+                String[] names = {"This file"};
+                if (documents.length > 1) { names = new String[documents.length]; for (int index = 0; index < names.length; index++) names[index] = "“" + displayName(sources.get(index)) + "”"; }
+                final String[] called = names;
                 for (int index = 0; index < sources.size(); index++) {
                     try (InputStream input = OtherApps.open(getContentResolver(), sources.get(index))) {
-                        if (input == null) throw new IOException("one of the files could not be opened");
+                        if (input == null) throw new IOException(called[Math.min(index, called.length - 1)] + " could not be opened");
                         documents[index] = ProfileCatalog.readProfileDocument(input);
                     }
                 }
-                mainHandler.post(() -> makeImportedRecipe(importId, plate, documents));
+                mainHandler.post(() -> makeImportedRecipe(importId, plate, documents, called));
             } catch (Exception error) {
                 mainHandler.post(() -> { if (profileImportEnded(importId)) showProfileImportFailure(error); });
             }
@@ -2892,16 +2897,15 @@ public final class MainActivity extends Activity {
     }
 
     /** Works the recipe out from the files and from what the plate has. When that is changed in the meantime, it is worked out again. */
-    private void makeImportedRecipe(long importId, int plate, byte[][] documents) {
+    private void makeImportedRecipe(long importId, int plate, byte[][] documents, String[] called) {
         if (importId != activeProfileImportId || !profileImporting || isFinishing()) return;
         final PlateRecipes.Recipe from = recipeNow(plate);
         activeProfileImport = importExecutor.submit(() -> {
             try {
-                final ProfileCatalog.Imported recipe = ProfileCatalog.importPresets(from.profile, from.config, documents, BundledPresets.load(getAssets()),
-                        documents.length == 1 ? "This file" : "One of the files");
+                final ProfileCatalog.Imported recipe = ProfileCatalog.importPresets(from.profile, from.config, documents, BundledPresets.load(getAssets()), called);
                 mainHandler.post(() -> {
                     if (importId != activeProfileImportId || !profileImporting || isFinishing()) return;
-                    if (!recipeNow(plate).same(from)) makeImportedRecipe(importId, plate, documents);
+                    if (!recipeNow(plate).same(from)) makeImportedRecipe(importId, plate, documents, called);
                     else if (profileImportEnded(importId)) offerImportedRecipe(plate, recipe);
                 });
             } catch (Exception error) {
@@ -3032,6 +3036,9 @@ public final class MainActivity extends Activity {
             ProfileCatalog.Profile next = forPrinter(printer, profile);
             changeProfile(profile, config, next, anotherMaterial(profile, next), change -> {
                 applyBundledProfile(change);
+                if (model != null && (model.maxX - model.minX > config.bedX || model.maxY - model.minY > config.bedY || model.maxZ - model.minZ > config.bedZ))
+                    say.stays("The model is " + FieldValues.sizes(model.maxX - model.minX, model.maxY - model.minY, model.maxZ - model.minZ) + " mm. That is more than the "
+                            + profilePrinterLabel() + " has room for, " + profileBuildVolumeLabel() + ".");
                 done.run();
                 offerPrinterToOtherPlates(printer);
             });
@@ -3383,14 +3390,6 @@ public final class MainActivity extends Activity {
         else loadUris(uris, names, false, null, true);
     }
 
-    /** Looks inside with a stream of its own, so the one being read stays at its start. */
-    private boolean isPackage3mf(InputStream probe, Uri uri) throws IOException {
-        if (!ModelBundleExtractor.isZip(probe)) return false;
-        try (InputStream inside = OtherApps.open(getContentResolver(), uri)) {
-            return inside != null && ModelBundleExtractor.isPackage3mf(inside);
-        }
-    }
-
     private void loadUris(ArrayList<Uri> uris, ArrayList<String> preferredNames, boolean restoreTransform) {
         loadUris(uris, preferredNames, restoreTransform, null);
     }
@@ -3427,61 +3426,20 @@ public final class MainActivity extends Activity {
         stopWaitingFor(importId);
         activeImport = importExecutor.submit(() -> {
             try {
-            ArrayList<MeshModel> pristineLoaded = new ArrayList<>();
-            ArrayList<Uri> loadedUris = new ArrayList<>();
-            ArrayList<String> names = new ArrayList<>();
-            final FileRecipe fileRecipe = new FileRecipe();
-            final ArrayList<String> unopened = new ArrayList<>();
-            // What the file says about printer and recipe counts when it is opened, not each time its model is loaded again.
-            final boolean readSettings = !restoreTransform;
+            OpenedFiles opened = new OpenedFiles(getFilesDir(), getContentResolver(), importConfig, !restoreTransform);
             for (int index = 0; index < requestedUris.size(); index++) {
                 if (Thread.currentThread().isInterrupted()) throw new CancellationException("Import cancelled");
                 Uri uri = requestedUris.get(index);
                 if (uri == null) throw new IllegalArgumentException("one of the files is missing");
                 String preferred = requestedNames != null && index < requestedNames.size() ? requestedNames.get(index) : null;
                 String name = preferred == null || preferred.trim().length() == 0 ? displayName(uri) : preferred;
-                try (InputStream raw = OtherApps.open(getContentResolver(), uri)) {
-                    if (raw == null) throw new IllegalArgumentException("the app it is kept in does not hand it over");
-                    java.io.BufferedInputStream probe = new java.io.BufferedInputStream(raw);
-                    boolean direct3mf = ModelBundleExtractor.isOwnCopy(getFilesDir(), uri)
-                            || ModelBundleExtractor.isDirect3mf(name, OtherApps.askFor(10_000L, "", () -> getContentResolver().getType(uri))) || isPackage3mf(probe, uri);
-                    if (ModelBundleExtractor.isZip(probe) && !direct3mf) {
-                        if (name.toLowerCase(Locale.US).endsWith(".alloy.zip")) throw new IOException(ProjectArchive.ON_ITS_OWN);
-                        ArrayList<ModelBundleExtractor.Extracted> extracted = ModelBundleExtractor.extract(getFilesDir(), probe, unopened);
-                        if (!BuildConfig.NATIVE_ENGINE_ENABLED) {
-                            // Leave the STEP files of a bundle aside when it has something else to open.
-                            ArrayList<ModelBundleExtractor.Extracted> readable = new ArrayList<>();
-                            for (ModelBundleExtractor.Extracted item : extracted) {
-                                if (!".step".equals(item.materialized.extension)) readable.add(item);
-                                else unopened.add(item.displayName);
-                            }
-                            if (readable.isEmpty()) throw new IOException(ModelFormats.NO_STEP);
-                            extracted = readable;
-                        }
-                        for (ModelBundleExtractor.Extracted item : extracted) {
-                            String itemName = item.displayName;
-                            if (".3mf".equals(item.materialized.extension)) {
-                                rejectUnsupportedMultiPlateBambuProject(item.materialized.file);
-                                if (readSettings) fileRecipe.add(item.materialized.file);
-                            }
-                            ModelStore.Materialized renderable = renderableMaterialized(item.materialized, itemName, importConfig);
-                            loadedUris.add(renderable.uri);
-                            pristineLoaded.add(PlateModel.read(getContentResolver(), renderable, itemName));
-                            names.add(itemName);
-                        }
-                    } else {
-                        ModelStore.Materialized materialized = ModelStore.materialize(getFilesDir(), getContentResolver(), uri, name);
-                        if (".3mf".equals(materialized.extension)) {
-                            rejectUnsupportedMultiPlateBambuProject(materialized.file);
-                            if (readSettings) fileRecipe.add(materialized.file);
-                        }
-                        ModelStore.Materialized renderable = renderableMaterialized(materialized, name, importConfig);
-                        loadedUris.add(renderable.uri);
-                        pristineLoaded.add(PlateModel.read(getContentResolver(), renderable, name));
-                        names.add(name);
-                    }
-                }
+                // A plate comes back whole or not at all; a file on its own says what is wrong with it.
+                if (restoreTransform || requestedUris.size() == 1) opened.add(uri, name);
+                else opened.addIfReadable(uri, name);
             }
+            opened.orFail();
+            final ArrayList<MeshModel> pristineLoaded = opened.models;
+            final ArrayList<String> names = opened.names;
             String projectName = names.size() == 1 ? names.get(0) : names.size() + " models";
             MeshModel pristineCombined = PlateModel.together(projectName, pristineLoaded, names, false, layoutWidth);
             MeshModel combined = restoreGeometryRepair ? PlateModel.together(projectName, pristineLoaded, names, true, layoutWidth) : pristineCombined;
@@ -3490,10 +3448,9 @@ public final class MainActivity extends Activity {
             float tiltX = restoreTransform ? projectStore.savedTiltX() : 0f;
             float tiltY = restoreTransform ? projectStore.savedTiltY() : 0f;
             combined.geometryReport();
-            final ArrayList<Uri> importedUris = new ArrayList<>(loadedUris);
+            final ArrayList<Uri> importedUris = new ArrayList<>(opened.uris);
             final ArrayList<String> importedNames = new ArrayList<>(names);
-            final ImportReview review = fileRecipe.review(inUse, importConfig, combined.leftOut, combined.painted);
-            review.unopened.addAll(unopened);
+            final ImportReview review = opened.tell(opened.recipe.review(inUse, importConfig, combined.leftOut, combined.painted));
             mainHandler.post(() -> {
                 if (!importEnded(importId)) return;
                 try {
@@ -3605,27 +3562,12 @@ public final class MainActivity extends Activity {
 
     /** Says what went wrong and what to do about it, for as long as it takes to read. */
     private void showImportFailure(Throwable error) {
-        String reason = error instanceof OutOfMemoryError ? MeshModel.tooLarge(0) : JobFailure.reason(error);
+        String reason = JobFailure.sentence(error);
         new Sheet(this, look)
-                .setTitle("The file could not be opened")
-                .setMessage(Character.toUpperCase(reason.charAt(0)) + reason.substring(1) + (reason.matches("(?s).*[.!?]") ? "" : "."))
+                .setTitle(reason.contains("\n") ? "Nothing could be opened" : "The file could not be opened")
+                .setMessage(reason)
                 .setNegativeButton("Done", null)
                 .show();
-    }
-
-    /** Turn CAD sources into the mesh format consumed by the renderer/project store. */
-    private ModelStore.Materialized renderableMaterialized(ModelStore.Materialized materialized,
-                                                            String displayName,
-                                                            Slicer.Config importConfig) throws IOException {
-        if (materialized == null) throw new IOException("the model is missing");
-        if (!".step".equals(materialized.extension)) return materialized;
-        return NativeStepImporter.convertTo3mf(getFilesDir(), materialized, importConfig, displayName);
-    }
-
-    private static void rejectUnsupportedMultiPlateBambuProject(java.io.File packageFile) throws IOException {
-        if (BambuPlateAssignmentExtractor.hasMultiplePlates(packageFile))
-            throw new IOException("This Bambu project has several plates, which Alloy cannot keep apart yet. "
-                    + "In Bambu Studio, save each plate as a 3MF of its own and open those.");
     }
 
     private synchronized void cancelImport() {
@@ -4914,7 +4856,7 @@ public final class MainActivity extends Activity {
         final Slicer.Config recipe = config.copy();
         final ProfileCatalog.Profile from = profile;
         final int asked = changes;
-        modelWork("checking it", "The model could not be checked", () -> PreparationValidator.validate(checked, recipe, from), report -> {
+        modelWork("checking it", "The model could not be checked", () -> PreparationValidator.validate(checked, recipe, from, ProfileCatalog.loadInitial(getAssets())), report -> {
             // The recipe can still be changed while the model is looked at.
             if (asked == changes) reviewBeforeSlicing(report);
             else startSlice();
@@ -4925,7 +4867,10 @@ public final class MainActivity extends Activity {
         final int plate = activePlateIndex, asked = changes;
         // The phone may ask about notifications in between, and what was reviewed is this plate as it is now.
         reviewBefore(preflight, () -> requestNotificationPermissionIfNeeded(() -> { if (plate == activePlateIndex && asked == changes) beginSlice(); else startSlice(); }),
-                preflight.tooWideTogether ? "Arrange parts" : preflight.tiny ? BY_A_MEASURE : null, preflight.tooWideTogether ? this::autoArrangeParts : () -> showScaleToKnownDimension(null));
+                preflight.better == PreparationValidator.Better.ARRANGE ? "Arrange parts" : preflight.better == PreparationValidator.Better.MEASURE ? BY_A_MEASURE
+                        : preflight.better == PreparationValidator.Better.PRINTER ? "Choose another printer" : null,
+                preflight.better == PreparationValidator.Better.ARRANGE ? this::autoArrangeParts
+                        : preflight.better == PreparationValidator.Better.PRINTER ? this::showBundledProfilePicker : () -> showScaleToKnownDimension(null));
     }
 
     /** What is wrong stops a slice, a warning is asked about each time, and what is only good to know is said once.
@@ -5838,7 +5783,7 @@ public final class MainActivity extends Activity {
         activeBatchSnapshot = importExecutor.submit(() -> {
             try {
                 PreparationValidator.Report review = BatchReview.check(plates, recipes,
-                        plate -> BatchSliceJobController.loadPlate(getContentResolver(), getFilesDir(), plate, recipes.config(plate.index)));
+                        plate -> BatchSliceJobController.loadPlate(getContentResolver(), getFilesDir(), plate, recipes.config(plate.index)), ProfileCatalog.loadInitial(getAssets()));
                 mainHandler.post(() -> {
                     if (!jobId.equals(activeBatchSliceJobId) || isFinishing()) return;
                     stopBatchPreparation(standing());
@@ -7086,7 +7031,17 @@ public final class MainActivity extends Activity {
     }
 
     private EditText field(String value, String hint) { return field(value, hint, false); }
-    private EditText field(String value, String hint, boolean signed) { EditText field = new EditText(dialogContext()); field.setText(value); field.setHint(hint); field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL | (signed ? android.text.InputType.TYPE_NUMBER_FLAG_SIGNED : 0)); return field; }
+    private EditText field(String value, String hint, boolean signed) {
+        EditText field = new EditText(dialogContext());
+        field.setText(value);
+        field.setHint(hint);
+        int type = android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL | (signed ? android.text.InputType.TYPE_NUMBER_FLAG_SIGNED : 0);
+        field.setInputType(type);
+        // By itself a number field drops the comma that many keyboards have for a point, and 0,12 would turn into 012.
+        field.setKeyListener(android.text.method.DigitsKeyListener.getInstance(signed ? "0123456789.,-" : "0123456789.,"));
+        field.setRawInputType(type);
+        return field;
+    }
     private static String nativeSetting(Slicer.Config config, String key, String fallback) {
         if (config == null || key == null) return fallback;
         String value = config.nativeSettings.get(key);

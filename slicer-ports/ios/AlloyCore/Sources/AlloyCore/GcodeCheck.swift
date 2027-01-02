@@ -15,7 +15,7 @@ public struct GcodeCheck: Equatable, Sendable {
             let data = try read()
             // A .gcode.3mf is a ZIP. Errors about missing commands would blame the print.
             if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
-                problem = "It is a package. Open the G-code inside it, or check the package with Alloy for Android."
+                problem = "It is a package, made like a ZIP. Open the G-code inside it."
             } else {
                 let report = GcodeSafetyValidator.inspect(String(decoding: data, as: UTF8.self), volume: volume)
                 if report.holdsGcode { found = report } else { problem = "There is no G-code in it that can be read, so it is another kind of file." }

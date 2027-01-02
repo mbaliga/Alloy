@@ -99,7 +99,7 @@ public final class LearningCatalog {
 
     /** Words that say nothing about what is wrong. */
     private static final Set<String> SMALL = new HashSet<>(java.util.Arrays.asList(("a an and any are as at be been but by can cannot did do does don for from get gets had has have how "
-            + "i in into is it its keep keeps like me my no not of off on or so t s the there they this to too very was what when why will with won doesn isn up print prints printing printer").split(" ")));
+            + "i in into is it its keep keeps like me my no not of off on or so t s the there they this to too very was what when why will with won doesn isn up print prints printing printer wont cant dont doesnt didnt isnt").split(" ")));
 
     private static List<String> split(String text) {
         ArrayList<String> words = new ArrayList<>();

@@ -1,6 +1,7 @@
 package com.mbaliga.alloy;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -15,6 +16,8 @@ public final class PreparationValidator {
 
     /** A part of this size in inches or metres is an ordinary one, and in millimetres there is next to nothing to print. */
     private static final float TINY_MM = 2f;
+    /** A part up to this size is an ordinary one in inches too, and a small one in millimetres. */
+    private static final float SMALL_MM = 10f;
 
     private PreparationValidator() { }
 
@@ -24,9 +27,16 @@ public final class PreparationValidator {
     }
 
     public static Report validate(MeshModel mesh, Slicer.Config config, ProfileCatalog.Profile profile) {
+        return validate(mesh, config, profile, java.util.Collections.emptyList());
+    }
+
+    /** @param printers those somebody could choose instead, for a model that is too large for this one */
+    static Report validate(MeshModel mesh, Slicer.Config config, ProfileCatalog.Profile profile, List<ProfileCatalog.Profile> printers) {
         ArrayList<String> errors = new ArrayList<>();
         ArrayList<String> warnings = new ArrayList<>(), notes = new ArrayList<>();
-        boolean together = false, tiny = mesh != null && Math.max(mesh.maxX - mesh.minX, Math.max(mesh.maxY - mesh.minY, mesh.maxZ - mesh.minZ)) < TINY_MM;
+        Better better = Better.NONE;
+        float longest = mesh == null ? Float.NaN : Math.max(mesh.maxX - mesh.minX, Math.max(mesh.maxY - mesh.minY, mesh.maxZ - mesh.minZ));
+        boolean tiny = longest < TINY_MM;
         if (mesh == null) {
             errors.add("Add a model first");
             return new Report(errors, warnings);
@@ -48,11 +58,19 @@ public final class PreparationValidator {
             float height = mesh.maxZ - mesh.minZ;
             if (width <= 0f || depth <= 0f || height <= 0f) errors.add("The model must have width, depth and height");
             if (width > config.bedX || depth > config.bedY || height > config.bedZ) {
-                together = mesh.parts != null && mesh.parts.length > 1 && height <= config.bedZ;
+                boolean together = mesh.parts != null && mesh.parts.length > 1 && height <= config.bedZ;
+                ArrayList<String> others = new ArrayList<>();
+                for (ProfileCatalog.Profile printer : printers)
+                    if (width <= printer.bedX && depth <= printer.bedY && height <= printer.buildZ) others.add("the " + MaterialWords.printer(printer.name));
+                better = together ? Better.ARRANGE : others.isEmpty() ? Better.MEASURE : Better.PRINTER;
                 errors.add(String.format(Locale.US, together
                         ? "Side by side the parts take %.1f × %.1f × %.1f mm, and the printer has room for %.1f × %.1f × %.1f mm. Arranged, they may fit"
                         : "The model is %.1f × %.1f × %.1f mm, and the printer has room for %.1f × %.1f × %.1f mm",
-                        width, depth, height, config.bedX, config.bedY, config.bedZ));
+                        width, depth, height, config.bedX, config.bedY, config.bedZ)
+                        + (together ? "" : !others.isEmpty() ? ". It fits " + MeshModel.leftOutText(others)
+                        : longest > 4f * Math.max(config.bedX, Math.max(config.bedY, config.bedZ))
+                        ? ". Its file may be in another unit, such as microns. “Size by a measure” gives it the right size" : ". Make it smaller, or split it in your CAD program")
+                        + ".");
             }
         }
         if (!finite(config.layerHeight) || config.layerHeight < 0.01f || config.layerHeight > 2f
@@ -75,6 +93,9 @@ public final class PreparationValidator {
             if (refusal != null) errors.add(tiny && Slicer.NOTHING_ON_THE_PLATE.equals(refusal) ? tooSmall(mesh) : refusal);
         }
         if (tiny && errors.isEmpty()) warnings.add(tooSmall(mesh));
+        else if (longest <= SMALL_MM && errors.isEmpty()) notes.add("The model is " + FieldValues.sizes(mesh.maxX - mesh.minX, mesh.maxY - mesh.minY, mesh.maxZ - mesh.minZ)
+                + " mm. If its file is in inches, “Size by a measure” gives it the right size.");
+        if (tiny || longest <= SMALL_MM && errors.isEmpty()) better = Better.MEASURE;
         if (mesh.vertices.length > 0 && mesh.triangles.length > 0) {
             MeshModel.GeometryReport geometry = mesh.geometryReport();
             if (geometry.hasFaults()) warnings.add("The surface of the model has " + geometry.summary() + ".");
@@ -94,7 +115,7 @@ public final class PreparationValidator {
             if (supportWarning.length() > 0) notes.add(supportWarning);
         }
         if (config.layerHeight > config.nozzle) warnings.add("The layers are higher than the nozzle is wide, so they will not hold together.");
-        return new Report(errors, warnings, notes, together, tiny);
+        return new Report(errors, warnings, notes, better);
     }
 
     /**
@@ -154,24 +175,24 @@ public final class PreparationValidator {
         return !Float.isNaN(value) && !Float.isInfinite(value);
     }
 
+    /** Arrange parts that go past the plate only the way they stand now, size a model whose file is in another unit, or take a printer it fits. */
+    enum Better { NONE, ARRANGE, MEASURE, PRINTER }
+
     public static final class Report {
         public final ArrayList<String> errors;
         public final ArrayList<String> warnings;
 
         /** Good to know, and nothing to decide. */
         public final ArrayList<String> notes;
-        /** Whether several parts go past the plate only the way they stand now. */
-        final boolean tooWideTogether;
-        /** Whether the model is so small that its file is probably in another unit. */
-        final boolean tiny;
+        /** What may put it right. */
+        final Better better;
 
         Report(ArrayList<String> errors, ArrayList<String> warnings) { this(errors, warnings, new ArrayList<>()); }
 
-        Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes) { this(errors, warnings, notes, false, false); }
+        Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes) { this(errors, warnings, notes, Better.NONE); }
 
-        private Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes, boolean tooWideTogether, boolean tiny) {
-            this.tiny = tiny;
-            this.tooWideTogether = tooWideTogether;
+        private Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes, Better better) {
+            this.better = better;
             this.errors = errors;
             this.warnings = warnings;
             this.notes = notes;

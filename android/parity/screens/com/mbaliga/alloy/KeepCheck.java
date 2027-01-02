@@ -699,7 +699,7 @@ public final class KeepCheck {
             search.setText(example);
             UseCheck.same(true, shown().matches("(?s).*\\d+ answers?.*"), "“" + example + "” finds something: " + shown().substring(0, 80));
         }
-        search.setText("purple elephants");
+        search.setText("purple penguins");
         said("nothing fits", "Try one of these");
         UseCheck.same(false, shown().contains("smokes"), "no alarm for a typing mistake");
         UseCheck.press("The print does not stick to the plate");
@@ -709,7 +709,10 @@ public final class KeepCheck {
                 {"clicking", "symptom-under-extrusion"}, {"filament runs out", "symptom-runout"}, {"corners are lifting", "symptom-warping"}, {"noisy", "symptom-noisy-motion"},
                 {"wet filament", "symptom-moisture"}, {"too big for the plate", "symptom-out-of-bounds"}, {"smoke", "universal-hard-stop"}, {"hot nozzle", "symptom-first-layer-bunched"}, {"stri", "symptom-stringing"},
                 {"can't remove print", "symptom-stuck-to-plate"}, {"stuck to plate", "symptom-stuck-to-plate"}, {"remove supports", "concept-supports"}, {"holes in model", "faq-import-printable"},
-                {"print too slow", "faq-estimates"}, {"bed temperature", "start-recipe"}};
+                {"print too slow", "faq-estimates"}, {"bed temperature", "start-recipe"},
+                {"supports hard to remove", "symptom-supports-stuck"}, {"supports won't come off", "symptom-supports-stuck"}, {"printer not found", "connection-not-confirmed"}, {"elephant foot", "first-layer"},
+                {"wont stick", "symptom-not-sticking"}, {"brittle", "symptom-moisture"}, {"filament snaps", "symptom-moisture"}, {"nothing comes out", "symptom-under-extrusion"}, {"z offset", "first-layer"},
+                {"pillowing", "concept-infill"}, {"over extrusion", "symptom-over-extrusion"}, {"holes too small", "symptom-over-extrusion"}};
         for (String[] each : asked) {
             StringBuilder found = new StringBuilder();
             for (LearningCatalog.Article article : help.searchTroubleshooting(each[0])) found.append(article.id).append(' ');
@@ -717,6 +720,8 @@ public final class KeepCheck {
         }
         // An alarm comes first only where it is what was asked about.
         UseCheck.same("start-import", help.searchTroubleshooting("too small").get(0).id, "no page about tangled filament");
+        UseCheck.same("symptom-over-extrusion", help.searchTroubleshooting("over extrusion").get(0).id, "not the opposite");
+        UseCheck.same("symptom-under-extrusion", help.searchTroubleshooting("under extrusion").get(0).id, "nor here");
         UseCheck.same("universal-hard-stop", help.searchTroubleshooting("it is on fire").get(0).id, "but that one is");
         for (LearningCatalog.Article article : help.articles) if ((article.summary + article.keywords).matches("(?is).*(smoke|burnt|cause a fire).*"))
             UseCheck.same(true, article.steps.toString().contains("leave the room, close the door and call the fire service"), article.id + " says what to do when it burns");

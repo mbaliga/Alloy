@@ -77,7 +77,7 @@ public final class PrinterReadiness {
                                   boolean recoveryClear) {
         return evaluateInternal(nativeEngineIncluded, nativeEngineVerified, profileLoaded, profileVerified,
                 sliceReady, sliceVerified, artifactReady, printerPaired, a1MiniModelConfirmed,
-                certificatePinned, recoveryClear, true, null, false);
+                certificatePinned, recoveryClear, true, null, false, null);
     }
 
     /**
@@ -98,9 +98,17 @@ public final class PrinterReadiness {
                                   boolean recoveryClear,
                                   boolean supportParityReady,
                                   String supportParityDetail) {
+        return evaluate(nativeEngineIncluded, nativeEngineVerified, profileLoaded, profileVerified, sliceReady, sliceVerified, artifactReady,
+                printerPaired, a1MiniModelConfirmed, certificatePinned, recoveryClear, supportParityReady, supportParityDetail, null);
+    }
+
+    /** @param otherPrinter the printer of the plate when it is not the one Alloy sends to, or null: then no connection would help */
+    static Report evaluate(boolean nativeEngineIncluded, boolean nativeEngineVerified, boolean profileLoaded, boolean profileVerified,
+                           boolean sliceReady, boolean sliceVerified, boolean artifactReady, boolean printerPaired, boolean a1MiniModelConfirmed,
+                           boolean certificatePinned, boolean recoveryClear, boolean supportParityReady, String supportParityDetail, String otherPrinter) {
         return evaluateInternal(nativeEngineIncluded, nativeEngineVerified, profileLoaded, profileVerified,
                 sliceReady, sliceVerified, artifactReady, printerPaired, a1MiniModelConfirmed,
-                certificatePinned, recoveryClear, supportParityReady, supportParityDetail, true);
+                certificatePinned, recoveryClear, supportParityReady, supportParityDetail, true, otherPrinter);
     }
 
     /**
@@ -154,7 +162,8 @@ public final class PrinterReadiness {
                                            boolean recoveryClear,
                                            boolean supportParityReady,
                                            String supportParityDetail,
-                                           boolean includeSupportParityCheck) {
+                                           boolean includeSupportParityCheck,
+                                           String otherPrinter) {
         ArrayList<Check> checks = new ArrayList<>();
         add(checks, "Slicing engine", nativeEngineIncluded && nativeEngineVerified,
                 nativeEngineIncluded
@@ -177,15 +186,12 @@ public final class PrinterReadiness {
         add(checks, "Sliced file", artifactReady, artifactReady
                 ? "Checked and ready"
                 : "Not ready yet");
-        add(checks, "Printer", printerPaired, printerPaired
-                ? "Connected"
-                : "Connect an A1 mini");
-        add(checks, "Model of the printer", a1MiniModelConfirmed, a1MiniModelConfirmed
-                ? "A1 mini"
-                : "Its model code has to be N1, the A1 mini");
-        add(checks, "Certificate", certificatePinned, certificatePinned
-                ? "Saved on this phone"
-                : "Read and save the printer's fingerprint");
+        if (otherPrinter != null) add(checks, "Printer", false, "Alloy cannot send to the " + otherPrinter + " yet");
+        else {
+            add(checks, "Printer", printerPaired, printerPaired ? "Connected" : "Connect an A1 mini");
+            add(checks, "Model of the printer", a1MiniModelConfirmed, a1MiniModelConfirmed ? "A1 mini" : "Its model code has to be N1, the A1 mini");
+            add(checks, "Certificate", certificatePinned, certificatePinned ? "Saved on this phone" : "Read and save the printer's fingerprint");
+        }
         add(checks, "Last job", recoveryClear, recoveryClear
                 ? "Nothing left open"
                 : "Look at the last job first: the printer never said how it ended");

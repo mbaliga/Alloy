@@ -247,6 +247,7 @@ public final class Slicer {
         if (air.count > named) notes.add(startNote(air, false));
         notes.addAll(air.reachNotes(false));
         if (ledges.note() != null) notes.add(ledges.note());
+        if (ledges.roofNote() != null) notes.add(ledges.roofNote());
         return notes;
     }
 
@@ -419,6 +420,7 @@ public final class Slicer {
         if (air.count > 0) notes.add(startNote(air, config.supports));
         notes.addAll(air.reachNotes(config.supports));
         if (ledges.note() != null) notes.add(ledges.note());
+        if (ledges.roofNote() != null) notes.add(ledges.roofNote());
         for (String note : notes) head.append(NOTE).append(note).append("\n");
         // Lift before the park move: at the last layer's height it would drag the hot nozzle across the finished top.
         float parkZ = Math.min(config.bedZ, layers.get(layers.size() - 1).z + 10f);

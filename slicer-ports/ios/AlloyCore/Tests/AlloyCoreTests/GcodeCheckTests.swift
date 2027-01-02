@@ -18,7 +18,7 @@ final class GcodeCheckTests: XCTestCase {
     func testWhatIsNotGcodeGetsNoVerdict() {
         let package = GcodeCheck(name: "part.gcode.3mf", volume: BuildVolume()) { Data([0x50, 0x4B, 0x03, 0x04, 0x14, 0x00]) }
         XCTAssertNil(package.report)
-        XCTAssertEqual(package.error, "It is a package. Open the G-code inside it, or check the package with Alloy for Android.")
+        XCTAssertEqual(package.error, "It is a package, made like a ZIP. Open the G-code inside it.")
         for other in ["solid c\nvertex 0 0 0\nendsolid c\n", "; only a comment\n", "", "hello"] {
             let check = GcodeCheck(name: "part.stl", volume: BuildVolume()) { Data(other.utf8) }
             XCTAssertNil(check.report, other)

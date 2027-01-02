@@ -415,10 +415,11 @@ class SourceRulesTest(unittest.TestCase):
     def test_every_model_is_read_and_sliced_the_same_way(self):
         # Another way to a mesh or to an engine is another way to measure a model.
         load = dict(java_methods(JAVA / "MainActivity.java"))["loadUris"]
-        self.assertEqual(load.count("PlateModel.read("), 2)
+        opened = (JAVA / "OpenedFiles.java").read_text(encoding="utf-8")
+        self.assertEqual((load.count("opened.add"), opened.count("PlateModel.read("), load.count("PlateModel.read(")), (2, 1, 0))
         batch = (JAVA / "BatchSliceJobController.java").read_text(encoding="utf-8")
         self.assertIn("PlateModel.forEngine(loadPlate(", batch)
-        for text in (load, batch):
+        for text in (load, opened, batch):
             for shortcut in ("MeshModel.read(", "MeshModel.combine(", ".repair("):
                 self.assertNotIn(shortcut, text)
         starts = {path.name for path in JAVA.glob("*.java") if re.search(r"\bengine\.slice\(", path.read_text(encoding="utf-8"))}
@@ -428,11 +429,13 @@ class SourceRulesTest(unittest.TestCase):
 
     def test_a_restored_plate_does_not_bring_back_the_recipe_of_its_file(self):
         load = dict(java_methods(JAVA / "MainActivity.java"))["loadUris"]
-        self.assertIn("readSettings = !restoreTransform", load)
-        self.assertEqual(load.count("fileRecipe.add("), 2)
-        self.assertEqual(load.count("if (readSettings) fileRecipe.add("), 2)
+        opened = (JAVA / "OpenedFiles.java").read_text(encoding="utf-8")
+        self.assertIn("importConfig, !restoreTransform);", load)
+        self.assertIn("Slicer.Config config, boolean readRecipe) {", opened)
+        self.assertEqual(opened.count("recipe.add("), 1)
+        self.assertEqual(opened.count("if (package3mf && readRecipe) recipe.add("), 1)
         for change in ("writeImportedProfile(", "rememberProfile(", ".applyTo(", "saveRecipe("):
-            self.assertNotIn(change, load)
+            self.assertNotIn(change, load + opened)
 
     def test_a_plate_is_laid_out_in_the_width_it_was_made_for(self):
         methods = dict(java_methods(JAVA / "MainActivity.java"))

@@ -514,8 +514,10 @@ public final class ProjectArchive {
         if (text == null || text.length() > MAX_MANIFEST_BYTES) throw new IOException("Project manifest is too large");
         JSONObject root = new JSONObject(text);
         int version = root.optInt("version", -1);
-        if (!"alloy-project".equals(root.optString("format")) || version < 1 || version > VERSION)
-            throw new IOException("Unsupported Alloy project format");
+        if ("alloy-project".equals(root.optString("format")) && version > VERSION)
+            throw new IOException("This project was saved with a newer Alloy. Update the app, then open it again.");
+        if (!"alloy-project".equals(root.optString("format")) || version < 1)
+            throw new IOException("Project manifest is not one of Alloy");
         int active = root.optInt("active_plate", 0);
         if (active < 0 || active >= PlateStore.MAX_PLATES) throw new IOException("Active plate is invalid");
         JSONArray inventory = root.optJSONArray("inventory");

@@ -14,6 +14,10 @@ final class BatchReview {
     private BatchReview() { }
 
     static PreparationValidator.Report check(ArrayList<PlateStore.Plate> plates, PlateRecipes recipes, Loader loader) {
+        return check(plates, recipes, loader, java.util.Collections.emptyList());
+    }
+
+    static PreparationValidator.Report check(ArrayList<PlateStore.Plate> plates, PlateRecipes recipes, Loader loader, List<ProfileCatalog.Profile> printerChoices) {
         LinkedHashMap<String, ArrayList<Integer>> errors = new LinkedHashMap<>(), warnings = new LinkedHashMap<>(), notes = new LinkedHashMap<>();
         LinkedHashMap<String, ArrayList<Integer>> printers = new LinkedHashMap<>(), words = new LinkedHashMap<>();
         int checked = 0;
@@ -26,7 +30,7 @@ final class BatchReview {
             note(printers, recipe.printer(), number);
             note(words, PlateRecipes.words(recipe, false), number);
             try {
-                PreparationValidator.Report report = PreparationValidator.validate(loader.load(plate), recipe.config, recipe.profile);
+                PreparationValidator.Report report = PreparationValidator.validate(loader.load(plate), recipe.config, recipe.profile, printerChoices);
                 for (String message : report.errors) note(errors, message, number);
                 for (String message : report.warnings) note(warnings, message, number);
                 for (String message : report.notes) note(notes, message, number);

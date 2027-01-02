@@ -112,7 +112,9 @@ public final class LookCheck {
                 ProfileCatalog.importPresets(pla.with(mine), new byte[][]{strong.getBytes(java.nio.charset.StandardCharsets.UTF_8)}, BundledPresets.load(activity.getAssets())));
         ImportReview kit = new ImportReview(pla, null, new ArrayList<>());
         kit.unopened.add("body.step");
+        kit.unread.add("lid of the left drawer, second try.stl: This STL file breaks off after 10 of 12 triangles. Save or download it again.");
         pressed("reviewOpenedFile", new Class<?>[]{ImportReview.class, Runnable.class}, theme, "file-asks", kit, (Runnable) () -> { });
+        pressed("reviewOpenedFile", new Class<?>[]{ImportReview.class, Runnable.class}, theme, "file-unread", kit.withoutProfile(), (Runnable) () -> { });
         Object plain = field("slice");
         MeshModel ledge = MeshModel.read("ledge.stl", new java.io.FileInputStream(new File(Context.assets, "models/overhang-support-fixture.stl")));
         set("slice", new LegacyOfflineEngine().slice(ledge, new Slicer.Config(), null));
@@ -121,6 +123,8 @@ public final class LookCheck {
         set("slice", plain);
         MeshModel tiny = ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "tiny", 1.2f, 0.9f, 0.6f);
         pressed("reviewBeforeSlicing", new Class<?>[]{PreparationValidator.Report.class}, theme, "slice-tiny", PreparationValidator.validate(tiny, new Slicer.Config(), pla));
+        MeshModel wide = ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "wide", 230f, 200f, 10f);
+        pressed("reviewBeforeSlicing", new Class<?>[]{PreparationValidator.Report.class}, theme, "slice-wide", PreparationValidator.validate(wide, new Slicer.Config(), pla, ProfileCatalog.loadInitial(activity.getAssets())));
         BuildPlate.use(mine, "Cool Plate");
         pressed("recipeForm", new Class<?>[]{RecipeSection.class, RecipeChange.class}, theme, "recipe-wrong-plate", RecipeSection.MATERIAL, new RecipeChange(pla, mine, petg, null));
         PlateStore plates = (PlateStore) field("plateStore");

@@ -29,8 +29,20 @@ public class EditText extends TextView {
             watcher.afterTextChanged(getText());
         }
     }
-    /** What a person types at the end. In a field of one line Enter goes on to the next field instead of breaking the line. */
-    public void type(String keys) { setText(getText().toString() + (isSingleLine() ? keys.replace("\n", "") : keys)); }
+    private String accepted;
+    public void setKeyListener(android.text.method.KeyListener listener) { accepted = ((android.text.method.DigitsKeyListener) listener).accepted; }
+    public void setRawInputType(int type) { }
+    @Override public void setInputType(int type) {
+        super.setInputType(type);
+        accepted = (type & 15) != android.text.InputType.TYPE_CLASS_NUMBER ? null : "0123456789" + ((type & android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL) != 0 ? "." : "")
+                + ((type & android.text.InputType.TYPE_NUMBER_FLAG_SIGNED) != 0 ? "-+" : "");
+    }
+
+    /** What a person types at the end, as far as the field takes it. In a field of one line Enter goes on to the next field instead of breaking the line. */
+    public void type(String keys) {
+        if (accepted != null) keys = keys.replaceAll("[^" + accepted.replace("-", "\\-") + "]", "");
+        setText(getText().toString() + (isSingleLine() ? keys.replace("\n", "") : keys));
+    }
     @Override public void addTextChangedListener(android.text.TextWatcher w) { watchers.add(w); }
     @Override protected boolean scrollsItsText() { return true; }
     public void setSelection(int i) { }
