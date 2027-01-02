@@ -1,7 +1,7 @@
 // One place that turns a plan into something measurable: network, demand, runs and the comparison of options. No page code, so it runs
 // in the worker, in tests and on a command line alike.
 import { buildNetwork, CHECKED } from './network.js';
-import { buildDemand } from './demand.js';
+import { buildDemand, leftOut } from './demand.js';
 import { Sim } from './sim.js';
 import { resolve, optionOf, netOpts } from './doc.js';
 import { plotFacts } from './zoning.js';
@@ -9,6 +9,7 @@ import { blocks, livingIn, driveOf } from './people.js';
 import { countOnce } from './land.js';
 import { lineLength, cumLength, along, nearest } from './geo.js';
 import { streetKeys } from './street.js';
+import { FIT } from './count.js';
 
 const TODAY = new WeakMap(); // today's network, kept while the same map is open: every option gets today's traffic
 export function setUp(project, id = project.active, view = resolve(project, id)) {
@@ -42,10 +43,10 @@ export function streetMean(pieces, flow, span = carries(pieces)) { const S = pie
 /** A repeatable run: `warm` seconds to fill the streets, then `minutes` measured. */
 export function runOnce(project, id, { seed = 1, minutes = 30, warm = 600, onProgress } = {}) {
   const { net, demand } = setUp(project, id), s = new Sim(net, demand, project.drivers, { seed, warm }), total = warm + minutes * 60;
-  s.run(total, 240, onProgress ? (q) => onProgress(q.t / total) : null); const r = s.result(); return { ...r, streets: streetFlows(net, r.links), served: r.asked ? Math.min(100, (100 * r.arrived) / r.asked) : 100, demand: demand.total, through: demand.through };
+  s.run(total, 240, onProgress ? (q) => onProgress(q.t / total) : null); const r = s.result(); return { ...r, streets: streetFlows(net, r.links), served: r.asked ? Math.min(100, (100 * r.arrived) / r.asked) : 100, demand: demand.total, through: demand.through, left: leftOut(demand), joins: demand.joins };
 }
 /** The measures options are compared on. better: which way is good. */
-export const LOCKED = 0.01, STUCK = 'Vehicles that stood still for four minutes with nothing but the traffic itself in their way. Plan takes them off the road, or nothing behind them would move again. On a real street they would still be there, so an option with many of them does not work as drawn.';
+export const LOCKED = 0.01, LEFT = 0.01, STUCK = 'Vehicles that stood still for four minutes with nothing but the traffic itself in their way. Plan takes them off the road, or nothing behind them would move again. On a real street they would still be there, so an option with many of them does not work as drawn.';
 export const MEASURES = {
   door: { label: 'Time per trip', unit: 's', better: -1, d: 0, tip: 'From wanting to leave to arriving, detours and waiting to get into the area included. Trips that arrived in the measured time.' },
   delayKm: { label: 'Time lost per km', unit: 's', better: -1, d: 0, tip: 'Seconds lost for every kilometre driven, against driving at one’s own free speed. Waiting to get into the area counts.' },
@@ -69,8 +70,10 @@ export function compare(runs, ref = 'today') {
       if (id !== ref && R.length) { const n = Math.min(a.length, R.length), d = stats(a.slice(0, n).map((x, i) => x - R[i][k])), base = stats(R.map((r) => r[k])).mean; o.diff = d.mean; o.diffCi = d.ci; o.pct = base ? d.mean / base : 0; o.verdict = n < 3 ? 'too few runs' : Math.abs(d.mean) <= d.ci || Math.abs(o.pct) < 0.01 ? 'no clear change' : Math.sign(d.mean) === MEASURES[k].better ? 'better' : 'worse'; }
     }
     out[id].full = runs[id].some((r) => r.arrived < 0.85 * r.asked); const n = runs[id].length || 1, stuck = runs[id].reduce((s, r) => s + (r.gaveUp || 0), 0) / n, set = runs[id].reduce((s, r) => s + (r.asked || 0) * (r.hours || 0), 0) / n;
-    out[id].stuck = stuck; out[id].locked = stuck > 0 && stuck > LOCKED * set;
+    out[id].stuck = stuck; out[id].locked = stuck > 0 && stuck > LOCKED * set; out[id].left = runs[id].reduce((s, r) => s + (r.left || 0), 0) / n; out[id].joins = runs[id].some((r) => r.joins); out[id].nobody = runs[id].length > 0 && runs[id].every((r) => r.arrived === 0);
   }
+  // trips an option leaves no way for are in none of its means, so what is left can look quicker than it is
+  for (const id in out) { const all = runs[id].reduce((s, r) => s + (r.demand || 0) + (r.left || 0), 0) / (runs[id].length || 1); out[id].cut = id === ref ? 0 : Math.max(0, out[id].left - (out[ref]?.left || 0)); out[id].short = out[id].cut > LEFT * all; if (id !== ref && R.length && (out[id].short || out[id].nobody)) for (const k in MEASURES) if (out[id].nobody ? out[id][k].verdict !== 'too few runs' : /^(better|no clear change)$/.test(out[id][k].verdict)) out[id][k].verdict = out[id].short ? 'trips left out' : 'nobody arrived'; }
   // where traffic locks up, the few trips that do arrive say nothing about the rest: nothing there may read as better
   for (const id in out) if (out[id].locked || out[ref]?.locked) for (const k in MEASURES) if (out[id].locked ? out[id][k].verdict === 'better' || out[id][k].verdict === 'no clear change' : out[id][k].verdict === 'worse') out[id][k].verdict = 'traffic locks up';
   // where the streets are full, only the lucky trips arrive: the ones still waiting are in no mean, so a shorter time is no gain unless more get through
@@ -111,9 +114,9 @@ export const liveRuns = (p, results, madeKey, key) => (madeKey === key ? Object.
  * only measured on trips that arrived. Returns { id, kind, text } for the option worth naming, or null with nothing to compare.
  */
 export function headline(T, name) {
-  const ids = Object.keys(T).filter((id) => id !== 'today'); if (!T.today || !ids.length) return null; const pc = (v) => Math.round(v), fails = (id) => T[id].locked || T[id].served.verdict === 'worse', order = ids.sort((a, b) => fails(a) - fails(b) || T[a].locked - T[b].locked || T[a].door.mean - T[b].door.mean), id = order[0], m = T[id], d = m.door, s = m.served, by = Math.abs(pc(d.pct * 100)), out = (kind, text) => ({ id, kind, text });
+  const ids = Object.keys(T).filter((id) => id !== 'today'); if (!T.today || !ids.length) return null; const pc = (v) => Math.round(v), fails = (id) => T[id].locked || T[id].short || T[id].served.verdict === 'worse', order = ids.sort((a, b) => fails(a) - fails(b) || T[a].locked - T[b].locked || !!T[a].short - !!T[b].short || T[a].door.mean - T[b].door.mean), id = order[0], m = T[id], d = m.door, s = m.served, by = Math.abs(pc(d.pct * 100)), out = (kind, text) => ({ id, kind, text });
   if (m.locked) return out('locked', T.today.locked ? 'Traffic locks up today and in every option' : `Traffic locks up in ${name(id)}`);
-  if (d.verdict === 'too few runs') return out('few', 'Too few runs to tell'); if (T.today.locked) return out('better', `Traffic locks up today, and gets through in ${name(id)}`);
+  if (m.short) return out('cut', `${Math.round(m.cut).toLocaleString('en')} trips an hour have no way left in ${name(id)}`); if (d.verdict === 'too few runs') return out('few', 'Too few runs to tell'); if (T.today.locked) return out('better', `Traffic locks up today, and gets through in ${name(id)}`);
   if (s.verdict === 'worse') return out('worse', `Fewer trips get through in ${name(id)}: ${pc(s.mean)} % against ${pc(T.today.served.mean)} % today`);
   if (d.verdict === 'streets are full') return out('full', `The streets are full in this test, and ${name(id)} gets no more trips through`);
   if (d.verdict === 'better') return out('better', `Trips take ${by} % less time in ${name(id)}`); if (d.verdict === 'worse') return out('worse', `Trips take ${by} % more time in ${name(id)}`);
@@ -123,6 +126,18 @@ export function headline(T, name) {
 export function uncheckedNote(nets, name) {
   const at = (net) => new Set((net?.junctions || []).filter((j) => j.ways > 2 && CHECKED[j.control]?.ok === false).map((j) => j.key)), was = at(nets.today), l = Object.keys(nets).filter((id) => id !== 'today' && [...at(nets[id])].some((k) => !was.has(k)));
   return l.length ? `${l.map(name).join(' and ')} ${l.length > 1 ? 'have' : 'has'} junctions where all give way. How drivers behave there has not been checked against real streets, so do not count on the time ${l.length > 1 ? 'they save' : 'it saves'}.` : '';
+}
+/** Says it when an option leaves trips with no way to go, and what that means for the figures. Empty when none does. */
+export function leftNote(T, name) {
+  const l = Object.keys(T).filter((id) => T[id].cut >= 0.5); if (!l.length) return ''; const n = (id) => Math.round(T[id].cut).toLocaleString('en'), some = l.some((id) => T[id].short), one = l.length === 1 && n(l[0]) === '1';
+  return `Left out, with no street on this map to take ${one ? 'it' : 'them'}: ${l.map((id) => `${n(id)} trip${n(id) === '1' ? '' : 's'} an hour in ${name(id)}`).join(', ')}.${some ? ' The figures cover only the trips that are left, so none of them counts as better. On the real streets some would go round outside this map: open a larger area to see where.' : ''}`;
+}
+/** Says it when an option links parts of the map that have no way to each other today: that brings nobody new here, so a new link looks emptier than it would be. */
+export function joinsNote(T, name) { const l = Object.keys(T).filter((id) => T[id].joins); return l.length ? `${l.map(name).join(' and ')} ${l.length > 1 ? 'link' : 'links'} streets that have no way to each other on this map today. Plan adds no new trips between them, so the new link shows less traffic than it would get.` : ''; }
+/** What the traffic rests on, in a sentence; empty when every way in is counted or the tuning fits. */
+export function trafficNote(d) {
+  if (d.fit != null) return d.fit < FIT ? `The traffic is tuned to a count, but only ${Math.floor(d.fit * 100)} % of the turns fit, so it is still a guess.` : ''; const n = d.gates.filter((g) => g.counted).length, all = d.gates.length;
+  return n && n === all ? '' : n ? `${n} of ${all} ways in ${n === 1 ? 'is' : 'are'} counted, and the rest of the traffic is a guess.` : 'The traffic is a guess until you put in a count.';
 }
 /** Says it when vehicles had to be taken off the road, for every option where that happened. Empty when it did not. */
 export function stuckNote(T, name) { const l = Object.keys(T).filter((id) => T[id].stuck > 0).map((id) => { const v = T[id].stuck, k = v < 1 ? 'less than one' : `about ${Math.round(v)}`; return `${k} a run ${id === 'today' ? 'today' : `in ${name(id)}`}`; }); return l.length ? `Vehicles that stood stuck for four minutes were taken off the road: ${l.join(', ')}.` : ''; }

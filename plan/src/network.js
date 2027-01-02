@@ -1,6 +1,6 @@
 // Streets to a drivable network: links (one per direction, with lanes), junctions, the turns through them, which turns conflict,
 // who gives way, and signal plans. Pure: the same streets always give the same network.
-import { along, cumLength, slice, hyp, cross, lineLength } from './geo.js';
+import { along, cumLength, slice, hyp, cross, lineLength, bounds } from './geo.js';
 import { CLASSES } from './osm.js';
 
 const deg = 180 / Math.PI;
@@ -277,7 +277,7 @@ export function bez(p, q, t) {
 export const curve = (p, q, n = 10) => Array.from({ length: n + 1 }, (_, i) => bez(p, q, i / n));
 
 function findConflicts(j) {
-  const C = j.conns;
+  const C = j.conns, B = C.map((c) => bounds(c.line)), apart = (a, b) => a[0] > b[2] || b[0] > a[2] || a[1] > b[3] || b[1] > a[3];
   for (let x = 0; x < C.length; x++) for (let y = x + 1; y < C.length; y++) {
     const c = C[x], d = C[y]; if (c.from === d.from) continue;
     let sc = null, sd = null, merge = false;
@@ -285,7 +285,7 @@ function findConflicts(j) {
       const tc = new Set(c.map.filter((v) => v !== undefined)); merge = true;
       if (d.map.some((v) => v !== undefined && tc.has(v))) { sc = Math.max(0, c.len - 2); sd = Math.max(0, d.len - 2); }
     }
-    outer: for (let a = 1; a < c.line.length; a++) for (let b1 = 1; b1 < d.line.length; b1++) {
+    if (!apart(B[x], B[y])) outer: for (let a = 1; a < c.line.length; a++) for (let b1 = 1; b1 < d.line.length; b1++) {
       const h = cross(c.line[a - 1], c.line[a], d.line[b1 - 1], d.line[b1]);
       if (h) { const p = c.cum[a - 1] + h[0] * (c.cum[a] - c.cum[a - 1]), q = d.cum[b1 - 1] + h[1] * (d.cum[b1] - d.cum[b1 - 1]); if (sc == null || p < sc) { sc = p; sd = q; merge = false; } break outer; }
     }
@@ -334,7 +334,7 @@ function markRings(links, conns) {
 export const placeable = (l) => l.rank <= 7 && l.len >= 14 && !l.round;
 /**
  * Marks where trips can start and end. loop: in the largest set of links that can all reach each other. core: can be driven to from outside
- * or from that set, and left again; a crossroads has no loop at all and is still all core. net.reach(i): what link i leads to.
+ * or from that set, and left again; a crossroads has no loop at all and is still all core. into, outOf: leads to that set, can be reached from it. net.reach(i): what link i leads to.
  */
 function markReach(net) {
   const n = net.links.length, fw = Array.from({ length: n }, () => []), bw = Array.from({ length: n }, () => []);
@@ -350,7 +350,7 @@ function markReach(net) {
   }
   const all = (g, from) => { const seen = new Uint8Array(n), st = [...from]; for (const s of st) seen[s] = 1; while (st.length) for (const w of g[st.pop()]) if (!seen[w]) { seen[w] = 1; st.push(w); } return seen; };
   const loop = best?.size > 1 ? net.links.filter((l) => best.core[l.i]).map((l) => l.i) : [], ends = all(fw, [...net.gates.flatMap((j) => j.outs.map((l) => l.i)), ...loop]), starts = all(bw, [...net.gates.flatMap((j) => j.ins.map((l) => l.i)), ...loop]), on = new Set(loop);
-  for (const l of net.links) { l.loop = on.has(l.i); l.canEnd = !!ends[l.i]; l.canStart = !!starts[l.i]; l.core = l.canStart && l.canEnd; }
+  for (const l of net.links) { l.loop = on.has(l.i); l.canEnd = !!ends[l.i]; l.canStart = !!starts[l.i]; l.core = l.canStart && l.canEnd; l.into = best?.size > 1 && !!best.b[l.i]; l.outOf = best?.size > 1 && !!best.a[l.i]; }
   const memo = new Map(); net.reach = (i) => { let s = memo.get(i); if (!s) memo.set(i, s = walk(fw, i)[0]); return s; };
 }
 /** The circle that takes in a whole crossing, all its corners, for the map. */

@@ -83,7 +83,7 @@ input[type=range]{-webkit-appearance:none;appearance:none;background:none;height
 .ck{display:flex;align-items:center;gap:4px}.go{display:grid;grid-template-columns:24px 1fr;flex:1;min-width:0;min-height:46px;align-content:center;padding:5px 0;text-align:left;border-radius:var(--rc)}.ck small{grid-column:2;color:var(--dim);font-size:var(--t2)}.ck .s{grid-row:1/3;align-self:center}.ck.ok .s{color:var(--acc)}.ck.warn .s{color:var(--warn)}.ck.fail .s{color:var(--bad)}.ck.none .s{color:var(--dim)}button.go:hover b{color:var(--acc)}.ck b{font-weight:500}
 .found{list-style:none;margin:0;padding:0}.found button{display:block;width:100%;text-align:left;padding:7px 0;min-height:44px;border-radius:var(--rc)}.found b{display:block;font-weight:600}.found span{color:var(--dim);font-size:var(--t2)}.found button:hover b{color:var(--acc)}
 .warnline{color:var(--warn);margin-top:10px;font-size:var(--t2)}.warnline:empty{display:none}
-input[type=text],input[type=number],input[type=password],textarea,select{background-color:var(--glass2);border:0;border-radius:var(--rc);padding:0 14px;min-height:max(40px,var(--ctl));width:100%;outline-offset:0}input[type=number]{width:96px;text-align:right}input[type=checkbox]{width:22px;height:22px;min-height:0;margin:0;accent-color:var(--acc);flex:none}
+input[type=text],input[type=number],input[type=password],textarea,select{background-color:var(--glass2);border:0;border-radius:var(--rc);padding:0 14px;min-height:max(40px,var(--ctl));width:100%;outline-offset:0}input[type=number]{width:96px;text-align:right}
 select{appearance:none;-webkit-appearance:none;background-image:var(--chev);background-repeat:no-repeat;background-position:right 12px center;padding-right:36px;cursor:pointer;text-overflow:ellipsis}select option,select optgroup{color:#111}
 /* compare */
 .sheet{position:fixed;z-index:10;inset:0;overflow-y:auto;background:var(--ground);padding:calc(var(--under) + 32px) calc(var(--edge) + 6px + var(--sar)) calc(var(--edge) + var(--barh) + 48px + var(--sab) + var(--said)) calc(var(--edge) + 6px + var(--sal));--low:calc(100% - var(--edge) - var(--barh) - var(--sab) - var(--said));-webkit-mask-image:linear-gradient(#0000 calc(var(--under) - 24px),#000 calc(var(--under) + 12px),#000 calc(var(--low) - 32px),#0000 var(--low));mask-image:linear-gradient(#0000 calc(var(--under) - 24px),#000 calc(var(--under) + 12px),#000 calc(var(--low) - 32px),#0000 var(--low))}
@@ -93,7 +93,7 @@ select{appearance:none;-webkit-appearance:none;background-image:var(--chev);back
 .prog{height:3px;border-radius:var(--rp);background:var(--glass2);overflow:hidden;max-width:420px;margin:16px 0}.prog i{display:block;height:100%;background:var(--acc);transition:width .2s}
 /* dialogs: a card in the middle, a sheet from below on a phone. Close stays in reach while the words scroll */
 dialog{border:0;border-radius:var(--r);padding:26px;width:min(520px,calc(100vw - 20px));max-width:none;max-height:calc(100dvh - 40px);overflow-y:auto;overscroll-behavior:contain;color:var(--ink);background:var(--pop);scrollbar-width:thin;box-shadow:0 20px 60px rgba(0,0,0,.24)}dialog::backdrop{background:rgba(var(--vignette-rgb),.55)}body.light dialog::backdrop{background:rgba(70,84,92,.34)}dialog h2{font-size:var(--t5);line-height:1.25;font-weight:600;margin-bottom:8px;text-wrap:balance}dialog .x{position:sticky;z-index:2;top:-14px;float:right;margin:-12px -12px 0 8px;background:var(--pop);color:var(--dim)}
-input.vh{position:absolute;width:1px;height:1px;min-height:0;padding:0;opacity:0;pointer-events:none}.btn{position:relative}
+.vh{position:absolute;width:1px;height:1px;min-height:0;margin:0;padding:0;overflow:hidden;opacity:0;pointer-events:none}.btn{position:relative}
 dialog.wide{width:min(620px,calc(100vw - 20px))}
 @media(max-width:560px){dialog,dialog.wide{margin-bottom:calc(10px + var(--sab));padding:22px 18px;max-height:calc(100dvh - 20px - var(--sat) - var(--sab))}body:has(dialog[open]) :is(#bot,#cbot){visibility:hidden}}
 .big{display:flex;align-items:center;gap:16px;width:100%;min-height:60px;text-align:left;padding:8px 0;border-radius:var(--rc);color:inherit;text-decoration:none}.big>span{min-width:0;flex:1}.big b{display:block;font-size:var(--t4);font-weight:600}.big small{display:block;font-size:var(--t3);color:var(--dim)}.big>.ic{color:var(--dim)}.big:hover b,.big:hover>.ic{color:var(--acc)}
@@ -159,9 +159,10 @@ body.ah-on #side{display:none!important}
 <div id="v3d" hidden></div>
 <div id="vig"></div>
 <section id="cmp" class="sheet" hidden></section>
+<p id="heard" class="vh" role="status"></p>
 <header>
   <div id="hl" class="top glass"><img id="logo" alt="Alloy" src="<!--@logo-->"><button id="pn" data-act="plan" aria-haspopup="dialog"><span><span class="mono">Plan</span><b id="pname"></b></span><svg class="ic" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button></div>
-  <div id="opts" class="top glass" role="tablist" aria-label="Options"></div>
+  <div id="opts" class="top glass" role="group" aria-label="Options"></div>
   <div id="hr" class="top glass"></div>
 </header>
 <div id="legend" class="glass" hidden></div>

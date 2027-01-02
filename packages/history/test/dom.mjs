@@ -15,6 +15,9 @@ class El {
 export function page() {
   const mem = new Map(); globalThis.document = { createElement: (t) => new El(t), head: new El('head'), body: new El('body'), activeElement: null, hidden: false, addEventListener() {}, querySelector: () => null }; globalThis.window = {}; globalThis.addEventListener = () => {}; globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
   const every = globalThis.setInterval; globalThis.setInterval = (...a) => { const t = every(...a); t.unref(); return t; };
-  return { box: () => document.body.kids.find((e) => e.className.split(' ')[0] === 'ah'), press: async (text) => { const b = document.body.all().find((e) => e.tagName === 'BUTTON' && (e.textContent === text || e.attrs['aria-label'] === text || e.querySelector('b')?.textContent === text)); if (!b) throw new Error(`No button ${text} in: ${document.body.textContent}`); await b.click(); await rest(); } };
+  return { box: () => document.body.kids.find((e) => e.className.split(' ')[0] === 'ah'), press: async (text) => { const find = () => document.body.all().find((e) => e.tagName === 'BUTTON' && (e.textContent === text || e.attrs['aria-label'] === text || e.querySelector('b')?.textContent === text)); await until(find, () => `No button ${text} in: ${document.body.textContent}`); const b = find(); await b.click(); await rest(); } };
 }
-export const rest = async () => { for (let i = 0; i < 12; i++) await new Promise((ok) => setTimeout(ok, 4)); };
+/** Until the page has stood still for a while: what it waits for (hashing, packing) takes longer on a busy machine. */
+export const rest = async () => { let was = null; for (let i = 0, still = 0; still < 25 && i < 800; i++) { await new Promise((ok) => setTimeout(ok, 4)); const now = document.body.textContent; still = now === was ? still + 1 : 0; was = now; } };
+/** Waits for something to come true, and says what there was instead when it does not. */
+export const until = async (f, or = () => 'it never came') => { for (let i = 0; i < 1000; i++) { if (f()) return; await new Promise((ok) => setTimeout(ok, 5)); } throw new Error(or()); };

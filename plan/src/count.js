@@ -19,6 +19,11 @@ export const sumOf = (o) => Object.values(o || {}).reduce((a, b) => a + (+b || 0
 /** How far two hourly flows are apart: under 5 is the usual sign of a good fit (FHWA Traffic Analysis Toolbox, volume III). */
 export const geh = (a, b) => (a + b > 0 ? Math.sqrt((2 * (a - b) ** 2) / (a + b)) : 0);
 
+/** The share of turns that has to fit before a tuning says anything about the street: 85 % is the usual mark for a good model. */
+export const FIT = 0.85;
+/** What to do about a tuning that does not fit. c: the count it was made to. */
+export const fitHelp = (c) => (c?.phasing && !c.green ? 'Put in the green times, then tune again.' : 'Check the count, and the lanes and signals of the junction on the map.');
+
 /** Checks and cleans a count. arms: armsOf() of that junction today. */
 export function cleanCount(c, arms) {
   const num = (v, lo, hi, what) => { const x = Number(v); if (!Number.isFinite(x) || x < lo || x > hi) throw new Error(`${what} has to be between ${lo} and ${hi}.`); return x; };

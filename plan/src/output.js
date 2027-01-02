@@ -1,6 +1,6 @@
 // Files that leave Plan. Anything made from OpenStreetMap carries its credit and licence with it.
 import { gridOf } from './geo.js';
-import { MEASURES } from './study.js';
+import { MEASURES, leftNote } from './study.js';
 import { roundAt, cornersOf } from './doc.js';
 
 export function toGeoJSON(project, view, facts, net = null) {
@@ -13,15 +13,18 @@ export function toGeoJSON(project, view, facts, net = null) {
     const k = view.control[at] || {}, j = net?.byKey.get(at), r = view.source.find((q) => q.nodes.includes(at)), q = roundAt(view, at), p = q ? [q.x, q.y] : r?.pts[r.nodes.indexOf(at)]; if (!p) continue;
     F.push({ type: 'Feature', id: 'j' + at, properties: { layer: 'junction', control: { signal: 'signals', priority: 'give way', allway: 'all give way', roundabout: 'roundabout' }[k.type || j?.control] || 'none', changed: view.set.has(at) && project.active !== 'today', ...(view.fixed.has('j' + at) ? { corrected: true } : {}), ...(j?.main && j.control === 'priority' ? { main_road: j.main.name || j.main.id } : {}), ...(j?.plan && k.type !== 'roundabout' ? { cycle_s: j.plan.cycle, green_s: j.plan.phases.map((q) => q.green), phasing: j.plan.style, offset_s: j.plan.offset } : {}) }, geometry: { type: 'Point', coordinates: c(p) } });
   }
-  for (const [p, f] of facts) F.push({ type: 'Feature', id: p.id, properties: { layer: 'plot', name: p.name || '', use: p.use, floor_space_ratio: p.far, floors: f.floors, height_m: f.height, floor_area_m2: Math.round(f.gfa), homes: f.homes, jobs: f.jobs }, geometry: { type: 'Polygon', coordinates: [[...p.ring, p.ring[0]].map(c)] } });
+  for (const [p, f] of facts) F.push({ type: 'Feature', id: p.id, properties: { layer: 'plot', name: p.name || '', use: p.use, floor_space_ratio: p.far, floors: f.floors, height_m: Math.round(f.height * 10) / 10, floor_area_m2: Math.round(f.gfa), homes: f.homes, jobs: f.jobs }, geometry: { type: 'Polygon', coordinates: [[...p.ring, p.ring[0]].map(c)] } });
   return { type: 'FeatureCollection', name: `${project.name}, ${project.options.find((o) => o.id === project.active).name}`, ...(osm ? { attribution: project.base.source.credit, licence: `Street data ${osm}. If you publish this file, that part must stay under ${osm}.` } : {}), features: F };
 }
-/** streets: { optionId: streetShift() }. Named streets follow the measures, with the same columns, then whose map it is. It opens with the mark that tells Excel the letters are UTF-8. */
-export function toCsv(project, table, streets = {}) {
+/** streets: { optionId: streetShift() }. Named streets follow the measures, with the same columns, then what the figures are and rest on, and whose map it is. about: { minutes, traffic: trafficNote() }. It opens with the mark that tells Excel the letters are UTF-8. */
+export function toCsv(project, table, streets = {}, about = {}) {
   const q = (s) => `"${String(s).replace(/"/g, '""')}"`, rows = [['Measure', 'Unit', ...project.options.filter((o) => table[o.id]).flatMap((o) => [o.name, `${o.name} 95 % ±`, ...(o.id === 'today' ? [] : [`${o.name} change`, `${o.name} verdict`])])]];
-  for (const k in MEASURES) rows.push([MEASURES[k].label, MEASURES[k].unit, ...project.options.filter((o) => table[o.id]).flatMap((o) => { const m = table[o.id][k]; return [m.mean.toFixed(2), Number.isFinite(m.ci) ? m.ci.toFixed(2) : '', ...(o.id === 'today' ? [] : [m.diff?.toFixed(2) ?? '', m.verdict || ''])]; })]);
+  for (const k in MEASURES) rows.push([MEASURES[k].label, MEASURES[k].unit, ...project.options.filter((o) => table[o.id]).flatMap((o) => { const m = table[o.id][k]; if (table[o.id].nobody && k !== 'km') return ['', '', ...(o.id === 'today' ? [] : ['', 'nobody arrived'])]; return [m.mean.toFixed(2), Number.isFinite(m.ci) ? m.ci.toFixed(2) : '', ...(o.id === 'today' ? [] : [m.diff?.toFixed(2) ?? '', m.verdict || ''])]; })]);
   rows.push(['Vehicles taken off after being stuck', 'a run', ...project.options.filter((o) => table[o.id]).flatMap((o) => [(table[o.id].stuck || 0).toFixed(1), '', ...(o.id === 'today' ? [] : [((table[o.id].stuck || 0) - (table.today?.stuck || 0)).toFixed(1), table[o.id].locked ? 'traffic locks up' : ''])])]);
+  rows.push(['Trips left out, with no street to take them', 'an hour', ...project.options.filter((o) => table[o.id]).flatMap((o) => [(table[o.id].left || 0).toFixed(0), '', ...(o.id === 'today' ? [] : [(table[o.id].cut || 0).toFixed(0), table[o.id].short ? 'trips left out' : ''])])]);
   const row = (g) => `${g.key}|${g.name}`, some = [...new Map(Object.values(streets).flat().map((g) => [row(g), g])).values()], opts = project.options.filter((o) => table[o.id]), sm = new Map(Object.entries(streets).map(([id, l]) => [id, new Map(l.map((g) => [row(g), g]))])); for (const g of some) if (g.name) rows.push([`Vehicles on ${g.name}`, 'an hour', ...opts.flatMap((o) => { if (o.id === 'today') return [g.fresh ? '' : g.was.toFixed(0), '']; const q = sm.get(o.id)?.get(row(g)); return q ? [q.now.toFixed(0), Number.isFinite(q.ci) ? q.ci.toFixed(0) : '', q.diff.toFixed(0), q.verdict || 'no clear change'] : ['', '', '', '']; })]);
+  const wide = rows[0].length, runs = Math.max(...opts.map((o) => table[o.id].door.n || 0)), cut = leftNote(table, (id) => opts.find((o) => o.id === id).name), say = (k, t) => { if (t) rows.push([k, t, ...Array(Math.max(0, wide - 2)).fill('')]); };
+  say('Plan', project.name); say('What this is', about.minutes && `Simulated, not measured: ${runs} run${runs === 1 ? '' : 's'} of ${about.minutes} minutes for each option`); say('Traffic', about.traffic); say('Note', cut);
   const src = project.base.source; if (src.credit) rows.push(['Street data', `${src.credit}${src.licence ? `, ${src.licence}` : ''}`]);
   return '\ufeff' + rows.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n';
 }

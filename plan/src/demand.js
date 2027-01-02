@@ -25,21 +25,21 @@ export function gateFlows(net, traffic = {}) {
 /**
  * The same traffic for every option. Closing or narrowing a street does not make its drivers disappear, and a wider one does not make new
  * ones: what comes to a way in that an option takes away goes to the ways in that are left, most to the nearest and busiest. A way in that
- * is new draws its share from the others. `ref` is gateFlows() of today.
+ * is new draws its share from the others. `ref` is gateFlows() of today. Returns what has no way in, or no way out, to go to any more: [{ g, in, out }].
  */
 export function carryOver(ref, gates) {
-  const R = new Map(ref.map((g) => [g.key, g]));
+  const R = new Map(ref.map((g) => [g.key, g])), stray = new Map();
   for (const [k, link] of [['in', 'inLink'], ['out', 'outLink']]) {
     const guess = new Map(gates.map((g) => [g, g[k]])), able = gates.filter((g) => g[link] >= 0), total = ref.reduce((a, g) => a + g[k], 0), had = (g) => { const r = R.get(g.key); return r && r[link] >= 0; };
     let fresh = 0; for (const g of able) if (had(g)) g[k] = R.get(g.key)[k]; else fresh += g[k];
     if (fresh > 0) { const open = able.filter((g) => had(g) && !g[k === 'in' ? 'countedIn' : 'countedOut']), sum = open.reduce((a, g) => a + g[k], 0), f = sum > 0 ? Math.max(0.2, 1 - fresh / sum) : 1; for (const g of open) g[k] *= f; }
     for (const r of ref) {
       if (!(r[k] > 0) || r[link] < 0 || able.some((g) => g.key === r.key)) continue;
-      const w = able.map((g) => (guess.get(g) + 1) * Math.exp(-Math.hypot(g.x - r.x, g.y - r.y) / 400)), sw = w.reduce((a, b) => a + b, 0); if (!sw) continue;
+      const w = able.map((g) => (guess.get(g) + 1) * Math.exp(-Math.hypot(g.x - r.x, g.y - r.y) / 400)), sw = w.reduce((a, b) => a + b, 0); if (!sw) { if (!stray.has(r.key)) stray.set(r.key, { g: r, in: 0, out: 0 }); stray.get(r.key)[k] = r[k]; continue; }
       const move = r[k] * (fresh > 0 ? Math.max(0, Math.min(1, (total - able.reduce((a, g) => a + g[k], 0)) / Math.max(1, r[k]))) : 1); able.forEach((g, i) => { const m = (move * w[i]) / sw; g[k] += m; g.moved = (g.moved || 0) + m; });
     }
   }
-  return gates;
+  return [...stray.values()];
 }
 
 /** The nearest link a trip can start or end on, from a point or from the edge of a plot: { d, link, s }, or null with none within `max` metres. */
@@ -69,62 +69,71 @@ function furness(W, rows, cols) {
   T.forEach((r) => { for (let k = 0; k < n; k++) r[k] *= cols[k]; }); fill(); for (let t = 0; t < 60; t++) { const c = sum(); let off = 0; for (let k = 0; k < n; k++) if (c[k] > 0) off = Math.max(off, Math.abs(c[k] - cols[k]) / Math.max(1, cols[k])); if (off < 0.002) break; for (const r of T) for (let k = 0; k < n; k++) if (c[k] > 0) r[k] *= cols[k] / c[k]; fill(); }
   return T;
 }
+/** Where trips start and end on these streets: every way in and out, then the places. A place that no street is near enough to has nowhere to start from. */
+function endsOn(net, gates, gen, ka, kb) {
+  const other = (q) => { const t = net.links[q.link].twin; if (t < 0) return [q]; const l = net.links[t]; return [q, { link: t, s: Math.max(8, Math.min(l.len - 5, l.len - q.s)) }]; }, local = new Map(), known = (net.spots = net.spots || new Map()), at = (p, want) => { const k = `${want} ${p.ring || `${p.x},${p.y}`}`; if (!known.has(k)) known.set(k, nearestLink(net, p.x, p.y, want, 250, p.ring)); return known.get(k); }, or = (l, p) => { if (net.links[l[0].link].loop) return l; const q = at(p, 'loop'); return q && !l.some((e) => e.link === q.link) ? [...l, ...other(q)] : l; }; // the same spot on the other side of the street, and as a last way out the nearest street that leads everywhere
+  for (const p of gen) {
+    if (!(p.out > 0 || p.in > 0)) continue; const a = at(p, 'canStart'), b = at(p, 'canEnd'), on = a && b, id = p.key || (on ? a.link + ':' + b.link + ':' + Math.round(a.s / 40) : `${Math.round(p.x)},${Math.round(p.y)}`), e = local.get(id);
+    if (e) { e.out += p.out * ka; e.in += p.in * kb; } else local.set(id, { kind: 'local', id, x: p.x, y: p.y, out: p.out * ka, in: p.in * kb, from: on ? or(other(a), p) : [], to: on ? or(other(b), p) : [], name: p.name || '', key: p.key });
+  }
+  return [...gates.map((g) => ({ kind: 'gate', id: 'gate:' + g.key, g, x: g.x, y: g.y, out: g.in, in: g.out, from: g.inLink < 0 ? [] : [{ link: g.inLink, s: 0 }], to: g.outLink < 0 ? [] : [{ link: g.outLink, s: Infinity }], name: g.name })), ...local.values()];
+}
+/** How one gets from e to f: from this side of the street, or else from the other, or from the next one. Null when no street leads there. */
+const way = (net, e, f) => { for (const p of e.from) for (const q of f.to) if (p.link === q.link ? q.s > p.s + 20 : net.reach(p.link)[q.link]) return [p, q]; return null; };
 /**
  * gen: [{ x, y, ring, out, in, name }] vehicles per hour made and drawn by places inside the area; a plot gives its ring, so that it is reached from its edge.
- * today: { net, gen } of today, when net is an option's, so that both get the same traffic.
+ * today: { net, gen } of today, when net is an option's, so that both get the same traffic: who goes where is settled on today's streets, and a trip
+ * that an option leaves no way for is left out and counted, never turned into a shorter one next door.
  * Every trip is then taken times traffic.level, counted or not. A gate also has ownIn and ownOut: what comes and goes there today, before
  * the level and before an option moves traffic about, which is what a count is; and goesIn and goesOut: what the trips come to there.
- * Returns { origins, total, through, gates, lost } for the simulation. lost: trips that no street can take, { out, in, places: [{ key, name, out, in }] }.
+ * Returns { origins, total, through, gates, lost, joins, fit } for the simulation. lost: trips that no street can take, { out, in, cut, places: [{ key, name, out, in }] }:
+ * out and in from and to places that lead nowhere at all, cut those with both ends on the map and no way between them any more. joins: the option
+ * links parts of the map that had no way to each other; nobody is added for that. fit: the share of the counted turns that the tuned drivers meet, or null with no tuning.
  */
 export function buildDemand(net, traffic = {}, gen = [], today = null) {
-  const gates = gateFlows(net, traffic), ends = [], ref = today ? gateFlows(today.net, traffic) : null, level = traffic.level ?? 1, { a: ka, b: kb } = evenOut(ref || gates, today?.gen || gen);
-  for (const g of [...gates, ...(ref || [])]) { if (!g.countedIn) g.in *= ka; if (!g.countedOut) g.out *= kb; } for (const g of gates) { const q = ref?.find((r) => r.key === g.key) || g; g.ownIn = q.in; g.ownOut = q.out; } if (ref) carryOver(ref, gates);
-  const lost = { out: 0, in: 0, places: [] }, miss = (key, name, out, into) => { if (!(out > 0.05 || into > 0.05)) return; lost.out += out; lost.in += into; const e = lost.places.find((q) => q.key === key); if (e) { e.out += out; e.in += into; } else lost.places.push({ key, name, out, in: into }); };
-  const other = (q) => { const t = net.links[q.link].twin; if (t < 0) return [q]; const l = net.links[t]; return [q, { link: t, s: Math.max(8, Math.min(l.len - 5, l.len - q.s)) }]; }; // the same spot, on the other side of the street
-  for (const g of gates) ends.push({ kind: 'gate', g, x: g.x, y: g.y, out: g.in, in: g.out, from: g.inLink < 0 ? [] : [{ link: g.inLink, s: 0 }], to: g.outLink < 0 ? [] : [{ link: g.outLink, s: Infinity }], name: g.name });
-  const local = new Map();
-  for (const p of gen) {
-    if (!(p.out > 0 || p.in > 0)) continue; const out = p.out * ka, into = p.in * kb;
-    const a = nearestLink(net, p.x, p.y, 'canStart', 250, p.ring), b = nearestLink(net, p.x, p.y, 'canEnd', 250, p.ring); if (!a || !b) { miss(p.key, p.name || '', p.out, p.in); continue; }
-    const k = p.key || a.link + ':' + b.link + ':' + Math.round(a.s / 40), e = local.get(k); if (e) { e.out += out; e.in += into; } else { const n = { kind: 'local', x: p.x, y: p.y, out, in: into, from: other(a), to: other(b), name: p.name || '', key: p.key }; local.set(k, n); ends.push(n); }
-  }
-  // who can get where: from this side of the street, or else from the other
-  const way = (e, f) => { for (const p of e.from) for (const q of f.to) if (p.link === q.link ? q.s > p.s + 20 : net.reach(p.link)[q.link]) return [p, q]; return null; };
-  const starts = ends.filter((e) => e.out > 0 && e.from.length), stops = ends.filter((f) => f.in > 0 && f.to.length), pairs = starts.map((e) => stops.map((f) => {
-    if (f === e || (e.kind === 'gate' && f.kind === 'gate' && e.g.road === f.g.road && Math.hypot(e.x - f.x, e.y - f.y) < 120)) return null; const w = way(e, f); if (!w) return null;
+  const gates = gateFlows(net, traffic), ref = today ? gateFlows(today.net, traffic) : null, level = traffic.level ?? 1, { a: ka, b: kb } = evenOut(ref || gates, today?.gen || gen);
+  for (const g of [...gates, ...(ref || [])]) { if (!g.countedIn) g.in *= ka; if (!g.countedOut) g.out *= kb; } for (const g of gates) { const q = ref?.find((r) => r.key === g.key) || g; g.ownIn = q.in; g.ownOut = q.out; } const stray = ref ? carryOver(ref, gates) : [];
+  const lost = { out: 0, in: 0, cut: 0, places: [] }, note = (e, out, into) => { const key = e.kind === 'gate' ? e.id : e.key, q = lost.places.find((x) => x.key === key); if (q) { q.out += out; q.in += into; } else lost.places.push({ key, name: e.name, out, in: into }); }, miss = (e, out, into) => { if (!(out > 0.05 || into > 0.05)) return; lost.out += out; lost.in += into; note(e, out, into); };
+  const ends = [...endsOn(net, gates, gen, ka, kb), ...stray.map(({ g, in: into, out }) => ({ kind: 'gate', id: 'gate:' + g.key, g, x: g.x, y: g.y, out: into, in: out, from: [], to: [], name: g.name }))], was = today && new Map(endsOn(today.net, ref, gen, ka, kb).map((e) => [e.id, e])), had = (e, k) => { const q = was?.get(e.id); return q?.[k].length ? q : null; }, starts = [], stops = [];
+  for (const e of ends) { if (e.out > 0) { if (e.from.length || had(e, 'from')) starts.push(e); else miss(e, e.out / (e.kind === 'gate' ? 1 : ka), 0); } if (e.in > 0) { if (e.to.length || had(e, 'to')) stops.push(e); else miss(e, 0, e.in / (e.kind === 'gate' ? 1 : kb)); } }
+  let fresh = 0; const draw = stops.reduce((s, f) => s + f.in, 0) || 1, pairs = starts.map((e) => { const e0 = had(e, 'from'); return stops.map((f) => {
+    if (f.id === e.id || (e.kind === 'gate' && f.kind === 'gate' && e.g.road === f.g.road && Math.hypot(e.x - f.x, e.y - f.y) < 120)) return null; const f0 = e0 && had(f, 'to'), w = way(net, e, f); if (!(f0 ? way(today.net, e0, f0) : w)) { if (w) fresh += (e.out * f.in) / draw; return null; }
     const d = Math.hypot(e.x - f.x, e.y - f.y); let k = 1; if (e.kind === 'gate' && f.kind === 'gate') { k = Math.min(1, d / 400); if (e.g.cls === f.g.cls) k *= 1.6; if (e.g.name && e.g.name === f.g.name) k *= 2.5; } else k = Math.exp(-d / 2500) * (e.kind === 'local' && f.kind === 'local' ? 0.5 : 1); return { w, k };
-  }));
-  const able = pairs.map((r) => r.some((q) => q?.k > 0)), met = stops.map((_, k) => pairs.some((r) => r[k]?.k > 0)), named = (e) => (e.kind === 'gate' ? 'gate:' + e.g.key : e.key); starts.forEach((e, i) => { if (!able[i]) miss(named(e), e.name, e.out, 0); }); stops.forEach((f, k) => { if (!met[k]) miss(named(f), f.name, 0, f.in); });
+  }); });
+  const able = pairs.map((r) => r.some((q) => q?.k > 0)), met = stops.map((_, k) => pairs.some((r) => r[k]?.k > 0)); starts.forEach((e, i) => { if (!able[i]) miss(e, e.out, 0); }); stops.forEach((f, k) => { if (!met[k]) miss(f, 0, f.in); });
   const rows = starts.map((e, i) => (able[i] ? e.out : 0)), all = rows.reduce((a, b) => a + b, 0), wanted = stops.reduce((s, f, k) => s + (met[k] ? f.in : 0), 0), T = furness(pairs.map((r) => r.map((q) => q?.k || 0)), rows, stops.map((f, k) => (met[k] && wanted > 0 ? (f.in * all) / wanted : 0)));
   const origins = []; let total = 0, through = 0;
   starts.forEach((e, i) => {
-    const by = new Map(); stops.forEach((f, k) => { const v = T[i][k]; if (!(v > 1e-9)) return; const { w: [p, q] } = pairs[i][k], l = by.get(p); (l || by.set(p, []).get(p)).push({ key: keyOf(f), link: q.link, s: q.s, w: v, gate: f.kind === 'gate' }); total += v; if (e.kind === 'gate' && f.kind === 'gate') through += v; });
-    for (const [p, to] of by) origins.push({ key: keyOf(e) + (p === e.from[0] ? '' : '~'), gate: e.kind === 'gate', counted: !!e.g?.countedIn, link: p.link, s: p.s, rate: to.reduce((s, t) => s + t.w, 0), name: e.name, to });
+    const by = new Map(); stops.forEach((f, k) => { const v = T[i][k]; if (!(v > 1e-9)) return; const { w } = pairs[i][k]; if (!w) { lost.cut += v; note(e, v, 0); note(f, 0, v); return; } const [p, q] = w, l = by.get(p); (l || by.set(p, []).get(p)).push({ key: keyOf(f), link: q.link, s: q.s, w: v, gate: f.kind === 'gate' }); total += v; if (e.kind === 'gate' && f.kind === 'gate') through += v; });
+    for (const [p, to] of by) origins.push({ key: keyOf(e) + '~'.repeat(e.from.indexOf(p)), gate: e.kind === 'gate', counted: !!e.g?.countedIn, link: p.link, s: p.s, rate: to.reduce((s, t) => s + t.w, 0), name: e.name, to });
   });
-  if (traffic.fit) { const more = fitted(net, traffic.fit, origins, gates, today?.net); total += more; through += more; }
+  if (traffic.fit) { const { more, cut } = fitted(net, traffic.fit, origins, gates, today?.net); total += more; through += more; lost.cut += cut; }
   const G = new Map(gates.map((g) => [g.key, g])); for (const g of gates) g.goesIn = g.goesOut = 0; for (const o of origins) { if (o.gate) G.get(o.key).goesIn += o.rate; const sw = o.to.reduce((s, t) => s + t.w, 0); for (const t of o.to) if (t.gate && sw > 0) G.get(t.key).goesOut += (o.rate * t.w) / sw; }
-  if (level !== 1) { for (const o of origins) o.rate *= level; for (const g of gates) for (const k of ['in', 'out', 'moved', 'now', 'goesIn', 'goesOut']) if (g[k] != null) g[k] *= level; total *= level; through *= level; lost.out *= level; lost.in *= level; for (const q of lost.places) { q.out *= level; q.in *= level; } }
-  return { origins, total, through, gates, lost };
+  const joins = fresh > 0.01 * all; if (level !== 1) { for (const o of origins) o.rate *= level; for (const g of gates) for (const k of ['in', 'out', 'moved', 'now', 'goesIn', 'goesOut']) if (g[k] != null) g[k] *= level; total *= level; through *= level; for (const k of ['out', 'in', 'cut']) lost[k] *= level; for (const q of lost.places) { q.out *= level; q.in *= level; } }
+  return { origins, total, through, gates, lost, joins, fit: traffic.fit ? traffic.fit.report?.share ?? 1 : null };
 }
+/** Trips an hour that no street takes, in all. */
+export const leftOut = (d) => d.lost.out + d.lost.in + d.lost.cut;
 /** Where a count cannot be met by the trips there are: { asked, goes } for 'In' or 'Out' of a gate, or null. */
 export function gapAt(g, k) { const asked = k === 'In' ? g.in : g.out, goes = g['goes' + k]; return g['counted' + k] && g.now == null && Math.abs(asked - goes) > Math.max(10, 0.05 * asked) ? { asked, goes } : null; }
 
 /**
  * Tuned to a count (tune.js): the guessed trips through that junction come out and the counted ones go in, each told to pass the two
- * streets of its turn on its way. Where an option has closed one of them the trip still runs, by the best way that is left.
+ * streets of its turn on its way. Where an option has closed one of them the trip still runs, by the best way that is left; with none left it
+ * is left out. Returns { more: trips added, cut: trips left out }.
  */
 function fitted(net, fit, origins, gates, today) {
-  let more = 0; const by = new Map(origins.map((o) => [o.key, o]));
+  let more = 0, cut = 0; const by = new Map(origins.map((o) => [o.key, o]));
   for (const o of origins) { const c = fit.cut[o.key]; if (!c) continue; const sw = o.to.reduce((s, t) => s + t.w, 0), was = o.rate; for (const t of o.to) t.w *= c[t.key] ?? 1; o.rate *= o.to.reduce((s, t) => s + t.w, 0) / sw; more -= was - o.rate; }
   const old = today ? new Map(today.gates.map((j) => [j.key, j])) : null, gate = (key, link) => { const g = gates.find((q) => q.key === key && q[link] >= 0); if (g) return g; const p = old?.get(key); if (!p) return null; let best = null; for (const q of gates) if (q[link] >= 0) { const d = Math.hypot(q.x - p.x, q.y - p.y); if (!best || d < best.d) best = { d, q }; } return best?.q; };
   const on = (l, road) => l.road === road || l.alias?.includes(road), node = (l, first) => { const m = /@(.+)([<>])(.+)$/.exec(l.id); return (m[2] === '>') === first ? m[1] : m[3]; }, find = (w, first, t) => { let best = net.links.find((l) => l.id === w.id); if (best) return best; let bd = 60; for (const l of net.links) if (on(l, w.road) && node(l, first) === w.node) { const p = l.pts[first ? l.pts.length - 1 : 0], d = Math.hypot(p[0] - t.x, p[1] - t.y); if (d < bd) { bd = d; best = l; } } return best; }; // the piece of that street that reaches the junction
   for (const t of fit.turns) {
     const a = find(t.from, true, t), b = find(t.to, false, t), stops = a && b ? [a.i, b.i] : null;
     for (const [ok, dk, share] of t.ways) {
-      const o = gate(ok, 'inLink'), d = gate(dk, 'outLink'), rate = t.rate * share; if (!o || !d || !(rate > 0) || o === d) continue;
+      const o = gate(ok, 'inLink'), d = gate(dk, 'outLink'), rate = t.rate * share; if (!(rate > 0) || o === d) continue; if (today && (!o || !d || ![o.inLink, ...(stops || []), d.outLink].every((l, i, L) => !i || l === L[i - 1] || net.reach(L[i - 1])[l]))) { cut += rate; continue; } if (!o || !d) continue;
       let q = by.get(o.key); if (!q) { q = { key: o.key, gate: true, counted: o.counted, link: o.inLink, s: 0, rate: 0, name: o.name, to: [] }; by.set(o.key, q); origins.push(q); }
       const sw = q.to.reduce((s, x) => s + x.w, 0); if (q.rate > 0 && sw > 0) for (const x of q.to) x.w *= q.rate / sw; q.to.push({ key: d.key, link: d.outLink, s: Infinity, w: rate, gate: true, stops }); q.rate += rate; more += rate;
     }
   }
-  for (const g of gates) { const q = by.get(g.key); if (q) g.now = q.rate; } return more;
+  for (const g of gates) { const q = by.get(g.key); if (q) g.now = q.rate; } return { more, cut };
 }

@@ -9,6 +9,7 @@ export const PATIENCE = 90; // seconds a model may think before Plan stops waiti
 /** The same for a model that did not answer as it should. why: 'stop' when the person stopped it, 'late' when it took too long. */
 export function modelWords(cfg, e, why = '') {
   if (why === 'stop') return 'Stopped. Nothing was changed.'; if (why === 'late') return `The model did not answer in ${PATIENCE} seconds. Nothing was changed. Try again, or ask for less at once.`; const m = String(e?.message || e || '');
+  if ((e?.status === 404 && /\bmodel\b/i.test(m)) || /\b(?:unknown|invalid|no such) model\b|\bmodel\b.{0,80}\b(?:not found|does not exist)\b/i.test(m)) return 'There is no model by that name. Check Model in Settings. Nothing was changed.';
   if (/valid JSON/i.test(m)) return 'The model answered with something Plan cannot use. Nothing was changed. Try saying it another way.'; if (/\b429\b|rate limit|overloaded|quota|credit balance|billing/i.test(m)) return `The model service is busy or its limit is used up. Nothing was changed. (${m.slice(0, 120)})`;
   const t = explainModelError(cfg, MACHINE.test(m) && !NET.test(m) ? new Error('something Plan cannot read') : e).replace(/\bthe Base URL\b/g, 'the Address in Settings'); return `${t[0].toUpperCase()}${t.slice(1)}${/[.)!?]$/.test(t) ? '' : '.'} Nothing was changed.`;
 }
