@@ -339,7 +339,7 @@ class SourceRulesTest(unittest.TestCase):
             self.assertIn(what, dropped)
         # What a batch has of a plate is used only while it is the slice of that plate as it is now, and nothing reads the batch past that.
         self.assertIn("BatchSliceRequestStore.identity(plate, recipeNow(plate.index).config).equals(result.identity)", dict(methods)["slicedInBatch"])
-        self.assertEqual({name for name, body in methods if "lastBatch.plates" in body}, {"slicedInBatch", "forgetInBatch", "withPackage", "joinPlates"})
+        self.assertEqual({name for name, body in methods if "lastBatch.plates" in body}, {"slicedInBatch", "forgetInBatch", "withPackage", "joinPlates", "restoreForegroundBatchAsync"})
         # A plate that is sliced by itself joins with the identity it has then, and the others go along with theirs.
         self.assertRegex(dict(methods)["joinPlates"], r"if \(other\.plate\.index != plate\.index\) all\.add\(other\);")
 
@@ -527,7 +527,7 @@ class SourceRulesTest(unittest.TestCase):
         methods = dict(java_methods(JAVA / "MainActivity.java"))
         self.assertIn("importExecutor.submit(", methods["modelWork"])
         heavy = (r"\.layFlat\(|\.autoOrient\(|ModelWorkbench\.mirror\(|ModelWorkbench\.createArray\(|MeshModel\.combine\(|MeshModel\.read\(|ModelWorkbench\.toStoredStl\("
-                 r"|ModelWorkbench\.toBinaryStl\(|PartPlacement\.(?:place|carried|arranged)\(|PreparationValidator\.validate\(|\.repair\(")
+                 r"|PlateRoom\.(?:of|plates|staying|turned)\(|ModelWorkbench\.toBinaryStl\(|PartPlacement\.(?:place|carried|arranged)\(|PreparationValidator\.validate\(|\.repair\(")
         found = 0
         for name, body in methods.items():
             for call in re.finditer(heavy, body):

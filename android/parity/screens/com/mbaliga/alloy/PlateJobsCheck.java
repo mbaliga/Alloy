@@ -32,6 +32,7 @@ public final class PlateJobsCheck {
             theStatusIsTrueAfterEveryChange(new File(all, "status"));
             oneChangeCostsOneSlice(new File(all, "one"));
             oneSliceLeavesTheOthers(new File(all, "single"));
+            theOpenPlateComesFirst(new File(all, "first"));
             aBatchWithoutItsFilesIsMadeAgain(new File(all, "files"));
             platesSayWhatTheyAreFor(new File(all, "words"));
             theBuiltInRecipeIsTheOneBelow(new File(all, "builtin"));
@@ -341,6 +342,53 @@ public final class PlateJobsCheck {
         until(() -> !(Boolean) UseCheck.get("batchRestoring"), "what was sliced is read");
         UseCheck.settle();
         KeepCheck.close();
+    }
+
+    /** An app that opens again shows the slice of the open plate as soon as that is read, and until then it is not ready to be sliced. */
+    private static void theOpenPlateComesFirst(File place) throws Exception {
+        start(place);
+        for (int plate = 1; plate < 5; plate++) newPlate("more" + plate + ".stl", 15 + plate);
+        sliceAll();
+        KeepCheck.close();
+        open(3);
+        UseCheck.same("Sliced  ·  50 layers", status(), "a slice");
+        KeepCheck.again();
+        for (int wait = 0; wait < 4_000 && UseCheck.get("model") == null; wait++) { android.os.Handler.next(); Thread.sleep(1); }
+        for (int wait = 0; wait < 4_000 && !(Boolean) UseCheck.get("batchRestoring"); wait++) { android.os.Handler.next(); Thread.sleep(1); }
+        UseCheck.same("Reading the slice…", status(), "its slice is on the way");
+        UseCheck.same("Reading…", UseCheck.call("nextStep"), "and the button says so");
+        Toast.last = null;
+        UseCheck.call("startSlice");
+        UseCheck.same("The slice of this plate is still being read", Toast.last, "nothing is sliced twice");
+        UseCheck.same(false, UseCheck.get("modeling"), "not even looked at");
+        UseCheck.call("showPlates");
+        KeepCheck.said("the plates", "What is sliced is still being read");
+        KeepCheck.close();
+        boolean first = false;
+        for (int wait = 0; wait < 20_000 && (Boolean) UseCheck.get("batchRestoring"); wait++) {
+            if (UseCheck.get("lastBatch") != null) first |= ((BatchSliceJobController.BatchResult) UseCheck.get("lastBatch")).plates.get(0).plate.index == 3
+                    && ((BatchSliceJobController.BatchResult) UseCheck.get("lastBatch")).plates.size() == 1;
+            android.os.Handler.next();
+            Thread.sleep(1);
+        }
+        UseCheck.same(true, first, "the open plate before the others");
+        UseCheck.settle();
+        UseCheck.same(5, ((BatchSliceJobController.BatchResult) UseCheck.get("lastBatch")).plates.size(), "then all of them");
+        UseCheck.same(true, UseCheck.get("slice") != null, "and it is on screen");
+        KeepCheck.close();
+        UseCheck.same(true, plates().contains("Export all plates"), "nothing has to be sliced again");
+        // With another recipe there is nothing to wait for, also while the others are still read.
+        KeepCheck.again();
+        for (int wait = 0; wait < 4_000 && !(Boolean) UseCheck.get("batchRestoring"); wait++) { android.os.Handler.next(); Thread.sleep(1); }
+        Slicer.Config recipe = (Slicer.Config) UseCheck.get("config");
+        recipe.infill = 0.35f;
+        UseCheck.call("discardResults", (Object) new OpenForms.About[]{OpenForms.About.RECIPE});
+        UseCheck.call("refreshActions");
+        UseCheck.same("Ready to slice", status(), "another infill");
+        UseCheck.same("Slice", UseCheck.call("nextStep"), "and the button");
+        until(() -> !(Boolean) UseCheck.get("batchRestoring"), "the others are read");
+        UseCheck.settle();
+        UseCheck.same(null, UseCheck.get("slice"), "the slice of the recipe before is not shown");
     }
 
     static String plates() throws Exception {

@@ -237,7 +237,7 @@ final class PartPlacement {
     }
 
     private static IOException tooMany(int parts) {
-        return new IOException("These are " + parts + " parts. Alloy arranges up to " + PlateArrangementPlanner.MAX_PARTS + "; spread them over several plates.");
+        return new IOException("These are " + parts + " parts. Alloy arranges up to " + PlateArrangementPlanner.MAX_PARTS + " at a time. Save them as several files, and open those one by one.");
     }
 
     /** From which side the rows have to be seen so that none comes over the area the printer keeps free; 4 when one does from each. */
@@ -403,6 +403,13 @@ final class PartPlacement {
         double cz = Math.cos(Math.toRadians(z)), sz = Math.sin(Math.toRadians(z));
         return times(new double[][]{{cz, -sz, 0}, {sz, cz, 0}, {0, 0, 1}},
                 times(new double[][]{{cy, 0, sy}, {0, 1, 0}, {-sy, 0, cy}}, new double[][]{{1, 0, 0}, {0, cx, -sx}, {0, sx, cx}}));
+    }
+
+    /** { turn, tilt X, tilt Y } of what has these already and is then laid on another side and turned. */
+    static float[] then(float[] now, PlateRoom.Pose pose) {
+        // A turn on the plate alone only adds to the one there is.
+        if (!pose.lying()) return new float[]{MeshModel.withinOneTurn(now[0] + pose.turn), now[1], now[2]};
+        return angles(times(turn(pose.turn, pose.tiltX, pose.tiltY), turn(now[0], now[1], now[2])));
     }
 
     private static float[] angles(double[][] m) {

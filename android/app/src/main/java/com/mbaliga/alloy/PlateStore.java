@@ -369,6 +369,8 @@ public final class PlateStore {
         public final boolean geometryRepairEnabled;
         /** The width several files were laid out in; the parts' places count from there. 0 for a single file, and when an earlier version did not say. */
         public final float packingWidth;
+        /** For a plate that a step made, the fingerprint of the recipe it got then; null for any other, and where an earlier version did not say. */
+        final String madeWith;
 
         public Plate(int index, String name, ArrayList<Uri> uris, ArrayList<String> names,
                      float scale, float rotationDegrees, int selectedPart,
@@ -403,6 +405,14 @@ public final class PlateStore {
               float scale, float rotationDegrees, float tiltXDegrees, float tiltYDegrees,
               int selectedPart, ArrayList<MeshModel.PartTransform> partTransforms, boolean piecesApart,
               boolean geometryRepairEnabled, float packingWidth) {
+            this(index, name, uris, names, scale, rotationDegrees, tiltXDegrees, tiltYDegrees, selectedPart, partTransforms, piecesApart, geometryRepairEnabled, packingWidth, null);
+        }
+
+        private Plate(int index, String name, ArrayList<Uri> uris, ArrayList<String> names,
+                      float scale, float rotationDegrees, float tiltXDegrees, float tiltYDegrees,
+                      int selectedPart, ArrayList<MeshModel.PartTransform> partTransforms, boolean piecesApart,
+                      boolean geometryRepairEnabled, float packingWidth, String madeWith) {
+            this.madeWith = madeWith != null && madeWith.matches("[0-9a-f]{64}") ? madeWith : null;
             this.index = index;
             this.name = normalizeName(name == null ? "Plate " + (index + 1) : name);
             this.uris = uris == null ? new ArrayList<>() : new ArrayList<>(uris);
@@ -421,20 +431,26 @@ public final class PlateStore {
             this.packingWidth = this.uris.size() > 1 ? packingWidth : 0f;
         }
 
+        /** This plate, with the recipe that a step gave it. */
+        Plate madeWith(String recipe) {
+            return new Plate(index, name, uris, names, scale, rotationDegrees, tiltXDegrees, tiltYDegrees, selectedPart, partTransforms, piecesApart,
+                    geometryRepairEnabled, packingWidth, recipe);
+        }
+
         boolean lacksPackingWidth() { return uris.size() > 1 && packingWidth == 0f; }
 
         /** This plate, with a width where it has none. */
         Plate packedFor(float width) {
             if (!lacksPackingWidth()) return this;
             return new Plate(index, name, uris, names, scale, rotationDegrees, tiltXDegrees, tiltYDegrees, selectedPart, partTransforms, piecesApart,
-                    geometryRepairEnabled, width);
+                    geometryRepairEnabled, width, madeWith);
         }
 
         /** This plate in another place of the project. */
         Plate at(int place) {
             String own = "Plate " + (index + 1), there = "Plate " + (place + 1);
             return new Plate(place, name.equals(own) || name.startsWith(own + " ") ? there + name.substring(own.length()) : name, uris, names, scale, rotationDegrees,
-                    tiltXDegrees, tiltYDegrees, selectedPart, partTransforms, piecesApart, geometryRepairEnabled, packingWidth);
+                    tiltXDegrees, tiltYDegrees, selectedPart, partTransforms, piecesApart, geometryRepairEnabled, packingWidth, madeWith);
         }
 
         /** This plate, with the new addresses of files that were moved. */
@@ -442,7 +458,7 @@ public final class PlateStore {
             ArrayList<Uri> now = new ArrayList<>();
             for (Uri uri : uris) now.add(moved.containsKey(uri.toString()) ? moved.get(uri.toString()) : uri);
             return now.equals(uris) ? this : new Plate(index, name, now, names, scale, rotationDegrees, tiltXDegrees, tiltYDegrees, selectedPart,
-                    partTransforms, piecesApart, geometryRepairEnabled, packingWidth);
+                    partTransforms, piecesApart, geometryRepairEnabled, packingWidth, madeWith);
         }
 
         /** Whether the same files stand there the same way, whatever the plates are called and whichever part is looked at. */

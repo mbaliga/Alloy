@@ -425,7 +425,7 @@ public final class ProjectArchive {
                         JSONObject encodedEntry = new JSONObject().put("label", normalizeName(entry.label))
                                 .put("at", entry.at).put("snapshot", encodePlate(entry.plate, filesByUri));
                         JSONArray made = new JSONArray();
-                        for (PlateStore.Plate plate : entry.made) made.put(encodePlate(plate, filesByUri));
+                        for (PlateStore.Plate plate : entry.made) made.put(encodePlate(plate, filesByUri).put(ModelHistoryStore.MADE_WITH, plate.madeWith));
                         if (made.length() > 0) encodedEntry.put("made", made);
                         encodedEntries.put(encodedEntry);
                     }
@@ -581,7 +581,8 @@ public final class ProjectArchive {
                     ArrayList<PlateStore.Plate> made = new ArrayList<>();
                     JSONArray encodedMade = entry.optJSONArray("made");
                     if (encodedMade != null && encodedMade.length() > PlateStore.MAX_PLATES) throw new IOException("Project history entry is invalid");
-                    for (int each = 0; encodedMade != null && each < encodedMade.length(); each++) made.add(parsePlate(encodedMade.optJSONObject(each), modelFiles, referencedPaths, version));
+                    for (int each = 0; encodedMade != null && each < encodedMade.length(); each++) made.add(parsePlate(encodedMade.optJSONObject(each), modelFiles, referencedPaths, version)
+                            .madeWith(encodedMade.optJSONObject(each).optString(ModelHistoryStore.MADE_WITH, null)));
                     made.removeIf(plate -> plate.uris.isEmpty());
                     decodedEntries.add(new ModelHistoryStore.HistoryEntry(snapshot, label, at, made));
                 }

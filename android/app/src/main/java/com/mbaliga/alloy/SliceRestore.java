@@ -16,6 +16,8 @@ final class SliceRestore {
     /** The result of a single slice, or null when it was made from another model or recipe than this one. */
     static Found single(File filesDir, SliceJobStore.Job job, MeshModel model, Slicer.Config config) throws IOException {
         if (job == null || model == null || job.state != SliceJobStore.State.COMPLETED
+                // The short file first: after a change of the recipe the model need not be looked at.
+                || !sameConfig(SliceRequestStore.recipe(filesDir, job.jobId), config)
                 || !job.modelSha256.equalsIgnoreCase(SliceRequestStore.fingerprint(model))) return null;
         SliceRequestStore.Request request = SliceRequestStore.read(filesDir, job.jobId);
         if (!sameConfig(request.config, config)) return null;

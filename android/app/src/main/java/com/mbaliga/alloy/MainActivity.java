@@ -61,10 +61,11 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_VISUALIZATION_EXPORT = 50;
     private static final int REQUEST_ADD = 51;
     private static final int REQUEST_MODEL_EXPORT = 52;
+    private static final int REQUEST_PARTS_EXPORT = 53;
     private static final String IMPORTED_PROFILE_FILE = "profiles/imported-bambu.json";
     private static final String BUNDLED_PROFILE_PRINTER_ID = "bundled_profile_printer_id";
     private static final String BUNDLED_PROFILE_ID = "bundled_profile_id";
-    private static final String OPENING_SLICE = "Opening the slice…", READY = "Ready to slice", BY_A_MEASURE = "Size by a measure", SPREAD = "Put the rest on new plates";
+    private static final String OPENING_SLICE = "Opening the slice…", READY = "Ready to slice", READING_SLICE = "Reading the slice…", BY_A_MEASURE = "Size by a measure", SPREAD = "Put the rest on new plates";
     private static final String STATE_INCOMING_MODELS = "incoming_models";
     private static final String NOTES_READ = "slice_notes_read";
     private static final int HISTORY_RESET = 0;
@@ -156,6 +157,8 @@ public final class MainActivity extends Activity {
     private BatchSliceJobStore batchSliceJobStore;
     private String activeBatchSliceJobId;
     private boolean batchRestoring;
+    /** The plates whose slices it may still bring back. */
+    private final java.util.HashSet<Integer> awaited = new java.util.HashSet<>();
     private boolean importing;
     private boolean projectTransferring;
     private boolean batchTransferring;
@@ -695,9 +698,8 @@ public final class MainActivity extends Activity {
         } else if (state == BatchSliceJobStore.State.COMPLETED) {
             activeBatchSliceJobId = null;
             batchSlicing = false;
-            status.setText("Reading the sliced plates…");
-            refreshActions();
             restoreForegroundBatchAsync(true);
+            status.setText("Reading the sliced plates…");
             return;
         } else if (state == BatchSliceJobStore.State.CANCELLED) {
             activeBatchSliceJobId = null;
@@ -737,14 +739,18 @@ public final class MainActivity extends Activity {
         refreshActions();
     }
 
-    /** Brings back what a finished batch has of the plates that are still as they were then. */
+    /** Brings back what a finished batch has of the plates that are still as they were then, the open one first. */
     private void restoreForegroundBatchAsync(boolean showSummary) {
         if (batchRestoring || batchSliceJobStore == null || model == null) return;
         final String jobId = batchSliceJobStore.kept();
         if (jobId == null) return;
         final ArrayList<PlateStore.Plate> currentPlates = plateStore.plates();
         final PlateRecipes recipes = recipesOfPlates();
+        final int open = activePlateIndex;
         batchRestoring = true;
+        awaited.clear();
+        for (PlateStore.Plate plate : currentPlates) if (!plate.uris.isEmpty()) awaited.add(plate.index);
+        refreshActions();
         activeBatchSnapshot = importExecutor.submit(() -> {
             try {
                 BatchSliceRequestStore.Request request = BatchSliceRequestStore.read(getFilesDir(), jobId);
@@ -753,22 +759,39 @@ public final class MainActivity extends Activity {
                     if (!plate.uris.isEmpty() && BatchSliceRequestStore.identity(plate, recipes.config(plate.index)).equals(request.identity(plate.index))) same.add(plate.index);
                 if (same.isEmpty() && !showSummary) {
                     // Edited since: nothing to restore, and nothing anyone has to know.
-                    mainHandler.post(() -> {
-                        batchRestoring = false;
-                        activeBatchSnapshot = null;
-                        runAfterRestore();
-                    });
+                    mainHandler.post(this::batchRestored);
                     return;
                 }
                 if (same.isEmpty())
                     throw new IOException("the plates or the recipe have changed since");
-                BatchSliceJobController.BatchResult restored = BatchSliceResultStore.readKept(getFilesDir(), getContentResolver(), request,
-                        BatchSliceRequestStore.jobDirectory(getFilesDir(), jobId), same);
+                final java.util.HashSet<Integer> others = new java.util.HashSet<>(same);
+                final boolean first = others.remove(open) && !others.isEmpty();
+                mainHandler.post(() -> { if (batchRestoring) { awaited.retainAll(same); refreshActions(); } });
+                if (first) {
+                    BatchSliceJobController.BatchResult found = null;
+                    try { found = readBatch(request, jobId, java.util.Collections.singleton(open)); }
+                    catch (CancellationException stopped) { throw stopped; }
+                    catch (Exception unreadable) { android.util.Log.w("Alloy", "The slice of the open plate could not be read", unreadable); }
+                    final BatchSliceJobController.BatchResult restored = found;
+                    mainHandler.post(() -> {
+                        if (!batchRestoring || !jobId.equals(batchSliceJobStore.kept()) || isFinishing()) return;
+                        awaited.remove(open);
+                        // One file that is gone takes no other along.
+                        lastBatch = restored;
+                        lastBatchJobId = restored == null ? null : jobId;
+                        if (restored != null) openFinishedSlice(true, false);
+                        refreshActions();
+                    });
+                }
+                BatchSliceJobController.BatchResult rest = readBatch(request, jobId, first ? others : same);
                 mainHandler.post(() -> {
-                    batchRestoring = false;
-                    activeBatchSnapshot = null;
-                    runAfterRestore();
+                    batchRestored();
                     if (!jobId.equals(batchSliceJobStore.kept()) || isFinishing()) return;
+                    // What was read first is in the last batch by now, unless its file turned out to be damaged.
+                    ArrayList<BatchSliceJobController.PlateResult> all = new ArrayList<>(rest.plates);
+                    if (first && lastBatch != null && jobId.equals(lastBatchJobId)) all.addAll(lastBatch.plates);
+                    all.sort(java.util.Comparator.comparingInt(plate -> plate.plate.index));
+                    final BatchSliceJobController.BatchResult restored = new BatchSliceJobController.BatchResult(all);
                     lastBatch = restored;
                     lastBatchJobId = jobId;
                     openFinishedSlice(true, false);
@@ -787,9 +810,7 @@ public final class MainActivity extends Activity {
                 });
             } catch (Exception | OutOfMemoryError error) {
                 mainHandler.post(() -> {
-                    batchRestoring = false;
-                    activeBatchSnapshot = null;
-                    runAfterRestore();
+                    batchRestored();
                     if (isFinishing()) return;
                     if (slice == null) status.setText(ready() + "  ·  slice the plates again");
                     refreshActions();
@@ -798,6 +819,21 @@ public final class MainActivity extends Activity {
             }
         });
     }
+
+    private BatchSliceJobController.BatchResult readBatch(BatchSliceRequestStore.Request request, String jobId, java.util.Set<Integer> plates) throws Exception {
+        return BatchSliceResultStore.readKept(getFilesDir(), getContentResolver(), request, BatchSliceRequestStore.jobDirectory(getFilesDir(), jobId), plates);
+    }
+
+    private void batchRestored() {
+        batchRestoring = false;
+        activeBatchSnapshot = null;
+        awaited.clear();
+        runAfterRestore();
+        if (!isFinishing()) refreshActions();
+    }
+
+    /** Whether a finished slice of the open plate may still come, so that slicing it now could be for nothing. */
+    private boolean sliceIsComing() { return slice == null && (awaited.contains(activePlateIndex) || shownSlice.isReading()); }
 
     private void handleSliceEvent(Intent intent) {
         if (intent == null || sliceJobStore == null) return;
@@ -981,6 +1017,7 @@ public final class MainActivity extends Activity {
         if (found == null) {
             if (!shownSlice.failed(ticket)) return;
             if (inBatch >= 0) forgetInBatch(inBatch);
+            refreshActions();
             // The end of a slice may have announced a result that somebody else was already reading.
             if (!sayWhenMissing && !OPENING_SLICE.contentEquals(status.getText())) return;
             status.setText(ready() + "  ·  slice again");
@@ -2066,6 +2103,8 @@ public final class MainActivity extends Activity {
     /** After any change to the model or the recipe of this plate: what was sliced before is not what would be printed now. The other plates keep theirs. */
     private void discardResults(OpenForms.About... changed) {
         changes++;
+        // What is still being read was made from it as it was.
+        awaited.remove(activePlateIndex);
         closeForms(changed);
         hideResult();
         status.setText(standing());
@@ -2353,6 +2392,9 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshActions() {
+        // It is not ready to be sliced while the slice it has is on its way.
+        if (status != null && sliceIsComing() && ready().contentEquals(status.getText())) status.setText(READING_SLICE);
+        else if (status != null && !sliceIsComing() && READING_SLICE.contentEquals(status.getText())) status.setText(standing());
         actions.all.clear();
         boolean several = model != null && model.parts != null && model.parts.length > 1;
         if (projectTransferring || batchTransferring) action("", "Cancel", this::cancelTransfer);
@@ -2377,7 +2419,7 @@ public final class MainActivity extends Activity {
             }
             action("Slice", "Recipe", () -> showRecipe(null));
             if (model != null && slice == null) {
-                action("Slice", "Slice", this::startSlice);
+                if (!sliceIsComing()) action("Slice", "Slice", this::startSlice);
                 if (shownSlice.canComeBack()) action("Slice", "Show the last slice", () -> {
                     status.setText(OPENING_SLICE);
                     openFinishedSlice(true, true);
@@ -2401,7 +2443,7 @@ public final class MainActivity extends Activity {
             addPrinterActions();
         }
         String why = underWay();
-        if (arcNavigation != null) arcNavigation.setContextLabel(nextStep(), why == null);
+        if (arcNavigation != null) arcNavigation.setContextLabel(nextStep(), why == null && !(model != null && sliceIsComing()));
         if (headerView != null) headerView.steps(why == null && modelHistoryStore.canUndo(activePlateIndex), why == null && modelHistoryStore.canRedo(activePlateIndex));
         // Every percent of a long job would be read out; what the job comes to is.
         if (status != null) status.setAccessibilityLiveRegion(why == null ? View.ACCESSIBILITY_LIVE_REGION_POLITE : View.ACCESSIBILITY_LIVE_REGION_NONE);
@@ -2437,7 +2479,7 @@ public final class MainActivity extends Activity {
         if (printActive) return "Printing…";
         if (printerBusy) return "Sending…";
         if (model == null) return plateIsNotOpen() ? "Open plate " + (activePlateIndex + 1) : "Add a model";
-        return slice == null ? "Slice" : "Export";
+        return sliceIsComing() ? "Reading…" : slice == null ? "Slice" : "Export";
     }
 
     /** The middle of the bar always does the next step: a model, its slice, its file. While something runs it shows that. */
@@ -2804,6 +2846,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int resultCode, Intent data) {
         super.onActivityResult(request, resultCode, data);
+        if (request == REQUEST_PARTS_EXPORT && (resultCode != RESULT_OK || data == null || data.getData() == null)) sayPartsOver();
         if (request == REQUEST_VISUALIZATION_EXPORT && (resultCode != RESULT_OK || data == null || data.getData() == null)) showPictureAgain();
         if (resultCode != RESULT_OK || data == null) return;
         if (request == REQUEST_PROFILE) {
@@ -2837,6 +2880,7 @@ public final class MainActivity extends Activity {
         final Uri chosen = data.getData();
         if (chosen == null) return;
         if (request == REQUEST_PROFILE_EXPORT) whenRestored(() -> writeProfileExport(chosen));
+        if (request == REQUEST_PARTS_EXPORT) whenRestored(() -> writePartsExport(chosen));
         if (request == REQUEST_MODEL_EXPORT) whenRestored(() -> writeModelExport(chosen));
         if (request == REQUEST_EXPORT) whenSliceIsBack(() -> writeExport(chosen));
         if (request == REQUEST_VIEW_EXPORT) whenSliceIsBack(() -> writeViewExport(chosen));
@@ -3045,15 +3089,33 @@ public final class MainActivity extends Activity {
             ProfileCatalog.Profile next = forPrinter(printer, profile);
             changeProfile(profile, config, next, anotherMaterial(profile, next), change -> {
                 applyBundledProfile(change);
-                String tooLarge = model == null ? null : PlateRoom.of(model, config, profilePrinterLabel(), ProfileCatalog.loadInitial(getAssets())).words;
-                if (tooLarge != null) say.stays(tooLarge);
                 done.run();
+                lookForRoom();
                 offerPrinterToOtherPlates(printer);
             });
         } catch (IOException error) {
             say.stays("The materials cannot be opened: " + JobFailure.reason(error));
         }
     }
+
+    /** Says what can be done about a model that is too large for the printer it is on now. */
+    private void lookForRoom() {
+        if (model == null || ready().equals(READY) || modeling || importing || repairingGeometry || slicing || batchSlicing) return;
+        final int asked = changes;
+        room(room -> { if (asked == changes && room.words != null) sayTooLarge(room); });
+    }
+
+    /** What can be done so that the model finds room on the plate. */
+    private void room(ModelStep<PlateRoom> then) {
+        final MeshModel placed = model;
+        final Slicer.Config recipe = config.copy();
+        final String printer = profilePrinterLabel();
+        final int free = freePlates();
+        modelWork("looking for room", "There is no telling whether it fits", () -> PlateRoom.of(placed, recipe, printer, ProfileCatalog.loadInitial(getAssets()), free), then);
+    }
+
+    /** How many plates the project can still have. */
+    private int freePlates() { return PlateStore.MAX_PLATES - plateStore.plates().size(); }
 
     /** The recipe of a printer for the material in use, or its first one where it has none for that. */
     private ProfileCatalog.Profile forPrinter(ProfileCatalog.Profile printer, ProfileCatalog.Profile now) throws IOException {
@@ -4154,6 +4216,11 @@ public final class MainActivity extends Activity {
 
     /** Changes how the model stands. When that cannot be done it stays as it was. */
     private void reshape(String doing, String step, String failure, String done, java.util.concurrent.Callable<Shape> work, Runnable also) {
+        reshape(doing, step, failure, done, work, also, null);
+    }
+
+    /** @param after what follows once it stands like that, or null */
+    private void reshape(String doing, String step, String failure, String done, java.util.concurrent.Callable<Shape> work, Runnable also, Runnable after) {
         if (!modeling) prepareModelMutation(step);
         modelWork(doing, failure, work, shape -> {
             int selectedPart = viewport.getSelectedPart();
@@ -4177,6 +4244,7 @@ public final class MainActivity extends Activity {
             details.setText(modelDetails(model));
             finishModelMutation(step);
             refreshActions();
+            if (after != null) after.run();
         });
     }
 
@@ -4318,7 +4386,11 @@ public final class MainActivity extends Activity {
      */
     private boolean addToPlate(List<MeshModel> bodies, String name, String failure, java.util.function.Consumer<List<Integer>> elsewhere) {
         final MeshModel source = model;
-        final List<float[]> places = PlateParts.rooms(source, bodies, activeBedX(), activeBedY(), Slicer.noPrintArea(config));
+        // Room beside the others is no use to what is too tall.
+        final ArrayList<MeshModel> low = new ArrayList<>(bodies);
+        low.removeIf(body -> body.maxZ - body.minZ > activeBedZ());
+        final ArrayList<float[]> places = PlateParts.rooms(source, low, activeBedX(), activeBedY(), Slicer.noPrintArea(config));
+        for (int index = 0; index < bodies.size(); index++) if (bodies.get(index).maxZ - bodies.get(index).minZ > activeBedZ()) places.add(index, null);
         final ArrayList<Integer> left = new ArrayList<>();
         int parts = source.parts.length;
         String last = name;
@@ -4328,12 +4400,13 @@ public final class MainActivity extends Activity {
             if (bodies.size() > 1) last = bodies.get(index).displayName;
         }
         final int added = bodies.size() - left.size();
-        if (added == 0 && bodies.size() == 1 && !fitsThePrinter(bodies.get(0))) {
+        final boolean tooLarge = bodies.size() == 1 && !fitsThePrinter(bodies.get(0));
+        if (tooLarge && !PlateRoom.fitsTurned(bodies.get(0), config)) {
             say.stays(failure + ": it is larger than the plate, " + profileBuildVolumeLabel());
             return false;
         }
         final boolean several = source.parts.length > 1;
-        final Runnable noRoom = left.isEmpty() ? null : () -> sayNoRoom(bodies, left, several, elsewhere);
+        final Runnable noRoom = left.isEmpty() ? null : () -> sayNoRoom(bodies, left, tooLarge ? " It fits only turned, on a plate of its own." : several ? " Arrange parts, under Prepare, can make room." : "", elsewhere);
         if (added == 0) { noRoom.run(); return false; }
         final String together = parts == 2 ? source.displayName + " and " + last : parts + " parts";
         generateModel("adding " + (bodies.size() == 1 ? "it" : "them"), failure, together, "Added  ·  " + (added == 1 ? last : added + " models"), null, () -> {
@@ -4345,13 +4418,13 @@ public final class MainActivity extends Activity {
         return true;
     }
 
-    private void sayNoRoom(List<MeshModel> bodies, List<Integer> left, boolean several, java.util.function.Consumer<List<Integer>> elsewhere) {
+    private void sayNoRoom(List<MeshModel> bodies, List<Integer> left, String hint, java.util.function.Consumer<List<Integer>> elsewhere) {
         final boolean one = left.size() == 1;
         ArrayList<String> names = new ArrayList<>();
         for (int index : left.subList(0, left.size() > 5 ? 4 : left.size())) names.add("“" + bodies.get(index).displayName + "”");
         if (names.size() < left.size()) names.add(left.size() - names.size() + " more");
         AlertDialog.Builder full = new Sheet(this, look).setTitle(left.size() == bodies.size() ? "There is no room left on this plate" : "There is no room for all of them")
-                .setMessage(MeshModel.leftOutText(names) + (one ? " was" : " were") + " not added." + (several ? " Arrange parts, under Prepare, can make room." : ""))
+                .setMessage(MeshModel.leftOutText(names) + (one ? " was" : " were") + " not added." + hint)
                 .setNegativeButton("Cancel", null);
         if (plateStore.plates().size() < PlateStore.MAX_PLATES)
             full.setPositiveButton("Put " + (one ? "it" : "them") + " on a new plate", (dialog, which) -> { if (!openingWaits() && createPlate()) elsewhere.accept(left); });
@@ -4712,6 +4785,7 @@ public final class MainActivity extends Activity {
         openFinishedSlice(false, false);
         refreshSliceUi();
         refreshBatchSliceUi();
+        refreshActions();
     }
 
     private MeshModel rebuildModel(String name) throws Exception {
@@ -4741,14 +4815,10 @@ public final class MainActivity extends Activity {
             say.stays("Arrange works with up to " + PlateStore.MAX_PART_TRANSFORMS + " parts. This model has " + model.parts.length + ".");
             return;
         }
-        final MeshModel placed = model;
-        final Slicer.Config recipe = config.copy();
-        final String printer = profilePrinterLabel();
         final float bedX = config.bedX, bedY = config.bedY, margin = PreparationValidator.arrangeMargin(config);
         final NoPrintArea noPrint = Slicer.noPrintArea(config);
-        modelWork("looking for room", "The parts could not be arranged", () -> PlateRoom.of(placed, recipe, printer, ProfileCatalog.loadInitial(getAssets())), room -> {
-            if (room.plates != null && room.plates.size() > 1) { offerNewPlates(room.plates); return; }
-            if (room.plates == null && room.words != null) { sayTooLarge(room); return; }
+        room(room -> {
+            if (room.plates == null ? room.words != null : room.plates.size() > 1) { sayTooLarge(room); return; }
             final MeshModel source = sourceModel;
             final String name = model.displayName;
             final float[] plate = plateTransform();
@@ -4761,7 +4831,8 @@ public final class MainActivity extends Activity {
     }
 
     private void sayTooLarge(PlateRoom room) {
-        AlertDialog.Builder stop = new Sheet(this, look).setTitle(room.rest == null ? "This does not fit" : "Not every part fits").setMessage(room.words).setNegativeButton("Done", null);
+        if (room.plates != null && room.plates.size() > 1) { offerNewPlates(room.plates); return; }
+        AlertDialog.Builder stop = new Sheet(this, look).setTitle(room.plates != null ? "The parts need arranging" : room.rest == null ? "This does not fit" : "Not every part fits").setMessage(room.words).setNegativeButton("Done", null);
         offerWays(stop, room.way, room);
         follow(stop.show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
     }
@@ -4772,11 +4843,11 @@ public final class MainActivity extends Activity {
         if (room != null && way == room.way && room.other != PlateRoom.Way.NONE) question.setNeutralButton(wayWords(room.other, room), (dialog, which) -> takeWay(room.other, room));
     }
 
-    private static String wayWords(PlateRoom.Way way, PlateRoom room) {
+    private String wayWords(PlateRoom.Way way, PlateRoom room) {
         switch (way) {
             case ARRANGE: return "Arrange parts";
-            case SPREAD: return SPREAD;
-            case TURN: return "Turn it by " + FieldValues.text(room.turn, 0) + "°";
+            case SPREAD: return spreadButton(room.plates);
+            case TURN: return room.turnWords();
             case PRINTER: return "Choose another printer";
             case LEAVE_OUT: return room.left.size() == 1 ? "Leave it out" : "Leave them out";
             case MEASURE: return BY_A_MEASURE;
@@ -4796,45 +4867,54 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** Turns the model, or the one part that is too long for the plate, towards the corners. */
+    /** Turns the model, or the parts of it that are too large the way they stand. Those take another room then, so the parts are laid out anew. */
     private void turnToFit(PlateRoom room) {
         if (editsWait() || model == null) return;
-        final String step = "Turned by " + FieldValues.text(room.turn, 0) + "°";
-        if (room.turned < 0) {
-            transformModel(modelScale, MeshModel.withinOneTurn(modelRotationDegrees + room.turn), modelTiltXDegrees, modelTiltYDegrees, step, "turned");
+        final String step = room.stepWords();
+        if (room.rest == null) {
+            float[] to = PartPlacement.then(new float[]{modelRotationDegrees, modelTiltXDegrees, modelTiltYDegrees}, room.poses.get(0));
+            transformModel(modelScale, to[0], to[1], to[2], step, step.startsWith("Laid") ? "laid down" : "turned");
             return;
         }
         final MeshModel source = sourceModel;
-        final String name = model.displayName;
+        final String name = model.displayName, which = room.poses.size() == 1 ? model.parts[room.poses.firstKey()].name : room.poses.size() + " parts";
         final float[] plate = plateTransform();
-        final int[] bodies = PartBodies.of(source);
-        final ArrayList<MeshModel.PartTransform> parts = new ArrayList<>(partTransforms);
-        for (int part = 0; part < Math.min(bodies.length, PlateStore.MAX_PART_TRANSFORMS); part++) {
-            while (parts.size() <= part) parts.add(MeshModel.PartTransform.identity());
-            MeshModel.PartTransform t = parts.get(part);
-            if (bodies[part] == bodies[room.turned]) parts.set(part, new MeshModel.PartTransform(t.scale, MeshModel.withinOneTurn(t.rotationDegrees + room.turn),
-                    t.tiltXDegrees, t.tiltYDegrees, t.offsetX, t.offsetY));
-        }
-        reshape("turning it", step + "  ·  " + model.parts[room.turned].name, "The part could not be turned", model.parts[room.turned].name + " turned",
-                () -> Shape.of(source, name, plate, parts), null);
+        final Slicer.Config recipe = config.copy();
+        final MeshModel placed = model;
+        final ArrayList<MeshModel.PartTransform> now = new ArrayList<>(partTransforms);
+        final ArrayList<List<Integer>> plates = new ArrayList<>();
+        reshape("turning " + (room.poses.size() == 1 ? "it" : "them"), step + "  ·  " + which, "That could not be turned", which + (step.startsWith("Laid") ? " laid down" : " turned"), () -> {
+            ArrayList<MeshModel.PartTransform> parts = PlateRoom.turned(placed, room.poses, now);
+            Shape turned = Shape.of(source, name, plate, parts);
+            try { plates.addAll(PlateRoom.plates(turned.model, recipe)); }
+            catch (IOException tooMany) { return turned; }
+            return plates.size() > 1 ? turned : Shape.of(source, name, plate, PartPlacement.arranged(source, plate, parts, recipe.bedX, recipe.bedY, PreparationValidator.arrangeMargin(recipe), Slicer.noPrintArea(recipe)));
+        }, null, () -> { if (plates.size() > 1) offerNewPlates(plates); });
     }
 
     private void offerNewPlates(List<List<Integer>> plates) {
-        final int missing = plates.size() - 1 - (PlateStore.MAX_PLATES - plateStore.plates().size());
+        final int free = freePlates(), over = PlateRoom.over(plates, free);
         AlertDialog.Builder offer = new Sheet(this, look).setTitle("There is no room for all of them")
-                .setMessage(PlateRoom.spreadWords(plates) + (missing > 0 ? " " + tooFewPlates() : " They get this recipe, and are arranged there."))
-                .setNegativeButton(missing > 0 ? "OK" : "Cancel", null);
-        if (missing <= 0) offer.setPositiveButton(SPREAD, (dialog, which) -> spreadParts(null));
+                .setMessage(PlateRoom.spreadWords(plates, free) + (free == 0 ? "" : over > 0 ? " You can save " + (over == 1 ? "it" : "them") + " as a file for another project." : " They get this recipe, and are arranged there."))
+                .setNegativeButton(free == 0 ? "OK" : "Cancel", null);
+        if (free > 0) offer.setPositiveButton(spreadButton(plates), (dialog, which) -> spreadParts(null));
         follow(offer.show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
     }
 
-    private String tooFewPlates() {
-        int now = plateStore.plates().size();
-        return "A project holds up to " + PlateStore.MAX_PLATES + " plates, and this one has " + now + ". Delete a plate, or remove some parts.";
+    private String spreadButton(List<List<Integer>> plates) {
+        int free = freePlates();
+        return PlateRoom.over(plates, free) == 0 ? SPREAD : free == 1 ? "Fill another plate" : "Fill " + free + " more plates";
+    }
+
+    /** Parts on plates of their own, and those that no plate was left for. */
+    private static final class Spread {
+        final ArrayList<Generated> made = new ArrayList<>();
+        MeshModel over;
     }
 
     /**
-     * Keeps as many parts as this plate holds and puts the others on new ones, each plate arranged and with the recipe of this one.
+     * Keeps as many parts as this plate holds and puts the others on new ones, as many as the project can have, each plate arranged and
+     * with the recipe of this one.
      * @param without what is known of the parts that are left out, or null for none
      */
     private void spreadParts(PlateRoom without) {
@@ -4843,25 +4923,34 @@ public final class MainActivity extends Activity {
         final Slicer.Config recipe = config.copy();
         final float bedX = config.bedX, bedY = config.bedY, margin = PreparationValidator.arrangeMargin(config);
         final NoPrintArea noPrint = Slicer.noPrintArea(config);
-        final int free = PlateStore.MAX_PLATES - plateStore.plates().size();
+        final int free = freePlates();
         final String failure = "The parts stay as they are", left = without == null ? null : MeshModel.leftOutText(without.left);
-        final String step = left == null ? "Spread over plates" : "Left out  ·  " + left, none = tooFewPlates();
+        final String step = left == null ? "Spread over plates" : "Left out  ·  " + left;
         if (!modeling) prepareModelMutation(step);
         modelWork(left == null ? "putting the rest on new plates" : "leaving it out", failure, () -> {
-            MeshModel chosen = without == null ? placed : PlateParts.only(placed.displayName, placed, without.rest);
-            List<List<Integer>> plates = PlateRoom.plates(chosen, recipe);
-            if (plates.size() - 1 > free) throw new IOException(none);
-            ArrayList<Generated> made = new ArrayList<>();
-            for (List<Integer> numbers : plates) {
-                String name = PlateParts.called(chosen, numbers);
-                made.add(kept(name, () -> PartPlacement.laidOut(PlateParts.only(name, chosen, numbers), bedX, bedY, margin, noPrint)).call());
+            MeshModel chosen = without == null ? placed : PlateRoom.staying(placed, without.poses, without.rest);
+            List<List<Integer>> plates = null;
+            try { plates = PlateRoom.plates(chosen, recipe); }
+            catch (IOException tooMany) { if (without == null) throw tooMany; }
+            Spread spread = new Spread();
+            if (plates == null || free == 0 && plates.size() > 1) {
+                // They stay together on this plate, too many as before.
+                spread.made.add(kept(placed.displayName, () -> chosen.leveledOnBed(placed.displayName)).call());
+                return spread;
             }
-            return made;
-        }, made -> {
+            ArrayList<Integer> over = new ArrayList<>();
+            for (List<Integer> numbers : plates) {
+                if (spread.made.size() > free) { over.addAll(numbers); continue; }
+                String name = PlateParts.called(chosen, numbers);
+                spread.made.add(kept(name, () -> PartPlacement.laidOut(PlateParts.only(name, chosen, numbers), bedX, bedY, margin, noPrint)).call());
+            }
+            if (!over.isEmpty()) spread.over = PlateParts.only(PlateParts.called(chosen, over), chosen, over);
+            return spread;
+        }, spread -> {
             final int here = activePlateIndex;
             ArrayList<Integer> others = new ArrayList<>();
             ArrayList<PlateStore.Plate> created = new ArrayList<>();
-            for (Generated rest : made.subList(1, made.size())) {
+            for (Generated rest : spread.made.subList(1, spread.made.size())) {
                 ArrayList<Uri> uris = new ArrayList<>(); uris.add(rest.uri);
                 ArrayList<String> names = new ArrayList<>(); names.add(rest.name);
                 int index = plateStore.createNext().index;
@@ -4870,15 +4959,52 @@ public final class MainActivity extends Activity {
             }
             plateStore.setActiveIndex(here);
             // This plate comes last: what is opened on it clears away files that no plate has.
-            Generated first = made.get(0);
+            Generated first = spread.made.get(0);
             ArrayList<Uri> uris = new ArrayList<>(); uris.add(first.uri);
             ArrayList<String> names = new ArrayList<>(); names.add(first.name);
             applyLoadedModel(first.model, first.model, first.name, uris, names, 1f, 0f, 0f, 0f, false, false, HISTORY_MUTATION);
-            finishModelMutation(step);
+            // Undo and Redo then say so as well.
+            finishModelMutation(spread.over == null ? step : step + "  ·  " + spread.over.parts.length + (spread.over.parts.length == 1 ? " part left over" : " parts left over"));
             modelHistoryStore.setMade(here, modelHistoryStore.current(here), created);
+            partsOver = spread.over;
+            if (partsOver != null) { sayPartsOver(); return; }
             say.briefly((left == null ? "" : left + (without.left.size() == 1 ? " is" : " are") + " left out. ")
                     + (others.isEmpty() ? "" : "The rest is on " + BatchReview.plates(others).toLowerCase(Locale.US)));
         });
+    }
+
+    /** What had no room on the plates of this project, for as long as it can still be saved. */
+    private MeshModel partsOver;
+
+    private void sayPartsOver() {
+        if (partsOver == null) return;
+        ArrayList<String> names = new ArrayList<>();
+        for (MeshModel.Part part : partsOver.parts) names.add("“" + part.name + "”");
+        final boolean one = names.size() == 1;
+        new Sheet(this, look).setTitle(one ? "One part is left over" : names.size() + " parts are left over")
+                .setMessage("No plate had room for " + MeshModel.leftOutText(names) + ". Save " + (one ? "it" : "them")
+                        + " as one file, and open that in a new project. Undo brings all parts back to this plate.")
+                .setNegativeButton("Done", (dialog, which) -> partsOver = null)
+                .setPositiveButton(one ? "Save it" : "Save them", (dialog, which) -> openPartsExport()).show();
+    }
+
+    private void openPartsExport() {
+        if (partsOver == null) return;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/octet-stream");
+        intent.putExtra(Intent.EXTRA_TITLE, FileNames.forSaving(partsOver.displayName) + ".stl");
+        startActivityForResult(intent, REQUEST_PARTS_EXPORT);
+    }
+
+    private void writePartsExport(Uri uri) {
+        final MeshModel over = partsOver;
+        if (over == null) {
+            nothingSaved(uri, "Nothing was saved, because the app was closed in between. Undo brings the parts back; then fill the plates again.");
+            return;
+        }
+        // With the names of the parts, which Alloy reads back.
+        saveTo(uri, () -> ModelWorkbench.toStoredStl(over), "The parts are saved", "The parts were not saved", this::sayPartsOver);
     }
 
     /** A plate that a step makes, with the recipe of the open one and a history that begins there. */
@@ -4887,7 +5013,12 @@ public final class MainActivity extends Activity {
         plateStore.saveRecipe(plate.index, recipeInUse());
         PlateStore.Plate saved = plateStore.plateAt(plate.index);
         modelHistoryStore.resetDocument(plate.index, saved, step);
-        return saved;
+        return saved.madeWith(printOf(recipeInUse()));
+    }
+
+    private static String printOf(PlateRecipes.Recipe recipe) {
+        try { return BatchSliceRequestStore.fingerprint(recipe); }
+        catch (IOException unknown) { return null; }
     }
 
     private void showPrepare() {
@@ -5009,11 +5140,15 @@ public final class MainActivity extends Activity {
             return;
         }
         if (model == null || slicing || batchSlicing) return;
+        if (sliceIsComing()) {
+            say.briefly("The slice of this plate is still being read");
+            return;
+        }
         final MeshModel checked = model;
         final Slicer.Config recipe = config.copy();
         final ProfileCatalog.Profile from = profile;
-        final int asked = changes;
-        modelWork("checking it", "The model could not be checked", () -> PreparationValidator.validate(checked, recipe, from, ProfileCatalog.loadInitial(getAssets())), report -> {
+        final int asked = changes, free = freePlates();
+        modelWork("checking it", "The model could not be checked", () -> PreparationValidator.validate(checked, recipe, from, ProfileCatalog.loadInitial(getAssets()), free), report -> {
             // The recipe can still be changed while the model is looked at.
             if (asked == changes) reviewBeforeSlicing(report);
             else startSlice();
@@ -5821,11 +5956,13 @@ public final class MainActivity extends Activity {
         final int models = populatedPlateCount(entries);
         boolean full = entries.size() >= PlateStore.MAX_PLATES, filled = models > 0;
         ArrayList<Integer> missing = missingInBatch();
+        if (batchRestoring) filled = false;
         String only = missing.isEmpty() || missing.size() == models ? null : "Only " + BatchReview.plates(missing).toLowerCase(Locale.US) + (missing.size() == 1 ? " has" : " have") + " to be sliced";
         menu.group("Change")
                 .add("New plate", full ? "A project holds up to " + PlateStore.MAX_PLATES : null, look.ink, full ? null : this::createPlate)
-                .add("Slice all plates", filled ? only : "All plates are empty", look.ink, filled ? this::beginBatchSlice : null);
-        if (models > 1 && missing.isEmpty()) menu.add("Export all plates", this::exportBatchArchive);
+                .add("Slice all plates", filled ? only : batchRestoring ? "What is sliced is still being read" : "All plates are empty", look.ink, filled ? this::beginBatchSlice : null);
+        if (models > 1 && batchRestoring) menu.add("Export all plates", "What is sliced is still being read", look.ink, null);
+        else if (models > 1 && missing.isEmpty()) menu.add("Export all plates", this::exportBatchArchive);
         for (DeletedPlate gone : deletedPlates)
             menu.add("Bring back plate " + (gone.plate.index + 1), full ? "A project holds up to " + PlateStore.MAX_PLATES : gone.plate.summary(), look.ink, full ? null : () -> bringBackPlate(gone));
         menu.add(entries.size() > 1 ? "Delete this plate" : "Clear this plate", entries.size() > 1 ? "You can bring it back here for now" : "Undo brings it back",
@@ -6066,6 +6203,10 @@ public final class MainActivity extends Activity {
         }
         if (printerBusy || importing || slicing || batchSlicing || projectTransferring || batchTransferring) {
             sayWait();
+            return;
+        }
+        if (batchRestoring) {
+            say.briefly("What is sliced is still being read");
             return;
         }
         final BatchSliceJobController.BatchResult batch = wholeBatch();
@@ -6348,8 +6489,10 @@ public final class MainActivity extends Activity {
         int missing = 0;
         for (int each = modelHistoryStore.current(activePlateIndex) + 1; each <= step; each++)
             for (PlateStore.Plate plate : modelHistoryStore.made(activePlateIndex, each)) if (!isThere(plate)) missing++;
-        if (missing <= PlateStore.MAX_PLATES - plateStore.plates().size()) return true;
-        say.stays("This step needs " + (missing == 1 ? "another plate" : missing + " more plates") + ". " + tooFewPlates());
+        int now = plateStore.plates().size(), tooMany = missing - (PlateStore.MAX_PLATES - now);
+        if (tooMany <= 0) return true;
+        say.stays("This step needs " + (missing == 1 ? "another plate" : missing + " more plates") + ". A project holds up to " + PlateStore.MAX_PLATES + " plates, and this one has " + now
+                + ". Delete " + (tooMany == 1 ? "a plate" : tooMany + " plates") + " first.");
         return false;
     }
 
@@ -6371,16 +6514,23 @@ public final class MainActivity extends Activity {
             ArrayList<PlateStore.Plate> made = modelHistoryStore.made(activePlateIndex, step), next = new ArrayList<>();
             for (PlateStore.Plate plate : made) {
                 if (!back) { next.add(isThere(plate) ? plate : bringBackMade(plate, modelHistoryStore.labels(activePlateIndex).get(step))); continue; }
-                if (!isThere(plate)) { next.add(plate); continue; }
-                if (!plate.standsLike(plateStore.plateAt(plate.index)) || !recipeOf(plate.index).same(recipeInUse())) { changed.add(plate.index); continue; }
+                // A plate that stays still belongs to the step: Redo finds it there, or brings it back, and the next Undo asks again.
                 next.add(plate);
-                forgetPlate(plate.index);
+                if (!isThere(plate)) continue;
+                if (plate.standsLike(plateStore.plateAt(plate.index)) && hasItsRecipe(plate)) forgetPlate(plate.index);
+                else changed.add(plate.index);
             }
             if (!made.isEmpty()) modelHistoryStore.setMade(activePlateIndex, step, next);
         }
         if (changed.isEmpty()) return;
         stepDone = null;
         sayStillThere(changed);
+    }
+
+    /** Whether a plate has the recipe that the step gave it, or the one of this plate, which both may have got since. */
+    private boolean hasItsRecipe(PlateStore.Plate made) {
+        PlateRecipes.Recipe now = recipeOf(made.index);
+        return made.madeWith != null && made.madeWith.equals(printOf(now)) || now.same(recipeInUse());
     }
 
     private void sayStillThere(List<Integer> changed) {

@@ -66,22 +66,28 @@ public final class SliceRequestStore {
         }
     }
 
+    /** The recipe alone, without the model it was for. */
+    static Slicer.Config recipe(File filesDir, String jobId) throws IOException {
+        if (filesDir == null || !validJobId(jobId)) throw new IOException("Slice request identity is invalid");
+        return parseConfig(encoded(jobDirectory(filesDir, jobId)));
+    }
+
+    private static JSONObject encoded(File jobDir) throws IOException {
+        File configFile = new File(jobDir, CONFIG);
+        if (PrinterTransport.isSymbolicLink(configFile) || !configFile.isFile() || configFile.length() <= 0L || configFile.length() > MAX_CONFIG_BYTES)
+            throw new IOException("Slice request files are invalid");
+        try { return new JSONObject(new String(readBytes(configFile, MAX_CONFIG_BYTES), StandardCharsets.UTF_8)); }
+        catch (Exception error) { throw new IOException("Slice request recipe is invalid", error); }
+    }
+
     public static Request read(File filesDir, String jobId) throws IOException {
         if (filesDir == null || !validJobId(jobId)) throw new IOException("Slice request identity is invalid");
         File jobDir = jobDirectory(filesDir, jobId);
         if (PrinterTransport.isSymbolicLink(jobDir) || !jobDir.isDirectory()) throw new IOException("Slice request is missing");
         File modelFile = new File(jobDir, MODEL);
-        File configFile = new File(jobDir, CONFIG);
-        if (PrinterTransport.isSymbolicLink(modelFile) || PrinterTransport.isSymbolicLink(configFile)
-                || !modelFile.isFile() || !configFile.isFile() || modelFile.length() <= 84L
-                || modelFile.length() > MAX_REQUEST_BYTES || configFile.length() <= 0L || configFile.length() > MAX_CONFIG_BYTES)
+        if (PrinterTransport.isSymbolicLink(modelFile) || !modelFile.isFile() || modelFile.length() <= 84L || modelFile.length() > MAX_REQUEST_BYTES)
             throw new IOException("Slice request files are invalid");
-        JSONObject encoded;
-        try {
-            encoded = new JSONObject(new String(readBytes(configFile, MAX_CONFIG_BYTES), StandardCharsets.UTF_8));
-        } catch (Exception error) {
-            throw new IOException("Slice request recipe is invalid", error);
-        }
+        JSONObject encoded = encoded(jobDir);
         MeshModel model = readBinaryStl(modelFile, parts(encoded.optJSONArray("parts")));
         String displayName = boundedName(encoded.optString("display_name", "model"));
         String expectedHash = encoded.optString("model_sha256", "");

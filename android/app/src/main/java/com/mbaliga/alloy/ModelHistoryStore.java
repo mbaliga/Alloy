@@ -20,6 +20,8 @@ public final class ModelHistoryStore {
     private static final int MAX_LABEL = 120;
     private static final int MAX_STORAGE_BYTES = 512 * 1024;
     private static final String STATE = "state";
+    /** Beside a plate that a step made, here and in a project file. */
+    static final String MADE_WITH = "made_with";
 
     private final android.content.SharedPreferences preferences;
 
@@ -296,7 +298,7 @@ public final class ModelHistoryStore {
                     JSONArray encodedMade = encodedEntry.optJSONArray("made");
                     for (int each = 0; encodedMade != null && each < Math.min(encodedMade.length(), PlateStore.MAX_PLATES); each++) {
                         PlateStore.Plate other = PlateStore.decodeSnapshot(encodedMade.optJSONObject(each));
-                        if (other != null && !other.uris.isEmpty()) made.add(other);
+                        if (other != null && !other.uris.isEmpty()) made.add(other.madeWith(encodedMade.optJSONObject(each).optString(MADE_WITH, null)));
                     }
                     document.entries.add(new Entry(plate, label, at, made));
                 }
@@ -362,7 +364,7 @@ public final class ModelHistoryStore {
         JSONObject value = new JSONObject().put("label", entry.label).put("at", entry.at).put("plate", PlateStore.encodeSnapshot(entry.plate));
         if (entry.made.isEmpty()) return value;
         JSONArray made = new JSONArray();
-        for (PlateStore.Plate plate : entry.made) made.put(PlateStore.encodeSnapshot(plate));
+        for (PlateStore.Plate plate : entry.made) made.put(PlateStore.encodeSnapshot(plate).put(MADE_WITH, plate.madeWith));
         return value.put("made", made);
     }
 

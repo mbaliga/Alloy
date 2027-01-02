@@ -485,55 +485,124 @@ public final class AppPlacementCheck {
         float[][] places = new float[9][];
         for (int part = 0; part < 9; part++) places[part] = new float[]{0, 80, part * 75, part * 75 + 70, 0, 10};
         String[][] kits = {{"200", "60", "10", "“Part 10” is 200.0 × 60.0 × 10.0 mm and does not fit the A1 mini. It fits the A1 and the P1S. Without it the rest takes 3 plates."},
-                {"30", "70", "190", "“Part 10” is 30.0 × 70.0 × 190.0 mm and does not fit the A1 mini. It fits the A1 and the P1S. Without it the rest takes 3 plates."},
+                {"100", "150", "190", "“Part 10” is 100.0 × 150.0 × 190.0 mm and does not fit the A1 mini. It fits the A1 and the P1S. Without it the rest takes 3 plates."},
                 {"400", "300", "10", "“Part 10” is 400.0 × 300.0 × 10.0 mm and does not fit the A1 mini. Make it smaller, or split it in your CAD program. Without it the rest takes 3 plates."},
                 {"20000", "9000", "500", "“Part 10” is 20000.0 × 9000.0 × 500.0 mm and does not fit the A1 mini. Its file may be in another unit, such as microns. Without it the rest takes 3 plates."}};
         for (String[] kit : kits) {
             float[][] all = java.util.Arrays.copyOf(places, 10);
             all[9] = new float[]{100, 100 + Float.parseFloat(kit[0]), 0, Float.parseFloat(kit[1]), 0, Float.parseFloat(kit[2])};
-            PreparationValidator.Report report = PreparationValidator.validate(parts(all), small, printers.get(0), printers);
+            PreparationValidator.Report report = PreparationValidator.validate(parts(all), small, printers.get(0), printers, 7);
             require(report.errors.get(0).equals(kit[3]), report.message());
             boolean elsewhere = kit[3].contains("It fits");
             // Nothing that would shrink the other parts.
             require(report.way == (elsewhere ? PlateRoom.Way.PRINTER : PlateRoom.Way.LEAVE_OUT) && report.room.other == (elsewhere ? PlateRoom.Way.LEAVE_OUT : PlateRoom.Way.NONE), report.way + ", " + report.room.other);
-            require(report.room.rest.size() == 9 && !report.room.rest.contains(9) && report.room.left.toString().equals("[Part 10]"), report.room.rest + ", " + report.room.left);
+            require(report.room.rest.size() == 9 && !report.room.rest.contains(9) && report.room.left.toString().equals("[Part 10]") && report.room.poses.isEmpty(), report.room.rest + ", " + report.room.left);
         }
         // One that fits towards the corners can be turned by itself; two are named together.
-        PlateRoom long_ = PlateRoom.of(parts(new float[]{0, 20, 0, 20, 0, 5}, new float[]{0, 200, 30, 40, 0, 5}), small, "A1 mini", printers);
-        require(long_.way == PlateRoom.Way.TURN && long_.turn == 45f && long_.turned == 1 && long_.words.contains("Turned by 45° it fits. As it is it fits the A1 and the P1S. Without it the rest fits on this plate."), long_.words);
-        PlateRoom two = PlateRoom.of(parts(new float[]{0, 20, 0, 20, 0, 5}, new float[]{0, 200, 30, 130, 0, 5}, new float[]{0, 200, 140, 240, 0, 5}), small, "A1 mini", printers);
+        PlateRoom long_ = PlateRoom.of(parts(new float[]{0, 20, 0, 20, 0, 5}, new float[]{0, 200, 30, 40, 0, 5}), small, "A1 mini", printers, 7);
+        require(long_.way == PlateRoom.Way.TURN && long_.poses.toString().startsWith("{1=") && long_.poses.get(1).turn == 45f && long_.turnWords().equals("Turn it by 45°") && long_.words.contains("Turned by 45° it fits. As it is it fits the A1 and the P1S. Without it the rest fits on this plate."), long_.words);
+        PlateRoom two = PlateRoom.of(parts(new float[]{0, 20, 0, 20, 0, 5}, new float[]{0, 200, 30, 130, 0, 5}, new float[]{0, 200, 140, 240, 0, 5}), small, "A1 mini", printers, 7);
         require(two.way == PlateRoom.Way.PRINTER && two.words.equals("“Part 2” and “Part 3” do not fit the A1 mini. They fit the A1 and the P1S. Without them the rest fits on this plate."), two.words);
         // A kit that is in another unit as a whole is sized as a whole.
-        PlateRoom microns = PlateRoom.of(parts(new float[]{0, 20000, 0, 20000, 0, 5000}, new float[]{30000, 60000, 0, 20000, 0, 5000}), small, "A1 mini", printers);
+        PlateRoom microns = PlateRoom.of(parts(new float[]{0, 20000, 0, 20000, 0, 5000}, new float[]{30000, 60000, 0, 20000, 0, 5000}), small, "A1 mini", printers, 7);
         require(microns.way == PlateRoom.Way.MEASURE && microns.words.endsWith("such as microns. “Size by a measure” gives it the right size."), microns.words);
         // Parts that are stacked in their file are no taller than each of them.
-        PlateRoom stack = PlateRoom.of(parts(new float[]{0, 50, 0, 50, 0, 100}, new float[]{0, 50, 0, 50, 100, 200}), small, "A1 mini", printers);
+        PlateRoom stack = PlateRoom.of(parts(new float[]{0, 50, 0, 50, 0, 100}, new float[]{0, 50, 0, 50, 100, 200}), small, "A1 mini", printers, 7);
         require(stack.way == PlateRoom.Way.ARRANGE && stack.words.endsWith("Arranged, they fit."), stack.words);
     }
 
     static void whatIsTooLongIsTurnedWhereThatHelps() throws Exception {
         java.util.List<ProfileCatalog.Profile> printers = printers();
-        float[][] cases = {{180, 195, 16, 10, 45}, {180, 230, 200, 10, 0}, {180, 195, 16, 190, 0}, {180, 250, 16, 10, 0}, {180, 120, 20, 5, 0}, {256, 300, 30, 5, 45}};
+        float[][] cases = {{180, 195, 16, 10, 45, 0}, {180, 230, 200, 10, 0, 0}, {180, 195, 16, 190, 0, 0}, {180, 250, 16, 10, 0, 0}, {180, 120, 20, 5, 0, 0}, {256, 300, 30, 5, 45, 0},
+                // Too tall, it lies down, and is turned where that is not enough.
+                {180, 30, 40, 200, 45, 1}, {256, 30, 40, 270, 45, 1}, {180, 20, 50, 200, 45, 1}, {180, 170, 150, 200, 0, 0},
+                // A flat part is not stood on its edge.
+                {180, 200, 60, 10, 0, 0}};
         for (float[] each : cases) {
             MeshModel bar = boxes(new float[]{each[1], each[2], each[3]});
-            PlateRoom room = PlateRoom.of(bar, printer(each[0]), null, printers);
-            require(room.turn == each[4] && (room.way == PlateRoom.Way.TURN) == each[4] > 0, java.util.Arrays.toString(each) + ": " + room.turn + " " + room.words);
-            if (room.turn == 0f) continue;
-            PreparationValidator.Report turned = PreparationValidator.validate(bar.transformed("bar", 1f, room.turn, 0f, 0f), printer(each[0]), null, printers);
+            PlateRoom room = PlateRoom.of(bar, printer(each[0]), null, printers, 7);
+            PlateRoom.Pose pose = room.poses.get(0);
+            require((pose == null ? 0f : pose.turn) == each[4] && (pose != null && pose.lying()) == each[5] > 0 && (room.way == PlateRoom.Way.TURN) == (pose != null), java.util.Arrays.toString(each) + ": " + room.words);
+            if (pose == null) continue;
+            PreparationValidator.Report turned = PreparationValidator.validate(bar.transformed("bar", 1f, pose.turn, pose.tiltX, pose.tiltY), printer(each[0]), null, printers, 7);
             require(turned.errors.isEmpty(), turned.message());
         }
         // Not into the corner that a P1S keeps free: there another direction is taken, or none.
         Slicer.Config p1s = p1s();
-        for (float length : new float[]{270f, 300f, 330f}) {
-            MeshModel bar = boxes(new float[]{length, 12f, 5f});
-            PlateRoom room = PlateRoom.of(bar, p1s, "P1S", printers);
-            if (room.turn > 0f) require(refusal(bar.transformed("bar", 1f, room.turn, 0f, 0f), p1s).isEmpty(), length + " by " + room.turn);
+        for (float[] each : new float[][]{{270, 12, 45}, {300, 30, 45}, {320, 20, 135}, {324, 14, 135}, {335, 20, 135}}) {
+            MeshModel bar = boxes(new float[]{each[0], each[1], 5f});
+            PlateRoom room = PlateRoom.of(bar, p1s, "P1S", printers, 7);
+            require(room.way == PlateRoom.Way.TURN && room.poses.get(0).turn == each[2], each[0] + ": " + room.words);
+            require(refusal(bar.transformed("bar", 1f, each[2], 0f, 0f), p1s).isEmpty(), each[0] + " by " + each[2]);
         }
         // Where the parts go on more plates anyway, the corner is no second complaint.
         float[][] places = new float[30][];
         for (int part = 0; part < 30; part++) places[part] = new float[]{0, 80, part * 75, part * 75 + 70, 0, 10};
-        PreparationValidator.Report report = PreparationValidator.validate(parts(places), p1s, printers.get(2), printers);
+        PreparationValidator.Report report = PreparationValidator.validate(parts(places), p1s, printers.get(2), printers, 7);
         require(report.way == PlateRoom.Way.SPREAD && report.errors.size() == 1, report.message());
+    }
+
+    /** Rails, arms and the sides of a frame come in pairs: each part that is too large is tried by itself. */
+    static void everyPartThatIsTooLongIsTurned() throws Exception {
+        java.util.List<ProfileCatalog.Profile> printers = printers();
+        float[] left = {0, 300, 0, 20, 0, 10}, right = {0, 300, 30, 50, 0, 10}, foot = {0, 60, 60, 120, 0, 10}, base = {0, 400, 130, 430, 0, 10}, post = {70, 100, 60, 100, 0, 270};
+        for (Slicer.Config config : new Slicer.Config[]{printer(256f), p1s()}) {
+            MeshModel kit = parts(left, right, foot);
+            PlateRoom room = PlateRoom.of(kit, config, "A1", printers, 7);
+            require(room.way == PlateRoom.Way.TURN && room.other == PlateRoom.Way.LEAVE_OUT && room.turnWords().equals("Turn them by 45°")
+                    && room.words.equals("“Part 1” and “Part 2” do not fit the A1. Turned by 45° they fit. Without them the rest fits on this plate."), room.words);
+            MeshModel turned = PartPlacement.place(kit, "kit", 1f, 0f, 0f, 0f, PlateRoom.turned(kit, room.poses, new ArrayList<>()));
+            fitOnTheirPlates(turned, config, 3);
+        }
+        // Only what fits no way at all has to go, and the others are turned with that step.
+        MeshModel kit = parts(left, right, foot, base);
+        PlateRoom some = PlateRoom.of(kit, printer(256f), "A1", printers, 7);
+        require(some.way == PlateRoom.Way.LEAVE_OUT && some.left.toString().equals("[Part 4]") && some.rest.toString().equals("[0, 1, 2]")
+                && some.words.equals("“Part 1”, “Part 2” and “Part 4” do not fit the A1. Turned by 45° “Part 1” and “Part 2” fit. Make “Part 4” smaller, or split it in your CAD program. Without “Part 4” the rest takes 3 plates."), some.words);
+        fitOnTheirPlates(PlateRoom.staying(kit, some.poses, some.rest), printer(256f), 3);
+        // A post among them lies down.
+        kit = parts(left, foot, post);
+        PlateRoom mixed = PlateRoom.of(kit, printer(256f), "A1", printers, 7);
+        require(mixed.way == PlateRoom.Way.TURN && mixed.turnWords().equals("Turn them") && mixed.words.contains("Turned or laid down they fit."), mixed.words);
+        fitOnTheirPlates(PartPlacement.place(kit, "kit", 1f, 0f, 0f, 0f, PlateRoom.turned(kit, mixed.poses, new ArrayList<>())), printer(256f), 3);
+        // Added to a turn that a part has already.
+        float[] before = {30f, 10f, 20f}, after = PartPlacement.then(before, new PlateRoom.Pose(45f, 90f, 0f));
+        MeshModel bar = boxes(new float[]{50f, 20f, 10f}), one = bar.transformed("bar", 1f, before[0], before[1], before[2]).transformed("bar", 1f, 45f, 90f, 0f), both = bar.transformed("bar", 1f, after[0], after[1], after[2]);
+        AppFilesCheck.near(one.maxX - one.minX, both.maxX - both.minX, 0.01f, "width");
+        AppFilesCheck.near(one.maxY - one.minY, both.maxY - both.minY, 0.01f, "depth");
+        AppFilesCheck.near(one.maxZ - one.minZ, both.maxZ - both.minZ, 0.01f, "height");
+        require(PlateRoom.fitsTurned(boxes(new float[]{300f, 20f, 10f}), printer(256f)) && PlateRoom.fitsTurned(boxes(new float[]{30f, 40f, 270f}), printer(256f))
+                && !PlateRoom.fitsTurned(boxes(new float[]{400f, 300f, 10f}), printer(256f)), "asked before a plate of its own is offered");
+    }
+
+    private static void fitOnTheirPlates(MeshModel kit, Slicer.Config config, int count) throws Exception {
+        java.util.List<java.util.List<Integer>> plates = PlateRoom.plates(kit, config);
+        int parts = 0;
+        for (java.util.List<Integer> plate : plates) {
+            MeshModel laid = PartPlacement.laidOut(PlateParts.only("plate", kit, plate), config.bedX, config.bedY, PreparationValidator.arrangeMargin(config), Slicer.noPrintArea(config));
+            require(PreparationValidator.validate(laid, config, null).errors.isEmpty(), PreparationValidator.validate(laid, config, null).message());
+            parts += laid.parts.length;
+        }
+        require(plates.size() == count && parts == kit.parts.length, plates.toString());
+    }
+
+    /** A project has so many plates and no more: what is left over is counted, and no way is offered that leads nowhere. */
+    static void plateNumbersAreTheOnesThereAre() throws Exception {
+        float[][] places = new float[48][];
+        for (int part = 0; part < 48; part++) places[part] = new float[]{0, 80, part * 75, part * 75 + 70, 0, 10};
+        MeshModel kit = parts(places);
+        Object[][] cases = {{11, PlateRoom.Way.SPREAD, 0, "The others need 11 more plates."}, {7, PlateRoom.Way.SPREAD, 16, "The others need 11 more plates, and this project has room for 7. That leaves 16 parts over."},
+                {1, PlateRoom.Way.SPREAD, 40, "and this project has room for one. That leaves 40 parts over."},
+                {0, PlateRoom.Way.NONE, 44, "and this project has all the 8 it can have. In a project of its own there is room for more of them."}};
+        for (Object[] each : cases) {
+            PlateRoom room = PlateRoom.of(kit, printer(180f), "A1 mini", printers().subList(0, 1), (Integer) each[0]);
+            require(room.way == each[1] && PlateRoom.over(room.plates, (Integer) each[0]) == (Integer) each[2] && room.words.contains("4 of the 48 parts fit on this plate. ") && room.words.endsWith((String) each[3]), room.way + ": " + room.words);
+            require(PreparationValidator.validate(kit, printer(180f), null, printers().subList(0, 1), (Integer) each[0]).way == each[1], "the check before slicing");
+        }
+        places = java.util.Arrays.copyOf(places, 49);
+        places[48] = new float[]{100, 500, 0, 300, 0, 10};
+        PlateRoom base = PlateRoom.of(parts(places), printer(180f), "A1 mini", printers().subList(0, 1), 7);
+        require(base.way == PlateRoom.Way.LEAVE_OUT && base.words.endsWith("Without it the rest takes 12 plates, and this project has room for 7."), base.words);
     }
 
     static void copiesStayOutOfThatCorner() throws Exception {

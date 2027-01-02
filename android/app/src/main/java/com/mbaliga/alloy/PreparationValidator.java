@@ -26,11 +26,14 @@ public final class PreparationValidator {
     }
 
     public static Report validate(MeshModel mesh, Slicer.Config config, ProfileCatalog.Profile profile) {
-        return validate(mesh, config, profile, java.util.Collections.emptyList());
+        return validate(mesh, config, profile, java.util.Collections.emptyList(), PlateStore.MAX_PLATES - 1);
     }
 
-    /** @param printers those somebody could choose instead, for a model that is too large for this one */
-    static Report validate(MeshModel mesh, Slicer.Config config, ProfileCatalog.Profile profile, List<ProfileCatalog.Profile> printers) {
+    /**
+     * @param printers those somebody could choose instead, for a model that is too large for this one
+     * @param free how many plates the project can have beside those it has
+     */
+    static Report validate(MeshModel mesh, Slicer.Config config, ProfileCatalog.Profile profile, List<ProfileCatalog.Profile> printers, int free) {
         ArrayList<String> errors = new ArrayList<>();
         ArrayList<String> warnings = new ArrayList<>(), notes = new ArrayList<>();
         PlateRoom room = null;
@@ -57,7 +60,7 @@ public final class PreparationValidator {
             float height = mesh.maxZ - mesh.minZ;
             if (width <= 0f || depth <= 0f || height <= 0f) errors.add("The model must have width, depth and height");
             if (width > config.bedX || depth > config.bedY || height > config.bedZ || mesh.parts.length > 1 && reachesTheCorner(mesh, config)) {
-                room = PlateRoom.of(mesh, config, profile == null ? null : MaterialWords.printer(profile.name), printers);
+                room = PlateRoom.of(mesh, config, profile == null ? null : MaterialWords.printer(profile.name), printers, free);
                 if (room.words != null) errors.add(room.words);
             }
         }
@@ -77,7 +80,7 @@ public final class PreparationValidator {
             if (message != null && message.startsWith(Slicer.KEPT_FREE) && room != null) {
                 // Where it goes past the plate anyway, the way out of that is the way out of this.
                 if (room.words != null) message = null;
-                else if (room.way == PlateRoom.Way.SPREAD) message = message.replace(Slicer.ARRANGE, ". " + PlateRoom.spreadWords(room.plates));
+                else if (room.plates != null && room.plates.size() > 1) message = message.replace(Slicer.ARRANGE, ". " + PlateRoom.spreadWords(room.plates, free));
             }
             if (message != null && !errors.contains(message)) errors.add(message);
         }

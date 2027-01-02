@@ -30,7 +30,7 @@ final class BatchReview {
             note(printers, recipe.printer(), number);
             note(words, PlateRecipes.words(recipe, false), number);
             try {
-                PreparationValidator.Report report = PreparationValidator.validate(loader.load(plate), recipe.config, recipe.profile, printerChoices);
+                PreparationValidator.Report report = PreparationValidator.validate(loader.load(plate), recipe.config, recipe.profile, printerChoices, PlateStore.MAX_PLATES - plates.size());
                 for (String message : report.errors) note(errors, message, number);
                 for (String message : report.warnings) note(warnings, message, number);
                 for (String message : report.notes) note(notes, message, number);

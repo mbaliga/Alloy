@@ -168,7 +168,7 @@ public final class ScreensCheck {
                 ArrayList<MeshModel> bodies = new ArrayList<>();
                 ArrayList<Integer> left = new ArrayList<>();
                 for (int index = 0; index < 9; index++) { bodies.add(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "Mounting plate for the lamp, number " + index + ".stl", 50, 50, 10)); if (index > 1) left.add(index); }
-                call("sayNoRoom", new Class<?>[]{java.util.List.class, java.util.List.class, boolean.class, java.util.function.Consumer.class}, bodies, left, true, null);
+                call("sayNoRoom", new Class<?>[]{java.util.List.class, java.util.List.class, String.class, java.util.function.Consumer.class}, bodies, left, " It fits only turned, on a plate of its own.", null);
             } catch (java.io.IOException error) { throw new AssertionError(error); }
         });
         questions.put("more plates are needed", () -> call("offerNewPlates", new Class<?>[]{java.util.List.class}, java.util.Arrays.asList(java.util.Arrays.asList(0, 1, 2, 3, 4, 5, 6), java.util.Arrays.asList(7, 8), java.util.Arrays.asList(9))));
@@ -177,12 +177,28 @@ public final class ScreensCheck {
             for (int plate = 0; plate < 9; plate++) many.add(java.util.Arrays.asList(plate));
             call("offerNewPlates", new Class<?>[]{java.util.List.class}, many);
         });
+        questions.put("parts that no plate is left for", () -> {
+            try {
+                ArrayList<MeshModel> bodies = new ArrayList<>();
+                for (int index = 0; index < 9; index++) bodies.add(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "Mounting plate for the lamp, number " + index + ".stl", 50, 50, 10));
+                set("partsOver", MeshModel.combine("kit", bodies));
+                call("sayPartsOver", new Class<?>[0]);
+            } catch (Exception error) { throw new AssertionError(error); }
+        });
+        questions.put("two long parts and one that fits no way", () -> {
+            try {
+                ArrayList<MeshModel> bodies = new ArrayList<>();
+                for (String side : new String[]{"left", "right", "back"}) bodies.add(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "Mounting plate for the lamp, " + side + " side.stl", 195, side.equals("back") ? 150 : 16, 10));
+                bodies.add(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "Foot of the lamp.stl", 50, 50, 10));
+                call("sayTooLarge", new Class<?>[]{PlateRoom.class}, PlateRoom.of(MeshModel.combine("kit", bodies), new Slicer.Config(), "A1 mini", new ArrayList<>(), 7));
+            } catch (Exception error) { throw new AssertionError(error); }
+        });
         for (float length : new float[]{195f, 200f}) questions.put("a part of " + length + " mm in a kit", () -> {
             try {
                 ArrayList<MeshModel> bodies = new ArrayList<>();
                 bodies.add(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "Foot of the lamp, right side.stl", 50, 50, 10));
                 bodies.add(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "Mounting plate for the lamp, long side.stl", length, length == 195f ? 16 : 150, 10));
-                call("sayTooLarge", new Class<?>[]{PlateRoom.class}, PlateRoom.of(MeshModel.combine("kit", bodies), new Slicer.Config(), "A1 mini", ProfileCatalog.loadInitial(activity.getAssets())));
+                call("sayTooLarge", new Class<?>[]{PlateRoom.class}, PlateRoom.of(MeshModel.combine("kit", bodies), new Slicer.Config(), "A1 mini", ProfileCatalog.loadInitial(activity.getAssets()), 7));
             } catch (Exception error) { throw new AssertionError(error); }
         });
         questions.put("a plate that a step leaves", () -> call("sayStillThere", new Class<?>[]{java.util.List.class}, java.util.Arrays.asList(1, 2, 6)));

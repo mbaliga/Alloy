@@ -228,6 +228,18 @@ public final class BatchSliceRequestStore {
         return fingerprint(new ArrayList<>(Collections.singletonList(plate)), config);
     }
 
+    /** Fingerprint of a recipe with its profile, whichever plate has it. */
+    static String fingerprint(PlateRecipes.Recipe recipe) throws IOException {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            updateConfig(digest, recipe.config);
+            updateText(digest, recipe.profile == null ? "" : recipe.profile.id);
+            return hex(digest.digest());
+        } catch (NoSuchAlgorithmException error) {
+            throw new IOException("SHA-256 is unavailable", error);
+        }
+    }
+
     /** Fingerprint of the plates as they are, each with its recipe. */
     static String fingerprint(ArrayList<PlateStore.Plate> plates, PlateRecipes recipes) throws IOException {
         if (plates == null || recipes == null) throw new IOException("Batch fingerprint inputs are invalid");

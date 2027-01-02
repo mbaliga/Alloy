@@ -293,6 +293,9 @@ public final class SaidCheck {
         for (BatchSliceJobController.PlateResult result : ((BatchSliceJobController.BatchResult) UseCheck.get("lastBatch")).plates)
             if (result.plate.index == 1) UseCheck.same(true, result.artifact.sourceFile.delete(), "one file is gone");
         PlateJobsCheck.again();
+        // Also when it is the one of the open plate, which is read first.
+        UseCheck.same(1, UseCheck.get("activePlateIndex"), "the plate without its file is open");
+        UseCheck.same(true, UseCheck.get("lastBatch") != null, "what the other one has is back");
         UseCheck.same("1-", slices(2), "the other plate is as it was");
     }
 

@@ -29,7 +29,10 @@ public final class PlatesCheck {
             partsThatStandPastThePlateAreArranged(new File(all, "past"));
             aKitGoesOnAsManyPlatesAsItTakes(new File(all, "kit"));
             undoTakesTheNewPlatesAlong(new File(all, "undo"));
+            stepsKnowTheirPlates(new File(all, "steps"));
+            aKitLargerThanAProjectFillsIt(new File(all, "project"));
             whatIsTooLargeIsTurnedOrLeftOut(new File(all, "large"));
+            longPartsComeInPairs(new File(all, "pairs"));
             allPlatesAreReviewedLikeOne(new File(all, "review"));
             aRecipeFromAFileCanBeChanged(new File(all, "imported"));
             presetsOneAfterTheOther(new File(all, "presets"));
@@ -407,9 +410,24 @@ public final class PlatesCheck {
         plates.setActiveIndex(0);
         UseCheck.call("startSlice");
         KeepCheck.arrive();
-        UseCheck.press("Put the rest on new plates");
+        KeepCheck.said("a full project", "The others need another plate, and this project has all the 8 it can have. In a project of its own there is room for more of them.");
+        UseCheck.same(null, UseCheck.button("Put the rest on new plates"), "a button that could not work");
+        KeepCheck.close();
+        step("autoArrangeParts");
+        KeepCheck.said("nor there", "this project has all the 8 it can have");
+        UseCheck.same(null, UseCheck.button("Put the rest on new plates"), "nor there");
+        KeepCheck.close();
+        // A part that fits no way can go all the same.
+        files.add(0, Uri.fromFile(new File(place, "base.stl")));
+        java.nio.file.Files.write(new File(place, "base.stl").toPath(), ModelWorkbench.toStoredStl(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "part", 300, 200, 8)));
+        UseCheck.call("loadUris", files, null, false);
         KeepCheck.arrive();
-        KeepCheck.said("a full project", "A project holds up to 8 plates, and this one has 8. Delete a plate, or remove some parts.");
+        KeepCheck.close();
+        UseCheck.call("startSlice");
+        KeepCheck.arrive();
+        KeepCheck.said("a full project and a large part", "Without it the rest takes 2 plates, and this project has all the 8 it can have.");
+        UseCheck.press("Leave it out");
+        KeepCheck.arrive();
         UseCheck.same(12, model().parts.length, "they stay as they are");
         KeepCheck.close();
     }
@@ -520,10 +538,10 @@ public final class PlatesCheck {
         set("55", "3", false);
         open(0);
         step("undoModel");
-        KeepCheck.said("a plate with its own recipe", "Plate 3 is still there");
-        UseCheck.press("Delete plate 3");
+        KeepCheck.said("a plate with its own recipe", "Plates 2, 3 are still there", "You changed them since");
+        UseCheck.press("Delete plates 2, 3");
         UseCheck.settle();
-        UseCheck.same("1: 10  2: 4", counts(), "deleted");
+        UseCheck.same("1: 10", counts(), "deleted");
         UseCheck.call("showPlates");
         UseCheck.press("Bring back plate 3");
         KeepCheck.arrive();
@@ -545,7 +563,7 @@ public final class PlatesCheck {
         for (int more = 0; more < 5; more++) newPlate("more" + more + ".stl", 15);
         open(0);
         step("redoModel");
-        KeepCheck.said("a full project", "This step needs 2 more plates. A project holds up to 8 plates, and this one has 7.");
+        KeepCheck.said("a full project", "This step needs 2 more plates. A project holds up to 8 plates, and this one has 7. Delete a plate first.");
         UseCheck.same(10, model().parts.length, "nothing has changed");
         KeepCheck.close();
     }
@@ -592,8 +610,155 @@ public final class PlatesCheck {
         // Another printer says what goes there, by the same rule.
         UseCheck.call("showBundledProfilePicker");
         UseCheck.press("A1");
-        KeepCheck.said("on the larger printer", "Side by side the parts take", "7 of the 9 parts fit on this plate.");
+        KeepCheck.arrive();
+        KeepCheck.said("on the larger printer", "There is no room for all of them", "7 of the 9 parts fit on this plate.");
+        UseCheck.same(true, UseCheck.button("Put the rest on new plates") != null, "with the way on beside it");
         KeepCheck.close();
+    }
+
+    /** What was changed is asked by the recipe a plate was made with, and a plate that stayed or was deleted still belongs to its step. */
+    private static void stepsKnowTheirPlates(File place) throws Exception {
+        UseCheck.start(place);
+        float[][] sizes = new float[10][];
+        for (int part = 0; part < 10; part++) sizes[part] = new float[]{80, 70, 8};
+        opened(place, sizes);
+        spread();
+        // Only the recipe of the first plate is another one now. So it is after a restart, and in a saved project.
+        set("30", "3", false);
+        KeepCheck.again();
+        UseCheck.settle();
+        File project = new File(place, "steps.alloy.zip");
+        UseCheck.call("writeProjectArchive", Uri.fromFile(project));
+        KeepCheck.arrive();
+        UseCheck.call("readProjectArchive", Uri.fromFile(project));
+        KeepCheck.arrive();
+        if (UseCheck.button("Open") != null) UseCheck.press("Open");
+        KeepCheck.arrive();
+        KeepCheck.close();
+        step("undoModel");
+        UseCheck.same(false, KeepCheck.shown().contains("still there"), "nobody touched the others");
+        UseCheck.same("1: 10", counts(), "so they go");
+        step("redoModel");
+        KeepCheck.close();
+        UseCheck.same("1: 4  2: 4  3: 2", counts(), "and come back");
+        // A plate that lost a part stays when it is wanted, and each step back asks again.
+        open(1);
+        UseCheck.call("removePart", 0);
+        KeepCheck.arrive();
+        KeepCheck.close();
+        open(0);
+        for (int round = 0; round < 2; round++) {
+            step("undoModel");
+            KeepCheck.said("round " + round, "Plate 2 is still there");
+            UseCheck.press("Keep it");
+            UseCheck.same("1: 10  2: 3", counts(), "it stays");
+            step("redoModel");
+            UseCheck.same("1: 4  2: 3  3: 2", counts(), "no part is there twice");
+        }
+        // Deleted, it comes back with the step, as the step made it.
+        step("undoModel");
+        UseCheck.press("Delete plate 2");
+        UseCheck.settle();
+        UseCheck.same("1: 10", counts(), "deleted");
+        step("redoModel");
+        UseCheck.same("1: 4  2: 4  3: 2", counts(), "no part is missing");
+        KeepCheck.close();
+    }
+
+    private static void aKitLargerThanAProjectFillsIt(File place) throws Exception {
+        UseCheck.start(place);
+        float[][] sizes = new float[38][];
+        for (int part = 0; part < 38; part++) sizes[part] = new float[]{80, 70, 8};
+        opened(place, sizes);
+        UseCheck.call("startSlice");
+        KeepCheck.arrive();
+        KeepCheck.said("a large kit", "4 of the 38 parts fit on this plate. The others need 9 more plates, and this project has room for 7. That leaves 6 parts over.");
+        UseCheck.press("Fill 7 more plates");
+        KeepCheck.arrive();
+        UseCheck.settle();
+        String four = "1: 4  2: 4  3: 4  4: 4  5: 4  6: 4  7: 4  8: 4";
+        KeepCheck.said("what is left", "6 parts are left over", "“p32.stl”, “p33.stl”, “p34.stl”, “p35.stl”, “p36.stl” and “p37.stl”", "Save them as one file, and open that in a new project.");
+        // Not saved after all: the way to do it stays.
+        UseCheck.press("Save them");
+        UseCheck.call("onActivityResult", UseCheck.get("REQUEST_PARTS_EXPORT"), Activity.RESULT_CANCELED, null);
+        KeepCheck.said("after Cancel", "6 parts are left over");
+        UseCheck.press("Save them");
+        File left = new File(place, "left.stl");
+        UseCheck.call("onActivityResult", UseCheck.get("REQUEST_PARTS_EXPORT"), Activity.RESULT_OK, new android.content.Intent("saved", Uri.fromFile(left)));
+        PlateJobsCheck.until(() -> "The parts are saved".equals(android.widget.Toast.last), "saved");
+        KeepCheck.close();
+        UseCheck.same(four, counts(), "every plate is full");
+        step("undoModel");
+        KeepCheck.close();
+        UseCheck.same("1: 38", counts(), "Undo brings all of them back");
+        UseCheck.same("Undone: Spread over plates  ·  6 parts left over", android.widget.Toast.last, "and the step says what it left");
+        UseCheck.call("resetProject");
+        if (UseCheck.button("New project") != null) UseCheck.press("New project");
+        KeepCheck.arrive();
+        UseCheck.call("loadUris", new ArrayList<>(Arrays.asList(Uri.fromFile(left))), null, false);
+        KeepCheck.arrive();
+        KeepCheck.close();
+        UseCheck.same(6, model().parts.length, "the rest in a project of its own");
+        UseCheck.same("p32.stl", model().parts[0].name, "with their names");
+        spread();
+        UseCheck.same("1: 4  2: 2", counts(), "on its plates");
+        KeepCheck.close();
+    }
+
+    private static void longPartsComeInPairs(File place) throws Exception {
+        UseCheck.start(place);
+        opened(place, new float[]{195, 16, 10}, new float[]{195, 16, 10}, new float[]{20, 20, 10});
+        UseCheck.call("startSlice");
+        KeepCheck.arrive();
+        KeepCheck.said("two rails", "“p0.stl” and “p1.stl” do not fit the A1 mini. Turned by 45° they fit. As they are they fit the A1 and the P1S. Without them the rest fits on this plate.");
+        UseCheck.press("Turn them by 45°");
+        KeepCheck.arrive();
+        KeepCheck.said("and then", "2 of the 3 parts fit on this plate. The other one needs another plate.");
+        UseCheck.press("Put the rest on new plates");
+        KeepCheck.arrive();
+        UseCheck.settle();
+        UseCheck.same("1: 2  2: 1", counts(), "each has room");
+        for (int plate = 0; plate < 2; plate++) { open(plate); ready(); }
+        open(0);
+        step("undoModel");
+        step("undoModel");
+        UseCheck.same("195.0", FieldValues.size(model().partBounds(0).maxX - model().partBounds(0).minX), "as it was");
+        // One of them fits no way: it goes, and the other is turned.
+        opened(place, new float[]{195, 16, 10}, new float[]{300, 200, 10}, new float[]{20, 20, 10});
+        step("autoArrangeParts");
+        KeepCheck.said("one that fits no way", "Turned by 45° “p0.stl” fits. Make “p1.stl” smaller, or split it in your CAD program. Without “p1.stl” the rest fits on this plate.");
+        UseCheck.press("Leave it out");
+        KeepCheck.arrive();
+        UseCheck.settle();
+        UseCheck.same("1: 2", counts(), "the others");
+        ready();
+        // A post lies down. Beside something else it is offered a plate of its own.
+        UseCheck.call("resetProject");
+        if (UseCheck.button("New project") != null) UseCheck.press("New project");
+        KeepCheck.arrive();
+        opened(place, new float[]{20, 20, 10});
+        File post = new File(place, "post.stl");
+        java.nio.file.Files.write(post.toPath(), ModelWorkbench.toStoredStl(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "post", 30, 40, 200)));
+        UseCheck.call("addUris", new ArrayList<>(Arrays.asList(Uri.fromFile(post))), null);
+        KeepCheck.arrive();
+        KeepCheck.said("added to a plate", "“post.stl” was not added. It fits only turned, on a plate of its own.");
+        UseCheck.press("Cancel");
+        // It keeps nothing else from being added.
+        UseCheck.call("addUris", new ArrayList<>(Arrays.asList(Uri.fromFile(post), Uri.fromFile(new File(place, "p0.stl")))), null);
+        KeepCheck.arrive();
+        KeepCheck.said("with another file", "There is no room for all of them", "“post.stl” was not added.");
+        UseCheck.same(2, model().parts.length, "the other one is there");
+        UseCheck.press("Put it on a new plate");
+        KeepCheck.arrive();
+        KeepCheck.close();
+        UseCheck.call("startSlice");
+        KeepCheck.arrive();
+        KeepCheck.said("a post", "Laid down and turned by 45° it fits. As it is it fits the A1 and the P1S.");
+        UseCheck.press("Lay it down");
+        KeepCheck.arrive();
+        UseCheck.same("Prepare  ·  laid down", KeepCheck.status(), "what was done");
+        UseCheck.same("30.0", FieldValues.size(model().maxZ - model().minZ), "on its wide side");
+        ready();
     }
 
     private static void ready() throws Exception {
