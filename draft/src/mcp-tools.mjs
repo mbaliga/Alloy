@@ -4,7 +4,8 @@
 import { readFileSync, writeFileSync, existsSync, realpathSync, mkdirSync, lstatSync } from 'node:fs';
 import { resolve, relative, dirname, isAbsolute, sep } from 'node:path';
 import { newDoc, toFile, fromFile } from './doc.js';
-import { OPS_REFERENCE, applyPlan, summary } from './ai.js';
+import { OPS_REFERENCE, applyPlan, fitPlan, summary } from './ai.js';
+import { wordsIn } from './words.js';
 import { readFile as readAnyFile, placeAt, inputsBox, withDimensions, MAX_FILE } from './files.js';
 import { clipReady } from './clip.js';
 import { toSVG } from './svg.js';
@@ -53,7 +54,7 @@ export function createDraftTools({ root = process.cwd() } = {}) {
       doc = res.doc; const b = inputsBox(nodes); return { group: res.steps[0].op.id, log: res.log, box: b, notes: [...r.notes, ...(r.sizeless ? ['the file gives no size, so it was read at 96 units to the inch'] : []), ...(r.moved ? ['the file lay far from its origin, so it was brought to the middle'] : [])] };
     },
     read_drawing: ({ page }) => JSON.parse(summary(doc, pageOf(page).id, [], { limit: 2e6 })),
-    apply_ops: ({ ops, page, why }) => { const pg = pageOf(page), res = applyPlan(doc, ops, { page: pg.id, actor: { kind: 'model', name: 'MCP client', request: String(why || 'apply_ops from an MCP client').slice(0, 4000) } }); doc = res.doc; return { log: res.log, made: res.steps.map((s) => s.op.id).filter(Boolean) }; },
+    apply_ops: ({ ops, page, why }) => { const pg = pageOf(page), actor = { kind: 'model', name: 'MCP client', request: String(why || 'apply_ops from an MCP client').slice(0, 4000) }, res = fitPlan(doc, applyPlan(doc, ops, { page: pg.id, actor }), wordsIn, actor); doc = res.doc; return { log: res.log, made: res.steps.map((s) => s.op.id).filter(Boolean) }; },
     save_drawing: ({ path }) => { const abs = inRoot(path, true); writeFileSync(abs, toFile(doc)); return { saved: shown(abs) }; },
     export: ({ format, path, page, dimensions = true }) => {
       const pg = pageOf(page), nodes = dimensions ? withDimensions({ nodes: pg.nodes }, pg, doc.units).nodes : pg.nodes; if (!['svg', 'dxf', 'pdf', 'forge'].includes(format)) throw new Error('format is svg, dxf, pdf or forge');

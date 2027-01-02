@@ -17,6 +17,7 @@ export function exampleDrawing(doc) {
     from(`${P}:nw`, `${P}:ne`, 'x', 12, { expr: 'width' }), from(`${P}:nw`, `${P}:sw`, 'y', -12), { op: 'add_constraint', page, type: 'radius', refs: [id('Hole 1')], diameter: true, dim: { off: 45 } },
     // the right-hand holes keep their distance from the right edge, so they follow when the width changes
     from(`${id('Hole 2')}:c`, `${P}:ne`, 'x', 4), from(`${id('Hole 3')}:c`, `${P}:se`, 'x', -6),
+    from(`${P}:sw`, `${id('Slot')}:sw`, 'x', -6, { expr: 'width / 2 - 20' }), // and the slot, 40 wide, stays in the middle
   ]).doc;
   return d;
 }

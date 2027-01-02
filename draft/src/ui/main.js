@@ -12,7 +12,7 @@ import { costOf, pageChanged } from '../sharing.js';
 import { isUnit, UNITS, UNIT_NAMES, parseLength, parseNumber, readAs, formatLength } from '../units.js';
 import { toScreen, toWorld, pan, zoomAt, zoomTo, fit, visible, rulerTicks, gridLines, showPixelGrid, snapTo, guideAt, zoomPercent, Z_100 } from '../view.js';
 import { find, walk, indexOf, boxOf, boxesOf, isEmpty, hitTest, marquee, scopeList, frameAt, settleInto } from '../scene.js';
-import { smartSnap, measure, resizeTo, snapPoint, HANDLES, handlePoint, shift, alignMoves, distributeMoves } from '../geom.js';
+import { smartSnap, measure, resizeTo, snapPoint, HANDLES, handlePoint, shift, alignMoves, distributeMoves, clearOf, roundly } from '../geom.js';
 import { PRESETS, PRESET } from '../presets.js';
 import { DEFAULT_STYLE, DEFAULT_FILL, PT, LINE_HEIGHT, cssFont, segments, smoothStroke, textBox, KINDS, LINES, lineKind, snapPointsOf } from '../shapes.js';
 import { makeActions, keyOf, keyWords, whyNot } from './actions.js';
@@ -34,15 +34,16 @@ import { saveFile } from '../../../packages/pwa/src/save-file.js';
 import { toSVG } from '../svg.js';
 import { toDXF } from '../dxf.js';
 import { toPDFPages } from '../pdf.js';
+import { createInk } from '../ink.js';
 import { readAny, readFile, placeAt, inputsBox, kindOfBytes, exportSet, withDimensions, fileName, partName, pngSize, MAX_FILE } from '../files.js';
 import { fitWords } from '../words.js';
 import { readText } from '../decode.js';
-import { pageGeometry, geometryOf, kindOfRef, nodeOfRef, isRound, dimLayout, raysOf, freedomOf, constraintWords, DIM_TYPES } from '../constraints.js';
+import { pageGeometry, geometryIn, geometryOf, refsOf, offsetAt, kindOfRef, nodeOfRef, isRound, dimLayout, raysOf, freedomOf, constraintWords, DIM_TYPES } from '../constraints.js';
 import { dimensionText } from '../dims.js';
 import { nearestOn, runsOf } from '../edit.js';
 import { edgesOf } from '../curves.js';
 import { PROVIDERS, callModel, noModel, explainModelError, testModel } from '../../../packages/core/src/models.js';
-import { askModel, applyPlan } from '../ai.js';
+import { askModel, applyPlan, fitPlan } from '../ai.js';
 import { toForgeSketch } from '../forge-sketch.js';
 
 const $ = (q) => document.querySelector(q);
@@ -240,7 +241,7 @@ function drawNow() {
     if (nodes.length > 1) { cx.strokeStyle = colours.acc; cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(b.x1 - b.x0), Math.round(b.y1 - b.y0)); }
     if (S.edit) drawEditPoints();
     else if (!locked && !(S.drag && S.drag.kind === 'move' && S.drag.moved)) for (const hd of liveHandles(b)) { const [x, y] = handlePoint(b, hd); cx.fillStyle = colours.ground; cx.strokeStyle = colours.acc; cx.lineWidth = 1.5; cx.fillRect(x - 4, y - 4, 8, 8); cx.strokeRect(x - 4, y - 4, 8, 8); }
-    const wb = selBox(), t = `${fmt(wb.x1 - wb.x0, false)} × ${fmt(wb.y1 - wb.y0)}`; cx.font = '10.5px ' + colours.mono; const tw = cx.measureText(t).width + 12, lx = (b.x0 + b.x1) / 2 - tw / 2, ly = b.y1 + 10;
+    const wb = selBox(), t = nodes.length === 1 && circleOf(nodes[0]) ? `⌀${fmt(wb.x1 - wb.x0)}` : `${fmt(wb.x1 - wb.x0, false)} × ${fmt(wb.y1 - wb.y0)}`; cx.font = '10.5px ' + colours.mono; const tw = cx.measureText(t).width + 12, lx = (b.x0 + b.x1) / 2 - tw / 2, ly = b.y1 + 10;
     cx.fillStyle = colours.acc; roundRect(lx, ly, tw, 18, 6); cx.fill(); cx.fillStyle = colours.ground; cx.fillText(t, lx + 6, ly + 13); S.sizeLabel = { x0: lx, y0: ly, x1: lx + tw, y1: ly + 18 };
   } else S.sizeLabel = null;
   // smart guides, equal gaps and measurements
@@ -453,7 +454,7 @@ function ctx() {
   const ids = () => [...S.sel], one = (r) => { if (r) { S.sel = new Set([r.steps[0].op.id]); paintChrome(); draw(); } };
   return {
     sel: ids(), nodes: selNodes(), locked: canvasLocked, touch: coarse(), several: S.several, list: () => scopeList(page(), S.scope), pages: () => S.doc.pages.length,
-    setTool, openBox, duplicate: () => { const r = change([{ op: 'duplicate_nodes', page: S.page, ids: ids(), dx: S.doc.grid.size, dy: S.doc.grid.size }]); if (r) S.sel = new Set(r.steps[0].op.ids.map((id) => r.steps[0].op.map[id])); paintChrome(); draw(); },
+    setTool, openBox, duplicate: () => { const sheet = topIds().some(isSheet), d = sheet ? { dx: besideSheets(selBox()), dy: 0 } : { dx: copyStep(), dy: copyStep() }, r = change([{ op: 'duplicate_nodes', page: S.page, ids: ids(), ...d }]); if (r) S.sel = new Set(r.steps[0].op.ids.map((id) => r.steps[0].op.map[id])); paintChrome(); if (r && sheet) bringToView([...S.sel]); draw(); },
     copy: () => copyNow(true), cut: () => cutNow(true), paste: () => pasteClip(), canPaste: () => !!S.clip || !!store.get('clip', null),
     group: () => one(change([{ op: 'group_nodes', page: S.page, ids: ids() }])),
     ungroup: () => { const n = selNodes()[0], kids = (n.children || []).map((k) => k.id); if (change([{ op: 'ungroup', page: S.page, id: n.id }])) { S.sel = new Set(kids); paintChrome(); draw(); } },
@@ -477,8 +478,14 @@ function ctx() {
     toggleLayers: () => { S.layers = !S.layers; store.set('layers', S.layers); if (S.layers) onlyCard('#layers'); paintChrome(); },
     con: (t) => conOps(t), constrain, toggleAsk: () => toggleAsk(), toggleParams: () => toggleParams(), addPage, renamePage, deletePage,
     showKeys, newDrawing, openFile: () => $('#fpick').click(), saveHere, saveCopy, exportSheet: () => toggleFiles(true, true),
+    print: () => { finishAll(); toggleFiles(true, true); note('Save a PDF and print that at 100%: it is true size.', { act: ['Save a PDF', () => exportNow('pdf')], stay: true }); },
   };
 }
+/** How far a copy lands from what was copied: a step of the grid, or as many as it takes to be seen at this zoom. */
+const copyStep = () => { const g = S.doc.grid.size, k = 10 / (g * S.cam.z); return k > 1 ? g * roundly(k, true) : g; };
+/** A frame on the page itself: a copy of one goes beside the others, as two drawings cannot be read through each other. */
+const isSheet = (id) => { const f = at(id); return !!f && f.node.type === 'frame' && !f.parent; };
+function besideSheets(b) { const g = S.doc.grid.size, gap = Math.max(1, Math.ceil((b.x1 - b.x0) / 10 / g)) * g; return clearOf(b, page().nodes.filter((n) => n.type === 'frame' && !n.hidden).map(boxAt), gap); }
 /** When nothing is left because the large shape lies over the small ones: a way to put it under them and subtract all the same. */
 function fromLargest(e) {
   const big = largest(selNodes()), f = at(big.id), low = Math.min(...[...S.sel].map((id) => at(id).index)); if (f.index === low || !/to the back first/.test(e.message)) return null;
@@ -499,10 +506,10 @@ function toggleOne(id) { if (S.sel.has(id)) S.sel.delete(id); else S.sel.add(id)
 function joinRuns() {
   const open = selNodes().filter((n) => n.type === 'path' && !n.closed), { runs, alone } = runsOf(open.map((n) => n.anchors)), r = change((runs.length ? runs : [open.map((_, i) => i)]).map((run) => ({ op: 'join_paths', page: S.page, ids: run.map((i) => open[i].id) })), { quiet: runs.length > 1 }); if (!r) return;
   S.sel = new Set(r.steps.map((q) => q.op.id)); paintChrome(); draw(); const left = alone.length ? ` ${alone.length === 1 ? '1 line meets' : `${alone.length} lines meet`} no other, so ${alone.length === 1 ? 'it stays' : 'they stay'} as ${alone.length === 1 ? 'it is' : 'they are'}.` : '';
-  if (runs.length > 1 || left) note(`${runs.length === 1 ? `${r.log[0]}.` : `${runs.reduce((n, q) => n + q.length, 0)} lines joined into ${runs.length} outlines.`}${left}`, { undo: true });
+  if (runs.length > 1 || left) note(`${runs.length === 1 ? `${r.log[0]}.` : `${runs.reduce((n, q) => n + q.length, 0)} lines joined into ${runs.length} outlines.`}${left}${r.said.map((w) => ` ${w}.`).join('')}`, { undo: true });
 }
 /** Rectangles and ellipses as paths, whose points can be moved. */
-function toPath(ids = selNodes().filter((n) => n.type === 'rect' || n.type === 'ellipse').map((n) => n.id)) { const r = change([{ op: 'to_path', page: S.page, ids }], { quiet: true }); if (!r) return; if (ids.length === 1) startEdit(ids[0]); else note(r.log[0] + '.', true); }
+function toPath(ids = selNodes().filter((n) => n.type === 'rect' || n.type === 'ellipse').map((n) => n.id)) { const r = change([{ op: 'to_path', page: S.page, ids }], { quiet: true }); if (!r) return; if (ids.length === 1) startEdit(ids[0]); if (ids.length > 1 || r.said.length) note([r.log[0], ...r.said].join('. ') + '.', true); }
 let rowIs = ''; // the choices the row has now: with the same ones it stays as it is, and so does the keyboard's place in it
 function paintRow() {
   const row = $('#selrow'), c = ctx(), acts = S.sel.size && !(S.drag && ['move', 'resize'].includes(S.drag.kind)) ? ACTIONS.filter((a) => a.row && a.when(c) && (!a.inRow || a.inRow(c))) : [], had = row.contains(document.activeElement) ? document.activeElement.dataset.action : null;
@@ -602,16 +609,18 @@ function copyNow(own = false, e = null, cut = false) {
 }
 function cutNow(own = false, e = null) {
   const gone = [...S.sel]; if (gone.some(canvasLocked)) { if (e) e.preventDefault(); note('A locked layer cannot be cut. Unlock it first.', { bad: true }); return; }
-  if (!copyNow(own, e, true) || !change([{ op: 'remove_nodes', page: S.page, ids: gone }], { quiet: true })) return; S.sel.clear(); note('Cut. Paste puts it back, here or on another page.', true); paintChrome(); draw();
+  const r = copyNow(own, e, true) && change([{ op: 'remove_nodes', page: S.page, ids: gone }], { quiet: true }); if (!r) return; S.sel.clear(); note(['Cut', ...r.said, 'Paste puts it back, here or on another page'].join('. ') + '.', true); paintChrome(); draw();
 }
 const ownClip = (text, svg) => { if (S.clip && S.clip.text === text) return S.clip; const c = readClip(text); if (c) S.clip = { ...c, svg, text, put: { [c.doc + c.page]: 0 } }; return c ? S.clip : null; };
 /** The layers of the last copy, which may have been made in another window of Draft. With `svg`, only if that is what was copied. */
 function lastClip(svg = null) { if (svg !== null && S.clip && S.clip.svg === svg) return S.clip; const k = store.get('clip', null); return k && (svg === null || k.svg === svg) ? ownClip(k.text, k.svg) : svg === null ? S.clip : null; }
+/** Whether the person has gone into a frame that takes layers in. */
+const scopedFrame = () => { const f = S.scope && at(S.scope); return !!f && f.node.type === 'frame' && !f.locked; };
 function pasteClip(c = lastClip()) {
-  if (!c) return; const where = S.doc.id + S.page, times = c.put[where] === undefined ? 0 : c.put[where] + 1, d = pasteShift({ ...c, doc: S.doc.id, page: S.page }, { doc: S.doc.id, page: S.page, view: visible(S.cam, S.view), step: S.doc.grid.size, times }), b = boxesOf(c.nodes), mid = [(b.x0 + b.x1) / 2 + d.dx, (b.y0 + b.y1) / 2 + d.dy];
-  const scope = S.scope && at(S.scope), into = scope && scope.node.type === 'frame' && !scope.locked ? S.scope : isEmpty(b) || c.nodes.some((n) => n.type === 'frame') ? undefined : parentAt(mid);
+  if (!c) return; const where = S.doc.id + S.page, times = c.put[where] === undefined ? 0 : c.put[where] + 1, d = pasteShift({ ...c, doc: S.doc.id, page: S.page }, { doc: S.doc.id, page: S.page, view: visible(S.cam, S.view), step: c.nodes.some((n) => n.type === 'frame') ? 0 : copyStep(), times }), b = boxesOf(c.nodes), sheet = !scopedFrame() && c.nodes.some((n) => n.type === 'frame'); if (sheet) d.dx += besideSheets(shift(b, d.dx, d.dy)); const mid = [(b.x0 + b.x1) / 2 + d.dx, (b.y0 + b.y1) / 2 + d.dy];
+  const into = scopedFrame() ? S.scope : isEmpty(b) || c.nodes.some((n) => n.type === 'frame') ? undefined : parentAt(mid);
   const r = change([{ op: 'paste_nodes', page: S.page, parent: into, nodes: c.nodes, constraints: c.constraints, ...d }], { quiet: true }); if (!r) return;
-  c.put[where] = times; if (into !== S.scope) S.scope = null; S.sel = new Set(r.steps[0].op.nodes.map((n) => n.id)); note(r.log[0] + '.', true); paintChrome(); if (c.doc !== S.doc.id || c.page !== S.page) bringToView([...S.sel]); draw(); blip(900);
+  c.put[where] = times; if (into !== S.scope) S.scope = null; S.sel = new Set(r.steps[0].op.nodes.map((n) => n.id)); note(r.log[0] + '.', true); paintChrome(); if (sheet || c.doc !== S.doc.id || c.page !== S.page) bringToView([...S.sel]); draw(); blip(900);
 }
 
 // ───────── tools
@@ -658,7 +667,10 @@ function paintBox(all = false) {
   const ns = selNodes(), n = ns[0], card = $('#boxcard'); if (!n) { card.hidden = true; return; }
   const b = S.sel.size === 1 ? boxOf(n) : selBox(), one = ns.length === 1, locked = ns.some((q) => canvasLocked(q.id)), st = boxStyle(), only = one && st.all[0] === n;
   const set = (id, v) => { const f = $(id); if (!all && document.activeElement === f) return; fill(f, v === undefined ? '' : v); f.placeholder = v === undefined ? 'Mixed' : ''; f.classList.remove('bad'); }, off = (id, is) => { $(id).disabled = is; };
-  for (const [k, v] of [['x', b.x0], ['y', b.y0], ['w', b.x1 - b.x0], ['h', b.y1 - b.y0]]) { set('#bx-' + k, Number.isFinite(v) ? fmt(v, false) : ''); off('#bx-' + k, locked || !Number.isFinite(v)); }
+  const all1 = ns.map(boxOf), each = (a, z) => shared(all1, (q) => (isEmpty(q) ? '' : fmt(q[z] - q[a], false))), round = ns.every(circleOf);
+  for (const [k, v] of [['x', b.x0], ['y', b.y0], ['w', b.x1 - b.x0], ['h', b.y1 - b.y0]]) { const ok = Number.isFinite(v); set('#bx-' + k, !ok ? '' : k === 'w' ? each('x0', 'x1') : k === 'h' ? each('y0', 'y1') : fmt(v, false)); off('#bx-' + k, locked || !ok); }
+  for (const [q, short, long] of [['#bx-wf', round ? 'Diameter' : 'W', round ? 'Diameter' : 'Width'], ['#bx-hf', 'H', 'Height']]) { $(`${q} span`).textContent = short + (one ? '' : ' each'); $(`${q} input`).setAttribute('aria-label', long + (one ? '' : ' of each')); } // several layers each take the size that is typed
+  if (round && document.activeElement === $('#bx-h')) $('#bx-w').focus(); $('#bx-hf').hidden = round; $('#bx-wf').classList.toggle('both', round);
   $('#bx-t').textContent = (one ? n.name : `${ns.length} layers`) + (locked ? ' · locked' : ''); card.setAttribute('aria-label', one ? 'Position and size' : 'Position, size and style of the picked layers');
   const frame = one && n.type === 'frame', pr = $('#bx-preset'); pr.hidden = !frame; pr.disabled = locked;
   if (!pr.options.length) { pr.append(new Option('Custom size', '')); for (const g of PRESETS) { const og = document.createElement('optgroup'); og.label = g.group; for (const p of g.items) og.append(new Option(p.name, p.id)); pr.append(og); } }
@@ -711,18 +723,28 @@ function dimOf(n, k) {
 const dimHelp = (n) => () => { const c = (real().constraints || []).find((q) => q.driving !== false && DIM_TYPES.includes(q.type) && q.refs.some((r) => nodeOfRef(r) === n.id)); return c ? ['Change the dimension', () => openDim(c.id)] : null; };
 /** A hole that is part of a shape takes a size once it is a layer of its own. */
 const holeHelp = (c) => () => { const n = at(nodeOfRef(c.refs.find(isRound) || ''))?.node; return n && n.rings ? ['Take apart', () => takeApart(n.id)] : null; };
-/** A size typed for one layer: through its dimension when it has one. */
-function setSize(n, k, mm, ops) {
-  const c = dimOf(n, k); if (!c) return change(ops, { quiet: true, help: dimHelp(n) });
-  if (c.expr) { note(`This size follows ${c.expr}, so it is changed there.`, { bad: true, act: ['Change the dimension', () => openDim(c.id)] }); return null; }
-  return change([{ op: 'set_constraint', page: S.page, id: c.id, value: c.type === 'radius' && !c.diameter ? mm / 2 : mm }], { quiet: true, help: dimHelp(n) });
+/** A size typed for layers, as one change: through its dimension for each that has one, or else by its own step. list: [{ n, op }]. */
+function setSize(list, k, mm) {
+  const held = list.map(({ n }) => dimOf(n, k)), c = held.find((q) => q && q.expr);
+  if (c) { note(`${list.length === 1 ? 'This size' : `The size of ${at(nodeOfRef(c.refs[0])).node.name}`} follows ${c.expr}, so it is changed there.`, { bad: true, act: ['Change the dimension', () => openDim(c.id)] }); return null; }
+  return change(list.map(({ op }, i) => (held[i] ? { op: 'set_constraint', page: S.page, id: held[i].id, value: held[i].type === 'radius' && !held[i].diameter ? mm / 2 : mm } : op)), { quiet: true, help: dimHelp(list[0].n) });
+}
+/** The step that gives a layer a typed width or height ('w', 'h'). A circle stays one, and it and an oval keep their middle; so does each of `many` layers, whose words grow with their box. */
+function sizeStep(n, k, mm, many) {
+  const b = boxOf(n), was = { w: b.x1 - b.x0, h: b.y1 - b.y0 }, f = mm / was[k], to = circleOf(n) ? { w: mm, h: mm } : many && n.type === 'text' ? { w: was.w * f, h: was.h * f } : { ...was, [k]: mm }, mid = many || n.type === 'ellipse' ? 0.5 : 0;
+  return { op: 'set_box', page: S.page, id: n.id, x: b.x0 + (was.w - to.w) * mid, y: b.y0 + (was.h - to.h) * mid, ...to };
+}
+/** Sizing a group or an outline one way makes ovals of the round holes in it, which is hard to see on the page and wrong in the file: it is said. A circle by itself is an oval because its handle was pulled. */
+function sizing(ns, run) {
+  const ids = ns.map((n) => n.id), lone = ns.length === 1 && circleOf(ns[0]), rounds = () => ids.map(at).filter(Boolean).flatMap((f) => [...walk([f.node])]).reduce((sum, { node }) => sum + Object.keys(geometryOf(node).circles).length, 0), was = lone ? 0 : rounds(), r = run(); if (!r || lone) return r;
+  const lost = was - rounds(); if (lost > 0) note([...r.said, `${lost === 1 ? '1 circle is an oval' : `${lost} circles are ovals`} now, as width and height did not change alike`].join('. ') + '.', true); else if (lost < 0) hideNote(); return r;
 }
 /** Set a line's length and angle (degrees, counterclockwise from the right, as on a drawing), keeping its start. */
 function lineField() {
   const n = selNodes()[0]; if (!n || !isLine(n)) return; const now = lineNow(n), L = lengthIn('#bx-len', now.len), turned = touched($('#bx-ang')), A = turned ? parseNumber($('#bx-ang').value) : now.deg;
   if (L.error || !(L.mm > 0)) return refuse('#bx-len', L.error || 'A length has to be above zero.'); if (!Number.isFinite(A)) return refuse('#bx-ang', 'Type the angle in degrees, such as 30 or -45.');
   const [a, z] = n.anchors, t = (A * Math.PI) / 180, k = L.mm / now.len, end = turned ? { x: a.x + L.mm * Math.cos(t), y: a.y - L.mm * Math.sin(t) } : { x: a.x + (z.x - a.x) * k, y: a.y + (z.y - a.y) * k }, ops = [{ op: 'set_path', page: S.page, id: n.id, anchors: [{ x: a.x, y: a.y }, end], closed: false }];
-  const r = keepInView([n.id], () => (turned ? change(ops, { quiet: true, help: dimHelp(n) }) : setSize(n, 'len', L.mm, ops))); paintBox(true); return !!r;
+  const r = keepInView([n.id], () => (turned ? change(ops, { quiet: true, help: dimHelp(n) }) : setSize([{ n, op: ops[0] }], 'len', L.mm))); paintBox(true); return !!r;
 }
 /** Make an offset copy at the distance typed (out if positive, in if negative); the distance is remembered for next time. */
 function runOffset() {
@@ -756,7 +778,7 @@ function styleField(which) {
   if (which === 'line') return LINES[v('#bx-dash')] || v('#bx-dash') === 'solid' ? part({ stroke: { line: v('#bx-dash') } }) : undefined;
   if (which === 'radius') { const r = parseLength(v('#bx-rad'), unit()); return !r.error && r.mm >= 0 ? restyle([{ op: 'set_style', radius: r.mm }]) : refuse('#bx-rad', r.error || 'Corners cannot be negative.'); }
   const texts = ns.filter((n) => n.type === 'text'); if (!texts.length) return; const sz = which === 'tsize' ? parseLength(v('#bx-tsize'), 'pt') : null; if (sz && (sz.error || !(sz.mm > 0))) return refuse('#bx-tsize', sz.error || 'A text size has to be above zero.');
-  const bold = texts.every((n) => n.weight === 700), set = which === 'tsize' ? { size: sz.mm } : which === 'bold' ? { weight: bold ? 400 : 700 } : { [which]: v('#bx-' + which) };
+  if (sz) S.lastText = texts.at(-1).id; const bold = texts.every((n) => n.weight === 700), set = which === 'tsize' ? { size: sz.mm } : which === 'bold' ? { weight: bold ? 400 : 700 } : { [which]: v('#bx-' + which) };
   return restyle(texts.map((n) => { const t = { ...n, ...set }, b = textBox(n.text, t.size, measureMm(t)); return { op: 'set_text', id: n.id, ids: undefined, ...set, w: b.w, h: b.h }; }));
 }
 /** Do what changes the size or the place of layers, and bring them back into sight if that took them out of it or made them larger than the view. */
@@ -766,12 +788,12 @@ function keepInView(ids, run) {
   if (now && !(beyond && strip(now)) && ((was && ((!was.dx && !was.dy) || !moveInto(now, freeNow(), 0))) || !meetBox(now, freeNow()))) bringToView(ids); return r;
 }
 function boxField(k) {
-  const ns = selNodes(), n = ns[0], q = '#bx-' + k; if (!n || !touched($(q))) return; const r = parseLength($(q).value, unit()), b = ns.length === 1 ? boxOf(n) : selBox();
-  if (r.error || ((k === 'w' || k === 'h') && !(r.mm > 0))) return refuse(q, r.error || 'A size has to be above zero.');
-  if ((k === 'w' || k === 'h') && b[k === 'w' ? 'x1' : 'y1'] - b[k === 'w' ? 'x0' : 'y0'] < 1e-9) return refuse(q, k === 'h' ? `This is level, so it has no height to change.${ns.length === 1 && isLine(n) ? ' Use Angle to tilt it.' : ''}` : `This is upright, so it has no width to change.${ns.length === 1 && isLine(n) ? ' Use Angle to tilt it.' : ''}`);
-  const v = { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 }; if (ns.length === 1 && n.type === 'ellipse') { if (k === 'w') v.x += (v.w - r.mm) / 2; if (k === 'h') v.y += (v.h - r.mm) / 2; } // a circle is placed by its centre
-  v[k] = r.mm; const sized = k === 'w' || k === 'h', moved = sized ? { dx: 0, dy: 0 } : { dx: v.x - b.x0, dy: v.y - b.y0 }, to = { x0: v.x, y0: v.y, x1: v.x + v.w, y1: v.y + v.h }, ids = topIds();
-  const ops = moved.dx || moved.dy ? [{ op: 'move_nodes', page: S.page, ids, ...moved }, ...settle(ids, moved)] : boxOps(b, to), res = keepInView(ids, () => (ns.length === 1 && sized ? setSize(n, k, r.mm, ops) : change(ops, { quiet: true, help: dimHelp(n) })));
+  const ns = selNodes(), n = ns[0], q = '#bx-' + k; if (!n || !touched($(q))) return; const r = parseLength($(q).value, unit()), sized = k === 'w' || k === 'h';
+  if (r.error || (sized && !(r.mm > 0))) return refuse(q, r.error || 'A size has to be above zero.');
+  const can = sized ? ns.filter((m) => { const b = boxOf(m); return b[k === 'w' ? 'x1' : 'y1'] - b[k === 'w' ? 'x0' : 'y0'] > 1e-9; }) : ns; // a level line among others has no height to take
+  if (!can.length) return refuse(q, k === 'h' ? `This is level, so it has no height to change.${ns.length === 1 && isLine(n) ? ' Use Angle to tilt it.' : ''}` : `This is upright, so it has no width to change.${ns.length === 1 && isLine(n) ? ' Use Angle to tilt it.' : ''}`);
+  const ids = topIds(), b = selBox(), moved = { dx: k === 'x' ? r.mm - b.x0 : 0, dy: k === 'y' ? r.mm - b.y0 : 0 };
+  const res = keepInView(ids, () => (sized ? sizing(ns, () => setSize(can.map((m) => ({ n: m, op: sizeStep(m, k, r.mm, ns.length > 1) })), k, r.mm)) : change([{ op: 'move_nodes', page: S.page, ids, ...moved }, ...settle(ids, moved)], { quiet: true, help: dimHelp(n) })));
   paintBox(true); if (res) blip(880); return !!res;
 }
 function gridFields() {
@@ -782,13 +804,14 @@ function gridFields() {
   for (const [q, r] of [['#bx-ggutter', g], ['#bx-gmargin', m]]) if (r.error) return refuse(q, r.error); if (!(count > 0)) return refuse('#bx-gcount', 'Type how many there are, such as 12.');
   return set([{ kind, count, gutter: g.mm, margin: m.mm }]);
 }
+const ends = new Map(); // how what is typed in a field is taken, as Enter does
 /**
  * A field that is done when it is left or Enter is pressed, and only when what is in it has changed. Esc puts back what was there. When a comma
- * could have meant thousands, how it was read is said.
+ * could have meant thousands, how it was read is said. `deed`: it makes something new each time, so it is done only when asked for.
  */
-function field(id, done, { leave = closeBoxCard, stay = false, always = false } = {}) {
+function field(id, done, { leave = closeBoxCard, stay = false, always = false, deed = false } = {}) {
   const f = $(id), go = () => { const text = f.value; if ((!always && !touched(f)) || !done()) return; const said = readAs(text, id === '#bx-tsize' ? 'pt' : unit()); if (said) note(said, { stay: true, undo: true }); }, pickOne = f.tagName === 'SELECT' || f.getAttribute('type') === 'color';
-  if (!always) f.addEventListener('change', pickOne ? done : go);
+  if (!always) f.addEventListener('change', pickOne ? done : go); if (!pickOne && !deed) ends.set(f, () => { if (touched(f)) go(); });
   f.addEventListener('keydown', (e) => { if (e.key === 'Enter' && f.tagName !== 'SELECT') { e.preventDefault(); if (always || stay) { go(); f.select?.(); } else f.blur(); } if (e.key === 'Escape') { if (!pickOne) f.value = f.dataset.was ?? f.value; leave(); } });
 }
 
@@ -956,7 +979,7 @@ function angleSnap(a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], r = Math.hy
 /** With a tool for one thing picked, Enter puts that thing in the middle of the view, the size it last was: the arrows and the size card do the rest. */
 function placeByKey() {
   if (!['frame', 'rect', 'ellipse', 'line', 'text'].includes(S.tool) || S.drag || S.pen || S.textAt) return false; const f = freeNow(), c = cv.getBoundingClientRect(), mid = toWorld(S.cam, [(f.left + f.right) / 2 - c.left, (f.top + f.bottom) / 2 - c.top]), ls = lastSize();
-  const z = S.tool === 'frame' ? ls : S.tool === 'line' ? { w: 40, h: 0 } : S.tool === 'text' ? { w: 0, h: 0 } : S.sizes[S.tool] || { w: 40, h: 40 }, [x, y] = [snapPos(mid[0] - z.w / 2), snapPos(mid[1] - z.h / 2)];
+  const z = S.tool === 'frame' ? ls : S.tool === 'line' ? { w: tapSize('line').w, h: 0 } : S.tool === 'text' ? { w: 0, h: 0 } : tapSize(S.tool), [x, y] = [snapPos(mid[0] - z.w / 2), snapPos(mid[1] - z.h / 2)];
   if (S.tool === 'text') openText(null, [x, y]); else if (S.tool === 'line') addPath([{ x, y }, { x: x + z.w, y }], false, [x, y]); else if (S.tool === 'frame') addFrame({ x0: x, y0: y, x1: x + z.w, y1: y + z.h }, ls.id); else addShape(S.tool, null, [x, y]);
   return true;
 }
@@ -967,14 +990,16 @@ function addFrame(b, preset) {
 /** The style a new shape of this kind starts with: the last one the person gave that kind, on this device, or the default. */
 const styleFor = (kind) => ({ ...DEFAULT_STYLE[kind], ...(S.styles[kind] || {}) });
 function learnStyle(n) { // remember how this person styles each kind of shape, so the next one starts that way
-  if (!KINDS.includes(n.type)) return; const keep = { fill: n.fill, stroke: n.stroke }; if (n.type === 'text') Object.assign(keep, { size: n.size, font: n.font, weight: n.weight, align: n.align }); if (n.type === 'rect' && n.radius) keep.radius = n.radius;
+  if (!KINDS.includes(n.type)) return; const keep = { fill: n.fill, stroke: n.stroke }; if (n.type === 'text') Object.assign(keep, { font: n.font, weight: n.weight, align: n.align }); if (n.type === 'rect' && n.radius) keep.radius = n.radius;
   S.styles = { ...S.styles, [n.type]: keep }; store.set('styles', S.styles);
 }
 const parentAt = (pt) => { const f = frameAt(page(), pt); return f && !canvasLocked(f.id) && !at(f.id).hidden ? f.id : undefined; };
 function made(r) { if (!r) return; const op = r.steps[0].op; S.sel = new Set([op.id]); blip(900); note(r.log[0] + '.', true); toolDone(); paintChrome(); }
 /** A rectangle or an ellipse from a dragged box, or, for a tap, the size this person last used for that shape (40 mm to start). */
+/** The size a tap places: the last one drawn with this tool, or 40 mm, unless that would be a speck or larger than the view at this zoom. */
+const tapSize = (kind) => { const s = S.sizes[kind] || { w: 40, h: 40 }, px = Math.max(s.w, s.h) * S.cam.z; if (px >= 16 && px <= Math.max(S.view.w, S.view.h)) return s; const q = roundly(100 / S.cam.z); return { w: q, h: q }; };
 function addShape(kind, box, at) {
-  const sz = S.sizes[kind] || { w: 40, h: 40 }, b = box || { x0: at[0], y0: at[1], x1: at[0] + sz.w, y1: at[1] + sz.h }, st = styleFor(kind);
+  const sz = tapSize(kind), b = box || { x0: at[0], y0: at[1], x1: at[0] + sz.w, y1: at[1] + sz.h }, st = styleFor(kind);
   if (box) { S.sizes = { ...S.sizes, [kind]: { w: b.x1 - b.x0, h: b.y1 - b.y0 } }; store.set('sizes', S.sizes); }
   made(change([{ op: 'add_shape', page: S.page, kind, x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0, fill: st.fill, stroke: st.stroke, radius: kind === 'rect' ? st.radius : undefined, parent: parentAt([b.x0, b.y0]) }], { quiet: true }));
 }
@@ -1029,9 +1054,17 @@ function startEdit(id) {
   if (n.type === 'text') { openText(id); return; }
   if (n.type === 'path') { S.edit = id; S.anchor = null; S.sides = []; S.sel = new Set([id]); note('Tap a side to size it or hold it level.', { up: true, more: `Drag a point or a handle to move it. Tap two sides to make them square or alike.${coarse() ? '' : ' Delete removes the picked point; Esc finishes.'}` }); paintChrome(); draw(); }
 }
+/**
+ * How large new words are: as large as the last ones of this drawing (the ones typed or sized last, or else the topmost), when those can be read
+ * at this zoom, or else about 14 px on the screen, to a round number of points. What another drawing has does not count: it may be a room.
+ */
+function textSize() {
+  const texts = (p) => [...walk(p.nodes)].map(({ node }) => node).filter((n) => n.type === 'text'), last = at(S.lastText)?.node || texts(real()).at(-1) || S.doc.pages.flatMap(texts).at(-1), px = last && last.type === 'text' ? last.size * S.cam.z : 0;
+  return px >= 5 && px <= 100 ? last.size : roundly(14 / S.cam.z / PT) * PT;
+}
 // Text: typed straight onto the canvas in a box laid over it; it becomes a layer, or changes one, when you finish.
 function openText(id, where) {
-  const ted = $('#ted'), n = id ? find(page(), id).node : { ...styleFor('text'), fill: styleFor('text').fill, size: styleFor('text').size || 12 * PT, font: styleFor('text').font || 'sans', weight: styleFor('text').weight || 400, align: 'left', x: where[0], y: where[1], text: '' };
+  const ted = $('#ted'), n = id ? find(page(), id).node : { ...styleFor('text'), fill: styleFor('text').fill, size: textSize(), font: styleFor('text').font || 'sans', weight: styleFor('text').weight || 400, align: 'left', x: where[0], y: where[1], text: '' };
   S.editingText = id || 'new'; S.textAt = { id, n }; Object.assign(ted.style, { lineHeight: String(LINE_HEIGHT), color: rgba(onCanvas(n.fill.color, id ? n : { ...n, type: 'text', w: 1, h: n.size }), n.fill.opacity), textAlign: n.align });
   ted.value = n.text; ted.hidden = false; placeText(); ted.focus(); ted.select(); draw();
 }
@@ -1043,7 +1076,7 @@ function closeText() {
   if (!v.trim()) { if (id) change([{ op: 'remove_nodes', page: S.page, ids: [id] }]); draw(); return; } // emptied text goes, as in Figma
   const t = textBox(v, n.size, measureMm(n));
   if (id) { if (v !== n.text) change([{ op: 'set_text', page: S.page, id, text: v, w: t.w, h: t.h }], { quiet: true }); draw(); return; }
-  made(change([{ op: 'add_shape', page: S.page, kind: 'text', x: n.x, y: n.y, w: t.w, h: t.h, text: v, size: n.size, font: n.font, weight: n.weight, align: n.align, fill: n.fill, parent: parentAt([n.x, n.y]) }], { quiet: true }));
+  const r = change([{ op: 'add_shape', page: S.page, kind: 'text', x: n.x, y: n.y, w: t.w, h: t.h, text: v, size: n.size, font: n.font, weight: n.weight, align: n.align, fill: n.fill, parent: parentAt([n.x, n.y]) }], { quiet: true }); if (r) S.lastText = r.steps[0].op.id; made(r);
 }
 
 /** The step that takes the selection from box `b` to box `nb`, each layer keeping its place and share of the whole. */
@@ -1066,7 +1099,7 @@ function endPointer(e) {
   else if (d.kind === 'move') {
     if (d.moved && (d.dx || d.dy)) { const into = settle(d.ids, { dx: d.dx, dy: d.dy, pt: d.pt }); if (change([{ op: 'move_nodes', page: S.page, ids: d.ids, dx: d.dx, dy: d.dy }, ...into], { quiet: true })) { blip(into.length ? 980 : 820); if (into.length && S.scope) { S.scope = into[0].parent; paintChrome(); } } }
     else if (!d.moved) { if (S.several) toggleOne(d.node); else tapNode(d.node, d.at, e); }
-  } else if (d.kind === 'resize') { if (d.moved && d.box) { if (change(boxOps(d.start, d.box), { quiet: true, help: dimHelp(selNodes()[0]) })) blip(820); } else if (S.several && !d.moved) { const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e) / 2, labels, box: boxAt, within: true }); if (n) toggleOne(n.id); } else if (!d.moved && S.sel.size === 1) tapNode([...S.sel][0], d.at, e); } // a handle that was not dragged: a tap on the layer
+  } else if (d.kind === 'resize') { if (d.moved && d.box) { const ns = selNodes(); if (sizing(ns, () => change(boxOps(d.start, d.box), { quiet: true, help: dimHelp(ns[0]) }))) blip(820); } else if (S.several && !d.moved) { const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e) / 2, labels, box: boxAt, within: true }); if (n) toggleOne(n.id); } else if (!d.moved && S.sel.size === 1) tapNode([...S.sel][0], d.at, e); } // a handle that was not dragged: a tap on the layer
   else if (d.kind === 'sizelabel') { if (!d.moved) openBox('w'); }
   else if (d.kind === 'dimlabel') { if (d.moved && d.to) change([{ op: 'set_constraint', page: S.page, id: d.id, ...d.to }], { quiet: true }); else { const r = cv.getBoundingClientRect(); openDim(d.id, [d.at[0] + r.left, d.at[1] + r.top]); } }
   else if (d.kind === 'marquee') { if (!d.moved && d.node) { if (S.several) toggleOne(d.node); else tapNode(d.node, d.at, e); } else if (!d.moved && !e.shiftKey && !S.several) { if (!S.sel.size && S.scope) S.scope = null; S.sel.clear(); closeBoxCard(); } paintChrome(); }
@@ -1180,7 +1213,7 @@ for (const k of ['x', 'y', 'w', 'h']) field('#bx-' + k, () => boxField(k), { sta
 $('#bx-preset').addEventListener('change', (e) => { const n = selNodes()[0], p = PRESET[e.target.value]; if (!n || !p) return; if (change([{ op: 'set_box', page: S.page, id: n.id, x: n.x, y: n.y, w: p.w, h: p.h }], { quiet: true })) remember(p.id); });
 for (const id of ['#bx-gkind', '#bx-gcount', '#bx-ggutter', '#bx-gmargin', '#bx-gsize']) field(id, gridFields);
 for (const [id, w] of [['#bx-fill', 'fill'], ['#bx-fillop', 'opacity'], ['#bx-stroke', 'stroke'], ['#bx-sw', 'width'], ['#bx-dash', 'line'], ['#bx-fillhex', 'fillhex'], ['#bx-strokehex', 'strokehex'], ['#bx-rad', 'radius'], ['#bx-tsize', 'tsize'], ['#bx-font', 'font'], ['#bx-align', 'align']]) field(id, () => styleField(w));
-for (const [id, fn] of [['#bx-offby', runOffset], ['#bx-filr', runFillet], ['#bx-turnby', runTurn]]) field(id, () => { const ok = fn(); if (ok) blip(900); return ok; }, { always: true });
+for (const [id, fn] of [['#bx-offby', runOffset], ['#bx-filr', runFillet], ['#bx-turnby', runTurn]]) field(id, () => { const ok = fn(); if (ok) blip(900); return ok; }, { always: true, deed: true });
 for (const id of ['#bx-len', '#bx-ang']) field(id, () => { const ok = lineField(); if (ok) blip(880); return ok; });
 $('#xwhat').addEventListener('change', () => { S.what = $('#xwhat').value; paintExports(); });
 field('#dp-val', () => setDimFromField(), { leave: closeDim, always: true }); $('#dp-val').addEventListener('keydown', (e) => { stepInField(e); e.stopPropagation(); });
@@ -1194,6 +1227,14 @@ for (const id of ['#ai-key', '#ai-model', '#ai-base']) $(id).addEventListener('k
 $('#ted').addEventListener('input', sizeText);
 $('#ted').addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); $('#ted').blur(); } e.stopPropagation(); });
 $('#ted').addEventListener('blur', closeText);
+/**
+ * The keys for files (Ctrl+S, Ctrl+Shift+S, Ctrl+O, Ctrl+P) count while typing too, where the browser would save or print the page itself: first what is
+ * typed is taken, as Enter does, and if it cannot be, the word about that stands and nothing else is done. Those with Alt are left alone, as on many keyboards they type a letter.
+ */
+document.addEventListener('keydown', (e) => {
+  const f = e.target; if (!typing(f) || S.loading || $('#dlg').open || e.altKey || !(e.ctrlKey || e.metaKey)) return; const key = keyOf(e), a = ACTIONS.find((x) => x.group === 'File' && x.key === key); if (!a) return;
+  e.preventDefault(); e.stopPropagation(); if (ends.has(f)) ends.get(f)(); else if (f !== $('#askin')) f.blur(); if (!f.classList.contains('bad')) perform(a);
+}, true);
 let clipWait = 0; // a browser that sends no clipboard event for the keys still copies and pastes, a moment later
 document.addEventListener('keydown', (e) => {
   if ($('#dlg').open) return; keyed = true; if (e.key === 'Alt') { S.measuring = true; draw(); }
@@ -1254,7 +1295,7 @@ const round2 = (v) => Math.round(v * 100) / 100;
 function drawConstraints() {
   dimHits = []; const pg = page(), cons = pg.constraints || [], c = S.cam;
   if (!cons.length && !S.dimPick && !S.dimHover) return;
-  const geo = pageGeometry(pg), hotIds = new Set([...S.sel].flatMap((id) => { const f = at(id); return f ? [...walk([f.node])].map(({ node }) => node.id) : []; }));
+  const geo = pageGeometry(pg, [...refsOf(pg), ...[S.dimPick, S.dimHover].filter(Boolean).map((t) => t.ref)]), hotIds = new Set([...S.sel].flatMap((id) => { const f = at(id); return f ? [...walk([f.node])].map(({ node }) => node.id) : []; }));
   cx.save(); screenOn(); cx.lineWidth = 1; cx.font = '10.5px ' + colours.mono; const count = new Map();
   const pill = (x, y, text, col, id, bold) => { const tw = cx.measureText(text).width + 10, b = { x0: x - tw / 2, y0: y - 9, x1: x + tw / 2, y1: y + 9 }; cx.fillStyle = colours.ground; cx.globalAlpha = 0.88; cx.beginPath(); cx.roundRect ? cx.roundRect(b.x0, b.y0, tw, 18, 6) : cx.rect(b.x0, b.y0, tw, 18); cx.fill(); cx.globalAlpha = 1; if (bold) { cx.strokeStyle = col; cx.stroke(); } cx.fillStyle = col; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(text, x, y + 0.5); cx.textAlign = 'start'; cx.textBaseline = 'alphabetic'; dimHits.push({ id, box: b }); };
   const markAt = (r) => { if (r in geo.points) return geo.points[r]; if (r in geo.lines) { const [a, b] = geo.lines[r].map((q) => geo.points[q]); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; } const ci = geo.circles[r]; const ctr = geo.points[ci.c]; return [ctr[0], ctr[1] - ci.r]; };
@@ -1287,7 +1328,7 @@ function drawDim(geo, k, hot, pill) {
 }
 /** The point, side or circle under the pointer: points first, then sides, then circles; or only the sides of one layer. */
 function pickTarget(w, tol, only = null, kind = null) {
-  const geo = only ? geometryOf(only) : pageGeometry(page()), seen = (r) => { const f = at(nodeOfRef(r)); return !!f && visibleNode(f.node); };
+  const by = (n) => { const b = boxAt(n); return w[0] >= b.x0 - tol && w[0] <= b.x1 + tol && w[1] >= b.y0 - tol && w[1] <= b.y1 + tol; }, geo = only ? geometryOf(only) : geometryIn([...walk(page().nodes)].map(({ node }) => node).filter((n) => n.type !== 'group' && by(n))), seen = (r) => { const f = at(nodeOfRef(r)); return !!f && visibleNode(f.node); };
   let best = null, bd = tol;
   if (!kind) for (const [r, q] of Object.entries(geo.points)) { const d = Math.hypot(q[0] - w[0], q[1] - w[1]); if (d <= bd && seen(r)) { best = { kind: 'point', ref: r }; bd = d; } }
   if (best) return best; bd = tol;
@@ -1298,9 +1339,9 @@ function pickTarget(w, tol, only = null, kind = null) {
 }
 /** The Dimension tool: tap one thing, then another (or empty space to finish with one). */
 function dimTap(w, tol, e) {
-  const geo = pageGeometry(page()), t = pickTarget(w, tol), A = S.dimPick;
+  const t = pickTarget(w, tol), A = S.dimPick, geo = pageGeometry(page(), [A, t].filter(Boolean).map((q) => q.ref));
   if (!A) { const whole = t ? null : holeAt(w, tol); if (whole) tellHole(whole.id); else if (!t) note('Tap a point, a side or a circle to measure it. Then tap a second one, or empty space to finish.'); else S.dimPick = { ...t, at: w }; draw(); return; }
-  const B = t && t.ref !== A.ref ? t : null, P = (r) => geo.points[r], off = 24 / S.cam.z;
+  const B = t && t.ref !== A.ref ? t : null, P = (r) => geo.points[r];
   const axisOf = (p, q) => (e.shiftKey ? (Math.abs(q[0] - p[0]) >= Math.abs(q[1] - p[1]) ? 'x' : 'y') : Math.abs(q[1] - p[1]) < 1e-7 ? 'x' : Math.abs(q[0] - p[0]) < 1e-7 ? 'y' : undefined);
   const pp = (r1, r2) => { const ax = axisOf(P(r1), P(r2)); return { type: 'distance', refs: [r1, r2], ...(ax ? { axis: ax } : {}) }; };
   const centre = (r) => geo.circles[r].c;
@@ -1314,7 +1355,7 @@ function dimTap(w, tol, e) {
   else if (A.kind === 'circle' && B.kind === 'circle') op = pp(centre(A.ref), centre(B.ref));
   else if (A.kind === 'circle' || B.kind === 'circle') { const [a, b] = [A, B].map((t) => (t.kind === 'circle' ? centre(t.ref) : t.ref)); op = A.kind === 'line' || B.kind === 'line' ? { type: 'distance', refs: [a, b] } : pp(a, b); }
   S.dimPick = null; if (!op) return draw();
-  const r = change([{ op: 'add_constraint', page: S.page, ...op, dim: { off: op.type === 'radius' ? -45 : op.type === 'angle' ? off * 1.5 : off } }], { quiet: true });
+  const off = op.type === 'angle' ? 36 / S.cam.z : t ? offsetAt(geo, op, 24 / S.cam.z) : offsetAt(geo, op, 12 / S.cam.z, w), r = change([{ op: 'add_constraint', page: S.page, ...op, dim: { off } }], { quiet: true }); // where the second tap was, if that was on nothing
   if (r) { blip(900); toolDone(); const cr = cv.getBoundingClientRect(), sp = toScreen(S.cam, w); openDim(r.steps[0].op.id, [sp[0] + cr.left, sp[1] + cr.top]); } else draw();
 }
 /** The side of the corner an angle's label is dragged to, as the rays it lies between; nothing while it stays on its side, or when a formula sets the angle. */
@@ -1324,8 +1365,8 @@ function sideOf(geo, k, v, w) {
 }
 /** Where a dimension's label is dragged to, as its offset; for an angle { off, rays? }. */
 function dimOffsetAt(d, w) {
-  const pg = page(), k = (pg.constraints || []).find((c) => c.id === d.id); if (!k) return null; const geo = pageGeometry(pg), lay = dimLayout(geo, k); if (!lay) return null;
-  if (lay.kind === 'radius') { const ctr = geo.points[geo.circles[k.refs[0]].c]; return (Math.atan2(w[1] - ctr[1], w[0] - ctr[0]) * 180) / Math.PI; }
+  const pg = page(), k = (pg.constraints || []).find((c) => c.id === d.id); if (!k) return null; const geo = pageGeometry(pg, k.refs), lay = dimLayout(geo, k); if (!lay) return null;
+  if (lay.kind === 'radius') return offsetAt(geo, k, 0, w);
   if (lay.kind === 'angle') return { off: Math.max(1, Math.hypot(w[0] - lay.v[0], w[1] - lay.v[1])), ...sideOf(geo, k, lay.v, w) };
   const dir = [lay.b2[0] - lay.a2[0], lay.b2[1] - lay.a2[1]], n = Math.hypot(...dir) || 1, nrm = [dir[1] / n, -dir[0] / n];
   return d.off0 + (w[0] - d.w0[0]) * nrm[0] + (w[1] - d.w0[1]) * nrm[1];
@@ -1374,12 +1415,12 @@ function conOps(type) {
   if (type === 'clear') { const ids = new Set(ns.flatMap((n) => [...walk([n])].map(({ node }) => node.id))), ks = (page().constraints || []).filter((k) => k.refs.some((r) => ids.has(nodeOfRef(r)))).map((k) => k.id); return ks.length ? [{ op: 'remove_constraints', page: P, ids: ks }] : null; }
   if (type === 'dims') {
     if (L.length === 1) { const n = ns[0];
-      if (L[0]) { const g = geometryOf(n), [i, j] = g.lines[L[0]], [a, b] = [g.points[i], g.points[j]], ax = Math.abs(b[1] - a[1]) < 1e-7 ? 'x' : Math.abs(b[0] - a[0]) < 1e-7 ? 'y' : undefined; return [add({ type: 'distance', refs: [i, j], ...(ax ? { axis: ax } : {}), dim: { off } })]; }
+      if (L[0]) { const g = geometryOf(n), [i, j] = g.lines[L[0]], [a, b] = [g.points[i], g.points[j]], ax = Math.abs(b[1] - a[1]) < 1e-7 ? 'x' : Math.abs(b[0] - a[0]) < 1e-7 ? 'y' : undefined, o = { type: 'distance', refs: [i, j], ...(ax ? { axis: ax } : {}) }; return [add({ ...o, dim: { off: offsetAt(geometryIn([n]), o, off) } })]; }
       if (n.type === 'rect') return [add({ type: 'distance', refs: [`${n.id}:nw`, `${n.id}:ne`], axis: 'x', dim: { off } }), add({ type: 'distance', refs: [`${n.id}:nw`, `${n.id}:sw`], axis: 'y', dim: { off: -off } })];
       if (C[0]) return [add({ type: 'radius', refs: [C[0]], diameter: true, dim: { off: -45 } })];
     }
     if (two && L.every(Boolean)) { const g0 = geometryOf(ns[0]), g1 = geometryOf(ns.at(-1)), [a, b] = g0.lines[L[0]].map((q) => g0.points[q]), [p, q] = g1.lines[L[1]].map((x) => g1.points[x]), cr = (b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0]);
-      return [add(Math.abs(cr) < 1e-9 ? { type: 'distance', refs: [L[0], g1.lines[L[1]][0]], dim: { off } } : { type: 'angle', refs: L, dim: { off: off * 1.5 } })]; }
+      const o = { type: 'distance', refs: [L[0], g1.lines[L[1]][0]] }; return [add(Math.abs(cr) < 1e-9 ? { ...o, dim: { off: offsetAt(geometryIn([ns[0], ns.at(-1)]), o, off) } } : { type: 'angle', refs: L, dim: { off: off * 1.5 } })]; }
     return null;
   }
   return null;
@@ -1430,13 +1471,13 @@ async function askNow() {
   const ctrl = new AbortController(), on = S.page; let late = false; const limit = setTimeout(() => { late = true; ctrl.abort(); }, ASK_LIMIT * 1000); asking = ctrl; paintAsk(); $('#askst').textContent = 'Working on it…'; // `on`: the page that was asked about, wherever the person is when the answer comes
   const actor = { kind: 'model', name: cfg.provider, request: text };
   try {
-    const out = await askModel({ cfg, prompt: text, doc: S.doc, page: on, sel: [...S.sel], history: aiHistory, call: callModel, signal: ctrl.signal, apply: (ops) => { if (!S.doc.pages.some((p) => p.id === on)) throw Object.assign(new Error('page gone'), { plain: 'The page you asked about is not in this drawing any more.', over: true }); return applyPlan(S.doc, ops, { page: on, actor }); } });
+    const out = await askModel({ cfg, prompt: text, doc: S.doc, page: on, sel: [...S.sel], history: aiHistory, call: callModel, signal: ctrl.signal, apply: (ops) => { if (!S.doc.pages.some((p) => p.id === on)) throw Object.assign(new Error('page gone'), { plain: 'The page you asked about is not in this drawing any more.', over: true }); return fitPlan(S.doc, applyPlan(S.doc, ops, { page: on, actor }), measureMm, actor); } });
     if (out.result) {
       H.record(S.doc, `Asked: ${text.slice(0, 60)}`, { size: costOf(S.doc, out.result.doc) }); S.doc = out.result.doc; if (S.page !== on) goPage(on); tidy(); work.changed();
       const made = out.result.steps.map((st) => st.op.id).filter((id) => id && at(id)); if (made.length) { S.sel = new Set(made); bringToView(made); }
     }
     if (aiOf === S.doc.id) aiHistory = [...aiHistory, { role: 'user', content: text }, { role: 'assistant', content: out.text }].slice(-8);
-    note(out.plan.explanation || (out.result ? 'Done.' : 'Nothing was changed.'), !!out.result); $('#askin').value = ''; blip(900);
+    note([out.plan.explanation || (out.result ? 'Done.' : 'Nothing was changed.'), ...(out.result ? out.result.said.map((w) => `${w}.`) : [])].join(' '), !!out.result); $('#askin').value = ''; blip(900);
   } catch (e) { if (late) fault(`Nothing was changed. ${explainModelError(cfg, e, true, ASK_LIMIT)}`); else if (ctrl.signal.aborted) note('Stopped. Nothing was changed.'); else fault(`Nothing was changed. ${(e && e.plain) || explainModelError(cfg, e)}`); }
   finally { clearTimeout(limit); asking = null; $('#askst').textContent = ''; paintAsk(); paintChrome(); draw(); }
 }
@@ -1595,7 +1636,7 @@ async function exportNow(kind) {
     if (kind === 'svg') await save(new Blob([toSVG(set.nodes, { box: set.box, title: S.doc.name })], { type: 'image/svg+xml' }), name('svg'), cut, part);
     else if (kind === 'forge') { const out = toForgeSketch(set.nodes, { box: set.box, name: S.doc.name }), notes = out.notes.map((n) => `Left out or changed: ${n}`); delete out.notes; await save(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }), name('alloy-sketch'), [...notes, 'Open it in Forge to add the sketches to your project'], part); }
     else if (kind === 'dxf') { const dxf = toDXF(set.nodes, { name: S.doc.name, notes: words }); await save(new Blob([dxf], { type: 'application/dxf' }), name('dxf'), words, `, in millimetres${part}`); }
-    else if (kind === 'pdf') { const { bytes, notes } = toPDFPages(sheets, { title: S.doc.name }); await save(new Blob([bytes], { type: 'application/pdf' }), name('pdf'), [...cut, ...notes], part); }
+    else if (kind === 'pdf') { const { bytes, notes } = toPDFPages(sheets, { title: S.doc.name, ink: createInk(document) }); await save(new Blob([bytes], { type: 'application/pdf' }), name('pdf'), [...cut, ...notes], part); }
     else if (kind === 'png') { const r = await pngOf(set, Number($('#xdpi').value) || 300); await save(r.blob, name('png'), r.dpi < Number($('#xdpi').value) ? [...cut, `It is ${r.dpi} dpi: larger would be more than a browser can draw`] : cut, part); }
     else if (kind === 'copy') { const svg = toSVG(set.nodes, { box: set.box, title: S.doc.name }); try { await navigator.clipboard.writeText(svg); note([`SVG copied${part}. Paste it into Figma, Illustrator or a web page`, ...cut].join('. ') + '.', { stay: cut.length > 0 }); blip(880); } catch (_) { note('This browser did not allow copying here.'); } }
   } catch (e) { fault(e); }

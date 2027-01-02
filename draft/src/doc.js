@@ -5,7 +5,7 @@
 // paths and text, with a fill and a stroke). Later Draft items add to it; the file stays one JSON file with one guide per line, so a change to a guide is one line in git.
 import { defineOps, applyOps, newId, stringify, readFile, OpError } from '../../packages/doc/src/index.js';
 import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
-import { TYPES as CON_TYPES, DIM_TYPES, pageGeometry, geometryOf, kindOfRef, refsProblem, measure, signOf, solvePage, constraintWords, nodeOfRef, isRound, followRefs, afterTurn, raysOf, aimRays, settledBy } from './constraints.js';
+import { TYPES as CON_TYPES, DIM_TYPES, pageGeometry, refsOf, geometryOf, kindOfRef, refsProblem, measure, signOf, solvePage, constraintWords, nodeOfRef, isRound, followRefs, afterTurn, raysOf, aimRays, settledBy } from './constraints.js';
 import { isUnit, formatLength, UNIT_NAMES, UNITS, parseLength, parseNumber, asMeant } from './units.js';
 import { inUnits, markLengths } from './exprs.js';
 import { find, walk, indexOf, isLocked, boxOf, boxesOf, isEmpty, inside, overlaps } from './scene.js';
@@ -166,7 +166,7 @@ const roundWords = (p, refs) => { const n = find(p, nodeOfRef(refs.find(isRound)
 const newPoints = (p, n, set) => { const was = geometryOf(n), k = n.anchors.length; set(); if (n.anchors.length !== k) followRefs(p, was, [n]); };
 
 /** After sides of a layer may have come to run the other way: on which side of them the constraints on it lie now. */
-function resign(p, id) { const geo = pageGeometry(p); for (const c of p.constraints) if (c.refs.some((r) => nodeOfRef(r) === id) && c.refs.every((r) => kindOfRef(geo, r))) { if (c.type === 'angle') { aimRays(geo, c); c.value = measure(geo, c); } delete c.sign; const sign = signOf(p, c); if (sign !== undefined) c.sign = sign; } }
+function resign(p, id) { const geo = pageGeometry(p, refsOf(p)); for (const c of p.constraints) if (c.refs.some((r) => nodeOfRef(r) === id) && c.refs.every((r) => kindOfRef(geo, r))) { if (c.type === 'angle') { aimRays(geo, c); c.value = measure(geo, c); } delete c.sign; const sign = signOf(p, c); if (sign !== undefined) c.sign = sign; } }
 
 const newNodeId = (ctx, type) => ctx.newId(type === 'group' ? 'gr' : type === 'frame' ? 'f' : 's');
 const middleOf = (p, ids, about) => { if (Array.isArray(about)) return [finite(about[0], 'A centre'), finite(about[1], 'A centre')]; const b = boxesOf(ids.map((id) => find(p, id).node)); if (isEmpty(b)) throw new Error('There is nothing in that group to turn.'); return [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]; };
@@ -216,7 +216,7 @@ export const OPS = defineOps({
   add_constraint: {
     clean(op, doc, ctx) {
       const p = pageOf(doc, op.page), type = op.type; if (!CON_TYPES.includes(type)) throw new Error(`"${type}" is not a constraint Draft knows.`);
-      const refs = Array.isArray(op.refs) ? op.refs.map(String) : []; const geo = pageGeometry(p), why = refsProblem(type, refs, geo); if (why) throw new Error(why);
+      const refs = Array.isArray(op.refs) ? op.refs.map(String) : []; const geo = pageGeometry(p, refs), why = refsProblem(type, refs, geo); if (why) throw new Error(why);
       if (new Set(refs).size !== refs.length) throw new Error('A constraint needs two different things.');
       const c = { op: 'add_constraint', page: op.page, id: ctx.newId('k'), type, refs }, round = refs.some(isRound); if (round && (op.value !== undefined || op.expr)) throw new Error(roundWords(p, refs));
       if (op.axis !== undefined) { if (type !== 'distance' || !['x', 'y'].includes(op.axis) || refs.some((r) => !(r in geo.points))) throw new Error('Only a distance between two points can be taken across (x) or down (y).'); c.axis = op.axis; }
@@ -247,7 +247,7 @@ export const OPS = defineOps({
         const now = c.value; if (op.expr !== undefined && op.expr !== null && String(op.expr).trim() !== '') Object.assign(o, valueOf(doc, c.type, String(op.expr), now)); else { o.value = dimValue(c.type, op.value, now); o.expr = null; }
       }
       if (op.rays !== undefined) { // the angle on another side of the corner: what is drawn stays, and the number is that of the other side
-        if (c.type !== 'angle' || !raysOk(op.rays)) throw new Error('Only an angle can be taken on another side of its corner.'); const geo = pageGeometry(p), v = c.refs.every((r) => kindOfRef(geo, r)) ? measure(geo, { ...c, rays: op.rays }) : c.value;
+        if (c.type !== 'angle' || !raysOk(op.rays)) throw new Error('Only an angle can be taken on another side of its corner.'); const geo = pageGeometry(p, c.refs), v = c.refs.every((r) => kindOfRef(geo, r)) ? measure(geo, { ...c, rays: op.rays }) : c.value;
         o.rays = [...op.rays]; if (Math.abs(Math.abs(v) - Math.abs(c.value)) > 1e-9) { o.value = v; o.expr = null; } else if (Math.sign(v) !== Math.sign(c.value)) o.value = v;
       }
       if (op.off !== undefined) o.off = finite(op.off, 'A dimension offset');
@@ -638,7 +638,7 @@ export const OPS = defineOps({
     },
     apply(doc, op) {
       const p = pageOf(doc, op.page), f = find(p, op.id), n = f.node, was = geometryOf(n), [first, ...rest] = JSON.parse(JSON.stringify(op.parts)); for (const k of ['anchors', 'closed', 'rings']) delete n[k];
-      Object.assign(n, first); f.list.splice(f.index + 1, 0, ...rest); followRefs(p, was, [n, ...rest]); const geo = op.dims && pageGeometry(p);
+      Object.assign(n, first); f.list.splice(f.index + 1, 0, ...rest); followRefs(p, was, [n, ...rest]); const geo = op.dims && pageGeometry(p, refsOf(p));
       for (const c of p.constraints || []) if (op.dims?.includes(c.id) && !c.refs.some(isRound) && c.refs.every((r) => kindOfRef(geo, r))) { delete c.driving; c.value = measure(geo, c); const sign = signOf(p, c); if (sign !== undefined) c.sign = sign; } // a circle of its own takes a size again
     },
     say: (op, doc) => { const some = (n, one) => (n ? [`${n} ${one}${n === 1 ? '' : 's'}`] : []); return `${namesOf(pageOf(doc, op.page), [op.id])} taken apart: ${[...some(op.parts.length - op.holes, 'outline'), ...some(op.holes, 'hole')].join(' and ')}`; },
@@ -774,24 +774,24 @@ const SIZES = { add_constraint: (op) => (op.value !== undefined ? op.id : null),
 function settle(r) {
   const doc = r.doc, holds = new Map(), touched = new Set(), sized = new Set(), added = new Set(), asked = new Set();
   for (const st of r.steps) { const p = st.op.page; if (p) touched.add(p); if (st.op.op === 'set_param' || st.op.op === 'remove_param') for (const pg of doc.pages) touched.add(pg.id); if (st.op.op === 'add_constraint' && DIM_TYPES.includes(st.op.type) && !st.op.given && st.op.driving !== false) asked.add(st.op.id); if (st.op.op === 'add_constraint' && !DIM_TYPES.includes(st.op.type) && st.op.type !== 'fixed') added.add(st.op.id); for (const id of st.op.op === 'take_apart' ? st.op.dims || [] : []) asked.add(id); if (SIZES[st.op.op]) sized.add(SIZES[st.op.op](st.op)); const h = HOLDS[st.op.op]; if (h && p) { const set = holds.get(p) || new Set(); const pg = doc.pages.find((q) => q.id === p); for (const d of deep(pg, h(st.op))) set.add(d); holds.set(p, set); } }
-  let dropped = 0; const said = []; // sizes that changed because the dimensions left no other way: never without a word
+  const dropped = [], said = []; // sizes that changed because the dimensions left no other way: never without a word
   for (const pg of doc.pages) {
     if (pg.constraints && !pg.constraints.length) delete pg.constraints; if (!touched.has(pg.id) || !pg.constraints) continue;
     const values = {};
     for (const c of pg.constraints) if (c.expr) { try { values[c.id] = exprValue(doc, c.type, c.expr, c.value); if (Math.abs(values[c.id] - c.value) > 1e-9) sized.add(c.id); c.value = values[c.id]; } catch (e) { throw new OpError(`${cap(constraintWords(pg, c, fmtOf(doc)))}: ${e.message}`, { index: r.steps.length - 1 }); } }
-    const hold = holds.get(pg.id) || new Set(), pin = new Map(), geo = pageGeometry(pg);
+    const hold = holds.get(pg.id) || new Set(), pin = new Map(), geo = pageGeometry(pg, refsOf(pg));
     for (const c of pg.constraints) if (sized.has(c.id) && c.driving !== false && c.type === 'distance' && c.refs.every((x) => kindOfRef(geo, x))) { const [a, b] = c.refs.map((x) => boxOf(geo.owner[x])), r = c.refs[inside(a, b) && !inside(b, a) ? 1 : 0], q = geo.lines[r] ? geo.lines[r][0] : r, id = nodeOfRef(q); if (!hold.has(id) && !pin.has(id)) pin.set(id, q); }
     for (const c of pg.constraints) if (added.has(c.id)) for (const x of c.refs) { const n = geo.owner[x]; if (geo.lines[x] && n.type === 'path' && n.anchors.length > 2 && !hold.has(n.id) && !pin.has(n.id)) pin.set(n.id, geo.lines[x][0]); } // a side of an outline is set straight about its own first point, and the rest stays
     for (const c of pg.constraints) if (sized.has(c.id) && c.driving !== false && c.type === 'angle' && c.refs.every((x) => kindOfRef(geo, x))) { const [a, b] = c.refs.map((x) => geo.lines[x]), ends = a.flatMap((i) => b.map((j) => [i, j])).find(([i, j]) => Math.hypot(geo.points[i][0] - geo.points[j][0], geo.points[i][1] - geo.points[j][1]) < 1e-6); for (const q of ends || []) if (!hold.has(nodeOfRef(q)) && !pin.has(nodeOfRef(q))) pin.set(nodeOfRef(q), q); } // sides that meet turn about the corner they share
-    const s = solvePage(pg, { hold, pin: new Set(pin.values()), values, fmt: fmtOf(doc) }); dropped += s.stale.length; said.push(...s.said);
+    const s = solvePage(pg, { hold, pin: new Set(pin.values()), values, fmt: fmtOf(doc) }); dropped.push(...s.stale); said.push(...s.said);
     if (!s.ok) throw new OpError(`${s.words}${holds.get(pg.id) ? ' Change or delete the constraint first.' : ''}`, { index: r.steps.length - 1 });
     const over = asked.size ? pg.constraints.filter((c) => asked.has(c.id)).map((c) => c.id) : []; if (over.length) for (const id of settledBy(pg, over, values)) { const c = pg.constraints.find((k) => k.id === id); c.driving = false; said.push(`${cap(constraintWords(pg, c, fmtOf(doc)))} follows from the others, so it is reference only`); }
-    const now = pageGeometry(pg); for (const c of pg.constraints) if (c.driving === false && DIM_TYPES.includes(c.type) && c.refs.every((x) => kindOfRef(now, x))) c.value = measure(now, c); // what only shows a size shows the one there is now
+    const now = pageGeometry(pg, refsOf(pg)); for (const c of pg.constraints) if (c.driving === false && DIM_TYPES.includes(c.type) && c.refs.every((x) => kindOfRef(now, x))) c.value = measure(now, c); // what only shows a size shows the one there is now
     if (!pg.constraints.length) delete pg.constraints;
   }
   if (doc.exprUnits && !hasExpr(doc)) delete doc.exprUnits;
+  if (dropped.length) { const one = dropped.length === 1, dims = dropped.filter((c) => DIM_TYPES.includes(c.type)).length; said.push(`${dropped.length} ${dims === dropped.length ? 'dimension' : 'constraint'}${one ? '' : 's'} on points that are gone ${one ? 'was' : 'were'} taken off`); }
   r.said = said; r.log.push(...said);
-  if (dropped) r.log.push(`${dropped} ${dropped === 1 ? 'constraint' : 'constraints'} on points that are gone ${dropped === 1 ? 'was' : 'were'} taken off`);
   return r;
 }
 /** Every layer, guide and page that did not change is the very same object afterwards, so that undo steps share them and what was worked out for a layer still holds. */

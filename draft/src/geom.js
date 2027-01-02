@@ -63,6 +63,11 @@ export function measure(a, b) {
   return out;
 }
 
+/** How far to the right a box has to go to lie clear of the others, `gap` from the one it lands beside. */
+export function clearOf(box, others, gap) { let dx = 0; for (;;) { const on = others.filter((o) => o.x0 < box.x1 + dx && o.x1 > box.x0 + dx && o.y0 < box.y1 && o.y1 > box.y0); if (!on.length) return dx; dx = Math.max(...on.map((o) => o.x1)) + gap - box.x0; } }
+/** `v` to a round number of its size: the nearest of 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6 or 8 times a power of ten, or with `up` the next 1, 2 or 5. */
+export function roundly(v, up = false) { const t = 10 ** Math.floor(Math.log10(v) + 1e-9), m = v / t, list = up ? [1, 2, 5, 10] : [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10], q = up ? list.find((x) => x >= m - 1e-9) : list.reduce((a, b) => (Math.abs(Math.log(b / m)) < Math.abs(Math.log(a / m)) ? b : a)); return Number((q * t).toPrecision(6)); }
+
 export const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 /** Where each handle sits on a box. */
 export const handlePoint = (b, h) => [h.includes('w') ? b.x0 : h.includes('e') ? b.x1 : (b.x0 + b.x1) / 2, h.includes('n') ? b.y0 : h.includes('s') ? b.y1 : (b.y0 + b.y1) / 2];

@@ -5,8 +5,10 @@ import { boxOf, union, EMPTY } from './scene.js';
 
 const FONT = { sans: ['Helvetica', 'Helvetica-Bold'], serif: ['Times-Roman', 'Times-Bold'], mono: ['Courier', 'Courier-Bold'] };
 export const pdfFont = (n) => (FONT[n.font] || FONT.sans)[n.weight === 700 ? 1 : 0];
-/** How wide the longest line of a text is, in millimetres, in the PDF's own font. */
-export const wordsWidth = (n) => Math.max(...String(n.text).split('\n').map((l) => textWidth(l, pdfFont(n)))) * n.size;
+/** How wide a line is in the PDF's own font, in millimetres: wordsIn(n)(line). */
+export const wordsIn = (n) => (line) => textWidth(line, pdfFont(n)) * n.size;
+/** The same for the longest line of a text. */
+export const wordsWidth = (n) => Math.max(...String(n.text).split('\n').map(wordsIn(n)));
 /** The box of a layer with all of its words in it, and without what is hidden. */
 export function inkBox(n) {
   if (n.type === 'group') return (n.children || []).filter((c) => !c.hidden).reduce((b, c) => union(b, inkBox(c)), EMPTY); const b = boxOf(n); if (n.type !== 'text') return b;

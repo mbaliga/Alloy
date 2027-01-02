@@ -1,7 +1,7 @@
 // The drawing's dimensions as plain lines and letters, so that every export shows the sizes the canvas shows. Each is laid out where the
 // canvas draws it, but at a size for paper: 2.5 mm letters, as on a drawing sheet, larger on a large drawing. Letters that size can be larger
 // than the rows were set apart for on the screen, so rows that would run into each other are moved out until they are clear. No DOM.
-import { pageGeometry, kindOfRef, nodeOfRef, dimLayout, DIM_TYPES } from './constraints.js';
+import { pageGeometry, refsOf, kindOfRef, nodeOfRef, dimLayout, DIM_TYPES } from './constraints.js';
 import { formatLength } from './units.js';
 import { walk, indexOf, boxOf, boxesOf, isEmpty, overlaps } from './scene.js';
 import { outlinesOf, flattenTo } from './shapes.js';
@@ -47,7 +47,7 @@ const tick = (p, dir, s) => { const n = Math.hypot(...dir) || 1, u = [dir[0] / n
 export function dimensionGroup(page, nodes, unit) {
   const all = indexOf(page), inside = new Set([...walk(nodes)].filter(({ node }) => !(all.get(node.id) || { hidden: node.hidden }).hidden).map(({ node }) => node.id));
   const list = (page.constraints || []).filter((c) => DIM_TYPES.includes(c.type) && c.refs.every((r) => inside.has(nodeOfRef(r)))); if (!list.length) return null;
-  const geo = pageGeometry(page), b = boxesOf(nodes), span = isEmpty(b) ? 100 : Math.max(b.x1 - b.x0, b.y1 - b.y0), size = Math.max(Math.min(2.5, span / 20), span / 120), s = size * 0.3, line = size * 0.07, kids = [];
+  const geo = pageGeometry(page, refsOf(page, list)), b = boxesOf(nodes), span = isEmpty(b) ? 100 : Math.max(b.x1 - b.x0, b.y1 - b.y0), size = Math.max(Math.min(2.5, span / 20), span / 120), s = size * 0.3, line = size * 0.07, kids = [];
   const stroke = { color: INK, width: line, opacity: 1, cap: 'butt', join: 'miter' }; let k = 0;
   const path = (pts) => kids.push({ id: `dim-${k++}`, type: 'path', name: 'Dimension', closed: false, fill: null, stroke, anchors: pts.map(([x, y]) => ({ x, y })) });
   const text = (t, x, y) => { const w = Math.max(1, t.length) * size * 0.62; kids.push({ id: `dim-${k++}`, type: 'text', name: t, text: t, size, font: 'sans', weight: 400, align: 'center', x: x - w / 2, y: y - size * 0.625, w, h: size * 1.25, fill: { color: INK, opacity: 1 }, stroke: null }); };

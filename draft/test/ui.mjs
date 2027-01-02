@@ -145,6 +145,18 @@ const TESTS = {
     await p.keyboard.press('Escape'); await p.keyboard.press('Control+z'); n = await nodes(p); assert.equal(n[2].anchors[1].y, 60, 'and undone');
     await ok(t); await t.c.close();
   },
+  async 'desktop: a hole has one size, several take it each, Ctrl+S takes what is typed, and a PDF has Polish letters'() {
+    const t = await open(), { p, shot } = t;
+    if (await p.isVisible('#layers')) await p.click('#layers [data-act=layers]');
+    await st(p, () => { const d = window.__draft, e = (x) => ({ op: 'add_shape', page: d.S.page, kind: 'ellipse', x, y: 10, w: 10, h: 10, stroke: { color: '#000000', width: 0.35 } }); d.S.cam = { x: -150, y: -10, z: 2 }; d.change([e(10), e(50)]); d.S.sel = new Set([d.page().nodes[0].id]); d.runAction('size'); });
+    await p.waitForSelector('#boxcard:not([hidden])'); assert.equal(await p.textContent('#bx-wf span'), 'Diameter'); assert.equal(await p.isHidden('#bx-hf'), true); await shot('diameter');
+    await p.fill('#bx-w', '6.5'); await p.press('#bx-w', 'Enter'); let n = await nodes(p); assert.deepEqual([n[0].x, n[0].w, n[0].h], [11.75, 6.5, 6.5]);
+    await p.press('#bx-w', 'Escape'); await p.keyboard.press('Control+a'); await p.keyboard.press('Enter'); await p.waitForSelector('#boxcard:not([hidden])'); assert.equal(await p.textContent('#bx-wf span'), 'Diameter each');
+    await p.fill('#bx-w', '8'); await p.press('#bx-w', 'Control+s'); await p.waitForFunction(() => /Saved on this device/.test(document.querySelector('#note').textContent)); n = await nodes(p); assert.deepEqual(n.map((q) => [q.x, q.w, q.h]), [[11, 8, 8], [51, 8, 8]]); await p.press('#bx-w', 'Escape');
+    await p.keyboard.press('Escape'); await p.keyboard.press('t'); const cvb = await p.locator('#cv').boundingBox(); await p.mouse.click(cvb.x + 340, cvb.y + 120); await p.waitForSelector('#ted:not([hidden])'); await p.keyboard.type('Łożysko'); await p.keyboard.press('Escape'); await p.keyboard.press('Control+p'); await p.waitForSelector('#files:not([hidden])');
+    const [d] = await Promise.all([p.waitForEvent('download'), p.click('#note .link')]), pdf = fs.readFileSync(await d.path()).toString('latin1'); assert.match(pdf, /\/ImageMask true/); assert.match(await p.textContent('#note'), /"Łożysko" is drawn as a picture/); await shot('polish');
+    await ok(t); await t.c.close();
+  },
   async 'desktop: shapes combine, line up and space out; a line snaps to a corner and takes a typed length and angle'() {
     const t = await open(), { p, shot } = t;
     if (await p.isVisible('#layers')) await p.click('#layers [data-act=layers]');

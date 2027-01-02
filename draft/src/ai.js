@@ -5,6 +5,8 @@
 import { act, exprUnits } from './doc.js';
 import { OpError } from '../../packages/doc/src/index.js';
 import { extractJSON } from '../../packages/core/src/models.js';
+import { walk, isLocked } from './scene.js';
+import { textBox } from './shapes.js';
 
 /** The ops a model or an agent may use, in the words they read. */
 export const OPS_REFERENCE = /* copy-audit:keep model prompt */ `Coordinates are millimetres, x to the right and y DOWN, as in SVG. Every op that touches layers names its page.
@@ -75,23 +77,28 @@ export function summary(doc, pageId, sel = [], { limit = 40000 } = {}) {
 
 /**
  * Apply a model's or an agent's ops to `doc`, in order, as one change: "as" labels name new layers for later ops ("$label"), and a
- * page left out is filled with `page`. Returns { doc, log, steps }; throws an OpError naming the step that was refused, for the model to
+ * page left out is filled with `page`. Returns { doc, log, steps, said } (`said`: what had to give way for it, as in act()); throws an OpError naming the step that was refused, for the model to
  * put right; its `plain` is the same without the step, for the person to read.
  */
 export function applyPlan(doc, ops, { page, actor }) {
   if (!Array.isArray(ops)) throw new OpError('The steps have to be a list.');
   if (ops.length > 2000) throw new OpError('That is more than 2,000 steps for one change.');
   const labels = new Map(), sub = (v) => (typeof v === 'string' ? v.replace(/\$([A-Za-z_][\w-]*)/g, (m, k) => (labels.has(k) ? labels.get(k) : m)) : Array.isArray(v) ? v.map(sub) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sub(x)])) : v);
-  let cur = doc; const log = [], steps = [];
+  let cur = doc; const log = [], steps = [], said = [];
   ops.forEach((raw, i) => {
     if (!raw || typeof raw !== 'object') throw Object.assign(new OpError(`Step ${i + 1} is not a step.`, { index: i }), { plain: 'One of the steps could not be read.' });
     const { as, ...rest } = raw, op = sub(rest);
     if (op.page === undefined && !['set_param', 'remove_param', 'set_units', 'add_page', 'rename_drawing', 'rename_page', 'remove_page', 'move_guide', 'remove_guide', 'lock_guide', 'unlock_guide'].includes(op.op)) op.page = page;
     let r; try { r = act(cur, [op], actor); } catch (e) { if (e instanceof OpError) throw Object.assign(new OpError(`Step ${i + 1} (${op.op}): ${e.message}`, { index: i, op: op.op }), { plain: e.message }); throw e; }
-    cur = r.doc; log.push(...r.log); steps.push(...r.steps);
+    cur = r.doc; log.push(...r.log); steps.push(...r.steps); said.push(...r.said);
     if (as) { const id = r.steps[0] && r.steps[0].op.id; if (!id) throw Object.assign(new OpError(`Step ${i + 1} (${op.op}) makes nothing to label "${as}".`, { index: i }), { plain: 'One of the steps did not fit this drawing.' }); labels.set(String(as), id); }
   });
-  return { doc: cur, log, steps };
+  return { doc: cur, log, steps, said };
+}
+/** What applyPlan returned, with every text it made or changed given the room its words take: a model cannot measure letters, so the box it gives them is a guess. measure(n)(line) is a line's width in millimetres. */
+export function fitPlan(was, r, measure, actor) {
+  const old = new Set(was.pages.flatMap((p) => [...walk(p.nodes)].map(({ node }) => node))), ops = r.doc.pages.flatMap((p) => [...walk(p.nodes)].map(({ node: n }) => n).filter((n) => n.type === 'text' && !old.has(n) && !isLocked(p, n.id)).map((n) => ({ n, b: textBox(n.text, n.size, measure(n)) })).filter(({ n, b }) => Math.abs(b.w - n.w) > 1e-6 || Math.abs(b.h - n.h) > 1e-6).map(({ n, b }) => ({ op: 'set_text', page: p.id, id: n.id, w: b.w, h: b.h })));
+  return ops.length ? { ...r, doc: act(r.doc, ops, actor).doc } : r;
 }
 
 /** Tokens an answer may take: a drawing of some hundred layers in one go. */

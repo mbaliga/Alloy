@@ -11,7 +11,7 @@
 // rays from where its sides meet: `rays` says for each whether it runs the way its side was drawn (1) or the other way (-1). With `dim` it is drawn as a
 // dimension; `driving: false` makes it a reference dimension that only shows its measure. `expr` is resolved by the host into `value`.
 import { createSolver, captureSigns } from '../../packages/solver2d/src/index.js';
-import { find, walk, isLocked, boxOf, inside } from './scene.js';
+import { find, walk, isLocked, boxOf, boxesOf, inside } from './scene.js';
 import { edgesOf, circleIn } from './curves.js';
 
 export const TYPES = ['coincident', 'parallel', 'perpendicular', 'equal', 'horizontal', 'vertical', 'tangent', 'distance', 'angle', 'radius', 'fixed'];
@@ -26,8 +26,10 @@ export const isRound = (r) => /[:~]o\d+$/.test(r);
 const rounds = new WeakMap(); // no step writes into a path's points, so what an outline draws is worked out once
 const roundOf = (a) => { if (!rounds.has(a)) rounds.set(a, a.length > 1 && a.length < 65 && a.every((p) => p.ix !== undefined && p.ox !== undefined) ? circleIn(edgesOf(a, true)) : null); return rounds.get(a); };
 
-/** The points, lines and circles a layer offers: { points: { ref: [x, y] }, lines: { ref: [p1, p2] }, circles: { ref: { c, r } } }. */
-export function geometryOf(n) {
+const SHAPE = ['id', 'type', 'x', 'y', 'w', 'h', 'anchors', 'rings', 'closed'], kept = new WeakMap(); // a layer's geometry, good for as long as these are what they were: a step puts new points in place, it never writes into the old ones
+/** The points, lines and circles a layer offers: { points: { ref: [x, y] }, lines: { ref: [p1, p2] }, circles: { ref: { c, r } } }, to be read, not written into. */
+export function geometryOf(n) { const was = kept.get(n); if (was && SHAPE.every((k, i) => was.of[i] === n[k])) return was.g; const g = workOut(n); kept.set(n, { g, of: SHAPE.map((k) => n[k]) }); return g; }
+function workOut(n) {
   const g = { points: {}, lines: {}, circles: {} };
   if (n.type === 'rect' || n.type === 'frame') {
     const at = { nw: [n.x, n.y], ne: [n.x + n.w, n.y], se: [n.x + n.w, n.y + n.h], sw: [n.x, n.y + n.h] };
@@ -44,12 +46,14 @@ export function geometryOf(n) {
   }
   return g;
 }
-/** Every point, line and circle on a page (hidden layers included), keyed by ref, with the layer each comes from. */
-export function pageGeometry(page) {
-  const all = { points: {}, lines: {}, circles: {}, owner: {} };
-  for (const { node } of walk(page.nodes)) { const g = geometryOf(node); for (const k of ['points', 'lines', 'circles']) for (const [r, v] of Object.entries(g[k])) { all[k][r] = v; all.owner[r] = node; } }
-  return all;
+/** Every point, line and circle of these layers, keyed by ref, with the layer each comes from. */
+export function geometryIn(nodes) { const all = { points: {}, lines: {}, circles: {}, owner: {} }; for (const node of nodes) { const g = geometryOf(node); for (const k of ['points', 'lines', 'circles']) for (const r in g[k]) { all[k][r] = g[k][r]; all.owner[r] = node; } } return all; }
+/** The same for a page (hidden layers included). With `refs` only the layers they name are looked at: a page can hold thousands that no dimension is on. */
+export function pageGeometry(page, refs = null) {
+  const ids = refs && new Set(refs.map(nodeOfRef)), out = [], go = (list) => { for (const n of list || []) { if (!ids || ids.has(n.id)) out.push(n); if (n.children) go(n.children); } }; if (!ids || ids.size) go(page.nodes); return geometryIn(out);
 }
+/** Every ref the constraints of a page name. */
+export const refsOf = (page, cons = page.constraints || []) => cons.flatMap((c) => c.refs);
 export const kindOfRef = (geo, r) => (r in geo.points ? 'point' : r in geo.lines ? 'line' : r in geo.circles ? 'circle' : null);
 
 /**
@@ -77,7 +81,7 @@ export function followRefs(page, was, nodes, { either = false } = {}) {
 
 /** After layers were turned or mirrored: what is level may now stand upright, an across distance may run down, and angles may turn the other way. `quarters` is how many quarter turns it was, or null. */
 export function afterTurn(page, ids, quarters) {
-  const geo = pageGeometry(page), all = (c) => c.refs.every((r) => ids.has(nodeOfRef(r))), E = 1e-6, drop = new Set();
+  const geo = pageGeometry(page, refsOf(page)), all = (c) => c.refs.every((r) => ids.has(nodeOfRef(r))), E = 1e-6, drop = new Set();
   for (const c of page.constraints || []) {
     if (!c.refs.some((r) => ids.has(nodeOfRef(r))) || !c.refs.every((r) => kindOfRef(geo, r))) continue;
     if (all(c) && (c.type === 'horizontal' || c.type === 'vertical')) { const [a, b] = (c.refs.length === 2 ? c.refs : geo.lines[c.refs[0]]).map((r) => geo.points[r]); if (Math.abs(a[1] - b[1]) <= E) c.type = 'horizontal'; else if (Math.abs(a[0] - b[0]) <= E) c.type = 'vertical'; else drop.add(c); }
@@ -137,7 +141,7 @@ export function measure(geo, c) {
  * made fixed, unless it is `loose`. `pin` names single points that stay where they are. `values` maps constraint ids to resolved numbers. Constraints whose refs no longer exist are returned in `stale`.
  */
 export function sketchOf(page, cons, { hold = new Set(), pin = new Set(), values = {}, loose = false } = {}) {
-  const geo = pageGeometry(page), stale = [], live = [];
+  const geo = pageGeometry(page, refsOf(page, cons)), stale = [], live = [];
   for (const c of cons) (c.refs.every((r) => kindOfRef(geo, r)) && !refsProblem(c.type, c.refs, geo) ? live : stale).push(c);
   const nodes = new Map(); for (const c of live) for (const r of c.refs) { const n = geo.owner[r]; nodes.set(n.id, n); }
   const sk = { v: 1, points: {}, entities: {}, constraints: [] };
@@ -226,7 +230,7 @@ function sidesOf(n, id, at) {
  */
 function keepsOf(page, { sketch, live, nodes }) {
   const at = (r) => sketch.points[r], out = [], list = [...nodes.values()].filter((n) => n.type !== 'frame' && !Object.keys(geometryOf(n).points).every((r) => isRound(r) || at(r).fixed)), box = new Map(list.map((n) => [n, boxOf(n)]));
-  const holds = (b, a) => inside(a, b) && !inside(b, a), geo = pageGeometry(page), deep = new Map(list.map((n) => [n, list.reduce((k, m) => k + (holds(box.get(m), box.get(n)) ? 1 : 0), 0)])); // what lies inside another shape gives way before it, and then what was constrained last
+  const holds = (b, a) => inside(a, b) && !inside(b, a), geo = pageGeometry(page, refsOf(page)), deep = new Map(list.map((n) => [n, list.reduce((k, m) => k + (holds(box.get(m), box.get(n)) ? 1 : 0), 0)])); // what lies inside another shape gives way before it, and then what was constrained last
   const gap = (id, a, b, axis) => gapOf(at, id, a, b, axis);
   for (const n of list.sort((a, b) => deep.get(a) - deep.get(b))) {
     const id = `_${n.id}.k`;
@@ -348,6 +352,24 @@ export function freedomOf(page, id, { values = {} } = {}) {
   try { const rep = createSolver(sketch).analyse(); return rep.free.filter((f) => nodeOfRef(f.point || f.entity) === id).reduce((s, f) => s + (f.dof || 1), 0); } catch (_) { return null; }
 }
 
+/** The two points a distance is taken between, and across its line, `pa` and `pb` how far along that each lies. */
+function rowOf(geo, c) {
+  const P = (r) => geo.points[r], k = c.refs.map((r) => (r in geo.points ? 'point' : 'line')); let a, b;
+  if (k[0] === 'point' && k[1] === 'point') { a = P(c.refs[0]); b = P(c.refs[1]); }
+  else { a = P(c.refs[k.indexOf('point')]); const [p, q] = geo.lines[c.refs[k.indexOf('line')]].map(P), d = [q[0] - p[0], q[1] - p[1]], t = ((a[0] - p[0]) * d[0] + (a[1] - p[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1] || 1); b = [p[0] + t * d[0], p[1] + t * d[1]]; }
+  let dir = c.axis === 'x' ? [1, 0] : c.axis === 'y' ? [0, 1] : [b[0] - a[0], b[1] - a[1]]; const len = Math.hypot(...dir) || 1; dir = [dir[0] / len, dir[1] / len];
+  const nrm = [dir[1], -dir[0]]; return { a, b, nrm, pa: a[0] * nrm[0] + a[1] * nrm[1], pb: b[0] * nrm[0] + b[1] * nrm[1] };
+}
+/**
+ * The offset of a new distance or round dimension: with `at` (where the person tapped) its line goes through that place, no nearer to what it measures
+ * than `gap`; without one a distance stands `gap` away on the side its layers are not on, above or to the right when they are on neither.
+ */
+export function offsetAt(geo, c, gap, at = null) {
+  if (c.type === 'radius') { const q = geo.points[geo.circles[c.refs[0]].c]; return at ? (Math.atan2(at[1] - q[1], at[0] - q[0]) * 180) / Math.PI || 360 : -45; } // 0 stands for none given
+  const { nrm, pa, pb } = rowOf(geo, c), on = (p) => p[0] * nrm[0] + p[1] * nrm[1], lo = Math.min(pa, pb), hi = Math.max(pa, pb), mid = (lo + hi) / 2;
+  if (at) { const v = on(at); return v >= mid ? Math.max(v - hi, gap) : Math.min(v - lo, -gap); }
+  const b = boxesOf([...new Set(c.refs.map((r) => geo.owner[r]))]), m = on([(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]); return m > mid + 1e-6 ? -gap : gap;
+}
 /** Where a dimension is drawn, in mm: { kind: 'linear', a, b, a2, b2, mid } | { kind: 'radius', c, e, mid } | { kind: 'angle', v, r, a0, a1, mid }. */
 export function dimLayout(geo, c) {
   const off = (c.dim && c.dim.off) || 0, P = (r) => geo.points[r];
@@ -361,13 +383,8 @@ export function dimLayout(geo, c) {
     return { kind: 'angle', v, r: rad, a0, a1: a0 + sweep, mid: [v[0] + rad * Math.cos(m), v[1] + rad * Math.sin(m)] };
   }
   if (c.type !== 'distance') return null;
-  let a, b; const k = c.refs.map((r) => (r in geo.points ? 'point' : 'line'));
-  if (k[0] === 'point' && k[1] === 'point') { a = P(c.refs[0]); b = P(c.refs[1]); }
-  else { a = P(c.refs[k.indexOf('point')]); const [p, q] = geo.lines[c.refs[k.indexOf('line')]].map(P), d = [q[0] - p[0], q[1] - p[1]], t = ((a[0] - p[0]) * d[0] + (a[1] - p[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1] || 1); b = [p[0] + t * d[0], p[1] + t * d[1]]; }
-  let dir = c.axis === 'x' ? [1, 0] : c.axis === 'y' ? [0, 1] : [b[0] - a[0], b[1] - a[1]]; const len = Math.hypot(...dir) || 1; dir = [dir[0] / len, dir[1] / len];
-  const nrm = [dir[1], -dir[0]];
   // the line of the dimension: through the farther of the two points along the normal, plus the offset
-  const pa = a[0] * nrm[0] + a[1] * nrm[1], pb = b[0] * nrm[0] + b[1] * nrm[1], base = off >= 0 ? Math.max(pa, pb) : Math.min(pa, pb), at = base + off;
+  const { a, b, nrm, pa, pb } = rowOf(geo, c), base = off >= 0 ? Math.max(pa, pb) : Math.min(pa, pb), at = base + off;
   const a2 = [a[0] + nrm[0] * (at - pa), a[1] + nrm[1] * (at - pa)], b2 = [b[0] + nrm[0] * (at - pb), b[1] + nrm[1] * (at - pb)];
   return { kind: 'linear', a, b, a2, b2, mid: [(a2[0] + b2[0]) / 2, (a2[1] + b2[1]) / 2] };
 }

@@ -14,7 +14,7 @@ export function copyLayers(doc, page, ids) {
 /** Copied layers from clipboard text, or null when it is something else. */
 export function readClip(text) { try { const c = JSON.parse(text); return c && c.format === CLIP_FORMAT && Array.isArray(c.nodes) && c.nodes.length ? c : null; } catch (_) { return null; } }
 /**
- * How far a paste moves the layers: a grid step for each time they were pasted beside themselves, none on another page, and to the middle
+ * How far a paste moves the layers: a step for each time they were pasted beside themselves, none on another page, and to the middle
  * of the view when they would land out of sight. `view` is the world box on the screen.
  */
 export function pasteShift(clip, { doc, page, view, step, times }) {

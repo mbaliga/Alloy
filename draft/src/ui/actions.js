@@ -48,6 +48,7 @@ export function makeActions() {
     { id: 'save', label: 'Save on this device', key: 'Ctrl+S', group: 'File', when: () => true, run: (c) => c.saveHere() },
     { id: 'save-copy', label: 'Save a copy as a file', key: 'Ctrl+Shift+S', group: 'File', when: () => true, run: (c) => c.saveCopy() },
     { id: 'export', label: 'Export', key: 'Ctrl+Alt+E', group: 'File', when: () => true, run: (c) => c.exportSheet() },
+    { id: 'print', label: 'Print, by way of a PDF at true size', key: 'Ctrl+P', group: 'File', when: () => true, run: (c) => c.print() },
     { id: 'size', label: 'Position and size', key: 'Enter', group: 'Edit', row: 'size', when: any, run: (c) => c.openBox() },
     { id: 'style', label: 'Fill and stroke', key: 'Ctrl+Shift+F', group: 'Edit', row: 'drop', inRow: many, when: (c) => unlocked(c) && c.nodes.some(styled), run: (c) => c.openBox('fill') },
     { id: 'edit', label: 'Edit points or text', key: 'Ctrl+Shift+E', group: 'Edit', row: 'points', when: (c) => one(c) && ['path', 'text'].includes(c.nodes[0].type) && unlocked(c), run: (c) => c.edit() },
