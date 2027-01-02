@@ -139,6 +139,7 @@ const BUILD = {
       { name: 'level', go: async (t) => { await t.press('#levels .lv button.on'); await t.shown('#dlg[open]'); } },
       { name: 'level-menu', go: async (t) => { await t.press('#levels [data-add]'); await t.shown('.menu'); } },
       { name: 'open-side', both: true, go: async (t) => { await t.look(() => window.__build.commit([{ op: 'cut_wall', id: 'w2', from: 4000, to: 6000 }])); await t.shown('#note .asks'); } },
+      { name: 'one-room', go: async (t) => { await buildPlan(t); await t.look(() => window.__build.commit([{ op: 'remove', id: 'w8' }])); await t.shown('#note .asks'); } },
       { name: 'menu', both: true, go: async (t) => { await buildPlan(t); await t.menuAt(await buildAt(t, 3200, 0)); await t.shown('.cmenu'); } },
       { name: 'finder', both: true, go: async (t) => { await t.press('#addb'); await t.shown('.finder'); } },
       { name: 'what-is-shown', go: async (t) => { await t.press('#viewb'); await t.shown('.views'); } },
@@ -205,6 +206,7 @@ const PLAN = {
     ...[
       { name: 'drivers', both: true, tablet: true, go: (t) => t.until(() => window.__plan.sim.n > 30, null, 60000) },
       { name: 'street', both: true, go: planStreet },
+      { name: 'bollards', both: true, go: async (t) => { await t.look(() => { const P = window.__plan; P.act([{ op: 'set_block', ids: P.D.view.source.filter((q) => q.name === 'Station Road').map((q) => q.id), on: true }]); }); await planStreet(t); await t.look(() => document.querySelector('#sb [data-act=unblock]').scrollIntoView({ block: 'center' })); } },
       { name: 'divided', go: planDivided },
       { name: 'junction', both: true, go: async (t) => { await planJunction(t); await t.shown('#side'); } },
       { name: 'count', go: async (t) => { await planJunction(t); await t.press('[data-act=count]'); await t.shown('#count'); } },
