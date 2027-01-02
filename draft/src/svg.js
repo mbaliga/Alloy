@@ -5,7 +5,7 @@
 // this works without a browser. No DOM.
 import { segments, asPath, LINE_HEIGHT, FONTS } from './shapes.js';
 import { readColour, alphaOf } from './colours.js';
-import { walk, isEmpty } from './scene.js';
+import { walk, isEmpty, lapping } from './scene.js';
 import { inkBoxes, wordsWidth } from './words.js';
 import { evenOdd } from './regions.js';
 import { UNITS } from './units.js';
@@ -43,7 +43,7 @@ function nodeSVG(n, defs, ind) {
     const clip = `clip-${defs.length}`; defs.push(`<clipPath id="${clip}"><rect x="${n6(n.x)}" y="${n6(n.y)}" width="${n6(n.w)}" height="${n6(n.h)}"/></clipPath>`);
     return `${ind}<g${id} data-name="${esc(n.name)}" clip-path="url(#${clip})">\n${n.fill ? `${ind}  <rect x="${n6(n.x)}" y="${n6(n.y)}" width="${n6(n.w)}" height="${n6(n.h)}" fill="${n.fill.color}"${n.fill.opacity < 1 ? ` fill-opacity="${n6(n.fill.opacity)}"` : ''}/>\n` : ''}${kids(n.children || [])}${ind}</g>\n`;
   }
-  if (n.type === 'rect') return `${ind}<rect${id} x="${n6(n.x)}" y="${n6(n.y)}" width="${n6(n.w)}" height="${n6(n.h)}"${n.radius ? ` rx="${n6(n.radius)}"` : ''} ${styleAttrs(n)}${named}/>\n`;
+  if (n.type === 'rect') return `${ind}<rect${id} x="${n6(n.x)}" y="${n6(n.y)}" width="${n6(n.w)}" height="${n6(n.h)}"${n.radius ? ` rx="${n6(Math.min(n.radius, n.w / 2, n.h / 2))}"` : ''} ${styleAttrs(n)}${named}/>\n`;
   if (n.type === 'ellipse') return `${ind}<ellipse${id} cx="${n6(n.x + n.w / 2)}" cy="${n6(n.y + n.h / 2)}" rx="${n6(n.w / 2)}" ry="${n6(n.h / 2)}" ${styleAttrs(n)}${named}/>\n`;
   if (n.type === 'path') return `${ind}<path${id} d="${pathData(n)}"${n.rings || n.fill && n.closed && n.anchors.length > 3 ? ' fill-rule="evenodd"' : ''} ${styleAttrs(n)}${named}/>\n`;
   if (n.type === 'text') {
@@ -108,7 +108,7 @@ function paint(v, current, lost) {
   if (l === 'none' || l === 'transparent') return 'none'; if (l === 'currentcolor') return paint(current || '#000000', null, lost); if (l.startsWith('url(')) return { url: s };
   const c = readColour(l); if (!c) lost(); return c || { color: '#000000', opacity: 1 };
 }
-const STYLE_KEYS = ['fill', 'stroke', 'stroke-width', 'opacity', 'fill-opacity', 'stroke-opacity', 'fill-rule', 'display', 'visibility', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'font-size', 'font-family', 'font-weight', 'text-anchor', 'color', 'clip-path', 'mask', 'filter', 'marker-start', 'marker-mid', 'marker-end', 'marker', 'vector-effect', 'transform', 'transform-origin', 'dominant-baseline', 'alignment-baseline', 'stroke-dashoffset'];
+const STYLE_KEYS = ['fill', 'stroke', 'stroke-width', 'opacity', 'fill-opacity', 'stroke-opacity', 'fill-rule', 'display', 'visibility', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'font-size', 'font-family', 'font-weight', 'font-style', 'letter-spacing', 'mix-blend-mode', 'text-anchor', 'color', 'clip-path', 'mask', 'filter', 'marker-start', 'marker-mid', 'marker-end', 'marker', 'vector-effect', 'transform', 'transform-origin', 'dominant-baseline', 'alignment-baseline', 'stroke-dashoffset'];
 const declared = (text, s = {}) => { for (const part of String(text || '').split(';')) { const [k, ...v] = part.split(':'), key = (k || '').trim().toLowerCase(); if (STYLE_KEYS.includes(key) && v.length) s[key] = v.join(':').replace(/!important/i, '').trim(); } return s; };
 /** The rules of every <style> in the file that name a tag, a class or an id, in the order they win: [{ tag, id, classes, set }]. */
 export function readStyles(root, note = () => {}) {
@@ -239,13 +239,13 @@ export function fromSVG(text, { ppi = 96 } = {}) {
   let into = out; // the list shapes go to: the file's own, or that of the group they are in
   const walkEl = (el, m, st, seen = false) => {
     if (SKIP.has(el.name) || el.name.includes(':')) return; // what has a prefix is some program's own setting, nothing to draw
-    const own = ownStyle(el, rules), { 'clip-path': clip, mask, filter, 'marker-start': ms, 'marker-mid': mm, 'marker-end': me, marker, opacity, 'vector-effect': effect, display, transform, 'transform-origin': origin, 'alignment-baseline': aligned, ...rest } = own, s = { ...st, ...rest };
+    const own = ownStyle(el, rules), { 'clip-path': clip, mask, filter, 'mix-blend-mode': blend, 'marker-start': ms, 'marker-mid': mm, 'marker-end': me, marker, opacity, 'vector-effect': effect, display, transform, 'transform-origin': origin, 'alignment-baseline': aligned, ...rest } = own, s = { ...st, ...rest };
     if (display === 'none' && !seen && el.name !== 'g') { note('hidden shapes, left out'); return; }
     if (display === 'none' && !seen) { // switched off in the file: it comes in switched off
       const was = into, got = []; into = got; walkEl(el, m, st, true); into = was; if (got.length) { note('hidden layers, brought in hidden'); into.push(got.length === 1 && got[0].kind === 'group' ? { ...got[0], hidden: true } : { kind: 'group', name: called(el.attrs) || 'Hidden', hidden: true, children: got }); } return;
     }
     if ((s.visibility === 'hidden' || s.visibility === 'collapse') && !HOLDERS.has(el.name)) { note('hidden shapes, left out'); return; } const set = (v) => v !== undefined && v !== 'none';
-    if (set(clip)) note('clipped areas, shown whole'); if (set(mask)) note('masks, left off'); if (set(filter)) note('filters such as shadows and blurs'); if ([ms, mm, me, marker].some(set)) note('arrowheads and other markers');
+    if (set(clip)) note('clipped areas, shown whole'); if (set(mask)) note('masks, left off'); if (set(filter)) note('filters such as shadows and blurs'); if (set(blend) && blend !== 'normal') note('blend modes, drawn plainly'); if ([ms, mm, me, marker].some(set)) note('arrowheads and other markers');
     const op = alphaOf(opacity) * (st.op ?? 1); s.op = op;
     const mt = transform && transform !== 'none' ? mul(m, aboutOrigin(parseTransform(transform), origin, () => note('shapes turned or scaled about a point of their own, which may lie elsewhere'))) : m, A = el.attrs, len = (v, def, whole) => userLen(v, def, whole);
     if (el.name === 'svg' && el !== svg) { // a drawing inside the drawing, with a place, a size and units of its own
@@ -253,7 +253,7 @@ export function fromSVG(text, { ppi = 96 } = {}) {
       [VW, VH] = own ? [v[2], v[3]] : [w, h]; VD = Math.hypot(VW, VH) / Math.SQRT2; const inner = mul(mt, mul([1, 0, 0, 1, x, y], own ? viewOf(v, w, h, A.preserveAspectRatio) : [1, 0, 0, 1, 0, 0])); for (const c of el.kids) walkEl(c, inner, s); [VW, VH, VD] = was; return;
     }
     if (el.name === 'g' || el.name === 'svg' || el.name === 'a' || el.name === 'switch') {
-      const was = into, got = []; if (el.name === 'g') into = got; for (const c of el.kids) walkEl(c, mt, s); into = was; if (!got.length) return; // groups stay groups, and the layers of a drawing program keep their names; a group round one thing that says nothing of it goes
+      const was = into, got = []; if (el.name === 'g') into = got; for (const c of el.kids) walkEl(c, mt, s); into = was; if (!got.length) return; if (alphaOf(opacity) < 1 && lapping(got)) note('see-through groups, whose overlapping shapes show through each other'); // groups stay groups, and the layers of a drawing program keep their names; a group round one thing that says nothing of it goes
       const name = called(A), layer = A['inkscape:groupmode'] === 'layer' ? name || A.id : undefined; if (got.length === 1 && !name && !layer) into.push(got[0]); else into.push({ kind: 'group', ...(name ? { name } : {}), ...(layer ? { layer } : {}), children: got }); return;
     }
     if (['image', 'use', 'foreignObject'].includes(el.name)) { note(el.name === 'image' ? 'pictures' : el.name === 'use' ? 'reused symbols' : 'embedded HTML'); return; }
@@ -296,7 +296,7 @@ export function fromSVG(text, { ppi = 96 } = {}) {
     if (el.name === 'polyline' || el.name === 'polygon') { const p = nums(A.points), anchors = []; for (let j = 0; j + 1 < p.length; j += 2) anchors.push({ x: p[j], y: p[j + 1] }); pushPath([{ anchors, closed: el.name === 'polygon' }], name); return; }
     if (el.name === 'path') { pushPath(parsePathData(A.d), name); return; }
     if (el.name === 'text') {
-      let several = false; const { lines: words, at } = textLines(el, () => { several = true; }); if (!words.some(Boolean)) return; if (several) note('text in more than one style, given one');
+      let several = false; const { lines: words, at } = textLines(el, () => { several = true; }); if (!words.some(Boolean)) return; if (several) note('text in more than one style, given one'); if (/italic|oblique/.test(s['font-style'] || '')) note('slanted letters, set upright'); if (parseFloat(s['letter-spacing'])) note('letters set wide or close, set plainly');
       const size = userLen(s['font-size'], 16) * scale, fam = String(s['font-family'] || '').toLowerCase(), font = /mono|courier|consol/.test(fam) ? 'mono' : /serif|times|georgia/.test(fam) && !/sans/.test(fam) ? 'serif' : 'sans', first = (v, whole) => userLen(String(v ?? '').trim().split(/[\s,]+/)[0] || undefined, 0, whole);
       const own1 = at ? at.attrs : {}, em = userLen(s['font-size'], 16), step = (v) => (/em\s*$/.test(String(v ?? '')) ? parseFloat(v) * em : first(v, VH)) || 0, base = own1['dominant-baseline'] || aligned || s['dominant-baseline'], [x, y] = ap(mt, first(A.x ?? own1.x, VW) + step(A.dx) + step(own1.dx), first(A.y ?? own1.y, VH) + step(A.dy) + step(own1.dy) + (LINE_AT[base] || 0) * em); if (!axis) note('turned or slanted text, set straight');
       const align = { middle: 'center', end: 'right' }[s['text-anchor']] || 'left', weight = /bold|[6-9]00/.test(String(s['font-weight'] || '')) ? 700 : 400, w = wordsWidth({ text: words.join('\n'), size, font, weight });

@@ -31,6 +31,10 @@ export function boxOf(n) {
   if (n.type === 'frame') return { x0: n.x, y0: n.y, x1: n.x + n.w, y1: n.y + n.h };
   return shapeBox(n);
 }
+/** The box of layers as a file brings them (add_shape inputs: `kind`, not `type`). */
+export const inputsBox = (nodes) => nodes.reduce((b, n) => { const q = n.kind === 'group' ? inputsBox(n.children || []) : boxOf({ ...n, type: n.kind }); return isEmpty(q) ? b : union(b, q); }, EMPTY);
+/** Whether any two of them lie over each other, which shows when what holds them is see-through. */
+export function lapping(nodes) { const b = nodes.map((n) => inputsBox([n])).filter((q) => !isEmpty(q)).sort((p, q) => p.x0 - q.x0), d = 1e-6; return b.some((p, i) => { for (let k = i + 1; k < b.length && b[k].x0 < p.x1 - d; k++) if (b[k].y0 < p.y1 - d && b[k].y1 > p.y0 + d) return true; return false; }); }
 export const boxesOf = (nodes) => nodes.reduce((b, n) => union(b, boxOf(n)), EMPTY);
 export const contains = (b, [x, y]) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1;
 export const overlaps = (a, b) => a.x0 <= b.x1 && a.x1 >= b.x0 && a.y0 <= b.y1 && a.y1 >= b.y0;

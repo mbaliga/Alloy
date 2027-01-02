@@ -6,8 +6,7 @@ import { inkBox, inkBoxes } from './words.js';
 import { fromSVG } from './svg.js';
 import { fromDXF } from './dxf.js';
 import { readFig, figToLayers } from './fig.js';
-import { shapeBox } from './shapes.js';
-import { boxOf, isEmpty } from './scene.js';
+import { boxOf, inputsBox, isEmpty } from './scene.js';
 import { dimensionGroup } from './dims.js';
 
 /** The largest file Draft reads: past this a phone runs out of memory before the drawing is useful. */
@@ -62,15 +61,15 @@ export function kindOfBytes(name, u8) {
 /** Read any file Draft opens, from its bytes: as readAny, plus Figma files. */
 export async function readFile(name, u8) {
   if (u8.length > MAX_FILE) throw new Error(`"${name}" is larger than 30 MB, which is more than Draft can open on a phone.`);
-  if (kindOfBytes(name, u8) === 'fig') { const r = sift(figToLayers(await readFig(u8))); if (!r.nodes.length) throw new Error(`"${name}" has nothing in it that Draft can draw.${r.notes.length ? ` It holds ${r.notes.join(', ')}.` : ''}`); return { kind: 'shapes', ...r }; }
+  if (kindOfBytes(name, u8) === 'fig') { const got = figToLayers(await readFig(u8)), r = sift(got.pages > 1 ? { nodes: sideBySide(got.nodes), notes: [...got.notes, `${got.pages} pages, set side by side`] } : got); if (!r.nodes.length) throw new Error(`"${name}" has nothing in it that Draft can draw.${r.notes.length ? ` It holds ${r.notes.join(', ')}.` : ''}`); return { kind: 'shapes', ...r }; }
   return readAny(name, readText(u8));
 }
 
-/** The box of add_shape inputs. */
-export function inputsBox(nodes) {
-  let b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
-  for (const n of nodes) { const q = n.kind === 'group' ? inputsBox(n.children || []) : n.kind === 'frame' ? { x0: n.x, y0: n.y, x1: n.x + n.w, y1: n.y + n.h } : shapeBox({ ...n, type: n.kind }); if (isEmpty(q)) continue; b = { x0: Math.min(b.x0, q.x0), y0: Math.min(b.y0, q.y0), x1: Math.max(b.x1, q.x1), y1: Math.max(b.y1, q.y1) }; }
-  return b;
+export { inputsBox };
+/** The pages of a file, each a group, in a row from left to right with their tops level: a file's pages all start at the same place. */
+export function sideBySide(pages) {
+  const boxes = pages.map((p) => { const b = inputsBox([p]); return isEmpty(b) ? { x0: 0, y0: 0, x1: 0, y1: 0 } : b; }), gap = Math.max(10, ...boxes.map((b) => b.x1 - b.x0)) / 10; let x = boxes[0].x0;
+  return pages.flatMap((p, i) => { const b = boxes[i], out = shiftInputs([p], x - b.x0, boxes[0].y0 - b.y0); x += b.x1 - b.x0 + gap; return out; });
 }
 /** add_shape inputs with their lengths to a millionth of a micron: a file's own units and its place on the page leave digits such as 39.99999999999999 behind, and 40 is meant. */
 export function neat(nodes) {

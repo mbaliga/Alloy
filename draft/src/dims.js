@@ -52,22 +52,28 @@ export function dimensionGroup(page, nodes, unit) {
   const path = (pts) => kids.push({ id: `dim-${k++}`, type: 'path', name: 'Dimension', closed: false, fill: null, stroke, anchors: pts.map(([x, y]) => ({ x, y })) });
   const text = (t, x, y) => { const w = Math.max(1, t.length) * size * 0.62; kids.push({ id: `dim-${k++}`, type: 'text', name: t, text: t, size, font: 'sans', weight: 400, align: 'center', x: x - w / 2, y: y - size * 0.625, w, h: size * 1.25, fill: { color: INK, opacity: 1 }, stroke: null }); };
   const laid = list.filter((c) => c.refs.every((r) => kindOfRef(geo, r))).map((c) => ({ c, lay: dimLayout(geo, c), t: dimensionText(c, unit) })).filter((q) => q.lay); spread(laid.filter((q) => q.lay.kind === 'linear'), size, b);
-  laid.sort((a, b) => (a.lay.kind === 'radius' ? 1 : 0) - (b.lay.kind === 'radius' ? 1 : 0)); // these can stand at any side of their circle, so they look for a place among the others
   const shapes = [...walk(nodes)].map(({ node }) => node).filter((n) => inside.has(n.id) && ['rect', 'ellipse', 'path'].includes(n.type)).map((n) => ({ n, box: boxOf(n) })), lines = new Map(), linesOf = (n) => { if (!lines.has(n)) lines.set(n, n.type === 'path' && !n.closed ? [flattenTo(n.anchors, false, 0.1)] : outlinesOf(n, 0.1).map((l) => [...l, l[0]])); return lines.get(n); };
   const clear = (q) => !shapes.some(({ n, box }) => overlaps(box, q) && linesOf(n).some((l) => l.some((p, i) => i && through(l[i - 1], p, q)))) && kids.every((k) => (k.type === 'text' ? k.x >= q.x1 || k.x + k.w <= q.x0 || k.y >= q.y1 || k.y + k.h <= q.y0 : k.anchors.every((p, i, l) => !i || !through([l[i - 1].x, l[i - 1].y], [p.x, p.y], q))));
-  for (const { c, lay, t } of laid) {
-    const from = kids.length;
+  const box = (t, x, y) => ({ x0: x - reach(t, size, [1, 0]), y0: y - size * 0.625, x1: x + reach(t, size, [1, 0]), y1: y + size * 0.625 }), mark = (c, draw) => { const from = kids.length; draw(); for (const k of kids.slice(from)) k.of = c.id; }, words = [];
+  // all the lines first, then the words, each where nothing runs through them: beside the middle of their line if that is free, or else along it, on its
+  // other side, past its ends, or further out at the end of a leader. Diameters come last, as they can stand at any side of their circle
+  for (const { c, lay, t } of laid) mark(c, () => {
     if (lay.kind === 'linear') {
       const ext = (p, q) => { const d = [q[0] - p[0], q[1] - p[1]], n = Math.hypot(...d); if (n < size * 0.4) return; const u = [d[0] / n, d[1] / n]; path([[p[0] + u[0] * size * 0.3, p[1] + u[1] * size * 0.3], [q[0] + u[0] * size * 0.5, q[1] + u[1] * size * 0.5]]); }, along = [lay.b2[0] - lay.a2[0], lay.b2[1] - lay.a2[1]];
       ext(lay.a, lay.a2); ext(lay.b, lay.b2); path([lay.a2, lay.b2]); path(tick(lay.a2, along, s)); path(tick(lay.b2, along, s));
-      const { out, off } = besideLine(lay, t, size); text(t, lay.mid[0] + out[0] * off, lay.mid[1] + out[1] * off);
-    } else if (lay.kind === 'radius') {
-      const own = (c.dim && c.dim.off) || 0, at = (turn, far = 1.5) => { const q = turn ? dimLayout(geo, { ...c, dim: { off: (own || -45) + turn } }) : lay, along = [q.e[0] - q.s[0], q.e[1] - q.s[1]], n = Math.hypot(...along) || 1, u = [along[0] / n, along[1] / n], end = [q.e[0] + u[0] * size * far, q.e[1] + u[1] * size * far], x = end[0] + Math.sign(u[0] || 1) * t.length * size * 0.33, y = end[1] + u[1] * size * 0.7, w = reach(t, size, [1, 0]), h = size * 0.625, near = [q.e[0] + (end[0] - q.e[0]) * 0.3, q.e[1] + (end[1] - q.e[1]) * 0.3]; return { s: q.s, e: q.e, along, end, x, y, boxes: [{ x0: x - w, y0: y - h, x1: x + w, y1: y + h }, { x0: Math.min(near[0], end[0]), y0: Math.min(near[1], end[1]), x1: Math.max(near[0], end[0]), y1: Math.max(near[1], end[1]) }] }; };
-      const turns = [0, 90, -90, 180, 45, -45, 135, -135, 15, -15, 30, -30];
-      let q = null; for (const far of [1.5, 4, 8]) for (const turn of turns) if (!q) { const p = at(turn, far); if (p.boxes.every(clear)) q = p; } q ||= at(0); path([q.s, q.end]); path(tick(q.e, q.along, s)); if (c.diameter) path(tick(q.s, q.along, s)); text(t, q.x, q.y);
+      const { u, out, off } = besideLine(lay, t, size), far = (a, o, lead) => ({ x: lay.mid[0] + u[0] * a + out[0] * o, y: lay.mid[1] + u[1] * a + out[1] * o, lead }), half = Math.hypot(...along) / 2, r = reach(t, size, u), room = Math.max(0, half - r), end = half + r + size * 0.8, steps = room ? [0, room / 2, -room / 2, room, -room] : [0];
+      words.push({ c, t, lay, at: [...[off, -off].flatMap((o) => steps.map((a) => far(a, o))), far(end, 0), far(-end, 0), ...[2, 3, 4, 6, 8, 11, 15, 20].flatMap((n) => [far(0, off + n * size, out), far(0, -off - n * size, [-out[0], -out[1]])])] });
+    } else if (lay.kind === 'angle') {
+      const pts = [], m = Math.max(2, Math.ceil(Math.abs(lay.a1 - lay.a0) / (Math.PI / 24))); for (let i = 0; i <= m; i++) { const a = lay.a0 + ((lay.a1 - lay.a0) * i) / m; pts.push([lay.v[0] + lay.r * Math.cos(a), lay.v[1] + lay.r * Math.sin(a)]); } path(pts);
+      const u = [(lay.mid[0] - lay.v[0]) / lay.r, (lay.mid[1] - lay.v[1]) / lay.r]; words.push({ c, t, lay, at: [0, 2, 3, 4, 6, 8, 11, 15, 20].map((n) => ({ x: lay.mid[0] + u[0] * (size * (0.8 + n) + Math.abs(u[0]) * t.length * size * 0.28), y: lay.mid[1] + u[1] * size * (0.9 + n), lead: n ? u : null })) });
     }
-    else { const pts = [], m = Math.max(2, Math.ceil(Math.abs(lay.a1 - lay.a0) / (Math.PI / 24))); for (let i = 0; i <= m; i++) { const a = lay.a0 + ((lay.a1 - lay.a0) * i) / m; pts.push([lay.v[0] + lay.r * Math.cos(a), lay.v[1] + lay.r * Math.sin(a)]); } path(pts); const u = [(lay.mid[0] - lay.v[0]) / lay.r, (lay.mid[1] - lay.v[1]) / lay.r]; text(t, lay.mid[0] + u[0] * (size * 0.8 + Math.abs(u[0]) * t.length * size * 0.28), lay.mid[1] + u[1] * size * 0.9); }
-    for (const k of kids.slice(from)) k.of = c.id;
-  }
+  });
+  const put = ({ c, t, lay }, { x, y, lead }) => mark(c, () => { if (lead) { const d = reach(t, size, lead) + size * 0.2; path([lay.mid, [x - lead[0] * d, y - lead[1] * d]]); } text(t, x, y); }), free = (t) => (q) => clear(box(t, q.x, q.y));
+  const moved = words.filter((w) => { if (!free(w.t)(w.at[0])) return true; put(w, w.at[0]); return false; }); for (const w of moved) put(w, w.at.find(free(w.t)) || w.at[0]);
+  for (const { c, lay, t } of laid) if (lay.kind === 'radius') mark(c, () => {
+    const own = (c.dim && c.dim.off) || 0, at = (turn, far = 1.5) => { const q = turn ? dimLayout(geo, { ...c, dim: { off: (own || -45) + turn } }) : lay, along = [q.e[0] - q.s[0], q.e[1] - q.s[1]], n = Math.hypot(...along) || 1, u = [along[0] / n, along[1] / n], end = [q.e[0] + u[0] * size * far, q.e[1] + u[1] * size * far], x = end[0] + Math.sign(u[0] || 1) * t.length * size * 0.33, y = end[1] + u[1] * size * 0.7, near = [q.e[0] + (end[0] - q.e[0]) * 0.3, q.e[1] + (end[1] - q.e[1]) * 0.3]; return { s: q.s, e: q.e, along, end, x, y, boxes: [box(t, x, y), { x0: Math.min(near[0], end[0]), y0: Math.min(near[1], end[1]), x1: Math.max(near[0], end[0]), y1: Math.max(near[1], end[1]) }] }; };
+    const turns = [0, 90, -90, 180, 45, -45, 135, -135, 15, -15, 30, -30];
+    let q = null; for (const far of [1.5, 4, 8]) for (const turn of turns) if (!q) { const p = at(turn, far); if (p.boxes.every(clear)) q = p; } q ||= at(0); path([q.s, q.end]); path(tick(q.e, q.along, s)); if (c.diameter) path(tick(q.s, q.along, s)); text(t, q.x, q.y);
+  });
   return kids.length ? { id: 'dimensions', type: 'group', name: 'Dimensions', layer: DIM_LAYER, children: kids } : null;
 }

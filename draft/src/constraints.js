@@ -56,9 +56,9 @@ export const kindOfRef = (geo, r) => (r in geo.points ? 'point' : r in geo.lines
  * After a change that renumbers a layer's points (a rounded corner, a point taken out, a trim, a turn), constraints follow the places they
  * were put on: `was` is the layer's geometry before, moved as the change moved it, `nodes` what stands there now. A point goes to the point
  * at the same place, a side to the longest straight side left on it. What has no place any more gets a name nothing has, so that it is
- * taken off and counted like any other constraint on a point that is gone.
+ * taken off and counted like any other constraint on a point that is gone. `either`: a side may run the other way now, as the edge of a hole does.
  */
-export function followRefs(page, was, nodes) {
+export function followRefs(page, was, nodes, { either = false } = {}) {
   const mine = (r) => r in was.points || r in was.lines || r in was.circles, cons = (page.constraints || []).filter((c) => c.refs.some(mine)); if (!cons.length) return;
   const now = { points: {}, lines: {}, circles: {} }; for (const n of nodes) { const g = geometryOf(n); for (const k of Object.keys(now)) Object.assign(now[k], g[k]); }
   const E = 2e-6, near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= E, to = new Map(), used = new Set(), pick = (r, list, ok) => (ok(r) ? r : list.find(ok));
@@ -67,7 +67,7 @@ export function followRefs(page, was, nodes) {
   for (const [r, ends] of Object.entries(was.lines)) {
     const [a, b] = ends.map((q) => was.points[q]), d = [b[0] - a[0], b[1] - a[1]], len = Math.hypot(...d); if (!(len > E)) continue; const u = [d[0] / len, d[1] / len]; let best = null;
     for (const [k, two] of Object.entries(now.lines)) {
-      const [p, q] = two.map((x) => now.points[x]), at = (v) => (v[0] - a[0]) * u[0] + (v[1] - a[1]) * u[1], off = (v) => Math.abs((v[0] - a[0]) * u[1] - (v[1] - a[1]) * u[0]), l = at(q) - at(p);
+      let [p, q] = two.map((x) => now.points[x]); const at = (v) => (v[0] - a[0]) * u[0] + (v[1] - a[1]) * u[1]; if (either && at(q) < at(p)) [p, q] = [q, p]; const off = (v) => Math.abs((v[0] - a[0]) * u[1] - (v[1] - a[1]) * u[0]), l = at(q) - at(p);
       if (off(p) > E || off(q) > E || l <= E || at(p) < -E || at(q) > len + E) continue; if (!best || l > best.l + E || (Math.abs(l - best.l) <= E && k === r)) best = { k, l };
     }
     if (best) to.set(r, best.k);

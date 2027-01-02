@@ -124,19 +124,21 @@ export function translate(n, dx, dy) {
   else if (n.x !== undefined) { n.x += dx; n.y += dy; }
 }
 /**
- * Fit a shape from box `b` into box `nb` in place: a path's points scale. Text has no shape to stretch: its letters and its box grow alike, with the
- * side that was changed or, when both were, so that they stay within the new box, and it keeps to the side it lines up on.
+ * Fit a shape from box `b` into box `nb` in place: a path's points scale. `own`: it is sized by itself, not with others round it. A rectangle sized by
+ * itself keeps its corner radius. Text has no shape to stretch: its letters and its box grow alike, with the side that was changed or, when both
+ * were, so that they stay within the new box, and it keeps to the side it lines up on. Among others, corners and letters grow only when both sides
+ * grow alike: a width and a height typed one after the other leave them as they were.
  */
-export function scaleShape(n, b, nb) {
+export function scaleShape(n, b, nb, own = false) {
   const sx = (nb.x1 - nb.x0) / Math.max(b.x1 - b.x0, 1e-12), sy = (nb.y1 - nb.y0) / Math.max(b.y1 - b.y0, 1e-12), f = (x, y) => [nb.x0 + (x - b.x0) * sx, nb.y0 + (y - b.y0) * sy];
   if (n.type === 'path') { n.anchors = n.anchors.map((a) => mapAnchor(a, f)); if (n.rings) n.rings = n.rings.map((r) => r.map((a) => mapAnchor(a, f))); return; }
-  const [x0, y0] = f(n.x, n.y), [x1, y1] = f(n.x + n.w, n.y + n.h);
+  const [x0, y0] = f(n.x, n.y), [x1, y1] = f(n.x + n.w, n.y + n.h), [a, c] = [Math.abs(sx), Math.abs(sy)], alike = Math.abs(a - c) <= 1e-6 * Math.max(a, c);
   if (n.type === 'text') {
-    const own = b.x1 - b.x0 - n.w < 1e-9 && b.y1 - b.y0 - n.h < 1e-9, [a, c] = [Math.abs(sx), Math.abs(sy)], k = own && Math.abs(c - 1) < 1e-9 ? a : own && Math.abs(a - 1) < 1e-9 ? c : Math.min(a, c), w = n.w * k, left = Math.min(x0, x1), room = Math.abs(x1 - x0) - w;
-    n.x = left + (n.align === 'center' ? room / 2 : n.align === 'right' ? room : 0); n.y = Math.min(y0, y1); n.w = w; n.h *= k; n.size *= k; return;
+    const k = !own ? (alike ? a : 1) : Math.abs(c - 1) < 1e-9 ? a : Math.abs(a - 1) < 1e-9 ? c : Math.min(a, c), w = n.w * k, h = n.h * k, left = Math.min(x0, x1), room = Math.abs(x1 - x0) - w;
+    n.x = left + (n.align === 'center' ? room / 2 : n.align === 'right' ? room : 0); n.y = Math.min(y0, y1) + (own ? 0 : (Math.abs(y1 - y0) - h) / 2); n.w = w; n.h = h; n.size *= k; return;
   }
   n.x = Math.min(x0, x1); n.y = Math.min(y0, y1); n.w = Math.abs(x1 - x0); n.h = Math.abs(y1 - y0);
-  if (n.type === 'rect' && n.radius) n.radius *= Math.min(Math.abs(sx), Math.abs(sy));
+  if (n.type === 'rect' && n.radius && alike && !own) n.radius *= a;
 }
 
 /** Ramer–Douglas–Peucker: the fewest points that stay within `tol` of the stroke. */

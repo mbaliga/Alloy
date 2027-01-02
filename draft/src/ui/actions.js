@@ -20,6 +20,11 @@ export function keyOf(e) {
 /** A key as this computer writes it: the symbols of a Mac, the words of anything else. */
 export const keyWords = (key, mac) => (mac ? key.replace(/Ctrl\+/g, '⌘').replace(/Alt\+/g, '⌥').replace(/Shift\+/g, '⇧') : key);
 
+/** Why an action does nothing for what is picked, in words, or null when there is nothing to say. */
+export function whyNot(a, c) {
+  if (!a || a.native || !c.sel.length || ['Tools', 'File', 'Select', 'View', 'Page', 'Layer'].includes(a.group)) return null; const no = c.nodes.find((n) => c.locked(n.id)); if (no) return `${no.name} is locked. Unlock it first.`;
+  if (['union', 'subtract', 'intersect', 'exclude'].includes(a.id)) { const odd = c.nodes.find((n) => !['rect', 'ellipse', 'path'].includes(n.type)); return odd ? `${odd.name} cannot be combined: only rectangles, ellipses and paths can.` : 'Pick two or more shapes to combine.'; } return null;
+}
 export function makeActions() {
   const one = (c) => c.sel.length === 1, any = (c) => c.sel.length > 0;
   const many = (c) => c.sel.length > 1 || c.nodes[0].type === 'group', styled = (n) => n.type !== 'group' || (n.children || []).some(styled), boxy = (n) => n.type === 'rect' || n.type === 'ellipse';

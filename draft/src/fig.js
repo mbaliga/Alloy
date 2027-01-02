@@ -6,6 +6,8 @@
 // Figma's format is not published; this follows the layout open-source readers have documented. No DOM, no network.
 import { UNITS } from './units.js';
 import { wordsWidth } from './words.js';
+import { evenOdd } from './regions.js';
+import { inputsBox, isEmpty, lapping } from './scene.js';
 
 const utf8 = new TextDecoder();
 
@@ -117,8 +119,9 @@ export function commandsToSubpaths(blob, m) {
 }
 
 /**
- * The layers of a decoded Figma canvas as import inputs (the same as SVG import makes, plus frames and groups), in mm: { nodes, notes }.
- * Each page of the file is a group named after it; frames stay frames; component copies show their main component.
+ * The layers of a decoded Figma canvas as import inputs (the same as SVG import makes, plus frames and groups), in mm: { nodes, notes, pages }.
+ * Each page of the file is a group named after it, at its own place (`pages` counts them); frames stay frames; component copies show their main
+ * component. What holds other layers passes its opacity on to them.
  */
 export function figToLayers({ message }) {
   const notes = new Map(), note = (s) => notes.set(s, (notes.get(s) || 0) + 1), blobs = (message.blobs || []).map((b) => b.bytes);
@@ -127,37 +130,61 @@ export function figToLayers({ message }) {
   for (const list of kids.values()) list.sort((a, b) => (a.parentIndex.position < b.parentIndex.position ? -1 : a.parentIndex.position > b.parentIndex.position ? 1 : 0));
   const paint = (list, opacity) => { const v = (list || []).filter((p) => p.visible !== false); if (!v.length) return null; const p = v.find((q) => q.type === 'SOLID'); if (!p) { note(v.some((q) => q.type === 'IMAGE') ? 'pictures, drawn as flat grey' : 'gradient fills, drawn as flat grey'); return { color: '#9aa3ad', opacity: Math.round(opacity * 1000) / 1000 }; } if (v.length > 1) note('layers with more than one fill, drawn with the top solid one'); return { color: hex(p.color || {}), opacity: Math.round((p.color ? p.color.a ?? 1 : 1) * (p.opacity ?? 1) * opacity * 1000) / 1000 }; };
   const strokeOf = (n, op) => { const s = paint(n.strokePaints, op); if (!s || !(n.strokeWeight > 0)) return null; const o = { color: s.color, opacity: s.opacity, width: Math.max(n.strokeWeight * K, 0.001), cap: { ROUND: 'round', SQUARE: 'square' }[n.strokeCap] || 'butt', join: { ROUND: 'round', BEVEL: 'bevel' }[n.strokeJoin] || 'miter' }; if (Array.isArray(n.dashPattern) && n.dashPattern.some((v) => v > 0)) o.dash = n.dashPattern.slice(0, 8).map((v) => v * K); return o; };
-  const geomOf = (list, m) => (list || []).flatMap((g) => (typeof g.commandsBlob === 'number' && blobs[g.commandsBlob] ? commandsToSubpaths(blobs[g.commandsBlob], m) : []));
-  const asPath = (subs, fill, stroke, name) => { const closed = subs.filter((s) => s.closed), open = subs.filter((s) => !s.closed), out = []; if (closed.length) out.push({ kind: 'path', anchors: closed[0].anchors, closed: true, rings: closed.slice(1).map((s) => s.anchors), fill, stroke, name }); for (const s of open) out.push({ kind: 'path', anchors: s.anchors, closed: false, fill: null, stroke: stroke || (fill ? { color: fill.color, opacity: fill.opacity, width: 0.25, cap: 'butt', join: 'miter' } : null), name }); return out; };
+  const geomOf = (list, m) => (list || []).flatMap((g) => (typeof g.commandsBlob === 'number' && blobs[g.commandsBlob] ? commandsToSubpaths(blobs[g.commandsBlob], m).map((s) => ({ ...s, odd: g.windingRule === 'ODD' })) : []));
+  const asPath = (subs, fill, stroke, name) => {
+    const closed = subs.filter((s) => s.closed), open = subs.filter((s) => !s.closed), out = [], put = (rings, o) => { if (rings.length) out.push({ kind: 'path', anchors: rings[0], closed: true, rings: rings.slice(1), ...o, name }); };
+    const all = closed.map((s) => s.anchors), round = closed.filter((s) => !s.odd).map((s) => s.anchors), same = fill && round.length ? evenOdd(round) : null; if (same === undefined) note('outlines over each other, left empty where they overlap'); // Draft fills even-odd
+    if (!same) put(all, { fill, stroke }); else { put([...same, ...closed.filter((s) => s.odd).map((s) => s.anchors)], { fill, stroke: null }); if (stroke) put(all, { fill: null, stroke }); }
+    for (const s of open) out.push({ kind: 'path', anchors: s.anchors, closed: false, fill: null, stroke: stroke || (fill ? { color: fill.color, opacity: fill.opacity, width: 0.25, cap: 'butt', join: 'miter' } : null), name });
+    return out;
+  };
   const mtx = (n) => (n.transform ? [n.transform.m00, n.transform.m01, n.transform.m02, n.transform.m10, n.transform.m11, n.transform.m12] : I);
   const seen = new Set(), rounded = (n) => [n.cornerRadius, n.rectangleTopLeftCornerRadius, n.rectangleTopRightCornerRadius, n.rectangleBottomLeftCornerRadius, n.rectangleBottomRightCornerRadius].some((v) => v > 0);
-  const walk = (n, parentM, depth) => {
+  /** A line inside or outside the edge of a box, which is how Figma draws one unless told otherwise, as the box it runs along the middle of. */
+  const lined = (n, o) => {
+    const s = o.stroke, d = !s ? 0 : n.strokeAlign === 'INSIDE' ? -s.width / 2 : n.strokeAlign === 'OUTSIDE' ? s.width / 2 : 0; if (!d) return [o];
+    if (o.w + 2 * d < 1e-6 || o.h + 2 * d < 1e-6) return [{ ...o, fill: { color: s.color, opacity: s.opacity }, stroke: null }]; // the line is so wide that it covers all of it
+    return [{ ...o, x: o.x - d, y: o.y - d, w: o.w + 2 * d, h: o.h + 2 * d, ...(o.radius ? { radius: Math.max(0, o.radius + d) } : {}) }];
+  };
+  /** The lines a text stands in: as the file says they break, or else wrapped to its box. */
+  const linesOf = (n, t, face, w, h) => {
+    const list = (n.derivedTextData && n.derivedTextData.baselines) || n.textData.baselines, bare = (s) => s.replace(/\s+/g, ''), up = (b) => b.lineY ?? (b.position && b.position.y);
+    if (Array.isArray(list) && list.length) {
+      const rows = []; for (const b of list) { const words = t.slice(b.firstCharacter ?? 0, b.endCharacter), last = rows.at(-1); if (last && up(b) !== undefined && last.y === up(b)) last.words += words; else rows.push({ words, y: up(b) }); }
+      if (bare(rows.map((r) => r.words).join('')) === bare(t)) { const step = (rows.at(-1).y - rows[0].y) / (rows.length - 1) / (n.fontSize || 12); if (Math.abs(step - 1.25) > 0.1) note('text with a line spacing of its own, set at 1.25'); return rows.map((r) => r.words.replace(/\s+$/, '')); }
+    }
+    const rows = t.split('\n'), wide = (s) => wordsWidth({ text: s, ...face }) > w * 1.001; if (n.textAutoResize === 'WIDTH_AND_HEIGHT' || !(w > 0) || h < 2 * 1.1 * face.size || !rows.some(wide)) return rows;
+    note('wrapped text, whose lines may break elsewhere'); return rows.flatMap((row) => { const out = ['']; for (const word of row.split(' ')) { const on = out.at(-1) ? `${out.at(-1)} ${word}` : word; if (out.at(-1) && wide(on)) out.push(word); else out[out.length - 1] = on; } return out; });
+  };
+  const walk = (n, parentM, depth, up) => {
     if (n.visible === false) { note('hidden layers, left out'); return []; } if (depth > 40) { note('layers nested deeper than 40'); return []; }
     const key = keyOf(n.guid); if (seen.has(key)) return []; seen.add(key);
-    try { return convert(n, parentM, depth); } finally { seen.delete(key); }
+    try { return convert(n, parentM, depth, up); } finally { seen.delete(key); }
   };
-  const children = (n, m, depth) => (kids.get(keyOf(n.guid)) || []).flatMap((k) => walk(k, m, depth + 1));
-  const convert = (n, parentM, depth) => {
-    const m = mul(parentM, mtx(n)), op = n.opacity ?? 1, name = n.name || undefined, w = (n.size && n.size.x) || 0, h = (n.size && n.size.y) || 0, fill = paint(n.fillPaints, op), stroke = strokeOf(n, op);
-    if ((n.effects || []).some((e) => e.visible !== false)) note('shadows and blurs');
+  const children = (n, m, depth, op) => (kids.get(keyOf(n.guid)) || []).flatMap((k) => walk(k, m, depth + 1, op));
+  const convert = (n, parentM, depth, up) => {
+    if (n.mask === true) { note('masks, left off, so what they cut is whole'); return []; }
+    const m = mul(parentM, mtx(n)), own = n.opacity ?? 1, op = own * up, name = n.name || undefined, w = (n.size && n.size.x) || 0, h = (n.size && n.size.y) || 0, fill = paint(n.fillPaints, op), stroke = strokeOf(n, op), onEdge = (list) => { if (stroke && ['INSIDE', 'OUTSIDE'].includes(n.strokeAlign) && list.some((q) => q.closed)) note('lines inside or outside an outline, drawn on its edge'); return list; };
+    if ((n.effects || []).some((e) => e.visible !== false)) note('shadows and blurs'); if (n.blendMode && !['PASS_THROUGH', 'NORMAL'].includes(n.blendMode)) note('blend modes, drawn plainly');
+    const through = (list, back = false) => { if (own < 1 && own > 0 && (back ? list.length : lapping(list))) note('see-through groups, whose overlapping shapes show through each other'); };
     switch (n.type) {
-      case 'DOCUMENT': return children(n, I, depth);
-      case 'CANVAS': { if (n.internalOnly) return []; const c = children(n, I, depth); return c.length ? [{ kind: 'group', name: name || 'Page', children: c }] : []; }
+      case 'DOCUMENT': return children(n, I, depth, op);
+      case 'CANVAS': { if (n.internalOnly) return []; const c = children(n, I, depth, 1); return c.length ? [{ kind: 'group', name: name || 'Page', children: c }] : []; }
       case 'FRAME': case 'COMPONENT': case 'COMPONENT_SET': case 'SYMBOL': case 'SECTION': case 'INSTANCE': {
-        let c = children(n, m, depth);
-        if (n.type === 'INSTANCE' && !c.length && n.symbolData && n.symbolData.symbolID) { const sym = byKey.get(keyOf(n.symbolData.symbolID)); if (sym) c = children(sym, m, depth); if ((n.symbolData.symbolOverrides || []).length) note('changes made to copies of components (they show the main component)'); }
-        if (axisAligned(m) && w > 0 && h > 0) { const [x0, y0] = ap(m, 0, 0), [x1, y1] = ap(m, w, h); if (stroke) note('outlines of frames, left off'); if (rounded(n)) note('round corners of frames, drawn square'); return [{ kind: 'frame', name, x: x0, y: y0, w: x1 - x0, h: y1 - y0, fill, children: c }]; }
+        let c = children(n, m, depth, op); if (n.type === 'FRAME' && n.resizeToFit === true) { through(c); return c.length ? [{ kind: 'group', name, children: c }] : []; } // a group, as newer files write one
+        if (n.type === 'INSTANCE' && !c.length && n.symbolData && n.symbolData.symbolID) { const sym = byKey.get(keyOf(n.symbolData.symbolID)); if (sym) c = children(sym, m, depth, op); if ((n.symbolData.symbolOverrides || []).length) note('changes made to copies of components (they show the main component)'); }
+        through(c, !!fill); if (axisAligned(m) && w > 0 && h > 0) { const [x0, y0] = ap(m, 0, 0), [x1, y1] = ap(m, w, h), b = inputsBox(c); if (n.frameMaskDisabled === true && !isEmpty(b) && (b.x0 < x0 - 0.01 || b.y0 < y0 - 0.01 || b.x1 > x1 + 0.01 || b.y1 > y1 + 0.01)) note('frames that show what reaches past them, cut at their edge'); if (stroke) note('outlines of frames, left off'); if (rounded(n)) note('round corners of frames, drawn square'); return [{ kind: 'frame', name, x: x0, y: y0, w: x1 - x0, h: y1 - y0, fill, children: c }]; }
         if (fill || stroke) note('fills and outlines of turned frames, left off'); note('turned frames, kept as groups'); return c.length ? [{ kind: 'group', name, children: c }] : [];
       }
-      case 'GROUP': { const c = children(n, m, depth); return c.length ? [{ kind: 'group', name, children: c }] : []; }
-      case 'BOOLEAN_OPERATION': { const g = geomOf(n.fillGeometry, m); if (g.length) return asPath(g, fill, stroke, name); const c = children(n, m, depth); return c.length ? [{ kind: 'group', name, children: c }] : []; }
+      case 'GROUP': { const c = children(n, m, depth, op); through(c); return c.length ? [{ kind: 'group', name, children: c }] : []; }
+      case 'BOOLEAN_OPERATION': { const g = geomOf(n.fillGeometry, m); if (g.length) return onEdge(asPath(g, fill, stroke, name)); const c = children(n, m, depth, op); return c.length ? [{ kind: 'group', name, children: c }] : []; }
       case 'RECTANGLE': case 'ROUNDED_RECTANGLE': {
-        if (axisAligned(m) && w > 0 && h > 0) { const [x0, y0] = ap(m, 0, 0), [x1, y1] = ap(m, w, h), r = Math.max(n.cornerRadius || 0, n.rectangleTopLeftCornerRadius || 0) * m[0] * K; if (n.rectangleCornerRadiiIndependent) note('rectangles with different corners, given one corner size'); return [{ kind: 'rect', name, x: x0, y: y0, w: x1 - x0, h: y1 - y0, ...(r > 0 ? { radius: Math.min(r, (x1 - x0) / 2, (y1 - y0) / 2) } : {}), fill, stroke }]; }
+        if (axisAligned(m) && w > 0 && h > 0) { const [x0, y0] = ap(m, 0, 0), [x1, y1] = ap(m, w, h), r = Math.max(n.cornerRadius || 0, n.rectangleTopLeftCornerRadius || 0) * m[0] * K; if (n.rectangleCornerRadiiIndependent) note('rectangles with different corners, given one corner size'); return lined(n, { kind: 'rect', name, x: x0, y: y0, w: x1 - x0, h: y1 - y0, ...(r > 0 ? { radius: Math.min(r, (x1 - x0) / 2, (y1 - y0) / 2) } : {}), fill, stroke }); }
         break;
       }
       case 'ELLIPSE': {
         const arc = n.arcData, whole = !arc || (Math.abs((arc.endingAngle ?? 2 * Math.PI) - (arc.startingAngle ?? 0)) >= 2 * Math.PI - 1e-6 && !(arc.innerRadius > 0));
-        if (whole && axisAligned(m) && w > 0 && h > 0) { const [x0, y0] = ap(m, 0, 0), [x1, y1] = ap(m, w, h); return [{ kind: 'ellipse', name, x: x0, y: y0, w: x1 - x0, h: y1 - y0, fill, stroke }]; }
+        if (whole && axisAligned(m) && w > 0 && h > 0) { const [x0, y0] = ap(m, 0, 0), [x1, y1] = ap(m, w, h); return lined(n, { kind: 'ellipse', name, x: x0, y: y0, w: x1 - x0, h: y1 - y0, fill, stroke }); }
         break;
       }
       case 'LINE': { const [x0, y0] = ap(m, 0, 0), [x1, y1] = ap(m, w, 0); return [{ kind: 'path', name, anchors: [{ x: x0, y: y0 }, { x: x1, y: y1 }], closed: false, fill: null, stroke: stroke || { color: '#000000', opacity: 1, width: K, cap: 'butt', join: 'miter' } }]; }
@@ -165,20 +192,22 @@ export function figToLayers({ message }) {
         const t = n.textData && n.textData.characters; if (!t || !t.trim()) return [];
         if (!axisAligned(m)) note('turned or slanted text, set straight');
         const [x, y] = ap(m, 0, 0), fam = String((n.fontName && n.fontName.family) || '').toLowerCase(), style = String((n.fontName && n.fontName.style) || '');
-        const size = Math.max((n.fontSize || 12) * Math.abs(m[4] || 1) * K, 0.1), lines = t.split('\n');
+        const size = Math.max((n.fontSize || 12) * Math.abs(m[4] || 1) * K, 0.1), gap = n.letterSpacing; if (stroke) note('outlines of letters, left off'); if (/italic|oblique/i.test(style)) note('slanted letters, set upright');
+        if (gap && Math.abs(gap.value || 0) > (gap.units === 'PIXELS' ? 0.02 * (n.fontSize || 12) : 2)) note('letters set wide or close, set plainly'); if ((n.textData.characterStyleIDs || []).some((v) => v > 0)) note('text in more than one style, given one');
         const face = { font: /mono|code|courier|consol/.test(fam) ? 'mono' : /serif|times|georgia|garamond/.test(fam) && !/sans/.test(fam) ? 'serif' : 'sans', weight: /bold|black|heavy|semibold|extrabold/i.test(style) ? 700 : 400 };
-        return [{ kind: 'text', name, x, y, w: Math.max(w * K, wordsWidth({ text: t, size, ...face })), h: Math.max(h * K, lines.length * size * 1.25), size, text: t, ...face, align: { CENTER: 'center', RIGHT: 'right' }[n.textAlignHorizontal] || 'left', fill: fill || { color: '#000000', opacity: 1 } }];
+        const lines = linesOf(n, t, { size, ...face }, w * K, h * K), cased = { UPPER: (s) => s.toUpperCase(), LOWER: (s) => s.toLowerCase() }[n.textCase] || ((s) => s), text = cased(lines.join('\n')), align = { CENTER: 'center', RIGHT: 'right' }[n.textAlignHorizontal] || 'left', wide = Math.max(w * K, wordsWidth({ text, size, ...face })), more = wide - w * K;
+        return [{ kind: 'text', name, x: x - (align === 'center' ? more / 2 : align === 'right' ? more : 0), y, w: wide, h: Math.max(h * K, lines.length * size * 1.25), size, text, ...face, align, fill: fill || { color: '#000000', opacity: 1 } }];
       }
       case 'VECTOR': case 'STAR': case 'REGULAR_POLYGON': case 'POLYGON': break;
       case 'SLICE': return [];
       default: note(`${String(n.type).toLowerCase().replace(/_/g, ' ')} layers`); return [];
     }
     // anything else with outlines: the shape's own path, or its stroke's outline when it has only a stroke
-    const g = geomOf(n.fillGeometry, m); if (g.length) return asPath(g, fill, stroke, name);
+    const g = geomOf(n.fillGeometry, m); if (g.length) return onEdge(asPath(g, fill, stroke, name));
     const sg = geomOf(n.strokeGeometry, m); if (sg.length) return asPath(sg, paint(n.strokePaints, op), null, name);
     note('shapes with no outline in the file'); return [];
   };
-  const doc = all.find((n) => n.type === 'DOCUMENT'), roots = doc ? walk(doc, I, 0) : all.filter((n) => n.type === 'CANVAS').flatMap((c) => walk(c, I, 0));
+  const doc = all.find((n) => n.type === 'DOCUMENT'), roots = doc ? walk(doc, I, 0, 1) : all.filter((n) => n.type === 'CANVAS').flatMap((c) => walk(c, I, 0, 1));
   const nodes = roots.length === 1 && roots[0].kind === 'group' ? roots[0].children : roots; // one page needs no wrapper of its own
-  return { nodes, notes: [...notes].map(([what, n]) => `${n} × ${what}`) };
+  return { nodes, notes: [...notes].map(([what, n]) => `${n} × ${what}`), pages: roots.length };
 }

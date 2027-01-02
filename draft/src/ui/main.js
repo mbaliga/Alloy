@@ -7,7 +7,7 @@
 // a shortcut for every action from one list (src/ui/actions.js), double tap goes inside, two-finger tap undoes and three-finger tap redoes.
 // On a touch screen a tool acts when the finger lifts, so a second finger can always turn it into a zoom; once a pen has been used, fingers
 // only move the view, and a hand resting on the screen does nothing.
-import { newDoc, act, tryAct, fromFile, toFile, exprUnits, scopeOf, styled, LIMIT, TAGS } from '../doc.js';
+import { newDoc, act, tryAct, fromFile, toFile, exprUnits, scopeOf, styled, largest, LIMIT, TAGS } from '../doc.js';
 import { costOf, pageChanged } from '../sharing.js';
 import { isUnit, UNITS, UNIT_NAMES, parseLength, parseNumber, readAs, formatLength } from '../units.js';
 import { toScreen, toWorld, pan, zoomAt, zoomTo, fit, visible, rulerTicks, gridLines, showPixelGrid, snapTo, guideAt, zoomPercent, Z_100 } from '../view.js';
@@ -15,7 +15,7 @@ import { find, walk, indexOf, boxOf, boxesOf, isEmpty, hitTest, marquee, scopeLi
 import { smartSnap, measure, resizeTo, snapPoint, HANDLES, handlePoint, shift, alignMoves, distributeMoves } from '../geom.js';
 import { PRESETS, PRESET } from '../presets.js';
 import { DEFAULT_STYLE, DEFAULT_FILL, PT, LINE_HEIGHT, cssFont, segments, smoothStroke, textBox, KINDS, LINES, lineKind, snapPointsOf } from '../shapes.js';
-import { makeActions, keyOf, keyWords } from './actions.js';
+import { makeActions, keyOf, keyWords, whyNot } from './actions.js';
 import { renderLayers } from './layers.js';
 import { icon, el } from './icon.js';
 import { freeArea, lane, moveInto, meet as meetBox, beside, aside } from './places.js';
@@ -470,7 +470,7 @@ function ctx() {
     edit: () => startEdit(ids()[0]), pickSeveral: () => pickSeveral(), toPath: () => toPath(),
     anchor: () => (S.edit && S.anchor !== null && S.anchor !== undefined ? S.anchor : null),
     join: joinRuns, apart: () => takeApart(ids()[0]),
-    combine: (how) => one(change([{ op: 'combine', page: S.page, ids: ids(), how }])),
+    combine: (how) => one(change([{ op: 'combine', page: S.page, ids: ids(), how }], { help: how === 'subtract' ? fromLargest : null })),
     inFrame: () => S.sel.size === 1 && at(ids()[0])?.parent?.type === 'frame',
     align: (how) => { const nodes = selNodes(), bs = nodes.map(boxOf), ref = nodes.length > 1 ? selBox() : boxOf(at(nodes[0].id).parent); moveEach(nodes, alignMoves(bs, how, ref)); },
     distribute: (axis) => { const nodes = selNodes(); moveEach(nodes, distributeMoves(nodes.map(boxOf), axis)); },
@@ -478,6 +478,11 @@ function ctx() {
     con: (t) => conOps(t), constrain, toggleAsk: () => toggleAsk(), toggleParams: () => toggleParams(), addPage, renamePage, deletePage,
     showKeys, newDrawing, openFile: () => $('#fpick').click(), saveHere, saveCopy, exportSheet: () => toggleFiles(true, true),
   };
+}
+/** When nothing is left because the large shape lies over the small ones: a way to put it under them and subtract all the same. */
+function fromLargest(e) {
+  const big = largest(selNodes()), f = at(big.id), low = Math.min(...[...S.sel].map((id) => at(id).index)); if (f.index === low || !/to the back first/.test(e.message)) return null;
+  return [`Subtract from ${big.name}`, () => { const r = change([{ op: 'reorder_node', page: S.page, id: big.id, parent: f.parent ? f.parent.id : null, index: low }, { op: 'combine', page: S.page, ids: [...S.sel], how: 'subtract' }]); if (r) { S.sel = new Set([r.steps[1].op.id]); paintChrome(); draw(); } }];
 }
 /** Move each layer by its own amount, as one change (one undo). */
 function moveEach(nodes, moves) {
@@ -756,12 +761,14 @@ function styleField(which) {
 }
 /** Do what changes the size or the place of layers, and bring them back into sight if that took them out of it or made them larger than the view. */
 function keepInView(ids, run) {
-  const on = () => { const b = boxesOf(ids.map(at).filter(Boolean).map((f) => f.node)); if (isEmpty(b)) return null; const q = sbox(b), c = cv.getBoundingClientRect(); return { left: q.x0 + c.left, top: q.y0 + c.top, right: q.x1 + c.left, bottom: q.y1 + c.top }; }, b0 = on(), was = b0 && moveInto(b0, freeNow(), 0), r = run(), now = r && on();
-  if (now && ((was && ((!was.dx && !was.dy) || !moveInto(now, freeNow(), 0))) || !meetBox(now, freeNow()))) bringToView(ids); return r;
+  // what lay in the strip beside the bars, in sight but not between them, was drawn there: a new size does not carry the page away from under it
+  const c0 = cv.getBoundingClientRect(), strip = (q) => { const m = q && moveInto(q, c0, 0); return !!m && !m.dx && !m.dy && !meetBox(q, freeNow(false)); }, on = () => { const b = boxesOf(ids.map(at).filter(Boolean).map((f) => f.node)); if (isEmpty(b)) return null; const q = sbox(b), c = cv.getBoundingClientRect(); return { left: q.x0 + c.left, top: q.y0 + c.top, right: q.x1 + c.left, bottom: q.y1 + c.top }; }, b0 = on(), was = b0 && moveInto(b0, freeNow(), 0), beyond = strip(b0), r = run(), now = r && on();
+  if (now && !(beyond && strip(now)) && ((was && ((!was.dx && !was.dy) || !moveInto(now, freeNow(), 0))) || !meetBox(now, freeNow()))) bringToView(ids); return r;
 }
 function boxField(k) {
   const ns = selNodes(), n = ns[0], q = '#bx-' + k; if (!n || !touched($(q))) return; const r = parseLength($(q).value, unit()), b = ns.length === 1 ? boxOf(n) : selBox();
   if (r.error || ((k === 'w' || k === 'h') && !(r.mm > 0))) return refuse(q, r.error || 'A size has to be above zero.');
+  if ((k === 'w' || k === 'h') && b[k === 'w' ? 'x1' : 'y1'] - b[k === 'w' ? 'x0' : 'y0'] < 1e-9) return refuse(q, k === 'h' ? `This is level, so it has no height to change.${ns.length === 1 && isLine(n) ? ' Use Angle to tilt it.' : ''}` : `This is upright, so it has no width to change.${ns.length === 1 && isLine(n) ? ' Use Angle to tilt it.' : ''}`);
   const v = { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 }; if (ns.length === 1 && n.type === 'ellipse') { if (k === 'w') v.x += (v.w - r.mm) / 2; if (k === 'h') v.y += (v.h - r.mm) / 2; } // a circle is placed by its centre
   v[k] = r.mm; const sized = k === 'w' || k === 'h', moved = sized ? { dx: 0, dy: 0 } : { dx: v.x - b.x0, dy: v.y - b.y0 }, to = { x0: v.x, y0: v.y, x1: v.x + v.w, y1: v.y + v.h }, ids = topIds();
   const ops = moved.dx || moved.dy ? [{ op: 'move_nodes', page: S.page, ids, ...moved }, ...settle(ids, moved)] : boxOps(b, to), res = keepInView(ids, () => (ns.length === 1 && sized ? setSize(n, k, r.mm, ops) : change(ops, { quiet: true, help: dimHelp(n) })));
@@ -876,7 +883,7 @@ cv.addEventListener('pointerdown', (e) => {
   if (S.tool === 'line') { start({ kind: 'line', start: snapPt(w, e), end: null }); return; }
   if (S.tool === 'pencil') { start({ kind: 'pencil', pts: [w], last: p }); return; }
   if (S.tool === 'pen') { penDown(e, p, w, tol, start, tap); return; }
-  if (S.tool === 'trim') { tap(() => { const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e), box: boxAt }); if (n && ['path', 'rect', 'ellipse'].includes(n.type) && !canvasLocked(n.id)) { if (change([...(n.type === 'path' ? [] : [{ op: 'to_path', page: S.page, ids: [n.id] }]), { op: 'trim', page: S.page, id: n.id, at: w }], { quiet: true })) blip(500); } else note('Tap the part of an outline to cut away, where something crosses it.'); }); return; }
+  if (S.tool === 'trim') { tap(() => { const n = shapeAt(w, tolMm(e)); if (n && ['path', 'rect', 'ellipse'].includes(n.type) && !canvasLocked(n.id)) { if (change([...(n.type === 'path' ? [] : [{ op: 'to_path', page: S.page, ids: [n.id] }]), { op: 'trim', page: S.page, id: n.id, at: w }], { quiet: true })) blip(500); } else note('Tap the part of an outline to cut away, where something crosses it.'); }); return; }
   if (S.tool === 'text') { start({ kind: 'textplace', w0: snapPt(w, e) }); return; }
   if (S.tool === 'dim') { tap(() => dimTap(w, tolMm(e), e)); return; }
   { const near = touch ? 12 : 4, hit = dimHits.find((q) => p[0] >= q.box.x0 - near && p[0] <= q.box.x1 + near && p[1] >= q.box.y0 - near && p[1] <= q.box.y1 + near); if (hit) { const k = (page().constraints || []).find((c) => c.id === hit.id); start({ kind: 'dimlabel', id: hit.id, w0: w, off0: (k && k.dim && k.dim.off) || 0 }); return; } }
@@ -998,8 +1005,10 @@ function editDown(p, w, tol, near) {
 /** The sides picked of the path being edited, one or two, for a size or to hold them level, upright, square or alike. */
 const sidesNow = () => { const n = S.edit && at(S.edit)?.node; if (!n || n.type !== 'path' || !S.sides) return []; const all = geometryOf(n).lines; return S.sides.filter((r) => r in all); };
 function tapSide(ref, w, tol) { const was = sidesNow(); if (!ref && holeAt(w, tol, S.edit)) tellHole(S.edit); S.anchor = null; S.sides = !ref ? [] : was.includes(ref) ? was.filter((r) => r !== ref) : [...was, ref].slice(-2); blip(760); paintChrome(); draw(); }
+/** The shape whose line or fill is here, in whatever groups it lies: every file comes in as a group, and the tools that work on a line reach it there. */
+function shapeAt(w, tol) { let n = hitTest(page(), w, { scope: S.scope, tol, box: boxAt }); while (n && (n.type === 'group' || n.type === 'frame')) n = hitTest(page(), w, { scope: n.id, tol, box: boxAt }); return n; }
 /** The shape one of whose holes has its edge here: its holes are not layers of their own. */
-function holeAt(w, tol, id = null) { const n = hitTest(page(), w, { scope: S.scope, tol, box: boxAt }); if (!n || n.type !== 'path' || !n.rings || (id && n.id !== id)) return null; const far = (a) => nearestOn(edgesOf(a, true), w).d, d = Math.min(...n.rings.map(far)); return d <= tol && d < far(n.anchors) ? n : null; }
+function holeAt(w, tol, id = null) { const n = shapeAt(w, tol); if (!n || n.type !== 'path' || !n.rings || (id && n.id !== id)) return null; const far = (a) => nearestOn(edgesOf(a, true), w).d, d = Math.min(...n.rings.map(far)); return d <= tol && d < far(n.anchors) ? n : null; }
 function tellHole(id) { note(`This hole is part of ${at(id).node.name}. Take the shape apart to measure, size or move it.`, { act: ['Take apart', () => takeApart(id)] }); }
 /** The outside of a shape and each of its holes as layers of their own, all picked. */
 function takeApart(id) { const r = change([{ op: 'take_apart', page: S.page, id }]); if (!r) return; S.edit = null; S.anchor = null; S.sel = new Set([id, ...r.steps[0].op.parts.map((q) => q.id).filter(Boolean)]); paintChrome(); draw(); blip(900); }
@@ -1098,6 +1107,11 @@ for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, 
 
 // ───────── buttons, fields and keys
 /** Words typed in a field are the field's; a button or a row with the keyboard on it has Enter and Space to itself. */
+/** Ctrl+Z and Ctrl+Y in a field that holds just what it was given are the drawing's: there is no typing in it to take back. */
+function stepInField(e) {
+  const f = e.target, k = String(e.key).toLowerCase(); if (!(e.ctrlKey || e.metaKey) || e.altKey || (k !== 'z' && k !== 'y') || S.loading || f.tagName === 'TEXTAREA' || (f.tagName === 'INPUT' && touched(f))) return false;
+  e.preventDefault(); if (k === 'y' || e.shiftKey) redo(); else undo(); if (!$('#boxcard').hidden) paintBox(true); if (!$('#dpop').hidden) paintDim(true); if (f === document.activeElement) f.select?.(); return true;
+}
 const typing = (t) => !!(t && t.matches && t.matches('input,select,textarea')), held = (t) => !!(t && t.closest && t.closest('button,a,summary,[role=treeitem]'));
 const closeBoxCard = () => { depart('#boxcard'); $('#boxcard').hidden = true; arrange(); };
 const settings = (on = $('#sheet').hidden) => { if (on === !$('#sheet').hidden) return; if (on) { openBeside(() => { $('#sheet').hidden = false; onlyCard('#sheet'); paintChrome(); }); arrive('#sheet'); } else { depart('#sheet'); $('#sheet').hidden = true; viewBack(); paintChrome(); } };
@@ -1169,12 +1183,12 @@ for (const [id, w] of [['#bx-fill', 'fill'], ['#bx-fillop', 'opacity'], ['#bx-st
 for (const [id, fn] of [['#bx-offby', runOffset], ['#bx-filr', runFillet], ['#bx-turnby', runTurn]]) field(id, () => { const ok = fn(); if (ok) blip(900); return ok; }, { always: true });
 for (const id of ['#bx-len', '#bx-ang']) field(id, () => { const ok = lineField(); if (ok) blip(880); return ok; });
 $('#xwhat').addEventListener('change', () => { S.what = $('#xwhat').value; paintExports(); });
-field('#dp-val', () => setDimFromField(), { leave: closeDim, always: true }); $('#dp-val').addEventListener('keydown', (e) => e.stopPropagation());
-$('#pe-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') addParam(); if (e.key !== 'Escape') e.stopPropagation(); }); $('#pn-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#pe-new').focus(); if (e.key !== 'Escape') e.stopPropagation(); });
+field('#dp-val', () => setDimFromField(), { leave: closeDim, always: true }); $('#dp-val').addEventListener('keydown', (e) => { stepInField(e); e.stopPropagation(); });
+$('#pe-new').addEventListener('keydown', (e) => { stepInField(e); if (e.key === 'Enter') addParam(); if (e.key !== 'Escape') e.stopPropagation(); }); $('#pn-new').addEventListener('keydown', (e) => { stepInField(e); if (e.key === 'Enter') $('#pe-new').focus(); if (e.key !== 'Escape') e.stopPropagation(); });
 $('#plist').addEventListener('change', (e) => { const f = e.target.closest('[data-param]'); if (!f) return; const v = f.value.trim(), q = (S.doc.params || []).find((x) => x.name === f.dataset.param); if (!q || v === q.expr) return; const said = readAs(v, exprUnits(S.doc)); if (!keepInView(page().nodes.map((n) => n.id), () => change([{ op: 'set_param', name: q.name, expr: v }], { quiet: true }))) { f.classList.add('bad'); } else { blip(880); if (said) note(said, { stay: true, undo: true }); } paintParams(); });
 $('#plist').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-param]')) e.target.blur(); if (e.key !== 'Escape') e.stopPropagation(); });
 $('#askin').addEventListener('input', paintAsk);
-$('#askin').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); askNow(); } if (e.key === 'Escape') { e.preventDefault(); if (asking) asking.abort(); else toggleAsk(false); } e.stopPropagation(); });
+$('#askin').addEventListener('keydown', (e) => { stepInField(e); if (e.key === 'Enter') { e.preventDefault(); askNow(); } if (e.key === 'Escape') { e.preventDefault(); if (asking) asking.abort(); else toggleAsk(false); } e.stopPropagation(); });
 for (const id of ['#ai-prov', '#ai-key', '#ai-model', '#ai-base']) $(id).addEventListener('change', saveAI);
 for (const id of ['#ai-key', '#ai-model', '#ai-base']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') $(id).blur(); if (e.key !== 'Escape') e.stopPropagation(); });
 $('#ted').addEventListener('input', sizeText);
@@ -1184,7 +1198,7 @@ let clipWait = 0; // a browser that sends no clipboard event for the keys still 
 document.addEventListener('keydown', (e) => {
   if ($('#dlg').open) return; keyed = true; if (e.key === 'Alt') { S.measuring = true; draw(); }
   if (typing(e.target) && e.key === 'Escape') { const c = e.target.closest('#sheet,#files,#params'); if (c) { e.preventDefault(); ({ sheet: () => settings(false), files: () => toggleFiles(false), params: () => toggleParams(false) })[c.id](); } } // in a card's field Esc closes the card
-  if (typing(e.target) || S.loading) return; const mod = e.ctrlKey || e.metaKey, k = e.key;
+  if (typing(e.target)) { stepInField(e); return; } if (S.loading) return; const mod = e.ctrlKey || e.metaKey, k = e.key;
   if ((k === ' ' || k === 'Enter') && !mod && held(e.target)) return;
   if (S.drag) { if (k === 'Escape' || (mod && k.toLowerCase() === 'z')) { e.preventDefault(); dropDrag(); } return; } // in the middle of a drag only the ways out of it count
   if ((k === 'Delete' || k === 'Backspace') && !mod && S.dimSel && !$('#dpop').hidden) { e.preventDefault(); if ($('#dp-del').disabled) note('That layer is locked. Unlock it first.'); else $('#dp-del').click(); return; } // the open card's own Delete
@@ -1210,7 +1224,8 @@ document.addEventListener('keydown', (e) => {
   if (!mod && (k === '-' || k === '_')) { zoomBy(1 / 1.5); return; }
   const key = keyOf(e), a = ACTIONS.find((x) => x.key === key && x.when(ctx()));
   if (a && a.native) { clearTimeout(clipWait); clipWait = setTimeout(() => a.run(ctx()), 150); return; }
-  if (a) { e.preventDefault(); perform(a); }
+  if (a) { e.preventDefault(); perform(a); return; }
+  const no = whyNot(ACTIONS.find((x) => x.key === key), ctx()); if (no) { e.preventDefault(); note(no); }
 });
 document.addEventListener('keyup', (e) => { if (e.key === 'Alt') { S.measuring = false; draw(); } if (e.key === ' ') { S.space = false; cv.style.cursor = toolCursor(); } });
 addEventListener('blur', () => { S.space = false; S.measuring = false; });
@@ -1492,8 +1507,8 @@ async function openRecent(r) {
   let doc; try { doc = fromFile(text); } catch (e) { question({ title: 'This drawing cannot be opened', text: `${e.message} You can still save it as a file, just as it is.`, buttons: [{ label: 'Cancel', quiet: true }, { label: 'Save it as a file', main: true, run: async () => ((await saveText(text, r.name)) ? undefined : 'It was not saved.') }] }); return; }
   const p = await park(`"${r.name}"`); if (!p.ok) return; toggleFiles(false); replaceDoc(doc, `Opened ${r.name}`, p.kept); lastOf(doc.id, r.id);
 }
-/** A file large enough to take a moment: said before the page is busy with it. */
-const reading = (name, size) => (size > 4e5 ? (note(`Reading ${name}…`), new Promise((r) => setTimeout(r, 40))) : null);
+/** A file large enough to take a moment, as one with a few thousand dots is: said before the page is busy with it. */
+const reading = (name, size) => (size > 1e5 ? (note(`Reading ${name}…`), new Promise((r) => setTimeout(r, 40))) : null);
 let booted = null; const bootDone = new Promise((r) => { booted = r; });
 async function openFiles(files) {
   await bootDone; // a file handed over at launch waits for the saved drawing to load, or the drawing would replace it

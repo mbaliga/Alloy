@@ -74,7 +74,9 @@ const fontOk = (f) => { if (!(f in FONTS)) throw new Error('A font is sans, seri
 const alignOk = (a) => { if (!['left', 'center', 'right'].includes(a)) throw new Error('Text lines up left, center or right.'); return a; };
 const parentOk = (p, id) => { if (id === undefined) return; const f = find(p, id); if (!f || f.node.type !== 'frame') throw new Error('A layer can go inside a frame, or on the page.'); if (isLocked(p, id)) throw new Error(`${f.node.name} is locked. Unlock it first.`); };
 /** Gives free names on a page, "Line 1", "Line 2" and on, having read the names there once. */
-const namer = (p) => { const used = new Set([...walk(p.nodes)].map(({ node }) => node.name)), next = new Map(); return (base) => { let n = next.get(base) || 1; while (used.has(`${base} ${n}`)) n++; next.set(base, n + 1); used.add(`${base} ${n}`); return `${base} ${n}`; }; };
+const namer = (p) => { const used = new Set([...walk(p.nodes)].map(({ node }) => node.name)), next = new Map(), call = (base, from = 1) => { let n = next.get(base) || from; while (used.has(`${base} ${n}`)) n++; next.set(base, n + 1); used.add(`${base} ${n}`); return `${base} ${n}`; }; call.used = used; return call; };
+/** What a copy of a layer is called: its own name while that is free, or else the next number. Text is called by its words, and a group or a frame somebody named names a layer in CAD files, so those keep theirs. */
+function copyName(call, n) { const m = n.name.match(/^(.*\S) \d+$/); if (!call.used.has(n.name)) { call.used.add(n.name); return n.name; } return n.type === 'text' || (n.children && !/^(Group|Frame) \d+$/.test(n.name)) ? n.name : call(m ? m[1] : n.name, m ? 1 : 2); }
 const freeName = (p, base) => namer(p)(base);
 const KIND_NAME = { rect: 'Rectangle', ellipse: 'Ellipse', path: 'Path', text: 'Text' };
 const gridsOk = (list) => {
@@ -92,10 +94,10 @@ const layerOk = (v) => typeof v === 'string' && v.length > 0 && v.length <= 255 
 const isShape = (n) => KINDS.includes(n.type);
 /** Move any layer (frame or shape) by dx, dy; groups have no position of their own. */
 const shiftNode = (n, dx, dy) => { if (n.type !== 'group') translate(n, dx, dy); };
-/** Put a layer into the box { x, y, w, h }: a shape is scaled, a frame takes the size, and a group scales what is in it. */
-function fitInto(p, n, op) {
+/** Put a layer into the box { x, y, w, h }: a shape is scaled, a frame takes the size, and a group scales what is in it. `own`: by itself, not as one of several. */
+function fitInto(p, n, op, own = true) {
   const b = boxOf(n), sx = op.w / Math.max(b.x1 - b.x0, 1e-12), sy = op.h / Math.max(b.y1 - b.y0, 1e-12), nb = { x0: op.x, y0: op.y, x1: op.x + op.w, y1: op.y + op.h };
-  if (isShape(n)) { scaleShape(n, b, nb); return; }
+  if (isShape(n)) { scaleShape(n, b, nb, own); return; }
   if (n.type === 'frame') { // what is inside keeps its place against the frame's top left corner, as in Figma
     const dx = op.x - n.x, dy = op.y - n.y, moved = new Set([n.id]);
     for (const { node } of walk(n.children)) { moved.add(node.id); shiftNode(node, dx, dy); }
@@ -106,6 +108,8 @@ function fitInto(p, n, op) {
 }
 /** The layers a style step reaches: those picked, and for a group the shapes in it. */
 export const styled = (p, ids) => { const out = new Map(), all = indexOf(p), add = (n) => { if (n.type === 'group') n.children.forEach(add); else out.set(n.id, n); }; for (const id of ids) { const e = all.get(id); if (e) add(e.node); } return [...out.values()]; };
+/** The layer with the largest box. */
+export const largest = (nodes) => { const size = (n) => { const b = boxOf(n); return (b.x1 - b.x0) * (b.y1 - b.y0); }; return nodes.reduce((m, n) => (size(n) > size(m) ? n : m)); };
 const guideWords = (doc, g) => `The ${g.axis === 'x' ? 'vertical' : 'horizontal'} guide at ${where(doc, g)}`;
 
 const RESERVED = new Set(['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'abs', 'min', 'max', 'round', 'floor', 'ceil', 'pow', 'hypot', 'pi', 'tau', ...Object.keys(UNITS)]);
@@ -160,6 +164,9 @@ const lineOf = (n) => n.stroke || (n.fill ? { color: n.fill.color, width: 0.5, o
 const roundWords = (p, refs) => { const n = find(p, nodeOfRef(refs.find(isRound))).node; return n.rings ? `This hole is part of ${n.name}, so its size only shows here. Take the shape apart to change it.` : `${n.name} is an outline, not a circle, so its size only shows here.`; };
 /** Points changed by a step: a new number of points renumbers them, so constraints follow the places, not the numbers. */
 const newPoints = (p, n, set) => { const was = geometryOf(n), k = n.anchors.length; set(); if (n.anchors.length !== k) followRefs(p, was, [n]); };
+
+/** After sides of a layer may have come to run the other way: on which side of them the constraints on it lie now. */
+function resign(p, id) { const geo = pageGeometry(p); for (const c of p.constraints) if (c.refs.some((r) => nodeOfRef(r) === id) && c.refs.every((r) => kindOfRef(geo, r))) { if (c.type === 'angle') { aimRays(geo, c); c.value = measure(geo, c); } delete c.sign; const sign = signOf(p, c); if (sign !== undefined) c.sign = sign; } }
 
 const newNodeId = (ctx, type) => ctx.newId(type === 'group' ? 'gr' : type === 'frame' ? 'f' : 's');
 const middleOf = (p, ids, about) => { if (Array.isArray(about)) return [finite(about[0], 'A centre'), finite(about[1], 'A centre')]; const b = boxesOf(ids.map((id) => find(p, id).node)); if (isEmpty(b)) throw new Error('There is nothing in that group to turn.'); return [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]; };
@@ -381,7 +388,7 @@ export const OPS = defineOps({
       const boxes = list.map((b) => { const e = all.get(b && b.id); if (!e) throw new Error('That layer is not on this page.'); const o = { id: b.id, x: finite(b.x, 'A position'), y: finite(b.y, 'A position'), w: finite(b.w, 'A width'), h: finite(b.h, 'A height') }; if (e.node.type === 'path' ? !(o.w >= 0 && o.h >= 0 && o.w + o.h > 0) : !(o.w > 0 && o.h > 0)) throw new Error('A width and a height have to be above zero.'); return o; });
       return { op: 'set_boxes', page: op.page, boxes };
     },
-    apply(doc, op) { const p = pageOf(doc, op.page), all = indexOf(p); for (const b of op.boxes) fitInto(p, all.get(b.id).node, b); },
+    apply(doc, op) { const p = pageOf(doc, op.page), all = indexOf(p); for (const b of op.boxes) fitInto(p, all.get(b.id).node, b, op.boxes.length === 1); },
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.boxes.map((b) => b.id))} sized`,
     targets: (op, doc) => lockedIn(pageOf(doc, op.page), op.boxes.map((b) => b.id)),
   },
@@ -483,14 +490,14 @@ export const OPS = defineOps({
   },
   duplicate_nodes: {
     clean(op, doc, ctx) {
-      const p = pageOf(doc, op.page), ids = topOnly(p, idsOk(p, op.ids)), dx = finite(op.dx ?? 0, 'A move'), dy = finite(op.dy ?? 0, 'A move'), map = {}, all = indexOf(p);
-      for (const id of ids) for (const { node } of walk([all.get(id).node])) map[node.id] = newNodeId(ctx, node.type);
+      const p = pageOf(doc, op.page), ids = topOnly(p, idsOk(p, op.ids)), dx = finite(op.dx ?? 0, 'A move'), dy = finite(op.dy ?? 0, 'A move'), map = {}, names = {}, all = indexOf(p), call = namer(p);
+      for (const id of ids) for (const { node } of walk([all.get(id).node])) { map[node.id] = newNodeId(ctx, node.type); names[node.id] = copyName(call, node); }
       const { whole, cut } = conWithin(p, new Set(Object.keys(map))), cons = Object.fromEntries(whole.map((c) => [c.id, ctx.newId('k')]));
-      return { op: 'duplicate_nodes', page: op.page, ids, dx, dy, map, ...(whole.length ? { cons } : {}), ...(cut ? { cut } : {}) };
+      return { op: 'duplicate_nodes', page: op.page, ids, dx, dy, map, names, ...(whole.length ? { cons } : {}), ...(cut ? { cut } : {}) };
     },
     apply(doc, op) {
       const p = pageOf(doc, op.page);
-      const copy = (n) => { const c = { ...JSON.parse(JSON.stringify({ ...n, children: undefined })), id: op.map[n.id] }; if (n.children) c.children = n.children.map(copy); delete c.locked; shiftNode(c, op.dx, op.dy); return c; };
+      const copy = (n) => { const c = { ...JSON.parse(JSON.stringify({ ...n, children: undefined })), id: op.map[n.id], name: op.names[n.id] }; if (n.children) c.children = n.children.map(copy); delete c.locked; shiftNode(c, op.dx, op.dy); return c; };
       for (const id of op.ids) { const f = find(p, id); f.list.splice(f.index + 1, 0, copy(f.node)); }
       for (const g of [...p.guides]) if (g.frame && op.map[g.frame]) p.guides.push({ ...g, id: `${g.id}_${op.map[g.frame]}`, frame: op.map[g.frame], pos: g.pos + (g.axis === 'x' ? op.dx : op.dy), locked: undefined });
       if (op.cons) p.constraints.push(...p.constraints.filter((c) => op.cons[c.id]).map((c) => reRef(c, op.map, op.cons[c.id])));
@@ -501,7 +508,7 @@ export const OPS = defineOps({
     clean(op, doc, ctx) {
       pageOf(doc, op.page); parentOk(pageOf(doc, op.page), op.parent); const dx = finite(op.dx ?? 0, 'A move'), dy = finite(op.dy ?? 0, 'A move');
       if (!Array.isArray(op.nodes) || !op.nodes.length) throw new Error('There is nothing to paste.');
-      const nodes = cleanLayers(JSON.parse(JSON.stringify(op.nodes))), map = {}; for (const { node } of walk(nodes)) { map[node.id] = newNodeId(ctx, node.type); node.id = map[node.id]; delete node.locked; }
+      const nodes = cleanLayers(JSON.parse(JSON.stringify(op.nodes))), map = {}, call = namer(pageOf(doc, op.page)); for (const { node } of walk(nodes)) { map[node.id] = newNodeId(ctx, node.type); node.id = map[node.id]; node.name = copyName(call, node); delete node.locked; }
       const cons = cleanConstraints(op.constraints || []).filter((c) => c.refs.every((r) => map[nodeOfRef(r)])).map((c) => reRef(c, map, ctx.newId('k')));
       for (const c of cons) if (c.expr) { let v = NaN; try { v = exprValue(doc, c.type, c.expr, c.value); } catch (_) { /* its parameter is not in this drawing */ } if (!(Math.abs(v - c.value) < 1e-6)) delete c.expr; } // the size comes along, as a plain number
       return { op: 'paste_nodes', page: op.page, parent: op.parent, dx, dy, nodes, constraints: cons };
@@ -609,16 +616,17 @@ export const OPS = defineOps({
       const open = found.find((f) => f.node.type === 'path' && !f.node.closed); if (open) throw new Error(`${open.node.name} is open, so it has no area to combine. Lines that meet can be joined into one outline first.`);
       if (new Set(found.map((f) => (f.parent || { id: null }).id)).size !== 1) throw new Error('Only shapes side by side in one list can be combined.');
       const list = found[0].list, order = found.sort((a, b) => a.index - b.index), rings = combine(order.map((f) => f.node), op.how);
-      if (!rings.length) throw new Error(op.how === 'intersect' ? 'These shapes do not overlap, so nothing is left.' : 'Nothing is left of these shapes.');
-      const bottom = order[0].node, words = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
+      const bottom = order[0].node, over = op.how === 'subtract' && largest(order.slice(1).map((f) => f.node)); if (!rings.length) throw new Error(op.how === 'intersect' ? 'These shapes do not overlap, so nothing is left.' : over ? `Subtract cuts the upper shapes out of the lowest one, and ${over.name} covers ${bottom.name}. Send ${over.name} to the back first.` : 'Nothing is left of these shapes.');
+      const words = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
       void list;
       return { op: 'combine', page: op.page, ids: order.map((f) => f.node.id), how: op.how, id: ctx.newId('s'), name: freeName(p, words[op.how]), anchors: rings[0], rings: rings.slice(1), fill: bottom.fill || null, stroke: bottom.stroke || null };
     },
     apply(doc, op) {
-      const p = pageOf(doc, op.page), list = find(p, op.ids[0]).list, at = Math.max(...op.ids.map((id) => list.findIndex((x) => x.id === id)));
+      const p = pageOf(doc, op.page), list = find(p, op.ids[0]).list, at = Math.max(...op.ids.map((id) => list.findIndex((x) => x.id === id))), was = { points: {}, lines: {}, circles: {} }; for (const x of list) if (op.ids.includes(x.id)) { const g = geometryOf(x); for (const k of Object.keys(was)) Object.assign(was[k], g[k]); }
       const n = { id: op.id, type: 'path', name: op.name, anchors: op.anchors, closed: true, fill: op.fill, stroke: op.stroke }; if (op.rings.length) n.rings = op.rings;
       if (!n.fill && !n.stroke) n.fill = { ...DEFAULT_FILL };
       list.splice(at + 1, 0, n); for (let i = list.length - 1; i >= 0; i--) if (op.ids.includes(list[i].id)) list.splice(i, 1);
+      if (p.constraints) { followRefs(p, was, [n], { either: true }); resign(p, n.id); }
     },
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} combined (${op.how}) into ${op.name}`,
     targets: (op) => op.ids,
@@ -648,7 +656,7 @@ export const OPS = defineOps({
       const to = (r) => { const k = no.get(nodeOfRef(r)); if (k === undefined) return r; const [, sep, i] = r.match(/([:~])(\d+)$/) || []; if (sep === undefined) return r; const a = op.at[k][+i]; if (sep === ':') return `${n.id}:${a}`; const b = op.at[k][+i + 1]; return `${n.id}~${(a + 1) % all === b ? a : b}`; };
       n.anchors = op.anchors; n.closed = op.closed; for (const id of op.ids.slice(1)) { const f = find(p, id); f.list.splice(f.index, 1); }
       if (!p.constraints) return; const mine = (c) => c.refs.some((r) => no.has(nodeOfRef(r))); p.constraints = p.constraints.map((c) => (mine(c) ? { ...c, refs: c.refs.map(to) } : c)).filter((c) => c.refs.length !== 2 || c.refs[0] !== c.refs[1]); // ends that were held together are one point now
-      const geo = pageGeometry(p); for (const c of p.constraints) if (c.refs.some((r) => nodeOfRef(r) === n.id) && c.refs.every((r) => kindOfRef(geo, r))) { if (c.type === 'angle') { aimRays(geo, c); c.value = measure(geo, c); } delete c.sign; const sign = signOf(p, c); if (sign !== undefined) c.sign = sign; }
+      resign(p, n.id);
     },
     say: (op, doc) => { const p = pageOf(doc, op.page), name = find(p, op.ids[0]).node.name; return op.ids.length === 1 ? `${name} closed` : `${op.ids.length} lines joined into ${name}${op.closed ? ', a closed outline' : ', still open at its ends'}`; },
     targets: (op) => op.ids,
