@@ -52,7 +52,7 @@ const MAT = (def) => ({ kind: 'enum', opts: Object.keys(MATERIALS), def, tip: 'W
 export const TYPES = {
   wall: { label: 'Wall', pre: 'w', desc: 'A wall along its centre line from a to b, straight or curved, upright or leaning, solid or glass', fields: {
     level: { kind: 'level' }, a: { kind: 'pt' }, b: { kind: 'pt' },
-    kind: E(['solid', 'curtain'], 'solid', 'curtain = a glass wall in a frame'),
+    kind: { ...E(['solid', 'curtain'], 'solid', 'curtain = a glass wall in a frame'), also: ['gap', 'open'] },
     build: { kind: 'build', tip: 'A wall type made of layers. It then sets the thickness and the materials. Blank = one material', show: (e) => e.kind !== 'curtain' },
     t: N(230, 'Thickness', { show: (e) => !e.build }), h: N('', 'Height. Blank = up to the next floor', { opt: true }), h2: N('', 'Height at the far end (b), for a sloping top. Blank = level', { opt: true, show: (e) => !e.bow }),
     bow: N(0, 'How far the middle bows out from a straight line, to the left when positive. 0 = straight', { any: true }), lean: N(0, 'Leans to its left by this many degrees. 0 = upright', { any: true, unit: '°', show: (e) => !e.bow }),
@@ -96,7 +96,7 @@ export const defOf = (type, k, units) => (units === 'ft' && FEET[type]?.[k]) || 
 /** The other usual sizes: a wall inside, a glass wall, floor to floor. */
 export const usualOf = (units) => (units === 'ft' ? { inner: 4.5 * IN, glass: 4 * IN, storey: 120 * IN } : { inner: 115, glass: 100, storey: 3000 });
 /** What a part is called where nobody gave it a name: w3 is Wall 3. */
-export const plainName = (type, id) => { const n = /^[a-z]+(\d+)$/i.exec(id || ''); return `${TYPES[type]?.label || 'Part'}${n ? ` ${n[1]}` : /~/.test(id || '') ? ' copy' : ` ${id}`}`; };
+export const plainName = (type, id) => { const n = /^[a-z]+(\d+)$/i.exec(id || ''); return `${type === 'wall' && /^e\d/.test(id) ? 'Open side' : TYPES[type]?.label || 'Part'}${n ? ` ${n[1]}` : /~/.test(id || '') ? ' copy' : ` ${id}`}`; };
 export const partName = (e) => e.name || plainName(e.type, e.id);
 /** Inside a sentence: wall 3, or the name somebody gave it. */
 export const inLine = (e) => e.name || plainName(e.type, e.id).replace(/^\w/, (c) => c.toLowerCase());
@@ -147,6 +147,12 @@ function upToDate(d) {
   trueHeights(out); faceOut(out); out.v = VERSION; return out;
 }
 
+/**
+ * A line with no wall on it where a room ends all the same: a wall stood there, and the floor, the roof and the area go on to it. 'gap' until the person has said
+ * whether they stay, then 'open'. It moves and is copied with the walls round it like a wall, and is never built, drawn or counted as one.
+ */
+export const isOpen = (e) => e.type === 'wall' && (e.kind === 'gap' || e.kind === 'open');
+const isWall = (e) => e.type === 'wall' && !isOpen(e);
 export const byId = (d, id) => d.elements.find((e) => e.id === id);
 export const levelOf = (d, id) => d.levels.find((l) => l.id === id);
 export const sortedLevels = (d) => [...d.levels].sort((a, b) => a.elev - b.elev);
@@ -175,6 +181,11 @@ function addLevel(d, { where = 'top', of, elev, height, name }) {
   if (d.levels.some((l) => Math.abs(l.elev - z) < 1)) fail('There is already a level at that height'); const at = s.filter((l) => l.elev < z).length; if (pos == null) pos = at < s.length && at > 0 ? null : at - zero - (at ? 0 : 1);
   let n = Math.max(s.length, (d.last?.L || 0) + 1); while (d.levels.some((l) => l.id === 'L' + n)) n++; let called = name && ownName(d.levels, String(name).trim().slice(0, 60)); if (!called && pos == null) called = ownName(d.levels, 'Mezzanine'); while (!called) { if (!taken(d.levels, usualName(pos))) called = usualName(pos); else pos += pos < 0 ? -1 : 1; }
   const l = { id: 'L' + n, name: called, elev: Math.round(z * 1e4) / 1e4, height: tall }; d.levels.push(l); retire(d, l.id); return l;
+}
+/** Before a level goes: the levels that have the usual name of their place. Returns what gives them that of their new one, once `gone` is out and, with `lower`, the ones over it have come down. Where the ground floor goes and nothing comes down to its place, the names stay. */
+function usualNames(d) {
+  const s = sortedLevels(d), zero = groundAt(s), own = new Set(s.filter((l, i) => l.name === usualName(i - zero))); return (gone, lower) => {
+    const i = s.indexOf(gone); if (i === zero && !(lower && i < s.length - 1)) return; const left = sortedLevels(d), z = i < zero ? zero - 1 : zero; for (const l of [...left.slice(z), ...left.slice(0, z).reverse()]) { const n = usualName(left.indexOf(l) - z); if (own.has(l) && !taken(d.levels, n)) l.name = n; } };
 }
 /** The height a level carries is always the one that is there: only the top level has one of its own. */
 const trueHeights = (d) => { for (const l of d.levels) l.height = storeyOf(d, l); };
@@ -249,7 +260,7 @@ function normal(d, e, lenient = false) {
       if (e.type === 'repeat' && (k === 'n' || k === 'n2') && (x > 200 || Math.round(x) !== x)) fail('A repeat has a whole number of copies, 200 at most');
       out[k] = v;
     } else if (f.kind === 'enum') {
-      v = v ?? f.def; if (!f.opts.includes(v)) fail(`${T.label} ${k} must be one of ${f.opts.join(', ')}`); out[k] = v;
+      v = v ?? f.def; if (!f.opts.includes(v) && !f.also?.includes(v)) fail(`${T.label} ${k} must be one of ${f.opts.join(', ')}`); out[k] = v;
     } else if (f.kind === 'pt') { if (v == null) fail(`${T.label} needs ${k}`); out[k] = P(v, k); }
     else if (f.kind === 'pts') { out[k] = v == null || v === '' || v === 'auto' ? (f.auto ? null : fail(`${T.label} needs pts`)) : outline(v, k); }
     else if (f.kind === 'level') { v = v ?? sortedLevels(d)[0].id; const l = d.levels.find((x) => x.id === v || x.name === v); if (!l) fail(`There is no level "${v}"`); out[k] = l.id; }
@@ -270,7 +281,7 @@ function normal(d, e, lenient = false) {
 function overlap(d, e, o, sc) { const z = (x) => { const s = x.type === 'window' ? val(d, x, 'sill', sc) : 0; return [s, s + val(d, x, 'h', sc)]; }, [p, q] = z(e), [r, s] = z(o); return Math.abs(val(d, e, 'at', sc) - val(d, o, 'at', sc)) < (val(d, e, 'w', sc) + val(d, o, 'w', sc)) / 2 - 1 && p < s && r < q; }
 /** Openings must sit inside their wall and clear of each other. */
 function checkHosted(d, e, sc = scopeOf(d)) {
-  const w = byId(d, e.wall); if (!w || w.type !== 'wall') fail(`${TYPES[e.type].label} needs a wall: there is no wall "${e.wall}"`);
+  const w = byId(d, e.wall); if (!w || !isWall(w)) fail(`${TYPES[e.type].label} needs a wall: there is no wall "${e.wall}"`);
   const line = wallPath(d, w, sc), L = line.len, at = val(d, e, 'at', sc), W = val(d, e, 'w', sc), what = TYPES[e.type].label.toLowerCase();
   if (line.arc && W > line.arc.r) fail(`A ${Math.round(W)} mm ${what} is too wide for the curve of ${w.id}. The most is ${Math.floor(line.arc.r)} mm`);
   if (W > L - 20) fail(`A ${Math.round(W)} mm ${what} does not fit in ${w.id}, which is ${Math.round(L)} mm long`);
@@ -281,13 +292,13 @@ function checkHosted(d, e, sc = scopeOf(d)) {
 /** The stretches of p-q that no wall of the level runs along yet, so a room drawn against another shares its wall. */
 function uncovered(d, lv, p, q) {
   const L = dist(p, q); if (L < 10) return []; const u = unit(sub(q, p)), iv = [];
-  for (const w of d.elements) if (w.type === 'wall' && w.level === lv && !w.bow) { const n = left(u), a = sub(w.a, p), b = sub(w.b, p); if (Math.abs(dot(a, n)) < 2 && Math.abs(dot(b, n)) < 2) iv.push([dot(a, u), dot(b, u)].sort((x, y) => x - y)); }
+  for (const w of d.elements) if (isWall(w) && w.level === lv && !w.bow) { const n = left(u), a = sub(w.a, p), b = sub(w.b, p); if (Math.abs(dot(a, n)) < 2 && Math.abs(dot(b, n)) < 2) iv.push([dot(a, u), dot(b, u)].sort((x, y) => x - y)); }
   iv.sort((x, y) => x[0] - y[0]); const out = []; let t = 0; for (const [s, e] of [...iv, [L, L]]) { if (s - t > 50) out.push([along(p, u, t), along(p, u, Math.min(s, L))]); t = Math.max(t, e); if (t >= L) break; }
   return out;
 }
 /** A stretch cut where it runs across walls that are there, so it meets them from both sides instead of going through. */
 function parted(d, lv, p, q) {
-  const u = unit(sub(q, p)), L = dist(p, q), at = []; for (const w of d.elements) if (w.type === 'wall' && w.level === lv && !w.bow) { const v = sub(w.b, w.a); if (Math.abs(cross(u, unit(v))) < 0.09) continue; const x = meet(p, u, w.a, v), T = wallT(d, w); if (!x) continue; const s = dot(sub(x, p), u), k = onSegment(x, w.a, w.b); if (k.d < 1 && s > T && s < L - T && dist(x, w.a) > T && dist(x, w.b) > T) at.push(s); }
+  const u = unit(sub(q, p)), L = dist(p, q), at = []; for (const w of d.elements) if (isWall(w) && w.level === lv && !w.bow) { const v = sub(w.b, w.a); if (Math.abs(cross(u, unit(v))) < 0.09) continue; const x = meet(p, u, w.a, v), T = wallT(d, w); if (!x) continue; const s = dot(sub(x, p), u), k = onSegment(x, w.a, w.b); if (k.d < 1 && s > T && s < L - T && dist(x, w.a) > T && dist(x, w.b) > T) at.push(s); }
   const cuts = [0, ...at.sort((a, b) => a - b).filter((s, i, l) => !i || s - l[i - 1] > 20), L]; return cuts.slice(1).map((s, i) => [along(p, u, cuts[i]), along(p, u, s)]);
 }
 /** The wall itself and the walls that continue it in the same line: they move together. */
@@ -295,6 +306,11 @@ function wallRun(d, w) {
   const run = new Set([w]), q = [w];
   while (q.length) { const x = q.pop(); for (const y of d.elements) if (y.type === 'wall' && y.level === x.level && !run.has(y) && !y.bow && Math.abs(cross(unit(sub(x.b, x.a)), unit(sub(y.b, y.a)))) < 0.002 && [x.a, x.b].some((p) => dist(p, y.a) < 2 || dist(p, y.b) < 2)) { run.add(y); q.push(y); } }
   return run;
+}
+/** The open sides that go along when these parts are moved, turned or copied: those that only meet walls that do. */
+function ridingAlong(d, list) {
+  const E = d.elements.filter((e) => isOpen(e) && !list.includes(e)); if (!E.length) return []; const on = new Set(list), sc = scopeOf(d), meets = (e, x) => x !== e && x.level === e.level && ['a', 'b'].some((k) => wallPath(d, x, sc).near(e[k]).d < wallT(d, x, sc) / 2 + 2 || [x.a, x.b].some((p) => wallPath(d, e, sc).near(p).d < 2));
+  const out = []; for (const e of E) { if (out.includes(e)) continue; const run = [e]; for (let i = 0; i < run.length; i++) for (const x of E) if (!run.includes(x) && (meets(run[i], x) || meets(x, run[i]))) run.push(x); const W = d.elements.filter((x) => isWall(x) && run.some((r) => meets(r, x))); if (W.length && W.every((w) => on.has(w))) out.push(...run); } return out;
 }
 /** Move a wall sideways by d mm (to its left when positive). Walls joined to it stretch along their own line; its openings ride along. */
 function pushWall(d, w, by, touch) {
@@ -310,8 +326,8 @@ function pushWall(d, w, by, touch) {
   for (const r of run) for (const k of ['a', 'b']) { const j = others.filter((x) => at(x, r[k])); const host = j.length ? j : others.filter((x) => !x.bow && onSegment(r[k], x.a, x.b).d < 2); const on = [...run].some((x) => x !== r && at(x, r[k])), away = dot(sub(r[k], r[k === 'a' ? 'b' : 'a']), u) > 0 ? 1 : -1; plan.push([r, k, slide(r[k], host, on ? 0 : away)]); }
   for (const x of others) for (const k of ['a', 'b']) for (const r of run) { const s = onSegment(x[k], r.a, r.b); if (s.d < 2) { plan.push([x, k, slide(x[k], [x])]); break; } }
   for (const [x, k, p] of plan) { touch(x); keepOpenings(d, x, done); x[k] = P(p, k); }
-  for (const x of done.keys()) if (dist(x.a, x.b) < 50) fail(`That would close ${x.id} up. Move it less`);
-  for (const [x, was] of done) if (dot(sub(x.b, x.a), sub(was.b, was.a)) < 0) fail(`That would push ${w.id} through ${x.id}`);
+  for (const x of done.keys()) if (!isOpen(x) && dist(x.a, x.b) < 50) fail(`That would close ${x.id} up. Move it less`);
+  for (const [x, was] of done) if (!isOpen(x) && dot(sub(x.b, x.a), sub(was.b, was.a)) < 0) fail(`That would push ${w.id} through ${x.id}`);
   settleOpenings(d, done);
 }
 /** Change how far a wall bows out. Its ends stay, walls that end on it follow the curve, its openings keep their share of its length. */
@@ -396,7 +412,7 @@ function push(d, e, face, by, touch, stack) {
 export function floorOver(d, e, sc = scopeOf(d)) {
   const l = levelOf(d, e.level), up = nextLevel(d, l.id), none = { by: 0, cut: [] }; if (!up) return none; let S = d.elements.filter((x) => x.type === 'slab' && x.level === up.id); if (!S.length) S = d.elements.filter((x) => x.type === 'roof' && x.kind === 'flat' && x.level === l.id).slice(0, 1); if (!S.length) return none; // a flat roof with a level above is that level's floor: its top is the level
   const deep = (s) => val(d, s, 't', sc) + (s.type === 'slab' ? val(d, s, 'drop', sc) : 0); if (S.some((s) => !s.pts)) return { by: deep(S[0]), cut: [] };
-  const wall = e.type === 'wall', path = wall && wallPath(d, e, sc), h = wall ? wallT(d, e, sc) / 2 : 0, N = wall ? 24 : 1, by = new Set(), hit = (p) => S.filter((s) => inside(p, s.pts) || s.pts.some((q, i) => onSegment(p, q, s.pts[(i + 1) % s.pts.length]).d < 1)), above = d.elements.filter((x) => x.level === up.id && (x.type === 'wall' || x.type === 'column')).map((x) => (x.type === 'wall' ? { path: wallPath(d, x, sc), r: wallT(d, x, sc) / 2 } : { at: x.at, r: Math.min(val(d, x, 'w', sc), val(d, x, 'd', sc)) / 2 })); let free = false;
+  const wall = e.type === 'wall', path = wall && wallPath(d, e, sc), h = wall ? wallT(d, e, sc) / 2 : 0, N = wall ? 24 : 1, by = new Set(), hit = (p) => S.filter((s) => inside(p, s.pts) || s.pts.some((q, i) => onSegment(p, q, s.pts[(i + 1) % s.pts.length]).d < 1)), above = d.elements.filter((x) => x.level === up.id && (isWall(x) || x.type === 'column')).map((x) => (x.type === 'wall' ? { path: wallPath(d, x, sc), r: wallT(d, x, sc) / 2 } : { at: x.at, r: Math.min(val(d, x, 'w', sc), val(d, x, 'd', sc)) / 2 })); let free = false;
   for (let i = 0; i < N && !free; i++) for (const k of wall ? [-1, 0, 1] : [0]) { const q = wall ? path.at((i + 0.5) / N * path.len) : { p: e.at, n: [0, 0] }, p = along(q.p, q.n, k * Math.max(0, h - 10)), on = hit(p); on.forEach((s) => by.add(s)); if (!on.length && above.some((x) => (x.path ? x.path.near(p).d : dist(x.at, p)) < x.r + 1)) { free = true; break; } }
   if (!by.size && !free) return { by: deep(S[0]), cut: [] }; const low = free ? 0 : Math.min(...[...by].map(deep)); return { by: low, cut: S.filter((s) => deep(s) > low + 0.5).map((s) => s.id) };
 }
@@ -427,12 +443,13 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
   const touch = (e) => { if (e.locked) fail(`${e.name || e.id} is locked. Unlock it first`); };
   const need = (id) => byId(d, id) || d.elements.find((e) => e.name && e.name === id) || fail(`There is no element "${id}"`);
   /** Elements an op names, by id, by name, or by the name of a group (all its members). */
-  const pick = (o) => { const l = [...new Set([].concat(o.ids ?? o.id ?? []).flatMap((id) => { const g = d.elements.filter((e) => e.group === id); return g.length && !byId(d, id) ? g : [need(id)]; }))]; if (!l.length) fail(`${o.op} needs the ids of the parts it is for`); return l; };
+  const pick = (o) => { const l = [...new Set([].concat(o.ids ?? o.id ?? []).flatMap((id) => { const g = d.elements.filter((e) => e.group === id); return g.length && !byId(d, id) ? g : [need(id)]; }))]; if (!l.length) fail(`${o.op} needs the ids of the parts it is for`); return ['move', 'turn', 'copy'].includes(o.op) ? [...l, ...ridingAlong(d, l)] : l; };
+  const called = (list) => list.filter((e) => !isOpen(e)).map((e) => e.name || e.id).join(', ');
   const wantBuild = (v) => { if (v && !d.builds.some((b) => b.id === v)) { const n = d.builds.find((b) => b.name === v), k = Object.keys(BUILDS).find((x) => x === v || BUILDS[x].name === v); if (n) return n.id; if (k) { d.builds.push({ id: k, name: BUILDS[k].name, layers: BUILDS[k].layers.map(([mat, t]) => ({ mat, t })) }); return k; } } return v; };
   const say = (s) => log.push(s);
   const put = (spec) => {
-    if (spec.type === 'wall' && spec.build) spec = { ...spec, build: wantBuild(spec.build) };
-    const n = normal(d, spec), e = { id: spec.id && !byId(d, spec.id) ? String(spec.id) : nextId(d, TYPES[n.type].pre), ...n };
+    if (spec.type === 'roof' && spec.kind === 'flat' && spec.mat == null) spec = { ...spec, mat: 'concrete' }; if (spec.type === 'wall' && spec.build) spec = { ...spec, build: wantBuild(spec.build) };
+    const n = normal(d, spec), e = { id: spec.id && !byId(d, spec.id) ? String(spec.id) : nextId(d, isOpen(n) ? 'e' : TYPES[n.type].pre), ...n };
     if (!/^[\w-]{1,40}$/.test(e.id)) fail('An id is letters, digits, - and _'); retire(d, e.id);
     if (spec.name) e.name = String(spec.name).slice(0, 80);
     if (spec.group) e.group = String(spec.group).slice(0, 60);
@@ -452,7 +469,7 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
   const mm = (v, k) => { const x = typeof v === 'string' ? scopeOf(d).ev(v) : v; if (!Number.isFinite(x)) fail(`${k} must be a number`); return x; };
   faceOut(d); const plain = () => (actor === 'user' ? '' : asKept(d)), start = plain(), sameLand = (l) => l === d.land || JSON.stringify(l) === JSON.stringify(d.land); let is = start; // what a model did is compared, so that a step without effect is not told as a change
   const said = { gone: [], moved: [] }, tell = (s) => { say(s + (said.gone.length ? `. ${said.gone.join(', ')} went with it` : '') + (said.moved.length ? `. ${said.moved.join(', ')} moved clear` : '')); said.gone = []; said.moved = []; };
-  const kit = { d, put, drop, touch, fail, clone, said, val: (e, k) => val(d, e, k), path: (e) => wallPath(d, e), settle: (m) => settleOpenings(d, m) }, wallOf = (id) => { const w = need(id); if (w.type !== 'wall') fail(`${w.id} is not a wall`); return w; }, ring = (v) => outline(v, 'pts');
+  const kit = { d, put, drop, touch, fail, clone, said, val: (e, k) => val(d, e, k), path: (e) => wallPath(d, e), settle: (m) => settleOpenings(d, m), within: (x, y) => runsIn(d, x, y) }, wallOf = (id) => { const w = need(id); if (w.type !== 'wall') fail(`${w.id} is not a wall`); return w; }, ring = (v) => outline(v, 'pts');
   for (const op of ops) {
     if (!op || typeof op !== 'object') fail('An op must be an object'); const told = log.length, land = d.land; if (WALLS.has(op.op)) pinNames(d); const was = d.rooms.length && MOVES.has(op.op) ? wallMarks(d) : null;
     switch (op.op) {
@@ -466,17 +483,17 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
       }
       case 'set': {
         const e = need(op.id); touch(e); const set = op.set || {};
-        if ('type' in set || 'id' in set) fail('The type and id of an element cannot change');
+        if ('type' in set || 'id' in set) fail('The type and id of an element cannot change'); if (isWall(e) && ['gap', 'open'].includes(set.kind)) fail(`Remove ${e.name || e.id} to leave that side open`);
         if ('name' in set) { if (set.name) e.name = String(set.name).slice(0, 80); else delete e.name; }
-        const { name, ...rest } = set; const before = { a: e.a, b: e.b }; if (rest.build) rest.build = wantBuild(rest.build); if (e.type === 'wall' && rest.kind === 'curtain' && e.kind !== 'curtain' && rest.t == null) rest.t = usualOf(d.units).glass; if (e.type === 'wall' && rest.kind === 'solid' && e.kind === 'curtain' && rest.t == null) rest.t = defOf('wall', 't', d.units);
+        const { name, ...rest } = set; const before = { a: e.a, b: e.b }; if (rest.build) rest.build = wantBuild(rest.build); if (e.type === 'roof' && rest.kind && rest.mat == null && (rest.kind === 'flat') !== (e.kind === 'flat')) { if (rest.kind === 'flat' && e.mat === 'tile') rest.mat = 'concrete'; if (e.kind === 'flat' && e.mat === 'concrete') rest.mat = 'tile'; } if (e.type === 'wall' && rest.kind === 'curtain' && e.kind !== 'curtain' && rest.t == null) rest.t = usualOf(d.units).glass; if (e.type === 'wall' && rest.kind === 'solid' && e.kind === 'curtain' && rest.t == null) rest.t = defOf('wall', 't', d.units);
         if (e.type === 'wall' && rest.bow != null && Object.keys(rest).length === 1) { const b = normal(d, { ...e, ...rest }).bow; bendWall(d, e, typeof b === 'number' ? b : scopeOf(d).ev(b), touch); e.bow = b; say(`Bent ${e.name || e.id}`); break; }
         const n = normal(d, { ...e, ...rest }); Object.assign(e, n);
         if (e.type === 'wall' && (rest.a || rest.b)) settleOpenings(d, new Map([[e, before]]));
         if (e.type === 'repeat') repeatable(d, e, need);
         if (TYPES[e.type].host) checkHosted(d, e);
-        say(`Changed ${e.name || e.id}: ${Object.keys(set).join(', ')}`); break;
+        say(isOpen(e) && set.kind ? 'Kept the floor and the roof where a wall is gone' : `Changed ${e.name || e.id}: ${Object.keys(set).join(', ')}`); break;
       }
-      case 'remove': { const list = pick(op); for (const e of list) if (d.elements.includes(e)) drop(e); say(`Removed ${list.map((e) => e.name || e.id).join(', ')}`); break; }
+      case 'remove': { const list = pick(op), gaps = list.every(isOpen); for (const e of list) if (d.elements.includes(e)) drop(e); say(gaps ? 'Took the floor and the roof away where a wall is gone' : `Removed ${list.map((e) => e.name || e.id).join(', ')}`); break; }
       case 'clear': { for (const e of d.elements) touch(e); for (const x of [...d.elements, ...d.levels]) retire(d, x.id); d.elements = []; d.rooms = []; d.levels = sortedLevels(d).slice(0, 1); say('Cleared the building'); break; }
       case 'move': { // shift whole elements; walls not in the list keep their corners
         const by = P(op.by, 'by'), list = pick(op), sc = scopeOf(d);
@@ -486,12 +503,12 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
           for (const k of ['a', 'b', 'at']) if (Array.isArray(e[k])) e[k] = P(add(e[k], by), k);
           if (e.pts) e.pts = e.pts.map((p) => P(add(p, by), 'pts')); else if ('pts' in e) { if (list.length > 1) continue; fail(e.around ? `${e.id} follows its stair` : `${e.id} follows the walls. Move the walls instead`); }
         }
-        carryNames(d, list.map((e) => e.id), by); say(`Moved ${list.map((e) => e.name || e.id).join(', ')}`); break;
+        carryNames(d, list.map((e) => e.id), by); say(`Moved ${called(list)}`); break;
       }
       case 'move_corner': { // every wall end at a point goes to another
         const from = P(op.from, 'from'), to = P(op.to, 'to'), l = level(op.level), done = new Map();
         for (const e of d.elements) if (e.type === 'wall' && e.level === l.id) for (const k of ['a', 'b']) if (dist(e[k], from) < 5) { touch(e); keepOpenings(d, e, done); e[k] = to; }
-        if (!done.size) fail('No wall ends at that point'); for (const w of done.keys()) if (dist(w.a, w.b) < 50) fail(`That would close ${w.id} up`);
+        if (!done.size) fail('No wall ends at that point'); for (const w of done.keys()) if (!isOpen(w) && dist(w.a, w.b) < 50) fail(`That would close ${w.id} up`);
         settleOpenings(d, done); say('Moved a corner'); break;
       }
       case 'split_wall': { const w = wallOf(op.id), n = splitWall(kit, w, mm(op.at, 'at')); say(`Cut ${w.name || w.id} in two. The new part is ${n.id}`); break; }
@@ -507,8 +524,8 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
       case 'copy': { // plain copies, moved, turned or mirrored. For copies that follow the original, add a repeat. as: { id: fields } that differ in the copy of that part, skip: openings left out
         const list = pick(op), sc = scopeOf(d), by = op.by ? P(op.by, 'by') : [0, 0], times = op.times == null ? 1 : mm(op.times, 'times'), deg = op.turn == null ? 0 : mm(op.turn, 'turn'), about = op.about ? P(op.about, 'about') : middleOf(d, list), flip = op.mirror; if (!(times >= 1 && times <= 200)) fail('times is 1 to 200'); if (flip != null && flip !== 'x' && flip !== 'y') fail('mirror is x or y'); const lv = op.level != null ? level(op.level).id : null;
         if (!flip && !deg && !by[0] && !by[1] && !lv) fail('A copy needs by, turn, mirror or level'); const at0 = ids.length, named = [...d.rooms];
-        for (let i = 1; i <= times; i++) { const T = spin({ by: mul(by, i), deg: deg * i, about, flip: flip && i % 2 ? flip : null }), made = cloneAll(d, list, T, sc), map = new Map(), there = new Map(); let g = null; for (const [src, spec] of made) { if (op.skip?.includes(src.id)) continue; if (spec.wallOf) { const h = map.get(spec.wallOf); if (!h) continue; spec.wall = h; delete spec.wallOf; } if (lv && 'level' in spec) spec.level = lv; if (op.as && Object.hasOwn(op.as, src.id)) Object.assign(spec, op.as[src.id]); if (src.group) { if (!g) g = nextGroup(d, src.group); spec.group = g; } if (spec.type === 'wall') { const x = d.elements.find((x) => sameWall(x, spec) || runsIn(x, spec)); if (x) { there.set(src.id, x.id); continue; } } map.set(src.id, put(spec).id); } nameCopies(d, named, map, there, T.map, lv); }
-        if (ids.length === at0) fail('Those parts stand there already'); say(`Copied ${list.length} ${list.length > 1 ? 'parts' : 'part'}${times > 1 ? ` ${times} times` : ''}`); break;
+        for (let i = 1; i <= times; i++) { const T = spin({ by: mul(by, i), deg: deg * i, about, flip: flip && i % 2 ? flip : null }), made = cloneAll(d, list, T, sc), map = new Map(), there = new Map(); let g = null; for (const [src, spec] of made) { if (op.skip?.includes(src.id)) continue; if (spec.wallOf) { const h = map.get(spec.wallOf); if (!h) continue; spec.wall = h; delete spec.wallOf; } if (lv && 'level' in spec) spec.level = lv; if (op.as && Object.hasOwn(op.as, src.id)) Object.assign(spec, op.as[src.id]); if (src.group) { if (!g) g = nextGroup(d, src.group); spec.group = g; } if (spec.type === 'wall') { const x = d.elements.find((x) => sameWall(x, spec) || runsIn(d, x, spec)); if (x) { there.set(src.id, x.id); continue; } } map.set(src.id, put(spec).id); } nameCopies(d, named, map, there, T.map, lv); }
+        if (ids.length === at0) fail('Those parts stand there already'); const count = list.filter((e) => !isOpen(e)).length; say(`Copied ${count} ${count > 1 ? 'parts' : 'part'}${times > 1 ? ` ${times} times` : ''}`); break;
       }
       case 'paste': { // parts that were copied or cut, from here or from another building
         const list = Array.isArray(op.parts) ? op.parts : fail('There is nothing to paste'), by = op.by ? P(op.by, 'by') : [0, 0], lv = op.level != null ? level(op.level).id : null, map = new Map(), there = new Map(), at0 = ids.length, host = (x) => (TYPES[x?.type]?.host ? 1 : 0);
@@ -519,7 +536,7 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
       }
       case 'turn': { // the parts themselves turned or mirrored where they stand; they keep their names, ids and openings
         const list = pick(op), deg = op.turn == null ? 0 : mm(op.turn, 'turn'), flip = op.mirror, sc = scopeOf(d); if (flip != null && flip !== 'x' && flip !== 'y') fail('mirror is x or y'); if (!deg && !flip) fail('turn needs turn or mirror'); const about = op.about ? P(op.about, 'about') : middleOf(d, list).map((v) => Math.round(v * 100) / 100), made = cloneAll(d, list.filter((e) => !TYPES[e.type].host), spin({ deg, about, flip }), sc); if (!made.length) fail('These parts cannot be turned this way');
-        for (const [e, spec] of made) { touch(e); const { wallOf, type, level: _l, ...rest } = spec; for (const [k, v] of Object.entries(rest)) if (k in TYPES[e.type].fields && k !== 'wall') e[k] = Array.isArray(v) && v.every(Number.isFinite) ? P(v, k) : v; Object.assign(e, normal(d, e, true)); } say(`${flip ? 'Mirrored' : 'Turned'} ${list.map((e) => e.name || e.id).join(', ')}`); break;
+        for (const [e, spec] of made) { touch(e); const { wallOf, type, level: _l, ...rest } = spec; for (const [k, v] of Object.entries(rest)) if (k in TYPES[e.type].fields && k !== 'wall') e[k] = Array.isArray(v) && v.every(Number.isFinite) ? P(v, k) : v; Object.assign(e, normal(d, e, true)); } say(`${flip ? 'Mirrored' : 'Turned'} ${called(list)}`); break;
       }
       case 'explode': { const e = need(op.id); if (e.type !== 'repeat') fail('Only a repeat can be turned into parts'); touch(e); const all = copiesOf(d, e); retire(d, e.id); d.elements.splice(d.elements.indexOf(e), 1); const map = new Map(); for (const c of all) { const { id, of, ...spec } = c.e; if (map.has(spec.wall)) spec.wall = map.get(spec.wall); map.set(id, put(spec).id); } for (const t of d.rooms) if (t.walls) t.walls = t.walls.map((i) => map.get(i) || i).sort(); say(`Turned ${e.id} into ${all.length} parts`); break; }
       case 'set_build': { // a wall type: layers from the outside in
@@ -542,13 +559,13 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
         say(`Changed level ${l.name}`); break;
       }
       case 'remove_level': { // the levels above stay where they are, or with `lower` come down by its height
-        const l = level(op.id), gone = levelGone(d, l.id); if (d.levels.length === 1) fail('A building needs one level'); for (const e of d.elements.filter((x) => x.level === l.id)) if (d.elements.includes(e)) drop(e); retire(d, l.id); d.levels = d.levels.filter((x) => x !== l); d.rooms = d.rooms.filter((r) => r.level !== l.id); const under = d.underlays.filter((u) => u.level === l.id), home = gone.below || gone.above[0]; for (const u of under) u.level = home.id; if (op.lower) for (const x of d.levels) if (x.elev > l.elev) x.elev -= gone.by; const up = !op.lower && gone.above.length; say(`Removed level ${l.name}${op.lower && gone.above.length ? '. The levels above came down' : up && gone.below ? `. ${gone.below.name} is now ${Math.round(gone.tall)} mm tall` : ''}${under.length ? `. ${under.map((u) => u.name).join(' and ')}, traced there, ${under.length > 1 ? 'are' : 'is'} now on ${home.name}` : ''}`); break; }
-      case 'copy_level': { // the walls, openings, floor, columns, stairs and repeats of one level onto another (a new one above when `to` is blank). skip: openings that stay behind
+        const l = level(op.id), gone = levelGone(d, l.id), called = usualNames(d); if (d.levels.length === 1) fail('A building needs one level'); for (const e of d.elements.filter((x) => x.level === l.id)) if (d.elements.includes(e)) drop(e); retire(d, l.id); d.levels = d.levels.filter((x) => x !== l); d.rooms = d.rooms.filter((r) => r.level !== l.id); const under = d.underlays.filter((u) => u.level === l.id), home = gone.below || gone.above[0]; for (const u of under) u.level = home.id; if (op.lower) for (const x of d.levels) if (x.elev > l.elev) x.elev -= gone.by; called(l, !!op.lower); const up = !op.lower && gone.above.length; say(`Removed level ${l.name}${op.lower && gone.above.length ? '. The levels above came down' : up && gone.below ? `. ${gone.below.name} is now ${Math.round(gone.tall)} mm tall` : ''}${under.length ? `. ${under.map((u) => u.name).join(' and ')}, traced there, ${under.length > 1 ? 'are' : 'is'} now on ${home.name}` : ''}`); break; }
+      case 'copy_level': { // the walls, openings, floor, columns, stairs and repeats of one level onto another (a new one above when `to` is blank). skip: openings that stay behind, solid: glass walls whose copy is a solid one
         const f = level(op.from), where = op.to == null && (op.where || !nextLevel(d, f.id)) ? place(op.where) : null, top = sortedLevels(d).at(-1), to = where ? addLevel(d, { where, of: f, name: op.name, height: storeyOf(d, f) }) : op.to == null ? nextLevel(d, f.id) : level(op.to);
         const groups = new Map(), regroup = (c) => { if (!c.group) return c; if (!groups.has(c.group)) groups.set(c.group, nextGroup(d, c.group, [...groups.values()])); return { ...c, group: groups.get(c.group) }; };
         const map = new Map(), src = d.elements.filter((e) => e.level === f.id && !['roof', 'railing'].includes(e.type) && !(e.type === 'stair' && !nextLevel(d, to.id)));
         if (d.elements.some((e) => e.level === to.id && e.type === 'wall')) fail(`${to.name} already has walls. Clear it first`);
-        for (const e of src) { if (e.type === 'slab' && d.elements.some((x) => x.type === 'slab' && x.level === to.id)) continue; const { id, locked, ...c } = clone(e); map.set(id, put({ ...regroup(c), level: to.id }).id); }
+        for (const e of src) { if (e.type === 'slab' && d.elements.some((x) => x.type === 'slab' && x.level === to.id)) continue; const { id, locked, ...c } = clone(e); if (op.solid?.includes(id)) Object.assign(c, { kind: 'solid', t: defOf('wall', 't', d.units) }); map.set(id, put({ ...regroup(c), level: to.id }).id); }
         for (const e of d.elements.filter((x) => TYPES[x.type].host && map.has(x.wall) && !op.skip?.includes(x.id))) { const { id, locked, ...c } = clone(e); map.set(id, put({ ...regroup(c), wall: map.get(e.wall) }).id); }
         for (const e of d.elements.filter((x) => x.type === 'repeat' && x.ids.some((i) => map.has(i)))) { const { id, locked, ...c } = clone(e); map.set(id, put({ ...regroup(c), ids: e.ids.filter((i) => map.has(i)).map((i) => map.get(i)) }).id); }
         const up = (i) => { const [a, b] = i.split('~'), [x, ...n] = (b || '').split('.'); return b ? `${map.get(a)}~${[map.get(x), ...n].join('.')}` : map.get(a) || i; };
@@ -607,9 +624,9 @@ function faceOut(d) {
 function nameCopies(d, rooms, map, there, at, lv) {
   for (const t of rooms) { const walls = t.walls?.length && t.walls.every((i) => map.has(i) || there.has(i)) && t.walls.some((i) => map.has(i)) && [...new Set(t.walls.map((i) => map.get(i) ?? there.get(i)))].sort(), level = lv ?? t.level; if (walls && wallsRound(d, level, at(t.at)) && !d.rooms.some((r) => r.level === level && r.walls?.join() === walls.join())) d.rooms.push({ ...t, id: nextRoom(d), level, at: at(t.at), walls }); }
 }
-const sameWall = (x, y) => x.type === 'wall' && x.level === y.level && (x.bow || 0) === (y.bow || 0) && (dist(x.a, y.a) < 3 && dist(x.b, y.b) < 3 || !x.bow && dist(x.a, y.b) < 3 && dist(x.b, y.a) < 3);
-/** Whether a wall as high lies all along y already, and on past it. */
-const runsIn = (x, y) => x.type === 'wall' && x.level === y.level && !x.bow && !y.bow && x.h === y.h && [y.a, y.b].every((p) => onSegment(p, x.a, x.b).d < 3);
+const sameWall = (x, y) => x.type === 'wall' && isOpen(x) === isOpen(y) && x.level === y.level && (x.bow || 0) === (y.bow || 0) && (dist(x.a, y.a) < 3 && dist(x.b, y.b) < 3 || !x.bow && dist(x.a, y.b) < 3 && dist(x.b, y.a) < 3);
+/** Whether a wall as high lies all along y already, and on past it, or is so much thicker that y would vanish in it. */
+const runsIn = (d, x, y) => isWall(x) && !isOpen(y) && x.level === y.level && !x.bow && !y.bow && x.h === y.h && [y.a, y.b].every((p) => onSegment(p, x.a, x.b).d < Math.max(3, (wallT(d, x) - wallT(d, y)) / 2 + 1)) && Math.abs(cross(unit(sub(x.b, x.a)), unit(sub(y.b, y.a)))) < 0.01;
 /** Specs of the clones of `list` under a spin, walls first: [[source, spec]]. An opening whose wall is cloned too names it in wallOf; one whose wall stays slides along it. */
 export function cloneAll(d, list, T, sc = scopeOf(d)) {
   const set = new Set(list), src = [...list, ...d.elements.filter((e) => TYPES[e.type].host && !set.has(e) && list.some((w) => w.id === e.wall))], out = [];

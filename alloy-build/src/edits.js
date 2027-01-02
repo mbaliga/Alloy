@@ -55,7 +55,7 @@ export function mergeWalls(k, x, y) {
 /** Walls cut up by earlier steps become whole again where nothing tells their parts apart. `ids`: the ones that may be touched. */
 export function healWalls(k, ids) {
   const through = (x, y) => [x.a, x.b].some((p) => [y.a, y.b].some((q) => dist(p, q) < 2) && k.d.elements.some((z) => z !== x && z !== y && z.type === 'wall' && z.level === x.level && !z.bow && onSegment(p, z.a, z.b).d < 2 && dist(p, z.a) > 5 && dist(p, z.b) > 5)); // where another wall runs on past their joint they stay two, or the walls would cross
-  let n = 0; for (let again = true; again;) { again = false; const l = ids.map((i) => k.d.elements.find((e) => e.id === i)).filter((e) => e?.type === 'wall' && !e.locked); for (const x of l) for (const y of l) if (!again && !through(x, y) && mergeWalls(k, x, y)) { again = true; n++; } } return n;
+  let n = 0; for (let again = true; again;) { again = false; const l = ids.map((i) => k.d.elements.find((e) => e.id === i)).filter((e) => e?.type === 'wall' && !e.locked); for (const x of l) for (const y of l) if (!again && ((!through(x, y) && mergeWalls(k, x, y)) || (x !== y && !hosted(k.d, y).length && k.within(x, y) && (k.drop(y), true)))) { again = true; n++; } } return n; // one that has vanished in a thicker one goes too
 }
 /** Bring two walls together: one wall when they are in line, a corner when they are not. */
 export function joinWalls(k, x, y) {

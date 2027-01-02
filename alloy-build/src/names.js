@@ -1,7 +1,7 @@
 // Which room a name belongs to. A name is kept at a point, and with it the walls round its room: when walls move, those say which room it is, and
 // the point only settles what they cannot. Two ways to know the walls: from the outlines resolve.js finds, and, with no solids at hand, by looking
 // round from the point.
-import { scopeOf, val, wallT, wallPath, wallHeight, copiesOf } from './doc.js';
+import { scopeOf, val, wallT, wallPath, wallHeight, copiesOf, isOpen } from './doc.js';
 import { sub, add, mul, dot, cross, dist, unit, along, mid, onSegment, inside } from './geom.js';
 
 export const ENCLOSES = 1800; // a wall lower than this (a parapet, a counter) does not make a room
@@ -10,7 +10,7 @@ const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x)), f
 /** The walls of a level as the lines one sees from inside: [{ id, p, q }]. An end that stops at the face of another wall runs on to its centre line. */
 export function sights(d, lv, sc) {
   const own = d.elements.filter((e) => e.type === 'wall'), all = [...own]; for (const r of d.elements) if (r.type === 'repeat') all.push(...copiesOf(d, r, sc).map((c) => c.e).filter((e) => e.type === 'wall'));
-  const W = all.filter((e) => e.level === lv && (val(d, e, 'h', sc) ?? wallHeight(d, e, sc)) >= ENCLOSES).map((e) => ({ e, path: wallPath(d, e, sc), t: wallT(d, e, sc) })), out = [];
+  const W = all.filter((e) => e.level === lv && (isOpen(e) || (val(d, e, 'h', sc) ?? wallHeight(d, e, sc)) >= ENCLOSES)).map((e) => ({ e, path: wallPath(d, e, sc), t: wallT(d, e, sc) })), out = [];
   for (const w of W) { const L = w.path.pts(); for (const k of [0, L.length - 1]) for (const h of W) { if (h === w) continue; const q = h.path.near(L[k]), u = unit(sub(L[k], L[k ? k - 1 : 1])); if (q.d > 0.5 && q.d < h.t / 2 + 1 && Math.abs(cross(q.u, u)) > 0.09) { L[k] = h.path.meet(L[k], u) || L[k]; break; } } for (let i = 1; i < L.length; i++) out.push({ id: w.e.id, p: L[i - 1], q: L[i] }); }
   return out;
 }

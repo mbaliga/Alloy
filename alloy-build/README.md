@@ -31,6 +31,7 @@ npm run serve      # then open http://localhost:8766
 | Move a wall, a door, a stair | Drag it. It catches on corners, middles and what it lines up with; Ctrl lets go of that |
 | Join, cut or part rooms that overlap | Draw one over the other and choose. The mark on the plan opens the choices again |
 | Cut a wall in two, or open a gap | Point at the wall and use the small row, or `S` and `Shift+S` |
+| Make a car port, a porch or an open passage | Delete the wall, or break a gap in it. The room keeps its floor, roof and area, and the page asks: **Keep the floor and roof** or **Take them away**. Until you say, a note names it, and so do the lists and the CSV. Later the room's card has **Take them away** too |
 | Find a tool | **More**, or `/`, and type a few letters. `?` lists every shortcut; on a screen without keys Settings has **Gestures** instead |
 | Undo by touch | Tap with two fingers; three to do it again |
 | Go on with one tool | Tap it twice. Otherwise it goes back to Select after one use |
@@ -40,7 +41,7 @@ npm run serve      # then open http://localhost:8766
 | Set a room's width | In plan, tap inside the room, tap its width, type the clear size |
 | Draw a curve | **Wall**, choose Curved: two ends, then where its middle goes |
 | Trace a drawing | File, **Trace a drawing**: a DXF, PNG or JPEG. Tap both ends of a length you know and type it |
-| Repeat or copy | Alt-drag, `Ctrl+D`, or the menu's **Arrange**: repeat, mirror, group. A repeat follows its original |
+| Repeat or copy | Alt-drag, `Ctrl+D`, or the menu's **Arrange**: repeat, mirror, group. A repeat follows its original, and goes with it; **Remove only that one** takes out the one you tapped |
 | Work without a pointer | `L`, or **More**, **List of parts**, lists every part, level by level. Choose one, then push a face, place a stair, column or free shape, or add a door, a window or a wall from it by typing. A typed room goes beside the others. With a stair, column or dormer in hand **Enter** places it at a free spot and opens its panel. A stair turns, or takes another shape, until it fits the largest room. With a wall or railing Enter starts it, the arrow keys turn it, a typed length draws each stretch and Enter again ends it. On a drawing, plus and minus zoom, the arrow keys move it and 0 fits it |
 | Move the view | Drag empty space, or right-drag while drawing. Scroll to zoom. On touch, two fingers. With a pen, fingers move the view |
 | Change it in words | Settings, pick a provider and add your own key, then use the prompt bar |
@@ -49,7 +50,7 @@ npm run serve      # then open http://localhost:8766
 | See the night | **Sky**, then Next full moon or Next dark night. Set the haze and the city light of the place lower down |
 | Set up the site | File, **Site and plot**: draw the plot or type `12x18`, set its setbacks and limits, open a survey (lines of east, north, height; it is shown as it was read, and where it will lie, before it counts; **Move it** shifts it afterwards). Draw a volume next door, right-click it and choose **Make it a neighbour** |
 | Bring two branches together | History, **Bring in**. Walls that met still meet, doors and windows stay where they stand in the building, and a room that opened is named |
-| Get drawings out | Export: PDF set (each sheet at the largest usual scale that fits), IFC4, DXF, SVG, CSV, OBJ with its materials, STL. Parts that cannot be built are named first, and in the file |
+| Get drawings out | Export: PDF set (each sheet at the largest usual scale that fits; sections stay together with the list of rooms down to 1:100), IFC4, DXF, SVG, CSV, OBJ with its materials, STL. Parts that cannot be built are named first, and in the file |
 
 A named size (Settings, Parameters: `bay = 3600` in mm, or `bay = 3.6m`) works in any size box, and while drawing once the first point is there, also in a formula. A bare number in a formula is in the building's unit where it is a length: in metres `bay-0.5` is half a metre less, and `bay*2` is twice. The box shows what it comes to. A door or window takes `0.9x2.4`, width and height, for that one opening; `0.45*2` is a sum. A parameter under 10 counts as a plain number. In the file, formulas are in mm.
 
@@ -65,6 +66,7 @@ Build installs from the browser on a phone, a tablet or a computer, and then ope
 | `src/doc.js` | The building document and every typed step that can change it: checks, locks, undo safety |
 | `src/resolve.js`, `src/parts.js`, `src/solids.js` | Wall joints, rooms, floors, roofs and stairs, then solids from `packages/kernel` |
 | `src/land.js` | The plot, the ground and the neighbours, from the shared format in [packages/site](../packages/site/README.md) |
+| `src/opened.js` | Rooms that a step opens: an open side takes the place of the wall until the person has answered |
 | `src/path.js` | Straight and curved wall lines |
 | `src/names.js` | Which room a name belongs to when walls move |
 | `src/typed.js`, `src/size.js` | Typed sizes in one plain spelling, the most each field takes, and formulas |
@@ -129,6 +131,8 @@ What has and has not been checked:
 | Type, corners, contrast, install files | `npm test`: `test/look.test.mjs` |
 | What stands where on a phone, a phone on its side, a tablet and a desktop, finger sizes, lost graphics, no connection | `test/ui.layout.mjs`, in a real browser |
 | Roofs on any outline at any width, a floor under every level, the use of a room under another name, a typed plot, marks on a plan | `npm test`: `test/storeys.test.mjs` |
+| Rooms that a step opens, and what is said of a step that took something away | `npm test`: `test/opened.test.mjs` |
+| Names of levels after one goes, one copy out of a row, a split clear of doors, glass under the ground, stray lines in a DXF | `npm test`: `test/levels.test.mjs` |
 | Two branches together | `npm test`: `test/together.test.mjs`, also random work on both sides, compared with one person doing it all |
 | **Not checked** | The new tools with a person who has not seen them. Light levels at night against a meter on a real site; a real phone, tablet or pen; Safari and Firefox; Revit, Archicad or Solibri; a live model with a real key; DXF files from AutoCAD, Revit or Archicad |
 

@@ -28,7 +28,7 @@ const wrap = (s, W, size) => { const out = []; for (const w of s ? s.split(' ') 
 export function drawingPage(d, m = 10) { const w = Math.max(d.note ? 90 : 0, (d.box.max[0] - d.box.min[0]) / d.scale) + 2 * m, N = wrap(d.note, w - 2 * m, 2.2), n = N.length * 3.4, h = (d.box.max[1] - d.box.min[1]) / d.scale + 2 * m + 8 + n; return { size: [w, h], items: [...place(d, m, m + 8 + n), ...N.map((s, i) => ({ k: 'text', at: [m, m + n - 3.4 * (i + 1)], s, size: 2.2, align: 'start' })), { k: 'text', at: [m, m + n], s: `${d.title}   ${scaleWords(d.scale, d.units)}`, size: 3, align: 'start', bold: true }] }; }
 export const pageSvg = (pg) => svgDoc(...pg.size, svgMarks(pg.items, pg.size[1]));
 
-/** The sheet set: plans, then elevations, then sections with the room schedule, which runs on to sheets of its own when it is long, and starts there when the sections would be a scale smaller beside it. All drawings on a sheet share one scale. */
+/** The sheet set: plans, then elevations, then sections with the room schedule, which runs on to sheets of its own when it is long, and starts there when the sections would be a scale smaller beside it. The sections stay together beside it down to 1:100; below that each gets more room. All drawings on a sheet share one scale. */
 export const sheets = (...a) => [...eachSheet(...a)].filter(Boolean);
 /** The same, a step at a time, so a page can stay alive while a large set is drawn: null after each drawing, then the finished sheet. */
 export function* eachSheet(model, bodies, wasm, { size = paperOf(model.doc.units), rows = null, date = '' } = {}) {
@@ -48,7 +48,7 @@ export function* eachSheet(model, bodies, wasm, { size = paperOf(model.doc.units
     } return best;
   };
   let begun = false; for (const [title, all] of set) {
-    let best = yield* laid(title, all, title === 'Sections' && rows?.length ? [4] : [4, 2, 1], 0); if (title === 'Sections' && rows?.length) { const beside = yield* laid(title, all, [4], 110); if (beside.scale <= Math.max(best.scale, LARGE)) best = beside; else more = rows; }
+    const listed = title === 'Sections' && rows?.length, set1 = function* (side) { const one = listed && (yield* laid(title, all, [4], side)); return one && one.scale <= USUAL ? one : yield* laid(title, all, [4, 2, 1], side); }; let best = yield* set1(0); if (listed) { const beside = yield* set1(110); if (beside.scale <= Math.max(best.scale, LARGE)) best = beside; else more = rows; }
     const low = lowOf(title), list2 = best.side;
     const { per, cols, cw, ch, ds, scale } = best; for (let at = 0; at < all.length; at += per) {
       const l = ds.slice(at, at + per), items = [], name = all.length <= per ? title : per === 1 ? l[0].title : `${title} ${at / per + 1}`;

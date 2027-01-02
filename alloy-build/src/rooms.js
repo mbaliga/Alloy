@@ -1,6 +1,6 @@
 // A room is found from the walls round it. This reads it back: which wall makes each side, its clear width and depth, the outline of the
 // centre lines, and the steps that join it with the next room, divide it or copy it. Pure.
-import { sub, add, mul, dot, cross, dist, unit, left, along, mid, meet, area, bounds, offset, onSegment, isConvex } from './geom.js';
+import { sub, add, mul, dot, cross, dist, unit, left, along, mid, meet, area, bounds, offset, onSegment, isConvex, inside } from './geom.js';
 import { pathOf, bowThrough } from './path.js';
 import { openAir } from './resolve.js';
 import { ears } from '../../packages/site/src/index.js';
@@ -41,8 +41,13 @@ export function neighbours(room, lv) {
 export function joinOps(between) {
   const by = new Map(); for (const p of between.parts) by.set(p.wall, [...(by.get(p.wall) || []), p]); return [...by].flatMap(([w, l]) => l.sort((a, b) => b.from - a.from).map((p) => { const slack = Math.max(260, w.t * 1.5); return { op: 'cut_wall', id: w.of || w.id, from: p.from < slack ? 0 : p.from, to: p.to > w.len - slack ? w.len : p.to }; }));
 }
-/** A wall that divides a room in two through a point, straight across its shorter side unless `along` says otherwise. Null where it does not fit. */
+/** A wall that divides a room in two through a point, or beside it where that would run into a door or a window, straight across its shorter side unless `dir` says otherwise. Null where it does not fit. */
 export function divideOp(room, lv, at, t, dir) {
+  const op = cutAt(room, lv, at, t, dir); if (!op) return null; const hits = (o) => o.pts.some((p) => lv.walls.some((w) => { const q = w.path.near(p); return q.d < 2 && w.openings.some((x) => Math.abs(x.at - q.s) < (x.w + t) / 2 + 20); })); if (!hits(op)) return op;
+  const n = left(unit(sub(op.pts[1], op.pts[0]))), fits = (p) => inside(along(p, n, 500), room.poly) && inside(along(p, n, -500), room.poly); // not into a corner
+  for (let k = 50; k < 1e5; k += 50) { const P = [k, -k].map((s) => along(at, n, s)); if (!P.some((p) => inside(p, room.poly))) break; for (const p of P) { const o = fits(p) && cutAt(room, lv, p, t, dir); if (o && !hits(o)) return o; } } return op;
+}
+function cutAt(room, lv, at, t, dir) {
   const S = sidesOf(room, lv.walls), span = spanOf(room, lv.walls), u = dir || (span ? (span.w.size >= span.d.size ? span.v : span.u) : unit(sub(S[0].b, S[0].a))), reach = (d) => { let best = null; for (const s of S) { const k = cross(d, sub(s.b, s.a)); if (Math.abs(k) < 1e-6) continue; const x = meet(at, d, s.a, sub(s.b, s.a)), f = dot(sub(x, at), d); if (f > 1 && onSegment(x, s.a, s.b).d < 1 && (!best || f < best.f)) best = { f, s, x }; } if (!best) return null; const w = best.s.wall; if (!w) return best.x; return w.path.meet(at, d) || best.x; };
   const a = reach([-u[0], -u[1]]), b = reach(u); if (!a || !b || dist(a, b) < 300) return null; return { op: 'add_walls', level: room.level, pts: [a, b], t };
 }

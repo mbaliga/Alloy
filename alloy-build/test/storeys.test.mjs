@@ -27,7 +27,7 @@ test('a message outlives the tool that raised it, and a hint does not', async ()
 test('a level with no floor is in the notes, with the button that adds one', async () => {
   const bare = (...o) => make(run(emptyDoc(), box(0, 0, 8000, 6000), { op: 'add_level' }, box(0, 0, 8000, 6000, { level: 'L1' }), ...o)).model, said = 'First has no floor. Its rooms are counted as if it had'; assert.deepEqual(bare().notes, [said]);
   for (const o of [{ op: 'add', type: 'slab', level: 'L1' }, { op: 'add', type: 'roof', level: 'L0', kind: 'flat' }, { op: 'name_room', level: 'L1', at: [4000, 3000], name: 'Hall below', use: 'open' }, { op: 'add', type: 'volume', level: 'L0', pts: [[0, 0], [8000, 0], [8000, 6000], [0, 6000]], z: 2850, h: 150 }]) assert.ok(!bare(o).notes.includes(said), JSON.stringify(o));
-  const up = bare({ op: 'copy_level', from: 'L1' }); assert.deepEqual(up.notes, ['First and Second have no floors. Their rooms are counted as if they had']); assert.equal(up.fixes.get(up.notes[0])[1].length, 2);
+  const up = bare({ op: 'copy_level', from: 'L1' }); assert.deepEqual(up.notes, ['First and Second have no floors. Their rooms are counted as if they had']); assert.equal(up.fixes.get(up.notes[0])[0][1].length, 2);
   const t = await openPage({ saved: quiet }); t.B.load(up.doc); t.B.page('list'); press(t, 'Add the floors', '#p-list'); assert.deepEqual(slabs(t), ['L1', 'L2']); assert.deepEqual(t.B.S.model.notes, []); assert.equal(t.B.S.undo.length, 1); assert.deepEqual(t.errors, []);
 });
 test('the first steps of a building lead to floors: a level copied, a level for a stair, a room on an empty one', async () => {
@@ -39,7 +39,7 @@ test('the first steps of a building lead to floors: a level copied, a level for 
   const has = run(emptyDoc(), box(0, 0, 8000, 6000), { op: 'add', type: 'slab' }, { op: 'copy_level', from: 'L0', floor: true }); assert.equal(has.elements.filter((e) => e.type === 'slab').length, 2, 'never two in one place'); const flat = run(emptyDoc(), box(0, 0, 8000, 6000), { op: 'add', type: 'roof', kind: 'flat' }, { op: 'add_level', floor: true }); assert.equal(flat.elements.filter((e) => e.type === 'slab').length, 0, 'a flat roof is a floor already');
 });
 test('a floor that lies in a terrace is named as what to remove', () => {
-  const d = run(emptyDoc(), box(0, 0, 12000, 10000), { op: 'add_level' }, box(2000, 2000, 8000, 6000, { level: 'L1' }), { op: 'add', type: 'slab', level: 'L1' }, { op: 'add', type: 'roof', level: 'L0', kind: 'flat', parapet: 1000 }), m = make(d).model, n = m.notes.find((x) => /same place/.test(x)); assert.equal(n, 'r1 and the floor of First lie in the same place. Without that floor the roof serves as both'); assert.deepEqual(make(run(d, m.fixes.get(n)[1])).model.notes, []);
+  const d = run(emptyDoc(), box(0, 0, 12000, 10000), { op: 'add_level' }, box(2000, 2000, 8000, 6000, { level: 'L1' }), { op: 'add', type: 'slab', level: 'L1' }, { op: 'add', type: 'roof', level: 'L0', kind: 'flat', parapet: 1000 }), m = make(d).model, n = m.notes.find((x) => /same place/.test(x)); assert.equal(n, 'r1 and the floor of First lie in the same place. Without that floor the roof serves as both'); assert.deepEqual(make(run(d, m.fixes.get(n)[0][1])).model.notes, []);
 });
 
 test('a room keeps its use under another name, and the use a name speaks of is offered', async () => {
