@@ -72,7 +72,7 @@ const textOk = (t) => { const v = String(t ?? ''); if (!v.trim()) throw new Erro
 const sizeOk = (v) => { const n = finite(v, 'A text size'); if (!(n >= 0.1 && n <= 2000)) throw new Error('A text size goes from 0.1 mm to 2 m.'); return n; };
 const fontOk = (f) => { if (!(f in FONTS)) throw new Error('A font is sans, serif or mono.'); return f; };
 const alignOk = (a) => { if (!['left', 'center', 'right'].includes(a)) throw new Error('Text lines up left, center or right.'); return a; };
-const parentOk = (p, id) => { if (id === undefined) return; const f = find(p, id); if (!f || f.node.type !== 'frame') throw new Error('A layer can go inside a frame, or on the page.'); if (isLocked(p, id)) throw new Error(`${f.node.name} is locked. Unlock it first.`); };
+const parentOk = (p, id) => { if (id === undefined) return; const f = find(p, id); if (!f || !['frame', 'group'].includes(f.node.type)) throw new Error('A layer can go inside a frame or a group, or on the page.'); if (isLocked(p, id)) throw new Error(`${f.node.name} is locked. Unlock it first.`); };
 /** Gives free names on a page, "Line 1", "Line 2" and on, having read the names there once. */
 const namer = (p) => { const used = new Set([...walk(p.nodes)].map(({ node }) => node.name)), next = new Map(), call = (base, from = 1) => { let n = next.get(base) || from; while (used.has(`${base} ${n}`)) n++; next.set(base, n + 1); used.add(`${base} ${n}`); return `${base} ${n}`; }; call.used = used; return call; };
 /** What a copy of a layer is called: its own name while that is free, or else the next number. Text is called by its words, and a group or a frame somebody named names a layer in CAD files, so those keep theirs. */
@@ -106,6 +106,14 @@ function fitInto(p, n, op, own = true) {
   }
   for (const { node } of walk(n.children)) { if (node.type === 'frame') { node.x = op.x + (node.x - b.x0) * sx; node.y = op.y + (node.y - b.y0) * sy; node.w *= sx; node.h *= sy; } else if (isShape(node)) scaleShape(node, b, nb); } // a group scales what is in it
 }
+/** A group goes with the last layer that was in it. */
+const dropEmpty = (list) => { for (let i = list.length - 1; i >= 0; i--) { const n = list[i]; if (!n.children) continue; dropEmpty(n.children); if (n.type === 'group' && !n.children.length) list.splice(i, 1); } };
+/** The numbers of the dimensions that lie wholly in these layers, `by` times as large: everything in them grew alike. One that follows a formula keeps to it. */
+function growDims(p, ids, by) {
+  if (!p.constraints) return; const own = new Set(conWithin(p, ids).whole.map((c) => c.id)); p.constraints = p.constraints.map((c) => (own.has(c.id) ? { ...c, ...(c.value !== undefined && c.type !== 'angle' && !c.expr ? { value: c.value * by } : {}), ...(c.dim && c.dim.off !== undefined && c.type !== 'radius' ? { dim: { ...c.dim, off: c.dim.off * by } } : {}) } : c));
+}
+/** How much layers grow when each is put into its box, when that is alike for all of them and both ways, or null. */
+const growth = (list) => { let by = null; for (const [n, op] of list) { const b = boxOf(n); for (const [v, was] of [[op.w, b.x1 - b.x0], [op.h, b.y1 - b.y0]]) { if (was < 1e-9 && v < 1e-9) continue; const k = v / was; if (!(k > 0 && k < Infinity) || (by !== null && Math.abs(k / by - 1) > 1e-6)) return null; by ??= k; } } return Number.isFinite(by) && Math.abs(by - 1) > 1e-12 ? by : null; };
 /** The layers a style step reaches: those picked, and for a group the shapes in it. */
 export const styled = (p, ids) => { const out = new Map(), all = indexOf(p), add = (n) => { if (n.type === 'group') n.children.forEach(add); else out.set(n.id, n); }; for (const id of ids) { const e = all.get(id); if (e) add(e.node); } return [...out.values()]; };
 /** The layer with the largest box. */
@@ -381,7 +389,7 @@ export const OPS = defineOps({
       if (f.node.type === 'group' && isEmpty(boxOf(f.node))) throw new Error('An empty group has no size.');
       return { op: 'set_box', page: op.page, id: op.id, x, y, w, h };
     },
-    apply(doc, op) { const p = pageOf(doc, op.page); fitInto(p, find(p, op.id).node, op); },
+    apply(doc, op) { const p = pageOf(doc, op.page), n = find(p, op.id).node, by = n.type === 'group' ? growth([[n, op]]) : null; fitInto(p, n, op); if (by) growDims(p, new Set(deep(p, [op.id])), by); }, // a group that grows alike both ways takes the numbers of its dimensions with it
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} set to ${formatLength(op.w, doc.units, { withUnit: true })} by ${formatLength(op.h, doc.units, { withUnit: true })} at ${formatLength(op.x, doc.units)}, ${formatLength(op.y, doc.units)}`,
     targets: (op, doc) => lockedIn(pageOf(doc, op.page), [op.id]),
   },
@@ -391,7 +399,7 @@ export const OPS = defineOps({
       const boxes = list.map((b) => { const e = all.get(b && b.id); if (!e) throw new Error('That layer is not on this page.'); const o = { id: b.id, x: finite(b.x, 'A position'), y: finite(b.y, 'A position'), w: finite(b.w, 'A width'), h: finite(b.h, 'A height') }; if (e.node.type === 'path' ? !(o.w >= 0 && o.h >= 0 && o.w + o.h > 0) : !(o.w > 0 && o.h > 0)) throw new Error('A width and a height have to be above zero.'); return o; });
       return { op: 'set_boxes', page: op.page, boxes };
     },
-    apply(doc, op) { const p = pageOf(doc, op.page), all = indexOf(p); for (const b of op.boxes) fitInto(p, all.get(b.id).node, b, op.boxes.length === 1); },
+    apply(doc, op) { const p = pageOf(doc, op.page), all = indexOf(p), list = op.boxes.map((b) => [all.get(b.id).node, b]), by = list.length > 1 || list[0][0].type === 'group' ? growth(list) : null; for (const [n, b] of list) fitInto(p, n, b, list.length === 1); if (by) growDims(p, new Set(deep(p, op.boxes.map((b) => b.id))), by); },
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.boxes.map((b) => b.id))} sized`,
     targets: (op, doc) => lockedIn(pageOf(doc, op.page), op.boxes.map((b) => b.id)),
   },
@@ -409,7 +417,7 @@ export const OPS = defineOps({
         if (n.stroke && op.lines !== false) n.stroke = { ...n.stroke, width: n.stroke.width * by, ...(n.stroke.dash ? { dash: n.stroke.dash.map((v) => v * by) } : {}) };
       }
       for (const g of p.guides) if (g.frame && ids.has(g.frame)) { const c = g.axis === 'x' ? cx : cy; g.pos = c + (g.pos - c) * by; }
-      if (p.constraints) { const own = new Set(conWithin(p, ids).whole.map((c) => c.id)); p.constraints = p.constraints.map((c) => (own.has(c.id) ? { ...c, ...(c.value !== undefined && c.type !== 'angle' && !c.expr ? { value: c.value * by } : {}), ...(c.dim && c.dim.off !== undefined && c.type !== 'radius' ? { dim: { ...c.dim, off: c.dim.off * by } } : {}) } : c)); }
+      growDims(p, ids, by);
     },
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} scaled by ${Math.round(op.by * 1e4) / 1e4}`,
     targets: (op, doc) => lockedIn(pageOf(doc, op.page), op.ids),
@@ -452,7 +460,7 @@ export const OPS = defineOps({
     apply(doc, op) {
       const p = pageOf(doc, op.page), gone = new Set();
       for (const id of op.ids) { const f = find(p, id); if (!f) continue; for (const { node } of walk([f.node])) gone.add(node.id); f.list.splice(f.index, 1); }
-      p.guides = p.guides.filter((g) => !(g.frame && gone.has(g.frame)));
+      p.guides = p.guides.filter((g) => !(g.frame && gone.has(g.frame))); dropEmpty(p.nodes);
     },
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} deleted`,
     targets: (op, doc) => lockedIn(pageOf(doc, op.page), op.ids),
@@ -466,7 +474,7 @@ export const OPS = defineOps({
       if (!Number.isInteger(op.index) || op.index < 0 || op.index > n) throw new Error('That place in the layers list does not exist.');
       return { op: 'reorder_node', page: op.page, id: op.id, parent, index: op.index };
     },
-    apply(doc, op) { const p = pageOf(doc, op.page), f = find(p, op.id); f.list.splice(f.index, 1); (op.parent === null ? p.nodes : find(p, op.parent).node.children).splice(op.index, 0, f.node); },
+    apply(doc, op) { const p = pageOf(doc, op.page), f = find(p, op.id); f.list.splice(f.index, 1); (op.parent === null ? p.nodes : find(p, op.parent).node.children).splice(op.index, 0, f.node); dropEmpty(p.nodes); },
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} moved in the layers`,
     targets: (op) => [op.id],
   },
@@ -480,7 +488,7 @@ export const OPS = defineOps({
     apply(doc, op) {
       const p = pageOf(doc, op.page), list = find(p, op.ids[0]).list, idx = Math.max(...op.ids.map((id) => list.findIndex((x) => x.id === id)));
       const kids = list.filter((x) => op.ids.includes(x.id)), g = { id: op.id, type: 'group', name: op.name, children: kids };
-      list.splice(idx + 1, 0, g); for (let i = list.length - 1; i >= 0; i--) if (op.ids.includes(list[i].id)) list.splice(i, 1);
+      list.splice(idx + 1, 0, g); for (let i = list.length - 1; i >= 0; i--) if (op.ids.includes(list[i].id)) list.splice(i, 1); dropEmpty(p.nodes);
     },
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} grouped as ${op.name}`,
     targets: (op, doc) => lockedIn(pageOf(doc, op.page), op.ids),
@@ -629,7 +637,7 @@ export const OPS = defineOps({
       const p = pageOf(doc, op.page), list = find(p, op.ids[0]).list, at = Math.max(...op.ids.map((id) => list.findIndex((x) => x.id === id))), was = { points: {}, lines: {}, circles: {} }; for (const x of list) if (op.ids.includes(x.id)) { const g = geometryOf(x); for (const k of Object.keys(was)) Object.assign(was[k], g[k]); }
       const n = { id: op.id, type: 'path', name: op.name, anchors: op.anchors, closed: true, fill: op.fill, stroke: op.stroke }; if (op.rings.length) n.rings = op.rings;
       if (!n.fill && !n.stroke) n.fill = { ...DEFAULT_FILL };
-      list.splice(at + 1, 0, n); for (let i = list.length - 1; i >= 0; i--) if (op.ids.includes(list[i].id)) list.splice(i, 1);
+      list.splice(at + 1, 0, n); for (let i = list.length - 1; i >= 0; i--) if (op.ids.includes(list[i].id)) list.splice(i, 1); dropEmpty(p.nodes);
       if (p.constraints) { followRefs(p, was, [n], { either: true }); resign(p, n.id); }
     },
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} combined (${op.how}) into ${op.name}`,
@@ -658,7 +666,7 @@ export const OPS = defineOps({
     apply(doc, op) {
       const p = pageOf(doc, op.page), n = find(p, op.ids[0]).node, all = op.anchors.length, no = new Map(op.ids.map((id, k) => [id, k])); // the first one picked becomes the outline, with its name and its look
       const to = (r) => { const k = no.get(nodeOfRef(r)); if (k === undefined) return r; const [, sep, i] = r.match(/([:~])(\d+)$/) || []; if (sep === undefined) return r; const a = op.at[k][+i]; if (sep === ':') return `${n.id}:${a}`; const b = op.at[k][+i + 1]; return `${n.id}~${(a + 1) % all === b ? a : b}`; };
-      n.anchors = op.anchors; n.closed = op.closed; for (const id of op.ids.slice(1)) { const f = find(p, id); f.list.splice(f.index, 1); }
+      n.anchors = op.anchors; n.closed = op.closed; for (const id of op.ids.slice(1)) { const f = find(p, id); f.list.splice(f.index, 1); } dropEmpty(p.nodes);
       if (!p.constraints) return; const mine = (c) => c.refs.some((r) => no.has(nodeOfRef(r))); p.constraints = p.constraints.map((c) => (mine(c) ? { ...c, refs: c.refs.map(to) } : c)).filter((c) => c.refs.length !== 2 || c.refs[0] !== c.refs[1]); // ends that were held together are one point now
       resign(p, n.id);
     },
@@ -791,7 +799,7 @@ function settle(r) {
     for (const c of pg.constraints) if (sized.has(c.id) && c.driving !== false && c.type === 'distance' && c.refs.every((x) => kindOfRef(geo, x))) { const [a, b] = c.refs.map((x) => boxOf(geo.owner[x])), r = c.refs[inside(a, b) && !inside(b, a) ? 1 : 0], q = geo.lines[r] ? geo.lines[r][0] : r, id = nodeOfRef(q); if (!hold.has(id) && !pin.has(id)) pin.set(id, q); }
     for (const c of pg.constraints) if (added.has(c.id)) for (const x of c.refs) { const n = geo.owner[x]; if (geo.lines[x] && n.type === 'path' && n.anchors.length > 2 && !hold.has(n.id) && !pin.has(n.id)) pin.set(n.id, geo.lines[x][0]); } // a side of an outline is set straight about its own first point, and the rest stays
     for (const c of pg.constraints) if (sized.has(c.id) && c.driving !== false && c.type === 'angle' && c.refs.every((x) => kindOfRef(geo, x))) { const [a, b] = c.refs.map((x) => geo.lines[x]), ends = a.flatMap((i) => b.map((j) => [i, j])).find(([i, j]) => Math.hypot(geo.points[i][0] - geo.points[j][0], geo.points[i][1] - geo.points[j][1]) < 1e-6); for (const q of ends || []) if (!hold.has(nodeOfRef(q)) && !pin.has(nodeOfRef(q))) pin.set(nodeOfRef(q), q); } // sides that meet turn about the corner they share
-    const s = solvePage(pg, { hold, pin: new Set(pin.values()), values, fmt: fmtOf(doc) }); const turned = s.stale.filter((c) => c.turned); dropped.push(...s.stale.filter((c) => !c.turned)); said.push(...turnedWords(pg, turned, fmtOf(doc)), ...s.said);
+    const s = solvePage(pg, { hold, sizes: r.steps.some((st) => ['set_box', 'set_boxes', 'scale_nodes'].includes(st.op.op)), pin: new Set(pin.values()), values, fmt: fmtOf(doc) }); const turned = s.stale.filter((c) => c.turned); dropped.push(...s.stale.filter((c) => !c.turned)); said.push(...turnedWords(pg, turned, fmtOf(doc)), ...s.said);
     if (!s.ok) throw new OpError(`${s.words}${holds.get(pg.id) ? ' Change or delete the constraint first.' : ''}`, { index: r.steps.length - 1 });
     const over = asked.size ? pg.constraints.filter((c) => asked.has(c.id)).map((c) => c.id) : []; if (over.length) for (const id of settledBy(pg, over, values)) { const c = pg.constraints.find((k) => k.id === id); c.driving = false; said.push(`${cap(constraintWords(pg, c, fmtOf(doc)))} follows from the others, so it is reference only`); }
     const now = pageGeometry(pg, refsOf(pg)); for (const c of pg.constraints) if (c.driving === false && DIM_TYPES.includes(c.type) && c.refs.every((x) => kindOfRef(now, x))) c.value = measure(now, c); // what only shows a size shows the one there is now

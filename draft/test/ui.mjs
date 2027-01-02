@@ -195,6 +195,17 @@ const TESTS = {
     n = await nodes(p); const pen = n.at(-1); assert.equal(pen.anchors.length, 4, 'the corner became an arc'); assert.deepEqual([pen.anchors[1].x, pen.anchors[2].y], [115, 5]); await shot('trim-offset-fillet');
     await ok(t); await t.c.close();
   },
+  async 'desktop: with Shift a line is level and lands on the grid; the offset of a long outline is worked out beside the page, and can be stopped'() {
+    const t = await open(), { p, shot } = t; if (await p.isVisible('#layers')) await p.click('#layers [data-act=layers]');
+    await st(p, () => { window.__draft.S.cam = { x: -150, y: -10, z: 2 }; }); const cvb = await p.locator('#cv').boundingBox(), at = (x, y) => [cvb.x + (x + 150) * 2, cvb.y + (y + 10) * 2];
+    await p.keyboard.press('l'); await p.mouse.move(...at(0, 20)); await p.mouse.down(); await p.keyboard.down('Shift'); await p.mouse.move(...at(83, 22), { steps: 6 }); await p.mouse.up(); await p.keyboard.up('Shift'); let n = await nodes(p); assert.deepEqual(n[0].anchors.map((a) => [a.x, a.y]), [[0, 20], [80, 20]]);
+    await st(p, () => { // a flower of thousands of points, each a little off
+      const d = window.__draft; let s = 5; const R = () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; }, anchors = Array.from({ length: 6000 }, (_, i) => { const a = (-i / 6000) * 2 * Math.PI, r = 60 + 8 * Math.sin(5 * a) + (R() - 0.5) * 0.1; return { x: 100 + r * Math.cos(a), y: 120 + r * Math.sin(a) }; });
+      const id = d.change([{ op: 'add_shape', page: d.S.page, kind: 'path', closed: true, anchors, stroke: { color: '#000000', width: 0.35 } }]).steps[0].op.id; d.S.sel = new Set([id]); d.runAction('offset');
+    });
+    await p.waitForSelector('#bx-off:not([hidden])'); await p.fill('#bx-offby', '3'); await p.press('#bx-offby', 'Enter'); await p.waitForFunction(() => /Working on the offset/.test(document.querySelector('#note').textContent)); await shot('offset-working'); await p.click('#note .link'); assert.match(await p.textContent('#note'), /Nothing was offset/); assert.equal((await nodes(p)).length, 2);
+    await p.fill('#bx-offby', '0.5'); await p.press('#bx-offby', 'Enter'); await p.waitForFunction(() => window.__draft.page().nodes.length === 3 || document.querySelector('#note').classList.contains('bad'), null, { timeout: 45000 }); assert.equal((await nodes(p)).length, 3, await p.textContent('#note')); await ok(t); await t.c.close();
+  },
   async 'desktop: a line ends on the side of a plate, off the grid; one layer is shown by itself, and the rest is out of reach until all are shown'() {
     const t = await open(), { p, shot } = t; if (await p.isHidden('#layers')) await p.keyboard.press('Alt+Digit1');
     await st(p, () => { const d = window.__draft, r = (x, w) => ({ op: 'add_shape', page: d.S.page, kind: 'rect', x, y: 0, w, h: 47, stroke: { color: '#000000', width: 0.35 } }); d.S.cam = { x: -150, y: -60, z: 3 }; d.change([r(0, 83), r(120, 40)]); d.S.sel.clear(); });

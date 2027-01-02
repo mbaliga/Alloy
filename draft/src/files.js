@@ -88,7 +88,8 @@ function shiftInputs(nodes, dx, dy) {
 /**
  * What an export holds: { nodes, box, what } for the picked layers or the page. One frame picked is cut to the frame's edge, as it is
  * printed; anything else to the layers' own box. Hidden layers are left out. `beside`: with one frame on the page and layers that reach past it,
- * { frame, n }, as the file is larger than the sheet then.
+ * { frame, n }, as the file is larger than the sheet then. With several frames, `sheets` is the same as one export for each of them, with what touches
+ * it, and `off` is how many layers lie on none: a PDF has a page for each.
  */
 export function exportSet(pageNodes, picked) {
   const shown = (picked && picked.length ? picked : pageNodes).filter((n) => !n.hidden);
@@ -97,7 +98,8 @@ export function exportSet(pageNodes, picked) {
   const b = inkBoxes(shown);
   if (isEmpty(b)) return null;
   const frames = shown.filter((n) => n.type === 'frame'), n = !(picked && picked.length) && frames.length === 1 ? shown.filter((q) => { const o = inkBox(q), f = boxOf(frames[0]); return q !== frames[0] && !isEmpty(o) && !inside(o, { x0: f.x0 - 1e-6, y0: f.y0 - 1e-6, x1: f.x1 + 1e-6, y1: f.y1 + 1e-6 }); }).length : 0;
-  return { nodes: shown, box: null, what: picked && picked.length ? (picked.length === 1 ? picked[0].name : `${picked.length} layers`) : 'page', ...(n ? { beside: { frame: frames[0], n } } : {}) };
+  const sheets = frames.length < 2 ? null : frames.map((f) => { const box = boxOf(f), on = (q) => { const o = inkBox(q); return o.x0 < box.x1 && o.x1 > box.x0 && o.y0 < box.y1 && o.y1 > box.y0; }; return { nodes: shown.filter((q) => q === f || (q.type !== 'frame' && on(q))), box, what: f.name }; });
+  return { nodes: shown, box: null, what: picked && picked.length ? (picked.length === 1 ? picked[0].name : `${picked.length} layers`) : 'page', ...(n ? { beside: { frame: frames[0], n } } : {}), ...(sheets ? { sheets, off: shown.filter((q) => !sheets.some((one) => one.nodes.includes(q))).length } : {}) };
 }
 /** The same export cut to the one frame on the page. */
 export const onlySheet = (set) => (set.beside ? { nodes: set.nodes, box: boxOf(set.beside.frame), what: set.beside.frame.name } : set);

@@ -82,14 +82,22 @@ export function settleOn(e, f, t, u, reach) {
   for (let i = 0; i < 12; i++) { const g = sub(at(f, b), at(e, a)), v = speed(e, a), w = speed(f, b), den = cross(v, w); if (Math.abs(den) < 1e-9 * hyp(...v) * hyp(...w)) return [t, u]; const da = cross(g, w) / den, db = cross(g, v) / den; a += da; b += db; if (a < -1e-3 || a > 1.001 || b < -1e-3 || b > 1.001) return [t, u]; if (Math.abs(da) + Math.abs(db) < 1e-13) break; }
   a = Math.max(0, Math.min(1, a)); b = Math.max(0, Math.min(1, b)); const p = at(e, a); return dist(p, at(f, b)) < 1e-6 && dist(p, from) < reach ? [a, b] : [t, u];
 }
+/** A line of points in runs of 32, each with its box: most runs of two long curves are nowhere near each other. */
+function runsIn(P) { const out = []; for (let i = 1; i < P.length; i += 32) { const r = { i, n: Math.min(P.length, i + 32), x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }; for (let k = i - 1; k < r.n; k++) { const [x, y] = P[k]; if (x < r.x0) r.x0 = x; if (x > r.x1) r.x1 = x; if (y < r.y0) r.y0 = y; if (y > r.y1) r.y1 = y; } out.push(r); } return out; }
 /** Every place where two edges cross or touch: [[t on the first, t on the second], ...]. */
 export function crossings(e, f, tol = 0.005) {
-  const A = breaks(e, tol), B = breaks(f, tol), P = A.map((t) => at(e, t)), Q = B.map((t) => at(f, t)), out = [];
-  for (let i = 1; i < P.length; i++) {
-    const x0 = Math.min(P[i - 1][0], P[i][0]) - 1e-5, x1 = Math.max(P[i - 1][0], P[i][0]) + 1e-5, y0 = Math.min(P[i - 1][1], P[i][1]) - 1e-5, y1 = Math.max(P[i - 1][1], P[i][1]) + 1e-5;
-    for (let j = 1; j < Q.length; j++) { const a = Q[j - 1], b = Q[j]; if (Math.max(a[0], b[0]) < x0 || Math.min(a[0], b[0]) > x1 || Math.max(a[1], b[1]) < y0 || Math.min(a[1], b[1]) > y1) continue; const m = meet(P[i - 1], P[i], a, b); if (!m) continue; const h = settleOn(e, f, A[i - 1] + (A[i] - A[i - 1]) * m[0], B[j - 1] + (B[j] - B[j - 1]) * m[1], 20 * tol); if (!out.some((o) => dist(at(e, o[0]), at(e, h[0])) < 1e-5)) out.push(h); }
+  const A = breaks(e, tol), B = breaks(f, tol), P = A.map((t) => at(e, t)), Q = B.map((t) => at(f, t)), out = [], runs = runsIn(Q);
+  for (const r of runsIn(P)) for (const s of runs) if (near(r, s)) for (let i = r.i; i < r.n; i++) {
+    const x0 = Math.min(P[i - 1][0], P[i][0]) - 1e-5, x1 = Math.max(P[i - 1][0], P[i][0]) + 1e-5, y0 = Math.min(P[i - 1][1], P[i][1]) - 1e-5, y1 = Math.max(P[i - 1][1], P[i][1]) + 1e-5; if (s.x1 < x0 || s.x0 > x1 || s.y1 < y0 || s.y0 > y1) continue;
+    for (let j = s.i; j < s.n; j++) { const a = Q[j - 1], b = Q[j]; if (Math.max(a[0], b[0]) < x0 || Math.min(a[0], b[0]) > x1 || Math.max(a[1], b[1]) < y0 || Math.min(a[1], b[1]) > y1) continue; const m = meet(P[i - 1], P[i], a, b); if (!m) continue; const h = settleOn(e, f, A[i - 1] + (A[i] - A[i - 1]) * m[0], B[j - 1] + (B[j] - B[j - 1]) * m[1], 20 * tol); if (!out.some((o) => dist(at(e, o[0]), at(e, h[0])) < 1e-5)) out.push(h); }
   }
   return out;
+}
+/** The parts of an edge within about `reach` of a place, as edges, however long it is: what lies further off is never looked at. */
+export function around(e, w, reach) {
+  const off = (b) => b.x0 > w[0] + reach || b.x1 < w[0] - reach || b.y0 > w[1] + reach || b.y1 < w[1] - reach, out = []; if (e.k === 'l') return off(boxOfEdge(e)) ? [] : [e];
+  const box = (a, b) => { if (e.k === 'c') return boxOfEdge(cut(e, a, b)); const P = [at(e, a), at(e, b)], s = e.k === 'a' ? (Math.abs(e.s) * (b - a) > 1 ? 2 * e.r : e.r * (1 - Math.cos((e.s * (b - a)) / 2))) : 0; return { x0: Math.min(P[0][0], P[1][0]) - s, y0: Math.min(P[0][1], P[1][1]) - s, x1: Math.max(P[0][0], P[1][0]) + s, y1: Math.max(P[0][1], P[1][1]) + s }; };
+  const look = (a, b, depth) => { const q = box(a, b); if (off(q)) return; if (depth && Math.max(q.x1 - q.x0, q.y1 - q.y0) > 4 * reach) { const m = (a + b) / 2; look(a, m, depth - 1); look(m, b, depth - 1); return; } const z = out.at(-1); if (z && z[1] === a) z[1] = b; else out.push([a, b]); }; look(0, 1, 40); return out.map(([a, b]) => cut(e, a, b));
 }
 export const boxOfEdge = (e) => { const P = e.k === 'l' ? [e.p, e.q] : e.k === 'c' ? [e.p, e.c1, e.c2, e.q] : [[e.c[0] - e.r, e.c[1] - e.r], [e.c[0] + e.r, e.c[1] + e.r]]; return { x0: Math.min(...P.map((q) => q[0])), y0: Math.min(...P.map((q) => q[1])), x1: Math.max(...P.map((q) => q[0])), y1: Math.max(...P.map((q) => q[1])) }; };
 /** The narrowest an outline is, measured square to its own sides and across and down: no place in it is further from its edge than half of that. */
@@ -127,31 +135,51 @@ export function joined(edges, closed = false) {
   const out = []; for (const e of edges) { const m = out.length ? one(out.at(-1), e) : null; if (m) out[out.length - 1] = m; else out.push(e); }
   if (closed && out.length > 2) { const m = one(out.at(-1), out[0]); if (m) { out.pop(); out[0] = m; } } return out;
 }
+/** The curve that sets off and arrives like a run of edges and passes nearest to `pts` on it, or null when that is more than `tol` from one of them. */
+function through(run, tol) {
+  const pts = run.flatMap((e, i) => [0, 1, 2, 3, 4, 5].slice(i ? 0 : 1).map((k) => at(e, k / 6))), p = run[0].p, q = run.at(-1).q, u = dir(run[0], 0), v = dir(run.at(-1), 1), far = [0]; for (const [i, z] of [...pts, q].entries()) far.push(far[i] + dist(i ? pts[i - 1] : p, z)); const all = far.at(-1), ts = pts.map((_, i) => far[i + 1] / all);
+  let last = Infinity; for (let turn = 0; turn < 40; turn++) {
+    let a = 0, b = 0, c = 0, x = 0, y = 0; pts.forEach((z, i) => { const t = ts[i], s = 1 - t, b1 = 3 * s * s * t, b2 = 3 * s * t * t, f = sub(z, lerp(p, q, t * t * (3 - 2 * t))), m = [u[0] * b1, u[1] * b1], n = [-v[0] * b2, -v[1] * b2]; a += dot(m, m); b += dot(m, n); c += dot(n, n); x += dot(m, f); y += dot(n, f); });
+    const den = a * c - b * b, h = (x * c - y * b) / den, k = (a * y - b * x) / den; if (!(h > 0 && k > 0 && h < all && k < all)) return null; const e = { k: 'c', p, c1: [p[0] + u[0] * h, p[1] + u[1] * h], c2: [q[0] - v[0] * k, q[1] - v[1] * k], q };
+    let worst = 0; pts.forEach((z, i) => { const w = speed(e, ts[i]), g = sub(z, at(e, ts[i])); worst = Math.max(worst, hyp(...g)); ts[i] = Math.max(0, Math.min(1, ts[i] + dot(g, w) / (dot(w, w) || 1))); }); if (worst < tol) return e; if (turn > 2 && worst > Math.min(last, 10 * tol)) return null; last = worst;
+  }
+  return null;
+}
+/** An outline with points nearer to each other than `near` made one, and with runs of curves that one curve draws as well, to within `tol`, as that one. */
+export function fewer(ring, near, tol = 0.002) {
+  const move = (e, p, q) => (e.k === 'l' ? line(p, q) : e.k === 'c' ? { k: 'c', p, q, c1: [e.c1[0] + p[0] - e.p[0], e.c1[1] + p[1] - e.p[1]], c2: [e.c2[0] + q[0] - e.q[0], e.c2[1] + q[1] - e.q[1]] } : { ...e, p, q });
+  const short = (e) => dist(e.p, e.q) < near && (e.k !== 'c' || dist(e.p, e.c1) + dist(e.c1, e.c2) + dist(e.c2, e.q) < 2 * near) && (e.k !== 'a' || Math.abs(e.s) < 1), kept = ring.filter((e) => !short(e)); if (kept.length < 2) return ring;
+  const list = kept.length === ring.length ? ring : kept.map((e, i) => { const last = kept.at(i - 1); return dist(last.q, e.p) > 1e-9 ? move(e, last.q, e.q) : e; }), out = [];
+  for (let i = 0; i < list.length;) { let best = list[i], n = 1; if (best.k === 'c') { let turn = 0; const bend = (a, b) => Math.abs(Math.atan2(cross(a, b), dot(a, b))), over = (e) => bend(dir(e, 0), dir(e, 0.5)) + bend(dir(e, 0.5), dir(e, 1)); turn = over(best); for (let j = i + 1; j < list.length && list[j].k === 'c' && bend(dir(list[j - 1], 1), dir(list[j], 0)) < 0.05; j++) { turn += over(list[j]); if (turn > 2.5) break; const e = through(list.slice(i, j + 1), tol); if (!e) break; best = e; n = j + 1 - i; } } out.push(best); i += n; }
+  return out;
+}
 /** A stretch of an edge, in either direction, that remembers where it came from. */
 export const part = (e, t0, t1) => ({ ...(t0 <= t1 ? cut(e, t0, t1) : flip(cut(e, t1, t0))), of: e, from: t0, to: t1 });
 
 /** An edge moved sideways by `d`, to the right of its way when y points up (the left when it points down), as edges: a side as a side, an arc as an arc, a curve within a thousandth or so of a millimetre. */
 export function beside(e, d, tol = 0.001, depth = 0) {
-  const off = (t) => { const v = dir(e, t), p = at(e, t); return [p[0] + v[1] * d, p[1] - v[0] * d]; }; if (e.k === 'l') return [line(off(0), off(1))];
+  const off = (t) => { const v = dir(e, t), p = at(e, t); return [p[0] + v[1] * d, p[1] - v[0] * d]; }; if (e.tight) return [line(off(0), e.tight), line(e.tight, off(1))]; if (e.k === 'l') return [line(off(0), off(1))];
   if (e.k === 'a') { const r = e.r + d * Math.sign(e.s); return Math.abs(r) < 1e-7 ? [] : [r > 0 ? arc(e.c, r, e.a, e.s) : arc(e.c, -r, e.a + Math.PI, e.s)]; }
   const p = off(0), q = off(1), was = sub(e.q, e.p), now = sub(q, p), l = hyp(...was), k = l > 1e-9 ? (hyp(...now) / l) * (Math.sign(dot(was, now)) || 1) : 1, u = dir(e, 0), v = dir(e, 1), h1 = dist(e.p, e.c1) * k, h2 = dist(e.q, e.c2) * k, o = { k: 'c', p, c1: [p[0] + u[0] * h1, p[1] + u[1] * h1], c2: [q[0] - v[0] * h2, q[1] - v[1] * h2], q };
   if (depth < 9 && (dot(u, v) < 0.5 || [0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9].some((t) => { const n = dir(e, t); return Math.abs(cross(n, sub(at(o, t), off(t)))) > tol; }))) return [...beside(cut(e, 0, 0.5), d, tol, depth + 1), ...beside(cut(e, 0.5, 1), d, tol, depth + 1)]; return [o];
 }
 /**
- * Edges made ready to be moved sideways by `d`: where an edge bends tighter than that, its copy would run backwards, so that stretch is broken into
- * short straight sides, whose copies cross each other and fall away. Nothing of what is left comes from the middle of an arc like that, so its
- * sides are short at its ends and longer further in: a round end of any size takes a few dozen, not hundreds.
+ * Edges made ready to be moved sideways by `d`. Where an edge bends tighter than that, its copy would run backwards, and nothing of it is left: every
+ * place on it is nearer to the edge than `d`. Such a stretch is marked with `tight`, the place its copy goes by instead: the centre of an arc, the
+ * tip of a curve. The outline then closes up there as it does at a sharp corner, with two sides, however round the end is.
  */
 export function bendable(edges, d) {
-  const sides = (e, n) => { const out = []; for (let i = 1, p = e.p; i <= n; i++) { const q = at(e, i / n); if (dist(p, q) > 1e-9) { out.push(line(p, q)); p = q; } } return out; }, fine = (len, turn) => Math.max(1, Math.ceil(Math.sqrt((len * Math.abs(turn)) / 0.004)));
-  const tight = (e) => { // how far in a side may stand from the arc: half a thousandth at the ends, more where the copy is further past the centre
-    const s = Math.abs(e.s), past = Math.max(0, Math.abs(d) - e.r), deep = (e.r * past) / (e.r + past || 1), half = [0]; while (half.at(-1) < s / 2) half.push(Math.min(s / 2, half.at(-1) + Math.sqrt((8 * (0.0005 + 0.25 * deep * half.at(-1) ** 2)) / e.r)));
-    const ts = [...half.map((a) => a / s), ...half.slice(0, -1).reverse().map((a) => 1 - a / s)], P = ts.map((t) => at(e, t)); return P.slice(1).map((q, i) => line(P[i], q)).filter((l) => dist(l.p, l.q) > 1e-9);
-  };
   return edges.flatMap((e) => {
-    if (e.k === 'l') return [e]; if (e.k === 'a') return e.r + d * Math.sign(e.s) > 1e-7 ? [e] : tight(e);
-    const back = (t0, t1) => { const u = dir(e, t0), v = dir(e, t1), w = sub(at(e, t1), at(e, t0)); return dot([w[0] + (v[1] - u[1]) * d, w[1] - (v[0] - u[0]) * d], w) <= 0; }, m = 48; if (!Array.from({ length: m }, (_, i) => back(i / m, (i + 1) / m)).some(Boolean)) return [e];
-    const out = []; let from = 0; for (let i = 0; i < m; i++) if (back(i / m, (i + 1) / m)) { if (from < i) out.push(cut(e, from / m, i / m)); const c = cut(e, i / m, (i + 1) / m), u = dir(c, 0), v = dir(c, 1); out.push(...sides(c, Math.min(64, fine(dist(c.p, c.q), Math.atan2(cross(u, v), dot(u, v)))))); from = i + 1; } if (from < m) out.push(cut(e, from / m, 1)); return out;
+    if (e.k === 'l') return [e]; if (e.k === 'a') return e.r + d * Math.sign(e.s) > 1e-7 ? [e] : [{ ...e, tight: e.c }];
+    const m = 48, back = (t0, t1) => { const u = dir(e, t0), v = dir(e, t1), w = sub(at(e, t1), at(e, t0)); return dot([w[0] + (v[1] - u[1]) * d, w[1] - (v[0] - u[0]) * d], w) <= 0; }, is = Array.from({ length: m }, (_, i) => back(i / m, (i + 1) / m)); if (!is.some(Boolean)) return [e];
+    const bend = (t) => { const a = Math.max(0, t - 1e-4), b = Math.min(1, t + 1e-4), u = dir(e, a), v = dir(e, b); return Math.atan2(cross(u, v), dot(u, v)) / (dist(at(e, a), at(e, b)) || 1e-12); }, over = (t) => 1 + d * bend(t) < 0;
+    const limit = (a, b, other) => { const was = over(a); if (was === over(b)) return other; for (let i = 0; i < 30; i++) { const c = (a + b) / 2; if (over(c) === was) a = c; else b = c; } return (a + b) / 2; }; // where it bends just as tight as `d`
+    const out = []; let from = 0;
+    for (let i = 0; i < m; i++) {
+      if (!is[i]) continue; let j = i; while (j + 1 < m && is[j + 1]) j++; const a = i ? Math.max(from, limit((i - 1) / m, (i + 1) / m, i / m)) : 0, b = j < m - 1 ? limit(j / m, (j + 2) / m, (j + 1) / m) : 1; i = j; if (!(b > a)) continue;
+      let tip = (a + b) / 2, most = 0; for (let k = 0; k < 25; k++) { const t = a + ((b - a) * (k + 0.5)) / 25, c = Math.abs(bend(t)); if (c > most) { most = c; tip = t; } } if (a > from) out.push(cut(e, from, a)); out.push({ ...cut(e, a, b), tight: at(e, tip) }); from = b;
+    }
+    if (from < 1) out.push(cut(e, from, 1)); return out;
   });
 }
 /** The parts of a path inside a box, as open runs of edges; null when all of it is inside. */

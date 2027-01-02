@@ -2,9 +2,14 @@
 // has the arcs and curves that went in. It is what combining shapes, offsetting closed ones and reading SVG fills rest on. The outlines are cut
 // where they cross, each piece is kept when one side of it is inside and the other is not, and the kept pieces are joined into rings.
 // Only which side is which is asked of straight sides; where curves cross is worked out on the curves. No DOM, no library.
-import { at, breaks, meet, settleOn, crossings, boxOfEdge, cut, dist, sub, cross, part, joined, anchorsOf, edgesOf, ringsOf, pointsOf, beside, bendable, arc, line, dir, dot, narrowest } from './curves.js';
+import { at, breaks, meet, settleOn, crossings, boxOfEdge, cut, dist, sub, cross, part, joined, anchorsOf, edgesOf, ringsOf, pointsOf, beside, bendable, fewer, arc, line, dir, dot, narrowest } from './curves.js';
 import { segmentDistance } from './shapes.js';
 
+/** What takes longer than it was given is given up, in words a person can act on. */
+export class TooLong extends Error { constructor() { super('This outline has too many points to offset. Split it, or draw over it with fewer.'); this.name = 'TooLong'; } }
+let until = Infinity, ticks = 0; export const tick = () => { if (!(++ticks & 255) && performance.now() > until) throw new TooLong(); };
+/** Run `f`, giving up with TooLong after `limit` ms. */
+export function within(limit, f) { const was = until; until = Math.min(was, performance.now() + limit); try { return f(); } finally { until = was; } }
 const NEAR = 1e-5, SIDE = 5e-5, MOST = 60000, THIN = [2e-3, 0.05, Infinity]; // THIN: a loop has to be a good deal wider than SIDE, or its one side cannot be told from the other
 /** Calls hit(i, j) for every two boxes that touch. */
 export function pairs(boxes, hit) {
@@ -27,9 +32,9 @@ const RULE = { evenodd: (w) => w % 2 !== 0, nonzero: (w) => w !== 0, positive: (
 /**
  * The boundary of what `keep` calls inside. areas: [{ rings: [[edge, ...], ...], rule: 'evenodd' | 'nonzero' | 'positive' }]; keep(inside) is given
  * for each area whether a place is in it ('turns': how often it is gone round, `base` more than by its own rings). Returns rings of edges, the largest first, each with the inside on one and the same side; [] when nothing
- * is inside. `same`: another keep; when both agree everywhere, null. Undefined when the outlines are too tangled to be told apart.
+ * is inside. `same`: another keep; when both agree everywhere, null. `heal`: how far apart two ends may lie and still be joined. Undefined when the outlines are too tangled to be told apart.
  */
-function once(areas, keep, tol, same) {
+function once(areas, keep, tol, same, heal = 0) {
   let all = areas.flatMap((a, k) => a.rings.flatMap((r) => r.map((e) => ({ e, k })))); if (!all.length) return [];
   // sides and arcs that lie on each other are cut at each other's ends first, so that they are the same pieces afterwards
   const splits = new Map(), box = all.map(({ e }) => boxOfEdge(e)), note = (i, p) => { const t = onEdge(all[i].e, p); if (t !== null) splits.set(i, [...(splits.get(i) || []), t]); };
@@ -42,7 +47,7 @@ function once(areas, keep, tol, same) {
   all.forEach(({ e, k }, i) => { let a = e.p; for (let n = 1; n < brk[i].length; n++) { const b = at(e, brk[i][n]); P.push({ i, n, k, a, b, x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) }); a = b; } }); if (P.length > MOST) return undefined;
   const cuts = all.map((_, i) => [[0, 0, ends[i][0]], [1, 1, ends[i][1]]]); // [t on the straight sides, t on the curve, spot]
   pairs(P, (x, y) => {
-    const A = P[x], B = P[y]; if (A.i === B.i && Math.abs(A.n - B.n) < 2) return; const m = meet(A.a, A.b, B.a, B.b); if (!m) return;
+    tick(); const A = P[x], B = P[y]; if (A.i === B.i && Math.abs(A.n - B.n) < 2) return; const m = meet(A.a, A.b, B.a, B.b); if (!m) return;
     const t = brk[A.i][A.n - 1] + (brk[A.i][A.n] - brk[A.i][A.n - 1]) * m[0], u = brk[B.i][B.n - 1] + (brk[B.i][B.n] - brk[B.i][B.n - 1]) * m[1], [v, w] = A.i === B.i ? [t, u] : settleOn(all[A.i].e, all[B.i].e, t, u, 10 * tol), s = spot(at(all[A.i].e, v)); cuts[A.i].push([t, v, s]); cuts[B.i].push([u, w, s]);
   });
   const across = levels(P), inside = (q) => { const w = areas.map((a) => a.base || 0); across(q, ({ k }, up) => { w[k] += up; }); return w.map((v, k) => RULE[areas[k].rule || 'evenodd'](v)); };
@@ -51,7 +56,7 @@ function once(areas, keep, tol, same) {
     const list = cuts[i].sort((a, b) => a[0] - b[0] || a[1] - b[1]), B = brk[i], Q = (t) => { let n = 1; while (n < B.length - 1 && B[n] < t) n++; const a = at(e, B[n - 1]), b = at(e, B[n]), f = (t - B[n - 1]) / (B[n] - B[n - 1] || 1); return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]; };
     let from = list[0];
     for (let c = 1; c < list.length; c++) {
-      const to = list[c]; if (to[2] === from[2] && !(e.k === 'c' && to[0] - from[0] > 0.02)) continue; const ts = [from[0], ...B.filter((t) => t > from[0] + 1e-9 && t < to[0] - 1e-9), to[0]], pts = ts.map(Q); let g = 1; for (let n = 2; n < pts.length; n++) if (dist(pts[n], pts[n - 1]) > dist(pts[g], pts[g - 1])) g = n;
+      tick(); const to = list[c]; if (to[2] === from[2] && !(e.k === 'c' && to[0] - from[0] > 0.02)) continue; const ts = [from[0], ...B.filter((t) => t > from[0] + 1e-9 && t < to[0] - 1e-9), to[0]], pts = ts.map(Q); let g = 1; for (let n = 2; n < pts.length; n++) if (dist(pts[n], pts[n - 1]) > dist(pts[g], pts[g - 1])) g = n;
       const a = pts[g - 1], b = pts[g], l = dist(a, b), start = from; from = to; if (!(l > 1e-9)) continue; const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], key = start[2] < to[2] ? `${start[2]}-${to[2]}` : `${to[2]}-${start[2]}`, half = at(e, (start[1] + to[1]) / 2), twins = done.get(key) || []; if (twins.some((q) => dist(q, half) < 4 * NEAR)) continue; done.set(key, [...twins, half]);
       const n = [(-(b[1] - a[1]) / l) * SIDE, ((b[0] - a[0]) / l) * SIDE], L = inside([mid[0] + n[0], mid[1] + n[1]]), R = inside([mid[0] - n[0], mid[1] - n[1]]), is = [keep(L), keep(R)]; if (same && (same(L) !== is[0] || same(R) !== is[1])) agree = false; if (is[0] === is[1]) continue;
       const two = [Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]), Math.atan2(pts.at(-2)[1] - pts.at(-1)[1], pts.at(-2)[0] - pts.at(-1)[0])]; kept.push(is[0] ? { e, t0: start[1], t1: to[1], a: start[2], b: to[2], out: two[0], back: two[1] } : { e, t0: to[1], t1: start[1], a: to[2], b: start[2], out: two[1], back: two[0] });
@@ -60,16 +65,20 @@ function once(areas, keep, tol, same) {
   if (same && agree) return null;
   // joined with the inside always on the same hand; where several meet, the next is the first one round from the way it came
   const from = new Map(); for (const s of kept) { if (!from.has(s.a)) from.set(s.a, []); from.get(s.a).push(s); } const rings = [];
+  /** The nearest piece that sets off within `heal` of where `s` ends: pieces a hair apart can be told apart on one of them and not on the other. */
+  const nearby = (s, first) => { let best = null, d = heal; for (const q of kept) if (!q.used || q === first) { const g = dist(spots[q.a], spots[s.b]); if (g < d) { d = g; best = q; } } return best; };
   for (const first of kept) {
-    if (first.used) continue; const ring = []; let s = first;
-    for (;;) { s.used = true; ring.push(s); const next = (from.get(s.b) || []).filter((q) => !q.used || q === first); if (!next.length) return undefined; const turn = (q) => { const d = (s.back - q.out) / (Math.PI * 2); return d - Math.floor(d - 1e-12) || 1; }; s = next.reduce((m, q) => (turn(q) < turn(m) ? q : m)); if (s === first) break; if (ring.length > kept.length) return undefined; }
+    if (first.used) continue; const ring = []; let s = first, open = false;
+    for (;;) { s.used = true; ring.push(s); const next = (from.get(s.b) || []).filter((q) => !q.used || q === first), turn = (q) => { const d = (s.back - q.out) / (Math.PI * 2); return d - Math.floor(d - 1e-12) || 1; }; s = next.length ? next.reduce((m, q) => (turn(q) < turn(m) ? q : m)) : heal ? nearby(s, first) : null; if (!s) { open = true; break; } if (s === first) break; if (ring.length > kept.length) return undefined; }
+    if (open) { if (heal && ring.reduce((l, q) => l + dist(spots[q.a], spots[q.b]), 0) < 2 * heal) continue; return undefined; }
     rings.push(ring.map((q) => { const o = part(q.e, q.t0, q.t1); o.p = spots[q.a]; o.q = spots[q.b]; return o; }));
   }
-  return rings.map((r) => { const e = joined(r, true), p = pointsOf(e, tol); let area = 0, round = 0; for (let i = 1; i < p.length; i++) { area += cross(p[i - 1], p[i]) / 2; round += dist(p[i - 1], p[i]); } return { e, area: Math.abs(area), round }; }).filter((r) => r.area > tol * r.round).sort((a, b) => b.area - a.area).map((r) => r.e);
+  return rings.map((r) => { const e = joined(r, true), p = pointsOf(e, tol); let area = 0, round = 0; for (let i = 1; i < p.length; i++) { area += cross(sub(p[i - 1], p[0]), sub(p[i], p[0])) / 2; round += dist(p[i - 1], p[i]); } return { e, area: Math.abs(area), round }; }).filter((r) => r.area > Math.max(tol, heal / 4) * r.round).sort((a, b) => b.area - a.area).map((r) => r.e);
 }
-export function region(areas, keep = (is) => is[0], { same = null, tol: fine = null } = {}) {
-  let b = null; for (const a of areas) for (const r of a.rings) for (const e of r) { const q = boxOfEdge(e); b = b ? { x0: Math.min(b.x0, q.x0), y0: Math.min(b.y0, q.y0), x1: Math.max(b.x1, q.x1), y1: Math.max(b.y1, q.y1) } : q; } if (!b) return [];
-  const tol = fine ?? Math.max(1e-6, Math.min(0.005, Math.hypot(b.x1 - b.x0, b.y1 - b.y0) * 2e-5)); for (const k of [1, 0.37, 2.3, 7]) { const r = once(areas, keep, tol * k, same); if (r !== undefined) return r; } return undefined; // another fineness breaks a tie that one could not
+const boxOf = (edges) => edges.map(boxOfEdge).reduce((b, q) => (b ? { x0: Math.min(b.x0, q.x0), y0: Math.min(b.y0, q.y0), x1: Math.max(b.x1, q.x1), y1: Math.max(b.y1, q.y1) } : q), null);
+export function region(areas, keep = (is) => is[0], { same = null, tol: fine = null, heal = 0, quick = false } = {}) {
+  const b = boxOf(areas.flatMap((a) => a.rings.flat())); if (!b) return [];
+  const tol = fine ?? Math.max(1e-6, Math.min(0.005, Math.hypot(b.x1 - b.x0, b.y1 - b.y0) * 2e-5)); for (const k of quick ? [1, 0.37] : [1, 0.37, 2.3, 7]) { const r = once(areas, keep, tol * k, same, heal); if (r !== undefined) return r; } return undefined; // another fineness breaks a tie that one could not
 }
 
 const areaOf = (n) => ({ rings: ringsOf(n), rule: 'evenodd' });
@@ -79,10 +88,14 @@ export function combineShapes(nodes, how) { const r = region(nodes.map(areaOf), 
 /** A shape cut to a box, as rings of path points: what a frame shows of it. */
 export const clipShape = (n, b) => combineShapes([n, { type: 'rect', x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 }], 'intersect');
 
-/** The outline of a closed shape moved out (d > 0) or in by |d|, as rings of edges; corners that open up are rounded. [] when nothing is left, undefined when it is too tangled. */
-export function grow(n, d) {
-  const was = region([areaOf(n)]); if (!was || !was.length) return was;
-  for (const thin of THIN) { const r = region([{ rings: moved(was, d, thin), rule: 'positive' }]); if (r !== undefined) return r; } return undefined;
+/** The outline of a closed shape moved out (d > 0) or in by |d|, as rings of edges; corners that open up are rounded. [] when nothing is left, undefined when it is too tangled. Given up with TooLong after `limit` ms. */
+export function grow(n, d, limit = Infinity) {
+  return within(limit, () => {
+    const own = ringsOf(n), all = boxOf(own.flat()), size = all ? Math.hypot(all.x1 - all.x0, all.y1 - all.y0) : 0, near = Math.min(0.01, size / 5e3), few = (r) => r.map((e) => fewer(e, near, Math.max(0.002, Math.min(0.01, size * 1e-6)))), was = region([{ rings: few(own), rule: 'evenodd' }]) || region([areaOf(n)]); if (!was || !was.length) return was;
+    // the curves as they are; then with ends joined that lie a hair apart; and at last in straight sides too short to be seen
+    const straight = () => was.map((r) => { const p = pointsOf(r, near); return p.slice(1).map((q, i) => line(p[i], q)).filter((e) => dist(e.p, e.q) > 1e-9); });
+    for (const [from, heal, thins] of [[() => was, 0, [THIN[0]]], [() => was, 2 * near, THIN], [() => was, 8 * near, [THIN[0]]], [straight, 8 * near, THIN]]) for (const thin of thins) { const r = region([{ rings: moved(from(), d, thin), rule: 'positive' }], undefined, { heal, quick: true }); if (r !== undefined) return few(r); } return undefined;
+  });
 }
 /** Every outline moved sideways, with its corners closed up. Two sides that shut a corner end where they meet when the loop there would be thinner than `thin`. */
 function moved(was, d, thin) {
@@ -92,7 +105,10 @@ function moved(was, d, thin) {
     if ((turn(r) === first ? d < 0 : d > 0) && narrowest(r) / 2 <= Math.abs(d) + 1e-7) continue; // a hole that closes, or an outline that shrinks to nothing: every place in it is nearer than d
     const ring = bendable(r, d), side = ring.map((e) => beside(e, d)), out = [], after = (i) => (i + 1) % ring.length;
     const turns = ring.map((e, i) => { const u = dir(e, 1), v = dir(ring[after(i)], 0), turn = Math.atan2(cross(u, v), dot(u, v)); return { turn, shuts: turn * d < 0, a: [e.q[0] + u[1] * d, e.q[1] - u[0] * d], b: [e.q[0] + v[1] * d, e.q[1] - v[0] * d] }; });
-    const ends = turns.map(({ turn, shuts }, i) => { const s = side[i].at(-1), n = side[after(i)][0]; return shuts && ring.length > 1 && s && n && Math.abs(d * Math.tan(turn / 2) * Math.sin(turn)) < thin ? crossings(s, n).sort((x, y) => y[0] - x[0])[0] : undefined; });
+    /** How far along `e`, from one end of it, is `g` from that end. */
+    const inBy = (e, from, way, g) => { if (dist(at(e, 0.5), from) < g) return undefined; let lo = 0, hi = 0.5; for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; if (dist(at(e, way ? 1 - m : m), from) < g) lo = m; else hi = m; } return way ? 1 - hi : hi; };
+    const nearly = (s, n, { a, b }) => { const g = dist(a, b) / 2, t = inBy(s, s.q, true, g), u = inBy(n, n.p, false, g); return t === undefined || u === undefined ? undefined : [t, u]; }; // two curves that run on into each other all but smoothly overlap by a hair: each ends half way
+    const ends = turns.map((q, i) => { const s = side[i].at(-1), n = side[after(i)][0]; if (!q.shuts || ring.length < 2 || !s || !n || ring[i].tight || ring[after(i)].tight) return undefined; if (Math.abs(q.turn) < 0.01) return dist(q.a, q.b) < 1e-3 ? undefined : nearly(s, n, q); return Math.abs(d * Math.tan(q.turn / 2) * Math.sin(q.turn)) < thin ? crossings(s, n).sort((x, y) => y[0] - x[0])[0] : undefined; });
     ring.forEach((_, i) => { const j = after(i); if (ends[i] && ends[j] && side[j].length === 1 && ends[i][1] >= ends[j][0]) ends[i] = ends[j] = undefined; }); // a side too short for both of its ends
     const corner = ends.map((x, i) => x && at(side[i].at(-1), x[0])), trim = (e, [t, p], [u, q]) => ({ ...cut(e, t, u), ...(p ? { p } : {}), ...(q ? { q } : {}) });
     side.forEach((s, i) => { const h = (i || ring.length) - 1, x = ends[h] ? [ends[h][1], corner[h]] : [0], y = ends[i] ? [ends[i][0], corner[i]] : [1]; if (s.length === 1) s[0] = trim(s[0], x, y); else if (s.length) { s[0] = trim(s[0], x, [1]); s.push(trim(s.pop(), [0], y)); } });

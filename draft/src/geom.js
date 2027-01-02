@@ -1,7 +1,7 @@
 // Moving and sizing on the canvas: smart guides (line up edges and middles with what is near, equal gaps), the distances shown
 // while moving, measuring from the selection to what is under the pointer, and resizing by a handle. Boxes are { x0, y0, x1, y1 }
 // in millimetres. `tol` is how close counts, in millimetres (the caller turns its pixel tolerance into millimetres at the zoom).
-import { at as placeOn, line, crossings } from './curves.js';
+import { at as placeOn, line, crossings, around, boxOfEdge, near } from './curves.js';
 import { nearestOn } from './edit.js';
 
 const mids = (b) => [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
@@ -11,11 +11,12 @@ export const shift = (b, dx, dy) => ({ x0: b.x0 + dx, y0: b.y0 + dy, x1: b.x1 + 
 /**
  * Snap a moving box to the others, to guides and to the grid. Returns { dx, dy, lines, gaps } where dx, dy are the corrections to
  * add to the move, `lines` the alignment lines to draw ({ axis: 'x' | 'y', at, from, to }: an x line is vertical) and `gaps` the
- * equal spacings found ({ axis, a: [from, to], b: [from, to], size }). Smart guides win over the grid, guides over both.
+ * equal spacings found ({ axis, a: [from, to], b: [from, to], size }). Smart guides win over the grid, guides over both. `only`: the one way it may still
+ * move, 'x' or 'y'.
  */
-export function smartSnap(box, others, { tol, guides = [], grid = 0 } = {}) {
+export function smartSnap(box, others, { tol, guides = [], grid = 0, only = null } = {}) {
   const best = { x: null, y: null };
-  const offer = (axis, diff, why) => { if (Math.abs(diff) <= tol && (!best[axis] || Math.abs(diff) < Math.abs(best[axis].diff) - 1e-12 || (Math.abs(Math.abs(diff) - Math.abs(best[axis].diff)) <= 1e-12 && why.rank < best[axis].why.rank))) best[axis] = { diff, why }; };
+  const offer = (axis, diff, why) => { if ((!only || axis === only) && Math.abs(diff) <= tol && (!best[axis] || Math.abs(diff) < Math.abs(best[axis].diff) - 1e-12 || (Math.abs(Math.abs(diff) - Math.abs(best[axis].diff)) <= 1e-12 && why.rank < best[axis].why.rank))) best[axis] = { diff, why }; };
   for (const g of guides) { const own = g.axis === 'x' ? xs(box) : ys(box); for (const v of own) offer(g.axis, g.pos - v, { rank: 0, kind: 'guide', at: g.pos }); }
   for (const o of others) {
     for (const v of xs(box)) for (const t of xs(o)) offer('x', t - v, { rank: 1, kind: 'edge', at: t, other: o });
@@ -134,10 +135,14 @@ export function gridGuides(n, by) {
     : bandsOf(n, lg).flat().map((v) => (lg.kind === 'columns' ? { axis: 'x', pos: n.x + v } : { axis: 'y', pos: n.y + v }))));
 }
 
-/** The nearest place where two of `sides` cross, or one of them and one of `rails` (the guides met, as sides), or null: { at, rail }. */
+const SNAP_MS = 4;
+/** The nearest place where two of `sides` cross, or one of them and one of `rails` (the guides met, as sides), or null: { at, rail }. Only what lies near `w` is looked at, for SNAP_MS at most. */
 function crossingBy(w, sides, rails, tol) {
-  let best = null; const all = [...rails, ...sides];
-  for (let j = rails.length; j < all.length; j++) for (let i = 0; i < j; i++) for (const [t] of crossings(all[j], all[i])) { const p = placeOn(all[j], t), d = Math.hypot(p[0] - w[0], p[1] - w[1]), rail = i < rails.length; if (d <= tol * (rail ? Math.SQRT2 : 1) && (!best || d < best.d)) best = { at: p, d, rail }; }
+  const all = [...rails, ...sides.flatMap((e) => around(e, w, tol))].map((e) => ({ e, b: boxOfEdge(e) })), until = performance.now() + SNAP_MS; let best = null;
+  for (let j = rails.length; j < all.length; j++) for (let i = 0; i < j; i++) {
+    if (!near(all[j].b, all[i].b)) continue; if (performance.now() > until) return best;
+    for (const [t] of crossings(all[j].e, all[i].e, tol / 100)) { const p = placeOn(all[j].e, t), d = Math.hypot(p[0] - w[0], p[1] - w[1]), rail = i < rails.length; if (d <= tol * (rail ? Math.SQRT2 : 1) && (!best || d < best.d)) best = { at: p, d, rail }; }
+  }
   return best;
 }
 /**
@@ -145,7 +150,7 @@ function crossingBy(w, sides, rails, tol) {
  * far enough apart to aim at, a place on it that is nearer than the side is what was meant.
  */
 function besideOf(w, sides, tol, grid) {
-  let best = null; for (const e of sides) { const { d, u } = nearestOn([e], w); if (d <= tol && (!best || d < best.d)) best = { e, d, at: placeOn(e, u) }; } if (!best) return null;
+  let best = null; for (const e of sides) for (const q of around(e, w, tol)) { const { d, u } = nearestOn([q], w, tol / 200); if (d <= tol && (!best || d < best.d)) best = { e, d, at: placeOn(q, u) }; } if (!best) return null;
   const { e, d, at } = best, flat = e.k !== 'l' ? -1 : [0, 1].findIndex((i) => Math.abs(e.p[i] - e.q[i]) < 1e-6); if (!(grid > 0)) return at;
   const g = w.map((v) => Math.round(v / grid) * grid), off = flat < 0 ? Math.hypot(g[0] - w[0], g[1] - w[1]) : Math.abs(g[flat] - w[flat]); if (grid >= 2 * tol && off < d) return null;
   if (flat >= 0) { const j = 1 - flat; if (g[j] >= Math.min(e.p[j], e.q[j]) && g[j] <= Math.max(e.p[j], e.q[j])) return flat ? [g[0], at[1]] : [at[0], g[1]]; } return at;
@@ -161,6 +166,24 @@ export function snapPoint(w, { tol, guides = [], points = [], sides = [], grid =
   const rails = lines.map(({ axis, at }) => (axis === 'x' ? line([at, w[1] - 2 * tol], [at, w[1] + 2 * tol]) : line([w[0] - 2 * tol, at], [w[0] + 2 * tol, at]))), x = crossingBy(w, sides, rails, tol); if (x) return { at: [...x.at], mark: true, lines: x.rail ? lines : [] };
   const on1 = lines.length ? null : besideOf(w, sides, tol, grid); if (on1) return { at: [...on1], mark: true, lines: [] };
   return { at: on.map((v, i) => (v !== null ? v : grid > 0 ? Math.round(w[i] / grid) * grid : w[i])), mark: false, lines };
+}
+
+const WAYS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+const wayTo = (a, w) => WAYS[(Math.round(Math.atan2(w[1] - a[1], w[0] - a[0]) / (Math.PI / 4)) + 8) % 8];
+/** The place at coordinate `i` = `v` on the line from `a` the way `u` goes. */
+const placeAt = (a, u, i, v) => (i ? [u[0] ? a[0] + u[0] * u[1] * (v - a[1]) : a[0], v] : [v, u[1] ? a[1] + u[0] * u[1] * (v - a[0]) : a[1]]);
+/** The place next to `w` straight from `a`: level, upright or at 45 degrees. */
+export function straightTo(a, w) { const u = wayTo(a, w), i = u[0] ? 0 : 1; return placeAt(a, u, i, u[0] && u[1] ? a[0] + (w[0] - a[0] + u[0] * u[1] * (w[1] - a[1])) / 2 : w[i]); }
+/**
+ * Where a line drawn straight from `a` towards `w` ends: on a guide it meets, else level with a corner that is near or where it meets a side, else on
+ * the grid. It never leaves its way. Returns what snapPoint() does.
+ */
+export function snapAlong(a, w, { tol, guides = [], points = [], sides = [], grid = 0 }) {
+  const free = straightTo(a, w), u = wayTo(a, w), i = u[0] ? 0 : 1, flat = !(u[0] && u[1]), far = (p) => Math.hypot(p[0] - free[0], p[1] - free[1]), done = (at, lines = []) => ({ at, mark: true, lines }); let best = null; const offer = (p, line = null) => { const d = far(p); if (d <= tol && (!best || d < best.d)) best = { p, d, line }; };
+  for (const g of guides) { const k = g.axis === 'x' ? 0 : 1; if (u[k]) offer(placeAt(a, u, k, g.pos), { axis: g.axis, at: g.pos }); } if (best) return done(best.p, [best.line]);
+  for (const q of points) if (flat ? far(q) <= tol : Math.abs((q[0] - a[0]) * u[1] - (q[1] - a[1]) * u[0]) < 1e-6) offer(placeAt(a, u, i, q[i])); if (best) return done(best.p);
+  const by = (s) => [free[0] + s * 2 * tol * u[0], free[1] + s * 2 * tol * u[1]], way = line(by(-1), by(1)); for (const e of sides) for (const q of around(e, free, 2 * tol)) for (const [t] of crossings(way, q, tol / 100)) offer(placeAt(a, u, i, e.k === 'l' && Math.abs(e.p[i] - e.q[i]) < 1e-9 ? e.p[i] : placeOn(way, t)[i]));
+  const on = grid > 0 ? placeAt(a, u, i, Math.round(free[i] / grid) * grid) : free; return best && !(grid >= 2 * tol && far(on) < best.d) ? done(best.p) : { at: on, mark: false, lines: [] };
 }
 
 /**

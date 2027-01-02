@@ -1,4 +1,4 @@
-// Builds dist/index.html: Alloy Draft in one file, with its logo and the shared theme tokens. No network at run time: the drawing
+// Builds dist/index.html: Alloy Draft in one file, with its logo and the shared theme tokens, and offset.js, its one worker. No network at run time: the drawing
 // stays on the device (IndexedDB), and nothing is fetched or sent.
 import { build } from 'esbuild';
 import fs from 'node:fs';
@@ -7,7 +7,8 @@ import { writeServiceWorker } from '../packages/pwa/tools/service-worker.mjs';
 
 const out = process.env.OUT || 'dist';
 fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
-const made = await build({ entryPoints: ['src/ui/main.js'], bundle: true, format: 'iife', minify: true, write: false, target: 'es2022', platform: 'browser', legalComments: 'none', logLevel: 'warning' });
+const js = (f) => build({ entryPoints: [f], bundle: true, format: 'iife', minify: true, write: false, target: 'es2022', platform: 'browser', legalComments: 'none', logLevel: 'warning' }), made = await js('src/ui/main.js');
+fs.writeFileSync(`${out}/offset.js`, (await js('src/offset-worker.js')).outputFiles[0].text); // offsets of outlines of very many points, off the page's thread
 const missing = ['polygon-clipping', 'fzstd'].filter((l) => made.outputFiles[0].text.includes(`import("${l}")`)); if (missing.length) throw new Error(`${missing.join(' and ')} could not be found, so parts of Draft would not work: run npm ci.`); // they are fetched lazily, so esbuild alone lets this pass
 const app = made.outputFiles[0].text.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
 const b64 = (f, t) => `data:${t};base64,${fs.readFileSync(f).toString('base64')}`;

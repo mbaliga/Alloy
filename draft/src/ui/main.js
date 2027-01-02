@@ -12,7 +12,7 @@ import { costOf, pageChanged } from '../sharing.js';
 import { isUnit, UNITS, UNIT_NAMES, parseLength, parseNumber, readAs, formatLength } from '../units.js';
 import { toScreen, toWorld, pan, zoomAt, zoomTo, fit, visible, rulerTicks, gridLines, showPixelGrid, snapTo, guideAt, zoomPercent, Z_100 } from '../view.js';
 import { find, walk, indexOf, boxOf, boxesOf, isEmpty, hitTest, marquee, scopeList, frameAt, settleInto, leftOut, inSightOf } from '../scene.js';
-import { smartSnap, measure, resizeTo, snapPoint, bandsOf, gridGuides, HANDLES, handlePoint, shift, alignMoves, distributeMoves, clearOf, roundly } from '../geom.js';
+import { smartSnap, measure, resizeTo, snapPoint, snapAlong, straightTo, bandsOf, gridGuides, HANDLES, handlePoint, shift, alignMoves, distributeMoves, clearOf, roundly } from '../geom.js';
 import { PRESETS, PRESET } from '../presets.js';
 import { DEFAULT_STYLE, DEFAULT_FILL, PT, LINE_HEIGHT, cssFont, segments, smoothStroke, textBox, KINDS, LINES, lineKind, snapPointsOf } from '../shapes.js';
 import { makeActions, keyOf, keyWords, whyNot } from './actions.js';
@@ -40,7 +40,7 @@ import { fitWords } from '../words.js';
 import { readText } from '../decode.js';
 import { pageGeometry, geometryIn, geometryOf, refsOf, offsetAt, kindOfRef, nodeOfRef, isRound, dimLayout, raysOf, freedomOf, constraintWords, DIM_TYPES } from '../constraints.js';
 import { dimensionText } from '../dims.js';
-import { nearestOn, runsOf } from '../edit.js';
+import { nearestOn, runsOf, offsetOf, remember as keepOffset } from '../edit.js';
 import { edgesOf, ringsOf, boxOfEdge, near as nearBox } from '../curves.js';
 import { PROVIDERS, callModel, noModel, explainModelError, testModel } from '../../../packages/core/src/models.js';
 import { askModel, applyPlan, fitPlan } from '../ai.js';
@@ -390,7 +390,7 @@ function paintChrome() {
   { const own = $(`#tbar [data-tool=${S.tool}]`), more = upright() && own.classList.contains('more'), t = $('#toolsb'); t.classList.toggle('on', more); t.classList.toggle('kept', more && S.keepTool); t.setAttribute('aria-pressed', String(more)); t.querySelector('use').setAttribute('href', more ? own.querySelector('use').getAttribute('href') : '#i-more'); t.querySelector('span').textContent = more ? own.querySelector('span').textContent : 'More'; } // on a phone the last tool stands for those it holds
   for (const [id, on] of [['#set', !$('#sheet').hidden], ['#askb', !$('#ask').hidden]]) { $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', String(on)); } $('#pn').setAttribute('aria-expanded', String(!$('#files').hidden));
   $('#layersb').classList.toggle('on', S.layers); $('#layersb').setAttribute('aria-pressed', String(S.layers)); $('#layers').hidden = !S.layers;
-  if (S.layers) renderLayers($('#ltree'), { page: real(), sel: S.sel, solo: S.solo && S.solo.id, several: S.several, tagRgb: (t) => TAG_RGB[t], on: layerHandlers });
+  if (S.layers) renderLayers($('#ltree'), { page: real(), sel: S.sel, solo: S.solo && S.solo.id, out: S.solo && isOut, several: S.several, tagRgb: (t) => TAG_RGB[t], on: layerHandlers });
   paintScope();
   { const b = $('#lpick'); b.classList.toggle('on', S.several); b.setAttribute('aria-pressed', String(S.several)); b.hidden = real().nodes.length < 2 && !real().nodes.some((n) => n.children); }
   if (S.guide) paintGuide(); if (!$('#boxcard').hidden) paintBox(); if (!$('#dpop').hidden) paintDim(); $('#params').hidden = !S.params; $('#paramsb').classList.toggle('on', !!S.params); $('#paramsb').setAttribute('aria-pressed', String(!!S.params)); if (S.params) paintParams();
@@ -615,7 +615,8 @@ function copyNow(own = false, e = null, cut = false) {
 }
 function cutNow(own = false, e = null) {
   const gone = [...S.sel]; if (gone.some(canvasLocked)) { if (e) e.preventDefault(); note('A locked layer cannot be cut. Unlock it first.', { bad: true }); return; }
-  const r = copyNow(own, e, true) && change([{ op: 'remove_nodes', page: S.page, ids: gone }], { quiet: true }); if (!r) return; S.sel.clear(); note(['Cut', ...r.said, 'Paste puts it back, here or on another page'].join('. ') + '.', true); paintChrome(); draw();
+  const inIt = new Set([...deepIds(topIds())]), tied = (real().constraints || []).filter((c) => { const n = c.refs.filter((r) => inIt.has(nodeOfRef(r))).length; return n && n < c.refs.length; }), dims = tied.every((c) => DIM_TYPES.includes(c.type)) ? 'dimension' : 'constraint', name = gone.length === 1 ? at(gone[0]).node.name : 'the layers';
+  const r = copyNow(own, e, true) && change([{ op: 'remove_nodes', page: S.page, ids: gone }], { quiet: true }); if (!r) return; S.sel.clear(); note(['Cut', ...r.said, tied.length ? `Paste puts ${name} back, without ${tied.length === 1 ? `that ${dims}` : `those ${dims}s`}` : 'Paste puts it back, here or on another page'].join('. ') + '.', true); paintChrome(); draw();
 }
 const ownClip = (text, svg) => { if (S.clip && S.clip.text === text) return S.clip; const c = readClip(text); if (c) S.clip = { ...c, svg, text, put: { [c.doc + c.page]: 0 } }; return c ? S.clip : null; };
 /** The layers of the last copy, which may have been made in another window of Draft. With `svg`, only if that is what was copied. */
@@ -725,15 +726,18 @@ function dimOf(n, k) {
     const [a, b] = c.refs.map((r) => r.slice(n.id.length + 1)), side = a === lo || a === hi || b === lo || b === hi; return ((a.includes(lo) && b.includes(hi)) || (a.includes(hi) && b.includes(lo))) && (side || c.axis === (k === 'w' ? 'x' : 'y') || (!c.axis && rest(a) === rest(b)));
   });
 }
-/** A way on when a layer's dimension keeps it from changing. */
-const dimHelp = (n) => () => { const c = (real().constraints || []).find((q) => q.driving !== false && DIM_TYPES.includes(q.type) && q.refs.some((r) => nodeOfRef(r) === n.id)); return c ? ['Change the dimension', () => openDim(c.id)] : null; };
+/** A way on when a dimension keeps a layer from changing: to that dimension, or for a group or several layers, which can have many, `ops` again with theirs only showing the size. */
+const dimHelp = (ns, ops = null) => () => {
+  const on = (real().constraints || []).filter((q) => q.driving !== false && DIM_TYPES.includes(q.type)), one = ns.length === 1 && ns[0].type !== 'group' && on.find((q) => q.refs.some((r) => nodeOfRef(r) === ns[0].id)); if (one) return ['Change the dimension', () => openDim(one.id)];
+  const ids = deepIds(ns.map((n) => n.id)), held = on.filter((q) => q.refs.some((r) => ids.has(nodeOfRef(r)))); return ops && held.length ? [held.length === 1 ? 'Make it reference only' : 'Make them reference only', () => { change([...held.map((q) => ({ op: 'set_constraint', page: S.page, id: q.id, driving: false })), ...ops], { quiet: true }); paintBox(true); }] : null;
+};
 /** A hole that is part of a shape takes a size once it is a layer of its own. */
 const holeHelp = (c) => () => { const n = at(nodeOfRef(c.refs.find(isRound) || ''))?.node; return n && n.rings ? ['Take apart', () => takeApart(n.id)] : null; };
 /** A size typed for layers, as one change: through its dimension for each that has one, or else by its own step. list: [{ n, op }]. */
 function setSize(list, k, mm) {
   const held = list.map(({ n }) => dimOf(n, k)), c = held.find((q) => q && q.expr);
   if (c) { note(`${list.length === 1 ? 'This size' : `The size of ${at(nodeOfRef(c.refs[0])).node.name}`} follows ${c.expr}, so it is changed there.`, { bad: true, act: ['Change the dimension', () => openDim(c.id)] }); return null; }
-  return change(list.map(({ op }, i) => (held[i] ? { op: 'set_constraint', page: S.page, id: held[i].id, value: held[i].type === 'radius' && !held[i].diameter ? mm / 2 : mm } : op)), { quiet: true, help: dimHelp(list[0].n) });
+  return change(list.map(({ op }, i) => (held[i] ? { op: 'set_constraint', page: S.page, id: held[i].id, value: held[i].type === 'radius' && !held[i].diameter ? mm / 2 : mm } : op)), { quiet: true, help: dimHelp(list.map(({ n }) => n), list.map(({ op }) => op)) });
 }
 /** The step that gives a layer a typed width or height ('w', 'h'). A circle stays one, and it and an oval keep their middle; so does each of `many` layers, whose words grow with their box. */
 function sizeStep(n, k, mm, many) {
@@ -750,17 +754,27 @@ function lineField() {
   const n = selNodes()[0]; if (!n || !isLine(n)) return; const now = lineNow(n), L = lengthIn('#bx-len', now.len), turned = touched($('#bx-ang')), A = turned ? parseNumber($('#bx-ang').value) : now.deg;
   if (L.error || !(L.mm > 0)) return refuse('#bx-len', L.error || 'A length has to be above zero.'); if (!Number.isFinite(A)) return refuse('#bx-ang', 'Type the angle in degrees, such as 30 or -45.');
   const [a, z] = n.anchors, t = (A * Math.PI) / 180, k = L.mm / now.len, end = turned ? { x: a.x + L.mm * Math.cos(t), y: a.y - L.mm * Math.sin(t) } : { x: a.x + (z.x - a.x) * k, y: a.y + (z.y - a.y) * k }, ops = [{ op: 'set_path', page: S.page, id: n.id, anchors: [{ x: a.x, y: a.y }, end], closed: false }];
-  const r = keepInView([n.id], () => (turned ? change(ops, { quiet: true, help: dimHelp(n) }) : setSize([{ n, op: ops[0] }], 'len', L.mm))); paintBox(true); return !!r;
+  const r = keepInView([n.id], () => (turned ? change(ops, { quiet: true, help: dimHelp([n]) }) : setSize([{ n, op: ops[0] }], 'len', L.mm))); paintBox(true); return !!r;
 }
-/** Make an offset copy at the distance typed (out if positive, in if negative); the distance is remembered for next time. */
+/** Make an offset copy at the distance typed (out if positive, in if negative); the distance is remembered for next time. One that takes longer than a moment is worked out off the page's thread, and can be stopped. */
 function runOffset() {
   const n = selNodes()[0], r = lengthIn('#bx-offby', offsetBy()); if (!n) return; if (r.error || !r.mm) return refuse('#bx-offby', r.error || 'Type a distance, out as a positive number, in as a negative one.');
-  store.set('offset', r.mm); S.offsetBy = r.mm; const res = change([{ op: 'offset', page: S.page, id: n.id, by: r.mm }]); if (res) { S.sel = new Set([res.steps[0].op.new]); paintChrome(); draw(); } return !!res;
+  store.set('offset', r.mm); S.offsetBy = r.mm; stopOffset(); if (n.type === 'path' && typeof Worker === 'function') { try { keepOffset(n, r.mm, offsetOf(n, r.mm, 300)); } catch (e) { if (e.name === 'TooLong') return offsetAside(n, r.mm); } } return makeOffset(n, r.mm);
+}
+function makeOffset(n, by) { const res = change([{ op: 'offset', page: S.page, id: n.id, by }]); if (res) { S.sel = new Set([res.steps[0].op.new]); paintChrome(); draw(); } return !!res; }
+/** The worker that has an offset in hand, if any. */
+let offsetter = null; const stopOffset = () => { if (offsetter) { offsetter.terminate(); offsetter = null; } };
+function offsetAside(n, by) {
+  let w; try { w = offsetter = new Worker('offset.js'); } catch (_) { return makeOffset(n, by); } const page = S.page, end = () => { const mine = offsetter === w; if (mine) { stopOffset(); hideNote(); } return mine; };
+  note('Working on the offset.', { stay: true, act: ['Stop', () => { stopOffset(); note('Stopped. Nothing was offset.'); }] });
+  w.onmessage = ({ data }) => { if (!end()) return; if (data.error) { fault(data.error); return; } if (S.page !== page || at(n.id)?.node !== n) { note(`${n.name} has changed meanwhile, so it was not offset. Try again.`); return; } keepOffset(n, by, data.lists); if (makeOffset(n, by)) blip(900); };
+  w.onerror = (e) => { e.preventDefault?.(); if (end()) makeOffset(n, by); }; // no worker to be had here: on the page, for as long as an offset may take there
+  w.postMessage({ n: { type: n.type, closed: n.closed, anchors: n.anchors, rings: n.rings }, by });
 }
 /** Turn what is picked by the angle typed: counterclockwise if positive, as on a drawing. */
 function runTurn() {
   const by = parseNumber($('#bx-turnby').value); if (!S.sel.size) return; if (!Number.isFinite(by) || !(by % 360)) return refuse('#bx-turnby', 'Type an angle to turn by, such as 90 or -45.');
-  const r = change([{ op: 'turn_nodes', page: S.page, ids: [...S.sel], by }], { help: dimHelp(selNodes()[0]) }); if (r) store.set('turn', by); return !!r;
+  const r = change([{ op: 'turn_nodes', page: S.page, ids: [...S.sel], by }], { help: dimHelp(selNodes()) }); if (r) store.set('turn', by); return !!r;
 }
 function runFillet() {
   const n = selNodes()[0], r = lengthIn('#bx-filr', store.get('fillet', 5)); if (!n || S.anchor === null) return; if (r.error || !(r.mm > 0)) return refuse('#bx-filr', r.error || 'A rounding radius has to be above zero.');
@@ -800,7 +814,7 @@ function boxField(k) {
   if (!can.length) return refuse(q, k === 'h' ? `This is level, so it has no height to change.${ns.length === 1 && isLine(n) ? ' Use Angle to tilt it.' : ''}` : `This is upright, so it has no width to change.${ns.length === 1 && isLine(n) ? ' Use Angle to tilt it.' : ''}`);
   const ids = topIds(), b = selBox(), moved = { dx: k === 'x' ? r.mm - b.x0 : 0, dy: k === 'y' ? r.mm - b.y0 : 0 }, as = (m) => { const o = boxOf(m); return k === 'w' ? o.x1 - o.x0 : o.y1 - o.y0; };
   if (sized ? can.every((m) => Math.abs(as(m) - r.mm) < 1e-9) : Math.abs(moved.dx + moved.dy) < 1e-9) { if ($('#note').classList.contains('bad')) hideNote(); paintBox(true); return true; } // the same size written another way
-  const res = keepInView(ids, () => (sized ? sizing(ns, () => setSize(can.map((m) => ({ n: m, op: sizeStep(m, k, r.mm, ns.length > 1) })), k, r.mm)) : change([{ op: 'move_nodes', page: S.page, ids, ...moved }, ...settle(ids, moved)], { quiet: true, help: dimHelp(n) })));
+  const res = keepInView(ids, () => (sized ? sizing(ns, () => setSize(can.map((m) => ({ n: m, op: sizeStep(m, k, r.mm, ns.length > 1) })), k, r.mm)) : change([{ op: 'move_nodes', page: S.page, ids, ...moved }, ...settle(ids, moved)], { quiet: true, help: dimHelp(ns) })));
   paintBox(true); if (res) blip(880); return !!res;
 }
 function gridFields() {
@@ -867,11 +881,11 @@ const ruledFrames = (but = new Set()) => [...walk(page().nodes)].map(({ node }) 
 const rulesAt = (frames, w, by = { x: [w[0]], y: [w[1]] }) => frames.filter((n) => nearBox(boxAt(n), { x0: w[0], y0: w[1], x1: w[0], y1: w[1] }, 8 / S.cam.z)).flatMap((n) => gridGuides(n, by));
 /** A layer's line as its edges, each with its box. More of them than MOST_SIDES under the pointer is a texture, not a side to draw to. */
 const sideCache = new WeakMap(), MOST_SIDES = 24, sidesOf = (n) => { let s = sideCache.get(n); if (!s) { s = (n.type === 'path' && !n.closed ? edgesOf(n.anchors, false) : ringsOf(n).flat()).map((e) => ({ e, b: boxOfEdge(e) })); sideCache.set(n, s); } return s; };
-function snapPt(w, e, skip = null) {
-  S.snapMark = null; S.snapLines = []; if (e && e.altKey) return [w[0], w[1]];
+function snapPt(w, e, skip = null, from = null) { // `from`: where the line starts. With Shift it goes level, upright or at 45 degrees from there, and lands along that way
+  S.snapMark = null; S.snapLines = []; const way = from && e.shiftKey; if (way) w = straightTo(from, w); if (e && e.altKey) return [w[0], w[1]];
   if (!snapCache) { snapCache = { points: [], sides: [], ruled: ruledFrames() }; for (const { node } of walk(page().nodes)) if (node.type !== 'group' && node.id !== skip && visibleNode(node)) { snapCache.points.push(...snapPointsOf(node, boxAt(node))); if (node.type !== 'text') snapCache.sides.push({ b: boxAt(node), n: node }); } }
   const tol = 8 / S.cam.z, here = { x0: w[0], y0: w[1], x1: w[0], y1: w[1] }, sides = snapCache.sides.filter((q) => nearBox(q.b, here, tol)).flatMap((q) => sidesOf(q.n)).filter((q) => nearBox(q.b, here, tol)).slice(-MOST_SIDES).map((q) => q.e);
-  const q = snapPoint(w, { tol, guides: [...guidesNow(), ...rulesAt(snapCache.ruled, w)], points: snapCache.points, sides, grid: gridMm(e) }); if (q.mark) S.snapMark = q.at; S.snapLines = q.lines; return q.at;
+  const to = { tol, guides: [...guidesNow(), ...rulesAt(snapCache.ruled, w)], points: snapCache.points, sides, grid: gridMm(e) }, q = way ? snapAlong(from, w, to) : snapPoint(w, to); if (q.mark) S.snapMark = q.at; S.snapLines = q.lines; return q.at;
 }
 /** Let go of what is being dragged as if it had never begun: the second finger of a pinch landed, a pen came down, or Esc or Ctrl+Z was pressed. */
 function dropDrag() {
@@ -935,7 +949,7 @@ cv.addEventListener('pointerdown', (e) => {
   // inside an outline without a fill a tap picks it, and a drag moves it once it is picked; until then a drag is for what lies behind it, or draws round what is in it
   const look = { scope: S.scope, tol: tolMm(e) / 2, labels, box: boxAt }, hit = hitTest(workPage(), w, look), round = hitTest(workPage(), w, { ...look, within: true }), n = round && (e.shiftKey || S.sel.has(round.id)) ? round : hit;
   if (n) {
-    if (e.shiftKey) { if (S.sel.has(n.id)) S.sel.delete(n.id); else S.sel.add(n.id); paintChrome(); draw(); start({ kind: 'none' }); return; }
+    if (e.shiftKey) { const was = S.sel.has(n.id); if (!was) { S.sel.add(n.id); paintChrome(); draw(); } start(was || hit ? { kind: 'move', w0: w, start: selBox(), node: n.id, off: was ? n.id : null } : { kind: 'none' }); return; } // one that is picked is let go of on the lift, if nothing was dragged
     if (S.several && !S.sel.has(round.id)) { tap(() => toggleOne(round.id)); return; }
     if (!S.sel.has(n.id)) { S.sel = new Set([n.id]); paintChrome(); }
     start({ kind: 'move', w0: w, start: selBox(), node: round.id }); draw(); return;
@@ -968,8 +982,8 @@ cv.addEventListener('pointermove', (e) => {
   else if (d.kind === 'gmove') { d.pos = snapPos(d.axis === 'x' ? w[0] : w[1], e); d.off = inRuler(d.axis === 'x' ? 'y' : 'x', e) || p[d.axis === 'x' ? 0 : 1] < 0; preview([{ op: 'move_guide', id: d.id, pos: d.pos }]); }
   else if (d.kind === 'dimlabel') { const to = dimOffsetAt(d, w); if (to !== null) { d.to = typeof to === 'number' ? { off: to } : to; preview([{ op: 'set_constraint', page: S.page, id: d.id, ...d.to }]); } }
   else if (d.kind === 'move') {
-    let dx = w[0] - d.w0[0], dy = w[1] - d.w0[1]; if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; } // Shift keeps the move straight
-    const to = shift(d.start, dx, dy), s = e.altKey ? { dx: 0, dy: 0, lines: [], gaps: [] } : smartSnap(to, d.others, { tol: 6 / S.cam.z, guides: [...guidesNow().filter((g) => !d.deep.has(g.frame)), ...rulesAt(d.ruled, w, { x: [to.x0, to.x1], y: [to.y0, to.y1] })], grid: S.doc.grid.snap ? S.doc.grid.size : 0 });
+    let dx = w[0] - d.w0[0], dy = w[1] - d.w0[1]; const only = e.shiftKey ? (Math.abs(dx) > Math.abs(dy) ? 'x' : 'y') : null; if (only === 'x') dy = 0; else if (only) dx = 0; // Shift keeps the move straight
+    const to = shift(d.start, dx, dy), s = e.altKey ? { dx: 0, dy: 0, lines: [], gaps: [] } : smartSnap(to, d.others, { tol: 6 / S.cam.z, guides: [...guidesNow().filter((g) => !d.deep.has(g.frame)), ...rulesAt(d.ruled, w, { x: [to.x0, to.x1], y: [to.y0, to.y1] })], grid: S.doc.grid.snap ? S.doc.grid.size : 0, only });
     d.dx = dx + s.dx; d.dy = dy + s.dy; S.snapLines = s.lines; S.gaps = s.gaps; d.pt = w; const into = settle(d.ids, { dx: d.dx, dy: d.dy, pt: w })[0]; d.into = into ? into.parent : null;
     if (d.held) preview([{ op: 'move_nodes', page: S.page, ids: d.ids, dx: d.dx, dy: d.dy }]); else S.shift = { ids: new Set(d.ids), dx: d.dx, dy: d.dy }; $('#selrow').hidden = true; draw();
   } else if (d.kind === 'resize') {
@@ -981,13 +995,11 @@ cv.addEventListener('pointermove', (e) => {
     const a = d.start; let b = snapPt(w, e).map((v, i) => (Math.abs(v - a[i]) < 1e-9 && Math.abs(p[i] - d.at[i]) >= 2 ? a[i] + (p[i] - d.at[i]) / S.cam.z : v)); // thinner than the grid: as thin as it was drawn
     if (e.shiftKey) { const s = Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); b = b.map((v, i) => a[i] + Math.sign(v - a[i] || p[i] - d.at[i] || 1) * s); }
     d.box = { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) }; draw();
-  } else if (d.kind === 'line') { if (e.shiftKey) { S.snapLines = []; S.snapMark = null; } d.end = e.shiftKey ? angleSnap(d.start, w) : snapPt(w, e); if (d.end[0] === d.start[0] && d.end[1] === d.start[1] && Math.hypot(p[0] - d.at[0], p[1] - d.at[1]) >= 4) d.end = w; draw(); } // shorter than the grid: as short as it was drawn
+  } else if (d.kind === 'line') { d.end = snapPt(w, e, null, d.start); if (d.end[0] === d.start[0] && d.end[1] === d.start[1] && Math.hypot(p[0] - d.at[0], p[1] - d.at[1]) >= 4) d.end = e.shiftKey ? straightTo(d.start, w) : w; draw(); } // shorter than the grid: as short as it was drawn
   else if (d.kind === 'pencil') { if (Math.hypot(p[0] - d.last[0], p[1] - d.last[1]) >= 1.5) { d.pts.push(w); d.last = p; draw(); } }
   else if (d.kind === 'pen') { const a = S.pen.anchors.at(-1); a.ox = w[0]; a.oy = w[1]; a.ix = 2 * a.x - w[0]; a.iy = 2 * a.y - w[1]; draw(); }
   else if (d.kind === 'anchor' || d.kind === 'handle') preview([{ op: 'set_path', page: S.page, id: S.edit, anchors: editAnchors(d, w, e), closed: find(real(), S.edit).node.closed }]);
 });
-/** Snap a line's end to the nearest 45 degrees (Shift). */
-function angleSnap(a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], r = Math.hypot(dx, dy), t = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4); return [a[0] + r * Math.cos(t), a[1] + r * Math.sin(t)]; }
 
 // ───────── making shapes
 /** With a tool for one thing picked, Enter puts that thing in the middle of the view, the size it last was: the arrows and the size card do the rest. */
@@ -998,6 +1010,7 @@ function placeByKey() {
   return true;
 }
 function addFrame(b, preset) {
+  if (scopedGroup()) S.scope = null; // a frame is a sheet of its own, not a part of a group
   const r = change([{ op: 'add_frame', page: S.page, x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0, preset, parent: parentAt([b.x0, b.y0]) }], { quiet: true }); if (!r) return;
   const op = r.steps[0].op; remember(op.preset || { w: op.w, h: op.h }); S.sel = new Set([op.id]); blip(900); note(r.log[0] + '.', true); toolDone(); paintChrome();
 }
@@ -1007,7 +1020,9 @@ function learnStyle(n) { // remember how this person styles each kind of shape, 
   if (!KINDS.includes(n.type)) return; const keep = { fill: n.fill, stroke: n.stroke }; if (n.type === 'text') Object.assign(keep, { font: n.font, weight: n.weight, align: n.align }); if (n.type === 'rect' && n.radius) keep.radius = n.radius;
   S.styles = { ...S.styles, [n.type]: keep }; store.set('styles', S.styles);
 }
-const parentAt = (pt) => { const f = frameAt(page(), pt, S.solo?.out); return f && !canvasLocked(f.id) && !at(f.id).hidden ? f.id : undefined; };
+/** Where something new at a place belongs: in the frame under it, or in the group a person has gone into. */
+const parentAt = (pt) => { const f = frameAt(page(), pt, S.solo?.out), g = scopedGroup(); if (g) { for (let p = f && at(f.id); p; p = p.parent && at(p.parent.id)) if (p.node.id === g) return canvasLocked(f.id) ? g : f.id; return g; } return f && !canvasLocked(f.id) && !at(f.id).hidden ? f.id : undefined; };
+const scopedGroup = () => { const f = S.scope && at(S.scope); return f && f.node.type === 'group' && !f.locked && !f.hidden && !isOut(S.scope) ? S.scope : null; };
 function made(r) { if (!r) return; const op = r.steps[0].op; S.sel = new Set([op.id]); blip(900); note(r.log[0] + '.', true); toolDone(); paintChrome(); }
 /** A rectangle or an ellipse from a dragged box, or, for a tap, the size this person last used for that shape (40 mm to start). */
 /** The size a tap places: the last one drawn with this tool, or 40 mm, unless that would be a speck or larger than the view at this zoom. */
@@ -1023,7 +1038,7 @@ function penDown(e, p, w, tol, start, tap) {
   const a = S.pen ? S.pen.anchors : [], near = (q) => { const s = toScreen(S.cam, [q.x, q.y]); return Math.hypot(s[0] - p[0], s[1] - p[1]) <= tol; };
   if (a.length > 2 && near(a[0])) { tap(() => finishPen(true)); return; } if (a.length >= 2 && near(a.at(-1))) { tap(() => finishPen(false)); return; }
   const before = S.pen ? a.map((q) => ({ ...q })) : null; if (!S.pen) { S.pen = { anchors: a }; if (S.sel.size) { S.sel.clear(); closeBoxCard(); paintChrome(); } } // a new line: what was picked before is let go
-  let q = snapPt(w, e); if (e.shiftKey && a.length) q = angleSnap([a.at(-1).x, a.at(-1).y], w);
+  const q = snapPt(w, e, null, a.length ? [a.at(-1).x, a.at(-1).y] : null);
   const on = (z) => z && Math.abs(z.x - q[0]) < 1e-9 && Math.abs(z.y - q[1]) < 1e-9; if (on(a.at(-1))) { start({ kind: 'none' }); return; } if (a.length > 2 && on(a[0])) { tap(() => finishPen(true)); return; } // a side of no length is none; on the first point it is closed
   a.push({ x: q[0], y: q[1] }); start({ kind: 'pen', before }); $('#undo').disabled = false; paintStart(); paintScope(); draw();
 }
@@ -1112,8 +1127,8 @@ function endPointer(e) {
   } else if (d.kind === 'gpick') tapGuide(d.id, d.at);
   else if (d.kind === 'move') {
     if (d.moved && (d.dx || d.dy)) { const into = settle(d.ids, { dx: d.dx, dy: d.dy, pt: d.pt }); if (change([{ op: 'move_nodes', page: S.page, ids: d.ids, dx: d.dx, dy: d.dy }, ...into], { quiet: true })) { blip(into.length ? 980 : 820); if (into.length && S.scope) { S.scope = into[0].parent; paintChrome(); } } }
-    else if (!d.moved) { if (S.several) toggleOne(d.node); else tapNode(d.node, d.at, e); }
-  } else if (d.kind === 'resize') { if (d.moved && d.box) { const ns = selNodes(); if (sizing(ns, () => change(boxOps(d.start, d.box), { quiet: true, help: dimHelp(ns[0]) }))) blip(820); } else if (S.several && !d.moved) { const n = hitTest(workPage(), w, { scope: S.scope, tol: tolMm(e) / 2, labels, box: boxAt, within: true }); if (n) toggleOne(n.id); } else if (!d.moved && S.sel.size === 1) tapNode([...S.sel][0], d.at, e); } // a handle that was not dragged: a tap on the layer
+    else if (!d.moved && d.off !== undefined) { if (d.off) { S.sel.delete(d.off); paintChrome(); } } else if (!d.moved) { if (S.several) toggleOne(d.node); else tapNode(d.node, d.at, e); }
+  } else if (d.kind === 'resize') { if (d.moved && d.box) { const ns = selNodes(); if (sizing(ns, () => change(boxOps(d.start, d.box), { quiet: true, help: dimHelp(ns, boxOps(d.start, d.box)) }))) blip(820); } else if (S.several && !d.moved) { const n = hitTest(workPage(), w, { scope: S.scope, tol: tolMm(e) / 2, labels, box: boxAt, within: true }); if (n) toggleOne(n.id); } else if (!d.moved && S.sel.size === 1) tapNode([...S.sel][0], d.at, e); } // a handle that was not dragged: a tap on the layer
   else if (d.kind === 'sizelabel') { if (!d.moved) openBox('w'); }
   else if (d.kind === 'dimlabel') { if (d.moved && d.to) change([{ op: 'set_constraint', page: S.page, id: d.id, ...d.to }], { quiet: true }); else { const r = cv.getBoundingClientRect(); openDim(d.id, [d.at[0] + r.left, d.at[1] + r.top]); } }
   else if (d.kind === 'marquee') { if (!d.moved && d.node) { if (S.several) toggleOne(d.node); else tapNode(d.node, d.at, e); } else if (!d.moved && !e.shiftKey && !S.several) { if (!S.sel.size && S.scope) S.scope = null; S.sel.clear(); closeBoxCard(); } paintChrome(); }
@@ -1643,18 +1658,19 @@ function exportPick() {
   const set = exportSet(page().nodes, $('#xwhat').value === 'sel' ? selNodes() : null);
   if (!set) note('There is nothing to export here: draw something first, or show the hidden layers.'); return set;
 }
-/** `cut`: a page with one frame is cut to that frame, whatever lies beside it. */
-async function exportNow(kind, cut = false) {
-  finishAll(); const whole = $('#xwhat').value === 'all', sent = [], dims = (was, p) => { const set = was && cut ? onlySheet(was) : was; if (set) sent.push({ set, p }); return set && S.dims && kind !== 'forge' ? withDimensions(set, p, unit()) : set; };
-  const set = whole ? null : dims(exportPick(), page()), sheets = whole ? S.doc.pages.map((p) => dims(exportSet(p.nodes, null), p)).filter(Boolean) : set ? [set] : []; if (!set && !whole) return; if (!sheets.length) { note('There is nothing to export here: draw something first, or show the hidden layers.'); return; }
-  const name = (ext) => fileName(S.doc.name, whole ? 'page' : partName(S.doc, real(), set.what), ext), words = [], wide = ['svg', 'png', 'pdf'].includes(kind) ? sent.filter(({ set: q }) => q.beside && !q.box) : [], next = wide.length ? [whole ? 'Only the frames' : `Only ${wide[0].set.beside.frame.name}`, () => exportNow(kind, true)] : null;
-  const beyond = wide.map(({ set: { beside: { frame, n } }, p }) => `${whole ? p.name : kind === 'pdf' ? 'The page' : 'The picture'} is larger than ${frame.name}: ${n === 1 ? '1 layer reaches' : `${n} layers reach`} past it`), unseen = S.solo && $('#xwhat').value !== 'sel' ? ['The layers that are out of sight now are in it too'] : [], off = [...unseen, ...beyond, ...sheets.map((q) => q.cutOff).filter(Boolean)];
-  const from = whole ? S.doc.pages.reduce((n, p) => n + count(p.nodes), 0) : count(page().nodes), went = sent.reduce((n, { set: q }) => n + countShown(q.nodes), 0), part = went < from ? `: ${went} of ${from} layers` : '';
+/** `cut`: a page with one frame is cut to that frame, whatever lies beside it. `one`: several sheets go on one page of a PDF, as they lie. */
+async function exportNow(kind, cut = false, one = false) {
+  finishAll(); const whole = $('#xwhat').value === 'all', sent = [], withDims = (set, p) => (S.dims && kind !== 'forge' ? withDimensions(set, p, unit()) : set);
+  const sets = (was, p) => { if (!was) return []; const set = cut ? onlySheet(was) : was, each = kind === 'pdf' && !one && set.sheets; sent.push({ set, p, each }); return (each || [set]).map((q) => withDims(q, p)); };
+  const sheets = whole ? S.doc.pages.flatMap((p) => sets(exportSet(p.nodes, null), p)) : sets(exportPick(), page()), set = whole ? null : sheets[0], what = whole ? 'page' : sent[0]?.set.what; if (!set && !whole) return; if (!sheets.length) { note('There is nothing to export here: draw something first, or show the hidden layers.'); return; }
+  const name = (ext) => fileName(S.doc.name, whole ? 'page' : partName(S.doc, real(), what), ext), words = [], wide = ['svg', 'png', 'pdf'].includes(kind) ? sent.filter(({ set: q }) => q.beside && !q.box) : [], next = wide.length ? [whole ? 'Only the frames' : `Only ${wide[0].set.beside.frame.name}`, () => exportNow(kind, true)] : null, parted = sent.filter((q) => q.each), lost = parted.reduce((n, q) => n + q.set.off, 0);
+  const beyond = wide.map(({ set: { beside: { frame, n } }, p }) => `${whole ? p.name : kind === 'pdf' ? 'The page' : 'The picture'} is larger than ${frame.name}: ${n === 1 ? '1 layer reaches' : `${n} layers reach`} past it`), apart = parted.length ? [`${sheets.length} sheets, a page for each${lost ? `. ${lost === 1 ? '1 layer beside them is' : `${lost} layers beside them are`} left out` : ''}`] : [], unseen = S.solo && $('#xwhat').value !== 'sel' ? ['The layers that are out of sight now are in it too'] : [], off = [...unseen, ...apart, ...beyond, ...sheets.map((q) => q.cutOff).filter(Boolean)];
+  const from = whole ? S.doc.pages.reduce((n, p) => n + count(p.nodes), 0) : count(page().nodes), went = sent.reduce((n, { set: q, each }) => n + countShown(each ? q.nodes.filter((k) => each.some((one) => one.nodes.includes(k))) : q.nodes), 0), part = went < from ? `: ${went} of ${from} layers` : '';
   try {
     if (kind === 'svg') await save(new Blob([toSVG(set.nodes, { box: set.box, title: S.doc.name })], { type: 'image/svg+xml' }), name('svg'), off, part, next);
     else if (kind === 'forge') { const out = toForgeSketch(set.nodes, { box: set.box, name: S.doc.name }), notes = out.notes.map((n) => `Left out or changed: ${n}`); delete out.notes; await save(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }), name('alloy-sketch'), [...unseen, ...notes, 'Open it in Forge to add the sketches to your project'], part); }
     else if (kind === 'dxf') { const dxf = toDXF(set.nodes, { name: S.doc.name, notes: words }); await save(new Blob([dxf], { type: 'application/dxf' }), name('dxf'), [...unseen, ...words], `, in millimetres${part}`); }
-    else if (kind === 'pdf') { const { bytes, notes } = toPDFPages(sheets, { title: S.doc.name, ink: createInk(document) }); await save(new Blob([bytes], { type: 'application/pdf' }), name('pdf'), [...off, ...notes], part, next); }
+    else if (kind === 'pdf') { const { bytes, notes } = toPDFPages(sheets, { title: S.doc.name, ink: createInk(document) }); await save(new Blob([bytes], { type: 'application/pdf' }), name('pdf'), [...off, ...notes], part, next || (parted.length ? ['All on one page', () => exportNow('pdf', false, true)] : null)); }
     else if (kind === 'png') { const r = await pngOf(set, Number($('#xdpi').value) || 300); await save(r.blob, name('png'), r.dpi < Number($('#xdpi').value) ? [...off, `It is ${r.dpi} dpi: larger would be more than a browser can draw`] : off, part, next); }
     else if (kind === 'copy') { const svg = toSVG(set.nodes, { box: set.box, title: S.doc.name }); try { await navigator.clipboard.writeText(svg); note([`SVG copied${part}. Paste it into Figma, Illustrator or a web page`, ...unseen, ...sheets.map((q) => q.cutOff).filter(Boolean)].join('. ') + '.', { stay: off.length > 0 }); blip(880); } catch (_) { note('This browser did not allow copying here.'); } }
   } catch (e) { fault(e); }

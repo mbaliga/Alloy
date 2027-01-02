@@ -276,7 +276,7 @@ function formWords(page, n, now, fmt) {
 }
 
 /** One solve, with what gives way: { ok, words, report, put, said }. `put()` moves the shapes; `said` are the sizes that had to change for it, in words. */
-function attempt(page, base, { hold, values, fmt = mm3 }) {
+function attempt(page, base, { hold, values, fmt = mm3, sizes = false }) {
   const { sketch, nodes } = base, keeps = keepsOf(page, base), level = keeps.map(() => 0); let s, report, mine, to;
   const nodesTo = () => { const at = s.positions(), pts = Object.fromEntries(Object.entries(at.points).map(([k, p]) => [k, p.map(r9)])); return new Map([...nodes.values()].map((n) => [n, placed(n, pts, at.radii, mine.get(n) || [])])); }; // the solver's last digits are noise: 150, not 149.99999999999997
   const gone = new Set(); // single rules that gave way
@@ -292,7 +292,7 @@ function attempt(page, base, { hold, values, fmt = mm3 }) {
   if (!report.ok) {
     const byId = new Map([...sketch.constraints.map((k) => [k.id, k]), ...(page.constraints || []).map((c) => [c.id, { ...c, value: values[c.id] ?? c.value }])]), say = (id) => constraintWords(page, byId.get(id), fmt);
     let words;
-    if (report.conflicts.length) { const k = report.conflicts[0], ag = k.against.filter((id) => byId.has(id)); const list = [...new Set([...ag.filter((id) => !id.startsWith('_')), ...ag.filter((id) => id.startsWith('_'))].map(say))]; words = `${cap(say(k.constraint))} cannot hold${list.length ? ` together with ${list.length > 1 ? list.slice(0, -1).join(', ') + ' and ' + list.at(-1) : list[0]}` : ''}${hold.size ? ' while this moves' : ''}.`; }
+    if (report.conflicts.length) { const k = report.conflicts[0], ag = k.against.filter((id) => byId.has(id)); const list = [...new Set([...ag.filter((id) => !id.startsWith('_')), ...ag.filter((id) => id.startsWith('_'))].map(say))]; words = `${cap(say(k.constraint))} cannot hold${list.length ? ` together with ${list.length > 1 ? list.slice(0, -1).join(', ') + ' and ' + list.at(-1) : list[0]}` : ''}${hold.size ? (sizes ? ' at this size' : ' while this moves') : ''}.`; }
     else if (report.degenerate.length) words = `${cap(say(report.degenerate[0].constraint))} needs a line with some length or a circle with some size.`;
     else words = 'The shapes cannot be placed to meet every constraint.';
     return { ok: false, said: [], words, report };
@@ -313,15 +313,15 @@ export function settledBy(page, ids, values = {}) {
 /**
  * Solve a page in place. hold: layer ids this change moved, which stay where they are; pin: points that should stay, if the shapes can keep
  * their sizes that way. Returns { ok, words, report, stale, said }: on a failure nothing moved and `words` says why. `said` names the shapes
- * that had to change size. Stale constraints (their points are gone) are taken off the page.
+ * that had to change size. `sizes`: the change gave layers a size, rather than moved them. Stale constraints (their points are gone) are taken off the page.
  */
-export function solvePage(page, { hold = new Set(), pin = new Set(), values = {}, fmt } = {}) {
+export function solvePage(page, { hold = new Set(), pin = new Set(), values = {}, fmt, sizes = false } = {}) {
   const cons = page.constraints || [], of = (pins) => sketchOf(page, page.constraints, { hold, pin: pins, values });
   if (!cons.length) return { ok: true, stale: [], said: [] };
   const base = of(pin), { stale } = base; if (stale.length) page.constraints = cons.filter((c) => !stale.includes(c));
   if (!base.sketch.constraints.some((k) => !k.id.startsWith('_'))) return { ok: true, stale, said: [] };
-  let s = attempt(page, base, { hold, values, fmt });
-  if (pin.size && (!s.ok || s.said.length)) { const t = attempt(page, of(new Set()), { hold, values, fmt }); if (!s.ok || (t.ok && !t.said.length)) s = t; }
+  let s = attempt(page, base, { hold, values, fmt, sizes });
+  if (pin.size && (!s.ok || s.said.length)) { const t = attempt(page, of(new Set()), { hold, values, fmt, sizes }); if (!s.ok || (t.ok && !t.said.length)) s = t; }
   if (s.ok) s.put(); return { ok: s.ok, words: s.words, report: s.report, stale, said: s.said };
 }
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1), r9 = (v) => Math.round(v * 1e9) / 1e9 + 0, mm3 = (v) => `${Math.round(v * 1000) / 1000} mm`;

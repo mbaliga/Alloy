@@ -1,8 +1,8 @@
 // Drafting edits on shapes: offset (a copy grown or shrunk by a distance), trim (cut a line back to what crosses it) and fillet
 // (round a sharp corner of a path with an arc). They work on the curves themselves (curves.js), so a round part stays round and true to a
 // few thousandths of a millimetre. Pure functions in millimetres, no DOM.
-import { edgesOf, anchorsOf, circleIn, beside, bendable, joined, cut, at, dir, dist, sub, cross, dot, line, arc, crossings, boxOfEdge, near, part, breaks, away } from './curves.js';
-import { grow, pairs, onEdge } from './regions.js';
+import { edgesOf, anchorsOf, circleIn, beside, bendable, joined, cut, at, dir, dist, sub, cross, dot, line, arc, crossings, boxOfEdge, near, part, breaks, away, fewer } from './curves.js';
+import { grow, pairs, onEdge, tick, within as inTime } from './regions.js';
 import { segmentDistance, asLevel, flattenTo, pathBox } from './shapes.js';
 
 const r6 = (v) => Math.round(v * 1e6) / 1e6, len = (a) => Math.hypot(a[0], a[1]), unit = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l]; };
@@ -10,11 +10,18 @@ const r6 = (v) => Math.round(v * 1e6) / 1e6, len = (a) => Math.hypot(a[0], a[1])
 /**
  * A closed shape grown (d > 0) or shrunk (d < 0) by |d| all round, the way an offset works in a drafting tool: corners that open up are
  * rounded. Returns rings of { x, y, ... } points (the first is the main outline, the rest holes and other pieces), or [] when a shrink leaves
- * nothing. A circle or a rectangle is better offset as itself with its size changed; the offset step does that.
+ * nothing. A circle or a rectangle is better offset as itself with its size changed; the offset step does that. An outline of very many points is
+ * given up after `limit` ms with TooLong, unless it has been worked out already, elsewhere (remember).
  */
-export function offsetClosed(n, d) {
-  if (!d) return []; const r = grow(n, d); if (!r) throw new Error('This outline could not be offset by that much. Try a slightly larger or smaller distance.'); return r.map((e) => anchorsOf(e, true));
+export function offsetClosed(n, d, limit = 4000) {
+  if (!d) return []; const k = n.anchors && known.get(n.anchors); if (k && k.d === d && k.holes === n.rings) return k.lists;
+  const r = grow(n, d, limit); if (!r) throw new Error('This outline is too tangled to offset. If it is an offset already, offset the first outline by the whole distance instead.'); return r.map((e) => anchorsOf(e, true));
 }
+const known = new WeakMap();
+/** Keep an offset of a path that was worked out off the page, for the step that makes it: its rings, or the runs of an open one. */
+export const remember = (n, d, lists) => { known.set(n.anchors, { d, holes: n.rings, lists }); };
+/** The offset of a path, closed or open, as lists of points. */
+export const offsetOf = (n, d, limit) => (n.closed ? offsetClosed(n, d, limit) : offsetOpen(n.anchors, d, limit));
 
 /**
  * An open path moved sideways by d (left of its direction when d > 0, with y down): a side as a side, an arc as an arc. Corners meet square-on;
@@ -22,10 +29,11 @@ export function offsetClosed(n, d) {
  * they cross, and what would be nearer to the path than |d| is left out, so a step or a notch too small for the distance goes as a whole.
  * Returns the runs that are left, in the order of the path, each a list of path points: most often one, [] when nothing is that far away.
  */
-export function offsetOpen(anchors, d) {
+export function offsetOpen(anchors, d, limit = 4000) { const k = known.get(anchors); return k && k.d === d ? k.lists : inTime(limit, () => aside(anchors, d)); }
+function aside(anchors, d) {
   const was = edgesOf(anchors, false), far = Math.abs(d), ready = bendable(was, d), raw = [], kites = [];
   ready.forEach((e, i) => {
-    const list = [...beside(e, d)], prev = ready[i - 1]; if (prev) {
+    const list = e.tight ? [] : [...beside(e, d)], prev = ready[i - 1]; if (prev) {
       const u = dir(prev, 1), v = dir(e, 0), turn = Math.atan2(cross(u, v), dot(u, v)), half = Math.cos(turn / 2), a = [e.p[0] + u[1] * d, e.p[1] - u[0] * d], b = [e.p[0] + v[1] * d, e.p[1] - v[0] * d];
       if (turn * d > 0 && dist(a, b) > 1e-3) { const m = unit([u[1] + v[1], -u[0] - v[0]]), square = [e.p[0] + (m[0] * d) / half, e.p[1] + (m[1] * d) / half]; if (half < 0.25) raw.push(arc(e.p, far, Math.atan2(a[1] - e.p[1], a[0] - e.p[0]), turn)); else { raw.push(line(a, square), line(square, b)); kites.push([e.p, a, square, b]); } }
       else if (turn * d < 0 && list.length && raw.length) { const x = crossings(raw.at(-1), list[0]).sort((p, q) => q[0] - p[0])[0]; if (x) { raw.push(cut(raw.pop(), 0, x[0])); list[0] = cut(list[0], x[1], 1); } } // two sides that meet on the inside end where they cross
@@ -35,7 +43,10 @@ export function offsetOpen(anchors, d) {
   const side = Math.sign(d), boxes = raw.map(boxOfEdge), cuts = raw.map(() => [0, 1]), span = was.map(boxOfEdge), by = (b, c) => c.x0 - b.x1 < far && b.x0 - c.x1 < far && c.y0 - b.y1 < far && b.y0 - c.y1 < far;
   const corners = kites.map((k) => boxOfEdge({ k: 'c', p: k[0], c1: k[1], c2: k[2], q: k[3] })), inCorner = (k, p) => k.every((q, i) => { const v = sub(k[(i + 1) % 4], q); return (cross(v, sub(p, q)) / len(v)) * side > 0.002; });
   /** Whether a place on the copy `i` is clear of the path and of its square corners. */
-  const clearOf = (i) => { const es = was.filter((_, k) => by(boxes[i], span[k])), ks = kites.filter((_, k) => by(boxes[i], corners[k])), slack = raw[i].k === 'c' ? 0.002 : 0.0006; return (p) => !ks.some((k) => inCorner(k, p)) && es.every((e) => away(e, p) >= far - slack); };
+  const clearOf = (i) => {
+    const es = was.flatMap((e, k) => (by(boxes[i], span[k]) ? [{ e, b: span[k] }] : [])), ks = kites.filter((_, k) => by(boxes[i], corners[k])), least = far - (raw[i].k === 'c' ? 0.002 : 0.0006), off = (v, a, b) => Math.max(a - v, 0, v - b);
+    return (p) => es.every(({ e }) => dist(e.p, p) >= least && dist(e.q, p) >= least) && !ks.some((k) => inCorner(k, p)) && es.every(({ e, b }) => Math.hypot(off(p[0], b.x0, b.x1), off(p[1], b.y0, b.y1)) >= least || (tick(), away(e, p) >= least));
+  };
   const split = (i, p) => { const t = onEdge(raw[i], p); if (t !== null) cuts[i].push(t); };
   pairs(boxes, (i, j) => { for (const [t, u] of crossings(raw[i], raw[j], 0.002)) { cuts[i].push(t); cuts[j].push(u); } const a = raw[i], b = raw[j]; split(i, b.p); split(i, b.q); split(j, a.p); split(j, a.q); });
   const turnAt = (e, clear, a, b) => { const was = clear(at(e, a)); for (let i = 0; i < 40; i++) { const m = (a + b) / 2; if (clear(at(e, m)) === was) a = m; else b = m; } return (a + b) / 2; }; // where a copy comes too near to some other part of the path
@@ -48,8 +59,12 @@ export function offsetOpen(anchors, d) {
     for (let q = 1; q < n; q++) { const now = clear(at(e, at0(q))); if (now === on) continue; let t = turnAt(e, clear, at0(q - 1), at0(q)); if ((ts[k] - t) * size < 0.005 * g) break; if ((t - f) * size < 0.005 * g) t = f; else if (on) keep(e, from, t); from = t; on = now; } if (on) keep(e, from, ts[k]);
   } });
   const runs = [], used = new Set(left.flatMap((e, i) => (e.gone ? [i] : []))), next = (p, from) => { let best = -1, near = 0.01; for (let i = from; i < left.length; i++) { const m = dist(p, left[i].p); if (used.has(i)) continue; if (m < 1e-6) return i; if (m < near - 1e-7) { near = m; best = i; } } return best; }, after = (p, from) => { const k = next(p, from); return k < 0 ? next(p, 0) : k; }; // after a loop that was left out, the way goes on where the two copies cross
-  left.forEach((e, i) => { if (used.has(i)) return; const run = []; for (let k = i; k >= 0; k = after(run.at(-1).q, k + 1)) { used.add(k); run.push(run.length ? { ...left[k], p: run.at(-1).q } : left[k]); } runs.push(run); });
-  return runs.filter((r) => r.some((e) => dist(e.p, e.q) > 0.05) || dist(r[0].p, r.at(-1).q) > 0.05).map((r) => anchorsOf(joined(r), false)).filter((r) => r.length > 1);
+  const hair = Math.max(0.05, Math.min(0.5, far / 40));
+  /** Two copies that cross at a very flat angle both go on for a hair past their crossing: a run that ends there is taken back to it. */
+  const back = (run) => { for (let n = run.length - 1, over = dist(run[n].p, run[n].q); n > 0 && over < hair; over += dist(run[--n].p, run[n].q)) { const k = next(run[n - 1].q, 0); if (k >= 0) { run.length = n; return k; } } return -1; };
+  left.forEach((e, i) => { if (used.has(i)) return; const run = []; for (let k = i; k >= 0;) { used.add(k); run.push(run.length ? { ...left[k], p: run.at(-1).q } : left[k]); k = after(run.at(-1).q, k + 1); if (k < 0) k = back(run); } runs.push(run); });
+  const long = runs.filter((r) => r.some((e) => dist(e.p, e.q) > hair) || dist(r[0].p, r.at(-1).q) > hair); for (let i = 0; i < long.length; i++) { const j = long.findIndex((r, k) => k !== i && dist(r[0].p, long[i].at(-1).q) < hair); if (j < 0) continue; const [r] = long.splice(j, 1); if (j < i) i--; long[i].push({ ...r[0], p: long[i].at(-1).q }, ...r.slice(1)); i--; } // and two runs that end short of their crossing meet there
+  return long.map((r) => anchorsOf(fewer(joined(r), 0), false)).filter((r) => r.length > 1);
 }
 
 /** Open paths sorted into runs that meet end to end: { runs: [[number, ...], ...], alone: [number, ...] }; alone are those that meet no other and do not come round to themselves. */
@@ -65,9 +80,9 @@ export function runsOf(lists) {
 const boxReach = (b) => Math.hypot(b.x1 - b.x0, b.y1 - b.y0);
 const edgesFrom = (c) => (Array.isArray(c[0]) ? c.slice(1).map((q, i) => line(c[i], q)) : c);
 /** How near a point comes to a run of edges: { d, u } with u the edge's number plus how far along it. */
-export function nearestOn(edges, pt) {
+export function nearestOn(edges, pt, tol = 0.005) {
   let best = { d: Infinity, u: 0 };
-  edges.forEach((e, i) => { const B = breaks(e, 0.005); for (let k = 1; k < B.length; k++) { const a = at(e, B[k - 1]), b = at(e, B[k]), d = segmentDistance(pt, a, b); if (d < best.d) { const v = sub(b, a), l = dot(v, v); best = { d, u: i + B[k - 1] + (B[k] - B[k - 1]) * (l ? Math.max(0, Math.min(1, dot(sub(pt, a), v) / l)) : 0) }; } } }); return best;
+  edges.forEach((e, i) => { const B = breaks(e, tol); for (let k = 1; k < B.length; k++) { const a = at(e, B[k - 1]), b = at(e, B[k]), d = segmentDistance(pt, a, b); if (d < best.d) { const v = sub(b, a), l = dot(v, v); best = { d, u: i + B[k - 1] + (B[k] - B[k - 1]) * (l ? Math.max(0, Math.min(1, dot(sub(pt, a), v) / l)) : 0) }; } } }); return best;
 }
 /**
  * Trim a path at `pt`: the piece between the nearest crossings on either side of the tap is cut away, the way TRIM works in a drafting tool.

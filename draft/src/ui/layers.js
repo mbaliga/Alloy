@@ -36,11 +36,11 @@ let shown = null; // what the panel holds now, so that a new selection only mark
 /** Rows made at a time: a page of thousands of layers gets more as the list is scrolled. */
 export const AT_ONCE = 300;
 /** Everything a row shows, as text: a row whose text is the same after a change stays as it is. */
-const face = (r, solo) => [r.node.name, r.node.type, iconOf(r.node), r.depth, r.kids > 0, r.shut, !!r.node.hidden, !!r.node.locked, r.node.tag, solo === r.node.id].join('|');
+const face = (r, solo, out) => [!!out?.(r.node.id), r.node.name, r.node.type, iconOf(r.node), r.depth, r.kids > 0, r.shut, !!r.node.hidden, !!r.node.locked, r.node.tag, solo === r.node.id].join('|');
 
 const button = (what, label, title, ic, cls) => { const b = el('button', cls, icon(ic, 's'), { type: 'button', 'data-l': what, 'aria-label': label, title }); return b; };
-function rowFor(r, { solo, tagRgb }) {
-  const n = r.node, row = el('div', 'lrow' + (n.hidden ? ' off' : ''), null, { role: 'treeitem', 'aria-level': r.depth + 1, 'aria-expanded': r.kids ? !r.shut : undefined }); row.dataset.id = n.id; row.style.setProperty('--d', String(r.depth));
+function rowFor(r, { solo, out, tagRgb }) {
+  const n = r.node, row = el('div', 'lrow' + (n.hidden ? ' off' : '') + (out?.(n.id) ? ' away' : ''), null, { role: 'treeitem', 'aria-level': r.depth + 1, 'aria-expanded': r.kids ? !r.shut : undefined }); row.dataset.id = n.id; row.style.setProperty('--d', String(r.depth));
   row.append(button('grip', `Drag to reorder ${n.name}`, 'Drag to reorder', 'grip', 'lgrip'), el('span', 'ltick', icon('tick', 's')));
   if (r.kids) { const f = button('fold', `${r.shut ? 'Unfold' : 'Fold'} ${n.name}`, r.shut ? 'Unfold' : 'Fold', 'right', 'lfold'); f.setAttribute('aria-expanded', String(!r.shut)); row.append(f); } else row.append(el('span', 'lfold'));
   row.append(el('span', 'lic', icon(iconOf(n), 's'))); if (n.tag && tagRgb(n.tag)) { const t = el('span', 'ltag', null, { title: `Tagged ${n.tag}` }); t.style.background = `rgb(${tagRgb(n.tag)})`; row.append(t); }
@@ -50,12 +50,12 @@ function rowFor(r, { solo, tagRgb }) {
 }
 
 /** `several`: every tap on a row adds it or takes it away, and each row shows a tick. */
-export function renderLayers(tree, { page, sel, solo, several = false, tagRgb, on }) {
-  const again = () => { shown.page = null; renderLayers(tree, { page, sel, solo, several, tagRgb, on }); }; tree.classList.toggle('picking', several);
+export function renderLayers(tree, { page, sel, solo, out = null, several = false, tagRgb, on }) {
+  const again = () => { shown.page = null; renderLayers(tree, { page, sel, solo, out, several, tagRgb, on }); }; tree.classList.toggle('picking', several);
   if (!shown || shown.tree !== tree) shown = { tree, page: null, els: new Map(), faces: new Map(), rows: [], limit: AT_ONCE };
   if (shown.page !== page || shown.solo !== solo) {
     if (shown.id !== page.id) { shown.limit = AT_ONCE; shown.id = page.id; } const had = tree.contains(document.activeElement) ? document.activeElement.closest('.lrow')?.dataset.id : null, rows = rowsOf(page, foldedNow), els = new Map(), faces = new Map();
-    for (const r of rows.slice(0, shown.limit)) { const id = r.node.id, f = face(r, solo), was = shown.faces.get(id) === f && shown.els.get(id); els.set(id, was || rowFor(r, { solo, tagRgb })); faces.set(id, f); }
+    for (const r of rows.slice(0, shown.limit)) { const id = r.node.id, f = face(r, solo, out), was = shown.faces.get(id) === f && shown.els.get(id); els.set(id, was || rowFor(r, { solo, out, tagRgb })); faces.set(id, f); }
     const want = [...els.values()], now = shown.at || []; if (!rows.length) { tree.textContent = ''; tree.append(el('div', 'lempty', 'Nothing drawn yet. Every shape you draw is listed here.')); } else if (want.length !== now.length || want.some((x, i) => x !== now[i])) { tree.textContent = ''; tree.append(...want); }
     tree.classList.toggle('flat', !rows.some((r) => r.kids)); Object.assign(shown, { page, solo, rows, els, faces, at: want }); if (had && els.has(had) && !tree.contains(document.activeElement)) els.get(had).focus();
   }

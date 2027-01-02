@@ -6,11 +6,11 @@ import { resolve, relative, dirname, isAbsolute, sep } from 'node:path';
 import { newDoc, toFile, fromFile } from './doc.js';
 import { OPS_REFERENCE, applyPlan, fitPlan, summary } from './ai.js';
 import { wordsIn } from './words.js';
-import { readFile as readAnyFile, placeAt, inputsBox, withDimensions, MAX_FILE } from './files.js';
+import { readFile as readAnyFile, placeAt, inputsBox, exportSet, withDimensions, MAX_FILE } from './files.js';
 import { clipReady } from './clip.js';
 import { toSVG } from './svg.js';
 import { toDXF } from './dxf.js';
-import { toPDF } from './pdf.js';
+import { toPDFPages } from './pdf.js';
 import { isUnit } from './units.js';
 import { toForgeSketch } from './forge-sketch.js';
 
@@ -57,11 +57,11 @@ export function createDraftTools({ root = process.cwd() } = {}) {
     apply_ops: ({ ops, page, why }) => { const pg = pageOf(page), actor = { kind: 'model', name: 'MCP client', request: String(why || 'apply_ops from an MCP client').slice(0, 4000) }, res = fitPlan(doc, applyPlan(doc, ops, { page: pg.id, actor }), wordsIn, actor); doc = res.doc; return { log: res.log, made: res.steps.map((s) => s.op.id).filter(Boolean) }; },
     save_drawing: ({ path }) => { const abs = inRoot(path, true); writeFileSync(abs, toFile(doc)); return { saved: shown(abs) }; },
     export: ({ format, path, page, dimensions = true }) => {
-      const pg = pageOf(page), nodes = dimensions ? withDimensions({ nodes: pg.nodes }, pg, doc.units).nodes : pg.nodes; if (!['svg', 'dxf', 'pdf', 'forge'].includes(format)) throw new Error('format is svg, dxf, pdf or forge');
-      const words = [], sketch = format === 'forge' && toForgeSketch(pg.nodes, { name: doc.name }); if (sketch) { words.push(...sketch.notes); delete sketch.notes; }
-      const out = sketch ? JSON.stringify(sketch, null, 1) : format === 'svg' ? toSVG(nodes, { title: doc.name }) : format === 'dxf' ? toDXF(nodes, { name: doc.name, notes: words }) : toPDF(nodes, { title: doc.name });
-      if (format === 'svg' && !out) throw new Error('there is nothing on that page to export');
-      const data = format === 'pdf' ? Buffer.from(out.bytes) : out, notes = format === 'pdf' ? out.notes : words;
+      const pg = pageOf(page); if (!['svg', 'dxf', 'pdf', 'forge'].includes(format)) throw new Error('format is svg, dxf, pdf or forge');
+      const all = exportSet(pg.nodes, null), set = (q) => (dimensions ? withDimensions(q, pg, doc.units) : q), sheets = !all ? [] : (format === 'pdf' && all.sheets ? all.sheets : [all]).map(set), nodes = sheets[0]?.nodes || [], box = sheets[0]?.box || null; if (!sheets.length && format !== 'forge') throw new Error('there is nothing on that page to export');
+      const words = [...(format === 'dxf' ? [] : sheets.map((q) => q.cutOff).filter(Boolean)), ...(format === 'pdf' && all.sheets ? [`${sheets.length} sheets, a page for each${all.off ? `; ${all.off} layers beside them left out` : ''}`] : [])], sketch = format === 'forge' && toForgeSketch(pg.nodes, { name: doc.name }); if (sketch) { words.push(...sketch.notes); delete sketch.notes; }
+      const out = sketch ? JSON.stringify(sketch, null, 1) : format === 'svg' ? toSVG(nodes, { box, title: doc.name }) : format === 'dxf' ? toDXF(nodes, { name: doc.name, notes: words }) : toPDFPages(sheets, { title: doc.name });
+      const data = format === 'pdf' ? Buffer.from(out.bytes) : out, notes = format === 'pdf' ? [...words, ...out.notes] : words;
       if (path) { const abs = inRoot(path, true); writeFileSync(abs, data); return { written: shown(abs), bytes: Buffer.byteLength(data), ...(notes.length ? { notes } : {}) }; }
       return format === 'pdf' ? { base64: data.toString('base64'), notes } : { text: data, ...(notes.length ? { notes } : {}) };
     },
