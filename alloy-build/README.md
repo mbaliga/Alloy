@@ -19,7 +19,7 @@ npm run serve      # then open http://localhost:8766
 
 | To | Do this |
 | --- | --- |
-| Add a floor or a cellar | **+ Level**: a copy of the level in hand or an empty one, on top, above it or below all |
+| Add a storey or a cellar | **+ Level**: a copy of the level in hand or an empty one, on top, above it or below all. A copy has a floor; on an empty level it is offered with the first room |
 | Draw a room | **Room**, press at one corner, then the other, or type `6x4`: the clear size inside its walls |
 | Raise the floor above the ground | Tap the lowest level twice and set its **Level**: the whole building goes up with it. Or Settings, **Ground outside** |
 | Give a floor or roof a shape of its own | Select it, **Give it its own outline**, then push its edges. **Follow the walls** goes back |
@@ -128,6 +128,7 @@ What has and has not been checked:
 | What the page says, asks and keeps: messages, dialogs, a failed request, two windows, no WebGL | `npm test`: `test/page.test.mjs` runs the whole page on a small document of its own, `test/page.mjs` |
 | Type, corners, contrast, install files | `npm test`: `test/look.test.mjs` |
 | What stands where on a phone, a phone on its side, a tablet and a desktop, finger sizes, lost graphics, no connection | `test/ui.layout.mjs`, in a real browser |
+| Roofs on any outline at any width, a floor under every level, the use of a room under another name, a typed plot, marks on a plan | `npm test`: `test/storeys.test.mjs` |
 | Two branches together | `npm test`: `test/together.test.mjs`, also random work on both sides, compared with one person doing it all |
 | **Not checked** | The new tools with a person who has not seen them. Light levels at night against a meter on a real site; a real phone, tablet or pen; Safari and Firefox; Revit, Archicad or Solibri; a live model with a real key; DXF files from AutoCAD, Revit or Archicad |
 

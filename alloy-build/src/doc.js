@@ -444,6 +444,8 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
     touch(e); for (const o of d.elements.filter((x) => x.wall === e.id || x.roof === e.id || (x.around && x.around === e.id))) { touch(o); retire(d, o.id); d.elements.splice(d.elements.indexOf(o), 1); } retire(d, e.id); d.elements.splice(d.elements.indexOf(e), 1);
     for (const x of d.elements.filter((y) => y.type === 'repeat' && y.ids.some((i) => !byId(d, i)))) { x.ids = x.ids.filter((i) => byId(d, i)); if (!x.ids.length) { retire(d, x.id); d.elements.splice(d.elements.indexOf(x), 1); } }
   };
+  /** A floor for a level that stands on another one, where it has none and no flat roof below is one. What add_level and copy_level do with `floor`: for the new level, or for the one that comes to stand on it. */
+  const floorIn = (l) => { const s = sortedLevels(d), i = s.indexOf(l), has = (f) => d.elements.some(f); if (i < 1 || has((e) => e.type === 'slab' && e.level === l.id) || has((e) => e.type === 'roof' && e.kind === 'flat' && e.level === s[i - 1].id) || !has((e) => e.type === 'wall' && s.slice(0, i + 1).some((x) => x.id === e.level))) return; say(`Added floor ${put({ type: 'slab', level: l.id }).id}`); };
   /** The name a room at this point has already. */
   const inRoom = (lv, at) => { const w = wallsRound(d, lv, at)?.join(), all = w ? d.rooms.filter((r) => r.level === lv && wallsRound(d, lv, r.at)?.join() === w) : []; return all.find((r) => r.walls?.join() === w) || all[0]; };
   const level = (ref) => d.levels.find((l) => l.id === ref) || d.levels.find((l) => l.name === ref) || fail(`There is no level "${ref}"`), place = (w = 'top') => (['top', 'above', 'below'].includes(w) ? w : fail('where is top, above or below')), storey = (h) => (!(h > 0) ? fail('A level needs a height') : h > 1e6 ? fail('A level can be a kilometre tall at most') : h), high = (z) => (Math.abs(z) > 1e6 ? fail('A level can be a kilometre up or down at most') : z);
@@ -529,7 +531,7 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
       case 'remove_underlay': { if (!d.underlays.some((x) => x.id === op.id)) fail('There is no such drawing'); d.underlays = d.underlays.filter((x) => x.id !== op.id); say('Removed the drawing'); break; }
       case 'add_level': {
         const height = op.height == null ? undefined : mm(op.height, 'height'); if (height != null) storey(height);
-        const l = addLevel(d, { where: place(op.where), of: op.of == null ? sortedLevels(d).at(-1) : level(op.of), elev: op.elev == null ? undefined : high(mm(op.elev, 'elev')), height, name: op.name }); say(`Added level ${l.name}`); break;
+        const l = addLevel(d, { where: place(op.where), of: op.of == null ? sortedLevels(d).at(-1) : level(op.of), elev: op.elev == null ? undefined : high(mm(op.elev, 'elev')), height, name: op.name }); say(`Added level ${l.name}`); if (op.floor) floorIn(op.where === 'below' ? sortedLevels(d)[1] : l); break;
       }
       case 'set_level': { // a new height lifts the levels above, and the lowest level takes them all along
         const l = level(op.id); if (op.name != null) { const n = String(op.name).trim().slice(0, 60); if (!n) fail('A level needs a name'); if (taken(d.levels.filter((x) => x !== l), n)) fail(`There is a level called ${n} already`); l.name = n; }
@@ -552,13 +554,13 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
         const up = (i) => { const [a, b] = i.split('~'), [x, ...n] = (b || '').split('.'); return b ? `${map.get(a)}~${[map.get(x), ...n].join('.')}` : map.get(a) || i; };
         for (const r of d.rooms.filter((x) => x.level === f.id)) d.rooms.push({ ...r, ...(r.walls ? { walls: r.walls.map(up).sort() } : {}), id: nextRoom(d), level: to.id });
         if (where !== 'below') for (const r of d.elements.filter((x) => x.type === 'roof' && x.level === (where === 'top' ? top : f).id)) { touch(r); r.level = to.id; } // the roof goes up with the building
-        say(`Copied ${f.name} to ${to.name}`); break;
+        say(`Copied ${f.name} to ${to.name}`); if (op.floor) floorIn(where === 'below' ? sortedLevels(d)[1] : to); break;
       }
       case 'name_room': {
         const l = level(op.level ?? sortedLevels(d)[0].id), at = P(op.at, 'at'), name = String(op.name || '').trim().slice(0, 60); if (!name) fail('A room needs a name');
-        const use = op.use ?? guessUse(name); if (!USES.includes(use)) fail(`A room's use is one of ${USES.join(', ')}`);
         if (!(op.sure && actor === 'user') && !wallsRound(d, l.id, at)) fail(`There is no room at ${at.map(Math.round).join(', ')} on ${l.name}. A room is a space with walls all round it`); // sure: the point comes from a room that was found
         const old = op.instead ? d.rooms.find((r) => r.level === l.id && dist(r.at, op.instead) < 1) : inRoom(l.id, at); if (old) d.rooms = d.rooms.filter((r) => r !== old); // the same room under another name
+        const use = op.use ?? useAs(old, name); if (!USES.includes(use)) fail(`A room's use is one of ${USES.join(', ')}`);
         d.rooms.push({ id: old?.id || nextRoom(d), level: l.id, at, name, use }); say(`Named a room ${name}`); break;
       }
       case 'set_param': { if (!/^[A-Za-z_]\w*$/.test(op.name || '')) fail('A parameter name is letters, digits and _'); const expr = String(op.expr); checkSyntax(expr); const p = d.params.find((x) => x.name === op.name); if (p) p.expr = expr; else d.params.push({ name: op.name, expr }); makeScope(d.params).get(op.name); for (const e of d.elements) normal(d, e, true); say(`${op.name} = ${expr}`); break; }
@@ -637,4 +639,9 @@ export function copiesOf(d, rep, sc = scopeOf(d), more = []) {
 }
 /** 'open' is no floor area: a void over a room below, or a space open to the sky. */
 export const USES = ['habitable', 'kitchen', 'wet', 'other', 'open'];
-export const guessUse = (n) => (/\b(court ?yard|void|light ?well|air ?shaft|open to (the )?(sky|below))\b/i.test(n) ? 'open' : /stair|upstairs|landing|entrance|pantry|store|closet/i.test(n) ? 'other' : /kitchen/i.test(n) ? 'kitchen' : /bath|toilet|wc|wash|powder|utility|shower|\bloos?\b|rest ?room|cloak ?room|lavatory/i.test(n) ? 'wet' : /bed|living|dining|study|family|office|guest|hall\b|lounge|\bmaster\b|nursery|\b(kid|child)|drawing ?room/i.test(n) ? 'habitable' : 'other');
+const useSaid = (n) => (/\b(court ?yard|void|light ?well|air ?shaft|open to (the )?(sky|below))\b/i.test(n) ? 'open' : /stair|upstairs|landing|entrance|pantry|store|closet/i.test(n) ? 'other' : /kitchen/i.test(n) ? 'kitchen' : /bath|toilet|wc|wash|powder|utility|shower|\bloos?\b|rest ?room|cloak ?room|lavatory/i.test(n) ? 'wet' : /bed|living|dining|study|family|office|guest|hall\b|lounge|\bmaster\b|nursery|\b(kid|child)|drawing ?room/i.test(n) ? 'habitable' : null);
+export const guessUse = (n) => useSaid(n) || 'other';
+/** The use of a room that gets another name. It is guessed from the name until the room has one; from then on it stays, whoever chose it. was: { name, use }, or nothing for a room with no name yet. */
+export const useAs = (was, name) => (!was || (was.use === 'other' && !useSaid(was.name)) ? useSaid(name) || was?.use || 'other' : was.use);
+/** What a new name says of the use of its room where that is something else than it is, or null. */
+export const useOffered = (use, name) => { const u = useSaid(name); return u && u !== use ? u : null; };

@@ -43,7 +43,12 @@ export function wallEnds({ model, ids }) {
 /** A stair with nothing above it to climb to. */
 export function stairUp({ model, ids }) {
   const t = ids.map((i) => model.byId.get(i)).find((o) => o?.type === 'stair' && !o.to && !o.toRoof); if (!t) return null; const l = t.lv, roof = model.items.find((x) => x.type === 'roof' && x.level === l.id && x.kind !== 'flat');
-  return { id: 'stair', text: 'This stair has no floor to climb to', at: t.at, level: l.id, box: bounds(t.foot), choices: [{ id: 'copy', label: `Copy ${l.name} up`, ops: [{ op: 'copy_level', from: l.id, skip: l.walls.flatMap((w) => w.openings).filter((o) => o.type === 'door' && o.outside && !o.of).map((o) => o.id) }] }, { id: 'empty', label: 'Empty level above', ops: [{ op: 'add_level' }] }, ...(roof ? [{ id: 'flat', label: 'Make the roof flat', ops: [{ op: 'set', id: roof.id, set: { kind: 'flat' } }] }] : []), { id: 'leave', label: 'Leave it', ops: [] }] };
+  return { id: 'stair', text: 'This stair has no floor to climb to', at: t.at, level: l.id, box: bounds(t.foot), choices: [{ id: 'copy', label: `Copy ${l.name} up`, ops: [{ op: 'copy_level', from: l.id, floor: true, skip: l.walls.flatMap((w) => w.openings).filter((o) => o.type === 'door' && o.outside && !o.of).map((o) => o.id) }] }, { id: 'empty', label: 'Empty level above', ops: [{ op: 'add_level', floor: true }] }, ...(roof ? [{ id: 'flat', label: 'Make the roof flat', ops: [{ op: 'set', id: roof.id, set: { kind: 'flat' } }] }] : []), { id: 'leave', label: 'Leave it', ops: [] }] };
+}
+/** The first room on a level, or a stair up to one, with no floor there. */
+export function floorUnder({ model, ids }) {
+  const made = ids.map((i) => model.byId.get(i)).filter(Boolean), t = made.find((o) => o.type === 'stair' && o.to), l = t ? model.level(t.to) : made.find((o) => o.type === 'wall')?.lv; if (!l || !model.levels.slice(0, l.index + 1).some((x) => x.outline) || model.items.some((o) => (o.type === 'slab' ? o.lv === l : o.type === 'roof' && o.kind === 'flat' && o.lv.index === l.index - 1)) || (!l.bare && (!t || l.rooms.length)) || (!t && !l.rooms.every((r) => r.walls.some((i) => ids.includes(i))))) return null;
+  return { id: 'floor', text: `${l.name} has no floor`, at: t ? t.at : l.rooms[0].at, level: t ? t.lv.id : l.id, box: bounds(t ? t.foot : l.rooms[0].poly), choices: [{ id: 'add', label: 'Add a floor', ops: [{ op: 'add', type: 'slab', level: l.id }] }, { id: 'leave', label: 'Leave it', ops: [] }] };
 }
 /** A door or window tight against a corner, or a door that would open against another. */
 export function tightDoor({ model, ids }) {
@@ -58,7 +63,7 @@ export function roofUnder({ model }) {
 }
 /** The first rule that has something to say. */
 export function offerAfter(ctx) {
-  const types = new Set(ctx.ids.map((i) => ctx.model.byId.get(i)?.type)); return (ctx.pts && roomsOverlap(ctx)) || (types.has('wall') && !ctx.pts && wallEnds(ctx)) || (types.has('stair') && stairUp(ctx)) || (types.has('door') && tightDoor(ctx)) || ((types.has('wall') || types.has('roof')) && roofUnder(ctx)) || null;
+  const types = new Set(ctx.ids.map((i) => ctx.model.byId.get(i)?.type)); return (ctx.pts && roomsOverlap(ctx)) || (types.has('wall') && !ctx.pts && wallEnds(ctx)) || (types.has('stair') && stairUp(ctx)) || (types.has('door') && tightDoor(ctx)) || ((types.has('wall') || types.has('roof')) && roofUnder(ctx)) || ((types.has('wall') || types.has('stair')) && floorUnder(ctx)) || null;
 }
 /** Small plans of what each choice gives, all at one scale: [{ id, walls: [outline], rooms: [outline] }] with a shared box. */
 export const planOf = (model, level) => { const l = model.level(level) || model.levels[0]; return { walls: l.walls.map((w) => w.poly), rooms: l.rooms.map((r) => r.poly) }; };

@@ -54,8 +54,14 @@ export function createTools(app) {
   }
   const own = (t, fields) => Object.fromEntries(fields.map((f) => [f, app.usual(t, f)]).filter(([, v]) => v !== undefined));
   function set(t, keep = false) { M.keep = keep;
-    if (t === 'slab' || t === 'roof') { reset(); tool = 'select'; V.nav(false); const l = app.level(), have = app.model().items.find((o) => o.type === t && o.level === l.id); if (have) { app.select([have.id]); app.say(`This level has a ${t === 'slab' ? 'floor' : 'roof'} already. It is selected`); } else { const ids = app.commit([{ op: 'add', type: t, level: l.id, ...own(t, t === 'roof' ? ['kind', 'pitch', 'overhang'] : ['t']) }]); if (ids) app.made(ids, { tool: t }); } return app.toolChanged(tool); }
+    if (t === 'slab' || t === 'roof') { reset(); tool = 'select'; V.nav(false); const l = app.level(), have = app.model().items.find((o) => o.type === t && o.level === l.id); if (have) { app.select([have.id]); app.say(`This level has a ${t === 'slab' ? 'floor' : 'roof'} already. It is selected`); } else cover(t, l); return app.toolChanged(tool); }
     ownHeight(); reset(); PK.abandon(); tool = t; lastPush = null; if (t !== 'select' && t !== 'push') app.select([]); usual(t); V.el.style.cursor = t === 'select' ? '' : 'crosshair'; V.nav(t !== 'select'); app.toolChanged(t);
+  }
+  /** A floor or a roof over what the walls of a level close in. Where the usual kind of roof cannot stand on them, the first that can. */
+  function cover(t, l) {
+    const what = t === 'slab' ? 'floor' : 'roof'; let on = l; while (t === 'slab' && on && !on.outline) on = app.model().levels[on.index - 1]; if (!on?.rooms.length) return app.say(`Draw a room first, or close the walls. The ${what} follows them`, true);
+    const op = { op: 'add', type: t, level: l.id, ...own(t, t === 'roof' ? ['kind', 'pitch', 'overhang'] : ['t']) }, usual = op.kind || TYPES.roof.fields.kind.def; if (t === 'roof') op.kind = [usual, 'hip', 'flat'].find((kind) => app.preview([{ ...op, kind }], true)) || usual;
+    const ids = app.commit([op]); if (!ids) return; app.made(ids, { tool: t }); if (t === 'roof' && op.kind !== usual) app.say(`A ${usual} roof does not fit this outline, so this one is ${op.kind === 'flat' ? 'flat' : `a ${op.kind} roof`}`);
   }
   /** The thickness of every new wall where it was chosen, by hand or with a wall type; else null. */
   const chosen = () => { const b = M.build && app.model().doc.builds.find((x) => x.id === M.build); return M.build === 'curtain' ? usualOf(app.units()).glass : M.build ? (b ? b.layers : app.builds[M.build].layers.map(([mat, t]) => ({ t }))).reduce((s, l) => s + l.t, 0) : M.t || null; };
@@ -161,7 +167,7 @@ export function createTools(app) {
   const surveyed = () => { const p = app.model().land?.site.terrain[0]?.points || []; return p.length > 3000 ? [] : p.map(([x, y]) => [x * 1000, y * 1000]); };
   const stepOp = (d) => (tool === 'copy' ? { op: 'copy', ids: st.on, by: d } : tool === 'shift' ? (st.on === 'ground' ? { op: 'set_ground', by: [...d, 0] } : { op: 'set_underlay', id: st.on, at: add(app.underlay(st.on).at, d) }) : { op: 'add', type: 'repeat', ids: st.on, n: M.n, dx: d[0], dy: d[1] });
   function step(p) { // the second point of a copy, a repeat or a moved drawing
-    const d = sub(p, st.a); if (Math.hypot(...d) < 20) return; const t = tool, earth = st.on === 'ground', ids = app.commit([stepOp(d)]); if (!ids) return; if (t === 'copy') { app.select(ids); const on = ids.filter((i) => !app.model().byId.get(i)?.host); reset({ on: on.length ? on : ids }); return; } set('select'); if (earth) app.say('The ground is moved'); if (t === 'repeat') app.select(ids);
+    const d = sub(p, st.a); if (Math.hypot(...d) < 20) return; const t = tool, earth = st.on === 'ground', ids = app.commit([stepOp(d)]); if (!ids) return; if (t === 'copy') { app.select(ids); const on = ids.filter((i) => !app.model().byId.get(i)?.host); reset({ on: on.length ? on : ids }); return; } set('select'); if (earth) app.say('The ground is moved'); if (t === 'repeat') { app.select(ids); if (!app.model().items.some((o) => o.id.includes(`~${ids[0]}.`))) app.say('No copy fits there', true, true); }
   }
   function rescale(mm) { const u = app.underlay(st.on), a = st.a, b = st.end || st.s.p, k = mm / dist(a, b); if (!(k > 1e-4 && k < 1e4)) { app.say('That size does not fit the drawing', true); return false; } const ang = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI, near = Math.round(ang / 90) * 90 - ang, turn = Math.abs(near) > 0.02 && Math.abs(near) < 3 ? near : 0, v = mul(sub(u.at, a), k), r = turn * Math.PI / 180, at = add(a, [v[0] * Math.cos(r) - v[1] * Math.sin(r), v[0] * Math.sin(r) + v[1] * Math.cos(r)]); app.commit([{ op: 'set_underlay', id: u.id, scale: u.scale * k, turn: (u.turn || 0) + turn, at }]); set('select'); app.say(turn ? 'Scaled and straightened' : 'Scaled'); V.frame(); }
   const roomCtx = (a, b) => ({ by: M.room, t: sidesT(a, b), walls: kept().walls, below: belowWalls() });
@@ -218,6 +224,8 @@ export function createTools(app) {
     const made = [...(st.made || []), ...ids]; if (dist(p, st.first) < 2) { reset(); done(made, { closed: true }); return app.opts(); } st = { ...st, made, from: p, last: seg, firstC: st.firstC || seg }; app.opts(); if (!st.from) return;
     if (hover?.pointerType !== 'mouse') { lifted(); app.preview(null); V.overlay([]); hud('Length', 'Tap or type'); } else move(hover); // a finger is no longer where it was, and a keyboard never was anywhere: what is typed next goes straight on
   }
+  /** Where a plot of a typed size starts with nobody pointing: round the building in the middle of it, or at the zero point. */
+  const roundIt = (size) => { const P = app.kept().levels.flatMap((l) => l.outlines.flat()); if (!P.length) return [0, 0]; const b = bounds(P), m = mid(b.min, b.max); return m.map((v, k) => Math.round((v - size[k] / 2) / G()) * G()); };
   function plot(pts) { const ok = app.commit([{ op: 'set_plot', pts }]); reset(); if (ok) { set('select'); app.landed(); } }
   /** End what is being drawn, keeping it. */
   function finish() { if (typed && take() === false) return; if (tool === 'plot') { if (st.pts?.length > 2) plot(st.pts); else reset(); return; } if (tool === 'railing' && st.pts?.length > 1) { const ids = app.commit([railOp(st.pts)]); reset(); if (ids) done(ids); return; } const made = tool === 'wall' && st.made; reset(); if (made?.length) done(made); }
@@ -282,7 +290,7 @@ export function createTools(app) {
     if (tool === 'scale' && st.a) { if (!(v > 0)) return bad(); return rescale(v); }
     if (tool === 'wall' && st.to) { if (!Number.isFinite(v)) return bad(); st.bow = signed ? v : v * (Math.sign(st.bow) || 1); wallTo(); return; }
     if (['copy', 'repeat', 'shift'].includes(tool) && st.a && st.s) { if (!(v > 0)) return bad(); const d = sub(st.s.p, st.a); step(along(st.a, unit(Math.hypot(...d) > 1 ? d : [1, 0]), v)); return; }
-    if (tool === 'plot' && pair) { if (Math.min(...pair) < 1000) { app.say(`That is too small for a plot. The least is ${L(1000)} each way`, true); return false; } const a = st.pts?.[0] || [0, 0]; plot([a, [a[0] + pair[0], a[1]], [a[0] + pair[0], a[1] + pair[1]], [a[0], a[1] + pair[1]]]); return; }
+    if (tool === 'plot' && pair) { if (Math.min(...pair) < 1000) { app.say(`That is too small for a plot. The least is ${L(1000)} each way`, true); return false; } const a = st.pts?.[0] || roundIt(pair); plot([a, [a[0] + pair[0], a[1]], [a[0] + pair[0], a[1] + pair[1]], [a[0], a[1] + pair[1]]]); return; }
     if (['railing', 'plot'].includes(tool) && st.pts && st.s) { if (!(v > 0)) return bad(); const a = st.pts.at(-1), d = sub(st.s.p, a); st.pts = [...st.pts, along(a, unit(Math.hypot(...d) > 1 ? d : [1, 0]), v)]; if (hover) move(hover); else lifted(); return; }
     if (tool === 'wall' && st.from) { if (!(v > 0) || !st.s) return bad(); const d = sub(st.s.p, st.from); wallTo(along(st.from, unit(Math.hypot(...d) > 1 ? d : [1, 0]), v)); return; }
     if (st.high) { if (!Number.isFinite(v) || !v) return bad(); st.h = v * (signed ? 1 : Math.sign(st.h) || 1); finishVolume(); return; }

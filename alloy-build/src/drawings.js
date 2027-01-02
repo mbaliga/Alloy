@@ -152,12 +152,19 @@ function touches([x0, y0, x1, y1], poly) {
   if (inside([x0, y0], poly) || (poly[0][0] > x0 && poly[0][0] < x1 && poly[0][1] > y0 && poly[0][1] < y1)) return true;
   return poly.some((p, i) => { const q = poly[(i + 1) % poly.length], d = sub(q, p); let a = 0, b = 1; for (const [k, lo, hi] of [[0, x0, x1], [1, y0, y1]]) { if (Math.abs(d[k]) < 1e-9) { if (p[k] <= lo || p[k] >= hi) return false; continue; } const s = (lo - p[k]) / d[k], t = (hi - p[k]) / d[k]; a = Math.max(a, Math.min(s, t)); b = Math.min(b, Math.max(s, t)); } return a < b; });
 }
-/** Where the words of a room go: at its label point when they are clear of walls, stairs and columns there, else the nearest place that is, with fewer or smaller words when there is none. Clear of the swings of doors too, wherever that can be. Returns text items. */
-function roomWords(o, sets, solid, scale, swings) {
+/** Where the words of a room go: at its label point when they are clear of walls, stairs and columns there, else the nearest place that is, with fewer or smaller words when there is none. Clear of the marks and the swings of doors too, wherever that can be. Returns text items. */
+function roomWords(o, sets, solid, scale, swings, rings) {
   const b = bounds(o.poly), w = (l) => Math.max(...l.map((t) => t.s.length * t.size * (t.bold ? 0.6 : 0.54))) / 2 * scale, close = (list) => list.filter((p) => touches([...b.min, ...b.max], p)), near = close(solid), spots = [o.at]; for (let i = 1; i < 24; i++) for (let j = 1; j < 24; j++) spots.push([b.min[0] + (b.max[0] - b.min[0]) * i / 24, b.min[1] + (b.max[1] - b.min[1]) * j / 24]); spots.sort((p, q) => dist(p, o.at) - dist(q, o.at));
   const put = (l, at) => l.map(({ y, ...t }) => ({ k: 'text', at: along(at, [0, 1], y * scale), align: 'middle', rot: 0, layer: 'ROOM', ...t }));
-  for (const off of [[...near, ...close(swings)], near]) for (const l of sets) { const h = w(l) + 0.4 * scale, up = Math.max(...l.map((t) => t.y + t.size * 0.8)) * scale, lo = Math.min(...l.map((t) => t.y - 0.4)) * scale, at = spots.find((p) => { const r = [p[0] - h, p[1] + lo, p[0] + h, p[1] + up]; return inside(p, o.poly) && inside([r[0], r[1]], o.poly) && !o.poly.some((q, i) => touches(r, [q, o.poly[(i + 1) % o.poly.length]])) && ![...o.holes, ...off].some((q) => touches(r, q)); }); if (at) return put(l, at); }
+  for (const off of [[...near, ...close(rings), ...close(swings)], [...near, ...close(rings)], near]) for (const l of sets) { const h = w(l) + 0.4 * scale, up = Math.max(...l.map((t) => t.y + t.size * 0.8)) * scale, lo = Math.min(...l.map((t) => t.y - 0.4)) * scale, at = spots.find((p) => { const r = [p[0] - h, p[1] + lo, p[0] + h, p[1] + up]; return inside(p, o.poly) && inside([r[0], r[1]], o.poly) && !o.poly.some((q, i) => touches(r, [q, o.poly[(i + 1) % o.poly.length]])) && ![...o.holes, ...off].some((q) => touches(r, q)); }); if (at) return put(l, at); }
   return put(sets.at(-1), o.at);
+}
+/** A closed line with gaps where it would run through rings: [{ pts, closed }]. rings: [{ c, r }]. */
+function gapped(loop, rings) {
+  const out = []; let run = null; loop.forEach((p, i) => { const q = loop[(i + 1) % loop.length], L = dist(p, q), u = unit(sub(q, p)), cut = []; if (L < 1e-6) return;
+    for (const { c, r } of rings) { const s = dot(sub(c, p), u), h = r * r - cross(u, sub(c, p)) ** 2; if (h > 0) { const k = Math.sqrt(h); if (s + k > 0 && s - k < L) cut.push([s - k, s + k]); } } cut.sort((a, b) => a[0] - b[0]); let at = 0;
+    const go = (a, b) => { if (b - a < 1e-6) return; if (run && a < 1e-6) run.push(along(p, u, b)); else out.push(run = [along(p, u, a), along(p, u, b)]); }; for (const [a, b] of cut) { go(at, Math.max(at, a)); at = Math.max(at, b); run = null; } if (at < L) go(at, L); else run = null; });
+  if (out.length === 1 && out[0].length === loop.length + 1 && dist(out[0][0], out[0].at(-1)) < 1e-3) return [{ pts: loop, closed: true }]; if (out.length > 1 && run && dist(run.at(-1), out[0][0]) < 1e-3) { run.push(...out[0].slice(1)); out.shift(); } return out.map((pts) => ({ pts, closed: false }));
 }
 const CUT = 1200; // how far over its floor a plan is cut
 export function plan(model, bodies, wasm, levelId, { scale = 100, cut = CUT, notes = true } = {}) {
@@ -168,15 +175,16 @@ export function plan(model, bodies, wasm, levelId, { scale = 100, cut = CUT, not
   items.push(...doors.map(({ hinge, ...i }) => i));
   items.push(...stairMarks(model, l, cut, scale));
   items.push(...stairsBelow(model, l, cut, scale));
-  if (l.roof && !l.roof.empty && l.roof.overhang) for (const b of bodies.filter((x) => x.id === l.roof.id && x.role === 'roof')) { const p = b.manifold.project(), loops = p.toPolygons(); p.delete(); for (const q of loops) S(q.map((v) => [v[0], v[1]]), PEN.fine, 'ROOF', { closed: true, dash: [4, 2] }); }
+  const marks = notes ? openingMarks(l, scale, z) : [], rings = marks.filter((i) => i.k === 'line').map((i) => i.pts), round = rings.map((p) => { const b = bounds(p); return { c: mid(b.min, b.max), r: (b.max[0] - b.min[0]) / 2 + 0.3 * scale }; });
+  if (l.roof && !l.roof.empty && l.roof.overhang) for (const b of bodies.filter((x) => x.id === l.roof.id && x.role === 'roof')) { const p = b.manifold.project(), loops = p.toPolygons(); p.delete(); for (const q of loops) for (const g of gapped(q.map((v) => [v[0], v[1]]), round)) S(g.pts, PEN.fine, 'ROOF', { closed: g.closed, dash: [4, 2] }); }
   const lay = l.outline ? layAngle(l) : 0, X = rot([1, 0], lay), Y = rot([0, 1], lay), F = (p) => (lay ? [dot(p, X), dot(p, Y)] : p), back = (p) => (lay ? add(mul(X, p[0]), mul(Y, p[1])) : p); // sizes are taken along the walls, also where the building stands at an angle on the page
   const solid = [...l.walls.filter((w) => w.z1 > l.elev).map((w) => w.poly), ...model.items.filter((x) => x.type === 'stair' && x.foot && (x.level === l.id || x.to === l.id)).map((x) => x.foot), ...model.items.filter((x) => x.type === 'column' && x.lv === l).map((x) => { const c = Math.cos((x.dir || 0) * Math.PI / 180), s = Math.sin((x.dir || 0) * Math.PI / 180), k = [x.w / 2, (x.shape === 'round' ? x.w : x.d) / 2]; return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [x.at[0] + i * k[0] * c - j * k[1] * s, x.at[1] + i * k[0] * s + j * k[1] * c]); })];
   if (notes) for (const o of l.rooms) {
     const b = bounds(o.poly.map(F)), w = b.max[0] - b.min[0], sq = o.poly.length === 4 && Math.abs(w * (b.max[1] - b.min[1]) / 1e6 - o.area) < 0.05, narrow = (lay ? bounds(o.poly).max[0] - bounds(o.poly).min[0] : w) / scale < 22;
     const words = (a, c) => [{ s: o.name, size: a, bold: true, y: 1.4 }, { s: o.open ? OPEN[o.open] : fmtArea(o.area, units), size: c, y: -1.6 }], full = words(2.6, 2), small = [words(2, 1.7), words(1.5, 1.5)];
-    items.push(...roomWords(o, narrow ? small : [...(sq ? [[...full, { s: `${fmtLen(w, units)} × ${fmtLen(b.max[1] - b.min[1], units)}`, size: 1.7, y: -4.4 }]] : []), full, ...small], solid, scale, swings));
+    items.push(...roomWords(o, narrow ? small : [...(sq ? [[...full, { s: `${fmtLen(w, units)} × ${fmtLen(b.max[1] - b.min[1], units)}`, size: 1.7, y: -4.4 }]] : []), full, ...small], solid, scale, swings, rings));
   }
-  if (notes) items.push(...openingMarks(l, scale, z));
+  items.push(...marks);
   if (l.outline) { // two strings on each side: openings and corners, then the whole
     const B = bounds(l.blocks.flat().map(F)), bits = items.filter((i) => i.k !== 'text' && ['ROOF', 'FLOOR', 'WALL', 'VOLUME', 'STAIR', 'COLUMN'].includes(i.layer)).flatMap((i) => (i.k === 'fill' ? i.loops.flatMap((o) => o.map((p, n) => [p, o[(n + 1) % o.length]])) : i.pts.slice(i.closed ? 0 : 1).map((p, n) => (i.closed ? [p, i.pts[(n + 1) % i.pts.length]] : [i.pts[n], p])))).map((e) => bounds(e.map(F))), own = bounds(l.blocks.flat().map(F)), clear = 16 * scale;
     for (const k of [0, 1]) for (const e of ['min', 'max']) { // past the eaves, and past a lower roof, a stair or anything else drawn where the strings would stand

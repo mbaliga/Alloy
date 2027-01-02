@@ -32,5 +32,5 @@ test('a level copied on top: the front door is asked about, and one left there i
 });
 test('a stair that stays behind is said, and a level without a way up is in the notes', async () => {
   const t = await openPage({ saved: quiet }); t.B.commit([box(0, 0, 9000, 7000), { op: 'add', type: 'slab' }, { op: 'add', type: 'stair', at: [3000, 2000], kind: 'dogleg' }]); const up = () => { t.button('+ Level', '#levels').click(); t.$$('.menu button')[0].click(); }; up(); assert.equal(note(t), 'The stair of Ground is not copied: nothing is above First yet'); assert.deepEqual(t.B.S.model.notes, []);
-  up(); assert.deepEqual(t.B.S.model.notes, ['No stair leads up to Second']); up(); assert.deepEqual(t.B.S.model.notes, ['No stair leads up to Second and Level 3']); assert.deepEqual(make(run(emptyDoc(), box(0, 0, 9000, 7000), { op: 'copy_level', from: 'L0' })).model.notes, [], 'a building without any stair is not nagged'); assert.deepEqual(t.errors, []);
+  up(); assert.deepEqual(t.B.S.model.notes, ['No stair leads up to Second']); up(); assert.deepEqual(t.B.S.model.notes, ['No stair leads up to Second and Level 3']); assert.deepEqual(make(run(emptyDoc(), box(0, 0, 9000, 7000), { op: 'copy_level', from: 'L0', floor: true })).model.notes, [], 'a building without any stair is not nagged'); assert.deepEqual(t.errors, []);
 });
