@@ -6,7 +6,7 @@ import { inkBox, inkBoxes } from './words.js';
 import { fromSVG } from './svg.js';
 import { fromDXF } from './dxf.js';
 import { readFig, figToLayers } from './fig.js';
-import { boxOf, inputsBox, isEmpty } from './scene.js';
+import { boxOf, inputsBox, isEmpty, inside } from './scene.js';
 import { dimensionGroup } from './dims.js';
 
 /** The largest file Draft reads: past this a phone runs out of memory before the drawing is useful. */
@@ -87,7 +87,8 @@ function shiftInputs(nodes, dx, dy) {
 
 /**
  * What an export holds: { nodes, box, what } for the picked layers or the page. One frame picked is cut to the frame's edge, as it is
- * printed; anything else to the layers' own box. Hidden layers are left out.
+ * printed; anything else to the layers' own box. Hidden layers are left out. `beside`: with one frame on the page and layers that reach past it,
+ * { frame, n }, as the file is larger than the sheet then.
  */
 export function exportSet(pageNodes, picked) {
   const shown = (picked && picked.length ? picked : pageNodes).filter((n) => !n.hidden);
@@ -95,8 +96,11 @@ export function exportSet(pageNodes, picked) {
   if (shown.length === 1 && shown[0].type === 'frame') { const f = shown[0]; return { nodes: shown, box: boxOf(f), what: f.name }; }
   const b = inkBoxes(shown);
   if (isEmpty(b)) return null;
-  return { nodes: shown, box: null, what: picked && picked.length ? (picked.length === 1 ? picked[0].name : `${picked.length} layers`) : 'page' };
+  const frames = shown.filter((n) => n.type === 'frame'), n = !(picked && picked.length) && frames.length === 1 ? shown.filter((q) => { const o = inkBox(q), f = boxOf(frames[0]); return q !== frames[0] && !isEmpty(o) && !inside(o, { x0: f.x0 - 1e-6, y0: f.y0 - 1e-6, x1: f.x1 + 1e-6, y1: f.y1 + 1e-6 }); }).length : 0;
+  return { nodes: shown, box: null, what: picked && picked.length ? (picked.length === 1 ? picked[0].name : `${picked.length} layers`) : 'page', ...(n ? { beside: { frame: frames[0], n } } : {}) };
 }
+/** The same export cut to the one frame on the page. */
+export const onlySheet = (set) => (set.beside ? { nodes: set.nodes, box: boxOf(set.beside.frame), what: set.beside.frame.name } : set);
 
 /** An export with the page's dimensions on it: those whose layers are all in the export. Forge sketches take none. `cutOff` says, in words, which of them a frame's edge cuts through or leaves out. */
 export function withDimensions(set, page, unit) {

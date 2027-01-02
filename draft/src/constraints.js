@@ -89,7 +89,7 @@ export function afterTurn(page, ids, quarters) {
     if (drop.has(c)) continue; aimRays(geo, c); if (DIM_TYPES.includes(c.type) && all(c)) c.value = measure(geo, c);
     delete c.sign; const sign = signOf(page, c); if (sign !== undefined) c.sign = sign;
   }
-  for (const c of drop) c.refs = c.refs.map((r) => `${nodeOfRef(r)}:gone`);
+  for (const c of drop) { c.refs = c.refs.map((r) => `${nodeOfRef(r)}:gone`); c.turned = true; } // for the words about it: its points are still there
 }
 
 /** Whether `refs` suit `type`, in words: null when they do, else why not. */
@@ -180,6 +180,12 @@ export function constraintWords(page, c, fmt = mm3) {
   if (c.type === 'radius') return `the ${fmt(c.value)} ${c.diameter ? 'diameter' : 'radius'} of ${names}`;
   if (c.type === 'angle') return `the ${Math.round(Math.abs(c.value) * 100) / 100}° angle between ${names}`;
   return `${TYPE_WORDS[c.type].toLowerCase()} on ${names}`;
+}
+
+/** What a turn took off, in words: what was held level or upright, or measured across or down, is not any more. */
+export function turnedWords(page, list, fmt = mm3) {
+  if (list.length > 2) return [`${list.length} constraints that hold only level or upright were taken off`];
+  return list.map((c) => { const names = [...new Set(c.refs.map((r) => nameOf(page, r)))]; return c.type === 'distance' ? `${constraintWords(page, c, fmt).replace(/^./, (x) => x.toUpperCase())} was taken off, as it no longer runs ${c.axis === 'x' ? 'level' : 'upright'}` : `${names.join(' and ')} ${names.length === 1 ? 'is' : 'are'} no longer held ${c.type === 'horizontal' ? 'level' : 'upright'}`; });
 }
 
 const gapOf = (at, id, a, b, axis) => { const d = at(b)[axis] - at(a)[axis]; return { id: `${id}${axis}`, type: 'distance', refs: [a, b], axis, value: Math.abs(d), sign: d < 0 ? -1 : 1 }; };

@@ -16,9 +16,10 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 // ───────── out
 /** Half the widest stroke that can reach past the shapes' box; a frame clips what is inside it, so it adds none. */
 export const strokePad = (nodes) => Math.max(0, ...nodes.filter((n) => n.type !== 'frame').flatMap((n) => [...walk([n])].map(({ node }) => (node.stroke && !node.hidden ? node.stroke.width / 2 : 0))));
+/** Only a closed path has an inside to fill; an open one is a line, as it is on the page and in a PDF. */
 function styleAttrs(n) {
   const a = [];
-  if (n.fill) { a.push(`fill="${n.fill.color}"`); if (n.fill.opacity < 1) a.push(`fill-opacity="${n6(n.fill.opacity)}"`); } else a.push('fill="none"');
+  if (n.fill && (n.type !== 'path' || n.closed)) { a.push(`fill="${n.fill.color}"`); if (n.fill.opacity < 1) a.push(`fill-opacity="${n6(n.fill.opacity)}"`); } else a.push('fill="none"');
   if (n.stroke) {
     const s = n.stroke; a.push(`stroke="${s.color}"`, `stroke-width="${n6(s.width)}"`, `stroke-linecap="${s.cap}"`, `stroke-linejoin="${s.join}"`);
     if (s.opacity < 1) a.push(`stroke-opacity="${n6(s.opacity)}"`); if (s.dash) a.push(`stroke-dasharray="${s.dash.map(n6).join(' ')}"`);

@@ -70,6 +70,19 @@ export function hitTest(page, pt, { scope = null, tol = 0, locked = false, label
 /** The things in the working list that a marquee touches (a frame inside the marquee or crossed by it), skipping hidden and locked ones. */
 export const marquee = (page, area, scope = null, box = boxOf) => scopeList(page, scope).filter((n) => { if (n.hidden || n.locked) return false; const b = box(n); return !isEmpty(b) && overlaps(b, area); });
 
+/** What "Show only this" leaves out for one layer: every layer but it, what is in it and what holds it. */
+export function leftOut(page, id) {
+  const holds = new Set(ancestors(page, id).map((n) => n.id)), out = new Set(), go = (list) => { for (const n of list) { if (n.id === id) continue; if (holds.has(n.id)) go(n.children); else for (const { node } of walk([n])) out.add(node.id); } };
+  go(page.nodes || []); return out;
+}
+/**
+ * The page as it can be worked on while the layers in `out` are out of sight: without them, and with what is in sight of a group or a frame that
+ * holds some of them in its place, so that no step takes along what cannot be seen.
+ */
+export function inSightOf(page, out) {
+  const part = (n) => (n.children || []).some((c) => out.has(c.id) || part(c)), go = (list) => list.flatMap((n) => (out.has(n.id) ? [] : part(n) ? go(n.children) : [n])); return { ...page, nodes: go(page.nodes || []) };
+}
+
 /** The deepest frame that holds a point, for dropping a new frame into it. */
 export function frameAt(page, pt, skip = new Set()) {
   let best = null;
@@ -80,10 +93,10 @@ export function frameAt(page, pt, skip = new Set()) {
 /**
  * Where layers belong after a move by dx, dy, as reorder_node steps. With a point (where they were dropped) each goes into the frame under
  * it, or onto the page; without one (typed, nudged) a layer changes its frame only when it has left it altogether, as it would no longer be
- * seen there. A layer in a group stays in its group, a frame goes only into a larger one, and a locked or hidden frame takes nothing in.
+ * seen there. A layer in a group stays in its group, a frame goes only into a larger one, and a locked or hidden frame, or one in `skip`, takes nothing in.
  */
-export function settleInto(page, ids, { dx = 0, dy = 0, pt = null, box = boxOf } = {}) {
-  const all = indexOf(page), frames = [...all.values()].filter((e) => e.node.type === 'frame' && !e.locked && !e.hidden), ops = [], added = new Map(), own = new Set(ids);
+export function settleInto(page, ids, { dx = 0, dy = 0, pt = null, box = boxOf, skip = new Set() } = {}) {
+  const all = indexOf(page), frames = [...all.values()].filter((e) => e.node.type === 'frame' && !e.locked && !e.hidden && !skip.has(e.node.id)), ops = [], added = new Map(), own = new Set(ids);
   const moved = (f) => { for (let p = f; p; p = p.parent && all.get(p.parent.id)) if (own.has(p.node.id)) return true; return false; };
   for (const e of ids.map((id) => all.get(id))) {
     if (!e || (e.parent ? e.parent.type !== 'frame' : !frames.length)) continue; const b0 = box(e.node); if (isEmpty(b0)) continue;

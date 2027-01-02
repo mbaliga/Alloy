@@ -16,7 +16,7 @@ Path points are {"x","y"} with optional curve handles "ix","iy" (coming in) and 
 Layers:
  {"op":"add_shape","page":P,"kind":"rect","x","y","w","h","radius"?,"fill"?,"stroke"?,"name"?,"parent"?:frameId}
  {"op":"add_shape","page":P,"kind":"ellipse","x","y","w","h","fill"?,"stroke"?}
- {"op":"add_shape","page":P,"kind":"path","anchors":[points],"closed":true|false,"fill"?,"stroke"?}
+ {"op":"add_shape","page":P,"kind":"path","anchors":[points],"closed":true|false,"fill"?,"stroke"?} (only a closed path takes a fill)
  {"op":"add_shape","page":P,"kind":"text","x","y","w","h","text","size":mm,"font":"sans|serif|mono","weight":400|700,"align":"left|center|right","fill"?}
  {"op":"add_frame","page":P,"x","y","w","h" | "preset":"a4|a3|letter|...","name"?,"parent"?}
  {"op":"set_box","page":P,"id","x","y","w","h"}   {"op":"move_nodes","page":P,"ids":[...],"dx","dy"}

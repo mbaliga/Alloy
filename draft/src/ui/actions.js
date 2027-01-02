@@ -20,10 +20,16 @@ export function keyOf(e) {
 /** A key as this computer writes it: the symbols of a Mac, the words of anything else. */
 export const keyWords = (key, mac) => (mac ? key.replace(/Ctrl\+/g, '⌘').replace(/Alt\+/g, '⌥').replace(/Shift\+/g, '⇧') : key);
 
+/** What an action works on, said when something else is picked. */
+const NEEDS = {
+  Align: 'Pick two or more layers to line up.', 'spread-x': 'Pick three or more layers to space out.', 'spread-y': 'Pick three or more layers to space out.', group: 'Pick two or more layers to group.',
+  dimension: 'Use the Dimension tool (D) and tap what to measure.', ungroup: 'Pick a group to ungroup.', edit: 'Pick one path or one text to edit.', offset: 'Pick one shape to offset.', join: 'Pick open paths that meet to join them.', apart: 'Pick one shape with holes to take apart.', fillet: 'Edit a path and pick the corner to round first.',
+  'con-h': 'Pick lines, or a side of a path, to make level.', 'con-v': 'Pick lines, or a side of a path, to make upright.', 'con-par': 'Pick two lines to make parallel.', 'con-perp': 'Pick two lines to make square to each other.', 'con-eq': 'Pick two lines or two circles to make equal.', 'con-tan': 'Pick a circle, and a line or a circle it should touch.', 'con-conc': 'Pick two ellipses to share a centre.', 'con-join': 'Pick two open paths to join at their nearest ends.', 'con-clear': 'No constraint holds this.',
+};
 /** Why an action does nothing for what is picked, in words, or null when there is nothing to say. */
 export function whyNot(a, c) {
   if (!a || a.native || !c.sel.length || ['Tools', 'File', 'Select', 'View', 'Page', 'Layer'].includes(a.group)) return null; const no = c.nodes.find((n) => c.locked(n.id)); if (no) return `${no.name} is locked. Unlock it first.`;
-  if (['union', 'subtract', 'intersect', 'exclude'].includes(a.id)) { const odd = c.nodes.find((n) => !['rect', 'ellipse', 'path'].includes(n.type)); return odd ? `${odd.name} cannot be combined: only rectangles, ellipses and paths can.` : 'Pick two or more shapes to combine.'; } return null;
+  if (['union', 'subtract', 'intersect', 'exclude'].includes(a.id)) { const odd = c.nodes.find((n) => !['rect', 'ellipse', 'path'].includes(n.type)); return odd ? `${odd.name} cannot be combined: only rectangles, ellipses and paths can.` : 'Pick two or more shapes to combine.'; } return NEEDS[a.id] || NEEDS[a.group] || null;
 }
 export function makeActions() {
   const one = (c) => c.sel.length === 1, any = (c) => c.sel.length > 0;
@@ -60,15 +66,15 @@ export function makeActions() {
     { id: 'paste', label: 'Paste', key: 'Ctrl+V', group: 'Edit', native: true, when: (c) => c.canPaste(), run: (c) => c.paste() },
     { id: 'duplicate', label: 'Duplicate', key: 'Ctrl+D', group: 'Edit', row: 'copy', when: unlocked, run: (c) => c.duplicate() },
     { id: 'group', label: 'Group', key: 'Ctrl+G', group: 'Edit', row: 'group', when: (c) => c.sel.length > 1 && unlocked(c), run: (c) => c.group() },
-    { id: 'ungroup', label: 'Ungroup', key: 'Ctrl+Shift+G', group: 'Edit', row: 'ungroup', when: (c) => one(c) && c.nodes[0].type === 'group' && unlocked(c), run: (c) => c.ungroup() },
+    { id: 'ungroup', label: 'Ungroup', key: 'Ctrl+Shift+G', group: 'Edit', row: 'ungroup', inRow: (c) => c.nodes.every((n) => n.type === 'group'), when: (c) => unlocked(c) && c.nodes.some((n) => n.type === 'group'), run: (c) => c.ungroup() },
     { id: 'turn-left', label: 'Turn a quarter left', key: 'Ctrl+Alt+Shift+R', group: 'Turn', when: unlocked, run: (c) => c.turnBy(90) },
     { id: 'turn-right', label: 'Turn a quarter right', key: 'Ctrl+Alt+R', group: 'Turn', when: unlocked, run: (c) => c.turnBy(-90) },
     { id: 'mirror-x', label: 'Mirror left to right', key: 'Ctrl+Alt+M', group: 'Turn', when: unlocked, run: (c) => c.mirror('x') },
     { id: 'mirror-y', label: 'Mirror top to bottom', key: 'Ctrl+Alt+Shift+M', group: 'Turn', when: unlocked, run: (c) => c.mirror('y') },
     { id: 'landscape', label: 'Swap width and height', key: 'Shift+R', group: 'Shape', row: 'swap', when: (c) => one(c) && c.nodes[0].type === 'frame' && unlocked(c), run: (c) => c.turn() },
     { id: 'grids', label: 'Layout grid', key: 'Ctrl+Alt+G', group: 'Shape', when: (c) => one(c) && c.nodes[0].type === 'frame' && unlocked(c), run: (c) => c.openBox('grids') },
-    { id: 'front', label: 'Bring to front', key: 'Ctrl+]', group: 'Arrange', when: (c) => one(c) && unlocked(c), run: (c) => c.restack('front') },
-    { id: 'back', label: 'Send to back', key: 'Ctrl+[', group: 'Arrange', when: (c) => one(c) && unlocked(c), run: (c) => c.restack('back') },
+    { id: 'front', label: 'Bring to front', key: 'Ctrl+]', group: 'Arrange', when: unlocked, run: (c) => c.restack('front') },
+    { id: 'back', label: 'Send to back', key: 'Ctrl+[', group: 'Arrange', when: unlocked, run: (c) => c.restack('back') },
     { id: 'lock', label: 'Lock', key: 'Ctrl+Shift+L', group: 'Layer', when: (c) => any(c) && c.nodes.some((n) => !n.locked), run: (c) => c.lock(true) },
     { id: 'unlock', label: 'Unlock', key: 'Ctrl+Shift+L', group: 'Layer', row: 'open', when: (c) => any(c) && c.nodes.every((n) => n.locked), run: (c) => c.lock(false) },
     { id: 'hide', label: 'Hide', key: 'Ctrl+Shift+H', group: 'Layer', when: any, run: (c) => c.hide() },

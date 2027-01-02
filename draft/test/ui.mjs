@@ -195,6 +195,15 @@ const TESTS = {
     n = await nodes(p); const pen = n.at(-1); assert.equal(pen.anchors.length, 4, 'the corner became an arc'); assert.deepEqual([pen.anchors[1].x, pen.anchors[2].y], [115, 5]); await shot('trim-offset-fillet');
     await ok(t); await t.c.close();
   },
+  async 'desktop: a line ends on the side of a plate, off the grid; one layer is shown by itself, and the rest is out of reach until all are shown'() {
+    const t = await open(), { p, shot } = t; if (await p.isHidden('#layers')) await p.keyboard.press('Alt+Digit1');
+    await st(p, () => { const d = window.__draft, r = (x, w) => ({ op: 'add_shape', page: d.S.page, kind: 'rect', x, y: 0, w, h: 47, stroke: { color: '#000000', width: 0.35 } }); d.S.cam = { x: -150, y: -60, z: 3 }; d.change([r(0, 83), r(120, 40)]); d.S.sel.clear(); });
+    const cvb = await p.locator('#cv').boundingBox(), at = (x, y) => [cvb.x + (x + 150) * 3, cvb.y + (y + 60) * 3], drag = async (a, b) => { await p.mouse.move(...at(...a)); await p.mouse.down(); await p.mouse.move(...at(...b), { steps: 6 }); await p.mouse.up(); };
+    await p.keyboard.press('l'); await drag([40, 20], [82.6, 20.4]); let n = await nodes(p); assert.deepEqual(n[2].anchors.map((a) => [a.x, a.y]), [[40, 20], [83, 20]]); await p.keyboard.press('Escape');
+    await p.click('#ltree [aria-label="Show only Rectangle 1"]'); await p.waitForSelector('#scope:not([hidden])'); assert.match(await p.textContent('#scope'), /Only Rectangle 1\s*Show all/); await shot('only-one');
+    await p.mouse.click(...at(120, 20)); assert.equal(await st(p, () => window.__draft.S.sel.size), 0, 'what is out of sight is not picked'); await p.keyboard.press('Control+a'); await p.keyboard.press('Delete'); n = await nodes(p); assert.deepEqual(n.map((q) => q.name), ['Rectangle 2', 'Line 1'], 'nor deleted');
+    await p.keyboard.press('Control+z'); await p.click('#ltree [aria-label="Show only Rectangle 1"]'); await p.click('#scope button'); assert.equal(await p.isHidden('#scope'), true); await p.mouse.click(...at(120, 20)); assert.equal(await st(p, () => window.__draft.S.sel.size), 1); await ok(t); await t.c.close();
+  },
   async 'desktop: SVG, DXF and pasted SVG come in; every export downloads; a drawing is saved, replaced, opened and undone'() {
     const t = await open(), { p, shot } = t;
     if (await p.isVisible('#layers')) await p.click('#layers [data-act=layers]');

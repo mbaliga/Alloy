@@ -1,6 +1,8 @@
 // Moving and sizing on the canvas: smart guides (line up edges and middles with what is near, equal gaps), the distances shown
 // while moving, measuring from the selection to what is under the pointer, and resizing by a handle. Boxes are { x0, y0, x1, y1 }
 // in millimetres. `tol` is how close counts, in millimetres (the caller turns its pixel tolerance into millimetres at the zoom).
+import { at as placeOn, line, crossings } from './curves.js';
+import { nearestOn } from './edit.js';
 
 const mids = (b) => [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
 const xs = (b) => [b.x0, (b.x0 + b.x1) / 2, b.x1], ys = (b) => [b.y0, (b.y0 + b.y1) / 2, b.y1];
@@ -124,13 +126,40 @@ export function resizeTo(start, h, pt, { grid = 0, guides = [], others = [], tol
 /** resizeTo() with the grid alone. */
 export const resizeOnGrid = (start, h, pt, o = {}) => resizeTo(start, h, pt, o).box;
 
+/** The columns or rows of a layout grid on a frame, from its left or its top: [[from, to], ...]. */
+export function bandsOf(n, { kind, count, gutter, margin }) { const cell = ((kind === 'columns' ? n.w : n.h) - 2 * margin - (count - 1) * gutter) / count; return cell > 0 ? Array.from({ length: count }, (_, i) => { const a = margin + i * (cell + gutter); return [a, a + cell]; }) : []; }
+/** A frame's layout grids as guides: both edges of every column and row, and of a square grid the lines next to `by`, { x: [...], y: [...] }. */
+export function gridGuides(n, by) {
+  return (n.grids || []).flatMap((lg) => (lg.kind === 'square' ? ['x', 'y'].flatMap((axis) => by[axis].map((v) => ({ axis, pos: n[axis] + Math.round((v - n[axis]) / lg.size) * lg.size })).filter((g) => g.pos >= n[axis] - 1e-9 && g.pos <= n[axis] + (axis === 'x' ? n.w : n.h) + 1e-9))
+    : bandsOf(n, lg).flat().map((v) => (lg.kind === 'columns' ? { axis: 'x', pos: n.x + v } : { axis: 'y', pos: n.y + v }))));
+}
+
+/** The nearest place where two of `sides` cross, or one of them and one of `rails` (the guides met, as sides), or null: { at, rail }. */
+function crossingBy(w, sides, rails, tol) {
+  let best = null; const all = [...rails, ...sides];
+  for (let j = rails.length; j < all.length; j++) for (let i = 0; i < j; i++) for (const [t] of crossings(all[j], all[i])) { const p = placeOn(all[j], t), d = Math.hypot(p[0] - w[0], p[1] - w[1]), rail = i < rails.length; if (d <= tol * (rail ? Math.SQRT2 : 1) && (!best || d < best.d)) best = { at: p, d, rail }; }
+  return best;
+}
 /**
- * Where drawing near `w` lands: the crossing of two guides, else the nearest of `points` (corners, middles, ends), else a guide in one
- * direction, and the grid for what is left. Returns { at: [x, y], mark, lines }: `mark` when it is a point worth showing, `lines` the guides met.
+ * The nearest place on one of `sides`, or null. On a level or an upright side the way along it keeps to the grid. Where the steps of the grid are
+ * far enough apart to aim at, a place on it that is nearer than the side is what was meant.
  */
-export function snapPoint(w, { tol, guides = [], points = [], grid = 0 }) {
+function besideOf(w, sides, tol, grid) {
+  let best = null; for (const e of sides) { const { d, u } = nearestOn([e], w); if (d <= tol && (!best || d < best.d)) best = { e, d, at: placeOn(e, u) }; } if (!best) return null;
+  const { e, d, at } = best, flat = e.k !== 'l' ? -1 : [0, 1].findIndex((i) => Math.abs(e.p[i] - e.q[i]) < 1e-6); if (!(grid > 0)) return at;
+  const g = w.map((v) => Math.round(v / grid) * grid), off = flat < 0 ? Math.hypot(g[0] - w[0], g[1] - w[1]) : Math.abs(g[flat] - w[flat]); if (grid >= 2 * tol && off < d) return null;
+  if (flat >= 0) { const j = 1 - flat; if (g[j] >= Math.min(e.p[j], e.q[j]) && g[j] <= Math.max(e.p[j], e.q[j])) return flat ? [g[0], at[1]] : [at[0], g[1]]; } return at;
+}
+/**
+ * Where drawing near `w` lands: the crossing of two guides, else the nearest of `points` (corners, middles, ends), else where two of `sides` (edges,
+ * as in curves.js) or a side and a guide cross, else a guide in one direction, else a side, and the grid for what is left. Returns
+ * { at: [x, y], mark, lines }: `mark` when it is a point worth showing, `lines` the guides met.
+ */
+export function snapPoint(w, { tol, guides = [], points = [], sides = [], grid = 0 }) {
   const on = ['x', 'y'].map((axis, i) => nearest(guides.filter((g) => g.axis === axis).map((g) => g.pos), w[i], tol)), lines = on.map((at, i) => ({ axis: 'xy'[i], at })).filter((l) => l.at !== null); if (lines.length === 2) return { at: on, mark: true, lines };
   let best = null, d = tol; for (const q of points) { const e = Math.hypot(q[0] - w[0], q[1] - w[1]); if (e <= d) { d = e; best = q; } } if (best) return { at: [best[0], best[1]], mark: true, lines: [] };
+  const rails = lines.map(({ axis, at }) => (axis === 'x' ? line([at, w[1] - 2 * tol], [at, w[1] + 2 * tol]) : line([w[0] - 2 * tol, at], [w[0] + 2 * tol, at]))), x = crossingBy(w, sides, rails, tol); if (x) return { at: [...x.at], mark: true, lines: x.rail ? lines : [] };
+  const on1 = lines.length ? null : besideOf(w, sides, tol, grid); if (on1) return { at: [...on1], mark: true, lines: [] };
   return { at: on.map((v, i) => (v !== null ? v : grid > 0 ? Math.round(w[i] / grid) * grid : w[i])), mark: false, lines };
 }
 

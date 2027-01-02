@@ -5,14 +5,14 @@
 // paths and text, with a fill and a stroke). Later Draft items add to it; the file stays one JSON file with one guide per line, so a change to a guide is one line in git.
 import { defineOps, applyOps, newId, stringify, readFile, OpError } from '../../packages/doc/src/index.js';
 import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
-import { TYPES as CON_TYPES, DIM_TYPES, pageGeometry, refsOf, geometryOf, kindOfRef, refsProblem, measure, signOf, solvePage, constraintWords, nodeOfRef, isRound, followRefs, afterTurn, raysOf, aimRays, settledBy } from './constraints.js';
+import { TYPES as CON_TYPES, DIM_TYPES, pageGeometry, refsOf, geometryOf, kindOfRef, refsProblem, measure, signOf, solvePage, constraintWords, turnedWords, nodeOfRef, isRound, followRefs, afterTurn, raysOf, aimRays, settledBy } from './constraints.js';
 import { isUnit, formatLength, UNIT_NAMES, UNITS, parseLength, parseNumber, asMeant } from './units.js';
 import { inUnits, markLengths } from './exprs.js';
 import { find, walk, indexOf, isLocked, boxOf, boxesOf, isEmpty, inside, overlaps } from './scene.js';
 import { PRESET } from './presets.js';
 import { KINDS, FONTS, DEFAULT_STYLE, DEFAULT_FILL, isColour, translate, scaleShape, dashOf, lineKind, LINES } from './shapes.js';
 import { combine, HOW } from './booleans.js';
-import { offsetClosed, offsetOpen, trimAt, filletAt, takeApart,  nearestOn, joinEnds } from './edit.js';
+import { offsetClosed, offsetOpen, trimAt, filletAt, takeApart, nearestOn, joinEnds, MEETS } from './edit.js';
 import { edgesOf, ringsOf, anchorsOf } from './curves.js';
 import { turnShape, turnGuide, turnMap, mirrorMap, quartersOf } from './turn.js';
 import { lightCopy, reshare } from './sharing.js';
@@ -160,6 +160,9 @@ const reRef = (c, map, id) => ({ ...JSON.parse(JSON.stringify(c)), id, refs: c.r
 const leftWords = (n) => (n ? `; ${n} ${n === 1 ? 'dimension or constraint that also holds' : 'dimensions or constraints that also hold'} other layers ${n === 1 ? 'was' : 'were'} not copied` : '');
 /** A line to draw a shape that had only a fill, once it is no longer a closed shape. */
 const lineOf = (n) => n.stroke || (n.fill ? { color: n.fill.color, width: 0.5, opacity: n.fill.opacity, cap: 'round', join: 'round' } : null);
+/** An open path has no inside: what fill it was given goes, and a line in its colour is drawn where there was none. */
+const unfilled = (n) => { if (n.anchors && !n.closed && n.fill) { n.stroke = lineOf(n); n.fill = null; } return n; };
+const openPath = (n) => n.type === 'path' && !n.closed;
 /** Why a dimension on a round outline of a path takes no size. */
 const roundWords = (p, refs) => { const n = find(p, nodeOfRef(refs.find(isRound))).node; return n.rings ? `This hole is part of ${n.name}, so its size only shows here. Take the shape apart to change it.` : `${n.name} is an outline, not a circle, so its size only shows here.`; };
 /** Points changed by a step: a new number of points renumbers them, so constraints follow the places, not the numbers. */
@@ -186,7 +189,7 @@ const backwards = (nodes, r, was, a, b) => { const n = nodes.find((q) => q.id ==
 function partOf(v, keys, what) { const o = {}; if (v && typeof v === 'object') for (const k of keys) if (v[k] !== undefined) o[k] = k === 'color' ? String(v[k]).toLowerCase() : v[k]; if (!Object.keys(o).length) throw new Error(`Say what to change in the ${what}.`); return o; }
 /** Whether a style step changes this of a layer. */
 function takes(n, k, op) {
-  if (!(k in op)) return false; if (k === 'fill') return op.part ? !!n.fill : !(n.type === 'text' && op.fill === null); if (k === 'stroke') return n.type !== 'frame' && n.type !== 'text' && (!op.part || !!n.stroke); return k === 'radius' && n.type === 'rect';
+  if (!(k in op)) return false; if (k === 'fill') return op.part ? !!n.fill : !(n.type === 'text' && op.fill === null) && !(op.fill && openPath(n)); if (k === 'stroke') return n.type !== 'frame' && n.type !== 'text' && (!op.part || !!n.stroke); return k === 'radius' && n.type === 'rect';
 }
 
 export const OPS = defineOps({
@@ -510,14 +513,14 @@ export const OPS = defineOps({
       if (!Array.isArray(op.nodes) || !op.nodes.length) throw new Error('There is nothing to paste.');
       const nodes = cleanLayers(JSON.parse(JSON.stringify(op.nodes))), map = {}, call = namer(pageOf(doc, op.page)); for (const { node } of walk(nodes)) { map[node.id] = newNodeId(ctx, node.type); node.id = map[node.id]; node.name = copyName(call, node); delete node.locked; }
       const cons = cleanConstraints(op.constraints || []).filter((c) => c.refs.every((r) => map[nodeOfRef(r)])).map((c) => reRef(c, map, ctx.newId('k')));
-      for (const c of cons) if (c.expr) { let v = NaN; try { v = exprValue(doc, c.type, c.expr, c.value); } catch (_) { /* its parameter is not in this drawing */ } if (!(Math.abs(v - c.value) < 1e-6)) delete c.expr; } // the size comes along, as a plain number
-      return { op: 'paste_nodes', page: op.page, parent: op.parent, dx, dy, nodes, constraints: cons };
+      const plain = []; for (const c of cons) if (c.expr) { let v = NaN; try { v = exprValue(doc, c.type, c.expr, c.value); } catch (_) { /* its parameter is not in this drawing */ } if (!(Math.abs(v - c.value) < 1e-6)) { if (!plain.includes(c.expr)) plain.push(c.expr); delete c.expr; } } // the size comes along, as a plain number
+      return { op: 'paste_nodes', page: op.page, parent: op.parent, dx, dy, nodes, constraints: cons, ...(plain.length ? { plain } : {}) };
     },
     apply(doc, op) {
       const p = pageOf(doc, op.page), nodes = JSON.parse(JSON.stringify(op.nodes)); for (const { node } of walk(nodes)) shiftNode(node, op.dx, op.dy);
       (op.parent ? find(p, op.parent).node.children : p.nodes).push(...nodes); if (op.constraints.length) p.constraints = [...(p.constraints || []), ...JSON.parse(JSON.stringify(op.constraints))];
     },
-    say: (op) => `${op.nodes.length > 2 ? `${op.nodes.length} layers` : op.nodes.map((n) => n.name).join(' and ')} pasted`,
+    say: (op) => `${op.nodes.length > 2 ? `${op.nodes.length} layers` : op.nodes.map((n) => n.name).join(' and ')} pasted${op.plain ? `; ${op.plain.length === 1 ? `${op.plain[0]} is a plain size` : `${op.plain.length === 2 ? op.plain.join(' and ') : `${op.plain.length} formulas`} are plain sizes`} here` : ''}`,
   },
   turn_nodes: {
     clean(op, doc) {
@@ -546,7 +549,7 @@ export const OPS = defineOps({
       }
       if (op.kind === 'rect' && op.radius !== undefined) { o.radius = finite(op.radius, 'A corner radius'); if (o.radius < 0) throw new Error('A corner radius cannot be negative.'); }
       if (op.kind === 'text') { o.text = textOk(op.text); o.size = sizeOk(op.size ?? 12 * 25.4 / 72); o.font = fontOk(op.font ?? 'sans'); o.weight = op.weight === 700 ? 700 : 400; o.align = alignOk(op.align ?? 'left'); }
-      o.fill = op.fill === undefined ? null : fillOk(op.fill); o.stroke = op.stroke === undefined ? null : strokeOk(op.stroke);
+      o.fill = op.fill === undefined ? null : fillOk(op.fill); o.stroke = op.stroke === undefined ? null : strokeOk(op.stroke); unfilled(o);
       if (!o.fill && !o.stroke && op.kind !== 'text') throw new Error('A shape needs a fill, a stroke or both, or it cannot be seen.');
       if (op.kind === 'text' && !o.fill) throw new Error('Text needs a colour.');
       const base = op.kind === 'path' ? (o.anchors.length === 2 && !o.anchors.some((a) => a.ox !== undefined || a.ix !== undefined) ? 'Line' : 'Path') : KIND_NAME[op.kind];
@@ -569,7 +572,7 @@ export const OPS = defineOps({
       if (op.radius !== undefined) { o.radius = finite(op.radius, 'A corner radius'); if (o.radius < 0) throw new Error('A corner radius cannot be negative.'); }
       if (!['fill', 'stroke', 'radius'].some((k) => k in o)) throw new Error('Nothing to change in the style.');
       if (one) { if (one.type === 'text' && o.fill === null) throw new Error('Text needs a colour.'); if (one.type === 'frame' && o.stroke !== undefined) throw new Error('A frame takes a fill, not a stroke.'); }
-      if (!list.some((n) => Object.keys(o).some((k) => takes(n, k, o)))) throw new Error('None of these layers has that to change.');
+      if (!list.some((n) => Object.keys(o).some((k) => takes(n, k, o)))) throw new Error(o.fill && !op.part && list.every(openPath) ? `${list.length === 1 ? `${list[0].name} is open. Close it` : 'These paths are open. Close them'} first, then add a fill.` : 'None of these layers has that to change.');
       return o;
     },
     apply(doc, op) {
@@ -584,14 +587,15 @@ export const OPS = defineOps({
       if ('fill' in op) p.push(f ? ['fill', f.color, f.opacity < 1 || (op.part && f.opacity !== undefined) ? `at ${Math.round(f.opacity * 100)}%` : ''].filter(Boolean).join(' ') : 'no fill');
       if ('stroke' in op) p.push(st ? `stroke ${[st.color, st.width !== undefined ? u(st.width) : '', st.line ? `${st.line} line` : ''].filter(Boolean).join(', ') || 'changed'}` : 'no stroke');
       if ('radius' in op) p.push(`corners ${u(op.radius)}`);
-      return `${namesOf(pageOf(doc, op.page), op.ids)}: ${p.join(', ')}`;
+      const open = f && !op.part ? styled(pageOf(doc, op.page), op.ids).filter(openPath).length : 0;
+      return `${namesOf(pageOf(doc, op.page), op.ids)}: ${p.join(', ')}${open ? `; ${open === 1 ? '1 open path takes' : `${open} open paths take`} no fill` : ''}`;
     },
     targets: (op, doc) => lockedIn(pageOf(doc, op.page), op.ids),
   },
   set_path: {
     clean(op, doc) { const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'path') throw new Error('Only a path has points to change.'); return { op: 'set_path', page: op.page, id: op.id, anchors: anchorsOk(op.anchors), closed: !!op.closed }; }, // rings stay as they are
-    apply(doc, op) { const p = pageOf(doc, op.page), n = find(p, op.id).node; newPoints(p, n, () => { n.anchors = op.anchors; n.closed = op.closed; }); },
-    say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])}: points changed`,
+    apply(doc, op) { const p = pageOf(doc, op.page), n = find(p, op.id).node; newPoints(p, n, () => { n.anchors = op.anchors; n.closed = op.closed; unfilled(n); }); },
+    say: (op, doc) => { const n = find(pageOf(doc, op.page), op.id).node; return `${n.name}: points changed${n.closed && n.fill && !op.closed ? '; it is open now, so its fill is gone' : ''}`; },
     targets: (op) => [op.id],
   },
   set_text: {
@@ -678,17 +682,21 @@ export const OPS = defineOps({
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} offset ${formatLength(Math.abs(op.by), doc.units, { withUnit: true })} ${op.by > 0 ? 'out' : 'in'} as ${op.name}${op.more ? ` and ${op.more.length} more, as it comes apart there` : ''}`,
   },
   trim: {
-    clean(op, doc, ctx) {
+    clean(op, doc, ctx) { // `unseen`: layers that are out of sight for now, which cut nothing
       const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'path') throw new Error('Trim works on lines and paths.');
-      const at = [finite(op.at?.[0], 'A point'), finite(op.at?.[1], 'A point')], cutters = [], own = boxOf(f.node);
+      const at = [finite(op.at?.[0], 'A point'), finite(op.at?.[1], 'A point')], cutters = [], ends = [], own = boxOf(f.node), unseen = new Set(op.unseen || []), size = Math.hypot(own.x1 - own.x0, own.y1 - own.y0);
       for (const { node, hidden } of indexOf(p).values()) {
-        if (node.id === op.id || hidden || !['rect', 'ellipse', 'path'].includes(node.type) || !overlaps(boxOf(node), own)) continue;
+        if (openPath(node) && node.id !== op.id && !hidden && !unseen.has(node.id)) ends.push(...[node.anchors[0], node.anchors.at(-1)].map((a) => ({ name: node.name, p: [a.x, a.y] })));
+        if (node.id === op.id || hidden || unseen.has(node.id) || !['rect', 'ellipse', 'path'].includes(node.type) || !overlaps(boxOf(node), { x0: own.x0 - MEETS, y0: own.y0 - MEETS, x1: own.x1 + MEETS, y1: own.y1 + MEETS })) continue;
         if (node.type === 'path' && !node.closed) cutters.push(edgesOf(node.anchors, false)); else cutters.push(...ringsOf(node));
       }
       // the outline that was tapped is the one that is cut: the outside of a shape, or the edge of one of its holes
       const n = f.node, outlines = [n.anchors, ...(n.rings || [])], far = outlines.map((a, i) => nearestOn(edgesOf(a, i > 0 || n.closed), at).d), which = far.indexOf(Math.min(...far));
       const pieces = trimAt(outlines[which], which > 0 || n.closed, cutters, at);
-      if (pieces === null) throw new Error('Nothing crosses this path there, so there is nothing to cut it back to.');
+      if (pieces === null) { // a line that stops a little short looks as if it crossed
+        const line = edgesOf(outlines[which], which > 0 || n.closed), by = ends.map((e) => ({ ...e, d: nearestOn(line, e.p).d })).filter((e) => e.d > MEETS && e.d < size / 20).sort((a, b) => a.d - b.d)[0];
+        throw new Error(by ? `Nothing crosses this path there. ${by.name} stops ${formatLength(by.d, doc.units, { withUnit: true })} short of it.` : 'Nothing crosses this path there, so there is nothing to cut it back to.');
+      }
       return { op: 'trim', page: op.page, id: op.id, at, which, pieces, ids: pieces.slice(which ? 0 : 1).map(() => ctx.newId('s')), ...(which === 0 && n.rings ? { rest: ctx.newId('s') } : {}) };
     },
     apply(doc, op) {
@@ -783,7 +791,7 @@ function settle(r) {
     for (const c of pg.constraints) if (sized.has(c.id) && c.driving !== false && c.type === 'distance' && c.refs.every((x) => kindOfRef(geo, x))) { const [a, b] = c.refs.map((x) => boxOf(geo.owner[x])), r = c.refs[inside(a, b) && !inside(b, a) ? 1 : 0], q = geo.lines[r] ? geo.lines[r][0] : r, id = nodeOfRef(q); if (!hold.has(id) && !pin.has(id)) pin.set(id, q); }
     for (const c of pg.constraints) if (added.has(c.id)) for (const x of c.refs) { const n = geo.owner[x]; if (geo.lines[x] && n.type === 'path' && n.anchors.length > 2 && !hold.has(n.id) && !pin.has(n.id)) pin.set(n.id, geo.lines[x][0]); } // a side of an outline is set straight about its own first point, and the rest stays
     for (const c of pg.constraints) if (sized.has(c.id) && c.driving !== false && c.type === 'angle' && c.refs.every((x) => kindOfRef(geo, x))) { const [a, b] = c.refs.map((x) => geo.lines[x]), ends = a.flatMap((i) => b.map((j) => [i, j])).find(([i, j]) => Math.hypot(geo.points[i][0] - geo.points[j][0], geo.points[i][1] - geo.points[j][1]) < 1e-6); for (const q of ends || []) if (!hold.has(nodeOfRef(q)) && !pin.has(nodeOfRef(q))) pin.set(nodeOfRef(q), q); } // sides that meet turn about the corner they share
-    const s = solvePage(pg, { hold, pin: new Set(pin.values()), values, fmt: fmtOf(doc) }); dropped.push(...s.stale); said.push(...s.said);
+    const s = solvePage(pg, { hold, pin: new Set(pin.values()), values, fmt: fmtOf(doc) }); const turned = s.stale.filter((c) => c.turned); dropped.push(...s.stale.filter((c) => !c.turned)); said.push(...turnedWords(pg, turned, fmtOf(doc)), ...s.said);
     if (!s.ok) throw new OpError(`${s.words}${holds.get(pg.id) ? ' Change or delete the constraint first.' : ''}`, { index: r.steps.length - 1 });
     const over = asked.size ? pg.constraints.filter((c) => asked.has(c.id)).map((c) => c.id) : []; if (over.length) for (const id of settledBy(pg, over, values)) { const c = pg.constraints.find((k) => k.id === id); c.driving = false; said.push(`${cap(constraintWords(pg, c, fmtOf(doc)))} follows from the others, so it is reference only`); }
     const now = pageGeometry(pg, refsOf(pg)); for (const c of pg.constraints) if (c.driving === false && DIM_TYPES.includes(c.type) && c.refs.every((x) => kindOfRef(now, x))) c.value = measure(now, c); // what only shows a size shows the one there is now
@@ -826,7 +834,7 @@ export function cleanLayers(list, seen = new Set(), depth = 0) {
     }
     if (node.radius !== undefined && !(node.type === 'rect' && node.radius > 0 && Number.isFinite(node.radius))) delete node.radius;
     try {
-      if (KINDS.includes(node.type)) { node.fill = node.fill == null ? null : fillOk(node.fill); node.stroke = node.stroke == null ? null : strokeOk(node.stroke); }
+      if (KINDS.includes(node.type)) { node.fill = node.fill == null ? null : fillOk(node.fill); node.stroke = node.stroke == null ? null : strokeOk(node.stroke); unfilled(node); }
       else if (node.type === 'frame') { if (node.fill == null) delete node.fill; else node.fill = fillOk(node.fill); delete node.stroke; }
       if (node.grids !== undefined) { if (node.type !== 'frame' || !Array.isArray(node.grids) || !node.grids.length) delete node.grids; else node.grids = gridsOk(node.grids); }
     } catch (e) { bad(`${called}: ${e.message}`); }

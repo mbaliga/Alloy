@@ -72,11 +72,12 @@ export function nearestOn(edges, pt) {
 /**
  * Trim a path at `pt`: the piece between the nearest crossings on either side of the tap is cut away, the way TRIM works in a drafting tool.
  * `cutters` are what crosses it: runs of edges, or lines of points [[x, y], ...]. Returns the pieces left as lists of path points, which keep the
- * path's arcs and curves, [] when nothing is left, or null when nothing crosses the path there.
+ * path's arcs and curves, [] when nothing is left, or null when nothing crosses the path there. A cutter that ends on the path, or within MEETS of it, cuts there too.
  */
 export function trimAt(anchors, closed, cutters, pt) {
   const edges = edgesOf(anchors, closed), n = edges.length; if (!n) return null; const cuts = [], boxes = edges.map(boxOfEdge), spot = (u) => { const i = Math.min(n - 1, Math.floor(u)); return at(edges[i], u - i); };
   for (const c of cutters) for (const f of edgesFrom(c)) { const b = boxOfEdge(f); edges.forEach((e, i) => { if (near(boxes[i], b)) for (const [t] of crossings(e, f, 0.002)) cuts.push(i + t); }); }
+  for (const c of cutters) { const run = edgesFrom(c); for (const p of run.length ? [run[0].p, run.at(-1).q] : []) { const { d, u } = nearestOn(edges, p); if (d <= MEETS && !cuts.some((v) => dist(spot(v), p) < 2 * MEETS)) cuts.push(u); } }
   const s0 = nearestOn(edges, pt).u, at0 = spot(0), at1 = spot(n), all = cuts.sort((a, b) => a - b).filter((u, i, a) => !i || dist(spot(u), spot(a[i - 1])) > 1e-5 || u - a[i - 1] > 0.5);
   const piece = (from, to) => { const out = []; for (let i = Math.floor(from); i < to; i++) { const a = Math.max(0, from - i), b = Math.min(1, to - i); if (b - a > 1e-9) out.push(part(edges[i % n], a, b)); } return anchorsOf(out.filter((e) => dist(e.p, e.q) > 1e-9 || e.k === 'c'), false); };
   if (closed) {
