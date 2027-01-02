@@ -72,6 +72,7 @@ public final class MainActivity extends Activity {
     private static final int HISTORY_MUTATION = 2;
     private static final String NOTIFICATION_PERMISSION_PROMPTED = "notification_permission_prompted";
     private static final String IMMERSIVE_INTRO_SHOWN = "immersive_intro_shown";
+    private static final String STEPS_TAKEN = "steps_taken";
     // Keep a versioned marker so an install that already dismissed the early
     // prototype intro still receives the first polished supplied-model Hero
     // view once after this visual-review milestone.
@@ -376,8 +377,8 @@ public final class MainActivity extends Activity {
         boolean restoring = restoreSavedPlate();
         if (!incoming.isEmpty()) openIncoming(incoming);
         else if (!restoring) {
-            // Someone who left an empty plate open finds it empty; the first model is for an app that holds none yet.
-            if (anyPlateHoldsAModel()) sayPlateIsEmpty();
+            // Someone who left an empty plate open finds it empty; the first model is for an app that was never used.
+            if (!plateStore.plates().isEmpty()) sayPlateIsEmpty();
             else openFirstModel();
         }
         if (incoming.isEmpty()) scheduleFirstRunOnboarding();
@@ -439,6 +440,7 @@ public final class MainActivity extends Activity {
 
     /** Starts bringing back the plate that was open; false when there is none. */
     private boolean restoreSavedPlate() {
+        stepsTaken = getPreferences(MODE_PRIVATE).getInt(STEPS_TAKEN, 0);
         PlateStore.Plate activePlate = plateStore.activePlate();
         if (!activePlate.uris.isEmpty()) {
             // Until the model is loaded the screen knows less than the saved plate, so it must not save over it.
@@ -453,11 +455,6 @@ public final class MainActivity extends Activity {
                 projectStore.savedSelectedPart(), projectStore.savedPartTransforms(PlateStore.MAX_PART_TRANSFORMS), projectStore.savedPiecesApart(), projectStore.savedGeometryRepair(), 0f));
         loadUris(saved.uris, saved.names, true);
         return true;
-    }
-
-    private boolean anyPlateHoldsAModel() {
-        for (PlateStore.Plate plate : plateStore.plates()) if (!plate.uris.isEmpty()) return true;
-        return false;
     }
 
     private void openIncoming(ArrayList<Uri> sources) {
@@ -3048,9 +3045,8 @@ public final class MainActivity extends Activity {
             ProfileCatalog.Profile next = forPrinter(printer, profile);
             changeProfile(profile, config, next, anotherMaterial(profile, next), change -> {
                 applyBundledProfile(change);
-                if (model != null && (model.maxX - model.minX > config.bedX || model.maxY - model.minY > config.bedY || model.maxZ - model.minZ > config.bedZ))
-                    say.stays("The model is " + FieldValues.sizes(model.maxX - model.minX, model.maxY - model.minY, model.maxZ - model.minZ) + " mm. That is more than the "
-                            + profilePrinterLabel() + " has room for, " + profileBuildVolumeLabel() + ".");
+                String tooLarge = model == null ? null : PlateRoom.of(model, config, profilePrinterLabel(), ProfileCatalog.loadInitial(getAssets())).words;
+                if (tooLarge != null) say.stays(tooLarge);
                 done.run();
                 offerPrinterToOtherPlates(printer);
             });
@@ -4104,7 +4100,8 @@ public final class MainActivity extends Activity {
     private static final class Generated {
         final MeshModel model;
         final Uri uri;
-        Generated(MeshModel model, Uri uri) { this.model = model; this.uri = uri; }
+        final String name;
+        Generated(MeshModel model, Uri uri, String name) { this.model = model; this.uri = uri; this.name = name; }
     }
 
     /** @param step what the history calls it */
@@ -4136,7 +4133,7 @@ public final class MainActivity extends Activity {
                 if (input == null) throw new IOException("the finished model could not be read back");
                 MeshModel parsed = MeshModel.read(ModelStore.parserName(name, materialized.extension), input);
                 parsed.geometryReport();
-                return new Generated(parsed, materialized.uri);
+                return new Generated(parsed, materialized.uri, name);
             }
         };
     }
@@ -4198,7 +4195,7 @@ public final class MainActivity extends Activity {
             try (InputStream input = new java.io.FileInputStream(resultFile.file)) {
                 MeshModel result = MeshModel.read(ModelStore.parserName("Boolean result", resultFile.extension), input);
                 result.geometryReport();
-                return new Generated(result, resultFile.uri);
+                return new Generated(result, resultFile.uri, resultName);
             }
         }, made -> {
             requireActiveBuildVolume(made.model);
@@ -4703,6 +4700,8 @@ public final class MainActivity extends Activity {
             } else if (historyMode == HISTORY_RESTORE) {
                 modelHistoryStore.ensureCurrent(activePlateIndex, currentPlateSnapshot(), "Recovered plate");
             }
+            if (historyMode == HISTORY_RESTORE) otherPlatesFollow();
+            else stepsTaken(0);
             pruneModelCache();
         }
         headerView.show(name);
@@ -4743,10 +4742,13 @@ public final class MainActivity extends Activity {
             return;
         }
         final MeshModel placed = model;
+        final Slicer.Config recipe = config.copy();
+        final String printer = profilePrinterLabel();
         final float bedX = config.bedX, bedY = config.bedY, margin = PreparationValidator.arrangeMargin(config);
         final NoPrintArea noPrint = Slicer.noPrintArea(config);
-        modelWork("looking for room", "The parts could not be arranged", () -> PartPlacement.plates(placed, bedX, bedY, margin, noPrint), plates -> {
-            if (plates.size() > 1) { offerNewPlates(plates); return; }
+        modelWork("looking for room", "The parts could not be arranged", () -> PlateRoom.of(placed, recipe, printer, ProfileCatalog.loadInitial(getAssets())), room -> {
+            if (room.plates != null && room.plates.size() > 1) { offerNewPlates(room.plates); return; }
+            if (room.plates == null && room.words != null) { sayTooLarge(room); return; }
             final MeshModel source = sourceModel;
             final String name = model.displayName;
             final float[] plate = plateTransform();
@@ -4758,12 +4760,71 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void sayTooLarge(PlateRoom room) {
+        AlertDialog.Builder stop = new Sheet(this, look).setTitle(room.rest == null ? "This does not fit" : "Not every part fits").setMessage(room.words).setNegativeButton("Done", null);
+        offerWays(stop, room.way, room);
+        follow(stop.show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
+    }
+
+    /** Puts the best way on where it is the next thing to do, and another one beside it. */
+    private void offerWays(AlertDialog.Builder question, PlateRoom.Way way, PlateRoom room) {
+        if (way != PlateRoom.Way.NONE) question.setPositiveButton(wayWords(way, room), (dialog, which) -> takeWay(way, room));
+        if (room != null && way == room.way && room.other != PlateRoom.Way.NONE) question.setNeutralButton(wayWords(room.other, room), (dialog, which) -> takeWay(room.other, room));
+    }
+
+    private static String wayWords(PlateRoom.Way way, PlateRoom room) {
+        switch (way) {
+            case ARRANGE: return "Arrange parts";
+            case SPREAD: return SPREAD;
+            case TURN: return "Turn it by " + FieldValues.text(room.turn, 0) + "°";
+            case PRINTER: return "Choose another printer";
+            case LEAVE_OUT: return room.left.size() == 1 ? "Leave it out" : "Leave them out";
+            case MEASURE: return BY_A_MEASURE;
+            default: return null;
+        }
+    }
+
+    private void takeWay(PlateRoom.Way way, PlateRoom room) {
+        switch (way) {
+            case ARRANGE: autoArrangeParts(); break;
+            case SPREAD: spreadParts(null); break;
+            case TURN: turnToFit(room); break;
+            case PRINTER: showBundledProfilePicker(); break;
+            case LEAVE_OUT: spreadParts(room); break;
+            case MEASURE: showScaleToKnownDimension(null); break;
+            default: break;
+        }
+    }
+
+    /** Turns the model, or the one part that is too long for the plate, towards the corners. */
+    private void turnToFit(PlateRoom room) {
+        if (editsWait() || model == null) return;
+        final String step = "Turned by " + FieldValues.text(room.turn, 0) + "°";
+        if (room.turned < 0) {
+            transformModel(modelScale, MeshModel.withinOneTurn(modelRotationDegrees + room.turn), modelTiltXDegrees, modelTiltYDegrees, step, "turned");
+            return;
+        }
+        final MeshModel source = sourceModel;
+        final String name = model.displayName;
+        final float[] plate = plateTransform();
+        final int[] bodies = PartBodies.of(source);
+        final ArrayList<MeshModel.PartTransform> parts = new ArrayList<>(partTransforms);
+        for (int part = 0; part < Math.min(bodies.length, PlateStore.MAX_PART_TRANSFORMS); part++) {
+            while (parts.size() <= part) parts.add(MeshModel.PartTransform.identity());
+            MeshModel.PartTransform t = parts.get(part);
+            if (bodies[part] == bodies[room.turned]) parts.set(part, new MeshModel.PartTransform(t.scale, MeshModel.withinOneTurn(t.rotationDegrees + room.turn),
+                    t.tiltXDegrees, t.tiltYDegrees, t.offsetX, t.offsetY));
+        }
+        reshape("turning it", step + "  ·  " + model.parts[room.turned].name, "The part could not be turned", model.parts[room.turned].name + " turned",
+                () -> Shape.of(source, name, plate, parts), null);
+    }
+
     private void offerNewPlates(List<List<Integer>> plates) {
         final int missing = plates.size() - 1 - (PlateStore.MAX_PLATES - plateStore.plates().size());
         AlertDialog.Builder offer = new Sheet(this, look).setTitle("There is no room for all of them")
-                .setMessage(PreparationValidator.spreadWords(plates) + (missing > 0 ? " " + tooFewPlates() : " They get this recipe, and are arranged there."))
+                .setMessage(PlateRoom.spreadWords(plates) + (missing > 0 ? " " + tooFewPlates() : " They get this recipe, and are arranged there."))
                 .setNegativeButton(missing > 0 ? "OK" : "Cancel", null);
-        if (missing <= 0) offer.setPositiveButton(SPREAD, (dialog, which) -> spreadParts());
+        if (missing <= 0) offer.setPositiveButton(SPREAD, (dialog, which) -> spreadParts(null));
         follow(offer.show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
     }
 
@@ -4772,46 +4833,61 @@ public final class MainActivity extends Activity {
         return "A project holds up to " + PlateStore.MAX_PLATES + " plates, and this one has " + now + ". Delete a plate, or remove some parts.";
     }
 
-    /** Keeps as many parts as this plate holds and puts the others on new ones, each plate arranged and with the recipe of this one. */
-    private void spreadParts() {
+    /**
+     * Keeps as many parts as this plate holds and puts the others on new ones, each plate arranged and with the recipe of this one.
+     * @param without what is known of the parts that are left out, or null for none
+     */
+    private void spreadParts(PlateRoom without) {
         if (editsWait() || model == null) return;
         final MeshModel placed = model;
+        final Slicer.Config recipe = config.copy();
         final float bedX = config.bedX, bedY = config.bedY, margin = PreparationValidator.arrangeMargin(config);
         final NoPrintArea noPrint = Slicer.noPrintArea(config);
         final int free = PlateStore.MAX_PLATES - plateStore.plates().size();
-        final String failure = "The parts stay as they are", step = "Spread over plates", none = tooFewPlates();
+        final String failure = "The parts stay as they are", left = without == null ? null : MeshModel.leftOutText(without.left);
+        final String step = left == null ? "Spread over plates" : "Left out  ·  " + left, none = tooFewPlates();
         if (!modeling) prepareModelMutation(step);
-        modelWork("putting the rest on new plates", failure, () -> {
-            List<List<Integer>> plates = PartPlacement.plates(placed, bedX, bedY, margin, noPrint);
+        modelWork(left == null ? "putting the rest on new plates" : "leaving it out", failure, () -> {
+            MeshModel chosen = without == null ? placed : PlateParts.only(placed.displayName, placed, without.rest);
+            List<List<Integer>> plates = PlateRoom.plates(chosen, recipe);
             if (plates.size() - 1 > free) throw new IOException(none);
             ArrayList<Generated> made = new ArrayList<>();
             for (List<Integer> numbers : plates) {
-                String name = numbers.size() == 1 ? placed.parts[numbers.get(0)].name : numbers.size() + " parts";
-                made.add(kept(name, () -> PartPlacement.laidOut(PlateParts.only(name, placed, numbers), bedX, bedY, margin, noPrint)).call());
+                String name = PlateParts.called(chosen, numbers);
+                made.add(kept(name, () -> PartPlacement.laidOut(PlateParts.only(name, chosen, numbers), bedX, bedY, margin, noPrint)).call());
             }
             return made;
         }, made -> {
             final int here = activePlateIndex;
             ArrayList<Integer> others = new ArrayList<>();
+            ArrayList<PlateStore.Plate> created = new ArrayList<>();
             for (Generated rest : made.subList(1, made.size())) {
                 ArrayList<Uri> uris = new ArrayList<>(); uris.add(rest.uri);
-                String name = rest.model.displayName;
-                ArrayList<String> names = new ArrayList<>(); names.add(name);
+                ArrayList<String> names = new ArrayList<>(); names.add(rest.name);
                 int index = plateStore.createNext().index;
-                plateStore.save(new PlateStore.Plate(index, "Plate " + (index + 1) + "  ·  " + name, uris, names, 1f, 0f, 0f, 0f, -1, new ArrayList<>(), false, packingWidth));
-                plateStore.saveRecipe(index, recipeInUse());
-                modelHistoryStore.resetDocument(index, plateStore.plateAt(index), step);
+                created.add(putPlate(new PlateStore.Plate(index, "Plate " + (index + 1) + "  ·  " + rest.name, uris, names, 1f, 0f, 0f, 0f, -1, new ArrayList<>(), false, packingWidth), step));
                 others.add(index + 1);
             }
             plateStore.setActiveIndex(here);
             // This plate comes last: what is opened on it clears away files that no plate has.
             Generated first = made.get(0);
             ArrayList<Uri> uris = new ArrayList<>(); uris.add(first.uri);
-            ArrayList<String> names = new ArrayList<>(); names.add(first.model.displayName);
-            applyLoadedModel(first.model, first.model, first.model.displayName, uris, names, 1f, 0f, 0f, 0f, false, false, HISTORY_MUTATION);
+            ArrayList<String> names = new ArrayList<>(); names.add(first.name);
+            applyLoadedModel(first.model, first.model, first.name, uris, names, 1f, 0f, 0f, 0f, false, false, HISTORY_MUTATION);
             finishModelMutation(step);
-            say.briefly("The rest is on " + BatchReview.plates(others).toLowerCase(Locale.US));
+            modelHistoryStore.setMade(here, modelHistoryStore.current(here), created);
+            say.briefly((left == null ? "" : left + (without.left.size() == 1 ? " is" : " are") + " left out. ")
+                    + (others.isEmpty() ? "" : "The rest is on " + BatchReview.plates(others).toLowerCase(Locale.US)));
         });
+    }
+
+    /** A plate that a step makes, with the recipe of the open one and a history that begins there. */
+    private PlateStore.Plate putPlate(PlateStore.Plate plate, String step) {
+        plateStore.save(plate);
+        plateStore.saveRecipe(plate.index, recipeInUse());
+        PlateStore.Plate saved = plateStore.plateAt(plate.index);
+        modelHistoryStore.resetDocument(plate.index, saved, step);
+        return saved;
     }
 
     private void showPrepare() {
@@ -4947,23 +5023,17 @@ public final class MainActivity extends Activity {
     private void reviewBeforeSlicing(PreparationValidator.Report preflight) {
         final int plate = activePlateIndex, asked = changes;
         // The phone may ask about notifications in between, and what was reviewed is this plate as it is now.
-        reviewBefore(preflight, () -> requestNotificationPermissionIfNeeded(() -> { if (plate == activePlateIndex && asked == changes) beginSlice(); else startSlice(); }),
-                preflight.better == PreparationValidator.Better.ARRANGE ? "Arrange parts" : preflight.better == PreparationValidator.Better.SPREAD ? SPREAD
-                        : preflight.better == PreparationValidator.Better.MEASURE ? BY_A_MEASURE
-                        : preflight.better == PreparationValidator.Better.PRINTER ? "Choose another printer" : null,
-                preflight.better == PreparationValidator.Better.ARRANGE ? this::autoArrangeParts : preflight.better == PreparationValidator.Better.SPREAD ? this::spreadParts
-                        : preflight.better == PreparationValidator.Better.PRINTER ? this::showBundledProfilePicker : () -> showScaleToKnownDimension(null));
+        reviewBefore(preflight, () -> requestNotificationPermissionIfNeeded(() -> { if (plate == activePlateIndex && asked == changes) beginSlice(); else startSlice(); }));
     }
 
-    /** What is wrong stops a slice, a warning is asked about each time, and what is only good to know is said once.
-     *  @param better what may put it right, or null */
-    private void reviewBefore(PreparationValidator.Report preflight, Runnable slice, String better, Runnable change) {
+    /** What is wrong stops a slice, a warning is asked about each time, and what is only good to know is said once. */
+    private void reviewBefore(PreparationValidator.Report preflight, Runnable slice) {
         if (!preflight.isReady()) {
             AlertDialog.Builder stop = new Sheet(this, look)
                     .setTitle("This cannot be sliced yet")
                     .setMessage(preflight.message())
                     .setNegativeButton("Done", null);
-            if (better != null) stop.setPositiveButton(better, (dialog, which) -> change.run());
+            offerWays(stop, preflight.way, preflight.room);
             follow(stop.show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
             return;
         }
@@ -4978,7 +5048,7 @@ public final class MainActivity extends Activity {
                 .setMessage(preflight.message())
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(warned ? "Slice anyway" : "Slice", (dialog, which) -> slice.run());
-        if (better != null) first.setNeutralButton(better, (dialog, which) -> change.run());
+        if (preflight.way != PlateRoom.Way.NONE) first.setNeutralButton(wayWords(preflight.way, preflight.room), (dialog, which) -> takeWay(preflight.way, preflight.room));
         follow(first.show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
     }
 
@@ -5780,9 +5850,7 @@ public final class MainActivity extends Activity {
         int next = -1;
         for (PlateStore.Plate plate : plateStore.plates()) if (plate.index != gone && (next < 0 || plate.index < gone)) next = plate.index;
         if (next < 0) { clearPlate(); return; }
-        ModelHistoryStore.Timeline steps = null;
-        for (ModelHistoryStore.Timeline each : modelHistoryStore.exportTimelines()) if (each.plateIndex == gone) steps = each;
-        DeletedPlate deleted = new DeletedPlate(plateStore.plateAt(gone), steps, recipeInUse());
+        DeletedPlate deleted = new DeletedPlate(plateStore.plateAt(gone), stepsOf(gone), recipeInUse());
         boolean empty = !PreviousProject.isWork(deleted.plate, modelHistoryStore) && deleted.plate.uris.isEmpty();
         // Its files have to stay while the next plate opens.
         deletedPlates.add(deleted);
@@ -5790,10 +5858,7 @@ public final class MainActivity extends Activity {
         if (empty || activePlateIndex != next) deletedPlates.remove(deleted);
         if (activePlateIndex != next) return;
         leavingPlate = plateChange.underWay() ? deleted : null;
-        plateStore.remove(gone);
-        modelHistoryStore.clearDocument(gone);
-        openForms.changedElsewhere(gone, OpenForms.About.RECIPE, OpenForms.About.FILE);
-        if (profileImporting && profileImportPlate == gone) cancelProfileImport();
+        forgetPlate(gone);
         say.briefly("Plate " + (gone + 1) + " deleted");
     }
 
@@ -5869,7 +5934,7 @@ public final class MainActivity extends Activity {
                 mainHandler.post(() -> {
                     if (!jobId.equals(activeBatchSliceJobId) || isFinishing()) return;
                     stopBatchPreparation(standing());
-                    reviewBefore(review, () -> saveBatchRequest(plates, recipes), null, null);
+                    reviewBefore(review, () -> saveBatchRequest(plates, recipes));
                 });
             } catch (CancellationException cancelled) {
                 // Cancel has already put the screen back.
@@ -6130,6 +6195,7 @@ public final class MainActivity extends Activity {
 
     /** The plate before this one is the open one again, with its recipe. Where it was being deleted it stays, and so do its steps. */
     private void backTo(PlateStore.Plate kept) {
+        stepsTaken(0);
         activePlateIndex = kept.index;
         if (leavingPlate != null && leavingPlate.plate.index == kept.index) bringBackRest(leavingPlate, kept.index);
         leavingPlate = null;
@@ -6179,7 +6245,7 @@ public final class MainActivity extends Activity {
         for (DeletedPlate deleted : deletedPlates) {
             if (history == null) history = new ArrayList<>();
             history.add(deleted.plate);
-            if (deleted.steps != null) for (ModelHistoryStore.HistoryEntry step : deleted.steps.entries) history.add(step.plate);
+            if (deleted.steps != null) for (ModelHistoryStore.HistoryEntry step : deleted.steps.entries) { history.add(step.plate); history.addAll(step.made); }
         }
         ArrayList<Uri> recent = new ArrayList<>();
         if (importedModelStore != null) {
@@ -6243,6 +6309,7 @@ public final class MainActivity extends Activity {
 
     private void redoModel() {
         if (!canMutateModel()) return;
+        if (!roomForPlatesOf(modelHistoryStore.current(activePlateIndex) + 1)) return;
         PlateStore.Plate target;
         try { target = modelHistoryStore.redo(activePlateIndex); }
         catch (RuntimeException error) {
@@ -6259,13 +6326,104 @@ public final class MainActivity extends Activity {
 
     /** What Undo or Redo did, to be said once the model is back. */
     private String stepDone;
+    /** How far back or forth the history went, until the model of that step is there. An app that is closed before that goes on from here. */
+    private int stepsTaken;
     /** Whether the recipe was changed after the last step of the model. */
     private boolean recipeIsNewest;
+
+    private void stepsTaken(int steps) {
+        if (steps == stepsTaken) return;
+        stepsTaken = steps;
+        getPreferences(MODE_PRIVATE).edit().putInt(STEPS_TAKEN, steps).apply();
+    }
 
     private String stepName() {
         ArrayList<String> labels = modelHistoryStore.labels(activePlateIndex);
         int now = modelHistoryStore.current(activePlateIndex);
         return now < 0 || now >= labels.size() ? "the last step" : labels.get(now);
+    }
+
+    /** Whether the plates that the steps up to this one made can come back; says so where they cannot. */
+    private boolean roomForPlatesOf(int step) {
+        int missing = 0;
+        for (int each = modelHistoryStore.current(activePlateIndex) + 1; each <= step; each++)
+            for (PlateStore.Plate plate : modelHistoryStore.made(activePlateIndex, each)) if (!isThere(plate)) missing++;
+        if (missing <= PlateStore.MAX_PLATES - plateStore.plates().size()) return true;
+        say.stays("This step needs " + (missing == 1 ? "another plate" : missing + " more plates") + ". " + tooFewPlates());
+        return false;
+    }
+
+    /** Whether the plate that a step made is still in the project, whatever was done to it since. Another one may have its number by now. */
+    private boolean isThere(PlateStore.Plate made) {
+        PlateStore.Plate now = plateStore.plateAt(made.index);
+        if (made.index == activePlateIndex || now.uris.isEmpty()) return false;
+        for (PlateStore.Plate step : modelHistoryStore.steps(made.index)) if (step.uris.contains(made.uris.get(0))) return true;
+        return now.uris.contains(made.uris.get(0));
+    }
+
+    /** A step that made plates takes them along: Undo takes those away again that nobody has changed, and Redo brings them back. */
+    private void otherPlatesFollow() {
+        int now = modelHistoryStore.current(activePlateIndex), from = now - stepsTaken;
+        boolean back = stepsTaken < 0;
+        stepsTaken(0);
+        ArrayList<Integer> changed = new ArrayList<>();
+        for (int step = back ? from : from + 1; back ? step > now : step <= now; step += back ? -1 : 1) {
+            ArrayList<PlateStore.Plate> made = modelHistoryStore.made(activePlateIndex, step), next = new ArrayList<>();
+            for (PlateStore.Plate plate : made) {
+                if (!back) { next.add(isThere(plate) ? plate : bringBackMade(plate, modelHistoryStore.labels(activePlateIndex).get(step))); continue; }
+                if (!isThere(plate)) { next.add(plate); continue; }
+                if (!plate.standsLike(plateStore.plateAt(plate.index)) || !recipeOf(plate.index).same(recipeInUse())) { changed.add(plate.index); continue; }
+                next.add(plate);
+                forgetPlate(plate.index);
+            }
+            if (!made.isEmpty()) modelHistoryStore.setMade(activePlateIndex, step, next);
+        }
+        if (changed.isEmpty()) return;
+        stepDone = null;
+        sayStillThere(changed);
+    }
+
+    private void sayStillThere(List<Integer> changed) {
+        ArrayList<Integer> numbers = new ArrayList<>();
+        for (int plate : changed) numbers.add(plate + 1);
+        final boolean one = numbers.size() == 1;
+        final String which = BatchReview.plates(numbers);
+        follow(new Sheet(this, look).setTitle(which + (one ? " is" : " are") + " still there").danger(AlertDialog.BUTTON_POSITIVE)
+                .setMessage("You changed " + (one ? "it" : "them") + " since, so the step back left " + (one ? "it" : "them") + " alone. The parts that were put there are on this plate again.")
+                .setNegativeButton("Keep " + (one ? "it" : "them"), null)
+                .setPositiveButton("Delete " + which.toLowerCase(Locale.US), (dialog, pressed) -> deleteOthers(changed)).show(), OpenForms.About.MODEL);
+    }
+
+    private PlateStore.Plate bringBackMade(PlateStore.Plate plate, String step) {
+        java.util.HashSet<Integer> taken = new java.util.HashSet<>();
+        for (PlateStore.Plate each : plateStore.plates()) taken.add(each.index);
+        int place = plate.index;
+        for (int index = 0; taken.contains(place) && index < PlateStore.MAX_PLATES; index++) if (!taken.contains(index)) place = index;
+        return putPlate(plate.at(place), step);
+    }
+
+    /** They can come back from the menu of the plates, like any other. */
+    private void deleteOthers(List<Integer> plates) {
+        if (editsWait()) return;
+        for (int plate : plates) {
+            if (plate == activePlateIndex || plateStore.plateAt(plate).uris.isEmpty()) continue;
+            deletedPlates.add(new DeletedPlate(plateStore.plateAt(plate), stepsOf(plate), recipeOf(plate)));
+            forgetPlate(plate);
+        }
+        refreshActions();
+    }
+
+    private ModelHistoryStore.Timeline stepsOf(int plate) {
+        for (ModelHistoryStore.Timeline each : modelHistoryStore.exportTimelines()) if (each.plateIndex == plate) return each;
+        return null;
+    }
+
+    /** Takes a plate that is not open out of the project. */
+    private void forgetPlate(int plate) {
+        plateStore.remove(plate);
+        modelHistoryStore.clearDocument(plate);
+        openForms.changedElsewhere(plate, OpenForms.About.RECIPE, OpenForms.About.FILE);
+        if (profileImporting && profileImportPlate == plate) cancelProfileImport();
     }
 
     private void sayStep() {
@@ -6291,11 +6449,13 @@ public final class MainActivity extends Activity {
         PlateStore.Plate onScreen = plateStore.plateAt(activePlateIndex);
         discardResults(OpenForms.About.MODEL);
         plateStore.save(target);
+        stepsTaken(step);
         if (target.uris.isEmpty()) {
             clearLoadedModelForPlate();
             plateStore.save(target);
             modelHistoryStore.ensureCurrent(activePlateIndex, target, action + " state");
             status.setText(action + "  ·  the plate is empty");
+            otherPlatesFollow();
             pruneModelCache();
             sayStep();
             return;
@@ -6324,6 +6484,7 @@ public final class MainActivity extends Activity {
     private void goToStep(int step) {
         if (!canMutateModel()) return;
         int from = modelHistoryStore.current(activePlateIndex);
+        if (!roomForPlatesOf(step)) return;
         PlateStore.Plate target;
         try { target = modelHistoryStore.goTo(activePlateIndex, step); }
         catch (RuntimeException error) {

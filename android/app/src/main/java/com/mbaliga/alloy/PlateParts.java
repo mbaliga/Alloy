@@ -130,6 +130,18 @@ final class PlateParts {
         return only(name, model, others);
     }
 
+    /** What a plate with these parts is called: by the first three, so that the plates of a large kit can be told apart. */
+    static String called(MeshModel model, List<Integer> chosen) {
+        if (chosen.size() == 1) return model.parts[chosen.get(0)].name;
+        StringBuilder name = new StringBuilder();
+        int shown = chosen.size() == 4 ? 4 : Math.min(3, chosen.size());
+        for (int index = 0; index < shown; index++) {
+            String part = model.parts[chosen.get(index)].name;
+            name.append(index == 0 ? "" : index == chosen.size() - 1 ? " and " : ", ").append(FileNames.withoutEnding(part));
+        }
+        return chosen.size() == shown ? name.toString() : name + " and " + (chosen.size() - shown) + " more";
+    }
+
     /** The parts with these numbers, where they are. */
     static MeshModel only(String name, MeshModel model, List<Integer> chosen) throws IOException {
         int[] places = new int[model.vertices.length / 3];

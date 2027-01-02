@@ -290,7 +290,7 @@ public:
         GcodeSafetyReport r;
         r.errors = errors_;
         if (besideLine_ > 0)
-            r.notes.push_back("The head goes up to " + std::to_string(static_cast<long long>(std::ceil(beside_))) + " mm past the plate, first at line " +
+            r.notes.push_back("The head goes up to " + std::to_string(static_cast<long long>(std::ceil(beside_))) + " mm past the plate, furthest at line " +
                               std::to_string(besideLine_) + ". How far it may go on this printer is not known here, so that was not checked.");
         r.hasAbsolutePositioning = hasAbs_; r.hasExtrusionMode = hasExt_; r.hasStopTemperature = hasStopTemp_;
         r.hasStopBed = hasStopBed_; r.hasHoming = hasHoming_; r.hasMotion = hasMotion_; r.hasPrintableMotion = hasPrintable_;
@@ -500,8 +500,12 @@ private:
     bool allowed(double px, double py, double tol, bool free, const BuildVolume& c) {
         if (!outsideBed(px, py, tol, c)) return true;
         if (!free || !unknownBeside(c)) return free && c.reach() && c.reach()->holds(px, py);
-        beside_ = std::max({beside_, -px, px - double(c.bedX), -py, py - double(c.bedY)});
-        if (besideLine_ == 0) besideLine_ = lineNumber_;
+        const double past = std::max({-px, px - double(c.bedX), -py, py - double(c.bedY)});
+        if (past > kMostBesideMm + tol) return false;
+        if (past > beside_) {
+            beside_ = past;
+            besideLine_ = lineNumber_;
+        }
         return true;
     }
 
@@ -587,7 +591,7 @@ private:
             printsWhereItCannot_ = true;
             addError("G-code prints in the part of the plate that the printer keeps free at line " + ln);
         }
-        const bool low = z_ < -tol && !((unknownBeside(cfg) || (reach && reach->goesDownTo(z_))) && beside(startX, startY, x_, y_));
+        const bool low = z_ < -tol && !(((unknownBeside(cfg) && z_ >= -kMostBelowMm) || (reach && reach->goesDownTo(z_))) && beside(startX, startY, x_, y_));
         if (low || z_ > double(cfg.bedZ) + 5)
             addError("G-code moves outside the configured Z range at line " + ln);
     }
@@ -638,6 +642,8 @@ private:
     double lastPrintZ_ = std::nan(""), dragged_ = 0;
     /// A wipe at the end of the last line is normal; anything longer at that height is the park move.
     static constexpr double kMaxEndWipeMm = 12;
+    /// Where the head of a printer is not known to stop: no printer of this size goes further past its plate, or down beside it, than this.
+    static constexpr double kMostBesideMm = 60, kMostBelowMm = 5;
     /// The turn with which Bambu Studio and OrcaSlicer lift the nozzle is this wide at most, from its middle, and may pass the edge of the plate.
     static constexpr double kMaxLiftTurnMm = 3;
     bool hasAbs_ = false, hasExt_ = false, hasStopTemp_ = false, hasStopBed_ = false, hasHoming_ = false;

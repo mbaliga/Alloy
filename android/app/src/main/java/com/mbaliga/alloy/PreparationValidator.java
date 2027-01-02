@@ -1,6 +1,5 @@
 package com.mbaliga.alloy;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -34,9 +33,7 @@ public final class PreparationValidator {
     static Report validate(MeshModel mesh, Slicer.Config config, ProfileCatalog.Profile profile, List<ProfileCatalog.Profile> printers) {
         ArrayList<String> errors = new ArrayList<>();
         ArrayList<String> warnings = new ArrayList<>(), notes = new ArrayList<>();
-        Better better = Better.NONE;
-        List<List<Integer>> spread = null;
-        String alone = null;
+        PlateRoom room = null;
         float longest = mesh == null ? Float.NaN : Math.max(mesh.maxX - mesh.minX, Math.max(mesh.maxY - mesh.minY, mesh.maxZ - mesh.minZ));
         boolean tiny = longest < TINY_MM;
         if (mesh == null) {
@@ -59,26 +56,9 @@ public final class PreparationValidator {
             float depth = mesh.maxY - mesh.minY;
             float height = mesh.maxZ - mesh.minZ;
             if (width <= 0f || depth <= 0f || height <= 0f) errors.add("The model must have width, depth and height");
-            boolean tooLarge = width > config.bedX || depth > config.bedY || height > config.bedZ;
-            if (height <= config.bedZ && severalBodies(mesh) && (tooLarge || reachesTheCorner(mesh, config))) try {
-                spread = PartPlacement.plates(mesh, config.bedX, config.bedY, arrangeMargin(config), Slicer.noPrintArea(config));
-                better = spread.size() == 1 ? Better.ARRANGE : Better.SPREAD;
-            } catch (IOException oneIsTooWide) {
-                alone = JobFailure.sentence(oneIsTooWide) + " ";
-            }
-            if (tooLarge) {
-                ArrayList<String> others = new ArrayList<>();
-                for (ProfileCatalog.Profile printer : printers)
-                    if (width <= printer.bedX && depth <= printer.bedY && height <= printer.buildZ) others.add("the " + MaterialWords.printer(printer.name));
-                if (spread == null) better = others.isEmpty() ? Better.MEASURE : Better.PRINTER;
-                errors.add(String.format(Locale.US, spread != null || alone != null
-                        ? "Side by side the parts take %.1f × %.1f × %.1f mm, and the printer has room for %.1f × %.1f × %.1f mm. "
-                        : "The model is %.1f × %.1f × %.1f mm, and the printer has room for %.1f × %.1f × %.1f mm. ",
-                        width, depth, height, config.bedX, config.bedY, config.bedZ)
-                        + (spread != null ? spread.size() == 1 ? "Arranged, they fit." : spreadWords(spread)
-                        : (alone == null ? "" : alone) + (!others.isEmpty() ? "It fits " + MeshModel.leftOutText(others) + "."
-                        : longest > 4f * Math.max(config.bedX, Math.max(config.bedY, config.bedZ))
-                        ? "Its file may be in another unit, such as microns. “Size by a measure” gives it the right size." : "Make it smaller, or split it in your CAD program.")));
+            if (width > config.bedX || depth > config.bedY || height > config.bedZ || mesh.parts.length > 1 && reachesTheCorner(mesh, config)) {
+                room = PlateRoom.of(mesh, config, profile == null ? null : MaterialWords.printer(profile.name), printers);
+                if (room.words != null) errors.add(room.words);
             }
         }
         if (!finite(config.layerHeight) || config.layerHeight < 0.01f || config.layerHeight > 2f
@@ -94,7 +74,11 @@ public final class PreparationValidator {
             Slicer.validate(mesh, config);
         } catch (IllegalArgumentException error) {
             String message = error.getMessage();
-            if (message != null && spread != null && spread.size() > 1) message = message.replace(Slicer.ARRANGE, ". " + spreadWords(spread));
+            if (message != null && message.startsWith(Slicer.KEPT_FREE) && room != null) {
+                // Where it goes past the plate anyway, the way out of that is the way out of this.
+                if (room.words != null) message = null;
+                else if (room.way == PlateRoom.Way.SPREAD) message = message.replace(Slicer.ARRANGE, ". " + PlateRoom.spreadWords(room.plates));
+            }
             if (message != null && !errors.contains(message)) errors.add(message);
         }
 
@@ -105,7 +89,7 @@ public final class PreparationValidator {
         if (tiny && errors.isEmpty()) warnings.add(tooSmall(mesh));
         else if (longest <= SMALL_MM && errors.isEmpty()) notes.add("The model is " + FieldValues.sizes(mesh.maxX - mesh.minX, mesh.maxY - mesh.minY, mesh.maxZ - mesh.minZ)
                 + " mm. If its file is in inches, “Size by a measure” gives it the right size.");
-        if (tiny || longest <= SMALL_MM && errors.isEmpty()) better = Better.MEASURE;
+        PlateRoom.Way way = tiny || longest <= SMALL_MM && errors.isEmpty() ? PlateRoom.Way.MEASURE : room == null ? PlateRoom.Way.NONE : room.way;
         if (mesh.vertices.length > 0 && mesh.triangles.length > 0) {
             MeshModel.GeometryReport geometry = mesh.geometryReport();
             if (geometry.hasFaults()) warnings.add("The surface of the model has " + geometry.summary() + ".");
@@ -125,12 +109,7 @@ public final class PreparationValidator {
             if (supportWarning.length() > 0) notes.add(supportWarning);
         }
         if (config.layerHeight > config.nozzle) warnings.add("The layers are higher than the nozzle is wide, so they will not hold together.");
-        return new Report(errors, warnings, notes, better);
-    }
-
-    /** Whether there are parts to lay beside each other, and not one solid in several colours. */
-    private static boolean severalBodies(MeshModel mesh) {
-        return mesh.parts != null && mesh.parts.length > 1 && PartBodies.pieces(PartBodies.of(mesh), 0) < mesh.parts.length;
+        return new Report(errors, warnings, notes, way, room);
     }
 
     private static boolean reachesTheCorner(MeshModel mesh, Slicer.Config config) {
@@ -140,13 +119,6 @@ public final class PreparationValidator {
 
     /** What arranging leaves free around the parts and between them. */
     static float arrangeMargin(Slicer.Config config) { return Math.max(2f, config.nozzle * 2f); }
-
-    /** How many parts go on this plate, and how many more plates the others need. */
-    static String spreadWords(List<List<Integer>> plates) {
-        int all = 0, here = plates.get(0).size(), more = plates.size() - 1;
-        for (List<Integer> plate : plates) all += plate.size();
-        return here + " of the " + all + " parts fit" + (here == 1 ? "s" : "") + " on this plate. The " + (all - here == 1 ? "other one needs" : "others need") + (more == 1 ? " another plate." : " " + more + " more plates.");
-    }
 
     /**
      * Parts of different files or objects that share a place. Solids of one
@@ -190,24 +162,23 @@ public final class PreparationValidator {
         return !Float.isNaN(value) && !Float.isInfinite(value);
     }
 
-    /** Arrange parts that go past the plate only the way they stand now, put some on other plates, size a model whose file is in another unit, or take a printer it fits. */
-    enum Better { NONE, ARRANGE, SPREAD, MEASURE, PRINTER }
-
     public static final class Report {
         public final ArrayList<String> errors;
         public final ArrayList<String> warnings;
 
         /** Good to know, and nothing to decide. */
         public final ArrayList<String> notes;
-        /** What may put it right. */
-        final Better better;
+        /** What may put it right, and what is known of the room on the plate where that is the matter. */
+        final PlateRoom.Way way;
+        final PlateRoom room;
 
         Report(ArrayList<String> errors, ArrayList<String> warnings) { this(errors, warnings, new ArrayList<>()); }
 
-        Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes) { this(errors, warnings, notes, Better.NONE); }
+        Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes) { this(errors, warnings, notes, PlateRoom.Way.NONE, null); }
 
-        private Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes, Better better) {
-            this.better = better;
+        private Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes, PlateRoom.Way way, PlateRoom room) {
+            this.way = way;
+            this.room = room;
             this.errors = errors;
             this.warnings = warnings;
             this.notes = notes;

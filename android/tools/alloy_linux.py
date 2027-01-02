@@ -904,12 +904,12 @@ def _project_models(encoded: dict[str, object], version: int, entries: dict[str,
     return models
 
 
-def _project_history(manifest: dict[str, object], plates: set[int]) -> list[dict[str, object]]:
-    """The plate as it was at each step that Undo can go back to. Their models are in the file too."""
+def _project_history(manifest: dict[str, object], plates: set[int]) -> list[list[dict[str, object]]]:
+    """For each step that Undo can go back to the plate as it was, and the plates that the step made. Their models are in the file too."""
     timelines = manifest.get("history", [])
     if not isinstance(timelines, list) or len(timelines) > MAX_PROJECT_PLATES:
         raise AlloyError("Alloy project history is invalid")
-    snapshots: list[dict[str, object]] = []
+    steps: list[list[dict[str, object]]] = []
     for timeline in timelines:
         entries = timeline.get("entries") if isinstance(timeline, dict) else None
         if not isinstance(entries, list) or not 0 < len(entries) <= 32 or timeline.get("plate") not in plates:
@@ -917,8 +917,11 @@ def _project_history(manifest: dict[str, object], plates: set[int]) -> list[dict
         for entry in entries:
             if not isinstance(entry, dict) or not isinstance(entry.get("snapshot"), dict):
                 raise AlloyError("Alloy project history entry is invalid")
-            snapshots.append(entry["snapshot"])
-    return snapshots
+            made = entry.get("made", [])
+            if not isinstance(made, list) or len(made) > MAX_PROJECT_PLATES or not all(isinstance(plate, dict) for plate in made):
+                raise AlloyError("Alloy project history entry is invalid")
+            steps.append([entry["snapshot"], *made])
+    return steps
 
 
 def _project_recipe(encoded: dict[str, object], common: dict[str, object] | None) -> dict[str, object] | None:
@@ -974,8 +977,9 @@ def inspect_project(path: Path) -> dict[str, object]:
 
             plate_models = set(references)
             steps = 0
-            for snapshot in _project_history(manifest, seen_indices):
-                _project_models(snapshot, version, entries, references)
+            for snapshots in _project_history(manifest, seen_indices):
+                for snapshot in snapshots:
+                    _project_models(snapshot, version, entries, references)
                 steps += 1
 
             model_entries = {name for name in entries if PROJECT_MODEL_PATH.fullmatch(name)}

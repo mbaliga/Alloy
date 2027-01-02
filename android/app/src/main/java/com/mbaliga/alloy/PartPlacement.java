@@ -189,19 +189,13 @@ final class PartPlacement {
      */
     static List<List<Integer>> plates(MeshModel model, float bedX, float bedY, float margin, NoPrintArea noPrint) throws IOException {
         final float roomX = bedX - margin * 2f, roomY = bedY - margin * 2f;
-        MeshModel.PartBounds[] bounds = bounds(model);
         int[] bodies = PartBodies.of(model);
         ArrayList<PlateArrangementPlanner.Part> units = new ArrayList<>();
         ArrayList<Integer> bodyOf = new ArrayList<>(), alone = new ArrayList<>();
         for (int body = 0; body < bodies.length; body++) {
             if (bodies[body] != body) continue;
-            float left = Float.POSITIVE_INFINITY, front = Float.POSITIVE_INFINITY, right = Float.NEGATIVE_INFINITY, back = Float.NEGATIVE_INFINITY;
-            for (int part = body; part < bodies.length; part++) {
-                if (bodies[part] != body) continue;
-                left = Math.min(left, bounds[part].minX); right = Math.max(right, bounds[part].maxX);
-                front = Math.min(front, bounds[part].minY); back = Math.max(back, bounds[part].maxY);
-            }
-            float width = right - left, depth = back - front;
+            float[] size = size(model, bodies, body);
+            float width = size[0], depth = size[1];
             if (!(width <= bedX && depth <= bedY || depth <= bedX && width <= bedY)) throw new IOException(String.format(java.util.Locale.US,
                     "“%s” alone is %.1f × %.1f mm, and the plate is %.0f × %.0f mm", model.parts[body].name, width, depth, bedX, bedY));
             if (width <= roomX && depth <= roomY || depth <= roomX && width <= roomY) { units.add(new PlateArrangementPlanner.Part(units.size(), width, depth)); bodyOf.add(body); }
@@ -225,6 +219,13 @@ final class PartPlacement {
             all.add(parts);
         }
         return all;
+    }
+
+    /** Width, depth and height of the solid that a part is a piece of, where it stands. */
+    static float[] size(MeshModel model, int[] bodies, int piece) {
+        float[] middle = new float[3], size = new float[3];
+        box(model, bodies, piece, middle, size);
+        return size;
     }
 
     /** The parts that {@link #plates} gave one plate, laid out on it. */
@@ -276,6 +277,12 @@ final class PartPlacement {
 
     /** What a part turns, tilts and grows around: its middle, or for a piece of a solid the middle of that solid, so that pieces with the same settings stay one. */
     private static float[] centre(MeshModel base, int[] bodies, int piece) {
+        float[] middle = new float[3];
+        box(base, bodies, piece, middle, new float[3]);
+        return middle;
+    }
+
+    private static void box(MeshModel base, int[] bodies, int piece, float[] middle, float[] size) {
         float[] low = {Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY}, high = {Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY};
         for (int part = 0; part < bodies.length; part++) {
             if (bodies[part] != bodies[piece]) continue;
@@ -283,7 +290,7 @@ final class PartPlacement {
             low[0] = Math.min(low[0], b.minX); low[1] = Math.min(low[1], b.minY); low[2] = Math.min(low[2], b.minZ);
             high[0] = Math.max(high[0], b.maxX); high[1] = Math.max(high[1], b.maxY); high[2] = Math.max(high[2], b.maxZ);
         }
-        return new float[]{(low[0] + high[0]) / 2f, (low[1] + high[1]) / 2f, (low[2] + high[2]) / 2f};
+        for (int axis = 0; axis < 3; axis++) { middle[axis] = (low[axis] + high[axis]) / 2f; size[axis] = high[axis] - low[axis]; }
     }
 
     // Which parts touch

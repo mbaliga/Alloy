@@ -21,6 +21,13 @@ final class FileNames {
         return cut(name, limit);
     }
 
+    /** What a file of a model is called, for a list of several. */
+    static String withoutEnding(String name) {
+        String lower = name.toLowerCase(Locale.US);
+        for (String ending : ENDINGS) if (lower.endsWith(ending) && name.length() > ending.length()) return name.substring(0, name.length() - ending.length());
+        return name;
+    }
+
     /** The name of a part or a model on screen: letters of every language stay, and so does what a file was called. */
     static String forPart(String name, String fallback) {
         String value = name == null ? "" : name.replaceAll("[\\p{Cntrl}/\\\\]+", " ").trim();

@@ -132,7 +132,14 @@ static void gcodeTests() {
         for (const std::string& file : {start + "G0 Z5\n" + side + first + end, start + first + "G0 Z5\n" + side + end}) {
             auto report = inspectGcode(S(file), printer.volume);
             CHECK_MSG(report.isValid() == !known && report.notes.size() == (known ? 0u : 1u), printer.name + ": " + report.summary());
-            if (!known) CHECK_MSG(contains(report.notes[0], "up to 60 mm past the plate, first at line") && contains(report.notes[0], "not checked"), report.notes[0]);
+            // The line is that of the furthest move, which is the third of these.
+            const std::string line = file.find(side) < file.find(first) ? "11." : "14.";
+            if (!known) CHECK_MSG(contains(report.notes[0], ("up to 60 mm past the plate, furthest at line " + line).c_str()) && contains(report.notes[0], "not checked"), report.notes[0]);
+        }
+        // No printer of this size reaches this far, whatever else is not known about it.
+        for (const char* line : {"G0 X-644\n", "G0 Y330\n", "G0 X-20\nG0 Z-30\n"}) {
+            auto report = inspectGcode(S(start + first + "G0 Z5\n" + line + "G0 Z5\n" + end), printer.volume);
+            CHECK_MSG(!report.isValid() && contains(report.summary(), "G-code moves outside"), printer.name + ": " + line + report.summary());
         }
         for (const char* line : {"G1 X270 Y30 E5\n", "G0 X-20\nG1 X90 Y30 E5\n", "G0 Z-3\n"}) CHECK_MSG(!inspectGcode(S(start + first + line + end), printer.volume).isValid(), line);
         CHECK(inspectGcode(S(start + first + end), printer.volume).notes.empty());

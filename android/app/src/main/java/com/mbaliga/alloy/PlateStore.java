@@ -17,7 +17,7 @@ public final class PlateStore {
     public static final int MAX_MODELS = 64;
     /** Parts that can be placed one by one. Every store of a plate has this limit, so ask before changing anything. */
     public static final int MAX_PART_TRANSFORMS = MAX_MODELS;
-    /** In what is saved of a plate: whether its parts have the numbers they have since solids that run into each other are one. Without it they have the earlier ones. */
+    /** In what is saved of a plate: whether its parts have the numbers they have since solids that run into or hang in each other are one. Without it they have the earlier ones. */
     static final String PIECES_JOINED = "pieces_joined";
     private static final int MAX_URI_LENGTH = 4096;
     private static final int MAX_NAME_LENGTH = 64;
@@ -364,7 +364,7 @@ public final class PlateStore {
         public final float tiltYDegrees;
         public final int selectedPart;
         public final ArrayList<MeshModel.PartTransform> partTransforms;
-        /** Whether the places belong to a model whose solids are parts of their own even where they run into each other, as earlier versions read it. */
+        /** Whether the places belong to a model whose solids are parts of their own even where they run into or hang in each other, as earlier versions read it. */
         public final boolean piecesApart;
         public final boolean geometryRepairEnabled;
         /** The width several files were laid out in; the parts' places count from there. 0 for a single file, and when an earlier version did not say. */
@@ -443,6 +443,16 @@ public final class PlateStore {
             for (Uri uri : uris) now.add(moved.containsKey(uri.toString()) ? moved.get(uri.toString()) : uri);
             return now.equals(uris) ? this : new Plate(index, name, now, names, scale, rotationDegrees, tiltXDegrees, tiltYDegrees, selectedPart,
                     partTransforms, piecesApart, geometryRepairEnabled, packingWidth);
+        }
+
+        /** Whether the same files stand there the same way, whatever the plates are called and whichever part is looked at. */
+        boolean standsLike(Plate other) {
+            if (!uris.equals(other.uris) || scale != other.scale || rotationDegrees != other.rotationDegrees || tiltXDegrees != other.tiltXDegrees || tiltYDegrees != other.tiltYDegrees
+                    || geometryRepairEnabled != other.geometryRepairEnabled) return false;
+            MeshModel.PartTransform still = MeshModel.PartTransform.identity();
+            for (int part = 0; part < Math.max(partTransforms.size(), other.partTransforms.size()); part++)
+                if (!(part < partTransforms.size() ? partTransforms.get(part) : still).sameAs(part < other.partTransforms.size() ? other.partTransforms.get(part) : still)) return false;
+            return true;
         }
 
         public static Plate empty(int index) {

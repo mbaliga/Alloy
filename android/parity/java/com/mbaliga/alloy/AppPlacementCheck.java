@@ -457,7 +457,7 @@ public final class AppPlacementCheck {
         java.util.HashSet<Integer> seen = new java.util.HashSet<>();
         for (java.util.List<Integer> plate : plates) { parts += plate.size(); seen.addAll(plate); }
         require(plates.size() == 2 && parts == 12 && seen.size() == 12, plates.toString());
-        require(report.better == PreparationValidator.Better.SPREAD && report.errors.get(0).endsWith(here + " of the 12 parts fit on this plate. The others need another plate."), report.message());
+        require(report.way == PlateRoom.Way.SPREAD && report.errors.get(0).endsWith(here + " of the 12 parts fit on this plate. The others need another plate."), report.message());
         for (java.util.List<Integer> plate : plates) {
             MeshModel laid = PartPlacement.laidOut(PlateParts.only("plate", kit, plate), 180f, 180f, 2f, NoPrintArea.NONE);
             PreparationValidator.Report own = PreparationValidator.validate(laid, small, null);
@@ -466,12 +466,74 @@ public final class AppPlacementCheck {
         }
         // Where they all fit that is said, and no "may".
         report = PreparationValidator.validate(kit, printer(256f), null);
-        require(report.better == PreparationValidator.Better.ARRANGE && report.errors.get(0).endsWith("Arranged, they fit."), report.message());
+        require(report.way == PlateRoom.Way.ARRANGE && report.errors.get(0).endsWith("Arranged, they fit."), report.message());
         // One that is as wide as the plate has one to itself; one that is wider is named.
         plates = PartPlacement.plates(parts(new float[]{0, 179, 0, 179, 0, 5}, new float[]{190, 200, 0, 10, 0, 5}), 180f, 180f, 2f, NoPrintArea.NONE);
         require(plates.size() == 2, plates.toString());
-        report = PreparationValidator.validate(parts(new float[]{0, 10, 0, 10, 0, 5}, new float[]{20, 220, 0, 90, 0, 5}), small, null);
-        require(report.errors.get(0).contains("“Part 2” alone is 200.0 × 90.0 mm, and the plate is 180 × 180 mm. ") && report.better == PreparationValidator.Better.MEASURE, report.message());
+    }
+
+    private static java.util.List<ProfileCatalog.Profile> printers() throws Exception {
+        ArrayList<ProfileCatalog.Profile> printers = new ArrayList<>();
+        for (String file : new String[]{"a1-mini-0.4-pla-basic.json", "a1-0.4-pla-basic.json", "p1s-0.4-pla-basic.json"}) printers.add(AppRecipeCheck.bundled(file));
+        return printers;
+    }
+
+    /** One part that is too large is told from the kit it belongs to: printer, unit and size are its own. */
+    static void thePartThatIsTooLargeIsTheOneToTalkAbout() throws Exception {
+        java.util.List<ProfileCatalog.Profile> printers = printers();
+        Slicer.Config small = printer(180f);
+        float[][] places = new float[9][];
+        for (int part = 0; part < 9; part++) places[part] = new float[]{0, 80, part * 75, part * 75 + 70, 0, 10};
+        String[][] kits = {{"200", "60", "10", "“Part 10” is 200.0 × 60.0 × 10.0 mm and does not fit the A1 mini. It fits the A1 and the P1S. Without it the rest takes 3 plates."},
+                {"30", "70", "190", "“Part 10” is 30.0 × 70.0 × 190.0 mm and does not fit the A1 mini. It fits the A1 and the P1S. Without it the rest takes 3 plates."},
+                {"400", "300", "10", "“Part 10” is 400.0 × 300.0 × 10.0 mm and does not fit the A1 mini. Make it smaller, or split it in your CAD program. Without it the rest takes 3 plates."},
+                {"20000", "9000", "500", "“Part 10” is 20000.0 × 9000.0 × 500.0 mm and does not fit the A1 mini. Its file may be in another unit, such as microns. Without it the rest takes 3 plates."}};
+        for (String[] kit : kits) {
+            float[][] all = java.util.Arrays.copyOf(places, 10);
+            all[9] = new float[]{100, 100 + Float.parseFloat(kit[0]), 0, Float.parseFloat(kit[1]), 0, Float.parseFloat(kit[2])};
+            PreparationValidator.Report report = PreparationValidator.validate(parts(all), small, printers.get(0), printers);
+            require(report.errors.get(0).equals(kit[3]), report.message());
+            boolean elsewhere = kit[3].contains("It fits");
+            // Nothing that would shrink the other parts.
+            require(report.way == (elsewhere ? PlateRoom.Way.PRINTER : PlateRoom.Way.LEAVE_OUT) && report.room.other == (elsewhere ? PlateRoom.Way.LEAVE_OUT : PlateRoom.Way.NONE), report.way + ", " + report.room.other);
+            require(report.room.rest.size() == 9 && !report.room.rest.contains(9) && report.room.left.toString().equals("[Part 10]"), report.room.rest + ", " + report.room.left);
+        }
+        // One that fits towards the corners can be turned by itself; two are named together.
+        PlateRoom long_ = PlateRoom.of(parts(new float[]{0, 20, 0, 20, 0, 5}, new float[]{0, 200, 30, 40, 0, 5}), small, "A1 mini", printers);
+        require(long_.way == PlateRoom.Way.TURN && long_.turn == 45f && long_.turned == 1 && long_.words.contains("Turned by 45° it fits. As it is it fits the A1 and the P1S. Without it the rest fits on this plate."), long_.words);
+        PlateRoom two = PlateRoom.of(parts(new float[]{0, 20, 0, 20, 0, 5}, new float[]{0, 200, 30, 130, 0, 5}, new float[]{0, 200, 140, 240, 0, 5}), small, "A1 mini", printers);
+        require(two.way == PlateRoom.Way.PRINTER && two.words.equals("“Part 2” and “Part 3” do not fit the A1 mini. They fit the A1 and the P1S. Without them the rest fits on this plate."), two.words);
+        // A kit that is in another unit as a whole is sized as a whole.
+        PlateRoom microns = PlateRoom.of(parts(new float[]{0, 20000, 0, 20000, 0, 5000}, new float[]{30000, 60000, 0, 20000, 0, 5000}), small, "A1 mini", printers);
+        require(microns.way == PlateRoom.Way.MEASURE && microns.words.endsWith("such as microns. “Size by a measure” gives it the right size."), microns.words);
+        // Parts that are stacked in their file are no taller than each of them.
+        PlateRoom stack = PlateRoom.of(parts(new float[]{0, 50, 0, 50, 0, 100}, new float[]{0, 50, 0, 50, 100, 200}), small, "A1 mini", printers);
+        require(stack.way == PlateRoom.Way.ARRANGE && stack.words.endsWith("Arranged, they fit."), stack.words);
+    }
+
+    static void whatIsTooLongIsTurnedWhereThatHelps() throws Exception {
+        java.util.List<ProfileCatalog.Profile> printers = printers();
+        float[][] cases = {{180, 195, 16, 10, 45}, {180, 230, 200, 10, 0}, {180, 195, 16, 190, 0}, {180, 250, 16, 10, 0}, {180, 120, 20, 5, 0}, {256, 300, 30, 5, 45}};
+        for (float[] each : cases) {
+            MeshModel bar = boxes(new float[]{each[1], each[2], each[3]});
+            PlateRoom room = PlateRoom.of(bar, printer(each[0]), null, printers);
+            require(room.turn == each[4] && (room.way == PlateRoom.Way.TURN) == each[4] > 0, java.util.Arrays.toString(each) + ": " + room.turn + " " + room.words);
+            if (room.turn == 0f) continue;
+            PreparationValidator.Report turned = PreparationValidator.validate(bar.transformed("bar", 1f, room.turn, 0f, 0f), printer(each[0]), null, printers);
+            require(turned.errors.isEmpty(), turned.message());
+        }
+        // Not into the corner that a P1S keeps free: there another direction is taken, or none.
+        Slicer.Config p1s = p1s();
+        for (float length : new float[]{270f, 300f, 330f}) {
+            MeshModel bar = boxes(new float[]{length, 12f, 5f});
+            PlateRoom room = PlateRoom.of(bar, p1s, "P1S", printers);
+            if (room.turn > 0f) require(refusal(bar.transformed("bar", 1f, room.turn, 0f, 0f), p1s).isEmpty(), length + " by " + room.turn);
+        }
+        // Where the parts go on more plates anyway, the corner is no second complaint.
+        float[][] places = new float[30][];
+        for (int part = 0; part < 30; part++) places[part] = new float[]{0, 80, part * 75, part * 75 + 70, 0, 10};
+        PreparationValidator.Report report = PreparationValidator.validate(parts(places), p1s, printers.get(2), printers);
+        require(report.way == PlateRoom.Way.SPREAD && report.errors.size() == 1, report.message());
     }
 
     static void copiesStayOutOfThatCorner() throws Exception {
@@ -489,9 +551,9 @@ public final class AppPlacementCheck {
         }
         // What stands there all the same has a way on.
         PreparationValidator.Report report = PreparationValidator.validate(ModelWorkbench.createArray("tag", boxes(new float[]{58f, 58f, 2f}), 16, 256f, 256f, 250f), p1s, null);
-        require(report.better == PreparationValidator.Better.ARRANGE && report.errors.get(0).contains("arrange its parts"), report.message());
+        require(report.way == PlateRoom.Way.ARRANGE && report.errors.get(0).contains("arrange its parts"), report.message());
         report = PreparationValidator.validate(ModelWorkbench.createArray("tag", boxes(new float[]{80f, 80f, 2f}), 9, 256f, 256f, 250f), p1s, null);
-        require(report.better == PreparationValidator.Better.SPREAD && report.errors.get(0).contains("make it smaller. 8 of the 9 parts fit on this plate. The other one needs another plate."), report.message());
+        require(report.way == PlateRoom.Way.SPREAD && report.errors.get(0).contains("make it smaller. 8 of the 9 parts fit on this plate. The other one needs another plate."), report.message());
     }
 
     static void aFileAddedLaterKeepsItsName() throws Exception {

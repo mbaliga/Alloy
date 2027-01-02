@@ -36,6 +36,7 @@ public final class StartCheck {
         Resources.heightDp = 891;
         try {
             anEmptyPlateStaysEmpty(new File(args[0], "empty"));
+            anEmptiedProjectStaysEmpty(new File(args[0], "emptied"));
             aSharedFileCanTakeANewPlate(new File(args[0], "shared"));
             aSketchTakesOneMorePoint(new File(args[0], "sketch"));
             movedPiecesStayWhereAnEarlierVersionSavedThem(new File(args[0], "pieces"));
@@ -92,6 +93,28 @@ public final class StartCheck {
         }
         put("cube.stl", 10);
         same("[block.stl][cube.stl]", names(), "a model still goes on it");
+    }
+
+    /** The model of the first start is for the first start. */
+    private static void anEmptiedProjectStaysEmpty(File place) throws Exception {
+        for (String way : new String[]{"clearPlate", "resetProject"}) {
+            phone(new File(place, way));
+            start(null);
+            put("block.stl", 20);
+            call(way);
+            settle();
+            if (find("New project") != null) press("New project");
+            settle();
+            for (int again = 0; again < 2; again++) {
+                start(null);
+                same("[]", names(), way + ", after the app was closed");
+                same(null, get("model"), "nothing lies on it");
+            }
+            if (!way.equals("clearPlate")) continue;
+            call("undoModel");
+            settle();
+            same("[block.stl]", names(), "Undo still leads back to what was cleared");
+        }
     }
 
     private static void aSharedFileCanTakeANewPlate(File place) throws Exception {

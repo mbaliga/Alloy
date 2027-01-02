@@ -141,7 +141,10 @@ public final class ProjectArchive {
             int steps = 0;
             for (ModelHistoryStore.Timeline timeline : kept) {
                 steps += timeline.entries.size();
-                for (ModelHistoryStore.HistoryEntry entry : timeline.entries) indexModelFiles(entry.plate, filesByUri, files);
+                for (ModelHistoryStore.HistoryEntry entry : timeline.entries) {
+                    indexModelFiles(entry.plate, filesByUri, files);
+                    for (PlateStore.Plate plate : entry.made) indexModelFiles(plate, filesByUri, files);
+                }
             }
             int cut;
             if (files.size() > MAX_MODEL_FILES || totalSize(files, sizes, provider) > ROOM_FOR_MODELS) cut = 1;
@@ -419,8 +422,12 @@ public final class ProjectArchive {
                             .put("cursor", timeline.cursor);
                     JSONArray encodedEntries = new JSONArray();
                     for (ModelHistoryStore.HistoryEntry entry : timeline.entries) {
-                        encodedEntries.put(new JSONObject().put("label", normalizeName(entry.label))
-                                .put("at", entry.at).put("snapshot", encodePlate(entry.plate, filesByUri)));
+                        JSONObject encodedEntry = new JSONObject().put("label", normalizeName(entry.label))
+                                .put("at", entry.at).put("snapshot", encodePlate(entry.plate, filesByUri));
+                        JSONArray made = new JSONArray();
+                        for (PlateStore.Plate plate : entry.made) made.put(encodePlate(plate, filesByUri));
+                        if (made.length() > 0) encodedEntry.put("made", made);
+                        encodedEntries.put(encodedEntry);
                     }
                     encodedTimeline.put("entries", encodedEntries);
                     encodedHistory.put(encodedTimeline);
@@ -571,7 +578,12 @@ public final class ProjectArchive {
                             referencedPaths, version);
                     if (snapshot.index != plateIndex)
                         throw new IOException("Project history snapshot has the wrong plate");
-                    decodedEntries.add(new ModelHistoryStore.HistoryEntry(snapshot, label, at));
+                    ArrayList<PlateStore.Plate> made = new ArrayList<>();
+                    JSONArray encodedMade = entry.optJSONArray("made");
+                    if (encodedMade != null && encodedMade.length() > PlateStore.MAX_PLATES) throw new IOException("Project history entry is invalid");
+                    for (int each = 0; encodedMade != null && each < encodedMade.length(); each++) made.add(parsePlate(encodedMade.optJSONObject(each), modelFiles, referencedPaths, version));
+                    made.removeIf(plate -> plate.uris.isEmpty());
+                    decodedEntries.add(new ModelHistoryStore.HistoryEntry(snapshot, label, at, made));
                 }
                 if (!seen.contains(plateIndex)) throw new IOException("Project history references a missing plate");
                 history.add(new ModelHistoryStore.Timeline(plateIndex, cursor, decodedEntries));
@@ -885,7 +897,7 @@ public final class ProjectArchive {
         /** Every plate and undo step, for the files they use. */
         ArrayList<PlateStore.Plate> referencedPlates() {
             ArrayList<PlateStore.Plate> result = new ArrayList<>(plates);
-            for (ModelHistoryStore.Timeline timeline : history) for (ModelHistoryStore.HistoryEntry entry : timeline.entries) result.add(entry.plate);
+            for (ModelHistoryStore.Timeline timeline : history) for (ModelHistoryStore.HistoryEntry entry : timeline.entries) { result.add(entry.plate); result.addAll(entry.made); }
             return result;
         }
 
@@ -906,7 +918,7 @@ public final class ProjectArchive {
             if (history != null) for (ModelHistoryStore.Timeline timeline : history) {
                 ArrayList<ModelHistoryStore.HistoryEntry> entries = new ArrayList<>();
                 for (ModelHistoryStore.HistoryEntry entry : timeline.entries)
-                    entries.add(new ModelHistoryStore.HistoryEntry(entry.plate.packedFor(width), entry.label, entry.at));
+                    entries.add(new ModelHistoryStore.HistoryEntry(entry.plate.packedFor(width), entry.label, entry.at, entry.made));
                 this.history.add(new ModelHistoryStore.Timeline(timeline.plateIndex, timeline.cursor, entries));
             }
         }

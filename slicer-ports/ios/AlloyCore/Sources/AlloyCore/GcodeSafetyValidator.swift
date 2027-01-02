@@ -266,6 +266,8 @@ public enum GcodeSafetyValidator {
         private static let firstLineSlackMm = 0.05
         /// A wipe at the end of the last line is normal; anything longer at that height is the park move.
         private static let maxEndWipeMm = 12.0
+        /// Where the head of a printer is not known to stop: no printer of this size goes further past its plate, or down beside it, than this.
+        private static let mostBesideMm = 60.0, mostBelowMm = 5.0
         /// The turn with which Bambu Studio and OrcaSlicer lift the nozzle is this wide at most, from its middle, and may pass the edge of the plate.
         private static let maxLiftTurnMm = 3.0
         private var absoluteXYZ = true, absoluteE = true
@@ -335,7 +337,7 @@ public enum GcodeSafetyValidator {
             }
             var notes: [String] = []
             if besideLine > 0 {
-                notes.append("The head goes up to \(Int(farthestBeside.rounded(.up))) mm past the plate, first at line \(besideLine). "
+                notes.append("The head goes up to \(Int(farthestBeside.rounded(.up))) mm past the plate, furthest at line \(besideLine). "
                     + "How far it may go on this printer is not known here, so that was not checked.")
             }
             return GcodeSafetyReport(errors: errors, notes: notes, hasAbsolutePositioning: hasAbsolutePositioning,
@@ -580,7 +582,7 @@ public enum GcodeSafetyValidator {
                 addError("G-code prints in the part of the plate that the printer keeps free at line \(lineNumber)")
             }
             // A small positive Z park after the final layer is normal.
-            let low = z < -tolerance && !((Scanner.unknownBeside(cfg) || (reach?.goesDownTo(z) ?? false)) && beside(startX, startY, x, y, cfg))
+            let low = z < -tolerance && !(((Scanner.unknownBeside(cfg) && z >= -Scanner.mostBelowMm) || (reach?.goesDownTo(z) ?? false)) && beside(startX, startY, x, y, cfg))
             if low || z > Double(cfg.bedZ) + 5 {
                 addError("G-code moves outside the configured Z range at line \(lineNumber)")
             }
@@ -629,8 +631,12 @@ public enum GcodeSafetyValidator {
         private func allowed(_ px: Double, _ py: Double, _ tol: Double, _ free: Bool, _ cfg: BuildVolume) -> Bool {
             if !outsideBed(px, py, tol, cfg) { return true }
             if !free || !Scanner.unknownBeside(cfg) { return free && (cfg.reach?.holds(px, py) ?? false) }
-            farthestBeside = max(farthestBeside, -px, px - Double(cfg.bedX), -py, py - Double(cfg.bedY))
-            if besideLine == 0 { besideLine = lineNumber }
+            let past = max(-px, px - Double(cfg.bedX), -py, py - Double(cfg.bedY))
+            if past > Scanner.mostBesideMm + tol { return false }
+            if past > farthestBeside {
+                farthestBeside = past
+                besideLine = lineNumber
+            }
             return true
         }
 

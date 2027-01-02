@@ -465,7 +465,7 @@ public final class SaidCheck {
         KeepCheck.close();
         UseCheck.call("showBundledProfilePicker");
         UseCheck.press("A1 mini");
-        KeepCheck.said("back to the small one", "The model is 230.0 × 200.0 × 10.0 mm. That is more than the A1 mini has room for");
+        KeepCheck.said("back to the small one", "The model is 230.0 × 200.0 × 10.0 mm, and the printer has room for 180.0 × 180.0 × 180.0 mm. It fits the A1 and the P1S.");
         opened(file("microns.stl", 30_000f, 20_000f, 10_000f));
         KeepCheck.close();
         UseCheck.call("startSlice");

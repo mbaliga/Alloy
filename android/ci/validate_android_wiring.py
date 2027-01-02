@@ -216,8 +216,12 @@ def main() -> None:
     mesh = mesh_path.read_text()
     for token in ("if (isZip(data)) return read3mf(name + \".3mf\", data, piecesApart)", "if (isLikelyObj(data)) return readObj(name + \".obj\", data, piecesApart)", "return readStl(name + \".stl\", data, piecesApart)", "if (lower.endsWith(\".obj\")) return readObj(name, data, piecesApart)", "private static MeshModel readObj", "MAX_3MF_RELATIONSHIPS_BYTES", "readEntryBytes", "root relationships name a model that is not in the file", "MAX_STL_LINE_CHARS", "MAX_OBJ_LINE_CHARS", "public RepairResult repair", "removedDegenerateTriangles", "normalizeClosedWinding", "RepairVertexKey", "RepairTriangleKey"):
         require(mesh, token, mesh_path)
-    for token in ("public static Report validate", "isReady", "the printer has room for", "profile.verified", "config.supports"):
+    for token in ("public static Report validate", "isReady", "PlateRoom.of(", "profile.verified", "config.supports"):
         require(preparation, token, preparation_path)
+    room_path = ROOT / "app/src/main/java/com/mbaliga/alloy/PlateRoom.java"
+    room = room_path.read_text()
+    for token in ("the printer has room for", "does not fit ", "another unit"):
+        require(room, token, room_path)
     for token in ("MAX_PLATES", "activePlate()", "createNext()", "tilt_x", "tilt_y", "part_transforms", "geometry_repair", "geometryRepairEnabled", "pieces_joined", "piecesApart", "validUri"):
         require(plate, token, plate_path)
     for token in ("alloy-project", "VERSION = 3", "MAX_ARCHIVE_BYTES", "MAX_MODEL_BYTES", "MAX_THUMBNAIL_BYTES", "MAX_STORED_PROJECTS", "MAX_STORED_PROJECT_BYTES", "thumbnail.png", "tilt_x", "tilt_y", "geometry_repair", "history", "ModelHistoryStore.Timeline", "encodePlate", "parsePlate", "MessageDigest", "sha256", "bytes", "BoundedInputStream", "unreferenced model entry", "SourceProvider", "ZipInputStream", "safePath", "validModelPath", "obj", "parseRecipe", "NativeSettings.encode", "NativeSettings.parseField", "native_settings", "isPng", "pruneStoredProjects", "isSymbolicLink", "Project storage root must not be a symbolic link"):

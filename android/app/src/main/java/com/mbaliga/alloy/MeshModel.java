@@ -96,7 +96,7 @@ public final class MeshModel {
 
     public static MeshModel read(String name, InputStream source) throws IOException { return read(name, source, false); }
 
-    /** @param piecesApart whether solids that run into each other stay parts of their own, with the numbers they had before they were joined */
+    /** @param piecesApart whether solids that run into or hang in each other stay parts of their own, with the numbers they had before they were joined */
     static MeshModel read(String name, InputStream source, boolean piecesApart) throws IOException {
         if (name == null || name.trim().length() == 0) throw new IOException("Model name is missing");
         if (source == null) throw new IOException("Model source is missing");
@@ -448,7 +448,8 @@ public final class MeshModel {
     }
 
     /**
-     * Solids of one object that run into each other print as one, like the limbs of a figure or letters that are sunk into a plate: here they become one part.
+     * Solids of one object that run into each other print as one, like the limbs of a figure or letters that are sunk into a plate, and those that hang in
+     * each other, like the links of a chain, cannot be put together once they are printed: here they become one part.
      * @param object for each part the object it came in
      * @param whole what each object is called, for where all of it is one
      */
@@ -459,9 +460,11 @@ public final class MeshModel {
         int[] inObject = new int[whole.length];
         for (int part = 0; part < count; part++) { bounds[part] = read.partBounds(part); inObject[object[part]]++; }
         DisjointSet sets = new DisjointSet(count);
+        int[] pieces = PartBodies.of(read);
         boolean any = false;
         for (int left = 0; left < count; left++) for (int right = left + 1; right < count; right++)
-            if (object[left] == object[right] && sets.find(left) != sets.find(right) && Overlap.of(read, left, right, bounds)) { sets.union(left, right); any = true; }
+            if (object[left] == object[right] && sets.find(left) != sets.find(right)
+                    && (Overlap.of(read, left, right, bounds) || pieces[left] != pieces[right] && Overlap.hang(read, left, right, bounds))) { sets.union(left, right); any = true; }
         if (!any) return read;
         LinkedHashMap<Integer, ArrayList<Integer>> bodies = new LinkedHashMap<>();
         for (int part = 0; part < count; part++) bodies.computeIfAbsent(sets.find(part), ignored -> new ArrayList<>()).add(part);

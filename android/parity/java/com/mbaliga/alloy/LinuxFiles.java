@@ -49,6 +49,8 @@ public final class LinuxFiles {
         ModelHistoryStore history = new ModelHistoryStore(new MemoryPreferences());
         history.resetDocument(2, AppFilesCheck.plate(2, new ArrayList<>(), false, AppFilesCheck.modelFile("before.stl", 77f)), "Opened");
         history.append(2, project.get(2), "Opened another");
+        // A plate that a step made and Undo took away again.
+        history.setMade(2, 1, new ArrayList<>(Arrays.asList(AppFilesCheck.plate(3, new ArrayList<>(), false, AppFilesCheck.modelFile("rest.stl", 33f)))));
         ProfileCatalog.Profile profile;
         try (java.io.FileInputStream input = new java.io.FileInputStream(System.getProperty("profile"))) { profile = ProfileCatalog.load(input); }
         File archive = new File(folder, "project.alloy.zip");

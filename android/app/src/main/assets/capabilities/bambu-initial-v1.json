@@ -172,7 +172,7 @@
         },
         {
           "id": "cf-gf-filled",
-          "name": "Third-party CF/GF-filled polymer",
+          "name": "Other filament with fibres",
           "fit": "no",
           "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended",
@@ -306,7 +306,7 @@
       "feed_routes": [
         {
           "id": "external-direct",
-          "title": "External holder / direct feed",
+          "title": "External holder",
           "plain": "The simplest way, for every material",
           "state": "Initial path",
           "note": "Begin qualification here with 1.75 mm filament; spool geometry, tangles and remaining material still require review."
@@ -320,7 +320,7 @@
         },
         {
           "id": "regular-ams",
-          "title": "Original AMS (A1 Series AMS Hub)",
+          "title": "AMS",
           "plain": "Needs the AMS Hub for the A1 series",
           "state": "Requires A1 Series AMS Hub",
           "note": "Bambu introduced Original AMS support on the A1 series in public-beta firmware 01.06.10.33; the A1 release history subsequently records stable 01.07.01.00. Use current compatible A1 mini firmware, Bambu Studio 2.3.0 or later, and select the matching AMS type in printer settings. Do not mix AMS Lite with this AMS family. Hardware support only: exact material/profile and spool fit still require review, and Alloy send remains unqualified.",
@@ -328,7 +328,7 @@
         },
         {
           "id": "ams-2-pro",
-          "title": "AMS 2 Pro (A1 Series AMS Hub)",
+          "title": "AMS 2 Pro",
           "plain": "Needs the AMS Hub for the A1 series",
           "state": "Requires A1 Series AMS Hub",
           "note": "Bambu introduced AMS 2 Pro support on the A1 series in public-beta firmware 01.06.10.33; the A1 release history subsequently records stable 01.07.01.00. Use current compatible A1 mini firmware, Bambu Studio 2.3.0 or later, and select the matching AMS type in printer settings. Do not mix AMS Lite with this AMS family. Hardware support only: exact material/profile and spool fit still require review, and Alloy send remains unqualified.",
@@ -336,7 +336,7 @@
         },
         {
           "id": "ams-ht",
-          "title": "AMS HT (A1 Series AMS Hub)",
+          "title": "AMS HT",
           "plain": "Needs the AMS Hub for the A1 series",
           "state": "Requires A1 Series AMS Hub",
           "note": "Bambu introduced AMS HT support on the A1 series in public-beta firmware 01.06.10.33; the A1 release history subsequently records stable 01.07.01.00. Use current compatible A1 mini firmware, Bambu Studio 2.3.0 or later, and select the matching AMS type in printer settings. Do not mix AMS Lite with this AMS family. Hardware support only: exact material/profile and spool fit still require review, and Alloy send remains unqualified.",
@@ -382,7 +382,7 @@
         },
         {
           "id": "regular-ams-spool",
-          "title": "Regular AMS-compatible spool",
+          "title": "Spool for the AMS",
           "plain": "For the closed AMS units, not for the AMS lite",
           "form": "AMS spool",
           "compatible_routes": "Original AMS, AMS 2 Pro or AMS HT only with the A1 Series AMS Hub and compatible printer firmware; not AMS Lite",
@@ -525,7 +525,7 @@
         },
         {
           "id": "cf-gf-filled",
-          "name": "Carbon / glass fiber reinforced polymer",
+          "name": "Other filament with fibres",
           "fit": "no",
           "plain": "Bambu Lab does not recommend it here",
           "bambu_status": "Not recommended",
@@ -539,7 +539,7 @@
       "feed_routes": [
         {
           "id": "external-direct",
-          "title": "External holder / direct feed",
+          "title": "External holder",
           "plain": "The simplest way, for every material",
           "state": "Review required",
           "note": "Validate physical route, spool and recipe."
@@ -553,7 +553,7 @@
         },
         {
           "id": "regular-ams",
-          "title": "Original AMS (A1 Series AMS Hub)",
+          "title": "AMS",
           "plain": "Needs the AMS Hub for the A1 series",
           "state": "Requires A1 Series AMS Hub",
           "note": "Bambu introduced Original AMS support on the A1 series in public-beta firmware 01.06.10.33; the A1 release history subsequently records stable 01.07.01.00. Use current compatible A1 firmware, Bambu Studio 2.3.0 or later, and select the matching AMS type in printer settings. Do not mix AMS Lite with this AMS family. Hardware support only: exact material/profile and spool fit still require review, and Alloy send remains unqualified.",
@@ -561,7 +561,7 @@
         },
         {
           "id": "ams-2-pro",
-          "title": "AMS 2 Pro (A1 Series AMS Hub)",
+          "title": "AMS 2 Pro",
           "plain": "Needs the AMS Hub for the A1 series",
           "state": "Requires A1 Series AMS Hub",
           "note": "Bambu introduced AMS 2 Pro support on the A1 series in public-beta firmware 01.06.10.33; the A1 release history subsequently records stable 01.07.01.00. Use current compatible A1 firmware, Bambu Studio 2.3.0 or later, and select the matching AMS type in printer settings. Do not mix AMS Lite with this AMS family. Hardware support only: exact material/profile and spool fit still require review, and Alloy send remains unqualified.",
@@ -569,7 +569,7 @@
         },
         {
           "id": "ams-ht",
-          "title": "AMS HT (A1 Series AMS Hub)",
+          "title": "AMS HT",
           "plain": "Needs the AMS Hub for the A1 series",
           "state": "Requires A1 Series AMS Hub",
           "note": "Bambu introduced AMS HT support on the A1 series in public-beta firmware 01.06.10.33; the A1 release history subsequently records stable 01.07.01.00. Use current compatible A1 firmware, Bambu Studio 2.3.0 or later, and select the matching AMS type in printer settings. Do not mix AMS Lite with this AMS family. Hardware support only: exact material/profile and spool fit still require review, and Alloy send remains unqualified.",
@@ -615,7 +615,7 @@
         },
         {
           "id": "ams-hub-spool",
-          "title": "Original AMS / AMS 2 Pro / AMS HT spool",
+          "title": "Spool for the AMS",
           "plain": "For the closed AMS units, not for the AMS lite",
           "form": "AMS feeder-compatible spool",
           "compatible_routes": "Original AMS, AMS 2 Pro or AMS HT only with the A1 Series AMS Hub and compatible printer firmware; not AMS Lite",
@@ -736,7 +736,7 @@
         },
         {
           "id": "cf-gf-filled",
-          "name": "Carbon / glass fiber reinforced polymer",
+          "name": "Other filament with fibres",
           "fit": "no",
           "plain": "It needs a harder extruder and hotend first",
           "bambu_status": "Not recommended",
@@ -748,14 +748,14 @@
       "feed_routes": [
         {
           "id": "external-direct",
-          "title": "External holder / direct feed",
+          "title": "External holder",
           "plain": "The simplest way, for every material",
           "state": "Review required",
           "note": "Validate physical route and recipe."
         },
         {
           "id": "ams",
-          "title": "Original AMS",
+          "title": "AMS",
           "plain": "Up to four units, with a hub for more than one",
           "state": "Capability-specific",
           "note": "Original AMS is supported on P1 Series printers. One AMS can use the supplied buffer; multiple units require the AMS Hub. Check exact spool and material fit; Alloy multi-material jobs remain unqualified.",

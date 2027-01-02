@@ -46,7 +46,14 @@ final class GcodeCheckTests: XCTestCase {
                 let report = GcodeSafetyValidator.inspect(file, volume: printer.volume)
                 XCTAssertEqual(report.isValid, !known, printer.name + ": " + report.summary)
                 XCTAssertEqual(report.notes.count, known ? 0 : 1, printer.name)
-                if !known { XCTAssertTrue(report.notes[0].contains("up to 60 mm past the plate, first at line"), report.notes[0]) }
+                // The line is that of the furthest move, which is the third of these.
+                let line = file.hasPrefix(start + first) ? "14." : "11."
+                if !known { XCTAssertTrue(report.notes[0].contains("up to 60 mm past the plate, furthest at line " + line), report.notes[0]) }
+            }
+            // No printer of this size reaches this far, whatever else is not known about it.
+            for line in ["G0 X-644\n", "G0 Y330\n", "G0 X-20\nG0 Z-30\n"] {
+                let report = GcodeSafetyValidator.inspect(start + first + "G0 Z5\n" + line + "G0 Z5\n" + end, volume: printer.volume)
+                XCTAssertTrue(!report.isValid && report.summary.contains("G-code moves outside"), printer.name + ": " + line + report.summary)
             }
             for line in ["G1 X270 Y30 E5\n", "G0 X-20\nG1 X90 Y30 E5\n", "G0 Z-3\n"] {
                 XCTAssertFalse(GcodeSafetyValidator.inspect(start + first + line + end, volume: printer.volume).isValid, line)

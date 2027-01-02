@@ -217,22 +217,77 @@ public final class AppGeometryCheck {
             String warnings = String.join("\n", PreparationValidator.validate(one, new Slicer.Config(), null).warnings);
             require(!warnings.contains("run into each other"), warnings);
         }
-        // What only touches, or lies loose in a cage, stays a part of its own, and is in nobody's way.
-        for (float[][] apart : new float[][][]{{{0, 20, 0, 20, 0, 20, 1}, {20, 40, 2, 18, 1, 30, 1}}, {{0, 30, 0, 30, 0, 30, 1}, {2, 28, 2, 28, 2, 28, -1}, {10, 20, 10, 20, 10, 20, 1}},
-                {{0, 20, 0, 20, 0, 20, 1}, {2, 18, 2, 18, 20, 40, 1}}}) {
+        // What only touches stays a part of its own, and is in nobody's way.
+        for (float[][] apart : new float[][][]{{{0, 20, 0, 20, 0, 20, 1}, {20, 40, 2, 18, 1, 30, 1}}, {{0, 20, 0, 20, 0, 20, 1}, {2, 18, 2, 18, 20, 40, 1}}}) {
             MeshModel two = asStl(boxes(apart));
             require(two.parts.length == 2, two.parts.length + " parts, not two");
             String warnings = String.join("\n", PreparationValidator.validate(two, new Slicer.Config(), null).warnings);
             require(!warnings.contains("run into each other"), warnings);
         }
-        // Two links of a chain: their boxes share a place, and they do not.
-        ArrayList<float[]> chain = new ArrayList<>();
-        for (float[] bar : new float[][]{{0, 30, 0, 4, 0, 4, 1}, {0, 30, 16, 20, 0, 4, 1}, {0, 4, 0, 20, 0, 4, 1}, {26, 30, 0, 20, 0, 4, 1}}) chain.add(bar);
-        for (float[] bar : new float[][]{{20, 50, 8, 12, -8, -4, 1}, {20, 50, 8, 12, 8, 12, 1}, {20, 24, 8, 12, -8, 12, 1}, {46, 50, 8, 12, -8, 12, 1}}) chain.add(bar);
-        MeshModel links = asStl(boxes(chain.toArray(new float[0][])));
-        require(links.parts.length == 2, links.parts.length + " links");
-        String warnings = String.join("\n", PreparationValidator.validate(links, new Slicer.Config(), null).warnings);
+    }
+
+    /** A ring of four bars that lies flat, or one that stands on its edge. */
+    private static float[][] link(float x, boolean flat) {
+        return flat ? new float[][]{{x, x + 30, 0, 4, 0, 4, 1}, {x, x + 30, 16, 20, 0, 4, 1}, {x, x + 4, 0, 20, 0, 4, 1}, {x + 26, x + 30, 0, 20, 0, 4, 1}}
+                : new float[][]{{x, x + 30, 8, 12, -8, -4, 1}, {x, x + 30, 8, 12, 8, 12, 1}, {x, x + 4, 8, 12, -8, 12, 1}, {x + 26, x + 30, 8, 12, -8, 12, 1}};
+    }
+
+    private static MeshModel together(float[][]... solids) throws IOException {
+        ArrayList<float[]> all = new ArrayList<>();
+        for (float[][] solid : solids) all.addAll(java.util.Arrays.asList(solid));
+        return asStl(boxes(all.toArray(new float[0][])));
+    }
+
+    /** Links, hinges and balls in sockets cannot be put together after printing, so arranging must not take them apart: in one file they are one part. */
+    static void whatHangsInEachOtherIsOne() throws Exception {
+        float[][] chain = new float[0][];
+        for (int links = 1; links <= 6; links++) {
+            chain = join(chain, link(20 * links, links % 2 == 0));
+            MeshModel read = together(chain);
+            require(read.parts.length == 1 && read.parts[0].triangleCount == links * 48, links + " links are " + read.parts.length + " parts");
+        }
+        String warnings = String.join("\n", PreparationValidator.validate(together(chain), new Slicer.Config(), null).warnings);
         require(!warnings.contains("run into each other"), warnings);
+        // In any size, such as that of a file in metres.
+        MeshModel small = together(chain);
+        for (int at = 0; at < small.vertices.length; at++) small.vertices[at] *= 0.001f;
+        require(asStl(MeshModel.generated("small", small.vertices, small.triangles, null)).parts.length == 1, "a chain in metres");
+        // A pin in two knuckles, and a ball in a cage.
+        require(together(new float[][]{{0, 10, 0, 10, 0, 3, 1}, {0, 10, 0, 10, 7, 10, 1}, {0, 10, 0, 3, 0, 10, 1}, {0, 10, 7, 10, 0, 10, 1}}, new float[][]{{-5, 20, 3.5f, 6.5f, 3.5f, 6.5f, 1}}).parts.length == 1, "a hinge");
+        require(together(new float[][]{{0, 30, 0, 30, 0, 30, 1}, {2, 28, 2, 28, 2, 28, -1}, {10, 20, 10, 20, 10, 20, 1}}).parts.length == 1, "a body in a cage");
+        // What can be lifted off can also be laid beside: a lid whose rim goes down into its box, and parts laid out close together.
+        float[][] tray = {{0, 40, 0, 40, 0, 2, 1}, {0, 40, 0, 2, 0, 20, 1}, {0, 40, 38, 40, 0, 20, 1}, {0, 2, 0, 40, 0, 20, 1}, {38, 40, 0, 40, 0, 20, 1}};
+        require(together(tray, new float[][]{{0.5f, 39.5f, 0.5f, 39.5f, 20, 22, 1}, {3, 37, 3, 5, 15, 21, 1}, {3, 37, 35, 37, 15, 21, 1}}).parts.length == 2, "a lid on its box");
+        float[][] corner = {{0, 40, 0, 5, 0, 5, 1}, {0, 5, 0, 40, 0, 5, 1}};
+        require(together(corner, new float[][]{{10, 50, 10, 15, 0, 5, 1}, {10, 15, 10, 50, 0, 5, 1}}).parts.length == 2, "two angles, one in the other");
+        // Two models of two files stay two, however they stand.
+        MeshModel files = MeshModel.combine("files", new ArrayList<>(java.util.Arrays.asList(together(link(0, false)), together(link(0, true)))), null, 200f);
+        require(files.parts.length == 2, "two files");
+        // And two objects of a 3MF, which somebody put there one by one.
+        for (boolean oneObject : new boolean[]{true, false}) {
+            String placed = " transform=\"1 0 0 0 1 0 0 0 1 20 0 0\"", objects = mesh(1, link(0, false)) + mesh(2, link(0, true));
+            MeshModel read = AppFilesCheck.read3mf("3D/3dmodel.model", AppFilesCheck.model(oneObject ? objects + "<object id=\"3\" type=\"model\" name=\"Chain\"><components><component objectid=\"1\"/><component objectid=\"2\"" + placed + "/></components></object>" : objects,
+                    oneObject ? "<item objectid=\"3\"/>" : "<item objectid=\"1\"/><item objectid=\"2\"" + placed + "/>"));
+            require(read.parts.length == (oneObject ? 1 : 2), read.parts.length + " parts of " + (oneObject ? "one object" : "two objects"));
+            if (oneObject) require(read.parts[0].name.equals("Chain"), read.parts[0].name);
+        }
+        // What an earlier version saved with moved parts keeps their numbers.
+        require(MeshModel.read("chain.stl", new ByteArrayInputStream(ModelWorkbench.toBinaryStl(together(link(0, false), link(20, true)))), true).parts.length == 2, "the links of an earlier plate");
+    }
+
+    private static float[][] join(float[][] one, float[][] other) {
+        float[][] both = java.util.Arrays.copyOf(one, one.length + other.length);
+        System.arraycopy(other, 0, both, one.length, other.length);
+        return both;
+    }
+
+    private static String mesh(int id, float[][] solids) throws IOException {
+        MeshModel model = boxes(solids);
+        StringBuilder text = new StringBuilder("<object id=\"" + id + "\" type=\"model\"><mesh><vertices>");
+        for (int at = 0; at < model.vertices.length; at += 3) text.append("<vertex x=\"").append(model.vertices[at]).append("\" y=\"").append(model.vertices[at + 1]).append("\" z=\"").append(model.vertices[at + 2]).append("\"/>");
+        text.append("</vertices><triangles>");
+        for (int at = 0; at < model.triangles.length; at += 3) text.append("<triangle v1=\"").append(model.triangles[at]).append("\" v2=\"").append(model.triangles[at + 1]).append("\" v3=\"").append(model.triangles[at + 2]).append("\"/>");
+        return text.append("</triangles></mesh></object>").toString();
     }
 
     static void lettersSunkIntoATagAreTheTag() throws Exception {

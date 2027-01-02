@@ -228,8 +228,9 @@ public final class BatchSliceJobService extends Service {
             BatchSliceJobController.BatchResult verified = BatchSliceResultStore.read(filesDir, getContentResolver(), request, batchDir,
                     (done, name) -> tell.onProgress(SliceSteps.readBack(done, request.plates.size()), name + "  ·  Checking the file"));
             if (verified.plates.size() != result.plates.size() + there.size()) throw new IllegalStateException("Batch result count changed during validation");
-            store.complete(jobId, "All " + verified.plates.size() + " plates are ready");
-            publish(jobId, BatchSliceJobStore.State.COMPLETED, "All " + verified.plates.size() + " plates are ready", 100, "Complete");
+            String done = verified.plates.size() == 1 ? "The plate is ready" : "All " + verified.plates.size() + " plates are ready";
+            store.complete(jobId, done);
+            publish(jobId, BatchSliceJobStore.State.COMPLETED, done, 100, "Complete");
         } catch (CancellationException ignored) {
             if (watchdogTriggered) {
                 BatchSliceJobStore.Job recovered = store.load();

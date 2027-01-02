@@ -177,6 +177,15 @@ public final class ScreensCheck {
             for (int plate = 0; plate < 9; plate++) many.add(java.util.Arrays.asList(plate));
             call("offerNewPlates", new Class<?>[]{java.util.List.class}, many);
         });
+        for (float length : new float[]{195f, 200f}) questions.put("a part of " + length + " mm in a kit", () -> {
+            try {
+                ArrayList<MeshModel> bodies = new ArrayList<>();
+                bodies.add(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "Foot of the lamp, right side.stl", 50, 50, 10));
+                bodies.add(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "Mounting plate for the lamp, long side.stl", length, length == 195f ? 16 : 150, 10));
+                call("sayTooLarge", new Class<?>[]{PlateRoom.class}, PlateRoom.of(MeshModel.combine("kit", bodies), new Slicer.Config(), "A1 mini", ProfileCatalog.loadInitial(activity.getAssets())));
+            } catch (Exception error) { throw new AssertionError(error); }
+        });
+        questions.put("a plate that a step leaves", () -> call("sayStillThere", new Class<?>[]{java.util.List.class}, java.util.Arrays.asList(1, 2, 6)));
         questions.put("the other plates too", () -> {
             try {
                 ProfileCatalog.Profile p1s = ProfileCatalog.loadInitialByPrinterId(activity.getAssets(), "bambu.p1s");

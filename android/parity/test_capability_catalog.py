@@ -30,6 +30,12 @@ class CapabilityCatalogValidationTests(unittest.TestCase):
     def test_current_catalog_is_a_valid_fail_closed_initial_cohort(self):
         self.validate(self.current_catalog())
 
+    def test_what_the_page_lists_has_a_plain_name(self):
+        for printer in self.current_catalog()["printers"]:
+            for name in [each["name"] for each in printer["materials"]] + [each["title"] for each in printer["feed_routes"]]:
+                with self.subTest(printer["name"], name=name):
+                    self.assertNotRegex(name, r"[(]|polymer|CF/GF|Third-party|Hub|direct feed")
+
     def test_the_line_on_the_page_agrees_with_the_source(self):
         for material, change, expected in (("abs", {"fit": "good"}, "only where the source says ideal"), ("pla", {"fit": "care"}, "only where the source says ideal"),
                                            ("abs", {"fit": "unknown"}, "only where the source advises against it"), ("tpu", {"plain": "From any feeder"}, "stays out of the AMS lite"),
