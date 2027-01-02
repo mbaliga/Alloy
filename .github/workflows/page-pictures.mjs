@@ -102,6 +102,7 @@ const FORGE = {
       { name: 'export', both: true, go: async (t) => { await forgeHeader(t, '#exp'); await t.shown('#expm'); } },
       { name: 'import', both: true, go: async (t) => { await forgeHeader(t, '#imp'); await t.shown('#impdlg[open]'); } },
       { name: 'templates', both: true, go: async (t) => { await forgeHeader(t, '#tmpl'); await t.shown('#tmplm'); } },
+      { name: 'box-sizes', both: true, go: async (t) => { await forgeHeader(t, '#tmpl'); await t.press('#tmplm [data-tmpl="box"]'); await t.shown('#wizard[open]'); } },
       { name: 'new-asks', go: async (t) => { await forgeHeader(t, '#new'); await t.shown('dialog.confirm[open]'); } },
       { name: 'heat', both: true, ms: 200000, go: forgeHeat },
       { name: 'heat-on-model', ms: 200000, go: async (t) => { await forgeHeat(t); await t.press('#pt-design'); } },
@@ -141,8 +142,10 @@ const BUILD = {
       { name: 'what-is-shown', go: async (t) => { await t.press('#viewb'); await t.shown('.views'); } },
       { name: 'gestures', on: 'phone', go: async (t) => { await t.press('#top [aria-label="Settings"]'); await t.press('#dlg button:text-is("Gestures")'); await t.shown('#dlg .keys'); } },
       { name: 'site', both: true, go: async (t) => { await buildMenu(t, 'File'); await t.press('.menu button:has-text("Site and plot")'); await t.shown('#dlg[open]'); } },
+      { name: 'survey', go: async (t) => { await t.look(() => { let s = 'Point,Easting,Northing,Reduced Level (m)', n = 1; for (let x = 0; x <= 30; x += 5) for (let y = 0; y <= 30; y += 5) s += `\n${n++},${1000 + x},${1000 + y},${(541 + 0.06 * y).toFixed(2)}`; window.__build.surveyBox('survey.csv', s); }); await t.shown('#dlg[open]'); } },
       { name: 'sun', both: true, tablet: false, go: async (t) => { await t.press('[data-p=sun]'); await t.shown('#side'); } },
       { name: 'sun-place', go: async (t) => { await t.press('[data-p=sun]'); await t.press('#place summary'); await t.shown('#place input'); } },
+      { name: 'sun-town', go: async (t) => { await t.press('[data-p=sun]'); await t.press('#place summary'); await t.p.fill('#place input', 'Nagpur'); await t.key('Tab'); await t.until(() => /not in the list/.test(document.querySelector('#side').textContent)); } },
       { name: 'night', go: async (t) => { await t.press('[data-p=sun]'); await t.press('#side button:text-is("Next full moon")'); await t.until(() => !!document.querySelector('#skynight')?.textContent && !document.querySelector('#skypanes')?.textContent.includes('…'), null, 40000); } },
       { name: 'drawing', both: true, go: buildDrawing() }, { name: 'drawing-south', go: buildDrawing('South') }, { name: 'drawing-section', go: buildDrawing('Section A') }, { name: 'sheets', both: true, go: buildDrawing('Sheets') },
       { name: 'lists', both: true, go: async (t) => { await t.press('[data-p=list]'); await t.shown('#p-list input'); } },
@@ -167,8 +170,8 @@ async function townServers(t) {
   t.middle = () => t.look(([q, z]) => window.__plan.start.map.setView(q, z, { animate: false }), [HYD, t.phone ? 14.6 : 15]); t.spot = (x, y) => t.look(([lo, la]) => window.__plan.start.xy([la, lo]), at(x, y));
 }
 const planReady = (t) => t.until(() => !!window.__plan?.D, null, 60000), planRegion = async (t) => { await t.middle(); await t.press('[data-c=tool][data-id=rect]'); await t.drag(await t.spot(-430, -430), await t.spot(430, 430)); await t.until(() => window.__plan.start.ring?.length === 4); await t.shown('[data-c=open]'); };
-/** Station Road closed as Option A. */
-const planClosed = (t) => t.look(() => { const P = window.__plan; P.act([{ op: 'set_street', ids: P.D.view.source.filter((q) => q.name === 'Station Road').map((q) => q.id), set: { closed: true } }]); });
+/** A street closed as Option A. */
+const planClosed = (t, name = 'Station Road') => t.look((n) => { const P = window.__plan; P.act([{ op: 'set_street', ids: P.D.view.source.filter((q) => q.name === n).map((q) => q.id), set: { closed: true } }]); }, name);
 const planJunction = (t) => t.look(() => { const P = window.__plan, j = P.D.net.junctions.find((q) => q.control === 'signal' && q.ways === 4); P.map.on.select({ kind: 'junction', at: j.key, x: j.x, y: j.y, r: 13 }); });
 /** Station Road pressed on the map or, where a control lies over its middle, picked as the list of streets does it. */
 const planStreet = async (t) => {
@@ -176,7 +179,7 @@ const planStreet = async (t) => {
   if (at) await t.tapAt(at); else await t.look(() => { const P = window.__plan, r = P.D.view.source.find((q) => q.name === 'Station Road'); P.map.on.select({ kind: 'street', ids: [r.id], name: r.name }); }); await t.until(() => window.__plan.S.sel?.kind === 'street', null, 5000); await t.shown('#side');
 };
 const planTab = (id) => async (t) => { await t.look((k) => { const P = window.__plan; P.S.sideOpen = true; P.S.tab = k; P.go('map'); }, id); await t.shown(`#st [data-id=${id}]`); };
-const planCompared = async (t) => { await planClosed(t); await t.look(() => { const P = window.__plan; P.S.runs = 3; P.S.minutes = 5; P.go('compare'); }); await t.press('[data-act=runcmp]'); await t.until(() => Object.keys(window.__plan.S.table || {}).length > 1, null, 150000); await t.shown('#cmp .moved'); };
+const planCompared = async (t, name) => { await planClosed(t, name); await t.look(() => { const P = window.__plan; P.S.runs = 3; P.S.minutes = 5; P.go('compare'); }); await t.press('[data-act=runcmp]'); await t.until(() => Object.keys(window.__plan.S.table || {}).length > 1, null, 150000); await t.shown('#cmp .moved'); };
 const planGround = async (t) => { await t.press('[data-act=contours]'); await t.press('[data-act=heights]'); await t.until(() => window.__plan.ground.state.sets.length > 0 && window.__plan.ground.state.shade); };
 const planSolid = async (t) => { await t.press('[data-act=page][data-id="3d"]'); await t.shown('#v3d canvas'); await t.until(() => !!window.__plan.v3?.data, null, 30000); await t.rest(600); };
 const planTop = (act, then) => async (t) => { const own = `#hr [data-act=${act}]`; if (await t.p.locator(own).first().isVisible()) await t.press(own); else { await t.press('#pn'); await t.press(`#dlg [data-act=${act}]`); } await t.shown(then); };
@@ -199,7 +202,7 @@ const PLAN = {
       { name: 'checks', both: true, go: async (t) => { await t.look(() => { const P = window.__plan; P.act([{ op: 'add_plot', ring: P.S.project.base.areas.find((q) => q.name === 'Mill Lake').ring, use: 'homes', far: 2 }]); }); await planTab('checks')(t); } },
       { name: 'traffic', both: true, go: planTab('drivers') }, { name: 'list', go: planTab('find') },
       { name: 'asked', go: async (t) => { await t.p.fill('#q', 'widen Stadium Road to 24 m'); await t.press('#send'); await t.shown('#note'); } },
-      { name: 'compared', both: true, ms: 200000, go: planCompared },
+      { name: 'compared', both: true, ms: 200000, go: (t) => planCompared(t) }, { name: 'left-out', ms: 200000, go: (t) => planCompared(t, 'Peepal Lane') },
       { name: 'gains', ms: 200000, go: async (t) => { await planCompared(t); await t.press('[data-act=shiftmap]'); await t.shown('#legend'); } },
       { name: '3d', both: true, go: planSolid }, { name: 'walk', go: (t) => t.press('[data-act=page][data-id=walk]') },
       { name: 'ground', both: true, go: planGround }, { name: 'ground-3d', go: async (t) => { await planGround(t); await planSolid(t); } },
