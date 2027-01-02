@@ -5,7 +5,7 @@
 // paths and text, with a fill and a stroke). Later Draft items add to it; the file stays one JSON file with one guide per line, so a change to a guide is one line in git.
 import { defineOps, applyOps, newId, stringify, readFile, OpError } from '../../packages/doc/src/index.js';
 import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
-import { TYPES as CON_TYPES, DIM_TYPES, pageGeometry, geometryOf, kindOfRef, refsProblem, measure, signOf, solvePage, constraintWords, nodeOfRef, followRefs, afterTurn } from './constraints.js';
+import { TYPES as CON_TYPES, DIM_TYPES, pageGeometry, geometryOf, kindOfRef, refsProblem, measure, signOf, solvePage, constraintWords, nodeOfRef, followRefs, afterTurn, raysOf, aimRays, settledBy } from './constraints.js';
 import { isUnit, formatLength, UNIT_NAMES, UNITS, parseLength, parseNumber } from './units.js';
 import { inUnits, markLengths } from './exprs.js';
 import { find, walk, indexOf, isLocked, boxOf, boxesOf, isEmpty, inside, overlaps } from './scene.js';
@@ -113,8 +113,13 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const TYPE_CAP = { coincident: 'Joined', parallel: 'Parallel', perpendicular: 'Square', equal: 'Equal', horizontal: 'Level', vertical: 'Upright', tangent: 'Touching', fixed: 'Fixed' };
 const fmtOf = (doc) => (v) => formatLength(v, doc.units, { withUnit: true });
 /** Why an expression does not work, as the end of a sentence of Draft's own. */
-const exprWords = (e) => String(e && e.message ? e.message : e).replace(/^(?:unknown parameter|There is no parameter called) "([^"]+)"/, 'there is no parameter called $1').replace(/^parameter cycle at "(.+)"$/, '$1 depends on itself').replace(/^"(.+)" is worked out from itself$/, '$1 depends on itself').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
+function exprWords(e, typed = '') { // the words name only what was typed, never what it was turned into to work it out
+  const t = String(e && e.message ? e.message : e).replace(/^(?:unknown parameter|There is no parameter called) "([^"]+)"/, 'there is no parameter called $1').replace(/^parameter cycle at "(.+)"$/, '$1 depends on itself').replace(/^"(.+)" is worked out from itself$/, '$1 depends on itself').replace(/ in ".*"$/, '').replace(/^".*" stops halfway/, 'it stops halfway').replace(/^".*": write a part of a number with a point.*$/, 'write a part of a number with a point, such as 0.5').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()), odd = t.match(/^"(.*)" does not belong there$/);
+  return odd ? `${typed.includes(odd[1]) && odd[1] !== '(' ? t : 'it cannot be read as a sum'}. Try 3.5, 3 1/2in or width / 2` : t;
+}
 const stop = (s) => (/[.?!]$/.test(s) ? s : s + '.');
+/** The rays of an angle, when they are what they have to be. */
+const raysOk = (r) => (Array.isArray(r) && r.length === 2 && r.every((k) => k === 1 || k === -1) ? [...r] : null);
 /** A dimension's number, checked: a length above 0, or an angle; angles keep the side they were drawn on. */
 function dimValue(type, v, now) {
   const n = finite(v, type === 'angle' ? 'An angle' : 'A length');
@@ -132,12 +137,12 @@ function valueOf(doc, type, text, now) {
   if (type !== 'angle') { const r = parseLength(text, doc.units); if (!r.error) return { value: dimValue(type, r.mm, now), expr: null }; }
   else { const n = parseNumber(text); if (Number.isFinite(n)) return { value: dimValue(type, n, now), expr: null }; }
   const expr = type === 'angle' || exprUnits(doc) === doc.units ? text.trim() : markLengths(text.trim(), doc.units); // a bare length is in the unit the drawing shows, as everywhere else: it is kept with that unit beside it, because the parameters are in another
-  let v; try { v = scopeOf(doc).ev(expr); } catch (e) { throw new Error(stop(`"${text}": ${exprWords(e)}`)); }
+  let v; try { v = scopeOf(doc).ev(expr); } catch (e) { throw new Error(stop(`"${text}": ${exprWords(e, text)}`)); }
   return { value: dimValue(type, type === 'angle' ? v : v * UNITS[exprUnits(doc)], now), expr };
 }
 export { valueOf as dimensionValue };
 /** What an expression kept in the drawing comes to now. Its bare numbers are in the unit expressions are written in, whatever the drawing shows since. */
-const exprValue = (doc, type, expr, now) => { let v; try { v = scopeOf(doc).ev(expr); } catch (e) { throw new Error(stop(`"${expr}": ${exprWords(e)}`)); } return dimValue(type, type === 'angle' ? v : v * UNITS[exprUnits(doc)], now); };
+const exprValue = (doc, type, expr, now) => { let v; try { v = scopeOf(doc).ev(expr); } catch (e) { throw new Error(stop(`"${expr}": ${exprWords(e, expr)}`)); } return dimValue(type, type === 'angle' ? v : v * UNITS[exprUnits(doc)], now); };
 /**
  * The unit of the lengths in parameters and expressions. "width = 40" does not say what it is 40 of, so it keeps the unit it was written in:
  * when the drawing changes its unit, `exprUnits` remembers the old one until no parameter and no expression is left.
@@ -181,7 +186,7 @@ export const OPS = defineOps({
       if (!/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(name)) throw new Error('A parameter name starts with a letter and has only letters, digits and _ (such as width or hole_d).');
       if (RESERVED.has(name.toLowerCase())) throw new Error(`"${name}" is a word the expressions use already. Pick another name.`);
       if (!expr) throw new Error(`Give ${name} a value, such as 40 or width / 2.`);
-      try { checkSyntax(inUnits(expr, exprUnits(doc))); scopeOf(doc, [...(doc.params || []).filter((q) => q.name !== name), { name, expr }]).get(name); } catch (e) { throw new Error(stop(`${name}: ${exprWords(e)}`)); }
+      try { checkSyntax(inUnits(expr, exprUnits(doc))); scopeOf(doc, [...(doc.params || []).filter((q) => q.name !== name), { name, expr }]).get(name); } catch (e) { throw new Error(stop(`${name}: ${exprWords(e, expr)}`)); }
       return { op: 'set_param', name, expr };
     },
     apply(doc, op) { const ps = (doc.params = doc.params || []), q = ps.find((x) => x.name === op.name); if (q) q.expr = op.expr; else ps.push({ name: op.name, expr: op.expr }); },
@@ -206,17 +211,18 @@ export const OPS = defineOps({
       const c = { op: 'add_constraint', page: op.page, id: ctx.newId('k'), type, refs };
       if (op.axis !== undefined) { if (type !== 'distance' || !['x', 'y'].includes(op.axis) || refs.some((r) => !(r in geo.points))) throw new Error('Only a distance between two points can be taken across (x) or down (y).'); c.axis = op.axis; }
       if (op.diameter !== undefined) { if (type !== 'radius') throw new Error('Only a circle has a diameter.'); c.diameter = !!op.diameter; }
+      if (type === 'angle') c.rays = raysOk(op.rays) || raysOf(geo, refs);
       if (DIM_TYPES.includes(type)) {
         const now = measure(geo, c); c.value = now;
-        if (op.expr !== undefined && op.expr !== null && String(op.expr).trim() !== '') Object.assign(c, valueOf(doc, type, String(op.expr), now));
-        else if (op.value !== undefined) c.value = dimValue(type, op.value, now);
+        if (op.expr !== undefined && op.expr !== null && String(op.expr).trim() !== '') Object.assign(c, valueOf(doc, type, String(op.expr), now), { given: true });
+        else if (op.value !== undefined) { c.value = dimValue(type, op.value, now); c.given = true; }
         if (op.dim !== undefined) c.dim = { off: finite(op.dim && op.dim.off !== undefined ? op.dim.off : 0, 'A dimension offset') };
         if (op.driving === false) c.driving = false;
       }
       return c;
     },
     apply(doc, op) {
-      const p = pageOf(doc, op.page), { op: _, page, ...c } = op; const sign = signOf(p, c); if (sign !== undefined) c.sign = sign;
+      const p = pageOf(doc, op.page), { op: _, page, given, ...c } = op; const sign = signOf(p, c); if (sign !== undefined) c.sign = sign;
       (p.constraints = p.constraints || []).push(c);
     },
     say: (op, doc) => `${cap(constraintWords(pageOf(doc, op.page), op, fmtOf(doc)))} added`,
@@ -230,6 +236,10 @@ export const OPS = defineOps({
         if (!DIM_TYPES.includes(c.type)) throw new Error(`${TYPE_CAP[c.type]} has no value to change.`);
         const now = c.value; if (op.expr !== undefined && op.expr !== null && String(op.expr).trim() !== '') Object.assign(o, valueOf(doc, c.type, String(op.expr), now)); else { o.value = dimValue(c.type, op.value, now); o.expr = null; }
       }
+      if (op.rays !== undefined) { // the angle on another side of the corner: what is drawn stays, and the number is that of the other side
+        if (c.type !== 'angle' || !raysOk(op.rays)) throw new Error('Only an angle can be taken on another side of its corner.'); const geo = pageGeometry(p), v = c.refs.every((r) => kindOfRef(geo, r)) ? measure(geo, { ...c, rays: op.rays }) : c.value;
+        o.rays = [...op.rays]; if (Math.abs(Math.abs(v) - Math.abs(c.value)) > 1e-9) { o.value = v; o.expr = null; } else if (Math.sign(v) !== Math.sign(c.value)) o.value = v;
+      }
       if (op.off !== undefined) o.off = finite(op.off, 'A dimension offset');
       if (op.driving !== undefined) { if (!DIM_TYPES.includes(c.type)) throw new Error('Only a dimension can be made reference only.'); o.driving = !!op.driving; }
       if (Object.keys(o).length === 3) throw new Error('Nothing to change.');
@@ -237,7 +247,7 @@ export const OPS = defineOps({
     },
     apply(doc, op) {
       const c = pageOf(doc, op.page).constraints.find((k) => k.id === op.id);
-      if (op.value !== undefined) c.value = op.value; if (op.expr === null) delete c.expr; else if (op.expr !== undefined) c.expr = op.expr;
+      if (op.value !== undefined) c.value = op.value; if (op.expr === null) delete c.expr; else if (op.expr !== undefined) c.expr = op.expr; if (op.rays) c.rays = op.rays;
       if (op.off !== undefined) c.dim = { ...(c.dim || {}), off: op.off };
       if (op.driving === false) c.driving = false; else if (op.driving === true) delete c.driving;
     },
@@ -603,7 +613,7 @@ export const OPS = defineOps({
       const to = (r) => { const k = no.get(nodeOfRef(r)); if (k === undefined) return r; const [, sep, i] = r.match(/([:~])(\d+)$/) || []; if (sep === undefined) return r; const a = op.at[k][+i]; if (sep === ':') return `${n.id}:${a}`; const b = op.at[k][+i + 1]; return `${n.id}~${(a + 1) % all === b ? a : b}`; };
       n.anchors = op.anchors; n.closed = op.closed; for (const id of op.ids.slice(1)) { const f = find(p, id); f.list.splice(f.index, 1); }
       if (!p.constraints) return; const mine = (c) => c.refs.some((r) => no.has(nodeOfRef(r))); p.constraints = p.constraints.map((c) => (mine(c) ? { ...c, refs: c.refs.map(to) } : c)).filter((c) => c.refs.length !== 2 || c.refs[0] !== c.refs[1]); // ends that were held together are one point now
-      const geo = pageGeometry(p); for (const c of p.constraints) if (c.refs.some((r) => nodeOfRef(r) === n.id) && c.refs.every((r) => kindOfRef(geo, r))) { if (c.type === 'angle') c.value = measure(geo, c); delete c.sign; const sign = signOf(p, c); if (sign !== undefined) c.sign = sign; }
+      const geo = pageGeometry(p); for (const c of p.constraints) if (c.refs.some((r) => nodeOfRef(r) === n.id) && c.refs.every((r) => kindOfRef(geo, r))) { if (c.type === 'angle') { aimRays(geo, c); c.value = measure(geo, c); } delete c.sign; const sign = signOf(p, c); if (sign !== undefined) c.sign = sign; }
     },
     say: (op, doc) => { const p = pageOf(doc, op.page), name = find(p, op.ids[0]).node.name; return op.ids.length === 1 ? `${name} closed` : `${op.ids.length} lines joined into ${name}${op.closed ? ', a closed outline' : ', still open at its ends'}`; },
     targets: (op) => op.ids,
@@ -719,8 +729,8 @@ const SIZES = { add_constraint: (op) => (op.value !== undefined ? op.id : null),
  * lies in it, it is the outer one that stays. Only when the rest of the drawing does not allow that may everything move a little.
  */
 function settle(r) {
-  const doc = r.doc, holds = new Map(), touched = new Set(), sized = new Set();
-  for (const st of r.steps) { const p = st.op.page; if (p) touched.add(p); if (st.op.op === 'set_param' || st.op.op === 'remove_param') for (const pg of doc.pages) touched.add(pg.id); if (SIZES[st.op.op]) sized.add(SIZES[st.op.op](st.op)); const h = HOLDS[st.op.op]; if (h && p) { const set = holds.get(p) || new Set(); const pg = doc.pages.find((q) => q.id === p); for (const d of deep(pg, h(st.op))) set.add(d); holds.set(p, set); } }
+  const doc = r.doc, holds = new Map(), touched = new Set(), sized = new Set(), added = new Set(), asked = new Set();
+  for (const st of r.steps) { const p = st.op.page; if (p) touched.add(p); if (st.op.op === 'set_param' || st.op.op === 'remove_param') for (const pg of doc.pages) touched.add(pg.id); if (st.op.op === 'add_constraint' && DIM_TYPES.includes(st.op.type) && !st.op.given && st.op.driving !== false) asked.add(st.op.id); if (st.op.op === 'add_constraint' && !DIM_TYPES.includes(st.op.type) && st.op.type !== 'fixed') added.add(st.op.id); if (SIZES[st.op.op]) sized.add(SIZES[st.op.op](st.op)); const h = HOLDS[st.op.op]; if (h && p) { const set = holds.get(p) || new Set(); const pg = doc.pages.find((q) => q.id === p); for (const d of deep(pg, h(st.op))) set.add(d); holds.set(p, set); } }
   let dropped = 0; const said = []; // sizes that changed because the dimensions left no other way: never without a word
   for (const pg of doc.pages) {
     if (pg.constraints && !pg.constraints.length) delete pg.constraints; if (!touched.has(pg.id) || !pg.constraints) continue;
@@ -728,8 +738,12 @@ function settle(r) {
     for (const c of pg.constraints) if (c.expr) { try { values[c.id] = exprValue(doc, c.type, c.expr, c.value); if (Math.abs(values[c.id] - c.value) > 1e-9) sized.add(c.id); c.value = values[c.id]; } catch (e) { throw new OpError(`${cap(constraintWords(pg, c, fmtOf(doc)))}: ${e.message}`, { index: r.steps.length - 1 }); } }
     const hold = holds.get(pg.id) || new Set(), pin = new Map(), geo = pageGeometry(pg);
     for (const c of pg.constraints) if (sized.has(c.id) && c.driving !== false && c.type === 'distance' && c.refs.every((x) => kindOfRef(geo, x))) { const [a, b] = c.refs.map((x) => boxOf(geo.owner[x])), r = c.refs[inside(a, b) && !inside(b, a) ? 1 : 0], q = geo.lines[r] ? geo.lines[r][0] : r, id = nodeOfRef(q); if (!hold.has(id) && !pin.has(id)) pin.set(id, q); }
+    for (const c of pg.constraints) if (added.has(c.id)) for (const x of c.refs) { const n = geo.owner[x]; if (geo.lines[x] && n.type === 'path' && n.anchors.length > 2 && !hold.has(n.id) && !pin.has(n.id)) pin.set(n.id, geo.lines[x][0]); } // a side of an outline is set straight about its own first point, and the rest stays
+    for (const c of pg.constraints) if (sized.has(c.id) && c.driving !== false && c.type === 'angle' && c.refs.every((x) => kindOfRef(geo, x))) { const [a, b] = c.refs.map((x) => geo.lines[x]), ends = a.flatMap((i) => b.map((j) => [i, j])).find(([i, j]) => Math.hypot(geo.points[i][0] - geo.points[j][0], geo.points[i][1] - geo.points[j][1]) < 1e-6); for (const q of ends || []) if (!hold.has(nodeOfRef(q)) && !pin.has(nodeOfRef(q))) pin.set(nodeOfRef(q), q); } // sides that meet turn about the corner they share
     const s = solvePage(pg, { hold, pin: new Set(pin.values()), values, fmt: fmtOf(doc) }); dropped += s.stale.length; said.push(...s.said);
     if (!s.ok) throw new OpError(`${s.words}${holds.get(pg.id) ? ' Change or delete the constraint first.' : ''}`, { index: r.steps.length - 1 });
+    const over = asked.size ? pg.constraints.filter((c) => asked.has(c.id)).map((c) => c.id) : []; if (over.length) for (const id of settledBy(pg, over, values)) { const c = pg.constraints.find((k) => k.id === id); c.driving = false; said.push(`${cap(constraintWords(pg, c, fmtOf(doc)))} follows from the others, so it is reference only`); }
+    const now = pageGeometry(pg); for (const c of pg.constraints) if (c.driving === false && DIM_TYPES.includes(c.type) && c.refs.every((x) => kindOfRef(now, x))) c.value = measure(now, c); // what only shows a size shows the one there is now
     if (!pg.constraints.length) delete pg.constraints;
   }
   if (doc.exprUnits && !hasExpr(doc)) delete doc.exprUnits;
@@ -781,7 +795,7 @@ export function cleanLayers(list, seen = new Set(), depth = 0) {
 }
 function cleanConstraints(list) {
   if (!Array.isArray(list) || !list.every((c) => c && typeof c.id === 'string' && CON_TYPES.includes(c.type) && Array.isArray(c.refs) && c.refs.every((r) => typeof r === 'string') && (!DIM_TYPES.includes(c.type) || Number.isFinite(c.value)))) throw new Error('the constraints cannot be read');
-  return list.map((c) => { const o = { ...c }; if (o.expr !== undefined && typeof o.expr !== 'string') delete o.expr; if (o.axis !== undefined && o.axis !== 'x' && o.axis !== 'y') delete o.axis; if (o.dim !== undefined) { if (o.dim && Number.isFinite(o.dim.off)) o.dim = { off: o.dim.off }; else delete o.dim; } return o; });
+  return list.map((c) => { const o = { ...c }; if (o.expr !== undefined && typeof o.expr !== 'string') delete o.expr; if (o.axis !== undefined && o.axis !== 'x' && o.axis !== 'y') delete o.axis; if (o.rays !== undefined && !(o.type === 'angle' && raysOk(o.rays))) delete o.rays; if (o.dim !== undefined) { if (o.dim && Number.isFinite(o.dim.off)) o.dim = { off: o.dim.off }; else delete o.dim; } return o; });
 }
 
 /** A drawing from a file, or an Error with a plain sentence. Missing pieces of an older or hand-made file are filled in. */

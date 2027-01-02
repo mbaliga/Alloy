@@ -265,7 +265,7 @@ function solveComponent(st, W, ctx, comp, winvGlobal, maxIter, drag) {
   F0.acc.forEach((i, p) => { accPos[i] = p; });
   const zOf = new Map();
   const colVec = new Map();
-  rows.forEach((row, i) => {
+  if (ctx.free) rows.forEach((row, i) => {
     if (accPos[i] < 0) return;
     for (let t = 0; t < row.cols.length; t++) {
       const u = row.cols[t];
@@ -273,7 +273,7 @@ function solveComponent(st, W, ctx, comp, winvGlobal, maxIter, drag) {
       colVec.get(u)[accPos[i]] += row.vals[t];
     }
   });
-  unk.forEach((u, i) => {
+  if (ctx.free) unk.forEach((u, i) => {
     const v = colVec.get(i);
     zOf.set(u, { comp: comp.id, z: v ? forward(F0, v) : new Float64Array(0) });
   });
@@ -343,7 +343,7 @@ export function run(st, opts = {}) {
   const values = [];
   for (const e of st.eqs) if (e.cIndex >= 0 && e.kind !== 'angle') values.push(e.value);
   const S = sketchScale(W.GX, W.GY, W.GR, values);
-  const ctx = { S, tol: POS_REL * S, minLen: POS_REL * S, loc: new Int32Array(nU).fill(-1) };
+  const ctx = { S, tol: POS_REL * S, minLen: POS_REL * S, free: opts.free !== false, loc: new Int32Array(nU).fill(-1) };
 
   // Degenerate input is reported and left out, never divided by.
   const degenerate = [];
@@ -446,14 +446,14 @@ export function run(st, opts = {}) {
   };
   const free = [];
   const dofOfGroup = new Map();
-  st.pointIds.forEach((id, p) => {
+  if (ctx.free) st.pointIds.forEach((id, p) => {
     const g = st.grp[p];
     if (st.groups[g].fixed) return;
     if (!dofOfGroup.has(g)) dofOfGroup.set(g, pointDof(g));
     const d = dofOfGroup.get(g);
     if (d > 0) free.push({ point: id, dof: d });
   });
-  st.circleIds.forEach((id, j) => {
+  if (ctx.free) st.circleIds.forEach((id, j) => {
     const u = st.ur[j];
     if (u < 0) return;
     const z = zOf.get(u);
@@ -494,8 +494,8 @@ export function createSolver(sketch) {
   const commit = (W) => { st.GX = W.GX; st.GY = W.GY; st.GR = W.GR; };
 
   const solver = {
-    solve() {
-      const { report, W } = run(st);
+    solve({ free = true } = {}) {
+      const { report, W } = run(st, { free });
       if (report.ok) commit(W);
       return report;
     },

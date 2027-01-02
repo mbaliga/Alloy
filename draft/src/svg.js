@@ -37,15 +37,15 @@ export function pathData(n) {
 }
 function nodeSVG(n, defs, ind) {
   if (n.hidden) return '';
-  const id = ` id="${esc(n.id)}"`, kids = (list) => list.map((k) => nodeSVG(k, defs, ind + '  ')).join('');
+  const id = ` id="${esc(n.id)}"`, named = n.name && n.type !== 'text' ? ` data-name="${esc(n.name)}"` : '', kids = (list) => list.map((k) => nodeSVG(k, defs, ind + '  ')).join('');
   if (n.type === 'group') return `${ind}<g${id} data-name="${esc(n.name)}">\n${kids(n.children || [])}${ind}</g>\n`;
   if (n.type === 'frame') { // a frame without a fill is clear, as it is on the canvas
     const clip = `clip-${defs.length}`; defs.push(`<clipPath id="${clip}"><rect x="${n6(n.x)}" y="${n6(n.y)}" width="${n6(n.w)}" height="${n6(n.h)}"/></clipPath>`);
     return `${ind}<g${id} data-name="${esc(n.name)}" clip-path="url(#${clip})">\n${n.fill ? `${ind}  <rect x="${n6(n.x)}" y="${n6(n.y)}" width="${n6(n.w)}" height="${n6(n.h)}" fill="${n.fill.color}"${n.fill.opacity < 1 ? ` fill-opacity="${n6(n.fill.opacity)}"` : ''}/>\n` : ''}${kids(n.children || [])}${ind}</g>\n`;
   }
-  if (n.type === 'rect') return `${ind}<rect${id} x="${n6(n.x)}" y="${n6(n.y)}" width="${n6(n.w)}" height="${n6(n.h)}"${n.radius ? ` rx="${n6(n.radius)}"` : ''} ${styleAttrs(n)}/>\n`;
-  if (n.type === 'ellipse') return `${ind}<ellipse${id} cx="${n6(n.x + n.w / 2)}" cy="${n6(n.y + n.h / 2)}" rx="${n6(n.w / 2)}" ry="${n6(n.h / 2)}" ${styleAttrs(n)}/>\n`;
-  if (n.type === 'path') return `${ind}<path${id} d="${pathData(n)}"${n.rings || n.fill && n.closed && n.anchors.length > 3 ? ' fill-rule="evenodd"' : ''} ${styleAttrs(n)}/>\n`;
+  if (n.type === 'rect') return `${ind}<rect${id} x="${n6(n.x)}" y="${n6(n.y)}" width="${n6(n.w)}" height="${n6(n.h)}"${n.radius ? ` rx="${n6(n.radius)}"` : ''} ${styleAttrs(n)}${named}/>\n`;
+  if (n.type === 'ellipse') return `${ind}<ellipse${id} cx="${n6(n.x + n.w / 2)}" cy="${n6(n.y + n.h / 2)}" rx="${n6(n.w / 2)}" ry="${n6(n.h / 2)}" ${styleAttrs(n)}${named}/>\n`;
+  if (n.type === 'path') return `${ind}<path${id} d="${pathData(n)}"${n.rings || n.fill && n.closed && n.anchors.length > 3 ? ' fill-rule="evenodd"' : ''} ${styleAttrs(n)}${named}/>\n`;
   if (n.type === 'text') {
     const anchor = { left: 'start', center: 'middle', right: 'end' }[n.align], x = n.align === 'center' ? n.x + n.w / 2 : n.align === 'right' ? n.x + n.w : n.x;
     const lines = String(n.text).split('\n').map((l, i) => `<tspan x="${n6(x)}" y="${n6(n.y + (i * LINE_HEIGHT + 0.5 * (LINE_HEIGHT - 1) + 0.8) * n.size)}">${esc(l)}</tspan>`).join('');
@@ -107,7 +107,7 @@ function paint(v, current, lost) {
   if (l === 'none' || l === 'transparent') return 'none'; if (l === 'currentcolor') return paint(current || '#000000', null, lost); if (l.startsWith('url(')) return { url: s };
   const c = readColour(l); if (!c) lost(); return c || { color: '#000000', opacity: 1 };
 }
-const STYLE_KEYS = ['fill', 'stroke', 'stroke-width', 'opacity', 'fill-opacity', 'stroke-opacity', 'fill-rule', 'display', 'visibility', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'font-size', 'font-family', 'font-weight', 'text-anchor', 'color', 'clip-path', 'mask', 'filter', 'marker-start', 'marker-mid', 'marker-end', 'marker'];
+const STYLE_KEYS = ['fill', 'stroke', 'stroke-width', 'opacity', 'fill-opacity', 'stroke-opacity', 'fill-rule', 'display', 'visibility', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'font-size', 'font-family', 'font-weight', 'text-anchor', 'color', 'clip-path', 'mask', 'filter', 'marker-start', 'marker-mid', 'marker-end', 'marker', 'vector-effect'];
 const declared = (text, s = {}) => { for (const part of String(text || '').split(';')) { const [k, ...v] = part.split(':'), key = (k || '').trim().toLowerCase(); if (STYLE_KEYS.includes(key) && v.length) s[key] = v.join(':').replace(/!important/i, '').trim(); } return s; };
 /** The rules of every <style> in the file that name a tag, a class or an id, in the order they win: [{ tag, id, classes, set }]. */
 export function readStyles(root, note = () => {}) {
@@ -226,9 +226,16 @@ export function fromSVG(text, { ppi = 96 } = {}) {
   let VW = box ? vb[2] : W ?? 300, VH = box ? vb[3] : H ?? 150, VD = Math.hypot(VW, VH) / Math.SQRT2;
   const base = sizeless ? [25.4 / ppi, 0, 0, 25.4 / ppi, 0, 0] : mul([UNITS.px, 0, 0, UNITS.px, 0, 0], box ? viewOf(vb, W ?? (H * vb[2]) / vb[3], H ?? (W * vb[3]) / vb[2], svg.attrs.preserveAspectRatio) : [1, 0, 0, 1, 0, 0]);
   const lost = () => note('colours Draft does not know, drawn black');
-  const walkEl = (el, m, st) => {
-    if (SKIP.has(el.name)) return; const own = ownStyle(el, rules), { 'clip-path': clip, mask, filter, 'marker-start': ms, 'marker-mid': mm, 'marker-end': me, marker, opacity, ...rest } = own, s = { ...st, ...rest };
-    if (s.display === 'none' || s.visibility === 'hidden') return; const set = (v) => v !== undefined && v !== 'none';
+  const called = (A) => { const own = A['inkscape:label'] || A['data-name'], id = A.id; return own || (id && !/^(?:[a-z]+[-_]?\d[\d-]*|(?:s|gr|f)_[a-z0-9]{8,}|svg|path|rect)$/i.test(id) ? id : undefined); }; // an id a program made up is no name
+  let into = out; // the list shapes go to: the file's own, or that of the group they are in
+  const walkEl = (el, m, st, seen = false) => {
+    if (SKIP.has(el.name) || el.name.includes(':')) return; // what has a prefix is some program's own setting, nothing to draw
+    const own = ownStyle(el, rules), { 'clip-path': clip, mask, filter, 'marker-start': ms, 'marker-mid': mm, 'marker-end': me, marker, opacity, 'vector-effect': effect, display, ...rest } = own, s = { ...st, ...rest };
+    if (display === 'none' && !seen && el.name !== 'g') { note('hidden shapes, left out'); return; }
+    if (display === 'none' && !seen) { // switched off in the file: it comes in switched off
+      const was = into, got = []; into = got; walkEl(el, m, st, true); into = was; if (got.length) { note('hidden layers, brought in hidden'); into.push(got.length === 1 && got[0].kind === 'group' ? { ...got[0], hidden: true } : { kind: 'group', name: called(el.attrs) || 'Hidden', hidden: true, children: got }); } return;
+    }
+    if (s.visibility === 'hidden') return; const set = (v) => v !== undefined && v !== 'none';
     if (set(clip)) note('clipped areas, shown whole'); if (set(mask)) note('masks, left off'); if (set(filter)) note('filters such as shadows and blurs'); if ([ms, mm, me, marker].some(set)) note('arrowheads and other markers');
     const op = alphaOf(opacity) * (st.op ?? 1); s.op = op;
     const mt = el.attrs.transform ? mul(m, parseTransform(el.attrs.transform)) : m, A = el.attrs, len = (v, def, whole) => userLen(v, def, whole);
@@ -236,16 +243,20 @@ export function fromSVG(text, { ppi = 96 } = {}) {
       const v = nums(A.viewBox), x = len(A.x, 0, VW), y = len(A.y, 0, VH), w = len(A.width, VW, VW), h = len(A.height, VH, VH), own = v.length === 4 && v[2] > 0 && v[3] > 0, was = [VW, VH, VD]; if (!(w > 0 && h > 0)) return;
       [VW, VH] = own ? [v[2], v[3]] : [w, h]; VD = Math.hypot(VW, VH) / Math.SQRT2; const inner = mul(mt, mul([1, 0, 0, 1, x, y], own ? viewOf(v, w, h, A.preserveAspectRatio) : [1, 0, 0, 1, 0, 0])); for (const c of el.kids) walkEl(c, inner, s); [VW, VH, VD] = was; return;
     }
-    if (el.name === 'g' || el.name === 'svg' || el.name === 'a' || el.name === 'switch') { for (const c of el.kids) walkEl(c, mt, s); return; }
+    if (el.name === 'g' || el.name === 'svg' || el.name === 'a' || el.name === 'switch') {
+      const was = into, got = []; if (el.name === 'g') into = got; for (const c of el.kids) walkEl(c, mt, s); into = was; if (!got.length) return; // groups stay groups, and the layers of a drawing program keep their names; a group round one thing that says nothing of it goes
+      const name = called(A), layer = A['inkscape:groupmode'] === 'layer' ? name || A.id : undefined; if (got.length === 1 && !name && !layer) into.push(got[0]); else into.push({ kind: 'group', ...(name ? { name } : {}), ...(layer ? { layer } : {}), children: got }); return;
+    }
     if (['image', 'use', 'foreignObject'].includes(el.name)) { note(el.name === 'image' ? 'pictures' : el.name === 'use' ? 'reused symbols' : 'embedded HTML'); return; }
     const inked = (v, what) => { const c = paint(v, s.color, lost); if (c && c.url) { note(`gradient or pattern ${what}, drawn as flat grey`); return { color: '#9aa3ad', opacity: 1 }; } return c && c !== 'none' ? c : null; }, r3 = (v) => Math.round(v * 1000) / 1000;
     const fc = inked(s.fill ?? '#000000', 'fills'), sc = inked(s.stroke ?? 'none', 'strokes'), scale = Math.sqrt(Math.abs(mt[0] * mt[3] - mt[1] * mt[2])) || 1;
     const fill = fc ? { color: fc.color, opacity: r3(op * fc.opacity * alphaOf(s['fill-opacity'])) } : null;
-    const dash = s['stroke-dasharray'] && s['stroke-dasharray'] !== 'none' ? nums(s['stroke-dasharray']).map((v) => v * scale) : null, sw = userLen(s['stroke-width'], 1, VD) * scale;
+    const per = effect === 'non-scaling-stroke' ? (sizeless ? 25.4 / ppi : UNITS.px) : scale; // such a line has the width it says on the page, however the shape is scaled
+    const dash = s['stroke-dasharray'] && s['stroke-dasharray'] !== 'none' ? nums(s['stroke-dasharray']).map((v) => v * per) : null, sw = userLen(s['stroke-width'], 1, VD) * per;
     const stroke = sc && sw > 0 ? { color: sc.color, width: Math.max(sw, 0.001), opacity: r3(op * sc.opacity * alphaOf(s['stroke-opacity'])), cap: ['butt', 'round', 'square'].includes(s['stroke-linecap']) ? s['stroke-linecap'] : 'butt', join: ['miter', 'round', 'bevel'].includes(s['stroke-linejoin']) ? s['stroke-linejoin'] : 'miter', ...(dash && dash.some((v) => v > 0) ? { dash: dash.slice(0, 8) } : {}) } : null;
     const style = { fill, stroke }, axis = Math.abs(mt[1]) < 1e-12 && Math.abs(mt[2]) < 1e-12 && mt[0] > 0 && mt[3] > 0;
     const pushPath = (subs, name) => {
-      const keep = subs.filter((p) => p.anchors.length >= 2).map((p) => shut(p, 1e-3 / scale)); if (!keep.length) return; const mapped = (p) => p.anchors.map((a) => mapAnchor(mt, a)), put = (rings, o) => { if (rings.length) out.push({ kind: 'path', anchors: rings[0], closed: true, rings: rings.slice(1), ...o, name }); };
+      const keep = subs.filter((p) => p.anchors.length >= 2).map((p) => shut(p, 1e-3 / scale)); if (!keep.length) return; const mapped = (p) => p.anchors.map((a) => mapAnchor(mt, a)), put = (rings, o) => { if (rings.length) into.push({ kind: 'path', anchors: rings[0], closed: true, rings: rings.slice(1), ...o, name }); };
       // Draft fills even-odd; SVG fills everything an outline goes round unless it says otherwise, so an outline over itself is redrawn to fill the same
       const many = (list, o) => {
         if (!list.length) return; const rings = list.map(mapped), same = !o.fill || s['fill-rule'] === 'evenodd' ? null : evenOdd(rings); if (same === undefined) note('outlines over each other, left empty where they overlap');
@@ -254,20 +265,20 @@ export function fromSVG(text, { ppi = 96 } = {}) {
       const open = keep.filter((p) => !p.closed), closed = keep.filter((p) => p.closed), area = keep.filter((p) => p.closed || p.anchors.length > 2 || p.anchors.some((a) => a.ox !== undefined));
       if (!open.length) { many(closed, style); return; }
       if (fill) many(area, { fill, stroke: null }); // a fill closes an outline that was left open, its stroke does not
-      if (stroke) { many(closed, { fill: null, stroke }); for (const p of open) out.push({ kind: 'path', anchors: mapped(p), closed: false, fill: null, stroke, name }); } else if (!area.length) note('shapes with no fill and no stroke');
+      if (stroke) { many(closed, { fill: null, stroke }); for (const p of open) into.push({ kind: 'path', anchors: mapped(p), closed: false, fill: null, stroke, name }); } else if (!area.length) note('shapes with no fill and no stroke');
     };
-    const name = A.id || undefined;
+    const name = called(A);
     if (!fill && !stroke && el.name !== 'text') { note('shapes with no fill and no stroke'); return; }
     if (el.name === 'rect') {
       const x = len(A.x, 0, VW), y = len(A.y, 0, VH), w = len(A.width, 0, VW), h = len(A.height, 0, VH); if (!(w > 0 && h > 0)) return;
       const rx = Math.min(len(A.rx ?? A.ry, 0, VW), w / 2), ry = Math.min(len(A.ry ?? A.rx, 0, VH), h / 2);
-      if (axis && Math.abs(rx - ry) < 1e-9 && Math.abs(mt[0] - mt[3]) < 1e-9 * mt[0] || axis && !(rx > 0 && ry > 0)) { const [x0, y0] = ap(mt, x, y), [x1, y1] = ap(mt, x + w, y + h); out.push({ kind: 'rect', x: x0, y: y0, w: x1 - x0, h: y1 - y0, ...(rx > 0 && ry > 0 ? { radius: rx * mt[0] } : {}), ...style, name }); return; }
+      if (axis && Math.abs(rx - ry) < 1e-9 && Math.abs(mt[0] - mt[3]) < 1e-9 * mt[0] || axis && !(rx > 0 && ry > 0)) { const [x0, y0] = ap(mt, x, y), [x1, y1] = ap(mt, x + w, y + h); into.push({ kind: 'rect', x: x0, y: y0, w: x1 - x0, h: y1 - y0, ...(rx > 0 && ry > 0 ? { radius: rx * mt[0] } : {}), ...style, name }); return; }
       if (!(rx > 0 && ry > 0) || Math.abs(rx - ry) < 1e-9) { pushPath([asPath({ type: 'rect', x, y, w, h, radius: ry > 0 ? rx : 0 })], name); return; }
       const q = asPath({ type: 'rect', x: x / rx, y: y / ry, w: w / rx, h: h / ry, radius: 1 }); pushPath([{ closed: true, anchors: q.anchors.map((a) => mapAnchor([rx, 0, 0, ry, 0, 0], a)) }], name); return;
     }
     if (el.name === 'circle' || el.name === 'ellipse') {
       const cx = len(A.cx, 0, VW), cy = len(A.cy, 0, VH), rx = el.name === 'circle' ? len(A.r, 0, VD) : len(A.rx, 0, VW), ry = el.name === 'circle' ? rx : len(A.ry, 0, VH); if (!(rx > 0 && ry > 0)) return;
-      if (axis) { const [x0, y0] = ap(mt, cx - rx, cy - ry), [x1, y1] = ap(mt, cx + rx, cy + ry); out.push({ kind: 'ellipse', x: x0, y: y0, w: x1 - x0, h: y1 - y0, ...style, name }); return; }
+      if (axis) { const [x0, y0] = ap(mt, cx - rx, cy - ry), [x1, y1] = ap(mt, cx + rx, cy + ry); into.push({ kind: 'ellipse', x: x0, y: y0, w: x1 - x0, h: y1 - y0, ...style, name }); return; }
       pushPath([asPath({ type: 'ellipse', x: cx - rx, y: cy - ry, w: 2 * rx, h: 2 * ry })], name); return;
     }
     if (el.name === 'line') { pushPath([{ anchors: [{ x: len(A.x1, 0, VW), y: len(A.y1, 0, VH) }, { x: len(A.x2, 0, VW), y: len(A.y2, 0, VH) }], closed: false }], name); return; }
@@ -278,10 +289,10 @@ export function fromSVG(text, { ppi = 96 } = {}) {
       const size = userLen(s['font-size'], 16) * scale, fam = String(s['font-family'] || '').toLowerCase(), font = /mono|courier|consol/.test(fam) ? 'mono' : /serif|times|georgia/.test(fam) && !/sans/.test(fam) ? 'serif' : 'sans', first = (v, whole) => userLen(String(v ?? '').trim().split(/[\s,]+/)[0] || undefined, 0, whole);
       const own1 = at ? at.attrs : {}, [x, y] = ap(mt, first(A.x ?? own1.x, VW), first(A.y ?? own1.y, VH)); if (!axis) note('turned or slanted text, set straight');
       const align = { middle: 'center', end: 'right' }[s['text-anchor']] || 'left', weight = /bold|[6-9]00/.test(String(s['font-weight'] || '')) ? 700 : 400, w = wordsWidth({ text: words.join('\n'), size, font, weight });
-      out.push({ kind: 'text', x: align === 'center' ? x - w / 2 : align === 'right' ? x - w : x, y: y - 0.925 * size, w, h: words.length * size * LINE_HEIGHT, size, font, weight, align, text: words.join('\n'), fill: fill || { color: '#000000', opacity: 1 }, name }); // y is the baseline: the box starts above it
+      into.push({ kind: 'text', x: align === 'center' ? x - w / 2 : align === 'right' ? x - w : x, y: y - 0.925 * size, w, h: words.length * size * LINE_HEIGHT, size, font, weight, align, text: words.join('\n'), fill: fill || { color: '#000000', opacity: 1 }, name }); // y is the baseline: the box starts above it
       return;
     }
-    if (el.kids.length) for (const c of el.kids) walkEl(c, mt, s); else note('items of other kinds');
+    if (el.kids.length) for (const c of el.kids) walkEl(c, mt, s); else note(`"${el.name}" items`);
   };
   walkEl(svg, base, {});
   return { nodes: out, notes: [...notes].map(([what, n]) => `${n} × ${what}`), ...(sizeless ? { sizeless: true } : {}) };

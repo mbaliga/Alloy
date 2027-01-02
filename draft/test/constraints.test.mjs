@@ -137,3 +137,48 @@ test('any mix of constraints: what is not said has kept its size, and every dime
   }
   assert.ok(done > 250, `${done} steps`);
 });
+
+// ───────── an outline keeps its own sides and corners when one of its sizes is set
+const turnOf = (n) => n.anchors.map((p, i, l) => { const o = l.at(i - 1), q = l[(i + 1) % l.length], u = [p.x - o.x, p.y - o.y], v = [q.x - p.x, q.y - p.y]; return Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]) * 180 / Math.PI; });
+const same = (a, b, e, m) => a.forEach((v, i) => near(v, b[i], e, `${m} ${i}:`)), places = (n) => n.anchors.map((p) => [p.x, p.y].map((v) => Math.round(v * 1e6) / 1e6)), shut = (name, ...p) => ({ ...rail(name, ...p), closed: true });
+const bracket = [[20, 20], [100, 20], [100, 40], [40, 40], [40, 90], [20, 90]], turned = (pts, deg) => pts.map(([x, y]) => { const a = deg * Math.PI / 180; return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]; });
+test('each side of a bracket can be sized: the corners stay square, on the page or turned, and nothing is said', () => {
+  for (const deg of [0, 30, -71]) for (let i = 0; i < 6; i++) for (const by of [-0.5, 7]) {
+    const s = sheet(shut('Bracket', ...turned(bracket, deg))), was = s.at('Bracket'), side = Math.hypot(was.anchors[(i + 1) % 6].x - was.anchors[i].x, was.anchors[(i + 1) % 6].y - was.anchors[i].y), k = s.con('distance', [`Bracket:${i}`, `Bracket:${(i + 1) % 6}`]), r = s.set(k, side + by), now = s.at('Bracket');
+    assert.deepEqual(r.said, [], `${deg} side ${i}`); same(turnOf(now), turnOf(was), 1e-6, `${deg} side ${i} ${by}`); near(Math.hypot(now.anchors[(i + 1) % 6].x - now.anchors[i].x, now.anchors[(i + 1) % 6].y - now.anchors[i].y), side + by, 1e-7); same([now.anchors[i].x, now.anchors[i].y], [was.anchors[i].x, was.anchors[i].y], 1e-7, 'it grows away from where the size was taken from'); if (!deg) assert.ok(now.anchors.every((p, j) => { const q = now.anchors[(j + 1) % 6]; return p.x === q.x || p.y === q.y; }), 'exactly level or upright');
+  }
+  const s = sheet(shut('Bracket', ...bracket)); s.set(s.con('distance', ['Bracket:0', 'Bracket:1'], { axis: 'x' }), 79.5); assert.deepEqual(places(s.at('Bracket')), [[20, 20], [99.5, 20], [99.5, 40], [40, 40], [40, 90], [20, 90]], 'the whole right-hand side moves');
+});
+test('round corners, bevels and small parts keep their size; the long sides take up the difference', () => {
+  const s = sheet(shut('Plate', [0, 0], [100, 0], [100, 50], [90, 60], [0, 60])), r = s.set(s.con('distance', ['Plate~4', 'Plate:1']), 105); assert.deepEqual(r.said, []); assert.deepEqual(places(s.at('Plate')), [[0, 0], [105, 0], [105, 50], [95, 60], [0, 60]]);
+  const t = sheet(shut('Round', [20, 20], [100, 20], [100, 80], [20, 80])); t.run({ op: 'fillet', id: t.id.Round, index: 2, radius: 10 }); const arc = (n) => { const [a, b] = [n.anchors[2], n.anchors[3]]; return [b.x - a.x, b.y - a.y, a.ox - a.x, a.oy - a.y, b.ix - b.x, b.iy - b.y]; }, was = arc(t.at('Round')); t.set(t.con('distance', ['Round~4', 'Round:1']), 85); const now = t.at('Round'); same(arc(now), was, 1e-9, 'the corner is the same quarter circle'); assert.deepEqual([now.anchors[0].x, now.anchors[1].x, now.anchors[1].y, now.anchors[0].y], [20, 105, 20, 20]);
+  const u = sheet(shut('Channel', [0, 0], [100, 0], [100, 40], [95, 40], [95, 5], [5, 5], [5, 40], [0, 40])); u.set(u.con('distance', ['Channel:0', 'Channel:1'], { axis: 'x' }), 110); assert.deepEqual(places(u.at('Channel')).map((p) => p[0]), [0, 110, 110, 105, 105, 5, 5, 0], 'both flanges stay 5 mm thick');
+});
+test('when an outline cannot keep its form it is said, also for a size of its own', () => {
+  const s = sheet(shut('Gusset', [0, 0], [80, 0], [0, 60])), r = s.set(s.con('distance', ['Gusset:0', 'Gusset:1'], { axis: 'x' }), 70); assert.deepEqual(places(s.at('Gusset')), [[0, 0], [70, 0], [0, 60]], 'the sides that are square stay'); assert.deepEqual(r.said, ['Gusset changed its form: 2 corners have new angles']);
+  const t = sheet(shut('Box', [0, 0], [80, 0], [80, 40], [0, 40])); t.set(t.con('distance', ['Box:0', 'Box:1'], { axis: 'x' }), 80); const q = t.run({ op: 'add_constraint', type: 'distance', refs: ['Box:3', 'Box:2'], axis: 'x', value: 70 }); assert.match(q.said[0], /^Box changed its form: \d corners have new angles$/); near(t.at('Box').anchors[1].x - t.at('Box').anchors[0].x, 80, 1e-9);
+  const u = sheet(shut('Slab', [0, 0], [80, 0], [80, 40], [0, 40]), rail('Edge', [100, 0], [100, 60])); u.run({ op: 'add_constraint', type: 'coincident', refs: ['Edge:0', 'Slab:1'] }, { op: 'add_constraint', type: 'coincident', refs: ['Edge:1', 'Slab:2'] }); same(turnOf(u.at('Slab')), [90, 90, 90, 90], 1e-6, 'stretched between two places, still square');
+});
+test('a side of an outline can be made upright or square, and the rest stays', () => {
+  const s = sheet(shut('Sheet', [20, 20], [100, 20], [104, 60], [20, 60])); s.con('vertical', ['Sheet~1']); assert.deepEqual(places(s.at('Sheet')), [[20, 20], [100, 20], [100, 60], [20, 60]]);
+  const t = sheet(shut('Skew', ...turned([[0, 0], [80, 0], [83, 40], [0, 40]], 20))); t.con('perpendicular', ['Skew~0', 'Skew~1']); same(turnOf(t.at('Skew')).slice(0, 2), [90, 90], 1e-6, 'square');
+});
+test('any outline of level and upright sides keeps its corners through any run of sizes, or says that it did not', () => {
+  let seed = 7; const R = () => (seed = (seed * 16807) % 2147483647) / 2147483647, pick = (n) => Math.floor(R() * n); let kept = 0;
+  for (let round = 0; round < 60; round++) {
+    const top = [], steps = 1 + pick(4); let x = 0, y = -10 * (2 + pick(4)); for (let i = 0; i < steps; i++) { top.push([x, y]); x += 10 * (1 + pick(5)); top.push([x, y]); let to = y; while (to === y) to = -10 * (2 + pick(6)); y = to; } const pts = [[x, 0], [0, 0], ...top], n = pts.length, s = sheet(shut('Part', ...pts));
+    for (let k = 0; k < 4; k++) { const i = pick(n), j = (i + 1) % n, a = s.at('Part').anchors, was = Math.hypot(a[i].x - a[j].x, a[i].y - a[j].y), form = turnOf(s.at('Part')); let r; try { r = s.run({ op: 'add_constraint', type: 'distance', refs: [`Part:${i}`, `Part:${j}`], value: Math.round(was * (0.9 + R() * 0.4) * 10) / 10 }); } catch (e) { assert.match(e.message, /cannot hold|cannot be placed/); continue; } s.met(); if (!r.said.length) { same(turnOf(s.at('Part')), form, 1e-5, `round ${round}`); kept++; } else assert.match(r.said.join(), /Part changed its form/); }
+  } assert.ok(kept > 150, `${kept} sizes set with the form kept`);
+});
+test('an angle is the one inside the corner, whichever way the sides were drawn, and a typed one turns about it', () => {
+  const s = sheet(shut('Gusset', [20, 80], [100, 80], [20, 20])), k = s.con('angle', ['Gusset~0', 'Gusset~1']); near(Math.abs(s.page.constraints[0].value), Math.atan2(60, 80) * 180 / Math.PI, 1e-9); const at = dimLayout(pageGeometry(s.page), s.page.constraints[0]).mid; assert.ok(at[0] < 100 && at[1] < 80, 'its words lie in the corner');
+  s.set(k, 45); const [a, b, c] = s.at('Gusset').anchors; assert.deepEqual([b.x, b.y], [100, 80], 'the corner stays'); near(a.y, 80, 1e-9); near(Math.atan2(b.y - c.y, b.x - c.x) * 180 / Math.PI, 45, 1e-6);
+  const t = sheet(rail('Floor', [120, 80], [180, 80]), rail('Roof', [170, 50], [120, 80])), q = t.con('angle', ['Floor~0', 'Roof~0']); near(Math.abs(t.page.constraints[0].value), 30.9638, 1e-3); t.set(q, 30); assert.deepEqual(places(t.at('Floor')), [[120, 80], [180, 80]]); assert.deepEqual(places(t.at('Roof'))[1], [120, 80], 'they still meet'); near(Math.atan2(80 - t.at('Roof').anchors[0].y, t.at('Roof').anchors[0].x - 120) * 180 / Math.PI, 30, 1e-6);
+  t.run({ op: 'set_constraint', id: q, rays: [-1, t.page.constraints[0].rays[1]] }); near(Math.abs(t.page.constraints[0].value), 150, 1e-6, 'on the other side of the corner'); const was = places(t.at('Roof')); t.set(q, 150); assert.deepEqual(places(t.at('Roof')), was); assert.deepEqual(fromFile(toFile({ ...newDoc(), pages: [t.page] })).pages[0].constraints, t.page.constraints);
+  for (const ops of [[{ op: 'turn_nodes', by: 180 }], [{ op: 'mirror_nodes', axis: 'x' }]]) { const before = Math.abs(t.page.constraints[0].value); t.run(...ops.map((o) => ({ ...o, ids: [t.id.Floor, t.id.Roof] }))); near(Math.abs(t.page.constraints[0].value), before, 1e-6); near(Math.abs(measure(pageGeometry(t.page), t.page.constraints[0])), before, 1e-6); }
+});
+test('a size the others settle already is reference only, and says so; what only shows a size follows the drawing', () => {
+  const s = sheet(box('Wall', 0, 0, 100, 60), box('Window', 25, 20, 30, 20)), w = s.con('distance', ['Wall:nw', 'Wall:ne'], { axis: 'x' }); s.con('distance', ['Wall:nw', 'Window:nw'], { axis: 'x' }); s.con('distance', ['Window:nw', 'Window:ne'], { axis: 'x' }); const r = s.run({ op: 'add_constraint', type: 'distance', refs: ['Window:ne', 'Wall:ne'], axis: 'x' });
+  assert.equal(r.doc.pages[0].constraints[3].driving, false); assert.match(r.said[0], /^The 45 mm distance on .* follows from the others, so it is reference only$/); s.set(w, 150); assert.equal(s.at('Wall').w, 150, 'so the width can still be changed'); near(s.page.constraints[3].value, 95, 1e-9);
+  const t = sheet(box('Plate', 0, 0, 40, 20)), k = t.con('distance', ['Plate:nw', 'Plate:ne'], { axis: 'x', driving: false }); t.run({ op: 'set_box', id: t.id.Plate, x: 0, y: 0, w: 77, h: 20 }); assert.equal(t.page.constraints.find((c) => c.id === k).value, 77);
+});

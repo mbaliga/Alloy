@@ -7,7 +7,7 @@ import { toDXF, fromDXF, splinePieces, CURVE_TOLERANCE } from '../src/dxf.js';
 import { toPDF } from '../src/pdf.js';
 import { textWidth, winAnsi } from '../src/pdf-fonts.js';
 import { pathBox, flattenTo, segmentDistance } from '../src/shapes.js';
-import { exportSet, withDimensions, readAny } from '../src/files.js';
+import { exportSet, withDimensions, readAny, placeAt } from '../src/files.js';
 import { dimensionText } from '../src/dims.js';
 import { exampleDrawing } from '../src/example.js';
 
@@ -53,4 +53,19 @@ test('the example is an ordinary drawing: one page, a parameter that drives it, 
 });
 test('a file that is a drawing, or is too large, or holds nothing, is told apart in words', () => {
   assert.throws(() => readAny('x.svg', '<svg xmlns="http://www.w3.org/2000/svg"><image href="a.png" width="5" height="5"/></svg>'), /nothing in it that Draft can draw/); assert.throws(() => readAny('x.dwg', 'AC1032'), /DWG/); assert.match(readAny('x.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><rect width="3" height="3"/><text font-size="0.00001">a</text></svg>').notes.join(), /too small/);
+});
+test('SVG in: layers and groups stay, with their names, and hidden ones come in hidden', () => {
+  const layer = (name, body, more = '') => `<g inkscape:label="${name}" inkscape:groupmode="layer" id="layer1" ${more}>${body}</g>`, sq = '<rect width="5" height="5" fill="none" stroke="#000" stroke-width=".1"/>';
+  const { nodes, notes } = svg(`<sodipodi:namedview id="n"><inkscape:grid/></sodipodi:namedview>${layer('Cut', sq)}${layer('Engrave', sq + sq)}${layer('Spare', sq, 'style="display:none"')}<g>${sq}</g><g id="g42">${sq}${sq}</g><g id="Logo"><g>${sq}${sq}</g></g><g/><rect width="1" height="1" display="none"/><hatch/>`);
+  assert.deepEqual(nodes.map((n) => [n.kind, n.name, n.layer, n.hidden, (n.children || []).length]), [['group', 'Cut', 'Cut', undefined, 1], ['group', 'Engrave', 'Engrave', undefined, 2], ['group', 'Spare', 'Spare', true, 1], ['rect', undefined, undefined, undefined, 0], ['group', undefined, undefined, undefined, 2], ['group', 'Logo', undefined, undefined, 1]]); assert.deepEqual(notes, ['1 × hidden layers, brought in hidden', '1 × hidden shapes, left out', '1 × "hatch" items']);
+  let d = newDoc(); const page = d.pages[0].id; d = act(d, [{ op: 'import_nodes', page, name: 'job.svg', nodes }]).doc; const out = toDXF(d.pages[0].nodes); assert.ok(['Cut', 'Engrave'].every((l) => new RegExp(`\\n8\\n${l}\\n`, 'i').test(out)), 'cut and engrave stay on layers of their own'); assert.doesNotMatch(out, /\n8\nSpare\n/i);
+  const back = fromSVG(toSVG(d.pages[0].nodes)).nodes[0]; assert.equal(back.name, 'job.svg'); assert.deepEqual(back.children.slice(0, 2).map((n) => n.name), ['Cut', 'Engrave'], 'its own SVG keeps them too');
+});
+test('SVG in: a line that does not scale with its shape has the width it says, and sizes come in as clean numbers', () => {
+  const { nodes: [n] } = svg('<rect width="1" height="1" fill="none" stroke="#000" stroke-width="1" vector-effect="non-scaling-stroke"/>', 'viewBox="0 0 4 2" width="4in" height="2in"'); assert.ok(Math.abs(n.stroke.width - 25.4 / 96) < 1e-9, `${n.stroke.width}`);
+  const r = readAny('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20"><rect width="40" height="20" rx="2" fill="#3366cc"/><path d="M20 5h15v10H20z" stroke="#000" stroke-width=".3"/></svg>'), [a, b] = placeAt(r.nodes, [71.3, 33.7]); assert.deepEqual([a.w, a.h, a.radius, a.x, a.y], [40, 20, 2, 51.3, 23.7]); assert.deepEqual(b.anchors.map((q) => q.x), [71.3, 86.3, 86.3, 71.3]); assert.equal(b.stroke.width, 0.3);
+});
+test('dimensions that a frame\'s edge cuts off are said', () => {
+  let d = newDoc(); const page = d.pages[0].id, one = (ops) => { const r = act(d, ops); d = r.doc; return r.steps[0].op.id; }, f = one([{ op: 'add_frame', page, x: 10, y: 10, w: 210, h: 148, name: 'Sheet' }]), s = one([{ op: 'add_shape', page, parent: f, kind: 'rect', x: 15, y: 40, w: 100, h: 50, stroke: { color: '#000000', width: 0.3 } }]), dim = (a, b, axis, off) => one([{ op: 'add_constraint', page, type: 'distance', refs: [`${s}:${a}`, `${s}:${b}`], axis, dim: { off } }]), cut = () => withDimensions(exportSet(d.pages[0].nodes, null), d.pages[0], 'mm').cutOff;
+  dim('nw', 'ne', 'x', 8); assert.equal(cut(), undefined); dim('nw', 'sw', 'y', -12); assert.match(cut(), /^1 dimension reaches past the edge of Sheet and is cut off/);
 });

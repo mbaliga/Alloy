@@ -6,7 +6,7 @@ import { boxOf } from '../src/scene.js';
 import { offsetClosed, offsetOpen, trimAt, filletAt, joinEnds } from '../src/edit.js';
 import { edgesOf, pointsOf, away, arc, line, anchorsOf, ringsOf } from '../src/curves.js';
 import { combineShapes, grow } from '../src/regions.js';
-import { pathBox, flatten, flattenTo } from '../src/shapes.js';
+import { pathBox, flatten, flattenTo, smoothStroke, segmentDistance } from '../src/shapes.js';
 import { clipReady } from '../src/clip.js';
 
 await clipReady; // the library that combines shapes is fetched on its own
@@ -84,4 +84,10 @@ test('lines that meet end to end become one outline, which can then be combined;
   d = act(d, [{ op: 'add_constraint', page: pg, type: 'coincident', refs: [`${ids[0]}:1`, `${ids[1]}:1`] }, { op: 'add_constraint', page: pg, type: 'distance', refs: [`${ids[2]}:0`, `${ids[2]}:1`], axis: 'x' }, { op: 'add_constraint', page: pg, type: 'vertical', refs: [`${ids[3]}~0`] }]).doc; const r = act(d, [{ op: 'join_paths', page: pg, ids: four }]), n = r.doc.pages[0].nodes[0]; assert.equal(r.log[0], '4 lines joined into Line 1, a closed outline');
   assert.deepEqual([n.closed, n.anchors], [true, at([0, 0], [40, 0], [40, 30], [0, 30])]); assert.deepEqual(r.doc.pages[0].constraints.map((c) => [c.type, c.refs]), [['distance', [`${n.id}:2`, `${n.id}:3`]], ['vertical', [`${n.id}~3`]]]);
   near(area(act(r.doc, [{ op: 'combine', page: pg, ids: [n.id, ids[4]], how: 'subtract' }]).doc.pages[0].nodes[0].anchors), 1200); const round = joinEnds([anchorsOf([arc([0, 0], 5, 0, Math.PI)], false), anchorsOf([arc([0, 0], 5, 0, -Math.PI)], false)]); assert.equal(round.closed, true); near(area(round.anchors), Math.PI * 25, 0.05);
+});
+test('a curved copy is not nearer than the distance where it meets another part of the line', () => {
+  for (const [d, pts] of [[5, [[37.97, 11.5], [28.67, 56.56], [10.41, 54.47], [49.29, 54.34]]], [-2, [[51.93, 45.8], [3.49, 5.69], [23.29, 8.8], [54.34, 38.1], [35.32, 0.45], [37.59, 29.18], [10.56, 48.11], [43.88, 54.01]]], [5, [[51.53, 59.68], [33.42, 35.47], [50.57, 50.96], [38.65, 28.71]]], [-1, [[2.28, 34.39], [55.32, 34.9], [59.77, 16.78], [52.26, 8.76], [34.9, 0.52], [8.37, 43.87], [35.15, 53.06], [47.28, 52.69]]]]) {
+    const a = smoothStroke(pts, 0, { closed: false }), line = flattenTo(a, false, 0.0005), runs = offsetOpen(a, d); assert.ok(runs.length); let least = Infinity;
+    for (const r of runs) for (const p of flattenTo(r, false, 0.0005)) for (let i = 1; i < line.length; i++) least = Math.min(least, segmentDistance(p, line[i - 1], line[i])); assert.ok(least > Math.abs(d) - 0.0225, `${least} of ${d}`);
+  }
 });

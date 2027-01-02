@@ -5,6 +5,7 @@
 //   const keep = createKeep({ name: 'alloy-forge' });
 //   const got = await keep.load();          { text, at } or null
 //   keep.save(text)                         queued; the newest text wins; resolves true when it is on disk
+//   keep.save(text, { mine: true })         the same, but never over what another window wrote since this one last read or wrote: resolves 'other'
 //   await keep.flush()                      before a reload
 //   keep.shelf                              list(), put({ name, info }, text), text(id), drop(id): projects that made room for another one
 //   keep.state                              { at, bytes, error, fileAt, changed, unread }   error: null | 'quota' | 'blocked'; unread: the last load failed, which is not the same as nothing saved
@@ -13,7 +14,8 @@ const STORE = 'work', KEY = 'project', ASIDE = 'aside', SHELF = 'shelf';
 
 export function createKeep({ name, idb = globalThis.indexedDB, now = () => Date.now() } = {}) {
   const st = { at: 0, bytes: 0, error: null, fileAt: 0, changed: false, unread: false }, subs = new Set();
-  let dbp = null, next = null, running = null, last = null; // last: the newest text given or loaded
+  let dbp = null, next = null, running = null, last = null, seen = null; // last: the newest text given or loaded; seen: the mark of the record this window read or wrote last
+  const markOf = (r) => (r ? r.mark ?? r.at : null), newMark = () => Math.random().toString(36).slice(2, 12);
   const emit = () => { for (const f of subs) { try { f(st); } catch (_) { /* a view must not break the state */ } } };
   const open = () => dbp || (dbp = new Promise((res, rej) => {
     if (!idb) return rej(new Error('no IndexedDB'));
@@ -26,10 +28,12 @@ export function createKeep({ name, idb = globalThis.indexedDB, now = () => Date.
     const attempt = async () => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction(STORE, mode), q = run(t.objectStore(STORE)); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('aborted')); }); };
     try { return await attempt(); } catch (e) { if (e && e.name === 'QuotaExceededError') throw e; dbp = null; return attempt(); } // iOS drops the connection while the app sleeps: open it again once
   }
+  /** Write over the record this window knows, in one transaction, so that no other window can come between the look and the write. */
+  const putMine = (rec) => { let other = false; return tx('readwrite', (s) => { const g = s.get(KEY); g.onsuccess = () => { other = !!g.result && markOf(g.result) !== seen; if (!other) s.put(rec, KEY); }; return g; }).then(() => !other); };
   async function drain() {
     while (next) {
-      const job = next; next = null; let ok = false;
-      try { await tx('readwrite', (s) => s.put(job.rec, KEY)); st.at = job.rec.at; st.bytes = job.rec.text.length; st.error = null; ok = true; }
+      const job = next; next = null; let ok = false; job.rec.mark = newMark();
+      try { if (job.mine && !(await putMine(job.rec))) { last = null; for (const f of job.done) f('other'); continue; } if (!job.mine) await tx('readwrite', (s) => s.put(job.rec, KEY)); seen = job.rec.mark; st.at = job.rec.at; st.bytes = job.rec.text.length; st.error = null; ok = true; }
       catch (e) { st.error = e && e.name === 'QuotaExceededError' ? 'quota' : 'blocked'; }
       for (const f of job.done) f(ok);
       emit();
@@ -42,24 +46,24 @@ export function createKeep({ name, idb = globalThis.indexedDB, now = () => Date.
     /** The saved work, or null. Never rejects: a browser that blocks storage has nothing saved. wait: give up after this many ms (iOS has had versions where the store never answers). */
     async load({ wait = 10000 } = {}) {
       st.unread = false;
-      try { const r = await Promise.race([tx('readonly', (s) => s.get(KEY)), new Promise((_, rej) => setTimeout(() => rej(new Error('no answer')), wait))]); if (r && typeof r.text === 'string') { st.at = r.at; st.bytes = r.text.length; st.fileAt = r.fileAt || 0; st.changed = r.changed !== false; last = r.text; return { text: r.text, at: r.at }; } }
+      try { const r = await Promise.race([tx('readonly', (s) => s.get(KEY)), new Promise((_, rej) => setTimeout(() => rej(new Error('no answer')), wait))]); if (r && typeof r.text === 'string') { st.at = r.at; st.bytes = r.text.length; st.fileAt = r.fileAt || 0; st.changed = r.changed !== false; last = r.text; seen = markOf(r); return { text: r.text, at: r.at }; } seen = null; }
       catch (_) { st.unread = true; }
       return null;
     },
-    save(text) {
+    save(text, { mine = false } = {}) {
       if (text === last && !st.error) return this.flush(); // the same work built again is not a change
       st.changed = true; last = text;
       return new Promise((res) => {
-        next = { rec: { text, at: now(), fileAt: st.fileAt, changed: true }, done: [...(next ? next.done : []), res] };
+        next = { rec: { text, at: now(), fileAt: st.fileAt, changed: true }, mine, done: [...(next ? next.done : []), res] };
         if (!running) running = drain();
       });
     },
-    /** The person saved this text to a file of their own: remember when, so the app can say whether there are newer changes. */
-    async exported(text) {
-      st.fileAt = now(); st.changed = false; last = text;
-      next = { rec: { text, at: now(), fileAt: st.fileAt, changed: false }, done: next ? next.done : [] };
+    /** The person saved this text to a file of their own: remember when, so the app can say whether there are newer changes. Resolves as save() does. */
+    async exported(text, { mine = false } = {}) {
+      let done = false; st.fileAt = now(); st.changed = false; last = text;
+      next = { rec: { text, at: now(), fileAt: st.fileAt, changed: false }, mine, done: [...(next ? next.done : []), (ok) => { done = ok; }] };
       if (!running) running = drain();
-      await running;
+      await running; return done;
     },
     /** Put text aside (a project that kept the app from starting) so that later saves cannot replace it; aside() reads it, dropAside() lets it go. */
     async setAside(text) { try { await tx('readwrite', (s) => s.put({ text, at: now() }, ASIDE)); return true; } catch (_) { return false; } },

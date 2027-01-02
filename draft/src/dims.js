@@ -26,6 +26,7 @@ export function dimensionGroup(page, nodes, unit) {
   const path = (pts) => kids.push({ id: `dim-${k++}`, type: 'path', name: 'Dimension', closed: false, fill: null, stroke, anchors: pts.map(([x, y]) => ({ x, y })) });
   const text = (t, x, y) => { const w = Math.max(1, t.length) * size * 0.62; kids.push({ id: `dim-${k++}`, type: 'text', name: t, text: t, size, font: 'sans', weight: 400, align: 'center', x: x - w / 2, y: y - size * 0.625, w, h: size * 1.25, fill: { color: INK, opacity: 1 }, stroke: null }); };
   for (const c of list) {
+    const from = kids.length;
     if (!c.refs.every((r) => kindOfRef(geo, r))) continue; const lay = dimLayout(geo, c), t = dimensionText(c, unit); if (!lay) continue;
     if (lay.kind === 'linear') {
       const ext = (p, q) => { const d = [q[0] - p[0], q[1] - p[1]], n = Math.hypot(...d); if (n < size * 0.4) return; const u = [d[0] / n, d[1] / n]; path([[p[0] + u[0] * size * 0.3, p[1] + u[1] * size * 0.3], [q[0] + u[0] * size * 0.5, q[1] + u[1] * size * 0.5]]); }, along = [lay.b2[0] - lay.a2[0], lay.b2[1] - lay.a2[1]];
@@ -35,6 +36,7 @@ export function dimensionGroup(page, nodes, unit) {
       text(t, lay.mid[0] + side[0] * out * off, lay.mid[1] + side[1] * out * off);
     } else if (lay.kind === 'radius') { const along = [lay.e[0] - lay.s[0], lay.e[1] - lay.s[1]], n = Math.hypot(...along) || 1, u = [along[0] / n, along[1] / n], end = [lay.e[0] + u[0] * size * 1.5, lay.e[1] + u[1] * size * 1.5]; path([lay.s, end]); path(tick(lay.e, along, s)); if (c.diameter) path(tick(lay.s, along, s)); text(t, end[0] + Math.sign(u[0] || 1) * t.length * size * 0.33, end[1] + u[1] * size * 0.7); }
     else { const pts = [], m = Math.max(2, Math.ceil(Math.abs(lay.a1 - lay.a0) / (Math.PI / 24))); for (let i = 0; i <= m; i++) { const a = lay.a0 + ((lay.a1 - lay.a0) * i) / m; pts.push([lay.v[0] + lay.r * Math.cos(a), lay.v[1] + lay.r * Math.sin(a)]); } path(pts); const u = [(lay.mid[0] - lay.v[0]) / lay.r, (lay.mid[1] - lay.v[1]) / lay.r]; text(t, lay.mid[0] + u[0] * (size * 0.8 + Math.abs(u[0]) * t.length * size * 0.28), lay.mid[1] + u[1] * size * 0.9); }
+    for (const k of kids.slice(from)) k.of = c.id;
   }
   return kids.length ? { id: 'dimensions', type: 'group', name: 'Dimensions', layer: DIM_LAYER, children: kids } : null;
 }

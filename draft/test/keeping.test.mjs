@@ -36,8 +36,13 @@ test('after another window has saved nothing is saved here until one of the two 
 test('another window that saves while this one is writing is noticed', async () => {
   const b = bench('zero'); await b.work.open(); const save = b.keep.save; b.keep.save = async (t) => { const ok = await save(t); b.other('theirs'); return ok; }; b.type('mine'); await b.go(1000); assert.equal(b.work.state, 'behind'); assert.equal(b.work.dirty, true);
 });
+test('work on its way to the disk is not yet saved: another window heard of meanwhile does not make it disappear', async () => {
+  const b = bench('zero'); await b.work.open(); const save = b.keep.save; let dirty = null; b.keep.save = async (t, o) => { assert.equal(o.mine, true); dirty = b.work.dirty; b.other('theirs'); assert.equal(b.work.behind(), true); void save; void t; return 'other'; }; b.type('mine'); await b.go(1000);
+  assert.deepEqual([dirty, b.work.dirty, b.work.state, b.saved], [true, true, 'behind', 'theirs']);
+});
 test('a saved copy counts as kept only where this window may save', async () => {
   const b = bench('zero'); await b.work.open(); b.other('theirs'); await b.work.exported('mine'); assert.equal(b.saved, 'theirs');
+  const c = bench('zero'); await c.work.open(); c.keep.exported = async () => 'other'; await c.work.exported('mine'); assert.equal(c.work.state, 'behind', 'and one that saved a moment ago is noticed');
 });
 test('what a person would miss, and what it is called in the list', () => {
   let d = newDoc(); assert.equal(hasWork(d), false); assert.equal(hasWork({ ...d, name: 'Plan' }), true); d = act(d, [{ op: 'add_guide', page: d.pages[0].id, axis: 'x', pos: 5 }]).doc; assert.equal(hasWork(d), true);

@@ -1,10 +1,21 @@
 // Units in expressions. A parameter keeps the unit it was written in, so inside an expression a length may carry its own ("width - 5mm"), and
 // a bare number that stands for a length can be told from one that only counts or scales ("width - 5" against "width / 2"). No DOM.
-import { UNITS, isUnit } from './units.js';
+import { UNITS, UNIT_WORDS, unitOf, isUnit } from './units.js';
 
-const WITH_UNIT = /(?<![\w.])(\d+\.?\d*(?:e[+-]?\d+)?|\.\d+)\s*(mm|cm|in|pt|px)\b/gi;
-/** The expression with every number that carries a unit written in `unit`. */
-export const inUnits = (text, unit) => String(text).replace(WITH_UNIT, (_, n, u) => `(${Number(n) * UNITS[u.toLowerCase()] / UNITS[unit]})`);
+const NUM = '\\d+\\.?\\d*(?:e[+-]?\\d+)?|\\.\\d+', WHOLE = `(\\d+)\\s+(\\d+)\\s*/\\s*(\\d+)(?![\\d.])(?:\\s*(${UNIT_WORDS}))?`, PART = `(${NUM})\\s*/\\s*(${NUM})\\s*(${UNIT_WORDS})`, PLAIN = `(${NUM})(?:\\s*(${UNIT_WORDS}))?`;
+const READ = new RegExp(`\\s*(?:${WHOLE}|${PART}|${PLAIN}|([A-Za-z_]\\w*)|([^]))`, 'iy'), AFTER_SLASH = new RegExp(`\\s*(?:${WHOLE}|()()()${PLAIN}|([A-Za-z_]\\w*)|([^]))`, 'iy');
+/**
+ * An expression in pieces: { v, unit?, mixed? } for a number, { id } for a name, { op } for a sign, each with the place it has in the text. Numbers are
+ * read as in every other field: 3 1/2 is three and a half, 1/2in and 1/2" half an inch. What stands after a division is divided by piece by piece.
+ */
+function pieces(s) {
+  const out = []; let i = 0; while (i < s.trimEnd().length) {
+    const re = out.at(-1)?.op === '/' ? AFTER_SLASH : READ; re.lastIndex = i; const m = re.exec(s); if (!m) break; i = re.lastIndex; const at = { start: i - m[0].trimStart().length, end: i };
+    if (m[1]) out.push({ ...at, v: +m[1] + +m[2] / +m[3], unit: m[4] && unitOf(m[4]), mixed: true }); else if (m[5]) out.push({ ...at, v: m[5] / m[6], unit: unitOf(m[7]) }); else if (m[8]) out.push({ ...at, v: +m[8], unit: m[9] && unitOf(m[9]) }); else if (m[10]) out.push({ ...at, id: m[10] }); else out.push({ ...at, op: m[11] });
+  } return out;
+}
+/** The expression with every number that carries a unit, and every whole number with a fraction, written as one number in `unit`. */
+export function inUnits(text, unit) { const s = String(text); let out = '', i = 0; for (const t of pieces(s)) if (t.unit || t.mixed) { out += `${s.slice(i, t.start)}(${t.unit ? (t.v * UNITS[t.unit]) / UNITS[unit] : t.v})`; i = t.end; } return out + s.slice(i); }
 
 const LENGTHS = new Set(['min', 'max', 'abs', 'round', 'floor', 'ceil', 'hypot']), NUMBERS = new Set(['pi', 'tau', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'pow', ...LENGTHS]);
 /**
@@ -12,8 +23,7 @@ const LENGTHS = new Set(['min', 'max', 'abs', 'round', 'floor', 'ceil', 'hypot']
  * "width / 2" and "width * (n + 1)" stay as they are. Text that cannot be read comes back unchanged.
  */
 export function markLengths(text, unit) {
-  const s = String(text), T = []; if (!isUnit(unit)) return s; const re = /\s*(?:(\d+\.?\d*(?:e[+-]?\d+)?|\.\d+)(?:\s*(mm|cm|in|pt|px)\b)?|([A-Za-z_]\w*)|(.))/giy; let m;
-  while (re.lastIndex < s.trimEnd().length && (m = re.exec(s))) T.push({ n: m[1] !== undefined, unit: !!m[2], id: m[3], op: m[4], end: re.lastIndex, start: re.lastIndex - m[0].trimStart().length });
+  const s = String(text); if (!isUnit(unit)) return s; const T = pieces(s).map((t) => ({ ...t, n: t.v !== undefined, unit: !!t.unit }));
   let i = 0; const is = (o) => T[i] && T[i].op === o, puts = [];
   const sum = () => { const terms = [product()]; while (is('+') || is('-')) { i++; terms.push(product()); } return { terms, bare: terms.every((t) => t.bare), unit: terms.some((t) => t.unit) }; };
   const product = () => { const f = [{ ...factor(), under: false }]; while (is('*') || is('/') || is('%')) { const under = T[i++].op !== '*'; f.push({ ...factor(), under }); } return { f, bare: f.every((x) => x.bare), unit: f.some((x) => x.unit), start: f[0].start }; };

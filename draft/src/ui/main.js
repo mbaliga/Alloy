@@ -37,7 +37,7 @@ import { toPDFPages } from '../pdf.js';
 import { readAny, readFile, placeAt, kindOfBytes, exportSet, withDimensions, fileName, partName, pngSize, MAX_FILE } from '../files.js';
 import { fitWords } from '../words.js';
 import { readText } from '../decode.js';
-import { pageGeometry, geometryOf, kindOfRef, nodeOfRef, dimLayout, freedomOf, constraintWords, DIM_TYPES } from '../constraints.js';
+import { pageGeometry, geometryOf, kindOfRef, nodeOfRef, dimLayout, raysOf, freedomOf, constraintWords, DIM_TYPES } from '../constraints.js';
 import { dimensionText } from '../dims.js';
 import { PROVIDERS, callModel, noModel, explainModelError, testModel } from '../../../packages/core/src/models.js';
 import { askModel, applyPlan } from '../ai.js';
@@ -128,7 +128,7 @@ function change(ops, { merge = null, quiet = false, help = null } = {}) {
 }
 function undo() {
   if (S.drag) { dropDrag(); draw(); return; } // in the middle of a drag there is nothing to take back yet but the drag
-  if (S.pen) { S.pen.anchors.pop(); const l = S.pen.anchors.at(-1); if (!l) S.pen = null; note(l ? 'The last point is taken back.' : 'The path is taken back.'); draw(); blip(500); return; }
+  if (S.pen) { S.pen.anchors.pop(); const l = S.pen.anchors.at(-1); if (!l) S.pen = null; note(l ? 'The last point is taken back.' : 'The path is taken back.'); paintScope(); draw(); blip(500); return; }
   const e = H.undo(S.doc); if (e) stepTo(e, 'Undone'); blip(500);
 }
 function redo() { if (S.drag || S.pen) return; const e = H.redo(S.doc); if (e) stepTo(e, 'Redone'); blip(700); }
@@ -300,7 +300,7 @@ function drawToolPreview() {
 /** A path being edited: its points (the picked one filled) and the handles of every curve. */
 function drawEditPoints() {
   const f = at(S.edit); if (!f || f.node.type !== 'path') return; const c = S.cam; outline(f.node);
-  cx.save(); cx.strokeStyle = colours.acc; cx.lineWidth = 1;
+  cx.save(); cx.strokeStyle = colours.acc; cx.lineWidth = 3; { const g = geometryOf(f.node); for (const r of sidesNow()) { const [a, b] = g.lines[r].map((q) => toScreen(c, g.points[q])); cx.beginPath(); cx.moveTo(...a); cx.lineTo(...b); cx.stroke(); } } cx.lineWidth = 1;
   for (const [i, a] of f.node.anchors.entries()) {
     const s = toScreen(c, [a.x, a.y]);
     for (const [hx, hy] of [[a.ix, a.iy], [a.ox, a.oy]]) if (hx !== undefined) { const h = toScreen(c, [hx, hy]); cx.beginPath(); cx.moveTo(...s); cx.lineTo(...h); cx.stroke(); cx.beginPath(); cx.arc(h[0], h[1], 3.5, 0, Math.PI * 2); cx.fillStyle = colours.ground; cx.fill(); cx.stroke(); }
@@ -358,6 +358,8 @@ function paintKept() {
   if (s === 'behind') add('Choose', () => askWindows(), false); if (s === 'unread') add('Try again', () => readAgain(true), false); if (s === 'damaged') { add('Save the old one', () => saveText(S.oldText, 'Old drawing'), false); add('Let it go', letGo); } add('Save a copy', saveCopy);
 }
 function tellLost(s) { note(LOST[s], { bad: true, act: ['Save a copy', saveCopy] }); }
+/** Fields for a length. A phone's number pad has no space, slash or inch mark, so in an inch drawing they get all the letters. */
+const LENGTH_FIELDS = [...document.querySelectorAll('input[inputmode=decimal]')];
 function paintChrome() {
   $('#dname').textContent = S.doc.name; document.title = S.doc.name === 'Untitled' ? 'Alloy Draft' : `${S.doc.name} · Alloy Draft`; if (document.activeElement !== $('#fname')) $('#fname').value = S.doc.name;
   const ps = $('#page'); ps.textContent = ''; for (const p of S.doc.pages) ps.append(new Option(p.name, p.id, false, p.id === S.page)); ps.value = S.page;
@@ -368,6 +370,7 @@ function paintChrome() {
   for (const [id, on] of [['#gridb2', g.show], ['#snapb2', g.snap], ['#soundb', S.sound], ['#themeb', !light], ['#xdims', S.dims]]) $(id).setAttribute('aria-checked', String(on));
   if (!$('#sheet').hidden) paintAI();
   for (const id of ['#gsize', '#gsize2']) if (document.activeElement !== $(id)) { fill($(id), formatLength(g.size, unit())); $(id).classList.remove('bad'); }
+  for (const f of LENGTH_FIELDS) f.setAttribute('inputmode', unit() === 'in' ? 'text' : 'decimal');
   if (document.activeElement !== $('#gevery')) fill($('#gevery'), String(g.every));
   $('#undo').disabled = !H.canUndo() && !S.pen; $('#redo').disabled = !H.canRedo();
   for (const b of document.querySelectorAll('[data-tool]')) { const on = b.dataset.tool === S.tool; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.classList.toggle('kept', on && S.keepTool); }
@@ -375,10 +378,16 @@ function paintChrome() {
   for (const [id, on] of [['#set', !$('#sheet').hidden], ['#askb', !$('#ask').hidden]]) { $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', String(on)); } $('#pn').setAttribute('aria-expanded', String(!$('#files').hidden));
   $('#layersb').classList.toggle('on', S.layers); $('#layersb').setAttribute('aria-pressed', String(S.layers)); $('#layers').hidden = !S.layers;
   if (S.layers) renderLayers($('#ltree'), { page: real(), sel: S.sel, solo: S.solo, several: S.several, tagRgb: (t) => TAG_RGB[t], on: layerHandlers });
-  { const in1 = !S.several && S.scope && at(S.scope); $('#scope').hidden = !S.several && !S.scope; $('#scope-in').hidden = S.several; $('#scope-n').hidden = !S.several; if (in1) $('#scope-name').textContent = in1.node.name; if (S.several) $('#scope-n').textContent = S.sel.size ? `${S.sel.size} picked` : 'Tap to pick'; const b = $('#scope [data-act=leave]'); b.textContent = S.several ? 'Done' : 'Leave'; b.title = S.several ? 'Done (Esc)' : 'Leave (Esc)'; }
+  paintScope();
   { const b = $('#lpick'); b.classList.toggle('on', S.several); b.setAttribute('aria-pressed', String(S.several)); b.hidden = real().nodes.length < 2 && !real().nodes.some((n) => n.children); }
   if (S.guide) paintGuide(); if (!$('#boxcard').hidden) paintBox(); if (!$('#dpop').hidden) paintDim(); $('#params').hidden = !S.params; $('#paramsb').classList.toggle('on', !!S.params); $('#paramsb').setAttribute('aria-pressed', String(!!S.params)); if (S.params) paintParams();
   paintStart(); arrange(); paintRow();
+}
+/** The bar that says what goes on and how it ends: a path being drawn, several layers being picked, or a group or frame that was gone into. */
+function paintScope() {
+  const pen = S.pen && S.pen.anchors.length > 1, in1 = !pen && !S.several && S.scope && at(S.scope), b = $('#scope [data-act=leave]'); $('#scope').hidden = !pen && !S.several && !S.scope; $('#scope-p').hidden = !pen; $('#scope-in').hidden = pen || S.several; $('#scope-n').hidden = pen || !S.several;
+  if (pen) $('#scope-p').textContent = S.pen.anchors.length > 2 ? 'Tap the first point to close, the last one to finish' : 'Tap the last point to finish'; if (in1) $('#scope-name').textContent = in1.node.name; if (S.several) $('#scope-n').textContent = S.sel.size ? `${S.sel.size} picked` : 'Tap to pick';
+  b.textContent = pen || S.several ? 'Done' : 'Leave'; b.title = pen ? 'Done (Enter)' : S.several ? 'Done (Esc)' : 'Leave (Esc)';
 }
 /** The first card: only in a drawing with nothing in it, until a tool is picked or anything is there. */
 function paintStart() { $('#start').hidden = S.loading || S.started || S.tool !== 'select' || !!S.pen || hasWork(S.doc); }
@@ -550,8 +559,8 @@ function showKeys() {
 }
 
 // ───────── pages
-const goPage = (id) => { S.page = id; S.several = false; S.back = null; S.sel.clear(); S.scope = null; S.solo = null; S.edit = null; S.anchor = null; closeGuide(); closeBoxCard(); closeDim(); };
-function addPage() { const r = change([{ op: 'add_page', after: S.page }]); if (r) { goPage(r.steps[0].op.id); paintChrome(); zoomFit(); } }
+const goPage = (id) => { if (S.pen && id !== S.page) finishAll(); S.page = id; S.several = false; S.back = null; S.sel.clear(); S.scope = null; S.solo = null; S.edit = null; S.anchor = null; closeGuide(); closeBoxCard(); closeDim(); };
+function addPage() { finishAll(); const r = change([{ op: 'add_page', after: S.page }]); if (r) { goPage(r.steps[0].op.id); paintChrome(); zoomFit(); } }
 function renamePage() { question({ title: 'Rename this page', input: { value: real().name, label: 'Page name' }, buttons: [{ label: 'Rename', main: true, run: (v) => (v.trim() ? void (v.trim() !== real().name && change([{ op: 'rename_page', id: S.page, name: v }])) : 'A page needs a name.') }, { label: 'Cancel', quiet: true }] }); }
 function deletePage() {
   const p = real(), n = count(p.nodes), i = S.doc.pages.indexOf(p), next = (S.doc.pages[i + 1] || S.doc.pages[i - 1] || p).id, go = () => { if (change([{ op: 'remove_page', id: p.id }])) { goPage(next); paintChrome(); zoomFit(); } };
@@ -883,7 +892,7 @@ cv.addEventListener('pointermove', (e) => {
   const w = toWorld(S.cam, p);
   if (d.kind === 'pan') { S.cam = pan(S.cam, p[0] - d.last[0], p[1] - d.last[1]); d.last = p; viewChanged(); }
   else if (d.kind === 'gmove') { d.pos = snapPos(d.axis === 'x' ? w[0] : w[1], e); d.off = inRuler(d.axis === 'x' ? 'y' : 'x', e) || p[d.axis === 'x' ? 0 : 1] < 0; preview([{ op: 'move_guide', id: d.id, pos: d.pos }]); }
-  else if (d.kind === 'dimlabel') { const off = dimOffsetAt(d, w); if (off !== null) { d.off = off; preview([{ op: 'set_constraint', page: S.page, id: d.id, off }]); } }
+  else if (d.kind === 'dimlabel') { const to = dimOffsetAt(d, w); if (to !== null) { d.to = typeof to === 'number' ? { off: to } : to; preview([{ op: 'set_constraint', page: S.page, id: d.id, ...d.to }]); } }
   else if (d.kind === 'move') {
     let dx = w[0] - d.w0[0], dy = w[1] - d.w0[1]; if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; } // Shift keeps the move straight
     const s = e.altKey ? { dx: 0, dy: 0, lines: [], gaps: [] } : smartSnap(shift(d.start, dx, dy), d.others, { tol: 6 / S.cam.z, guides: page().guides.filter((g) => !g.frame), grid: S.doc.grid.snap ? S.doc.grid.size : 0 });
@@ -937,10 +946,12 @@ function addPath(anchors, closed, at) { const st = styleFor('path'); made(change
 function penDown(e, p, w, tol, start, tap) {
   const a = S.pen ? S.pen.anchors : [], near = (q) => { const s = toScreen(S.cam, [q.x, q.y]); return Math.hypot(s[0] - p[0], s[1] - p[1]) <= tol; };
   if (a.length > 2 && near(a[0])) { tap(() => finishPen(true)); return; } if (a.length >= 2 && near(a.at(-1))) { tap(() => finishPen(false)); return; }
-  const before = S.pen ? a.map((q) => ({ ...q })) : null; if (!S.pen) S.pen = { anchors: a };
+  const before = S.pen ? a.map((q) => ({ ...q })) : null; if (!S.pen) { S.pen = { anchors: a }; if (S.sel.size) { S.sel.clear(); closeBoxCard(); paintChrome(); } } // a new line: what was picked before is let go
   let q = snapPt(w, e); if (e.shiftKey && a.length) q = angleSnap([a.at(-1).x, a.at(-1).y], w);
-  a.push({ x: q[0], y: q[1] }); start({ kind: 'pen', before }); $('#undo').disabled = false; paintStart(); draw();
+  a.push({ x: q[0], y: q[1] }); start({ kind: 'pen', before }); $('#undo').disabled = false; paintStart(); paintScope(); draw();
 }
+/** Whatever is still being drawn or typed becomes part of the drawing, before it is saved, exported or left. What was picked stays picked. */
+function finishAll() { closeText(); if (S.pen) { const sel = S.sel; finishPen(false); S.sel = new Set([...sel].filter(at)); paintChrome(); draw(); } }
 function finishPen(closed) {
   const a = S.pen ? S.pen.anchors : []; S.pen = null;
   if (a.length >= 2) addPath(a.map((q) => ({ ...q })), closed, [a[0].x, a[0].y]); else { paintChrome(); draw(); }
@@ -950,9 +961,12 @@ function editDown(p, w, tol, near) {
   const f = at(S.edit); if (!f || f.node.type !== 'path' || f.locked) return null;
   const on = (x, y) => { const s = toScreen(S.cam, [x, y]); return Math.hypot(s[0] - p[0], s[1] - p[1]) <= tol; };
   for (const [i, a] of f.node.anchors.entries()) for (const side of ['i', 'o']) if (a[side + 'x'] !== undefined && on(a[side + 'x'], a[side + 'y'])) return { kind: 'handle', i, side };
-  for (const [i, a] of f.node.anchors.entries()) if (on(a.x, a.y)) { S.anchor = i; return { kind: 'anchor', i, w0: w }; }
-  return hitTest(page(), w, { scope: S.scope, tol: near, box: boxAt })?.id === S.edit ? { kind: 'none' } : null;
+  for (const [i, a] of f.node.anchors.entries()) if (on(a.x, a.y)) { S.anchor = i; S.sides = []; return { kind: 'anchor', i, w0: w }; }
+  if (hitTest(page(), w, { scope: S.scope, tol: near, box: boxAt })?.id !== S.edit) return null; const side = pickTarget(w, near, f.node, 'line'); return { kind: 'side', ref: side && side.ref };
 }
+/** The sides picked of the path being edited, one or two, for a size or to hold them level, upright, square or alike. */
+const sidesNow = () => { const n = S.edit && at(S.edit)?.node; if (!n || n.type !== 'path' || !S.sides) return []; const all = geometryOf(n).lines; return S.sides.filter((r) => r in all); };
+function tapSide(ref) { const was = sidesNow(); S.anchor = null; S.sides = !ref ? [] : was.includes(ref) ? was.filter((r) => r !== ref) : [...was, ref].slice(-2); blip(760); paintChrome(); draw(); }
 /** The edited path's points with the dragged point (its handles go with it) or handle (the other handle mirrors it, unless Alt) moved to `w`. */
 function editAnchors(d, w, e) {
   const n = find(real(), S.edit).node, list = n.anchors.map((a) => ({ ...a })), a = list[d.i];
@@ -968,7 +982,7 @@ function removeAnchor() {
 function startEdit(id) {
   const n = find(page(), id)?.node; if (!n || canvasLocked(id)) return;
   if (n.type === 'text') { openText(id); return; }
-  if (n.type === 'path') { S.edit = id; S.anchor = null; S.sel = new Set([id]); note('Drag a point or a handle. Delete removes the picked point; Esc finishes.'); paintChrome(); draw(); }
+  if (n.type === 'path') { S.edit = id; S.anchor = null; S.sides = []; S.sel = new Set([id]); note(`Drag a point or a handle. Tap a side to hold it level or give it a size, two to make them square.${coarse() ? '' : ' Delete removes the picked point; Esc finishes.'}`); paintChrome(); draw(); }
 }
 // Text: typed straight onto the canvas in a box laid over it; it becomes a layer, or changes one, when you finish.
 function openText(id, where) {
@@ -1009,7 +1023,7 @@ function endPointer(e) {
     else if (!d.moved) { if (S.several) toggleOne(d.node); else tapNode(d.node, d.at, e); }
   } else if (d.kind === 'resize') { if (d.moved && d.box) { if (change(boxOps(d.start, d.box), { quiet: true, help: dimHelp(selNodes()[0]) })) blip(820); } else if (S.several && !d.moved) { const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e) / 2, labels, box: boxAt }); if (n) toggleOne(n.id); } }
   else if (d.kind === 'sizelabel') { if (!d.moved) openBox('w'); }
-  else if (d.kind === 'dimlabel') { if (d.moved && d.off !== undefined) change([{ op: 'set_constraint', page: S.page, id: d.id, off: d.off }], { quiet: true }); else { const r = cv.getBoundingClientRect(); openDim(d.id, [d.at[0] + r.left, d.at[1] + r.top]); } }
+  else if (d.kind === 'dimlabel') { if (d.moved && d.to) change([{ op: 'set_constraint', page: S.page, id: d.id, ...d.to }], { quiet: true }); else { const r = cv.getBoundingClientRect(); openDim(d.id, [d.at[0] + r.left, d.at[1] + r.top]); } }
   else if (d.kind === 'marquee') { if (!d.moved && !e.shiftKey && !S.several) { if (!S.sel.size && S.scope) S.scope = null; S.sel.clear(); closeBoxCard(); } paintChrome(); }
   else if (d.kind === 'pan') { if (!d.moved && d.tap) d.tap(); }
   else if (d.kind === 'draw') {
@@ -1022,6 +1036,7 @@ function endPointer(e) {
   else if (d.kind === 'pencil') {
     if (d.pts.length > 2) { const a = d.pts[0], z = d.pts.at(-1), shut = d.pts.length > 8 && Math.hypot(a[0] - z[0], a[1] - z[1]) * S.cam.z < 10; addPath(smoothStroke(shut ? d.pts.slice(0, -1) : d.pts, 1.2 / S.cam.z, { closed: shut }), shut, a); }
   } else if (d.kind === 'anchor' || d.kind === 'handle') { if (d.moved) { change([{ op: 'set_path', page: S.page, id: S.edit, anchors: editAnchors(d, w, e), closed: find(page(), S.edit).node.closed }], { quiet: true }); blip(820); } }
+  else if (d.kind === 'side') { if (!d.moved) tapSide(d.ref); }
   else if (d.kind === 'textplace') { if (!d.moved) openText(null, d.w0); }
   draw(); paintRow();
 }
@@ -1075,6 +1090,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'gp-del') { if (S.guide) { change([{ op: 'remove_guide', id: S.guide }]); closeGuide(); } }
   else if (a === 'gp-close') closeGuide();
   else if (a === 'layers') runAction('layers');
+  else if (a === 'leave' && S.pen) finishPen(false);
   else if (a === 'leave' && S.several) pickSeveral(false);
   else if (a === 'leave') { S.scope = null; S.sel.clear(); paintChrome(); draw(); }
   else if (a === 'bx-close') closeBoxCard();
@@ -1135,6 +1151,7 @@ document.addEventListener('keydown', (e) => {
   if (typing(e.target) || S.loading) return; const mod = e.ctrlKey || e.metaKey, k = e.key;
   if ((k === ' ' || k === 'Enter') && !mod && held(e.target)) return;
   if (S.drag) { if (k === 'Escape' || (mod && k.toLowerCase() === 'z')) { e.preventDefault(); dropDrag(); } return; } // in the middle of a drag only the ways out of it count
+  if ((k === 'Delete' || k === 'Backspace') && !mod && S.dimSel && !$('#dpop').hidden) { e.preventDefault(); if ($('#dp-del').disabled) note('That layer is locked. Unlock it first.'); else $('#dp-del').click(); return; } // the open card's own Delete
   if (S.pen && (k === 'Enter' || k === 'Escape')) { e.preventDefault(); finishPen(false); return; }
   if (S.several && k === 'Escape' && !$('#cmenu') && $('#boxcard').hidden) { e.preventDefault(); pickSeveral(false); return; }
   if (k === 'Enter' && !mod && !e.altKey && placeByKey()) { e.preventDefault(); return; }
@@ -1217,21 +1234,21 @@ function drawDim(geo, k, hot, pill) {
   else { const v = sc(lay.v); cx.arc(v[0], v[1], lay.r * c.z, lay.a0, lay.a1, lay.a1 < lay.a0); }
   cx.stroke(); const [mx, my] = sc(lay.mid); pill(mx, my, dimensionText(k, unit(), { withExpr: true }), col, k.id, hot);
 }
-/** The point, side or circle under the pointer: points first, then sides, then circles. */
-function pickTarget(w, tol) {
-  const pg = page(), geo = pageGeometry(pg), seen = (r) => { const f = at(nodeOfRef(r)); return !!f && visibleNode(f.node); };
+/** The point, side or circle under the pointer: points first, then sides, then circles; or only the sides of one layer. */
+function pickTarget(w, tol, only = null, kind = null) {
+  const geo = only ? geometryOf(only) : pageGeometry(page()), seen = (r) => { const f = at(nodeOfRef(r)); return !!f && visibleNode(f.node); };
   let best = null, bd = tol;
-  for (const [r, q] of Object.entries(geo.points)) { const d = Math.hypot(q[0] - w[0], q[1] - w[1]); if (d <= bd && seen(r)) { best = { kind: 'point', ref: r }; bd = d; } }
+  if (!kind) for (const [r, q] of Object.entries(geo.points)) { const d = Math.hypot(q[0] - w[0], q[1] - w[1]); if (d <= bd && seen(r)) { best = { kind: 'point', ref: r }; bd = d; } }
   if (best) return best; bd = tol;
   for (const [r, [i, j]] of Object.entries(geo.lines)) { const a = geo.points[i], b = geo.points[j], d = [b[0] - a[0], b[1] - a[1]], t = Math.max(0, Math.min(1, ((w[0] - a[0]) * d[0] + (w[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1] || 1))), dist = Math.hypot(a[0] + t * d[0] - w[0], a[1] + t * d[1] - w[1]); if (dist <= bd && seen(r)) { best = { kind: 'line', ref: r }; bd = dist; } }
-  if (best) return best; bd = tol;
+  if (best || kind) return best; bd = tol;
   for (const [r, ci] of Object.entries(geo.circles)) { const q = geo.points[ci.c], dist = Math.abs(Math.hypot(q[0] - w[0], q[1] - w[1]) - ci.r); if (dist <= bd && seen(r)) { best = { kind: 'circle', ref: r }; bd = dist; } }
   return best;
 }
 /** The Dimension tool: tap one thing, then another (or empty space to finish with one). */
 function dimTap(w, tol, e) {
   const geo = pageGeometry(page()), t = pickTarget(w, tol), A = S.dimPick;
-  if (!A) { if (!t) note('Tap a point, a side or a circle to measure it. Then tap a second one, or empty space to finish.'); else S.dimPick = t; draw(); return; }
+  if (!A) { if (!t) note('Tap a point, a side or a circle to measure it. Then tap a second one, or empty space to finish.'); else S.dimPick = { ...t, at: w }; draw(); return; }
   const B = t && t.ref !== A.ref ? t : null, P = (r) => geo.points[r], off = 24 / S.cam.z;
   const axisOf = (p, q) => (e.shiftKey ? (Math.abs(q[0] - p[0]) >= Math.abs(q[1] - p[1]) ? 'x' : 'y') : Math.abs(q[1] - p[1]) < 1e-7 ? 'x' : Math.abs(q[0] - p[0]) < 1e-7 ? 'y' : undefined);
   const pp = (r1, r2) => { const ax = axisOf(P(r1), P(r2)); return { type: 'distance', refs: [r1, r2], ...(ax ? { axis: ax } : {}) }; };
@@ -1241,7 +1258,7 @@ function dimTap(w, tol, e) {
   if (A.kind === 'point' && B.kind === 'point') op = pp(A.ref, B.ref);
   else if (A.kind === 'point' && B.kind === 'line' || A.kind === 'line' && B && B.kind === 'point') op = { type: 'distance', refs: [A.ref, B.ref] };
   else if (A.kind === 'line' && !B) { const [i, j] = geo.lines[A.ref]; op = pp(i, j); }
-  else if (A.kind === 'line' && B.kind === 'line') { const [a, b] = geo.lines[A.ref].map(P), [p, q] = geo.lines[B.ref].map(P), cr = (b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0]); op = Math.abs(cr) < 1e-9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(q[0] - p[0], q[1] - p[1]) ? { type: 'distance', refs: [A.ref, geo.lines[B.ref][0]] } : { type: 'angle', refs: [A.ref, B.ref] }; }
+  else if (A.kind === 'line' && B.kind === 'line') { const [a, b] = geo.lines[A.ref].map(P), [p, q] = geo.lines[B.ref].map(P), cr = (b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0]); op = Math.abs(cr) < 1e-9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(q[0] - p[0], q[1] - p[1]) ? { type: 'distance', refs: [A.ref, geo.lines[B.ref][0]] } : { type: 'angle', refs: [A.ref, B.ref], rays: raysOf(geo, [A.ref, B.ref], [A.at, w]) }; }
   else if (A.kind === 'circle' && !B) op = { type: 'radius', refs: [A.ref], diameter: !e.altKey };
   else if (A.kind === 'circle' && B.kind === 'circle') op = pp(centre(A.ref), centre(B.ref));
   else if (A.kind === 'circle' || B.kind === 'circle') { const [a, b] = [A, B].map((t) => (t.kind === 'circle' ? centre(t.ref) : t.ref)); op = A.kind === 'line' || B.kind === 'line' ? { type: 'distance', refs: [a, b] } : pp(a, b); }
@@ -1249,11 +1266,16 @@ function dimTap(w, tol, e) {
   const r = change([{ op: 'add_constraint', page: S.page, ...op, dim: { off: op.type === 'radius' ? -45 : op.type === 'angle' ? off * 1.5 : off } }], { quiet: true });
   if (r) { blip(900); toolDone(); const cr = cv.getBoundingClientRect(), sp = toScreen(S.cam, w); openDim(r.steps[0].op.id, [sp[0] + cr.left, sp[1] + cr.top]); } else draw();
 }
-/** Where a dimension's label is dragged to, as its offset. */
+/** The side of the corner an angle's label is dragged to, as the rays it lies between; nothing while it stays on its side, or when a formula sets the angle. */
+function sideOf(geo, k, v, w) {
+  const [u, t] = k.refs.map((r) => { const [a, b] = geo.lines[r].map((q) => geo.points[q]); return [b[0] - a[0], b[1] - a[1]]; }), d = [w[0] - v[0], w[1] - v[1]], den = u[0] * t[1] - u[1] * t[0], rays = [(d[0] * t[1] - d[1] * t[0]) / den, (u[0] * d[1] - u[1] * d[0]) / den].map((x) => (x < 0 ? -1 : 1)), now = k.rays || [1, 1];
+  return (rays[0] === now[0] && rays[1] === now[1]) || (k.expr && rays[0] * rays[1] !== now[0] * now[1]) ? {} : { rays };
+}
+/** Where a dimension's label is dragged to, as its offset; for an angle { off, rays? }. */
 function dimOffsetAt(d, w) {
   const pg = page(), k = (pg.constraints || []).find((c) => c.id === d.id); if (!k) return null; const geo = pageGeometry(pg), lay = dimLayout(geo, k); if (!lay) return null;
   if (lay.kind === 'radius') { const ctr = geo.points[geo.circles[k.refs[0]].c]; return (Math.atan2(w[1] - ctr[1], w[0] - ctr[0]) * 180) / Math.PI; }
-  if (lay.kind === 'angle') return Math.max(1, Math.hypot(w[0] - lay.v[0], w[1] - lay.v[1]));
+  if (lay.kind === 'angle') return { off: Math.max(1, Math.hypot(w[0] - lay.v[0], w[1] - lay.v[1])), ...sideOf(geo, k, lay.v, w) };
   const dir = [lay.b2[0] - lay.a2[0], lay.b2[1] - lay.a2[1]], n = Math.hypot(...dir) || 1, nrm = [dir[1] / n, -dir[0] / n];
   return d.off0 + (w[0] - d.w0[0]) * nrm[0] + (w[1] - d.w0[1]) * nrm[1];
 }
@@ -1281,10 +1303,11 @@ const lineOf = (n) => { if (n.type !== 'path' || n.anchors.length !== 2) return 
 const circleOf = (n) => (n.type === 'ellipse' && Math.abs(n.w - n.h) <= 1e-9 * Math.max(1, n.w) ? n.id : null);
 function conOps(type) {
   const ns = selNodes(), P = S.page; if (!ns.length || ns.some((n) => canvasLocked(n.id))) return null;
-  const L = ns.map(lineOf), C = ns.map(circleOf), two = ns.length === 2, add = (o) => ({ op: 'add_constraint', page: P, ...o }), off = 24 / S.cam.z;
+  const sides = sidesNow(), L = sides.length ? sides : ns.map(lineOf), C = sides.length ? [] : ns.map(circleOf), two = (sides.length || ns.length) === 2, add = (o) => ({ op: 'add_constraint', page: P, ...o }), off = 24 / S.cam.z;
+  if (sides.length) { if (['tangent', 'concentric', 'join'].includes(type)) return null; if (type === 'fix') return [add({ type: 'fixed', refs: sides })]; if (type === 'clear') { const ks = (page().constraints || []).filter((k) => k.refs.some((r) => sides.includes(r))).map((k) => k.id); return ks.length ? [{ op: 'remove_constraints', page: P, ids: ks }] : null; } }
   if (type === 'horizontal' || type === 'vertical') return L.every(Boolean) ? L.map((l) => add({ type, refs: [l] })) : null;
   if (type === 'parallel' || type === 'perpendicular') return two && L.every(Boolean) ? [add({ type, refs: L })] : null;
-  if (type === 'equal') return two && (L.every(Boolean) || C.every(Boolean)) ? [add({ type, refs: L.every(Boolean) ? L : C })] : null;
+  if (type === 'equal') return two && (L.every(Boolean) || (C.length && C.every(Boolean))) ? [add({ type, refs: L.every(Boolean) ? L : C })] : null;
   if (type === 'tangent') { const r = ns.map((n, i) => L[i] || C[i]); return two && r.every(Boolean) && (C[0] || C[1]) ? [add({ type, refs: r })] : null; }
   if (type === 'concentric') return two && ns.every((n) => n.type === 'ellipse') ? [add({ type: 'coincident', refs: ns.map((n) => `${n.id}:c`) })] : null;
   if (type === 'join') {
@@ -1294,12 +1317,12 @@ function conOps(type) {
   if (type === 'fix') { const refs = ns.flatMap((n) => { const g = geometryOf(n); return [...Object.keys(g.points), ...Object.keys(g.circles)]; }); return refs.length && ns.every((n) => n.type !== 'frame') ? [add({ type: 'fixed', refs })] : null; }
   if (type === 'clear') { const ids = new Set(ns.flatMap((n) => [...walk([n])].map(({ node }) => node.id))), ks = (page().constraints || []).filter((k) => k.refs.some((r) => ids.has(nodeOfRef(r)))).map((k) => k.id); return ks.length ? [{ op: 'remove_constraints', page: P, ids: ks }] : null; }
   if (type === 'dims') {
-    if (ns.length === 1) { const n = ns[0];
+    if (L.length === 1) { const n = ns[0];
       if (L[0]) { const g = geometryOf(n), [i, j] = g.lines[L[0]], [a, b] = [g.points[i], g.points[j]], ax = Math.abs(b[1] - a[1]) < 1e-7 ? 'x' : Math.abs(b[0] - a[0]) < 1e-7 ? 'y' : undefined; return [add({ type: 'distance', refs: [i, j], ...(ax ? { axis: ax } : {}), dim: { off } })]; }
       if (n.type === 'rect') return [add({ type: 'distance', refs: [`${n.id}:nw`, `${n.id}:ne`], axis: 'x', dim: { off } }), add({ type: 'distance', refs: [`${n.id}:nw`, `${n.id}:sw`], axis: 'y', dim: { off: -off } })];
       if (C[0]) return [add({ type: 'radius', refs: [C[0]], diameter: true, dim: { off: -45 } })];
     }
-    if (two && L.every(Boolean)) { const g0 = geometryOf(ns[0]), g1 = geometryOf(ns[1]), [a, b] = g0.lines[L[0]].map((q) => g0.points[q]), [p, q] = g1.lines[L[1]].map((x) => g1.points[x]), cr = (b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0]);
+    if (two && L.every(Boolean)) { const g0 = geometryOf(ns[0]), g1 = geometryOf(ns.at(-1)), [a, b] = g0.lines[L[0]].map((q) => g0.points[q]), [p, q] = g1.lines[L[1]].map((x) => g1.points[x]), cr = (b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0]);
       return [add(Math.abs(cr) < 1e-9 ? { type: 'distance', refs: [L[0], g1.lines[L[1]][0]], dim: { off } } : { type: 'angle', refs: L, dim: { off: off * 1.5 } })]; }
     return null;
   }
@@ -1376,7 +1399,7 @@ async function testAI() {
 
 // ───────── files: open, bring in, save, export, install
 const inFrame = (() => { try { return window.self !== window.top; } catch (_) { return true; } })();
-const offline = createOffline({ beforeReload: async () => { closeText(); return work.flush(); } }), install = createInstall({ app: 'Draft' });
+const offline = createOffline({ beforeReload: async () => { finishAll(); return work.flush(); } }), install = createInstall({ app: 'Draft' });
 openFilePickers();
 let tapWaiting = null;
 function toggleFiles(on = $('#files').hidden, exporting = false) {
@@ -1401,7 +1424,7 @@ function lastOf(id, entry) { const k = store.get('from', {}) || {}; if (entry ==
  * asked, and nothing is replaced until they have saved it as a file or said that it may go.
  */
 async function park(next) {
-  closeText(); if (S.pen) finishPen(false); if (!hasWork(S.doc)) return { ok: true, kept: false }; const put = await work.shelve(toFile(S.doc));
+  finishAll(); if (!hasWork(S.doc)) return { ok: true, kept: false }; const put = await work.shelve(toFile(S.doc));
   if (put) { const was = lastOf(S.doc.id); if (was && was !== put.id) await keep.shelf.drop(was); lastOf(S.doc.id, put.id); return { ok: true, kept: true }; } // the version this one was made from gives way to it
   return new Promise((done) => { let ok = false; question({ title: 'There is no room to keep this drawing', text: `${next} takes its place, and this device has no room to put "${S.doc.name}" away. Save it as a file first.`, buttons: [{ label: 'Cancel', quiet: true }, { label: 'Replace it', danger: true, run: () => { ok = true; } }, { label: 'Save a copy', main: true, run: async () => ((ok = await saveCopy()) ? undefined : 'It was not saved, so this drawing stays.') }], done: () => done({ ok, kept: false }) }); });
 }
@@ -1435,16 +1458,18 @@ async function openFiles(files) {
 /** A drawing takes this one's place; the shapes of an SVG or DXF come in as one group in the middle of the view, picked. */
 async function bringIn(name, text) {
   let r; try { r = readAny(name, text); } catch (e) { fault(e); return; }
-  if (r.kind !== 'drawing') { placeShapes(name, r, r.sizeless && ((ppi) => readAny(name, text, { ppi }))); return; }
+  if (r.kind !== 'drawing') { placeShapes(name, r, text); return; }
   const p = await park(`"${name}"`); if (p.ok) { toggleFiles(false); replaceDoc(r.doc, `Opened ${name}`, p.kept); lastOf(r.doc.id, null); }
 }
-/** `again(ppi)` reads a file that gives no size once more at another number of units to the inch; `old` is the group it then takes the place of. */
-function placeShapes(name, r, again = null, { ppi = 96, old = null } = {}) {
+/** A file that does not say how large it is, read the other way: { said(width), label, how }, or null. */
+const otherWay = (r, { ppi = 96 } = {}) => { const o = ppi === 96 ? 72 : 96, inch = r.unitless === 'in'; return r.sizeless ? { said: (w) => `The file gives no size. At ${ppi} units to the inch it is ${w} wide.`, label: `Use ${o} to the inch`, how: { ppi: o } } : r.unitless ? { said: (w) => `It is ${w} wide.`, label: `Read as ${inch ? 'millimetres' : 'inches'}`, how: { unit: inch ? 'mm' : 'in' } } : null; };
+/** `text` is the file, for reading it again another way, `how` the way it was read; `old` is the group it then takes the place of. */
+function placeShapes(name, r, text = null, { how = {}, old = null } = {}) {
   const scope = S.scope && at(S.scope), parent = scope && scope.node.type === 'frame' ? scope.node.id : undefined;
   const res = change([...(old ? [{ op: 'remove_nodes', page: S.page, ids: [old] }] : []), { op: 'import_nodes', page: S.page, parent, ...(r.layer ? { layer: r.layer } : {}), nodes: placeAt(fitWords(r.nodes, measureMm), toWorld(S.cam, [S.view.w / 2, S.view.h / 2])), name }], { quiet: true });
-  if (!res) return; const id = res.steps.at(-1).op.id, b = again && boxOf(find(page(), id).node), other = ppi === 96 ? 72 : 96;
+  if (!res) return; const id = res.steps.at(-1).op.id, other = text && otherWay(r, how), b = other && boxOf(find(page(), id).node);
   S.sel = new Set([id]); toggleFiles(false); paintChrome(); draw(); blip(880);
-  note(`${res.log.at(-1)}.${r.notes.length ? ` Left out or changed: ${r.notes.join(', ')}.` : ''}${b ? ` The file gives no size. At ${ppi} units to the inch it is ${fmt(b.x1 - b.x0)} wide.` : ''}`, { undo: true, stay: r.notes.length > 0 || !!b, ...(b ? { act: [`Use ${other} to the inch`, () => placeShapes(name, again(other), again, { ppi: other, old: id })] } : {}) });
+  note(`${res.log.at(-1)}.${r.notes.length ? ` Left out or changed: ${r.notes.join(', ')}.` : ''}${b ? ` ${other.said(fmt(b.x1 - b.x0))}` : ''}`, { undo: true, stay: r.notes.length > 0 || !!b, ...(b ? { act: [other.label, () => placeShapes(name, readAny(name, text, other.how), text, { how: other.how, old: id })] } : {}) });
 }
 $('#fpick').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) openFiles(fs); });
 addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); $('#drop').hidden = false; } });
@@ -1470,24 +1495,24 @@ async function save(blob, name, notes = []) {
   } catch (e) { fault(`${name} could not be saved. ${e.message || ''}`); return false; }
 }
 const saveText = (text, name) => save(new Blob([text], { type: 'application/json' }), fileName(name, '', 'alloy-draft'));
-async function saveCopy() { closeText(); const text = toFile(S.doc), ok = await saveText(text, S.doc.name); if (ok) { S.copied = text; await work.exported(text); paintKept(); } return !!ok; }
+async function saveCopy() { finishAll(); const text = toFile(S.doc), ok = await saveText(text, S.doc.name); if (ok) { S.copied = text; await work.exported(text); paintKept(); } return !!ok; }
 /** Ctrl+S: the drawing is kept as it changes, so this saves what is left and says where it is. */
-async function saveHere() { closeText(); await work.flush(); if (work.state) tellLost(work.state); else { note('Saved on this device.', { act: ['Save a copy', saveCopy] }); blip(880); } }
+async function saveHere() { finishAll(); await work.flush(); if (work.state) tellLost(work.state); else { note('Saved on this device.', { act: ['Save a copy', saveCopy] }); blip(880); } }
 function exportPick() {
   const set = exportSet(page().nodes, $('#files').hidden ? (S.sel.size ? selNodes() : null) : $('#xwhat').value === 'sel' ? selNodes() : null);
   if (!set) note('There is nothing to export here: draw something first, or show the hidden layers.'); return set;
 }
 async function exportNow(kind) {
-  closeText(); const whole = !$('#files').hidden && $('#xwhat').value === 'all', dims = (set, p) => (set && S.dims && kind !== 'forge' ? withDimensions(set, p, unit()) : set);
+  finishAll(); const whole = !$('#files').hidden && $('#xwhat').value === 'all', dims = (set, p) => (set && S.dims && kind !== 'forge' ? withDimensions(set, p, unit()) : set);
   const set = whole ? null : dims(exportPick(), page()), sheets = whole ? S.doc.pages.map((p) => dims(exportSet(p.nodes, null), p)).filter(Boolean) : set ? [set] : []; if (!set && !whole) return; if (!sheets.length) { note('There is nothing to export here: draw something first, or show the hidden layers.'); return; }
-  const name = (ext) => fileName(S.doc.name, whole ? 'page' : partName(S.doc, real(), set.what), ext), words = [];
+  const name = (ext) => fileName(S.doc.name, whole ? 'page' : partName(S.doc, real(), set.what), ext), words = [], cut = sheets.map((q) => q.cutOff).filter(Boolean);
   try {
-    if (kind === 'svg') await save(new Blob([toSVG(set.nodes, { box: set.box, title: S.doc.name })], { type: 'image/svg+xml' }), name('svg'));
+    if (kind === 'svg') await save(new Blob([toSVG(set.nodes, { box: set.box, title: S.doc.name })], { type: 'image/svg+xml' }), name('svg'), cut);
     else if (kind === 'forge') { const out = toForgeSketch(set.nodes, { box: set.box, name: S.doc.name }), notes = out.notes.map((n) => `Left out or changed: ${n}`); delete out.notes; await save(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }), name('alloy-sketch'), [...notes, 'Open it in Forge to add the sketches to your project']); }
     else if (kind === 'dxf') { const dxf = toDXF(set.nodes, { name: S.doc.name, notes: words }); await save(new Blob([dxf], { type: 'application/dxf' }), name('dxf'), words); }
-    else if (kind === 'pdf') { const { bytes, notes } = toPDFPages(sheets, { title: S.doc.name }); await save(new Blob([bytes], { type: 'application/pdf' }), name('pdf'), notes); }
-    else if (kind === 'png') { const r = await pngOf(set, Number($('#xdpi').value) || 300); await save(r.blob, name('png'), r.dpi < Number($('#xdpi').value) ? [`It is ${r.dpi} dpi: larger would be more than a browser can draw`] : []); }
-    else if (kind === 'copy') { const svg = toSVG(set.nodes, { box: set.box, title: S.doc.name }); try { await navigator.clipboard.writeText(svg); note('SVG copied. Paste it into Figma, Illustrator or a web page.'); blip(880); } catch (_) { note('This browser did not allow copying here.'); } }
+    else if (kind === 'pdf') { const { bytes, notes } = toPDFPages(sheets, { title: S.doc.name }); await save(new Blob([bytes], { type: 'application/pdf' }), name('pdf'), [...cut, ...notes]); }
+    else if (kind === 'png') { const r = await pngOf(set, Number($('#xdpi').value) || 300); await save(r.blob, name('png'), r.dpi < Number($('#xdpi').value) ? [...cut, `It is ${r.dpi} dpi: larger would be more than a browser can draw`] : cut); }
+    else if (kind === 'copy') { const svg = toSVG(set.nodes, { box: set.box, title: S.doc.name }); try { await navigator.clipboard.writeText(svg); note(['SVG copied. Paste it into Figma, Illustrator or a web page', ...cut].join('. ') + '.', { stay: cut.length > 0 }); blip(880); } catch (_) { note('This browser did not allow copying here.'); } }
   } catch (e) { fault(e); }
 }
 /** A PNG drawn from the SVG export, so the picture matches the SVG exactly. Frames give it a ground; anything else is clear. */
@@ -1520,7 +1545,7 @@ addEventListener('load', () => setTimeout(() => offline.start(), 600));
 /** Try to read the drawing kept on this device again. What was drawn meanwhile goes to Recent drawings first. */
 async function readAgain(asked = false) {
   if (S.reading) return; S.reading = true; if (asked) note('Reading your saved drawing…'); let r;
-  try { r = await work.again({ mine: () => { closeText(); const t = toFile(S.doc); return hasWork(S.doc) && t !== S.copied ? t : null; } }); } finally { S.reading = false; }
+  try { r = await work.again({ mine: () => { finishAll(); const t = toFile(S.doc); return hasWork(S.doc) && t !== S.copied ? t : null; } }); } finally { S.reading = false; }
   if (r.doc) { showDoc(r.doc); zoomFit(); note(`Your saved drawing is open.${r.put ? ' What you drew meanwhile is in Recent drawings.' : ''}`, { stay: !!r.put }); }
   else if (r.why === 'room') note('Your saved drawing can be read again, but this device has no room to put away what you drew meanwhile. Save a copy, then try again.', { bad: true, act: ['Save a copy', saveCopy] });
   else if (r.why === 'damaged') note(`Your saved drawing could not be opened. ${r.put ? 'It is in Recent drawings, just as it was.' : r.words}`, { bad: true });
@@ -1538,13 +1563,13 @@ async function askWindows() {
 askWindows.ask = () => question({
   title: 'This drawing changed in another window', text: 'One of the two stays open here. The other goes to Recent drawings, so nothing is lost.',
   buttons: [
-    { label: 'Keep this one', quiet: true, run: async () => { closeText(); store.set('from', {}); if (!(await work.takeOver())) return work.state === 'behind' ? 'This device has no room to put the other one away. Save a copy of this one, then show the newer one.' : 'It could not be saved. Save a copy as a file.'; note('Kept. The other one is in Recent drawings.'); } },
-    { label: 'Show the newer one', main: true, run: async () => { closeText(); store.set('from', {}); const t = toFile(S.doc), r = await work.giveWay(hasWork(S.doc) && t !== S.copied ? t : null); if (!r.room) return 'This device has no room to put this one away. Save a copy of it in File first.'; if (!r.doc) return 'The newer one could not be read. Try again.'; showDoc(r.doc); note(`This is the newer one.${r.put ? ' Yours is in Recent drawings.' : ''}`, { stay: !!r.put }); } },
+    { label: 'Keep this one', quiet: true, run: async () => { finishAll(); store.set('from', {}); if (!(await work.takeOver())) return work.state === 'behind' ? 'This device has no room to put the other one away. Save a copy of this one, then show the newer one.' : 'It could not be saved. Save a copy as a file.'; note('Kept. The other one is in Recent drawings.'); } },
+    { label: 'Show the newer one', main: true, run: async () => { finishAll(); store.set('from', {}); const t = toFile(S.doc), r = await work.giveWay(hasWork(S.doc) && t !== S.copied ? t : null); if (!r.room) return 'This device has no room to put this one away. Save a copy of it in File first.'; if (!r.doc) return 'The newer one could not be read. Try again.'; showDoc(r.doc); note(`This is the newer one.${r.put ? ' Yours is in Recent drawings.' : ''}`, { stay: !!r.put }); } },
   ],
 });
 tabs.watch(window, () => { if (!S.loading && work.behind()) askWindows(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) work.flush(); else if (!S.loading && work.behind()) askWindows(); });
-addEventListener('pagehide', () => { closeText(); work.flush(); });
+addEventListener('pagehide', () => { finishAll(); work.flush(); });
 
 // ───────── start
 async function boot() {

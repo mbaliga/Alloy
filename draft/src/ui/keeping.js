@@ -15,15 +15,15 @@ export const SOON = 400, AT_LEAST = 2000;
  * text. onState(state) is called when it changes. label(text) names a drawing for the shelf: { name, info }.
  */
 export function createWork({ keep, tabs, read, text, label, onState = () => {}, now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout }) {
-  let hold = 'loading', state = '', timer = null, since = 0, saved = null, dirty = false, saving = null;
+  let hold = 'loading', state = '', timer = null, since = 0, saved = null, dirty = false, saving = null, edits = 0;
   const show = () => { const s = hold === 'loading' ? '' : hold || keep.state.error || ''; if (s !== state) { state = s; onState(s); } return s; };
   const shelve = async (t) => (t ? keep.shelf.put(label(t), t) : null);
   async function write() {
     clearTimer(timer); timer = null; if (hold) { show(); return false; }
     if (!tabs.clear()) { hold = 'behind'; show(); return false; }
-    const t = text(); dirty = false; since = 0; if (t === saved && !keep.state.error) { show(); return true; }
-    tabs.wrote(); const ok = await keep.save(t); // the stamp goes down first, so that two windows saving in the same moment cannot both think they may
-    if (!ok) dirty = true; else if (tabs.clear()) { saved = t; tabs.wrote(); } else { hold = 'behind'; dirty = true; } show(); return ok && !hold;
+    const t = text(), n = edits, done = () => { if (edits === n) dirty = false; }; since = 0; if (t === saved && !keep.state.error) { done(); show(); return true; } // until it is on disk it counts as unsaved: a window that hears of another one meanwhile must not drop it
+    const ok = await keep.save(t, { mine: true }); // the stamp of another window can be a moment late, so the store itself looks whether it holds what this window knows
+    if (ok === true && tabs.clear()) { saved = t; done(); tabs.wrote(); } else { dirty = true; if (ok) hold = 'behind'; } show(); return ok === true && !hold;
   }
   const save = () => (saving = Promise.resolve(saving).then(write, write));
   return {
@@ -44,7 +44,7 @@ export function createWork({ keep, tabs, read, text, label, onState = () => {}, 
       hold = ''; saved = got.text; show(); return { doc, put, why: '' };
     },
     changed() {
-      dirty = true; if (hold) { show(); return; } const t = now(); if (!since) since = t; clearTimer(timer);
+      dirty = true; edits++; if (hold) { show(); return; } const t = now(); if (!since) since = t; clearTimer(timer);
       timer = setTimer(save, Math.max(0, Math.min(SOON, since + AT_LEAST - t)));
     },
     /** Save now: the page is being hidden, closed or reloaded. */
@@ -65,7 +65,7 @@ export function createWork({ keep, tabs, read, text, label, onState = () => {}, 
     /** Put the open drawing on the shelf because another takes its place. Resolves the entry, or null when it does not fit. */
     shelve,
     /** The person has this text as a file of their own. It is only kept here as the saved drawing when this window may save at all. */
-    async exported(t) { if (hold || !tabs.clear()) return; await keep.exported(t); if (!keep.state.error) { saved = t; tabs.wrote(); } show(); },
+    async exported(t) { if (hold || !tabs.clear()) return; if ((await keep.exported(t, { mine: true })) === 'other') { hold = 'behind'; dirty = true; } else if (!keep.state.error) { saved = t; tabs.wrote(); } show(); },
     /** The person let go of what could not be put away, so saving may go on. */
     release() { if (hold === 'damaged' || hold === 'unread') { hold = ''; dirty = true; show(); return save(); } return Promise.resolve(false); },
   };

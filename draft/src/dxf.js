@@ -145,13 +145,14 @@ const QUIET = new Set(['POINT', 'VIEWPORT', 'ATTDEF', 'SEQEND', 'VERTEX', 'ENDBL
 const lineOf = (v) => (/^(hidden|dash(ed)?\d*$|dash|iso02|jis_02|acad_iso02|acad_iso03)/i.test(v) && !/dashdot|divide/i.test(v) ? 'dashed' : /cent(er|re)|dashdot|chain|phantom|divide|iso04|iso10|iso08/i.test(v) ? 'centre' : 'solid');
 
 /**
- * Shapes from DXF text: { nodes, notes, layer? }, as add_shape inputs in millimetres, y down; a file with more than one layer gives a group for
+ * Shapes from DXF text: { nodes, notes, layer?, unitless? }, as add_shape inputs in millimetres, y down; a file with more than one layer gives a group for
  * each, a file with one says which it is. Blocks are opened where they are placed, however deep, and dimensions are drawn as the file pictures them.
+ * A file that names no unit is read in `unit`, or else in inches when it says it is drawn for inch paper, and in millimetres when it says nothing; `unitless` is the one it was.
  */
-export function fromDXF(text) {
+export function fromDXF(text, { unit = null } = {}) {
   const P = pairs(text), notes = new Map(), note = (s, n = 1) => notes.set(s, (notes.get(s) || 0) + n), found = [], head = (name) => { const k = P.findIndex((p) => p[0] === 9 && p[1] === name); return k >= 0 && P[k + 1] ? parseInt(P[k + 1][1], 10) : NaN; }, plain = [];
   const section = (name) => P.findIndex((p, k) => p[0] === 2 && p[1] === name && P[k - 1] && P[k - 1][1] === 'SECTION'), first = section('ENTITIES'); if (first < 0) throw new Error('This DXF file has no drawing in it (no ENTITIES section).');
-  const code = head('$INSUNITS'), scale = UNIT_MM[code] ?? 1; if (!(code in UNIT_MM) && head('$MEASUREMENT') !== 1) plain.push('the file names no unit, so its numbers were read as millimetres');
+  const code = head('$INSUNITS'), bare = !(code in UNIT_MM) && head('$MEASUREMENT') !== 1, as = bare ? unit || (head('$MEASUREMENT') === 0 ? 'in' : 'mm') : null, scale = bare ? (as === 'in' ? 25.4 : 1) : UNIT_MM[code] ?? 1; if (bare) plain.push(`the file names no unit, so its numbers were read as ${as === 'in' ? 'inches' : 'millimetres'}`);
   const layers = new Map(); for (let k = 0; k < P.length; k++) if (P[k][0] === 0 && P[k][1] === 'LAYER') { const l = { colour: 7, off: false, line: 'solid', width: 0 }; let name = '0'; for (let j = k + 1; j < P.length && P[j][0] !== 0; j++) { const [c, v] = P[j]; if (c === 2) name = v; else if (c === 62) { l.colour = Math.abs(parseInt(v, 10)) || 7; if (parseInt(v, 10) < 0) l.off = true; } else if (c === 70 && parseInt(v, 10) & 1) l.off = true; else if (c === 6) l.line = lineOf(v); else if (c === 370) l.width = parseInt(v, 10) / 100; } layers.set(name, l); }
   const get = (e, c, d) => { const p = e.g.find((q) => q[0] === c); return p ? p[1] : d; }, num = (e, c, d = 0) => { const v = parseFloat(get(e, c, d)); return Number.isFinite(v) ? v : 0; }, flag = (e, bit) => (parseInt(get(e, 70, 0), 10) & bit) !== 0;
   /** The items from place i to the end of their section or block, each with the vertices or the texts that belong to it; and the place after them. */
@@ -216,7 +217,7 @@ export function fromDXF(text) {
   const model = found.some((f) => !f.paper), all = model ? found.filter((f) => !f.paper) : found; if (all.length < found.length) note('items on the sheets of its layouts, left out', found.length - all.length);
   const names = [...new Set(all.map((f) => f.layer))], off = (l) => !!(layers.get(l) || {}).off; for (const l of names) if (off(l)) note('layers that were switched off, brought in hidden'); const split = names.length > 1 || names.some(off), by = new Map(names.map((l) => [l, []])); for (const f of all) by.get(f.layer).push(f.n);
   const nodes = split ? names.map((l) => ({ kind: 'group', name: l === '0' ? 'Layer 0' : l, layer: l, ...(off(l) ? { hidden: true } : {}), children: by.get(l) })) : all.map((f) => f.n);
-  return { nodes, notes: [...[...notes].map(([what, n]) => `${n} × ${what}`), ...(nodes.length ? plain : [])], ...(!split && names.length ? { layer: names[0] } : {}) };
+  return { nodes, notes: [...[...notes].map(([what, n]) => `${n} × ${what}`), ...(nodes.length ? plain : [])], ...(!split && names.length ? { layer: names[0] } : {}), ...(as ? { unitless: as } : {}) };
 }
 const mul = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
 /** An add_shape input put through a block's map: circles stay circles and level ellipses stay ellipses, words stay level. */

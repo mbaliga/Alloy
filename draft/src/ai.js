@@ -32,7 +32,7 @@ Parameters, constraints and dimensions:
  {"op":"add_constraint","page":P,"type":T,"refs":[...],"value"?|"expr"?,"axis"?:"x|y","diameter"?:true,"dim"?:{"off":mm}}
    T: coincident, parallel, perpendicular, equal, horizontal, vertical, tangent, distance, angle, radius, fixed. Refs name points and sides:
    "<id>:nw|ne|se|sw" a rectangle's or frame's corner, "<id>~n|e|s|w" its side; "<id>:<i>" a path's i-th point, "<id>~<i>" its straight side from point i;
-   "<id>:c" an ellipse's centre; "<id>" a circle. distance: two points, or a point and a side (axis x or y for across or down only); angle: two sides; radius: a circle.
+   "<id>:c" an ellipse's centre; "<id>" a circle. distance: two points, or a point and a side (axis x or y for across or down only); angle: two sides, measured inside the corner where they meet; radius: a circle.
    A distance, angle or radius with "dim" is drawn as a dimension; it drives the drawing unless "driving":false.
  {"op":"set_constraint","page":P,"id","value"?|"expr"?,"driving"?}   {"op":"remove_constraints","page":P,"ids"}
 Drawing: {"op":"set_units","units":"mm|cm|in|pt|px"}   {"op":"add_page","name"?}   {"op":"add_guide","page":P,"axis":"x|y","pos"}

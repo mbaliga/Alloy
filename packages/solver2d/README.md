@@ -11,6 +11,7 @@ import { createSolver, validateSketch, captureSigns } from '@alloy/solver2d';
 
 const s = createSolver(sketch);      // throws with ids on invalid input (err.errors)
 s.solve();                           // solve; moves geometry only when the report is ok
+s.solve({ free: false });            // the same, without listing what can still move: much quicker on a large sketch
 s.analyse();                         // the same solve and report; never moves anything
 s.setValue('k1', 42);                // change a distance, angle or radius; then solve()
 s.dragStart('p3'); s.drag([x, y]); s.dragEnd();

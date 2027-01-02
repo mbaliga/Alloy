@@ -2,7 +2,7 @@
 // The browser parts (picking, saving, drawing a PNG) are in ui/main.js.
 import { fromFile, usable, FORMAT, LIMIT } from './doc.js';
 import { readText } from './decode.js';
-import { inkBoxes } from './words.js';
+import { inkBox, inkBoxes } from './words.js';
 import { fromSVG } from './svg.js';
 import { fromDXF } from './dxf.js';
 import { readFig, figToLayers } from './fig.js';
@@ -36,18 +36,18 @@ export function bringNear(nodes) {
 /** Leaves out the layers Draft could not hold, and says how many: one letter too small to draw does not refuse a whole file. */
 function sift(r) {
   const near = bringNear(r.nodes), { nodes, left } = usable(near), notes = left ? [...r.notes, `${left} × layers with no size, or too small or too far out to draw`] : r.notes;
-  return { nodes, notes, ...(r.layer ? { layer: r.layer } : {}), ...(r.sizeless ? { sizeless: true } : {}), ...(near !== r.nodes ? { moved: true } : {}) };
+  return { nodes: neat(nodes), notes, ...(r.layer ? { layer: r.layer } : {}), ...(r.sizeless ? { sizeless: true } : {}), ...(r.unitless ? { unitless: r.unitless } : {}), ...(near !== r.nodes ? { moved: true } : {}) };
 }
 
 /**
- * Read a file: { kind: 'drawing', doc } or { kind: 'shapes', nodes, notes, layer?, moved?, sizeless? }. `layer` is the DXF layer everything in it was on, `moved`
- * says that it lay far out and was brought to the middle, `sizeless` that an SVG gives no size and was read at `ppi` to the inch. Errors are in words.
+ * Read a file: { kind: 'drawing', doc } or { kind: 'shapes', nodes, notes, layer?, moved?, sizeless?, unitless? }. `layer` is the DXF layer everything in it was on, `moved`
+ * says that it lay far out and was brought to the middle, `sizeless` that an SVG gives no size and was read at `ppi` to the inch, and `unitless` the unit ('mm' or 'in') a DXF that names none was read in, which `unit` can set. Errors are in words.
  */
-export function readAny(name, text, { ppi } = {}) {
+export function readAny(name, text, { ppi, unit } = {}) {
   if (text.length > MAX_FILE) throw new Error(`"${name}" is larger than 30 MB, which is more than Draft can open on a phone.`);
   const k = kindOf(name, text); if (k instanceof Error) throw k;
   if (k === 'drawing') return { kind: 'drawing', doc: fromFile(text) };
-  const r = sift(k === 'svg' ? fromSVG(text, { ppi }) : fromDXF(text));
+  const r = sift(k === 'svg' ? fromSVG(text, { ppi }) : fromDXF(text, { unit }));
   if (!r.nodes.length) throw new Error(`"${name}" has nothing in it that Draft can draw.${r.notes.length ? ` It holds ${r.notes.join(', ')}.` : ''}`);
   return { kind: 'shapes', ...r };
 }
@@ -72,10 +72,15 @@ export function inputsBox(nodes) {
   for (const n of nodes) { const q = n.kind === 'group' ? inputsBox(n.children || []) : n.kind === 'frame' ? { x0: n.x, y0: n.y, x1: n.x + n.w, y1: n.y + n.h } : shapeBox({ ...n, type: n.kind }); if (isEmpty(q)) continue; b = { x0: Math.min(b.x0, q.x0), y0: Math.min(b.y0, q.y0), x1: Math.max(b.x1, q.x1), y1: Math.max(b.y1, q.y1) }; }
   return b;
 }
+/** add_shape inputs with their lengths to a millionth of a micron: a file's own units and its place on the page leave digits such as 39.99999999999999 behind, and 40 is meant. */
+export function neat(nodes) {
+  const r = (v) => Math.round(v * 1e9) / 1e9 + 0, pts = (l) => l.map((a) => Object.fromEntries(Object.entries(a).map(([k, v]) => [k, Number.isFinite(v) ? r(v) : v])));
+  return nodes.map((n) => { const o = { ...n }; for (const k of ['x', 'y', 'w', 'h', 'radius', 'size']) if (Number.isFinite(o[k])) o[k] = r(o[k]); if (o.anchors) o.anchors = pts(o.anchors); if (o.rings) o.rings = o.rings.map(pts); if (o.stroke) o.stroke = { ...o.stroke, width: r(o.stroke.width), ...(o.stroke.dash ? { dash: o.stroke.dash.map(r) } : {}) }; if (o.children) o.children = neat(o.children); return o; });
+}
 const shiftAnchor = (a, dx, dy) => { const o = { ...a, x: a.x + dx, y: a.y + dy }; if (a.ix !== undefined) { o.ix = a.ix + dx; o.iy = a.iy + dy; } if (a.ox !== undefined) { o.ox = a.ox + dx; o.oy = a.oy + dy; } return o; };
 /** add_shape inputs moved so the middle of their box is at `at` [x, y]. */
 export function placeAt(nodes, at) {
-  const b = inputsBox(nodes); if (isEmpty(b)) return nodes; return shiftInputs(nodes, at[0] - (b.x0 + b.x1) / 2, at[1] - (b.y0 + b.y1) / 2);
+  const b = inputsBox(nodes); if (isEmpty(b)) return nodes; return neat(shiftInputs(nodes, at[0] - (b.x0 + b.x1) / 2, at[1] - (b.y0 + b.y1) / 2));
 }
 function shiftInputs(nodes, dx, dy) {
   return nodes.map((n) => (n.kind === 'group' ? { ...n, children: shiftInputs(n.children || [], dx, dy) } : n.kind === 'frame' ? { ...n, x: n.x + dx, y: n.y + dy, children: shiftInputs(n.children || [], dx, dy) } : n.kind === 'path' ? { ...n, anchors: n.anchors.map((a) => shiftAnchor(a, dx, dy)), ...(n.rings ? { rings: n.rings.map((r) => r.map((a) => shiftAnchor(a, dx, dy))) } : {}) } : { ...n, x: n.x + dx, y: n.y + dy }));
@@ -94,8 +99,11 @@ export function exportSet(pageNodes, picked) {
   return { nodes: shown, box: null, what: picked && picked.length ? (picked.length === 1 ? picked[0].name : `${picked.length} layers`) : 'page' };
 }
 
-/** An export with the page's dimensions on it: those whose layers are all in the export. Forge sketches take none. */
-export function withDimensions(set, page, unit) { const g = dimensionGroup(page, set.nodes, unit); return g ? { ...set, nodes: [...set.nodes, g] } : set; }
+/** An export with the page's dimensions on it: those whose layers are all in the export. Forge sketches take none. `cutOff` says, in words, which of them a frame's edge cuts through or leaves out. */
+export function withDimensions(set, page, unit) {
+  const g = dimensionGroup(page, set.nodes, unit); if (!g) return set; const f = set.box, out = new Set(); if (f) for (const k of g.children) { const b = inkBox(k); if (b.x0 < f.x0 - 1e-6 || b.y0 < f.y0 - 1e-6 || b.x1 > f.x1 + 1e-6 || b.y1 > f.y1 + 1e-6) out.add(k.of); }
+  return { ...set, nodes: [...set.nodes, g], ...(out.size ? { cutOff: `${out.size === 1 ? '1 dimension reaches' : `${out.size} dimensions reach`} past the edge of ${set.what} and ${out.size === 1 ? 'is' : 'are'} cut off there. Drag ${out.size === 1 ? 'it' : 'them'} in, or make the frame larger` } : {}) };
+}
 
 /** What a file's name says is in it: the page, when a drawing has several, and the layers picked. */
 export const partName = (doc, page, what) => [doc.pages.length > 1 && what !== 'all pages' ? page.name : '', what === 'page' ? '' : what].filter(Boolean).join(' - ') || 'page';

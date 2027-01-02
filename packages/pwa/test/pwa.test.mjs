@@ -76,7 +76,7 @@ test('saving a file: a long export asks for a new tap; closing the sheet is a ca
 // a small IndexedDB: one store, requests that answer later, and faults on demand
 function fakeIdb({ fail = null } = {}) {
   const data = new Map(), o = { data, fail, opens: 0, puts: 0 };
-  o.open = () => { o.opens++; const r = {}; setTimeout(() => { if (o.fail === 'open') { r.error = new Error('blocked'); return r.onerror(); } r.result = { createObjectStore() {}, close() {}, transaction: (_, mode) => { if (o.fail === 'gone') { o.fail = null; throw Object.assign(new Error('connection lost'), { name: 'InvalidStateError' }); } const t = { objectStore: () => ({ get: (k) => ({ result: data.get(k) }), put: (v, k) => { o.puts++; if (o.fail === 'quota') { t.error = Object.assign(new Error('full'), { name: 'QuotaExceededError' }); return {}; } data.set(k, structuredClone(v)); return {}; }, delete: (k) => { data.delete(k); return {}; } }) }; setTimeout(() => (t.error ? t.onabort() : t.oncomplete()), 1); return t; } }; r.onupgradeneeded && r.onupgradeneeded(); r.onsuccess(); }, 0); return r; };
+  o.open = () => { o.opens++; const r = {}; setTimeout(() => { if (o.fail === 'open') { r.error = new Error('blocked'); return r.onerror(); } r.result = { createObjectStore() {}, close() {}, transaction: (_, mode) => { if (o.fail === 'gone') { o.fail = null; throw Object.assign(new Error('connection lost'), { name: 'InvalidStateError' }); } const t = { objectStore: () => ({ get: (k) => { const q = { result: data.get(k) }; setTimeout(() => q.onsuccess?.(), 0); return q; }, put: (v, k) => { o.puts++; if (o.fail === 'quota') { t.error = Object.assign(new Error('full'), { name: 'QuotaExceededError' }); return {}; } data.set(k, structuredClone(v)); return {}; }, delete: (k) => { data.delete(k); return {}; } }) }; setTimeout(() => (t.error ? t.onabort() : t.oncomplete()), 4); return t; } }; r.onupgradeneeded && r.onupgradeneeded(); r.onsuccess(); }, 0); return r; };
   return o;
 }
 test('keep: a project of any size comes back, the newest save wins, and the same text again is not a change', async () => {
@@ -85,6 +85,10 @@ test('keep: a project of any size comes back, the newest save wins, and the same
   assert.equal((await createKeep({ name: 't', idb }).load()).text, big); assert.equal(k.state.bytes, 8e6);
   await k.exported(big); assert.equal(k.state.changed, false); const n = idb.puts; await k.save(big); assert.equal(idb.puts, n); assert.equal(k.state.changed, false);
   await k.save('c'); assert.equal(k.state.changed, true); const again = createKeep({ name: 't', idb }); await again.load(); assert.deepEqual([again.state.fileAt, again.state.changed], [5, true], 'when it was last saved to a file survives a restart');
+});
+test('keep: a save marked as mine never goes over what another window wrote, and goes on once that has been read', async () => {
+  const idb = fakeIdb(), a = createKeep({ name: 't', idb }), b = createKeep({ name: 't', idb }); await a.save('one'); await b.load(); assert.equal(await a.save('two', { mine: true }), true); assert.equal(await b.save('other', { mine: true }), 'other'); assert.equal((await a.load()).text, 'two', 'nothing was written');
+  assert.equal(await b.save('other', { mine: true }), 'other', 'and it is not taken for saved'); assert.equal(await b.exported('other', { mine: true }), 'other'); await b.load(); assert.equal(await b.save('other', { mine: true }), true); assert.equal(b.state.error, null);
 });
 test('keep: a full or blocked store is said, not swallowed; a lost connection (iOS after sleep) is opened again', async () => {
   let idb = fakeIdb({ fail: 'quota' }), k = createKeep({ name: 't', idb }); assert.equal(await k.save('a'), false); assert.equal(k.state.error, 'quota');

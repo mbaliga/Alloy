@@ -8,6 +8,9 @@ export const UNIT_NAMES = Object.freeze({ mm: 'Millimetres', cm: 'Centimetres', 
 const DIGITS = { mm: 2, cm: 3, in: 4, pt: 2, px: 2 };
 const ALIASES = { mm: 'mm', millimetre: 'mm', millimetres: 'mm', millimeter: 'mm', millimeters: 'mm', cm: 'cm', centimetre: 'cm', centimetres: 'cm', centimeter: 'cm', centimeters: 'cm', in: 'in', inch: 'in', inches: 'in', '"': 'in', '″': 'in', pt: 'pt', point: 'pt', points: 'pt', px: 'px', pixel: 'px', pixels: 'px' };
 
+/** What a typed unit stands for, and the pattern for one wherever a unit may be written. */
+export const unitOf = (word) => ALIASES[String(word).toLowerCase()];
+export const UNIT_WORDS = '(?:millimet(?:re|er)s?|centimet(?:re|er)s?|inch(?:es)?|points?|pixels?|mm|cm|in|pt|px)(?![a-z0-9_])|"|″';
 export const isUnit = (u) => Object.prototype.hasOwnProperty.call(UNITS, u);
 export const toMm = (v, unit) => { if (!isUnit(unit)) throw new Error(`Unknown unit "${unit}". Use mm, cm, in, pt or px.`); return v * UNITS[unit]; };
 export const fromMm = (mm, unit) => { if (!isUnit(unit)) throw new Error(`Unknown unit "${unit}". Use mm, cm, in, pt or px.`); return mm / UNITS[unit]; };

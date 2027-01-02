@@ -191,3 +191,42 @@ test('a dark plate without a line is shown light on the dark page, and words on 
   const p = await at(), id = rect(p, 20, 30, 60, 30, { fill: { color: '#101418', opacity: 1 } }), ctx = p.$('#cv').getContext('2d'); p.app.change([{ op: 'add_shape', page: p.S.page, kind: 'text', x: 30, y: 40, w: 20, h: 5, text: 'Label', size: 4, fill: { color: '#ffffff', opacity: 1 } }]); const said = async () => { ctx.said.length = 0; p.app.zoomFit(); await p.sleep(20); return ctx.said.findLast((q) => q[0] === 'Label')[1]; };
   assert.equal(await said(), 'rgba(17,34,51,1)', 'dark words on the plate that is shown light'); p.app.change([{ op: 'set_style', page: p.S.page, id, ids: [id], fill: { color: '#3366cc', opacity: 1 } }]); assert.equal(await said(), 'rgba(255,255,255,1)'); clean(p);
 });
+const until = async (ok) => { for (let i = 0; i < 300 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); };
+test('two windows that save in the same moment: the second finds the first one\'s drawing in the store and asks', async () => {
+  const stores = makeStores(), a = await at({ stores }); rect(a); await until(() => stores.disk.has('project') && !a.app.work.dirty); const b = await openPage({ stores }); stores.ctl.lag = 60; stores.ctl.delay = 5; // neither sees the other's stamp in time
+  rect(a, 90); rect(b, 150); await until(() => [a, b].some((w) => w.$('#dlg').open)); await a.sleep(200); const open = [a, b].filter((w) => w.$('#dlg').open); assert.equal(open.length, 1, 'one of the two is asked'); const asked = open[0], won = asked === a ? b : a; assert.deepEqual(kept(stores), JSON.parse(won.app.toFile()), 'the other one is saved, and stays as it is'); assert.equal(won.nodes().length, 2); assert.equal(won.$('#note').hidden || !/other window/.test(won.text('#note')), true);
+  stores.ctl.lag = 0; const mine = asked.app.toFile(); await asked.ask('Show the newer one'); await until(() => stores.disk.get('shelf')); assert.equal(stores.disk.get('shelf' + stores.disk.get('shelf')[0].id), mine, 'nothing is lost'); clean(a); clean(b);
+});
+
+// ───────── a path still being drawn, and the sides of one
+const blobs = (p) => { const list = []; p.g.Blob = class extends Blob { constructor(a, o) { super(a, o); list.push(String(a)); } }; return list; }, half = (p, pts = [[80, 20], [120, 20], [120, 60]]) => { p.app.setTool('pen'); for (const q of pts) p.tap(q); };
+test('a path still being drawn is in every file, in what is kept here, and stays on its page', async () => {
+  const stores = makeStores(), p = await at({ stores }), made = blobs(p); p.app.setTool('rect'); p.drag([20, 20], [60, 60]); half(p); p.click('[data-act=files]'); p.click('[data-act=f-save]'); await p.sleep(80); assert.match(made.at(-1), /"path"/); assert.equal(p.S.pen, null);
+  p.app.setTool('select'); pick(p); half(p, [[80, 80], [120, 80], [120, 110]]); p.click('[data-act=files]'); p.click('[data-act=files]'); p.click('[data-act=x-dxf]'); await p.sleep(80); assert.equal((made.at(-1).match(/\nPOLYLINE/g) || []).length, 3, 'the rectangle and both paths');
+  const first = p.S.page; half(p, [[20, 80], [60, 80], [60, 110]]); p.app.runAction('page-add'); assert.equal(p.nodes().length, 0, 'the new page is empty'); assert.equal(p.S.doc.pages.find((q) => q.id === first).nodes.length, 4); half(p); p.tell('pagehide'); await p.sleep(80); assert.equal(kept(stores).pages[1].nodes.length, 1, 'closing the page keeps it'); clean(p);
+  const q = await at(), only = blobs(q); half(q); q.key('s', { ctrlKey: true, code: 'KeyS' }); assert.equal(q.nodes().length, 1); half(q, [[10, 90], [40, 90]]); q.app.runAction('export'); q.click('[data-act=x-svg]'); await q.sleep(80); assert.equal((only.at(-1).match(/<path/g) || []).length, 2); clean(q);
+});
+test('while a path is drawn the page says how it ends, with a button that ends it', async () => {
+  const p = await at({ w: 390, h: 844, coarse: true }), bar = p.$('#scope'); p.app.setTool('pen'); p.tap([20, 40], TOUCH); assert.equal(bar.hidden, true); p.tap([60, 40], TOUCH); assert.equal(bar.hidden, false); assert.match(p.text('#scope-p'), /last point to finish/); p.tap([60, 80], TOUCH); assert.equal(p.text('#scope-p'), 'Tap the first point to close, the last one to finish');
+  p.app.undo(); p.app.undo(); assert.equal(bar.hidden, true); p.tap([60, 40], TOUCH); p.click(p.button('Done', '#scope')); assert.equal(p.nodes().length, 1); assert.equal(p.nodes()[0].closed, false); assert.equal(bar.hidden, true); assert.equal(p.$('#scope-p').hidden, true); clean(p);
+});
+test('a side of an outline is picked while its points are edited, and takes a size or is held straight', async () => {
+  const p = await at(); p.app.setTool('pen'); for (const q of [[20, 20], [100, 20], [104, 60], [20, 60], [20, 20]]) p.tap(q); const n = () => p.nodes()[0]; pick(p, n().id); assert.equal(p.app.runAction('con-v'), false, 'no side is picked yet'); p.app.runAction('edit'); assert.match(p.text('#note'), /Tap a side/);
+  p.tap([102, 40]); assert.deepEqual([...p.S.sides], [`${n().id}~1`]); assert.ok(p.app.runAction('con-v')); assert.deepEqual([...n().anchors].map((a) => a.x), [20, 100, 100, 20]); p.tap([100, 40]); assert.deepEqual([...p.S.sides], [], 'a second tap lets it go');
+  p.tap([60, 20]); assert.ok(p.app.runAction('dimension')); const f = p.$('#dp-val'); f.value = '90'; p.fire(f, 'keydown', { key: 'Enter' }); assert.deepEqual([...n().anchors].map((a) => [a.x, a.y]), [[20, 20], [110, 20], [110, 60], [20, 60]]); p.click('[data-act=dp-close]');
+  p.tap([20, 40]); assert.equal(p.S.sides.length, 2); assert.ok(p.app.runAction('con-perp')); assert.equal(p.page().constraints.at(-1).type, 'perpendicular'); p.key('Escape'); assert.equal(p.app.runAction('con-v'), false); clean(p);
+});
+test('Delete with a constraint or a dimension open takes that off, not the shape', async () => {
+  const p = await at(); p.app.setTool('line'); p.drag([20, 20], [100, 24]); p.app.runAction('con-h'); const mark = [60 + 14 / 4, p.nodes()[0].anchors[0].y - 3]; await p.sleep(20); p.tap(mark); assert.equal(p.$('#dpop').hidden, false); p.key('Delete'); assert.deepEqual([p.nodes().length, p.page().constraints, p.$('#dpop').hidden], [1, undefined, true]); p.key('Delete'); assert.equal(p.nodes().length, 0); clean(p);
+});
+test('the label of an angle is dragged to another side of the corner', async () => {
+  const p = await at(); for (const [a, b] of [[[120, 80], [180, 80]], [[170, 50], [120, 80]]]) { p.app.setTool('line'); p.drag(a, b); } p.app.setTool('dim'); p.tap([150, 80]); p.tap([145, 65]); assert.equal(p.$('#dp-val').value, '30.96'); p.click('[data-act=dp-close]'); pick(p); await p.sleep(20);
+  const c = p.page().constraints[0], m = [120 + 9 * Math.cos(0.27), 80 - 9 * Math.sin(0.27)]; p.drag(m, [112, 76]); assert.equal(Math.round(Math.abs(p.page().constraints[0].value) * 100) / 100, 149.04); assert.notDeepEqual(p.page().constraints[0].rays, c.rays); assert.equal(p.nodes()[1].anchors[0].y, 50, 'nothing moves'); clean(p);
+});
+test('an inch drawing has all the letters for a length on a phone; a DXF without a unit can be read the other way', async () => {
+  const p = await at({ coarse: true, w: 390, h: 844 }), mode = () => ['bx-w', 'bx-h', 'bx-len', 'bx-rad', 'bx-sw', 'gsize2'].map((id) => p.$('#' + id).getAttribute('inputmode')); assert.ok(mode().every((m) => m === 'decimal')); p.app.change([{ op: 'set_units', units: 'in' }]); assert.ok(mode().every((m) => m === 'text')); clean(p);
+  for (const [head, first, then, wide] of [[[], 'millimetres', 'inches', 10], [[9, '$MEASUREMENT', 70, 0], 'inches', 'millimetres', 254]]) {
+    const q = await at(), t = [0, 'SECTION', 2, 'HEADER', ...head, 0, 'ENDSEC', 0, 'SECTION', 2, 'ENTITIES', 0, 'LINE', 8, '0', 10, 0, 20, 0, 11, 10, 21, 0, 0, 'ENDSEC', 0, 'EOF'].join('\n'); q.fire(q.$('#cv'), 'drop', { dataTransfer: { files: [{ name: 'bar.dxf', size: t.length, arrayBuffer: async () => new TextEncoder().encode(t).buffer }], types: ['Files'] } }); await q.sleep(80);
+    const long = () => { const a = q.nodes()[0].children[0].anchors; return a[1].x - a[0].x; }; assert.match(q.text('#note'), new RegExp(`read as ${first}`)); near(long(), wide); q.click(q.button(`Read as ${then}`, '#note')); near(long(), 264 - wide); assert.equal(q.nodes().length, 1); assert.ok(q.button(`Read as ${first}`, '#note')); clean(q);
+  }
+});

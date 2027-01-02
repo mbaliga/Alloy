@@ -14,11 +14,12 @@ async function bundle() {
   const r = await build({ entryPoints: [here('../src/ui/main.js')], bundle: true, format: 'iife', write: false, target: 'es2022', logLevel: 'silent', plugins: [lib] }); return r.outputFiles[0].text;
 }
 
-/** The browser's stores, shared by the windows that are given the same ones. ctl: { deny, quota, delay } switches faults on. */
+/** The browser's stores, shared by the windows that are given the same ones. ctl: { deny, quota, delay, lag } switches faults on; lag: how long what one window puts in localStorage takes to be seen in another. */
 export function makeStores() {
-  const disk = new Map(), ls = new Map(), ctl = { deny: false, quota: false, delay: 0, writes: 0 }, later = (f, ms = 0) => setTimeout(f, ms);
-  const indexedDB = { open() { const r = {}; later(() => { if (ctl.deny) { r.error = new Error('denied'); r.onerror?.(); return; } r.result = { createObjectStore() {}, close() {}, transaction() {
-    const t = {}, run = (f, ms) => { const q = {}; later(() => { const e = f(q); if (e) { t.error = e; t.onabort?.(); } else t.oncomplete?.(); }, ms); return q; };
+  const disk = new Map(), ls = new Map(), ctl = { deny: false, quota: false, delay: 0, lag: 0, writes: 0 }, later = (f, ms = 0) => setTimeout(f, ms); let writing = Promise.resolve();
+  const indexedDB = { open() { const r = {}; later(() => { if (ctl.deny) { r.error = new Error('denied'); r.onerror?.(); return; } r.result = { createObjectStore() {}, close() {}, transaction(_, mode) { // as in a browser, two transactions that write do not run into each other
+    const t = {}, turn = mode === 'readwrite' ? writing : Promise.resolve(); let open = 0, end = null; if (mode === 'readwrite') writing = new Promise((r) => { end = r; });
+    const run = (f, ms) => { const q = {}; open++; turn.then(() => later(() => { const e = f(q); if (e) { t.error = e; end?.(); t.onabort?.(); return; } q.onsuccess?.(); if (!--open) { end?.(); t.oncomplete?.(); } }, ms)); return q; };
     t.objectStore = () => ({ get: (k) => run((q) => { q.result = disk.get(k); }, ctl.delay), put: (v, k) => run(() => { if (ctl.quota === true || (ctl.quota && ctl.quota(k))) return Object.assign(new Error('full'), { name: 'QuotaExceededError' }); disk.set(k, structuredClone(v)); ctl.writes++; }), delete: (k) => run(() => { disk.delete(k); }) }); return t; } }; r.onsuccess?.(); }); return r; } };
   return { disk, ls, ctl, indexedDB, windows: [] };
 }
@@ -75,7 +76,7 @@ export async function openPage({ stores = makeStores(), w = 1280, h = 720, coars
     case 'selrow': return rect(0, 0, 280, k); default: return rect(40, 90, 200, 120); } };
   const { doc, El } = makeDom(rectOf); doc.read(fs.readFileSync(here('../index.src.html'), 'utf8').replace(/[\s\S]*?<body/, '<body'));
   const on = {}, errors = [], media = (q) => q.split(',').some((one) => (one.match(/\([^)]+\)/g) || []).every((c) => { const [, a, b] = c.match(/\(([\w-]+):\s*([^)]+)\)/); const n = parseFloat(b); return { 'min-width': w >= n, 'max-width': w <= n, 'min-height': h >= n, 'max-height': h <= n, pointer: b === (coarse ? 'coarse' : 'fine'), 'prefers-color-scheme': b === 'dark' }[a] ?? false; }));
-  const localStorage = { getItem: (key) => (stores.ls.has(key) ? stores.ls.get(key) : null), setItem: (key, v) => { stores.ls.set(key, String(v)); for (const o of stores.windows) if (o !== win) setTimeout(() => o.tell('storage', { key })); }, removeItem: (key) => stores.ls.delete(key) };
+  const behindBy = new Map(), localStorage = { getItem: (key) => (behindBy.has(key) ? behindBy.get(key) : stores.ls.has(key) ? stores.ls.get(key) : null), setItem: (key, v) => { const was = stores.ls.get(key) ?? null, lag = stores.ctl.lag; behindBy.delete(key); stores.ls.set(key, String(v)); for (const o of stores.windows) if (o !== win) { if (lag && !o.behindBy.has(key)) o.behindBy.set(key, was); setTimeout(() => { o.behindBy.delete(key); o.tell('storage', { key }); }, lag); } }, removeItem: (key) => stores.ls.delete(key) };
   const timers = new Set(), setT = (f, ms, ...a) => { const t = setTimeout(() => { timers.delete(t); try { f(...a); } catch (e) { errors.push(e); } }, ms); timers.add(t); return t; };
   const g = { document: doc, localStorage, indexedDB: stores.indexedDB, console, setTimeout: setT, clearTimeout: (t) => { timers.delete(t); clearTimeout(t); }, setInterval: (...a) => { const t = setInterval(...a); t.unref(); return t; }, clearInterval, performance, structuredClone, crypto, TextDecoder, TextEncoder, Uint8Array, Blob, File, URL, AbortController, Response, DataView,
     requestAnimationFrame: (f) => setT(f, 1), getComputedStyle: () => ({ getPropertyValue: (q) => (q.includes('rgb') ? '230,234,238' : q === '--ink' ? '#e6eaee' : '#112233') }), matchMedia: (q) => ({ matches: media(q), addEventListener() {} }), getSelection: () => '',
@@ -84,7 +85,7 @@ export async function openPage({ stores = makeStores(), w = 1280, h = 720, coars
   Object.assign(g, { window: g, self: g, top: g }); doc.win = { on }; vm.createContext(g);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => doc.querySelector(q);
   const win = {
-    g, doc, $, errors, stores, sleep, fire: doc.fire, tell: (type, o = {}) => { const e = new Ev(type, { target: g, ...o }); for (const f of [...(on[type] || [])]) f(e); return e; }, get app() { return g.__draft; }, get S() { return g.__draft.S; },
+    g, doc, $, errors, stores, sleep, behindBy, fire: doc.fire, tell: (type, o = {}) => { const e = new Ev(type, { target: g, ...o }); for (const f of [...(on[type] || [])]) f(e); return e; }, get app() { return g.__draft; }, get S() { return g.__draft.S; },
     page: () => g.__draft.page(), nodes: () => g.__draft.page().nodes, text: (q) => ($(q) ? $(q).textContent : null), click: (q, detail = 1) => { const e = typeof q === 'string' ? $(q) : q; if (!e) throw new Error(`no ${q}`); return doc.fire(e, 'click', { detail }); },
     button: (words, inside = 'body') => $(inside).querySelectorAll('button').find((b) => b.textContent.trim() === words), ask: async (words) => { const b = win.button(words, '#dlg'); if (!b) throw new Error(`no "${words}" in: ${win.text('#dlg')}`); doc.fire(b, 'click', { detail: 1 }); await sleep(40); },
     key: (key, o = {}) => doc.fire(doc.activeElement || doc.body, 'keydown', { key, ...o }), up: (key) => doc.fire(doc.body, 'keyup', { key }),
