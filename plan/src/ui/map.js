@@ -48,7 +48,7 @@ export class PlanMap {
     P.build = poly(v.buildings.filter((b) => b.levels < 5).map((b) => b.ring)); P.tall = poly(v.buildings.filter((b) => b.levels >= 5).map((b) => b.ring)); P.walks = lines(v.walks.map((w) => w.pts)); P.rails = lines(v.rails.map((w) => w.pts));
     P.roads = []; const by = new Map(); for (const r of v.roads) { const w = (r.f + r.b) * r.laneW, side = r.foot ?? (r.cls === 'service' || r.cls === 'motorway' ? 0 : 1.5), key = `${w}|${side + (r.cycle || 0) + (r.park || 0)}|${r.closed ? 1 : 0}|${r.bridge ? 1 : 0}`; const e = by.get(key); if (e) e.push(r.pts); else by.set(key, [r.pts]); }
     for (const [k, l] of by) { const [w, e, closed, br] = k.split('|').map(Number); P.roads.push({ w, e, closed, br, p: lines(l) }); } P.roads.sort((a, b) => a.br - b.br || a.w - b.w);
-    this.named = stretches(v.source); P.changed = lines(v.source.filter((r) => v.touched.has(r.id)).map((r) => r.pts)); this.P = P; this.dirty = true;
+    const at = new Map((v.blocks || []).map((n) => [n, 0])); P.blocks = lines(at.size ? v.roads.flatMap((r) => r.nodes.flatMap((n, i) => { if (!at.has(n) || at.get(n)) return []; at.set(n, 1); const a = r.pts[i ? i - 1 : 0], b = r.pts[i ? i : 1], l = hyp(a, b) || 1, k = ((r.f + r.b) * r.laneW) / 2 / l, [x, y] = r.pts[i], dx = (b[1] - a[1]) * k, dy = (a[0] - b[0]) * k; return [[[x - dx, y - dy], [x + dx, y + dy]]]; })) : []); this.named = stretches(v.source); P.changed = lines(v.source.filter((r) => v.touched.has(r.id)).map((r) => r.pts)); this.P = P; this.dirty = true;
   }
   colours() { const c = getComputedStyle(document.body), g = (n) => c.getPropertyValue(n).trim(); this.light = document.body.classList.contains('light'); this.c = { ink: g('--ink'), dim: g('--dim'), acc: g('--acc'), warn: g('--warn'), bad: g('--bad'), accRgb: g('--acc-rgb'), inkRgb: g('--ink-rgb'), ground: g('--ground'), build: g('--m-build'), tall: g('--m-tall'), road: g('--m-road'), edge: g('--m-edge'), green: g('--m-green'), water: g('--m-water'), walk: g('--m-walk'), mono: g('--mono') }; this.hatches = {}; this.dirty = true; }
   hatch(kind, col) {
@@ -67,6 +67,7 @@ export class PlanMap {
     x.strokeStyle = C.dim; x.globalAlpha = 0.5; x.lineWidth = Math.max(1, px); x.setLineDash([6, 4]); x.stroke(P.rails); x.setLineDash([]); x.globalAlpha = 1;
     for (const r of P.roads) { x.strokeStyle = C.edge; x.lineWidth = Math.max(r.w + 2 * r.e, 2.2 * px); x.stroke(r.p); }
     for (const r of P.roads) { if (r.closed) continue; x.strokeStyle = C.road; x.lineWidth = Math.max(r.w, 1.3 * px); x.stroke(r.p); }
+    if (k > 0.5) { x.lineCap = 'butt'; x.strokeStyle = C.ink; x.lineWidth = Math.max(0.8, 2 * px); x.stroke(P.blocks); x.lineCap = 'round'; } // where cars cannot get past
     for (const q of v.rounds || []) { x.beginPath(); x.arc(q.x, q.y, q.r - 2.5, 0, 7); x.fillStyle = C.ground; x.fill(); x.fillStyle = C.green; x.fill(); x.strokeStyle = C.edge; x.lineWidth = 1; x.stroke(); }
     x.lineCap = 'butt'; for (const r of P.roads) if (r.closed) { x.strokeStyle = C.dim; x.lineWidth = Math.max(r.w * 0.5, 1.5 * px); x.setLineDash([Math.max(0.6, px), Math.max(3.2, 5 * px)]); x.stroke(r.p); x.setLineDash([]); } x.lineCap = 'round';
     if (!this.o.walk) { x.globalAlpha = veil; x.fillStyle = C.build; x.fill(P.build); x.fillStyle = C.tall; x.fill(P.tall); x.globalAlpha = 1; } else this.walkLayer(x, px);

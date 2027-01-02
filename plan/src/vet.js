@@ -37,7 +37,7 @@ export function vet(p) {
   for (const [k, what, must] of [['walks', 'a path', ['nodes', 'pts']], ['buildings', 'a building', ['id', 'ring', 'levels', 'h']], ['areas', 'an area', ['id', 'kind']], ['places', 'a place', ['id', 'kind', 'x', 'y']], ['rails', 'a railway', ['pts']]]) for (const r of list(b[k], what)) record(r, what, must); for (const a of b.areas) if (!a.ring && !a.line) bad('an area has no outline'); ids(b.signals, 'the map');
   if (b.turns) for (const t of list(b.turns, 'the turns')) { record(t, 'a turn', ['id', 'kind', 'from', 'via', 'to']); one(t.kind, SIGNS, 'a turn'); }
   if (b.signs) for (const t of list(b.signs, 'the signs')) { record(t, 'a sign', ['at', 'kind']); one(t.kind, { stop: 1, give_way: 1 }, 'a sign'); if (t.dir != null) one(t.dir, { forward: 1, backward: 1 }, 'a sign'); }
-  const s = obj(b.source, 'the source of the map'); for (const k of ['from', 'credit', 'licence', 'date']) if (s[k] != null) text(s[k], 'the source of the map'); if (s.more) ids(s.more, 'the source of the map'); for (const v of Object.values(obj(b.quality, 'the map'))) if (v != null) num(v, 'the map'); if (b.earth != null) id(b.earth, 'the map');
+  for (const k of ['blocks', 'minis']) ids((b[k] = b[k] || []), 'the map'); const s = obj(b.source, 'the source of the map'); for (const k of ['from', 'credit', 'licence', 'date']) if (s[k] != null) text(s[k], 'the source of the map'); if (s.more) ids(s.more, 'the source of the map'); for (const v of Object.values(obj(b.quality, 'the map'))) if (v != null) num(v, 'the map'); if (b.earth != null) id(b.earth, 'the map');
   return vetSteps(p);
 }
 /** The same for all but the map: run on every change too, so that nothing goes into a plan that it could not be opened with again. */

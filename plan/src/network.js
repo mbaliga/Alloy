@@ -7,13 +7,14 @@ const deg = 180 / Math.PI;
 export const angleOf = (ux, uy) => Math.atan2(uy, ux) * deg;
 const wrap = (a) => { a = ((a + 180) % 360 + 360) % 360 - 180; return a === -180 ? 180 : a; };
 
-/** Cuts the streets where they meet. Streets that only change name keep one piece. */
-function segments(roads) {
+/** Cuts the streets where they meet, and where something on the map stops cars (blocks): there both sides are dead ends, each with an end of its own, gathered in `stops`. Streets that only change name keep one piece. */
+function segments(roads, blocks, stops) {
   const uses = new Map();
   roads.forEach((r, ri) => r.nodes.forEach((n, i) => { const u = uses.get(n); if (u) u.push([ri, i]); else uses.set(n, [[ri, i]]); }));
   const same = (a, b) => a.cls === b.cls && a.speed === b.speed && a.laneW === b.laneW && !!a.round === !!b.round && !!a.bus === !!b.bus;
+  const shut = (n) => blocks.has(n) && uses.get(n).reduce((k, [ri, i]) => k + (i === 0 || i === roads[ri].nodes.length - 1 ? 1 : 2), 0) === 2, end = (n, r, k) => { if (!shut(n)) return n; const own = `${n}~${r.id}.${k}`; stops.add(own); return own; }; // where a third street meets it, it is a junction
   const cut = (n) => {
-    const u = uses.get(n); if (u.length === 1) { const [ri, i] = u[0]; return i === 0 || i === roads[ri].nodes.length - 1; }
+    if (shut(n)) return true; const u = uses.get(n); if (u.length === 1) { const [ri, i] = u[0]; return i === 0 || i === roads[ri].nodes.length - 1; }
     return true;
   };
   const segs = [];
@@ -21,7 +22,7 @@ function segments(roads) {
     let start = 0;
     for (let i = 1; i < r.nodes.length; i++) if (cut(r.nodes[i])) {
       const pts = r.pts.slice(start, i + 1), len = lineLength(pts);
-      if (len > 0.05) segs.push({ road: r, ri, a: r.nodes[start], b: r.nodes[i], pts, len, ids: r.nodes.slice(start, i + 1), edge0: start === 0 && r.edge0, edge1: i === r.nodes.length - 1 && r.edge1, dead: false });
+      if (len > 0.05) segs.push({ road: r, ri, a: end(r.nodes[start], r, 'a'), b: end(r.nodes[i], r, 'b'), pts, len, ids: r.nodes.slice(start, i + 1), edge0: start === 0 && r.edge0, edge1: i === r.nodes.length - 1 && r.edge1, dead: false });
       start = i;
     }
   });
@@ -96,13 +97,13 @@ export const CHECKED = {
 
 /**
  * roads: [{ id, cls, name, f, b, speed, laneW, nodes, pts, round, closed }]
- * opt: { left, signals: [node ids], signs: [{ at, kind, all, dir }], control: { corner: {...} }, turns: [{ kind, from, via, to }], box }
+ * opt: { left, signals: [node ids], signs: [{ at, kind, all, dir }], control: { corner: {...} }, turns: [{ kind, from, via, to }], blocks: [node ids], box }
  * A junction has `key`, its lowest corner; `nodes`, its corners; `crossing`, the corners of the whole crossing it is part of, which for a
  * divided road with give way is more than its own; and `setAt`, the corner of that crossing its control is kept under.
  */
 export function buildNetwork(roads, opt = {}) {
   const left = !!opt.left, side = left ? 1 : -1, real = roads.filter((r) => r.f + r.b > 0 && r.pts.length > 1), ctl = opt.control || {};
-  const shut = real.some((r) => r.closed), segs = segments(shut ? real.filter((r) => !r.closed) : real), whole = shut ? clusters(segments(real), opt.signals, ctl) : null, { pos, find, nearSig, group } = clusters(segs, opt.signals, ctl, whole);
+  const shut = real.some((r) => r.closed), blocks = new Set(opt.blocks), stops = new Set(), segs = segments(shut ? real.filter((r) => !r.closed) : real, blocks, stops), whole = shut ? clusters(segments(real, blocks, new Set()), opt.signals, ctl) : null, { pos, find, nearSig, group } = clusters(segs, opt.signals, ctl, whole);
   const J = new Map();
   for (const n of pos.keys()) { const r = find(n); let j = J.get(r); if (!j) J.set(r, j = { key: '', nodes: [], ins: [], outs: [], x: 0, y: 0, ways: 0, conns: [], gate: false, control: 'priority' }); j.nodes.push(n); }
   for (const j of J.values()) { j.nodes.sort(); j.key = j.nodes[0]; for (const n of j.nodes) { const p = pos.get(n); j.x += p[0] / j.nodes.length; j.y += p[1] / j.nodes.length; } }
@@ -118,7 +119,7 @@ export function buildNetwork(roads, opt = {}) {
   const ext = segs.filter((s) => jOf(s.a) !== jOf(s.b) || s.len > 48); // pieces inside one junction are part of it
   for (const s of ext) { jOf(s.a).ways++; jOf(s.b).ways++; }
   const B = opt.box, nearEdge = (n) => { if (!B) return false; const p = pos.get(n); return p[0] < B[0] + 35 || p[1] < B[1] + 35 || p[0] > B[2] - 35 || p[1] > B[3] - 35; };
-  for (const s of ext) { if (jOf(s.a).ways === 1 && (s.edge0 || nearEdge(s.a))) jOf(s.a).gate = true; if (jOf(s.b).ways === 1 && (s.edge1 || nearEdge(s.b))) jOf(s.b).gate = true; }
+  for (const s of ext) { if (jOf(s.a).ways === 1 && !stops.has(s.a) && (s.edge0 || nearEdge(s.a))) jOf(s.a).gate = true; if (jOf(s.b).ways === 1 && !stops.has(s.b) && (s.edge1 || nearEdge(s.b))) jOf(s.b).gate = true; }
 
   // ── links
   // a small ring is too short to change lanes on, whatever the map says: it is driven as one wide lane
