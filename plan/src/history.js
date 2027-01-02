@@ -11,7 +11,7 @@ function renamedOps(ops, map) { if (!map.size) return ops; const f = (s) => { if
 /** What a run of steps leaves set: thing and field, with the last value. What is taken out counts as set to nothing. */
 function sets(ops) {
   const m = new Map(), put = (kind, id, o) => { for (const [k, v] of Object.entries(o)) m.set(`${kind} ${id} ${k}`, { kind, id, k, v }); };
-  for (const o of ops) { if (o.op === 'set_street') for (const id of o.ids) put('street', id, o.set); else if (o.op === 'set_junction') put('junction', o.at, Object.fromEntries(['type', 'main', 'green', 'cycle', 'phasing', 'offset'].filter((k) => k in o).map((k) => [k, o[k]]))); else if (o.op === 'update_plot') put('plot', o.id, o.set); else if (/^remove_/.test(o.op)) put(o.op.slice(7), o.id, { gone: true }); }
+  for (const o of ops) { if (o.op === 'set_street') for (const id of o.ids) put('street', id, o.set); else if (o.op === 'set_block') for (const id of o.ids) put('street', id, { bollards: !!o.on }); else if (o.op === 'set_junction') put('junction', o.at, Object.fromEntries(['type', 'main', 'green', 'cycle', 'phasing', 'offset'].filter((k) => k in o).map((k) => [k, o[k]]))); else if (o.op === 'update_plot') put('plot', o.id, o.set); else if (/^remove_/.test(o.op)) put(o.op.slice(7), o.id, { gone: true }); }
   return m;
 }
 /** The first thing two runs of steps leave in two different states, in words, or ''. */

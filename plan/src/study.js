@@ -104,7 +104,7 @@ export function webster(j, flows, { sat = 1730 } = {}) {
 
 /** All that the running drivers depend on. While it stays the same they drive on: a lock, a name, a footpath, a survey or a note is no reason to clear the streets. */
 const unnamed = (ops) => ops.filter((o) => o.op !== 'set_street' || Object.keys(o.set).some((k) => !/^(name|foot|cycle|park)$/.test(k)));
-export const driveKey = (p, { view: v, facts, net, living }) => JSON.stringify([v.roads.map(({ name, two, half, _c, foot, cycle, park, ...r }) => r), v.signals, v.signs, v.turns, v.control, v.left, v.phasing, v.box, net.junctions.map((j) => j.main?.id), facts.map(([q, f]) => [q.ring, f.out, f.in]), v.buildings.length, living, p.traffic, p.drivers, p.counts || {}, unnamed(optionOf(p, 'today').ops)], (k, q) => (k === 'name' ? undefined : q));
+export const driveKey = (p, { view: v, facts, net, living }) => JSON.stringify([v.roads.map(({ name, two, half, _c, foot, cycle, park, ...r }) => r), v.signals, v.signs, v.turns, v.blocks, v.control, v.left, v.phasing, v.box, net.junctions.map((j) => j.main?.id), facts.map(([q, f]) => [q.ring, f.out, f.in]), v.buildings.length, living, p.traffic, p.drivers, p.counts || {}, unnamed(optionOf(p, 'today').ops)], (k, q) => (k === 'name' ? undefined : q));
 /** Keeps the network and trips that are being driven and gives them the names of the new ones. */
 export function driveOn(was, next) {
   was.net.links.forEach((l, i) => { l.name = next.net.links[i].name; });

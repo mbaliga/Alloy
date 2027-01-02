@@ -15,6 +15,7 @@ import { headingOf, twins, mateOf, inLine } from './street.js';
 import { wayOf } from './place.js';
 import { GROUND_OPS } from './ground.js';
 import { setShares } from './shares.js';
+import { blocksOn, spotFor, setBlock, makeWay, pushOut } from './blocks.js';
 
 export const FORMAT = 'alloy-plan', VERSION = 1;
 const usual = (s) => ((s.like ?? (s.left ? 'mixed' : 'lanes')) === 'mixed' ? { preset: 'mixed', phasing: 'split' } : { preset: 'lanes', phasing: 'paired' }); // what Plan starts with: by the side of the road, unless the place says otherwise (settings.like)
@@ -86,6 +87,10 @@ function clean(op, view, project) {
       if (op.cycle !== undefined) o.cycle = n(op.cycle, 30, 240, 'The cycle'); if (op.green != null) { if (!Array.isArray(op.green)) throw new Error('Green times are a list, one for each phase.'); o.green = op.green.map((g) => n(g, 5, 200, 'Green time')); } if (op.phasing !== undefined) { if (!['paired', 'split'].includes(op.phasing)) throw new Error('Phasing is paired or split.'); o.phasing = op.phasing; } if (op.offset !== undefined) o.offset = n(op.offset, -240, 240, 'The offset');
       if (op.main !== undefined) { o.main = op.main === null ? null : String(op.main); if (o.main !== null) { const near = new Set(now?.crossing || round?.nodes || [at]); if (!roads.some((r) => r.id === o.main && r.nodes.some((q) => near.has(q)))) throw new Error('That street does not come to this junction.'); } }
       return effect(o, view);
+    }
+    case 'set_block': {
+      const ids = [...new Set(op.ids || [op.id])]; for (const id of ids) street(id); if (!ids.length) throw new Error('Say which street.'); if (op.on) return { op: 'set_block', ...spotFor(view, ids, op.x == null || op.y == null ? null : pt([Number(op.x), Number(op.y)])), on: true };
+      const at = new Set(blocksOn(view, ids)), has = (r) => r.nodes.some((n) => at.has(n)); if (!at.size) throw new Error('There are no bollards or gate on that street.'); for (const r of roads) if (has(r)) locked(r.id); return { op: 'set_block', ids: ids.filter((id) => has(street(id))), on: false };
     }
     case 'add_plot': { const ring = outline(op.ring), set = plotSet(op), first = set.setback === undefined && set.use !== 'park' ? firstSetback(ring, set.cover) : PLOT_DEFAULTS.setback; return { op: 'add_plot', id: newId('p'), ring, ...set, ...(first < PLOT_DEFAULTS.setback ? { setback: first } : {}) }; }
     case 'update_plot': { if (!view.plots.some((p) => p.id === op.id)) throw new Error('No such plot.'); locked(op.id); const set = plotSet(op.set || {}, true); if (op.set?.ring) set.ring = outline(op.set.ring); if (!Object.keys(set).length) throw new Error('Nothing to change.'); return { op: 'update_plot', id: op.id, set }; }
@@ -170,7 +175,7 @@ function turnTo(p, peak) {
   return any(t.gates, p.counts) ? ', with your counts' : keep ? `, without your counts of the ${hourOf(keep.peak)}` : '';
 }
 /** Steps that may correct the map itself: what a street or a junction is really like. Anything new or taken away belongs to an option. */
-export const FIXES = new Set(['set_street', 'set_junction']);
+export const FIXES = new Set(['set_street', 'set_junction', 'set_block']);
 /** A correction holds under every option, so it must not leave a street there with no lane at all. */
 function lanesLeft(p) { for (const o of p.options) { const r = resolve(p, o.id).source.find((q) => q.f + q.b < 1); if (r) throw new Error(`That would leave ${r.name || 'a street'} with no lane in ${o.name}.`); } }
 /** Only the user may do these. A count is a fact about a street, so no model may write one. */
@@ -204,7 +209,7 @@ export function lanesText(pieces) {
 /** What a step sets on a plot, in words: "10 floors, ratio 4". p: the plot as it was. */
 function plotSays(s, p = {}) {
   const d = (v) => +Number(v).toFixed(2), t = [], has = (q) => { try { return plotFacts(q).floors; } catch { return 0; } }, now = { ...p, ...s }, n = p.ring && ['far', 'cover', 'setback', 'maxH', 'floorH', 'use'].some((k) => k in s) ? has(now) : 0;
-  if (s.use) t.push(USES[s.use].label.toLowerCase()); if (n && ('far' in s || 'cover' in s || 'maxH' in s || n !== has(p))) t.push(`${n} floor${n === 1 ? '' : 's'}`); if ('far' in s) t.push(`ratio ${d(s.far)}`); if ('cover' in s) t.push(`coverage ${d(s.cover * 100)} %`); if ('setback' in s) t.push(s.setback ? `setback ${d(s.setback)} m` : 'no setback'); if ('maxH' in s) t.push(s.maxH ? `height limit ${d(s.maxH)} m` : 'no height limit'); if (s.ring) t.push('a new outline'); if ('name' in s) t.push('renamed'); return t.join(', ') || 'changed';
+  if (s.use) t.push(USES[s.use].label.toLowerCase()); if (n && ('far' in s || 'cover' in s || 'maxH' in s || n !== has(p))) t.push(`${n} floor${n === 1 ? '' : 's'}`); if ('far' in s) t.push(`ratio ${d(s.far)}`); if ('cover' in s) t.push(`coverage ${d(s.cover * 100)} %`); if ('setback' in s) t.push(s.setback ? `setback ${d(s.setback)} m` : 'no setback'); if ('maxH' in s) t.push(s.maxH ? `height limit ${d(s.maxH)} m` : 'no height limit'); if (s.ring) t.push('a new outline'); if ('name' in s) t.push(s.name ? `renamed to ${s.name}` : 'name taken off'); return t.join(', ') || 'changed';
 }
 function say(o, view) {
   const nm = (id) => { const r = (view.source || view.roads).find((q) => q.id === id); return r?.name || (r ? kindOf(r) : 'Street'); };
@@ -216,8 +221,9 @@ function say(o, view) {
         const by = new Map(); for (const id of o.ids) { const r = view.source?.find((q) => q.id === id); if (!r) continue; const k = r.name || id, l = by.get(k), q = { ...r, ...s, turned: !r.f || !r.b }; if (l) l.push(q); else by.set(k, [q]); } // one that was one-way is said to go both ways
         const l = [...by.values()], came = new Set(l.map((P) => (P[0].f && P[0].b && !P[0].half && !P[0].turned ? `${P[0].f + P[0].b} lanes` : lanesText(P)))); if (came.size > 1 && l.length < 4) return l.map((P) => say({ ...o, ids: P.map((r) => r.id) }, view)).join('. '); t.push(came.size > 1 ? (s.f && s.b ? 'more or fewer lanes' : 'one-way') : [...came][0]);
       }
-      if ('speed' in s) t.push(`${s.speed} km/h`); if ('laneW' in s) t.push(`lanes ${s.laneW} m`); if ('foot' in s) t.push(`footpaths ${s.foot} m`); if ('cycle' in s) t.push(s.cycle ? `cycle tracks ${s.cycle} m` : 'no cycle tracks'); if ('park' in s) t.push(s.park ? `parking ${s.park} m` : 'no parking'); if ('cls' in s) t.push(CLASSES[s.cls].label.toLowerCase()); if ('name' in s) t.push('renamed'); return `${who}: ${t.join(', ')}`;
+      if ('speed' in s) t.push(`${s.speed} km/h`); if ('laneW' in s) t.push(`lanes ${s.laneW} m`); if ('foot' in s) t.push(`footpaths ${s.foot} m`); if ('cycle' in s) t.push(s.cycle ? `cycle tracks ${s.cycle} m` : 'no cycle tracks'); if ('park' in s) t.push(s.park ? `parking ${s.park} m` : 'no parking'); if ('cls' in s) t.push(CLASSES[s.cls].label.toLowerCase()); if ('name' in s) t.push(s.name ? `renamed to ${s.name}` : 'name taken off'); return `${who}: ${t.join(', ')}`;
     }
+    case 'set_block': return `${all(o.ids)}: bollards ${o.on ? 'put in' : 'taken out'}`;
     case 'add_street': return `${o.name || CLASSES[o.cls].label} added`; case 'remove_street': return 'Street removed';
     case 'set_junction': if (o.main !== undefined) return o.main === null ? 'Give way at the junction by the usual rule' : `${nm(o.main)} is the main road at the junction`; return { signal: 'Signals', priority: 'Give way', allway: 'All give way', roundabout: 'Roundabout' }[o.type] ? `${{ signal: 'Signals', priority: 'Give way', allway: 'All give way', roundabout: 'Roundabout' }[o.type]} at the junction` : o.type === null ? 'Junction back as it was' : `Signals: ${[o.cycle !== undefined ? `${o.cycle} s round` : o.green && `green ${o.green.join(', ')} s`, o.phasing && (o.phasing === 'split' ? 'one road at a time' : 'facing roads together'), o.offset !== undefined && `start ${o.offset} s later`].filter(Boolean).join(', ') || 'changed'}`;
     case 'add_plot': return `${USES[o.use].label} plot added`; case 'update_plot': { const p = view.plots?.find((q) => q.id === o.id); return `${p?.name || 'Plot'}: ${plotSays(o.set, p)}`; } case 'remove_plot': return 'Plot removed'; case 'remove_building': return 'Building removed'; case 'add_place': return `${o.name} added`; case 'remove_place': return 'Place removed';
@@ -237,6 +243,7 @@ export function resolve(project, id = project.active) {
     const fix = left-- > 0;
     switch (op.op) {
       case 'set_street': for (const r of v.roads) if (op.ids.includes(r.id)) { if (r.f && r.b) r.two = [r.f, r.b]; Object.assign(r, op.set); if (fix && ('f' in op.set || 'b' in op.set)) delete r.gl, delete r.shared; v.touched.add(r.id); if (r.cls && !('laneW' in op.set) && 'cls' in op.set) r.laneW = CLASSES[r.cls].laneW; } break;
+      case 'set_block': setBlock(v, op); for (const id of op.ids) if (v.roads.some((r) => r.id === id)) v.touched.add(id); break;
       case 'add_street': addStreet(v, op); v.touched.add(op.id); break;
       case 'remove_street': dropStreet(v, op.id); break;
       case 'set_junction': setJunction(v, op); if (op.type === null) v.set.delete(op.at); else v.set.add(op.at); break;
@@ -264,7 +271,7 @@ function dropStreet(v, id) {
   const mine = (n) => n.startsWith(id + ':') || n.startsWith(id + 'x'), ways = new Map(); for (const r of v.roads) r.nodes.forEach((n, i) => ways.set(n, (ways.get(n) || 0) + (i === 0 || i === r.nodes.length - 1 ? 1 : 2)));
   for (const r of v.roads) { const keep = r.nodes.map((n, i) => !(mine(n) && ways.get(n) === 2 && i > 0 && i < r.nodes.length - 1 && nearest([r.pts[i - 1], r.pts[i + 1]], ...r.pts[i]).d < 0.05)); if (keep.includes(false)) { r.nodes = r.nodes.filter((_, i) => keep[i]); r.pts = r.pts.filter((_, i) => keep[i]); } }
   v.walks = v.walks.map((w) => { if (!w.nodes.some(mine)) return w; const keep = w.nodes.map((n, i) => !(mine(n) && i > 0 && i < w.nodes.length - 1 && !ways.has(n) && nearest([w.pts[i - 1], w.pts[i + 1]], ...w.pts[i]).d < 0.05)); return { ...w, nodes: w.nodes.filter((_, i) => keep[i]), pts: w.pts.filter((_, i) => keep[i]) }; });
-  const left = new Set(v.roads.flatMap((r) => r.nodes)); for (const at of Object.keys(v.control)) if (!v.seen[at] && (!left.has(at) || (gone.nodes.includes(at) && ways.get(at) < 3))) { delete v.control[at]; v.set.delete(at); }
+  const left = new Set(v.roads.flatMap((r) => r.nodes)); v.blocks = v.blocks.filter((n) => left.has(n)); for (const at of Object.keys(v.control)) if (!v.seen[at] && (!left.has(at) || (gone.nodes.includes(at) && ways.get(at) < 3))) { delete v.control[at]; v.set.delete(at); }
 }
 const SNAP = 9;
 /** Puts a new street on the map: its ends join what they touch, and where it crosses another street there is a junction (unless it goes over). */
@@ -287,6 +294,7 @@ function addStreet(v, op) {
   }
   const P = [], I = []; pts.forEach((p, i) => { if (!i || ids[i] !== I[I.length - 1]) { P.push(p); I.push(ids[i]); } });
   if (!op.over) joinWalks(v, own, P, I);
+  if (P.length > 1) for (const n of new Set(I)) if (v.blocks.includes(n)) makeWay(v, n);
   if (P.length > 1) v.roads.push({ id: op.id, cls: op.cls, name: op.name, f: op.f, b: op.b, speed: op.speed, laneW: op.laneW, nodes: I, pts: P, added: true, ...(op.over ? { bridge: true } : {}) });
 }
 /** Where a new street crosses the footpaths, people can step from one to the other: both get the same corner there. */
@@ -317,7 +325,8 @@ function mend(w, gone, ring) {
 /** Replaces what is inside a circle round a crossing, all its corners together, with a one-way ring. */
 function cutRoundabout(v, at) {
   const X = crossingAt(v, at); if (!X) return; const C = X.pts.length > 1 ? [0, 1].map((k) => Math.round((X.pts.reduce((s, p) => s + p[k], 0) / X.pts.length) * 100) / 100) : X.pts[0], far = Math.max(...X.pts.map((p) => hyp(p, C)));
-  const R = Math.max(12, Math.min(26, v.control[at].radius || 14), Math.min(32, far > 1 ? far + 4 : 0)), out = [], cuts = [], gone = new Set(); let top = null, tag = 0, arms = 0;
+  let R = Math.max(12, Math.min(26, v.control[at].radius || 14), Math.min(32, far > 1 ? far + 4 : 0)); while (v.roads.some((r) => r.pts.some((p) => Math.abs(hyp(p, C) - R) < 0.05))) R += 0.1; // a corner right on the ring would be neither in it nor out of it
+  const out = [], cuts = [], gone = new Set(), was = [v.roads, v.source, v.blocks]; let top = null, tag = 0, arms = 0; pushOut(v, C, R, X.nodes);
   for (const r of v.roads) {
     if (!r.bridge && !r.tunnel && r.closed) r.pts.forEach((p, i) => { if (i) arms += circleHits(r.pts[i - 1], p, C, R).length; });
     if (r.bridge || r.tunnel || r.closed || nearest(r.pts, C[0], C[1]).d > R - 0.5) { out.push(r); continue; }
@@ -329,7 +338,7 @@ function cutRoundabout(v, at) {
     }
     flush(true);
   }
-  if (cuts.length < 2 || cuts.length + arms < 3) return; // two ways are a bend, not a junction; a closed arm still counts
+  if (cuts.length < 2 || cuts.length + arms < 3) { [v.roads, v.source, v.blocks] = was; return; } // two ways are a bend, not a junction; a closed arm still counts
   cuts.sort((a, b) => (v.left ? b.a - a.a : a.a - b.a)); // traffic on the left goes round clockwise
   const nodes = [], pts = []; const dir = v.left ? -1 : 1;
   cuts.forEach((c, i) => { nodes.push(c.id); pts.push(c.x); const e = cuts[(i + 1) % cuts.length]; let d = dir * (e.a - c.a); if (d <= 0) d += 2 * Math.PI; const k = Math.max(1, Math.round(d / 0.35)); for (let q = 1; q < k; q++) { const a = c.a + (dir * d * q) / k; nodes.push(`${at}~${i}.${q}`); pts.push([C[0] + R * Math.cos(a), C[1] + R * Math.sin(a)]); } });
